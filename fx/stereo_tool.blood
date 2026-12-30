@@ -1,0 +1,188 @@
+/// Stereo image tool: polarity inversion, phase-aligned mono-below crossover, Mid/Side width and stereo balance.
+///
+/// Signal order: polarity -> mono-below crossover -> width -> balance.
+/// The mono-below stage runs Side through two cascaded 2nd-order Butterworth high-pass filters (4th-order
+/// Linkwitz-Riley, 24 dB/oct) and runs Mid through one matching 2nd-order Butterworth all-pass (`lp - bp + hp`),
+/// keeping Mid and Side phase-aligned above the crossover and the mono sum completely flat (0 dB) at every frequency.
+///
+/// `audio.MonoBassCrossover` fixes its sample rate at 48 kHz and its cutoff at creation, and always phase-shifts even
+/// when unused.
+namespace fx
+
+priv const ST_WIDTH: u64 = catalog.ST_WIDTH
+priv const ST_BALANCE: u64 = catalog.ST_BALANCE
+priv const ST_MONO_BELOW: u64 = catalog.ST_MONO_BELOW
+priv const ST_INVERT_L: u64 = catalog.ST_INVERT_L
+priv const ST_INVERT_R: u64 = catalog.ST_INVERT_R
+
+/// Lowest active crossover frequency; 0 Hz bypasses the crossover cleanly.
+priv const ST_MONO_MIN_HZ: f64 = 10.0
+/// Butterworth Q (1 / sqrt(2)) so two cascaded HP2 sections form LR4 matching one AP2 in phase.
+priv const ST_BUTTER_Q: f64 = 0.7071067811865476
+
+priv struct StereoTool {
+    rate: f64
+    frame: u64 = 0
+    /// Side gain factor in 0..=2 (0% mono, 100% unity, 200% double side).
+    width: Glide
+    /// Stereo balance in -1..=1.
+    balance: Glide
+    /// Active mono-below frequency in 10..=500 Hz, glided in octaves.
+    mono_hz: Glide
+    /// Crossfade into the mono-below crossover: 0 when off (0 Hz), 1 when on.
+    mono_mix: Glide
+    /// Left and right polarity multipliers, glided smoothly between +1 and -1.
+    pol_l: Glide
+    pol_r: Glide
+    /// LR4 high-pass on Side (two cascaded Butterworth HP2) and phase-matching AP2 on Mid.
+    side_hp1: Svf64
+    side_hp2: Svf64
+    mid_ap: Svf64
+}
+
+priv fn st_tune_xover(mut u: StereoTool) {
+    let fc = u.mono_hz.now
+    svf64_tune(mut u.side_hp1, u.rate, fc, ST_BUTTER_Q)
+    svf64_tune(mut u.side_hp2, u.rate, fc, ST_BUTTER_Q)
+    svf64_tune(mut u.mid_ap, u.rate, fc, ST_BUTTER_Q)
+}
+
+@inline
+priv fn st_reset_xover(mut u: StereoTool) {
+    svf64_reset(mut u.side_hp1)
+    svf64_reset(mut u.side_hp2)
+    svf64_reset(mut u.mid_ap)
+}
+
+@inline
+priv fn st_is_neutral(u: StereoTool) -> bool {
+    u.width.left == 0 && u.width.now == 1.0
+        && u.balance.left == 0 && u.balance.now == 0.0
+        && u.mono_mix.left == 0 && u.mono_mix.now == 0.0
+        && u.mono_hz.left == 0
+        && u.pol_l.left == 0 && u.pol_l.now == 1.0
+        && u.pol_r.left == 0 && u.pol_r.now == 1.0
+}
+
+priv fn new_stereo_tool(rate: f64) -> StereoTool {
+    let u = StereoTool {
+        rate
+        width: Glide { now: 1.0, target: 1.0 }
+        balance: Glide {}
+        mono_hz: Glide { now: ST_MONO_MIN_HZ, target: ST_MONO_MIN_HZ, step: 1.0, left: 0 }
+        mono_mix: Glide {}
+        pol_l: Glide { now: 1.0, target: 1.0 }
+        pol_r: Glide { now: 1.0, target: 1.0 }
+        side_hp1: svf64_new()
+        side_hp2: svf64_new()
+        mid_ap: svf64_new()
+    }
+    st_tune_xover(mut u)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn stereo_tool_set(mut u: StereoTool, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.ST_WIDTH => glide_to(mut u.width, value / 100.0, n)
+        catalog.ST_BALANCE => glide_to(mut u.balance, value / 100.0, n)
+        catalog.ST_MONO_BELOW => {
+            if value == 0.0 {
+                glide_to(mut u.mono_mix, 0.0, n)
+                if snap {
+                    exp_glide_to(mut u.mono_hz, ST_MONO_MIN_HZ, 0)
+                    st_tune_xover(mut u)
+                    st_reset_xover(mut u)
+                }
+            } else {
+                let fc = std.num.clamp(value, ST_MONO_MIN_HZ, 500.0)
+                let was_off = u.mono_mix.now == 0.0 && u.mono_mix.left == 0
+                if snap || was_off {
+                    exp_glide_to(mut u.mono_hz, fc, 0)
+                    st_tune_xover(mut u)
+                    st_reset_xover(mut u)
+                } else {
+                    exp_glide_to(mut u.mono_hz, fc, n)
+                }
+                glide_to(mut u.mono_mix, 1.0, n)
+            }
+        }
+        catalog.ST_INVERT_L => glide_to(mut u.pol_l, if value != 0.0 { -1.0 } else { 1.0 }, n)
+        _ => glide_to(mut u.pol_r, if value != 0.0 { -1.0 } else { 1.0 }, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn stereo_tool_reset(mut u: StereoTool) {
+    glide_to(mut u.width, u.width.target, 0)
+    glide_to(mut u.balance, u.balance.target, 0)
+    glide_to(mut u.mono_mix, u.mono_mix.target, 0)
+    let hz_target = if u.mono_mix.target == 0.0 { ST_MONO_MIN_HZ } else { u.mono_hz.target }
+    exp_glide_to(mut u.mono_hz, hz_target, 0)
+    glide_to(mut u.pol_l, u.pol_l.target, 0)
+    glide_to(mut u.pol_r, u.pol_r.target, 0)
+    st_tune_xover(mut u)
+    st_reset_xover(mut u)
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn stereo_tool_process(mut u: StereoTool, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    if st_is_neutral(u) {
+        st_reset_xover(mut u)
+        u.frame += n
+        return
+    }
+    for i in 0..n {
+        let w = glide_next(mut u.width)
+        let bal = glide_next(mut u.balance)
+        let mono_mix = glide_next(mut u.mono_mix)
+        let pol_l = glide_next(mut u.pol_l)
+        let pol_r = glide_next(mut u.pol_r)
+        if u.mono_hz.left > 0 {
+            let _ = exp_glide_next(mut u.mono_hz)
+            st_tune_xover(mut u)
+        }
+        let active_xover = mono_mix > 0.0
+        if !active_xover {
+            st_reset_xover(mut u)
+        }
+        let settled_neutral = w == 1.0 && bal == 0.0 && !active_xover && pol_l == 1.0 && pol_r == 1.0
+            && u.width.left == 0 && u.balance.left == 0 && u.mono_mix.left == 0
+            && u.pol_l.left == 0 && u.pol_r.left == 0
+        if !settled_neutral {
+            let l = within(left[i], LOUDEST).to_f64() * pol_l
+            let r = within(right[i], LOUDEST).to_f64() * pol_r
+            let l_w: f64 = l
+            let r_w: f64 = r
+            if active_xover || w != 1.0 {
+                let mid = 0.5 * (l + r)
+                let side = 0.5 * (l - r)
+                if active_xover {
+                    let (ap_lp, ap_bp, ap_hp) = svf64_step(mut u.mid_ap, mid)
+                    let mid_ap = settle_f64(ap_lp - ap_bp + ap_hp)
+                    let h1 = svf64_step(mut u.side_hp1, side)
+                    let h2 = svf64_step(mut u.side_hp2, h1.2)
+                    let side_hp = settle_f64(h2.2)
+                    mid = mid + mono_mix * (mid_ap - mid)
+                    side = side + mono_mix * (side_hp - side)
+                }
+                let scaled_side = w * side
+                l_w = mid + scaled_side
+                r_w = mid - scaled_side
+            }
+            let gl = std.num.min(1.0, 1.0 - bal)
+            let gr = std.num.min(1.0, 1.0 + bal)
+            left[i] = within(settle_f64(l_w * gl).to_f32(), LARGEST_F32)
+            right[i] = within(settle_f64(r_w * gr).to_f32(), LARGEST_F32)
+        }
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            svf64_flush(mut u.side_hp1)
+            svf64_flush(mut u.side_hp2)
+            svf64_flush(mut u.mid_ap)
+        }
+    }
+}

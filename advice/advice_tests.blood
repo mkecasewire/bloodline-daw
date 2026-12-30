@@ -1,0 +1,205 @@
+namespace advice
+
+priv const RATE: f32 = 16_000.0
+priv const FRAMES: u64 = 32_000
+priv const TRACK: Source = .Track { id: 7 }
+
+priv fn tone(hz: f64, gain: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(FRAMES)
+    for i in 0..FRAMES { out.push((gain * std.f64.sin(std.f64.TAU * hz * i.to_f64() / RATE.to_f64())).to_f32()) }
+    out
+}
+
+priv fn take(source: Source, l: [f32], r: [f32], edges: [u64], block: u64) -> Report {
+    let .Some(scan) = move Scan.new(RATE, source, edges) else { assert false; return take(source, l, r, edges, block) }
+    let at: u64 = 0
+    while at < l.len() {
+        let end = std.num.min(at + block, l.len())
+        assert scan.feed(l[at..end], r[at..end])
+        at = end
+    }
+    (move scan).finish()
+}
+
+priv fn mono(xs: [f32]) -> Report { take(TRACK, xs, xs, [], 128) }
+
+priv fn only(r: Report, kind: Kind) -> Finding {
+    assert r.findings.len() == 1
+    let f = r.findings[0]
+    assert f.kind == kind && !f.kind.action().is_empty() && !f.kind.unit().is_empty()
+    assert f.at >= 0.0 && f.at < 2.0 && f.value.is_finite()
+    f
+}
+
+test "clipping gives the offending frame and the raw peak" {
+    let x = tone(440.0, 0.1)
+    x[1234] = -1.25
+    let r = mono(x)
+    assert r.findings.len() == 2
+    let f = r.findings[0]
+    assert f.kind == .Clipping && f.source == TRACK
+    assert f.at == 1234.0 / 16000.0 && f.value == 1.25
+    assert r.findings[1].kind == .TruePeak
+}
+
+test "a peak between samples is still above minus one dBTP" {
+    let x = Vec.filled<f32>(FRAMES, 0.0)
+    for i in 16000..24000u64 { x[i] = if i % 4 < 2 { 0.7 } else { -0.7 } }
+    let f = only(mono(x), .TruePeak)
+    assert f.value > -1.0 && f.at >= 0.99 && f.at <= 1.51
+}
+
+test "the same prominent band must persist at comparable levels in the same place" {
+    let x = tone(1000.0, 0.2)
+    let y = tone(1030.0, 0.17)
+    let quiet = tone(1000.0, 0.06)
+    let blank = Vec.filled<f32>(FRAMES, 0.0)
+    let a = mono(x)
+    let b = take(.Track { id: 3 }, y, y, [], 73)
+    assert a.findings.is_empty() && b.findings.is_empty()
+    let .Some(f) = masking(a, b) else { assert false; return }
+    assert f.kind == (Kind.Masking { other: 3 }) && f.source == TRACK
+    assert f.hz is .Some(hz) && hz > 990.0 && hz < 1010.0 && f.value < 2.0
+    assert masking(a, a).is_none()
+    assert masking(a, take(.Track { id: 3 }, quiet, quiet, [], 256)).is_none()
+    assert masking(take(TRACK, x, blank, [], 100), take(.Track { id: 3 }, blank, y, [], 100)).is_none()
+    for i in 0..FRAMES {
+        if i < FRAMES / 2 { x[i] = 0.0 } else { y[i] = 0.0 }
+    }
+    assert masking(mono(x), take(.Track { id: 3 }, y, y, [], 100)).is_none()
+}
+
+test "only bass lost in a mono fold is reported" {
+    let bass = tone(90.0, 0.3)
+    let other = tone(90.0, -0.27)
+    let f = only(take(TRACK, bass, other, [], 4096), .MonoBass)
+    assert f.value < -20.0 && f.hz is .Some(hz) && hz < 130.0
+    assert mono(bass).findings.is_empty()
+    assert take(TRACK, tone(900.0, 0.3), tone(900.0, -0.3), [], 128).findings.is_empty()
+}
+
+test "a sustained DC bias on either side is measured separately from bass" {
+    let x = tone(220.0, 0.25)
+    let y = [s - 0.02f32 for s in x]
+    let f = only(take(TRACK, x, y, [], 259), .Offset)
+    assert (f.value + 0.02).abs() < 0.0001
+    assert f.hz == .Some(0.0)
+}
+
+test "mains hum is narrow and sustained, not a nearby bass note" {
+    for hz in [50.0f64, 60.0] {
+        let f = only(mono(tone(hz, 0.01)), .Hum)
+        assert f.hz == .Some(hz.to_f32()) && (f.value + 40.0).abs() < 0.1
+        assert mono(tone(hz - 1.0, 0.12)).findings.is_empty()
+    }
+}
+
+priv fn tail(level: f64) -> Vec<f32> {
+    let rng = std.rand.seeded(232)
+    let x = tone(440.0, 0.25)
+    for i in 8000..FRAMES { x[i] = ((rng.unit() * 2.0 - 1.0) * level).to_f32() }
+    x
+}
+
+test "a noisy gap differs from a quiet floor and a track that never sounds" {
+    let f = only(mono(tail(0.004)), .Noise)
+    assert f.at == 0.5 && f.value > -54.0 && f.value < -51.0
+    assert mono(tail(0.0001)).findings.is_empty()
+    let silence = Vec.filled<f32>(FRAMES, 0.0)
+    assert only(mono(silence), .Unheard).value == -120.0
+    assert take(.Mix { target: -16.0 }, silence, silence, [], 1).findings.is_empty()
+}
+
+test "clicks require an actual edge and stand out from the adjacent slopes" {
+    let x = tone(100.0, 0.25)
+    for i in 0..8064u64 { x[i] = 0.0 }
+    let r = take(TRACK, x, x, [8064], 128)
+    let f = only(r, .Click)
+    assert f.at == 8064.0 / 16000.0 && f.value > 0.14
+    assert take(TRACK, x, x, [8064], 1).findings == r.findings
+    assert take(TRACK, x, x, [8064], 12000).findings == r.findings
+    assert mono(x).findings.is_empty()
+    let continuous = tone(2000.0, 0.4)
+    assert take(TRACK, continuous, continuous, [8064], 127).findings.is_empty()
+}
+
+test "loudness is checked against the requested target on the mix only" {
+    let x = tone(1000.0, 0.1)
+    let f = only(take(.Mix { target: -12.0 }, x, x, [], 32), .Loudness)
+    assert f.value > -21.0 && f.value < -19.0
+    assert take(.Mix { target: -20.0 }, x, x, [], 32).findings.is_empty()
+    assert mono(x).findings.is_empty()
+}
+
+test "bad rates and edge lists are refused and unequal blocks consume nothing" {
+    assert Scan.new(std.f32.NAN, TRACK, []).is_none()
+    assert Scan.new(RATE, TRACK, [2, 1]).is_none()
+    assert Scan.new(RATE, .Mix { target: std.f32.INFINITY }, []).is_none()
+    let .Some(s) = move Scan.new(RATE, TRACK, []) else { assert false; return }
+    assert !s.feed([0.0], [])
+    assert (move s).finish().findings.is_empty()
+}
+
+test "flat tops at a PCM rail count as clipping but a single full-scale peak does not" {
+    let x = tone(440.0, 0.08)
+    x[511] = 1.0
+    assert only(mono(x), .TruePeak).value >= 0.0
+    for i in 511..514u64 { x[i] = 32767.0 / 32768.0 }
+    let result = mono(x)
+    assert result.findings.len() == 2
+    let f = result.findings[0]
+    assert f.kind == .Clipping && f.at == 511.0 / 16000.0
+}
+
+test "quiet sustained tones in gaps are not noise" {
+    let x = tone(4000.0, 0.004)
+    for i in 0..8000u64 { x[i] *= 40.0 }
+    assert mono(x).findings.is_empty()
+}
+
+test "three clean two-track arrangements and their mixes produce no advice" {
+    for (bass, upper) in [(82.0f64, 220.0f64), (110.0, 660.0), (73.0, 900.0)] {
+        let a = tone(bass, 0.19)
+        let b = tone(upper, 0.15)
+        let mix = Vec.filled<f32>(FRAMES, 0.0)
+        for i in 0..FRAMES {
+            let beat = (i % 8000).to_f64() / 8000.0
+            a[i] *= std.f64.sin(std.f64.PI * beat).to_f32()
+            b[i] *= std.f64.sin(std.f64.TAU * beat).to_f32()
+            mix[i] = a[i] + b[i]
+        }
+        let edges: [u64; 3] = [8000, 16000, 24000]
+        let low = take(TRACK, a, a, edges, 117)
+        let high = take(.Track { id: 8 }, b, b, edges, 64)
+        let master = take(.Mix { target: -16.0 }, mix, mix, edges, 1024)
+        assert low.findings.is_empty() && high.findings.is_empty() && master.findings.is_empty()
+        assert masking(low, high).is_none()
+    }
+}
+
+test "nearby controls stay below the reporting thresholds" {
+    let x = Vec.filled<f32>(FRAMES, 0.0)
+    for i in 16000..24000u64 { x[i] = if i % 4 < 2 { 0.5 } else { -0.5 } }
+    assert mono(x).findings.is_empty()
+    let clean = tone(1000.0, 0.1)
+    assert mono([s + 0.003f32 for s in clean]).findings.is_empty()
+    assert mono(tone(440.0, 0.0001)).findings.is_empty()
+    assert mono(tone(49.0, 0.01)).findings.is_empty()
+}
+
+test "a known cut to silence just after the final frame is checked" {
+    let x = tone(100.0, 0.25)
+    let y = x[0..8065]
+    let f = only(take(TRACK, y, y, [8065], 200), .Click)
+    assert f.at == 8065.0 / 16000.0
+    assert mono(y).findings.is_empty()
+}
+
+test "invalid audio cannot poison later analysis and a short final block is measured" {
+    let .Some(s) = move Scan.new(192000.0, TRACK, []) else { assert false; return }
+    assert !s.feed([0.25, 0.0], [0.25, std.f32.NAN])
+    assert s.feed([0.0, 1.5], [0.0, 0.0])
+    let r = (move s).finish()
+    assert r.findings.len() == 2
+    assert r.findings[0].kind == .Clipping && r.findings[0].at == 1.0 / 192000.0
+}

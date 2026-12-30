@@ -1,0 +1,178 @@
+namespace fx
+
+/// Builds a linear ramp from `-1.0` to `+1.0` of `frames` samples.
+priv fn crush_test_ramp(frames: u64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    let last = (frames - 1).to_f64()
+    for i in 0..frames { xs.push((-1.0 + 2.0 * i.to_f64() / last).to_f32()) }
+    xs
+}
+
+/// Counts consecutive identical-value runs in `xs` and returns their lengths.
+priv fn crush_test_run_lengths(xs: [f32]) -> Vec<u64> {
+    let runs: Vec<u64> = []
+    if xs.is_empty() { return runs }
+    let cur = xs[0]
+    let len: u64 = 1
+    for i in 1..xs.len() {
+        if xs[i] == cur {
+            len += 1
+        } else {
+            runs.push(len)
+            cur = xs[i]
+            len = 1
+        }
+    }
+    runs.push(len)
+    runs
+}
+
+test "quantization follows exact mid-tread step sizes at 1, 2, 4 and 8 bits and preserves zero" {
+    let ramp = crush_test_ramp(1001)
+    // Index 500 is exact 0.0.
+    assert ramp[500] == 0.0
+
+    for bits in [1.0f64, 2.0, 4.0, 8.0] {
+        let d = device(BITCRUSHER, RATE, [
+            (CRUSH_BITS, bits),
+            (CRUSH_RATE, 192_000.0),
+            (CRUSH_MIX, 100.0),
+        ])
+        let (l, r) = both(mut d, ramp)
+        assert l == r
+        assert l[500] == 0.0
+
+        let levels = std.f64.exp2(bits - 1.0)
+        for i in 0..ramp.len() {
+            let x = ramp[i].to_f64()
+            let want = (std.f64.round(x * levels) / levels).to_f32()
+            assert (l[i] - want).abs() < 1.0e-6
+            // Mid-tread quantizer is strictly odd-symmetric around 0.
+            let mirror = ramp.len() - 1 - i
+            assert (l[i] + l[mirror]).abs() < 1.0e-6
+        }
+
+        // Verify adjacent distinct levels differ by exact step `1 / levels`.
+        let step = (1.0 / levels).to_f32()
+        let prev = l[0]
+        let saw_step = false
+        for i in 1..l.len() {
+            let diff = (l[i] - prev).abs()
+            if diff > 1.0e-6 {
+                assert (diff - step).abs() < 1.0e-5
+                saw_step = true
+                prev = l[i]
+            }
+        }
+        assert saw_step
+    }
+}
+
+test "24 bits at full sample rate is bit-exact transparent" {
+    for rate in [8000.0f32, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        let d = device(BITCRUSHER, rate, [
+            (CRUSH_BITS, 24.0),
+            (CRUSH_RATE, rate.to_f64()),
+            (CRUSH_MIX, 100.0),
+        ])
+        let input = noise(2000, 0.9, 17)
+        input[0] = 0.0
+        input[50] = 1.0e-30
+        let (l, r) = both(mut d, input)
+        assert l == input
+        assert r == input
+    }
+}
+
+test "sample-rate reduction holds exact frame counts across 44.1, 48 and 96 kHz" {
+    let cases = [
+        (44_100.0f32, 7350.0f64, 6u64),
+        (48_000.0, 6000.0, 8),
+        (48_000.0, 4800.0, 10),
+        (96_000.0, 12_000.0, 8),
+        (96_000.0, 6400.0, 15),
+    ]
+    for c in cases {
+        let (rate, target_sr, want_hold) = c
+        let d = device(BITCRUSHER, rate, [
+            (CRUSH_BITS, 24.0),
+            (CRUSH_RATE, target_sr),
+            (CRUSH_MIX, 100.0),
+        ])
+        let total = want_hold * 25
+        let input = crush_test_ramp(total)
+        let (l, r) = both(mut d, input)
+        assert l == r
+        let runs = crush_test_run_lengths(l)
+        assert runs.len() == 25
+        for k in 0..runs.len() {
+            assert runs[k] == want_hold
+            let start = k * want_hold
+            for j in 0..want_hold { assert l[start + j] == input[start] }
+        }
+    }
+
+    // Fractional ratio (48000 / 10000 = 4.8 frames/sample) alternates between 4 and 5 frames with exact average.
+    let frac = device(BITCRUSHER, RATE, [(CRUSH_BITS, 24.0), (CRUSH_RATE, 10_000.0), (CRUSH_MIX, 100.0)])
+    let (fl, _) = both(mut frac, crush_test_ramp(480))
+    let fruns = crush_test_run_lengths(fl)
+    assert fruns.len() == 100
+    for r in fruns { assert r == 4 || r == 5 }
+}
+
+test "mix 0 is bit-exact, mix 50 blends dry and wet, and channels stay independent" {
+    let input = noise(2000, 0.85, 51)
+    input[10] = std.f32.MAX
+    input[11] = -std.f32.MAX
+    input[20] = 1.0e-30
+    let dry_d = device(BITCRUSHER, RATE, [(CRUSH_BITS, 1.0), (CRUSH_RATE, 500.0), (CRUSH_MIX, 0.0)])
+    let (dl, dr) = both(mut dry_d, input)
+    assert dl == input
+    assert dr == input
+
+    // Turning Mix to 0 mid-stream glides to bit-exact dry.
+    let live = device(BITCRUSHER, RATE, [(CRUSH_BITS, 3.0), (CRUSH_RATE, 2000.0), (CRUSH_MIX, 100.0)])
+    let _ = both(mut live, noise(1000, 0.5, 52))
+    assert live.set(CRUSH_MIX.to_u32(), 0.0)
+    let probe = noise(3000, 0.6, 53)
+    let (ll, lr) = both(mut live, probe)
+    assert ll[0..300] != probe[0..300]
+    assert ll[1200..3000] == probe[1200..3000]
+    assert lr[1200..3000] == probe[1200..3000]
+
+    // Mix 50% equals 0.5 * dry + 0.5 * wet.
+    let clean = noise(1000, 0.8, 54)
+    let wet_d = device(BITCRUSHER, RATE, [(CRUSH_BITS, 4.0), (CRUSH_RATE, 6000.0), (CRUSH_MIX, 100.0)])
+    let half_d = device(BITCRUSHER, RATE, [(CRUSH_BITS, 4.0), (CRUSH_RATE, 6000.0), (CRUSH_MIX, 50.0)])
+    let (wl, _) = both(mut wet_d, clean)
+    let (hl, _) = both(mut half_d, clean)
+    for i in 0..clean.len() {
+        let want = 0.5 * clean[i] + 0.5 * wl[i]
+        assert (hl[i] - want).abs() < 1.0e-6
+    }
+
+    // Channels crush independently.
+    let stereo = device(BITCRUSHER, RATE, [(CRUSH_BITS, 4.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 100.0)])
+    let left = noise(1000, 0.8, 55)
+    let right = silence(1000)
+    play(mut stereo, mut left, mut right, 128)
+    assert peak(left) > 0.5
+    assert peak(right) == 0.0
+}
+
+test "reset clears held samples and phase so output matches a fresh device bit-for-bit" {
+    let input = crush_test_ramp(600)
+    let used = device(BITCRUSHER, RATE, [(CRUSH_BITS, 4.0), (CRUSH_RATE, 6000.0), (CRUSH_MIX, 100.0)])
+    // Stop mid-hold (3 frames into an 8-frame hold) and mid-glide.
+    let _ = both(mut used, noise(3, 0.9, 61))
+    assert used.set(CRUSH_BITS.to_u32(), 6.0)
+    assert used.set(CRUSH_RATE.to_u32(), 4000.0)
+    let _ = both(mut used, noise(17, 0.9, 62))
+    used.reset()
+
+    let fresh = device(BITCRUSHER, RATE, [(CRUSH_BITS, 6.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 100.0)])
+    let (a, b) = both(mut used, input)
+    let (c, e) = both(mut fresh, input)
+    assert a == c
+    assert b == e
+}

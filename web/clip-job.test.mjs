@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { Worker as Thread } from 'node:worker_threads'
+import { createClipJobs } from './clip-job.js'
+import { instantiate, lend, pull } from './wasm.js'
+
+// Run the same module the browser loads. Only the message ports need a shim.
+class WebWorker {
+  constructor(url) {
+    this.thread = new Thread(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      globalThis.WorkerGlobalScope = class {}
+      globalThis.location = new URL(workerData)
+      globalThis.onmessage = null
+      globalThis.postMessage = (data, transfer) => parentPort.postMessage(data, transfer)
+      const ready = import(workerData)
+      parentPort.on('message', async data => { await ready; onmessage({ data }) })
+    `, { eval: true, workerData: url.href })
+    this.thread.on('message', (data) => this.onmessage({ data }))
+    this.thread.on('error', (error) => this.onerror(error))
+  }
+  postMessage(data, transfer) { this.thread.postMessage(data, transfer) }
+  terminate() { this.thread.terminate() }
+}
+
+const request = { tool: 'invert', clip: 3, settings: { strength: 1 } }
+
+function setup(t, overrides = {}) {
+  const workers = []
+  const original = globalThis.Worker
+  globalThis.Worker = class {
+    constructor(url) { this.url = url; workers.push(this) }
+    postMessage(input) { this.input = structuredClone(input) }
+    send(data) { this.onmessage({ data }) }
+    terminate() { this.stopped = true }
+  }
+  const channels = [1, -1].map((sign) => Float32Array.from({ length: 128 }, (_, i) => sign * (i + 1) / 128))
+  const source = { sample: 7, channels, rate: 8000, offset: 0.002, dur: 0.01, gain: 0.7, fadeIn: 0.001, fadeOut: 0 }
+  const clips = new Map([[3, 7], [4, 7]])
+  const stored = new Map([[7, source]])
+  const progress = [], errors = [], imported = [], cancelled = []
+  const jobs = createClipJobs({
+    read: async (clip) => clips.has(clip) ? source : null,
+    importSample: async (tool, sample) => {
+      imported.push({ tool, sample })
+      return { id: 8, cancel() { cancelled.push(8) } }
+    },
+    replace(clip, id, offset, dur, sample) {
+      if (!clips.has(clip)) return false
+      stored.set(id, { ...sample, offset, dur })
+      clips.set(clip, id)
+      return true
+    },
+    progress: (value) => progress.push(value),
+    report: (message) => errors.push(message),
+    ...overrides,
+  })
+  t.after(() => { jobs.stop(); globalThis.Worker = original })
+  return { jobs, source, workers, clips, stored, imported, cancelled, progress, errors }
+}
+
+test('invert leaves both clips untouched until Apply and stores only the new recording', async (t) => {
+  const { jobs, source, clips, stored, imported, progress, errors } = setup(t)
+  globalThis.Worker = WebWorker
+  const original = structuredClone(source)
+  assert.equal(await jobs.start(request), true)
+  assert.deepEqual(progress, [0, 1])
+  assert.deepEqual(jobs.before, { ...original, settings: request.settings })
+  const inverse = original.channels.map((data) => data.map((x) => -x))
+  assert.deepEqual(jobs.after.channels, inverse)
+  assert.equal(imported.length, 0)
+  assert.equal(stored.size, 1)
+  assert.equal(await jobs.apply(), true)
+  assert.equal(await jobs.apply(), false)
+  assert.equal(clips.get(3), 8)
+  assert.equal(clips.get(4), 7)
+  assert.deepEqual(stored.get(7), original)
+  assert.deepEqual(stored.get(8), { channels: inverse, rate: 8000, offset: 0.002, dur: 0.01 })
+  assert.equal(imported.length, 1)
+  assert.equal(jobs.before, undefined)
+  assert.equal(jobs.after, undefined)
+  assert.equal(progress.at(-1), -1)
+  assert.deepEqual(errors, [])
+})
+
+test('an interrupted or superseded worker cannot publish a late result', async (t) => {
+  const { jobs, workers, progress, source, errors, imported } = setup(t)
+  jobs.register('custom', 'custom-worker.js')
+  const first = jobs.start({ ...request, tool: 'custom' })
+  await Promise.resolve()
+  const worker = workers[0]
+  assert.equal(worker.url, 'custom-worker.js')
+  assert.deepEqual(worker.input, {
+    settings: request.settings, rate: 8000, channels: source.channels, offset: 0.002, dur: 0.01,
+  })
+  worker.send({ progress: 0.4 })
+  assert.equal(progress.at(-1), 0.4)
+  const second = jobs.start(request)
+  assert.equal(await first, false)
+  assert.equal(worker.stopped, true)
+  worker.send(source)
+  worker.onerror(Error('too late'))
+  assert.equal(progress.at(-1), 0)
+  workers[1].send({ progress: 1 })
+  assert.equal(await jobs.apply(), false)
+  jobs.stop()
+  assert.equal(workers[1].stopped, true)
+  assert.equal(await second, false)
+  workers[1].send(source)
+  assert.equal(jobs.after, undefined)
+  assert.equal(progress.at(-1), -1)
+  assert.deepEqual(imported, [])
+  assert.deepEqual(errors, [])
+})
+
+test('stopping during a storage read prevents the worker from starting', async (t) => {
+  let finish
+  const { jobs, workers, source } = setup(t, { read: () => new Promise((resolve) => { finish = resolve }) })
+  const pending = jobs.start(request)
+  jobs.stop()
+  assert.equal(await pending, false)
+  finish(source)
+  await Promise.resolve()
+  assert.equal(workers.length, 0)
+})
+
+test('deletion during processing prevents the swap and discards a staged import', async (t) => {
+  const { jobs, clips, workers, source, stored, cancelled, errors } = setup(t)
+  const pending = jobs.start(request)
+  await Promise.resolve()
+  clips.delete(3)
+  workers[0].send(source)
+  await pending
+  assert.equal(await jobs.apply(), false)
+  assert.deepEqual(cancelled, [8])
+  assert.equal(stored.size, 1)
+  assert.equal(clips.get(4), 7)
+  assert.equal(errors.length, 1)
+})
+
+test('cancelling a pending Apply drops the import and a queued Apply cannot use a newer result', async (t) => {
+  let finish, cancelled = false
+  const { jobs, workers, source, stored } = setup(t, {
+    importSample: () => new Promise((resolve) => { finish = resolve }),
+  })
+  const first = jobs.start(request)
+  await Promise.resolve()
+  workers[0].send(source)
+  await first
+  const old = jobs.after
+  const applying = jobs.apply()
+  assert.equal(await jobs.apply(), false)
+  const second = jobs.start({ ...request, clip: 4 })
+  finish({ id: 8, cancel() { cancelled = true } })
+  assert.equal(await applying, false)
+  assert.equal(cancelled, true)
+  workers[1].send(source)
+  await second
+  assert.equal(await jobs.apply(old), false)
+  assert.equal(stored.size, 1)
+  assert.equal(jobs.clip, 4)
+})
+
+test('a failed job stops and reports a problem without importing its output', async (t) => {
+  const { jobs, workers, errors, progress, imported } = setup(t)
+  const data = new Float32Array(128)
+  const replies = [
+    { error: 'tool failed' },
+    { channels: [], offset: 0, dur: 1 },
+    { channels: [data, data.subarray(1)], offset: 0, dur: 0.01 },
+    { channels: [data], offset: -0.01, dur: 0.01 },
+    { channels: [data], offset: NaN, dur: 0.01 },
+    { channels: [data], offset: 0, dur: 0.0009 },
+    { channels: [data], offset: 0.0061, dur: 0.01 },
+  ]
+  for (const reply of replies) {
+    const pending = jobs.start(request)
+    await Promise.resolve()
+    workers.at(-1).send(reply)
+    assert.equal(await pending, false)
+    assert.equal(workers.at(-1).stopped, true)
+    assert.equal(progress.at(-1), -1)
+    assert.equal(await jobs.apply(), false)
+  }
+  assert.deepEqual(imported, [])
+  assert.equal(errors.length, replies.length)
+})
+
+test('the wasm host can read a clip and replace it without placing a second clip', async (t) => {
+  const x = instantiate(new WebAssembly.Module(await readFile(new URL('../dist/app.wasm', import.meta.url))))
+  const h = x.open_surface(1440, 900, 0)
+  t.after(() => x.close_surface(h))
+  const save = () => JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))))
+  function sample(level) {
+    const id = lend(x, [new TextEncoder().encode('loop')], (p, n) => x.app_import_begin(h, p, n, 8000, 1, 8000))
+    assert.ok(id)
+    assert.ok(lend(x, [new Float32Array(8000).fill(level)], (p, n) => x.app_import_feed(h, id, p, n, p, n)))
+    return id
+  }
+
+  const old = sample(0.5)
+  assert.ok(x.app_import_end(h, old, -1, -1))
+  const [clip] = save().project.clips
+  const read = () => [...pull(x, Float64Array, (p, n) => x.app_clip_source(h, clip.id, p, n))]
+  assert.deepEqual(read(), [old, 0, 1, 0, 0, 1])
+  assert.equal(x.app_clip_source(h, 0, 0, 0), 0)
+  assert.equal(x.app_job_request(h, 0, 0), 0)
+  const fresh = sample(-0.5)
+  const before = x.app_revision(h)
+  assert.equal(x.app_clip_replace(h, clip.id, fresh, NaN, 0.5), 0)
+  assert.equal(x.app_revision(h), before)
+  assert.ok(x.app_clip_replace(h, clip.id, fresh, 0.25, 0.5))
+  assert.deepEqual(read(), [fresh, 0.25, 0.5, 0, 0, 1])
+  assert.deepEqual(save().project.clips, [{ ...clip, sample: fresh, offset: 0.25, dur: 0.5 }])
+})

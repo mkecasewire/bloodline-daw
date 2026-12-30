@@ -1,0 +1,165 @@
+/// Learn one repeating bar from note starts or audio transients.
+namespace notes
+
+/// A transient in quarter-note beats, with linear strength from 0 to 1.
+@derive(Copy, Eq)
+pub struct Hit { pub beat: f64, pub strength: f64 }
+
+/// Average displacement from a grid line in beats, and average velocity.
+@derive(Copy, Eq, std.Json)
+pub struct Feel { pub shift: f64, pub strength: f64 }
+
+/// A bar has steps.len() equal divisions. An unobserved step leaves its notes alone.
+@derive(Eq, std.Json)
+pub struct Groove { pub beats: f64, pub steps: Vec<Option<Feel>> }
+
+/// Percentages. Random reduces the two amounts by up to this percentage per chord.
+@derive(Copy)
+pub struct GrooveAmount {
+    pub time: f64 = 100.0
+    pub strength: f64 = 100.0
+    pub random: f64 = 0.0
+    pub seed: u64 = 0
+}
+
+priv fn spacing(beats: f64, count: u64) -> f64 fails { Invalid } {
+    if count == 0 || count > 1024 || !between(beats, 2.0 * MIN_LENGTH * count.to_f64(), LIMIT) { fail .BadSetting }
+    beats / count.to_f64()
+}
+
+priv fn step_at(beat: f64, step: f64, count: u64) -> (u64, f64) {
+    let nearest = std.f64.round(beat / step)
+    (nearest.to_u64() % count, beat - nearest * step)
+}
+
+@derive(Copy)
+priv struct Average { shift: f64 = 0.0, strength: f64 = 0.0, n: u64 = 0 }
+
+priv fn learn(xs: [Note], hits: [Hit], beats: f64, count: u64) -> Groove fails { Invalid } {
+    let step = spacing(beats, count)?
+    let bins = Vec.filled(count, Average {})
+    for i in 0..xs.len() + hits.len() {
+        let h = if i < xs.len() {
+            check_note(xs[i])?
+            Hit { beat: xs[i].start, strength: xs[i].velocity }
+        } else { hits[i - xs.len()] }
+        if !between(h.beat, 0.0, LIMIT) || !between(h.strength, 0.0, 1.0) { fail .BadNote }
+        let (j, shift) = step_at(h.beat, step, count)
+        bins[j].shift += shift
+        bins[j].strength += h.strength
+        bins[j].n += 1
+    }
+    let steps: Vec<Option<Feel>> = []
+    for b in bins {
+        if b.n == 0 {
+            steps.push(.None)
+        } else {
+            let shift = std.f64.clamp(b.shift / b.n.to_f64(), -step / 2.0, step / 2.0)
+            steps.push(.Some(Feel { shift, strength: b.strength / b.n.to_f64() }))
+        }
+    }
+    Groove { beats, steps: move steps }
+}
+
+/// Average the timing and velocity of notes on each step, anchored at beat zero.
+pub fn groove_from_notes(xs: [Note], beats: f64, count: u64) -> Groove fails { Invalid } {
+    learn(xs, [], beats, count)?
+}
+
+/// Average the timing and strength of audio hits on each step.
+pub fn groove_from_hits(hits: [Hit], beats: f64, count: u64) -> Groove fails { Invalid } {
+    learn([], hits, beats, count)?
+}
+
+/// Transfer the difference between the two grooves, keeping individual deviations and input order.
+pub fn apply_groove(xs: [Note], groove: Groove, amount: GrooveAmount) -> Vec<Note> fails { Invalid } {
+    let count = groove.steps.len()
+    let step = spacing(groove.beats, count)?
+    for cell in groove.steps {
+        if cell is .Some(f) && (!between(f.shift, -step / 2.0, step / 2.0) || !between(f.strength, 0.0, 1.0)) {
+            fail .BadSetting
+        }
+    }
+    for value in [amount.time, amount.strength, amount.random] {
+        if !between(value, 0.0, 100.0) { fail .BadSetting }
+    }
+    let local = groove_from_notes(xs, groove.beats, count)?
+    let out = xs.to_vec()
+    let order = [i for i in 0..xs.len()]
+    order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    let last = Vec.filled(128, xs.len())
+    let rng = std.rand.seeded(amount.seed)
+    let first: u64 = 0
+    while first < order.len() {
+        let beat = xs[order[first]].start
+        let end = first + 1
+        while end < order.len() && xs[order[end]].start == beat { end += 1 }
+        let (j, _) = step_at(beat, step, count)
+        let share = (1.0 - rng.unit() * amount.random / 100.0) / 100.0
+        let start = beat
+        let change: f64 = 0.0
+        if groove.steps[j] is .Some(target) && local.steps[j] is .Some(source) {
+            start += (target.shift - source.shift) * amount.time * share
+            change = (target.strength - source.strength) * amount.strength * share
+        }
+        // Leave half the available space to each neighbour, with a tick
+        // between them. Already closer neighbours must not get closer.
+        let lo = if first == 0 { 0.0 } else {
+            beat - 0.5 * std.f64.max(0.0, beat - xs[order[first - 1]].start - MIN_LENGTH)
+        }
+        let hi = if end == order.len() { LIMIT } else {
+            beat + 0.5 * std.f64.max(0.0, xs[order[end]].start - beat - MIN_LENGTH)
+        }
+        start = std.f64.clamp(start, lo, hi)
+        for k in first..end {
+            let i = order[k]
+            out[i].start = start
+            out[i].velocity = std.f64.clamp(xs[i].velocity + change, 0.0, 1.0)
+            let pitch = xs[i].pitch.to_u64()
+            let prev = last[pitch]
+            if prev < xs.len() && xs[prev].start + xs[prev].length <= beat && out[prev].start + out[prev].length > start {
+                out[prev].length = std.f64.max(MIN_LENGTH, start - out[prev].start)
+            }
+            last[pitch] = i
+        }
+        first = end
+    }
+    out
+}
+
+/// Calculated bar shapes. The first two give straight timing and a two-to-one swing.
+pub const GROOVE_NAMES: [str; 14] = [
+    "Straight", "Swing", "Light swing", "Deep swing", "Early pairs", "Late pairs",
+    "Push", "Lay back", "Rising", "Falling", "Backbeat", "Triplet accents", "Wave", "Reverse wave",
+]
+
+/// Build an editable preset for the requested bar length and division count.
+pub fn groove_preset(index: u32, beats: f64, count: u64) -> Groove fails { Invalid } {
+    let step = spacing(beats, count)?
+    if index.to_u64() >= GROOVE_NAMES.len() { fail .BadSetting }
+    let steps: Vec<Option<Feel>> = []
+    for i in 0..count {
+        let odd = (i % 2).to_f64()
+        let pair = ((i / 2) % 2).to_f64()
+        let phase = i.to_f64() / count.to_f64()
+        let wave = std.f64.sin(phase * std.f64.TAU)
+        let (delay, strength): (f64, f64) = match index {
+            0 => (0.0, 0.75)
+            1 => (odd / 3.0, 0.90 - 0.25 * odd)
+            2 => (odd / 6.0, 0.85 - 0.15 * odd)
+            3 => (odd * 0.42, 0.95 - 0.40 * odd)
+            4 => (-0.1 * pair, 0.7 + 0.2 * pair)
+            5 => (0.1 * pair, 0.9 - 0.2 * pair)
+            6 => (-0.08, 0.85)
+            7 => (0.08, 0.7)
+            8 => (0.0, 0.5 + 0.5 * phase)
+            9 => (0.0, 1.0 - 0.5 * phase)
+            10 => (0.05 * odd, 0.6 + 0.4 * odd)
+            11 => (0.0, if i % 3 == 0 { 1.0 } else { 0.55 })
+            12 => (0.12 * wave, 0.75 + 0.2 * wave)
+            _ => (-0.12 * wave, 0.75 - 0.2 * wave)
+        }
+        steps.push(.Some(Feel { shift: delay * step, strength }))
+    }
+    Groove { beats, steps: move steps }
+}
