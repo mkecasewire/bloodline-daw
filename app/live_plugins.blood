@@ -106,10 +106,11 @@ pub fn Model.live_plugins(mut m: Model, track: u32, strip: ableton.Strip, before
     put_plugins(mut m, track, label, strip.devices, conversions, false, mut order, mut report)
 }
 
-priv fn PluginOrder.next(mut order: PluginOrder) -> u64 {
-    let ahead = if order.seen < order.before.len() { order.before[order.seen] } else { order.natives }
-    order.seen += 1
-    std.num.min(ahead, session.MAX_EFFECTS) + order.added
+priv fn PluginOrder.position(order: PluginOrder) -> u64 {
+    if order.seen >= order.before.len() { return order.natives + order.added }
+    let ahead = order.before[order.seen]
+    if ahead >= session.MAX_EFFECTS { return session.MAX_EFFECTS }
+    ahead + order.added
 }
 
 priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {
@@ -156,7 +157,8 @@ priv fn put_plugins(mut m: Model, track: u32, label: str, devices: [ableton.Devi
                     rack: bool, mut order: PluginOrder, mut report: Vec<str>) {
     for d in devices {
         if d.plugin is .Some(p) {
-            let at = order.next()
+            let at = order.position()
+            order.seen += 1
             let (plugin, on, reason) = match_plugin(m.vst, p, d.on, rack, conversions)
             if m.song.import_plugin(track, plugin, at, on).is_none() { reason = "left out, no room or invalid data" }
             else { order.added += 1 }
