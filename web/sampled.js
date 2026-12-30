@@ -54,7 +54,7 @@ async function riffChunks(file, from, to) {
 /** Reads all of an SF2 file but its recordings: `tables` is the file without them, for `app_sampled_open`. */
 export async function readSf2(file) {
   const head = await view(file, 0, 12)
-  if (tag(head, 0) !== 'RIFF' || tag(head, 8) !== 'sfbk') throw Error('This is not an SF2 or SF3 file.')
+  if (tag(head, 0) !== 'RIFF' || tag(head, 8) !== 'sfbk') throw Error('This is not an SF2 file or an SF3 file.')
   const parts = {}
   let lists
   for (const list of await riffChunks(file, 12, file.size)) {
@@ -96,11 +96,15 @@ async function sf2Audio(file, { at, fine }, { at: first, frames, rate }) {
 /**
  * A compressed recording of an SF3 file, which is an Ogg Vorbis file of its own, as `{ file, rate, frames }`. What comes after its last whole
  * page is cut off, because the tables of some files end a byte late. Undefined if it is something else.
+ *
+ * The mark for the end of the stream goes too: Chrome drops up to 512 frames too many at the mark if the recording is under a second,
+ * and a loop often ends there. Without it all browsers decode to the end of the last block, and `decodePacked` cuts at `frames`.
  */
 async function packedAudio(file, { at, end }, { at: first, bytes }) {
   const data = await view(file, at + first, Math.min(end, at + first + bytes))
   if (data.byteLength < 58 || tag(data, 29) !== 'vorb' || data.getUint8(39) !== 1) return undefined
   let to = 0
+  let last = 0
   let frames = 0
   while (to + 27 <= data.byteLength && tag(data, to) === 'OggS') {
     const parts = data.getUint8(to + 26)
@@ -110,17 +114,31 @@ async function packedAudio(file, { at, end }, { at: first, bytes }) {
     if (next > data.byteLength) break
     // How many frames there are up to here; -1 where none ends.
     if (data.getInt32(to + 10, true) >= 0) frames = Math.max(frames, data.getUint32(to + 6, true) + data.getInt32(to + 10, true) * 2 ** 32)
+    last = to
     to = next
   }
   const rate = data.getUint32(40, true)
   if (!frames || !rate) return undefined
+  data.setUint8(last + 5, data.getUint8(last + 5) & ~4)
+  data.setUint32(last + 22, 0, true)
+  data.setUint32(last + 22, pageSum(new Uint8Array(data.buffer, last, to - last)), true)
   return { file: new File([data.buffer.slice(0, to)], 'recording.ogg', { type: 'audio/ogg' }), rate, frames }
 }
 
+/** The checksum of an Ogg page, with 0 in the place where it goes (RFC 3533: CRC-32 with the polynomial 04c11db7). */
+function pageSum(page) {
+  let sum = 0
+  for (const byte of page) {
+    sum ^= byte << 24
+    for (let bit = 0; bit < 8; bit++) sum = sum < 0 ? (sum << 1) ^ 0x04c11db7 : sum << 1
+  }
+  return sum >>> 0
+}
+
 /** Decodes one. The rate in the tables counts, also where the Ogg file has another. */
-async function decodePacked({ file, rate: own }, rate, decode) {
+async function decodePacked({ file, rate: own, frames }, rate, decode) {
   const sample = await decode(file)
-  return { rate: Math.round((sample.rate * rate) / own), channels: sample.channels.slice(0, 1) }
+  return { rate: Math.round((sample.rate * rate) / own), channels: [sample.channels[0].subarray(0, Math.round((frames * sample.rate) / own))] }
 }
 
 /**

@@ -377,6 +377,15 @@ async function openOldSong() {
   await download(() => key('s', CTRL), 'Old.bloodline')
 }
 
+/** An SF3 file, whose recording only a browser can decode. */
+async function openCompressed() {
+  await startOver()
+  await box('Load the demo song')
+  await page.drop(fileURLToPath(new URL('tone.sf3', import.meta.url)), 700, 300)
+  const p = await stored('the compressed instrument', p => p.tracks[0]?.instrument?.samples.length === 1)
+  assert(p.tracks[0].instrument.params.includes(0.45), 'Expected the end of the loop, in seconds, near the end of the recording')
+}
+
 /** Another kind of song: from a template, with what the first one does not use. */
 async function secondSong() {
   await click('Project menu')
@@ -542,7 +551,7 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong,
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed,
     secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, launchSet, changeSet, recordOver, sameSet]) {
     await step()
     console.log('Passed:', step.name)

@@ -131,14 +131,18 @@ function lost(before, after, at = '') {
   return isDeepStrictEqual(before, after) ? [] : [`${at} is ${JSON.stringify(after)} instead of ${JSON.stringify(before)}`]
 }
 
-// Instruments of recordings have 9 more settings since version 48. They stand in front of the zones, so `lost` cannot see them as new.
+// Instruments of recordings began with 4 settings, had 13 since version 48, and now have 37. The new ones stand in front of the zones,
+// which are rows of 38 numbers, so `lost` cannot see them as new.
 const SAMPLED = 110
-const withSampled = (song) => song.version >= 48 ? song : {
+const withSampled = (song) => ({
   ...song,
-  project: { ...song.project, tracks: song.project.tracks.map((track) => track.instrument?.kind !== SAMPLED ? track : {
-    ...track, instrument: { ...track.instrument, params: track.instrument.params.toSpliced(4, 0, ...Array(9).fill(0)) },
+  project: { ...song.project, tracks: song.project.tracks.map((track) => {
+    if (track.instrument?.kind !== SAMPLED) return track
+    const { params } = track.instrument
+    const had = params.length % 38
+    return { ...track, instrument: { ...track.instrument, params: params.toSpliced(had, 0, ...Array(37 - had).fill(0)) } }
   }) },
-}
+})
 
 /** Repeatable numbers from 0 to 1. */
 function random(seed) {

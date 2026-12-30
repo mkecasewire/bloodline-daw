@@ -283,3 +283,26 @@ test "crossfades scale what a key plays, whatever the setting Velocity is" {
     let i = with_zones([multisample.Zone { velocity_fade: .Some(line), ..flat(3) }])
     assert i.set(SAMPLED_VELOCITY, 0.0) && i.note_on(60, 0.5) && about(level_after(mut i, 4000).0, 0.4 * 64.0 / 127.0)
 }
+
+test "the filters and fades of a file sound the same at every block size and stay finite with wild settings" {
+    let bank = Vec.from_fn(4) { i => sine(110.0 * (i + 1).to_f64(), 48_000.0, 9000, 0.4) }
+    let fade = multisample.Crossfade { in_low: 0.1, in_high: 0.9, out_low: 1.0, out_high: 1.0 }
+    for kind in [multisample.FilterKind.Comb, .LowShelf, .HighShelf, .Band1, .Notch1, .All1] {
+        let moving: Option<multisample.Filter> = .Some(multisample.Filter { kind, cutoff: 900.0, resonance: 9.0, gain: 9.0, depth: 2400.0, envelope: multisample.Envelope { decay: 0.2, sustain: 0.3 } })
+        let want: Vec<f32> = []
+        for block in [128u64, 1, 7, 4096] {
+            let i = with_zones([multisample.Zone { filter: moving.clone(), velocity_fade: .Some(fade), ..busy(1) }])
+            let out: Vec<f32> = []
+            for k in 0..3u32 {
+                assert i.note_on(45 + 7 * k, 0.3 * (k + 1).to_f64()) && i.set(SAMPLED_SLIDER, 0.3 * k.to_f64())
+                out.append_copy(play_bank(mut i, bank, 1111, block))
+            }
+            if block == 128 { want = move out } else { assert out == want }
+        }
+        for (cutoff, resonance, gain, depth) in [(100_000.0f64, 100.0f64, 100.0f64, 12000.0f64), (1.0, 0.0, -100.0, -12000.0), (1.0, 100.0, 100.0, 12000.0)] {
+            let i = with_zones([multisample.Zone { filter: .Some(multisample.Filter { kind, cutoff, resonance, gain, depth }), ..flat(0) }])
+            for key in [0u32, 127] { assert i.note_on(key, 1.0) }
+            for x in play(mut i, tape(), 20_000) { assert x.is_finite() }
+        }
+    }
+}

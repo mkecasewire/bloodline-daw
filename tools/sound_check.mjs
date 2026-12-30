@@ -30,6 +30,7 @@ const songs = [
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
   { name: 'Seek', live: true, seek: 0.5 },
+  { name: 'Recorded instrument', seconds: 0.5, instrument: true },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]
 
@@ -70,6 +71,16 @@ function audio(song, rate) {
   const frames = Math.round(rate * (song.seconds ?? 1))
   const tone = (hz) => Float32Array.from({ length: frames }, (_, i) => 0.4 * Math.cos(2 * Math.PI * hz * i / rate))
   return song.stereo ? [tone(173), tone(311)] : [tone(173)]
+}
+
+// An SFZ instrument as songs saved it with 13 settings: two loudnesses with a filter, an LFO, a slider and the pitch envelope.
+function instrument(id, sample) {
+  const zone = (soft, loud, cutoff) => [
+    0, 0, 127, soft, loud, 60, 0, 100, 0, 0, 2, 0.05, 0.4, 1, 0, 1, 2, 0, 0.01, 0, 0.1, 0.5, 0.2, 0, 0, 1, 0, 0, 1, cutoff, 6, 1200, 0, 0.1, 0, 0, 1, 0,
+    -1, 7, 8, 300, 12, 0.2, 20, 6, 24, 40, 100, 1, 101, 4, 103, 2400, ...Array(22).fill(0),
+  ]
+  const settings = [0, 1, 1, 0.5, 0, 0.3, ...Array(7).fill(0)]
+  return { id, kind: 110, on: true, samples: [sample], params: [...settings, ...zone(0, 63, 900), ...zone(64, 127, 2500)] }
 }
 
 function arrange(project, song) {
@@ -130,6 +141,13 @@ function prepare({ app, engine, wasm }, song) {
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (song.instrument) {
+      const { project } = saved, [track] = project.tracks, [clip] = project.clips
+      track.instrument = instrument(project.next_id++, clip.sample)
+      // Start, length, key, velocity and mute of each note.
+      saved.notes = [{ id: 900, notes: [[0, 1, 60, 0.3, 0], [0.5, 1, 72, 0.9, 0], [1, 0.5, 48, 0.6, 0]].flat() }]
+      Object.assign(clip, { sample: 900, dur: 2, tempo: 60 })
+    }
     const plan = load(saved)
     let edit
     if (song.edit) {

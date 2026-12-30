@@ -202,9 +202,11 @@ Groups, sends and keys together may not go round in a circle (code 8).
 
 The rows of an SF2 or SFZ instrument: a zone begins with the number of its recording. A row that begins with -1 adds up to
 18 settings to the zone before it, each as an id and a value: LFOs, the pitch envelope, playing styles, controllers. A row
-that begins with -2 belongs to the instrument: its first playing style, a slider or a style, with the name as character codes.
+that begins with -2 belongs to the instrument: its first playing style, a slider or a style with the name as character codes, or a
+quarter of a curve for controllers, 32 of its 128 points.
 Rows that a zone does not need are left out, so an instrument from before version 48 has only zones and sounds as it did.
-`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and eight sliders.
+`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and 32 sliders.
+Songs from before have 4 settings, or 13 with eight sliders; the count is what the length leaves over 38, and loading fills them up to 37.
 
 ## Groups, returns, sends and takes in `session`
 
@@ -1039,7 +1041,7 @@ app_touch(h, on: bool)                           larger targets in the launcher,
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
 app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to a Scala file, with an empty `kbm` if it has no keyboard map
-app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON; bytes needed, 0 once cancelled
+app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON, with `bytes` for one of an SF3 file (Ogg Vorbis); bytes needed, 0 once cancelled
 app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
 app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song

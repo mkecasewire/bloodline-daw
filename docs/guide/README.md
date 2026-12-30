@@ -116,7 +116,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
 - Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
-- Compressed SoundFonts (SF3), encrypted instruments, comb or shelf filters, and editing zones in SF2/SFZ files are not supported.
+- Encrypted instruments, equalisers and effects set in the file, and editing zones in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).

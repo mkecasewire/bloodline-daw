@@ -110,7 +110,7 @@ pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones 
 the song, and lyrics go to the notes beside the song. Other controllers do not
 carry over. A song holds up to 200,000 notes.
 
-If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+If you use a SoundFont (`.sf2` or `.sf3`), its panel opens after the import. Choose the file if it is not
 open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
 file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
