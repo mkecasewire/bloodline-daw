@@ -308,6 +308,10 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
     if value < 0.0 { return "\u{2212}${short_number(-value, 0)}" }
+    if catalog.is_note_effect(kind) && catalog.param(kind, index) is .Some(p) {
+        if kind == catalog.NOTE_SCALE && index == catalog.SCALE_SCALE && value == catalog.SCALE_OWN.to_f64() { return "Own notes" }
+        if note_choice_name(p.name, value) is .Some(name) { return name }
+    }
     if kind == catalog.AMP {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }

@@ -668,7 +668,6 @@ priv fn scale_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
     for (index, name) in put { x.put(d, index, name, 0.0) { v => v } }
     // The range counts keys, so with none of them nothing changes.
     let low = setting_of(d, "Lowest") ?? 0.0
-    let count = setting_of(d, "Range") ?? 128.0
     x.put(d, catalog.SCALE_HIGH, "Range", 128.0) { v => low + v - 1.0 }
     let folds = is_on(d, "Fold")
     let map = [i.to_f64() + 1.0 for i in 0..12u64]

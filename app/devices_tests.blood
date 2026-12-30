@@ -307,5 +307,6 @@ test "the offset of an arpeggiator has a menu with numbers below zero" {
     r.m.menu = .Choice { index: notefx.ARP_OFFSET, x: 300.0, y: 300.0 }
     r.redraw()
     assert r.m.choices(notefx.ARP_OFFSET) == 17.0
-    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && note_choice_name("Repeats", 0.0) == .Some("Endless")
+    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
+    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
 }
