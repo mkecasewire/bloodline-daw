@@ -285,6 +285,39 @@ async function reload() {
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
 }
 
+/** All songs go into one file and come back beside themselves, with the same sound. */
+async function backUp() {
+  const panel = (work) => until(`the backup panel with ${work.slice(0, 200)}`, () => page.run(`(() => { const panel = document.getElementById('backup'); return panel && (${work}) })()`))
+  const button = (label) => panel(`[...panel.querySelectorAll('button')].find(b => b.textContent === '${label}' && !b.disabled && (b.click(), true))`)
+  const says = (text) => panel(`panel.querySelector('[data-status]').textContent.includes('${text}')`)
+  const songs = () => page.run(`(async () => {
+    const { openStore } = await import('./store.js')
+    const store = await openStore(() => {})
+    const found = []
+    for (const { id } of await store.songs()) {
+      const { json, samples, missing } = await store.wholeSong(id)
+      const parts = [json, ...[...samples.values()].flatMap(({ channels }) => channels)]
+      const sums = await Promise.all(parts.map(async (part) => new Uint32Array(await crypto.subtle.digest('SHA-256', part)).join()))
+      found.push([missing, samples.size, ...sums].join(' '))
+    }
+    return found.sort()
+  })()`)
+  const before = await songs()
+  // Nobody could press the buttons of a save dialog here.
+  await page.run('delete window.showSaveFilePicker')
+  await click('Project menu')
+  await click('Back up all songs…')
+  const file = await download(() => button('Back up'), 'All.bloodbackup')
+  await says(`Backed up ${before.length} of ${before.length} songs`)
+  await button('Close')
+  await page.drop(file, 700, 300)
+  await panel(`panel.querySelectorAll('li').length === ${before.length} && [...panel.querySelectorAll('li input')].every(box => box.checked || (box.click(), true))`)
+  await button('Bring back')
+  await says(`Brought back ${before.length} of ${before.length} songs`)
+  await button('Close')
+  assert.deepEqual(await songs(), [...before, ...before].sort(), 'Expected every song twice')
+}
+
 /** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
 async function openOldSong() {
   await startOver()
@@ -300,7 +333,7 @@ async function openOldSong() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, openOldSong]) {
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, openOldSong]) {
     await step()
     console.log('Passed:', step.name)
   }

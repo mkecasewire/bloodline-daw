@@ -111,7 +111,11 @@ export function openBackup({ songs, last, remind, onRemind, manyFiles, save, rea
     }, true)
     go.disabled = !songs.length
     button('Bring songs back…', () => picker.click())
-    button('Close', () => panel.close())
+    button('Close', () => {
+      panel.close()
+      // The event for that comes later, perhaps after a file that should open the panel again.
+      panel.remove()
+    })
     ;(go.disabled ? buttons.children[1] : go).focus()
   }
 

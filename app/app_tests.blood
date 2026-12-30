@@ -3546,8 +3546,6 @@ test "all songs are backed up from the menu, the list of songs and an empty song
     r.press_button("Back up all…")
     assert asked(mut r) == "197:0" && r.m.menu is .None
     let empty = Rig.empty()
-    empty.m.backup = "No backup yet"
-    empty.redraw()
     empty.press_button("Back up all songs…")
     assert asked(mut empty) == "197:0"
 }
