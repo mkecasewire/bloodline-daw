@@ -186,8 +186,9 @@ pub fn draw_take_panel(mut v: ui.View<Msg>, m: Model) {
     let clip = m.take_clip()
     let h = if clip is .Some(c) { 154.0 + std.num.min(TAKES_SHOWN, if c.takes is .Some(x) { x.count.to_u64() } else { 0 }).to_f64() * TAKE_ROW_H } else { 80.0 }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    // Low, because it is used together with the lanes.
     let left = std.f64.max(0.0, m.w - HEADS_W - TAKES_W - 10.0)
-    let pad = ui.Insets { left: left.to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let pad = ui.Insets { left: left.to_f32(), top: std.f64.max(0.0, m.h - m.status_h() - m.detail_h() - h - 8.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("take-panel", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(TAKES_W), h: px(h), style: frame }) { mut v =>
