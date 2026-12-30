@@ -18,7 +18,7 @@ priv struct Tap {
 
 // Short plans carry all the controls but may not change the routing graph.
 priv fn same_material(a: Plan, b: Plan) -> bool {
-    if a.material != b.material || a.devices != b.devices { return false }
+    if a.material != b.material || a.bpm != b.bpm || a.devices != b.devices { return false }
     if a.tracks.len() != b.tracks.len() || a.sends.len() != b.sends.len() { return false }
     for i in 0..a.tracks.len() {
         let x = a.tracks[i]
