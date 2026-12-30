@@ -14,9 +14,21 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<!-- What stands after the colon is never read. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Bloodline Companion</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bloodline-companion</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
-	<!-- No icon in the Dock. The helpers are this program too. -->
+	<!-- No icon in the Dock for the helpers, which are this program too. The companion itself asks for one. -->
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>

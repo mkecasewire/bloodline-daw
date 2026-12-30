@@ -12,8 +12,8 @@ cmake -S companion -B out/companion                      # on Windows, with Visu
 cmake --build out/companion --config Release
 ```
 
-On a Mac this makes `Bloodline Companion.app`. It finds plugins, plays through them and shows their windows, but has no window of its
-own yet, and does not read files. Plugins for Intel only are listed as failed.
+On a Mac this makes `Bloodline Companion.app`. It does not read files yet, so Live sets and folders of
+sounds are not found. Plugins for Intel only are listed as failed.
 
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
 that, Linux builds a program of its own, which only says that it is not ready yet.
@@ -30,8 +30,7 @@ and `test/mac.mjs`.
 Start `BloodlineCompanion.exe`. Serve the repository's folder, for example with `python -m http.server 4173 --bind 127.0.0.1`,
 and open <http://localhost:4173/tools/pages/plugins.html>.
 
-On a Mac, start `"out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion" --log` in a terminal. It prints the code for pairing there, as
-long as it has no window.
+On a Mac, start `Bloodline Companion.app`. With `--log` behind the program inside it, the code for pairing is printed too.
 
 ## Test
 
@@ -40,8 +39,8 @@ Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the
 side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
 
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
-`node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. The parts about files and about starting by
-address are left out until macOS has them.
+`node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. The parts about files, with
+the questions for them, are left out until macOS has them. The last part opens `bloodline-companion:`, so no other copy of the companion may be registered.
 
 ## The search for Live sets
 
@@ -53,5 +52,8 @@ drives, the one with Windows last, each level of folders before the next, so tha
 The list of plugins, the paired pages and whether they may find Live sets are in `%LOCALAPPDATA%\Bloodline Companion`, on a Mac in
 `~/Library/Application Support/Bloodline Companion`. On Windows, each start also tells Windows,
 for this user alone, that the address `bloodline-companion:` opens this program (`HKEY_CURRENT_USER\Software\Classes\bloodline-companion`),
-so that Bloodline can start it. Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
+so that Bloodline can start it. On a Mac the address stands in the program's `Info.plist`, and each start tells macOS where the program is. To take that back,
+delete the program, or run
+`/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u <path to the .app>`.
+Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
 Media Technologies GmbH.

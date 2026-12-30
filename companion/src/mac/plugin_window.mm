@@ -1,5 +1,5 @@
 // The window around a plugin's view on macOS. A Mac counts in points on every screen, and so does the plugin, so nobody is told a scale.
-#import <Cocoa/Cocoa.h>
+#include "system.h"
 #include "../platform.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include <unistd.h>
@@ -13,8 +13,7 @@ namespace { class Window; }
 @property (nonatomic) Window* owner;
 @end
 
-/** Copying, pasting and undoing by keys goes through a menu on a Mac, even where nobody opens it. */
-static void make_menu () {
+void make_menu () {
 	if (NSApp.mainMenu) return;
 	NSMenu* bar = [NSMenu new];
 	auto add = [bar] (NSString* title) {

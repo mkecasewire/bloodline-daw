@@ -1,30 +1,17 @@
-// The start of the companion on macOS. It has no window of its own yet, so `--log` is the only way to see the pairing code.
-#import <Cocoa/Cocoa.h>
+// The start of the companion on macOS.
+#include "system.h"
 #include "../companion.h"
+#include <cerrno>
 #include <csignal>
 #include <poll.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
-/** macOS slows down programs without a visible window, and the sound with them. */
-static id keep_awake () {
+id keep_awake () {
 	return [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Bloodline is connected"];
 }
-
-void show_status (const Shown&) {
-	static id awake;
-	bool connected = status ().pages > 0;
-	if (connected && !awake) awake = keep_awake ();
-	if (!connected && awake) {
-		[NSProcessInfo.processInfo endActivity:awake];
-		awake = nil;
-	}
-}
-// Without a window nobody can be asked.
-bool ask_user (const std::string&) { return false; }
-void tell_user (const std::string&) {}
-std::string choose_folder (const std::string&) { return ""; }
 
 /** Nothing on a Mac ends helpers when the companion ends, so each one watches its pipe. This works even if the plugin hangs. */
 static void end_with_companion (Stream in) {
@@ -63,6 +50,12 @@ static int run_as_helper (Pipe& pipe, const std::vector<std::string>& arguments)
 	return result;
 }
 
+/** False if this user runs the companion already. macOS takes the lock back when this program ends, however that happens. */
+static bool is_first () {
+	int folder = open (data_folder ().c_str (), O_RDONLY | O_CLOEXEC);
+	return !flock (folder, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK;
+}
+
 static int run_companion (bool log) {
 	// Each open plugin needs two, and macOS allows only 256 at first.
 	rlimit files {};
@@ -70,11 +63,21 @@ static int run_companion (bool log) {
 	files.rlim_cur = std::min<rlim_t> (4096, files.rlim_max);
 	setrlimit (RLIMIT_NOFILE, &files);
 
+	if (!is_first ()) {
+		show_other_window ();
+		return 0;
+	}
 	start_main ();
+	make_window ();
 	if (!start_companion (log)) {
-		fputs ("Another program is using the connection that Bloodline needs (port 47813).\n", stderr);
+		[NSApp activateIgnoringOtherApps:YES];
+		tell_user ("Another program is using the connection that Bloodline needs (port 47813).");
 		return 1;
 	}
+	// Lets the page start this program by the address `bloodline-companion:`, which stands in Info.plist. At every start, so that it
+	// follows the program when it is moved.
+	LSRegisterURL ((__bridge CFURLRef) NSBundle.mainBundle.bundleURL, true);
+	show_window ();
 	run_main ();
 	return 0;
 }
