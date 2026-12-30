@@ -900,7 +900,7 @@ test('alloc OOM during buffer resize in encodeFlacSample and decodeFlacSample ne
         return engineX.bl_flac_dec_take(h, ptr, cap)
       },
     })
-    assert.throws(() => decodeFlacSample(t.wrapped, encoded), /Out of memory/)
+    assert.throws(() => decodeFlacSample(t.wrapped, { ...encoded, frameSizes: undefined }), /Out of memory/)
     assert.equal(t.allocCount(), 4)
     assert.deepEqual(t.freeErrors, [])
     assert.equal(t.live.size, 0)
@@ -983,3 +983,261 @@ test('synchronous postMessage throw on first message does not poison sentWasm or
   }
 })
 
+test('bl_flac_fdec_* and bl_flac_take_sizes validate handles, inputs and frame integrity without trapping', () => {
+  const x = engineX
+  const engineHandle = x.bl_open(48000)
+  const encHandle = x.bl_flac_open(48000, 2, 16)
+  const decHandle = x.bl_flac_dec_open()
+  try {
+    for (const bad of [0n, 1n, 999999n, engineHandle, decHandle]) {
+      assert.equal(x.bl_flac_take_sizes(bad, 0, 0), 0)
+      assert.equal(x.bl_flac_fdec_frame_f32(bad, 0, 0, 0, 0, 0), -1)
+      assert.equal(x.bl_flac_fdec_close(bad), 0)
+    }
+    assert.equal(x.bl_flac_fdec_open(0, 0), 0n)
+    const badHdrPtr = alloc(x, 43)
+    assert.equal(x.bl_flac_fdec_open(badHdrPtr, 41), 0n)
+    assert.equal(x.bl_flac_fdec_open(badHdrPtr, 43), 0n)
+    x.blood_free(badHdrPtr, 43)
+
+    const sample = musicalPcm(12000, { channels: 2, bits: 16, scale: 'pow2' })
+    const encoded = compressAndVerify(x, sample)
+    assert.ok(encoded)
+    assert.ok(encoded.frameSizes instanceof Uint32Array)
+    assert.ok(encoded.frameSizes.length >= 2)
+    let sum = 42
+    for (const s of encoded.frameSizes) sum += s
+    assert.equal(sum, encoded.data.byteLength)
+
+    // Bit-exact round-trip through frame-indexed decode for 16-bit pow2, 16-bit asym, 24-bit pow2, mono & 4-ch.
+    for (const cfg of [
+      { channels: 1, bits: 16, scale: 'pow2' },
+      { channels: 2, bits: 16, scale: 'pow2' },
+      { channels: 2, bits: 16, scale: 'asym' },
+      { channels: 2, bits: 24, scale: 'pow2' },
+      { channels: 4, bits: 24, scale: 'pow2' },
+    ]) {
+      const s = musicalPcm(10000, cfg)
+      const e = compressAndVerify(x, s)
+      assert.ok(e && e.frameSizes instanceof Uint32Array && e.frameSizes.length >= 2)
+      const got = decodeFlacSample(x, e)
+      assert.ok(sameFloatBits(s, got), `indexed decode bit-exact for ${JSON.stringify(cfg)}`)
+      // Legacy FLAC record without frameSizes still decodes bit-identically via streaming fallback.
+      const { frameSizes: _drop, ...legacy } = e
+      const gotLegacy = decodeFlacSample(x, legacy)
+      assert.ok(sameFloatBits(s, gotLegacy), `legacy fallback bit-exact for ${JSON.stringify(cfg)}`)
+    }
+
+    // Corrupted frameSizes table is rejected cleanly.
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: new Uint32Array(0) }), /Invalid FLAC frame size/)
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: [100] }), /Invalid FLAC frame size/)
+    const zeroSize = encoded.frameSizes.slice()
+    zeroSize[0] = 0
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: zeroSize }), /Invalid FLAC frame size/)
+    const shortSum = encoded.frameSizes.slice()
+    shortSum[0] -= 1
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: shortSum }), /do not match/)
+    const longSum = encoded.frameSizes.slice()
+    longSum[0] += 1
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: longSum }), /exceed/)
+    const badSplit = encoded.frameSizes.slice()
+    badSplit[0] += 1
+    badSplit[1] -= 1
+    assert.throws(() => decodeFlacSample(x, { ...encoded, frameSizes: badSplit }), /damaged/)
+
+    // Corrupted payload byte inside a frame fails CRC validation cleanly.
+    const damaged = encoded.data.slice()
+    damaged[42 + Math.floor(encoded.frameSizes[0] / 2)] ^= 0xff
+    assert.throws(() => decodeFlacSample(x, { ...encoded, data: damaged }), /damaged/)
+
+    // Out-of-order frame (second frame passed first) is rejected cleanly.
+    const hdrPtr = alloc(x, 42)
+    new Uint8Array(x.memory.buffer, hdrPtr, 42).set(encoded.data.subarray(0, 42))
+    const h = x.bl_flac_fdec_open(hdrPtr, 42)
+    x.blood_free(hdrPtr, 42)
+    assert.notEqual(h, 0n)
+    const f1Start = 42 + encoded.frameSizes[0]
+    const f1Len = encoded.frameSizes[1]
+    const pktPtr = alloc(x, f1Len)
+    new Uint8Array(x.memory.buffer, pktPtr, f1Len).set(encoded.data.subarray(f1Start, f1Start + f1Len))
+    const outPtr = alloc(x, 8192 * 4)
+    // Bad scale mode rejected.
+    assert.equal(x.bl_flac_fdec_frame_f32(h, pktPtr, f1Len, 2, outPtr, 8192), -1)
+    // Frame index mismatch rejected (and sticky).
+    assert.equal(x.bl_flac_fdec_frame_f32(h, pktPtr, f1Len, 0, outPtr, 8192), -1)
+    x.blood_free(pktPtr, f1Len)
+    x.blood_free(outPtr, 8192 * 4)
+    assert.equal(x.bl_flac_fdec_close(h), 1)
+    assert.equal(x.bl_flac_fdec_close(h), 0)
+  } finally {
+    x.bl_close(engineHandle)
+    x.bl_flac_close(encHandle)
+    x.bl_flac_dec_close(decHandle)
+  }
+})
+
+test('createFlacStorage decodes across a bounded parallel worker pool with error isolation and idle termination', async () => {
+  const wasmBytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+  const samples = Array.from({ length: 6 }, (_, i) => musicalPcm(8192, { bits: 16, freq: 180 + i * 30 }))
+  const encoded = samples.map((s) => compressAndVerify(engineX, s))
+  const OriginalWorker = globalThis.Worker
+  const workers = []
+  const busyWorkers = new Set()
+  let maxActive = 0
+
+  globalThis.Worker = class PoolMockWorker {
+    constructor() {
+      this.x = null
+      this.terminated = false
+      workers.push(this)
+    }
+    postMessage(data) {
+      busyWorkers.add(this)
+      if (busyWorkers.size > maxActive) maxActive = busyWorkers.size
+      setTimeout(() => {
+        busyWorkers.delete(this)
+        if (this.terminated) return
+        try {
+          if (data.wasm) this.x = instantiate(new WebAssembly.Module(data.wasm))
+          const result = decodeFlacSample(this.x, data.record)
+          this.onmessage?.({ data: { seq: data.seq, ok: true, result } })
+        } catch (error) {
+          this.onmessage?.({ data: { seq: data.seq, ok: false, message: error.message } })
+        }
+      }, 15)
+    }
+    terminate() { this.terminated = true }
+  }
+
+  try {
+    const flac = createFlacStorage(
+      async () => wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength),
+      { poolSize: 3, idleMs: 30 },
+    )
+    const results = await Promise.all(encoded.map((e) => flac.decode({ ...e, data: e.data.slice(), frameSizes: e.frameSizes.slice() })))
+    assert.equal(workers.length, 3, 'pool must cap workers at poolSize')
+    assert.equal(maxActive, 3, 'all 3 workers must run concurrently')
+    for (let i = 0; i < samples.length; i++) assert.ok(sameFloatBits(samples[i], results[i]))
+
+    // A failing decode rejects only its own promise and does not break the pool.
+    await assert.rejects(flac.decode({ ...encoded[0], frameSizes: new Uint32Array([1]) }), /do not match/)
+    const recovered = await flac.decode({ ...encoded[0], data: encoded[0].data.slice(), frameSizes: encoded[0].frameSizes.slice() })
+    assert.ok(sameFloatBits(samples[0], recovered))
+
+    // Idle termination reclaims all decode workers after idleMs.
+    await new Promise((r) => setTimeout(r, 60))
+    assert.ok(workers.every((w) => w.terminated), 'idle decode workers must terminate after idleMs')
+
+    flac.close()
+  } finally {
+    globalThis.Worker = OriginalWorker
+  }
+})
+
+test('createAudio prefetches upcoming samples in parallel ahead of upload() without delaying the first sample', async () => {
+  const { createAudio } = await import('./audio.js')
+  const OriginalAudioContext = globalThis.AudioContext
+  const OriginalAudioWorkletNode = globalThis.AudioWorkletNode
+  const OriginalFetch = globalThis.fetch
+  const OriginalDocument = globalThis.document
+  const wasmBytes = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+
+  let nodeInstance = null
+  const startedOrder = []
+  const beganOrder = []
+  const resolvers = new Map()
+  let inFlightLoads = 0
+  let maxInFlightLoads = 0
+
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(wasmBytes.byteOffset, wasmBytes.byteOffset + wasmBytes.byteLength) })
+  globalThis.AudioContext = class FakeContext {
+    constructor() {
+      this.sampleRate = 48000
+      this.state = 'running'
+      this.destination = {}
+      this.audioWorklet = { addModule: async () => {} }
+    }
+    addEventListener() {}
+    resume() { return Promise.resolve() }
+  }
+  globalThis.AudioWorkletNode = class FakeWorkletNode {
+    constructor() {
+      nodeInstance = this
+      this.port = {
+        onmessage: null,
+        postMessage: (msg) => {
+          if (msg.type === 'begin') {
+            beganOrder.push(msg.id)
+            queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
+          } else if (msg.type === 'write') {
+            queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
+          }
+        },
+      }
+    }
+    connect() {}
+    disconnect() {}
+  }
+
+  try {
+    const sampleIds = [1, 2, 3, 4, 5, 6]
+    const plan = new Float64Array(20 + sampleIds.length)
+    plan[1] = 120
+    plan[11] = sampleIds.length
+    plan[14] = 1 // whole plan
+    sampleIds.forEach((id, i) => { plan[20 + i] = id })
+    const reports = []
+    const audio = createAudio({
+      store: {
+        sample: (id) => {
+          startedOrder.push(id)
+          inFlightLoads++
+          if (inFlightLoads > maxInFlightLoads) maxInFlightLoads = inFlightLoads
+          return new Promise((resolve) => {
+            resolvers.set(id, (val) => {
+              inFlightLoads--
+              resolve(val)
+            })
+          })
+        },
+      },
+      readPlan: () => plan,
+      onState: () => {},
+      onSound: () => {},
+      report: (msg) => reports.push(msg),
+      onPreview: () => {},
+      onEngineError: (err) => { throw err },
+    })
+
+    audio.gesture()
+    audio.planChanged()
+    await new Promise((r) => setTimeout(r, 20))
+
+    // First sample started immediately alongside bounded parallel prefetches (up to 4).
+    assert.equal(startedOrder[0], 1, 'first sample must start immediately')
+    assert.ok(startedOrder.length >= 2 && startedOrder.length <= 4, `expected bounded prefetch (got ${startedOrder.length})`)
+    assert.ok(maxInFlightLoads <= 4, 'prefetch window must stay bounded')
+
+    // Finish sample 2 before sample 1: upload order must still begin with sample 1!
+    const mk = () => ({ rate: 48000, channels: [new Float32Array(128), new Float32Array(128)] })
+    if (resolvers.has(2)) resolvers.get(2)(mk())
+    await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(beganOrder, [], 'upload must wait for sample 1 before uploading sample 2')
+
+    // Resolve sample 1 -> upload begins with 1 then 2, and remaining samples prefetch in order.
+    for (let i = 1; i <= 6; i++) {
+      while (!resolvers.has(i)) await new Promise((r) => setTimeout(r, 5))
+      if (i !== 2) resolvers.get(i)(mk())
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.deepEqual(beganOrder, [1, 2, 3, 4, 5, 6], 'samples must upload in order')
+    assert.deepEqual(reports, [])
+    assert.ok(nodeInstance)
+  } finally {
+    globalThis.AudioContext = OriginalAudioContext
+    globalThis.AudioWorkletNode = OriginalAudioWorkletNode
+    globalThis.fetch = OriginalFetch
+    globalThis.document = OriginalDocument
+  }
+})

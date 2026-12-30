@@ -284,22 +284,59 @@ pub fn bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64 {
     if t.confidence < SURE { 0.0 } else { std.f64.round(t.bpm * 100.0) / 100.0 }
 }
 
-// Bounds buffered FLAC bytes and samples per call so undrained streams cannot exhaust memory.
+// Bounds buffered FLAC bytes, samples per call, and tracked frame sizes so undrained streams cannot exhaust memory.
 priv const MAX_FLAC_BUF: u64 = 64 * 1024 * 1024
 priv const MAX_FLAC_SAMPLES: u64 = 1_048_576
+priv const MAX_FLAC_SIZES: u64 = 262_144
+priv const MAX_FLAC_FRAMES: u64 = 68_719_476_735
+priv const INV_32768_F32: f32 = 1.0f32 / 32768.0f32
+priv const INV_32767_F32: f32 = 1.0f32 / 32767.0f32
+priv const INV_8388608_F32: f32 = 1.0f32 / 8388608.0f32
 
 priv struct FlacState {
-    enc: Option<flac_stream.Encoder>
+    enc: Option<flac.Encoder>
+    channels: u64
+    bits: u32
+    full: u64
+    pcm: Vec<u8>
+    packet: Vec<u8>
     buf: Vec<u8>
+    sizes: Vec<u32>
     header: [u8; 42]
     done: bool = false
+}
+
+priv fn flac_flush_block(mut f: FlacState) -> bool {
+    let held = std.mem.replace(mut f.enc, .None)
+    let .Some(enc) = move held else { return false }
+    let done = try enc.encode_frame_into(f.pcm, mut f.packet)
+    f.enc = .Some(move enc)
+    f.pcm.clear()
+    if done.is_err() { return false }
+    if f.sizes.len() < MAX_FLAC_SIZES { f.sizes.push(f.packet.len().to_u32()) }
+    f.buf.append_copy(f.packet)
+    true
 }
 
 /// Opens a streaming FLAC encoder for 8000..=192000 Hz, 1..=8 channels and 16 or 24 bits; 0 on failure.
 @export("bl_flac_open")
 pub fn bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64 {
-    let .Some(enc) = flac_stream.Encoder.new(rate, channels, bits) else { return 0 }
-    std.hot.box_new<FlacState>(FlacState { enc: .Some(move enc), buf: [], header: [0u8; 42], done: false })
+    if rate < 8000 || rate > 192000 || channels == 0 || channels > 8 || (bits != 16 && bits != 24) { return 0 }
+    let format = flac.Format { sample_rate: rate, channels: channels.to_u8(), bits_per_sample: bits.to_u8() }
+    let .Ok(enc) = try flac.Encoder.new(format) else { return 0 }
+    let full = enc.block_size() * (channels * bits / 8).to_u64()
+    std.hot.box_new<FlacState>(FlacState {
+        enc: .Some(move enc),
+        channels: channels.to_u64(),
+        bits,
+        full,
+        pcm: [],
+        packet: [],
+        buf: [],
+        sizes: [],
+        header: [0u8; 42],
+        done: false,
+    })
 }
 
 /// Encodes interleaved signed integer samples into the encoder's buffer; false on bad handle or input.
@@ -308,11 +345,21 @@ pub fn bl_flac_write(handle: u64, samples: [i32]) -> bool {
     let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return false }
     defer { std.hot.box_put<FlacState>(handle, move f) }
     if f.done || f.buf.len() >= MAX_FLAC_BUF || samples.len() > MAX_FLAC_SAMPLES { return false }
-    let held = std.mem.replace(mut f.enc, .None)
-    let .Some(enc) = move held else { return false }
-    let ok = enc.write(samples, mut f.buf)
+    if samples.len() % f.channels != 0 { return false }
+    let top = 1i32 << (f.bits.to_i32() - 1)
+    if samples.any({ x => x < -top || x >= top }) { return false }
+    let held_enc = std.mem.replace(mut f.enc, .None)
+    let .Some(enc) = move held_enc else { return false }
+    let held = enc.info().samples_per_channel + enc.block_size()
     f.enc = .Some(move enc)
-    ok
+    if samples.len() / f.channels > MAX_FLAC_FRAMES - std.num.min(held, MAX_FLAC_FRAMES) { return false }
+    for x in samples {
+        if f.bits == 16 { f.pcm.push_u16_le(x.to_u16()) } else { f.pcm.push_u24_le(x.to_u32() & 0xff_ffff) }
+        if f.pcm.len() == f.full {
+            if !flac_flush_block(mut f) { return false }
+        }
+    }
+    true
 }
 
 /// Finishes a FLAC stream, flushing its final block and saving its 42-byte header.
@@ -321,10 +368,12 @@ pub fn bl_flac_finish(handle: u64) -> bool {
     let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return false }
     defer { std.hot.box_put<FlacState>(handle, move f) }
     if f.done || f.buf.len() >= MAX_FLAC_BUF { return false }
+    if !f.pcm.is_empty() {
+        if !flac_flush_block(mut f) { return false }
+    }
     let held = std.mem.replace(mut f.enc, .None)
     let .Some(enc) = move held else { return false }
-    let end = (move enc).finish(mut f.buf)
-    f.header = end.header
+    f.header = enc.stream_header()
     f.done = true
     true
 }
@@ -338,6 +387,19 @@ pub fn bl_flac_take(handle: u64, mut out: [u8]) -> u32 {
     if need > 0 && out.len() >= need {
         for i in 0..need { out[i] = f.buf[i] }
         f.buf.clear()
+    }
+    need.to_u32()
+}
+
+/// Takes buffered FLAC frame byte lengths; returns count waiting, copying and clearing only if `out` holds them.
+@export("bl_flac_take_sizes")
+pub fn bl_flac_take_sizes(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return 0 }
+    defer { std.hot.box_put<FlacState>(handle, move f) }
+    let need = f.sizes.len()
+    if need > 0 && out.len() >= need {
+        for i in 0..need { out[i] = f.sizes[i] }
+        f.sizes.clear()
     }
     need.to_u32()
 }
@@ -471,6 +533,91 @@ pub fn bl_flac_dec_take(handle: u64, mut out: [i32]) -> u32 {
 /// Frees a FLAC decoder and its buffers.
 @export("bl_flac_dec_close")
 pub fn bl_flac_dec_close(handle: u64) -> bool { std.hot.try_box_drop<FlacDecState>(handle) }
+
+priv struct FlacFrameDecState {
+    dec: Option<flac.Decoder>
+    pcm: Vec<u8>
+    bits: u32
+    width: u64
+    min_block: u64
+    count: u64 = 0
+    frames: u64 = 0
+    last: bool = false
+    failed: bool = false
+}
+
+/// Opens a frame-indexed FLAC decoder from a 42-byte `fLaC` + STREAMINFO header (16 or 24 bits); 0 on failure.
+@export("bl_flac_fdec_open")
+pub fn bl_flac_fdec_open(header: [u8]) -> u64 {
+    if header.len() != 42 { return 0 }
+    let .Ok(dec) = try flac.Decoder.from_stream_header(header) else { return 0 }
+    let info = dec.info()
+    let bits = info.format.bits_per_sample.to_u32()
+    let channels = info.format.channels.to_u32()
+    if (bits != 16 && bits != 24) || channels == 0 || channels > 8 { return 0 }
+    let min_block = std.bytes.load_u16_be(header, 8).to_u64()
+    std.hot.box_new<FlacFrameDecState>(FlacFrameDecState {
+        dec: .Some(move dec),
+        pcm: [],
+        bits,
+        width: (bits / 8).to_u64(),
+        min_block,
+    })
+}
+
+/// Decodes one known-length FLAC frame directly to interleaved f32 (scale 0 pow2, 1 asym 16-bit); returns sample count or -1.
+@export("bl_flac_fdec_frame_f32")
+pub fn bl_flac_fdec_frame_f32(handle: u64, packet: [u8], scale: u32, mut out: [f32]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<FlacFrameDecState>(handle) else { return -1 }
+    defer { std.hot.box_put<FlacFrameDecState>(handle, move d) }
+    if d.failed || d.last || packet.is_empty() || scale > 1 || (scale == 1 && d.bits != 16) { return -1 }
+    let held = std.mem.replace(mut d.dec, .None)
+    let .Some(dec) = move held else {
+        d.failed = true
+        return -1
+    }
+    let result = try dec.decode_frame_into(packet, mut d.pcm)
+    d.dec = .Some(move dec)
+    let .Ok(found) = result else {
+        d.failed = true
+        return -1
+    }
+    let expected: flac.FramePosition = match found.position {
+        .Frame(_) => .Frame(d.count)
+        .Sample(_) => .Sample(d.frames)
+    }
+    if found.position != expected {
+        d.failed = true
+        return -1
+    }
+    let width = d.width
+    let samples = d.pcm.len() / width
+    if samples > out.len() || samples > 2_147_483_647 {
+        d.failed = true
+        return -1
+    }
+    let pcm = d.pcm.view_of()
+    if width == 2 {
+        if scale == 0 {
+            for i in 0..samples { out[i] = std.bytes.load_i16_le(pcm, i * 2).to_f32() * INV_32768_F32 }
+        } else {
+            for i in 0..samples {
+                let v = std.bytes.load_i16_le(pcm, i * 2).to_i32()
+                out[i] = v.to_f32() * (if v < 0 { INV_32768_F32 } else { INV_32767_F32 })
+            }
+        }
+    } else {
+        for i in 0..samples { out[i] = std.bytes.load_i24_le(pcm, i * 3).to_f32() * INV_8388608_F32 }
+    }
+    d.last = found.samples_per_channel < d.min_block
+    d.count += 1
+    d.frames += found.samples_per_channel
+    samples.to_i32()
+}
+
+/// Frees a frame-indexed FLAC decoder and its buffers.
+@export("bl_flac_fdec_close")
+pub fn bl_flac_fdec_close(handle: u64) -> bool { std.hot.try_box_drop<FlacFrameDecState>(handle) }
 
 /// Opens a streaming `convert.Dither` for 16 or 24 bits (mode 0 round, 1 triangular, 2 shaped); 0 on failure.
 @export("bl_dither_open")

@@ -332,6 +332,10 @@ const CALLS = {
     bl_flac_dec_info: ['h', 'ids'],
     bl_flac_dec_take: ['h', 'ids'],
     bl_flac_dec_close: ['h'],
+    bl_flac_take_sizes: ['h', 'ids'],
+    bl_flac_fdec_open: ['text'],
+    bl_flac_fdec_frame_f32: ['h', 'text', 'channel', 'out'],
+    bl_flac_fdec_close: ['h'],
   },
   app: {
     app_revision: ['h'],

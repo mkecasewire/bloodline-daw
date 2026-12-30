@@ -11,7 +11,7 @@ globalThis.onmessage = ({ data }) => {
     if (!exports) throw Error('FLAC worker has no audio engine')
     if (type === 'compress') {
       const result = compressAndVerify(exports, data.sample)
-      const transfer = result ? [result.data.buffer] : []
+      const transfer = result ? [result.data.buffer, result.frameSizes.buffer] : []
       globalThis.postMessage({ seq, ok: true, result }, transfer)
     } else if (type === 'decode') {
       const result = decodeFlacSample(exports, data.record)

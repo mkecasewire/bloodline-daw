@@ -11,6 +11,7 @@ Package {
         Dep { name: "fx", caps: [.Fs] },
         Dep { name: "synth", caps: [.Fs] },
         Dep { name: "launch", caps: [] },
+        Dep { name: "flac", source: .Blood, caps: [] },
         Dep { name: "flac_stream", caps: [] },
         Dep { name: "convert", caps: [.Fs] },
         Dep { name: "sounds", caps: [.Fs] },
