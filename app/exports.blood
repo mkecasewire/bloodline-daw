@@ -71,6 +71,14 @@ pub fn app_import_feed(handle: u64, id: u32, left: [f32], right: [f32]) -> bool 
     s.model.song.feed_sample(id, left, right)
 }
 
+/// Notes the tempo recognised in a sample, before `app_import_end`. False if there is no such sample or tempo.
+@export("app_import_tempo")
+pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.set_sample_bpm(id, bpm)
+}
+
 /// Places a complete sample where it was dropped; a negative x means wherever fits best.
 @export("app_import_end")
 pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {

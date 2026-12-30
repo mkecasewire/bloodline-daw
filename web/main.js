@@ -199,7 +199,11 @@ async function importFiles(files, x, y) {
       const sample = await audio.decode(file).catch(() => {
         throw Error('the browser cannot read this kind of file')
       })
-      const id = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, sample)
+      const name = file.name.replace(/\.[^.]+$/, '') || file.name
+      const [id, bpm] = await Promise.all([importSample(name, sample), findTempo(sample)])
+      if (bpm) ui.exports.app_import_tempo(ui.handle, id, bpm)
+      // Before the app adds its own message about the tempo.
+      status('')
       if (!ui.exports.app_import_end(ui.handle, id, x, y)) {
         ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')
@@ -207,9 +211,8 @@ async function importFiles(files, x, y) {
       store.putSample(id, sample)
       ui.wake()
     } catch (error) {
-      show(`${file.name} was not imported: ${error.message}.`)
-    } finally {
       status('')
+      show(`${file.name} was not imported: ${error.message}.`)
     }
   }
 }
@@ -297,9 +300,9 @@ async function buildLiveSet() {
   const { needs, found } = liveSet
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
-  const worker = new Worker(new URL('./warp-worker.js', import.meta.url), { type: 'module' })
+  const worker = new URL('./warp-worker.js', import.meta.url)
   try {
-    worker.postMessage({ wasm: await loadEngine() })
+    const wasm = await loadEngine()
     let count = 0
     for (const [index, file] of found) {
       status(`Importing ${file.name} (${++count} of ${found.size})…`)
@@ -313,7 +316,7 @@ async function buildLiveSet() {
         })
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
-          const played = source.map.length ? await warpAway(worker, source, sample) : sample
+          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
           ids[i] = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, played)
           samples.set(ids[i], played)
         }
@@ -330,27 +333,40 @@ async function buildLiveSet() {
     for (const id of samples.keys()) exports.app_import_cancel(handle, id)
     throw error
   } finally {
-    worker.terminate()
     status('')
   }
 }
 
-function warpAway(worker, source, sample) {
-  return new Promise((resolve, reject) => {
-    worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve({ rate: sample.rate, channels: data.channels }))
-    worker.onerror = (event) => reject(Error(event.message || 'its audio could not be converted'))
-    worker.postMessage({ source, sample })
-  })
-}
-
 async function synthesise(rate) {
   const wasm = await loadEngine()
-  const worker = new Worker(new URL('./demo-worker.js', import.meta.url), { type: 'module' })
+  const url = new URL('./demo-worker.js', import.meta.url)
+  return ask(url, { wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
+}
+
+/** The tempo of decoded audio, or 0. An import never fails for lack of one. */
+async function findTempo({ rate, channels }) {
+  try {
+    // Two minutes from the middle tell as much as a whole recording, and are quicker to copy.
+    const most = 120 * rate
+    const from = Math.max(0, Math.floor((channels[0].length - most) / 2))
+    const parts = channels.map((data) => data.slice(from, from + most))
+    const wasm = await loadEngine()
+    const url = new URL('./tempo-worker.js', import.meta.url)
+    return await ask(url, { wasm, channels: parts, rate }, parts.map((data) => data.buffer))
+  } catch (error) {
+    console.warn('The tempo was not recognised.', error)
+    return 0
+  }
+}
+
+/** Starts a worker for one question and returns its answer. */
+async function ask(url, question, transfer = []) {
+  const worker = new Worker(url, { type: 'module' })
   try {
     return await new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message || 'its loops could not be made'))
-      worker.postMessage({ wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
+      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.postMessage(question, transfer)
     })
   } finally {
     worker.terminate()

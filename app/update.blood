@@ -77,6 +77,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
         .LoopSelection => loop_selection(mut m)
         .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
+        .Tap => {
+            let now = m.clock.now
+            m.tap(now)
+        }
         .ToggleFollow => {
             m.follow = !m.follow
             m.follow_paused = false
@@ -88,6 +92,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Undo => { let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
+        .UseTempo { bpm } => m.use_tempo(bpm)
+        .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Duplicate => {
             if m.range is .Some(r) {
                 let made = m.song.duplicate_range(r.tracks, r.from, r.to)

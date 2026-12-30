@@ -1,16 +1,7 @@
-// Converts the audio of an imported Live set away from the page. The first message brings the engine's bytes.
+// Converts the audio of an imported Live set away from the page, which would otherwise freeze for seconds.
 import { instantiate, warp } from './wasm.js'
 
-let x
 onmessage = ({ data: { wasm, source, sample } }) => {
-  if (wasm) {
-    x = instantiate(new WebAssembly.Module(wasm))
-    return
-  }
-  try {
-    const channels = warp(x, source, sample)
-    postMessage({ channels }, channels.map((data) => data.buffer))
-  } catch (error) {
-    postMessage({ error: error.message })
-  }
+  const channels = warp(instantiate(new WebAssembly.Module(wasm)), source, sample)
+  postMessage(channels, channels.map((data) => data.buffer))
 }

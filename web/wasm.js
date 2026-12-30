@@ -121,6 +121,11 @@ export function warp(x, { map, semitones }, { rate, channels }) {
 }
 
 /** Synthesises one of the demo song's loops, as two channels. Takes up to a second. */
+/** The tempo in beats per minute, or 0 if there is no clear one. */
+export function recogniseTempo(x, channels, rate) {
+  return lend(x, [channels[0], channels[1] ?? channels[0]], (left, n, right, m) => x.bl_tempo(left, n, right, m, rate))
+}
+
 export function demoLoop(x, index, bpm, rate) {
   const frames = x.bl_demo_sample(index, bpm, rate, 0, 0, 0, 0) >>> 0
   if (!frames) throw Error(`There is no demo loop ${index} at ${bpm} bpm and ${rate} Hz`)

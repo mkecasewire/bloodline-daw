@@ -1,0 +1,93 @@
+namespace fx
+
+/// A signal whose peak level is `level` on every frame.
+priv fn square(frames: u64, level: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames { xs.push((if i / 24 % 2 == 0 { level } else { -level }).to_f32()) }
+    xs
+}
+
+/// The textbook curve: dB out for dB in, with a quadratic knee.
+priv fn textbook(input: f64, threshold: f64, ratio: f64, knee: f64) -> f64 {
+    let over = input - threshold
+    if 2.0 * over < -knee { return input }
+    if 2.0 * over.abs() <= knee && knee > 0.0 {
+        return input + (1.0 / ratio - 1.0) * (over + knee / 2.0) * (over + knee / 2.0) / (2.0 * knee)
+    }
+    threshold + over / ratio
+}
+
+test "steady levels follow the textbook curve, through the knee" {
+    let cases = [(-20.0f64, 4.0f64, 0.0f64), (-20.0, 4.0, 12.0), (-40.0, 20.0, 6.0), (-10.0, 1.5, 24.0), (-30.0, 1.0, 6.0)]
+    for c in cases {
+        let (threshold, ratio, knee) = c
+        for input in [-60.0f64, -45.0, -31.0, -25.0, -20.0, -17.0, -10.0, -4.0, 0.0, 12.0] {
+            let d = device(COMPRESSOR, RATE, [
+                (COMP_THRESHOLD, threshold), (COMP_RATIO, ratio), (COMP_KNEE, knee), (COMP_ATTACK, 1.0), (COMP_RELEASE, 50.0),
+            ])
+            let (l, r) = both(mut d, square(4800, std.f64.pow(10.0, input / 20.0)))
+            let want = textbook(input, threshold, ratio, knee)
+            assert (db(peak(l[4000..]).to_f64()) - want).abs() < 0.001
+            assert l == r
+            assert (d.reduction().to_f64() - (input - want)).abs() < 0.001
+        }
+    }
+}
+
+test "a tone is turned down by its peak level" {
+    let d = device(COMPRESSOR, RATE, [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 4.0), (COMP_KNEE, 0.0), (COMP_RELEASE, 300.0)])
+    let (l, _) = both(mut d, sine(48_000, 1000.0, 1.0, 48_000.0))
+    // 0 dB in is 20 dB over, so 5 dB over comes out: -15 dB.
+    assert (db(peak(l[40_000..]).to_f64()) + 15.0).abs() < 0.1
+}
+
+/// Frames until the reduction has covered 63.2% of the way from `from` to `to`.
+priv fn frames_to_63(mut d: Device, level: f64, from: f64, to: f64) -> u64 {
+    let n: u64 = 0
+    while n < 400_000 {
+        let _ = both(mut d, [level.to_f32()])
+        n += 1
+        if (d.reduction().to_f64() - from) / (to - from) >= 0.6321205588 { break }
+    }
+    n
+}
+
+test "attack and release take the time that is set" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for ms in [5.0f64, 30.0, 200.0] {
+            let d = device(COMPRESSOR, rate.to_f32(), [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 2.0), (COMP_KNEE, 0.0), (COMP_ATTACK, ms)])
+            // Full scale is 20 dB over, so 10 dB come off.
+            let took = frames_to_63(mut d, 1.0, 0.0, 10.0).to_f64()
+            assert (took - ms * rate / 1000.0).abs() <= 1.0
+
+            let e = device(COMPRESSOR, rate.to_f32(), [
+                (COMP_THRESHOLD, -20.0), (COMP_RATIO, 2.0), (COMP_KNEE, 0.0), (COMP_ATTACK, 0.1), (COMP_RELEASE, ms),
+            ])
+            let _ = both(mut e, square(9600, 1.0))
+            let freed = frames_to_63(mut e, 0.0, 10.0, 0.0).to_f64()
+            // The attack stage follows 0.1 ms behind.
+            assert (freed - (ms + 0.1) * rate / 1000.0).abs() <= 2.0
+        }
+    }
+}
+
+test "both channels are turned down by the louder one" {
+    let d = device(COMPRESSOR, RATE, [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 4.0), (COMP_KNEE, 0.0)])
+    let left = square(24_000, 0.01)
+    let right = square(24_000, 1.0)
+    play(mut d, mut left, mut right, 128)
+    assert (db(peak(left[20_000..]).to_f64()) + 55.0).abs() < 0.01
+    assert (db(peak(right[20_000..]).to_f64()) + 15.0).abs() < 0.01
+}
+
+test "makeup raises the wet sound and mix blends in the dry" {
+    let base: Vec<(u64, f64)> = [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 4.0), (COMP_KNEE, 0.0), (COMP_MAKEUP, 6.0)]
+    let wet = device(COMPRESSOR, RATE, base)
+    let (l, _) = both(mut wet, square(24_000, 1.0))
+    assert (db(peak(l[20_000..]).to_f64()) + 9.0).abs() < 0.01
+    let half = device(COMPRESSOR, RATE, base)
+    assert half.set(COMP_MIX.to_u32(), 50.0)
+    let (h, _) = both(mut half, square(24_000, 1.0))
+    let want = 0.5 + 0.5 * std.f64.pow(10.0, -9.0 / 20.0)
+    assert (peak(h[20_000..]).to_f64() - want).abs() < 0.0005
+}
