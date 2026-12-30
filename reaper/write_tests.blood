@@ -7,7 +7,7 @@ priv fn sound(path: str) -> OutSound { .Audio { path: path.clone(), offset: 0.0,
 
 test "tracks, folders and items are the same after reading them back" {
     let song = OutSong {
-        bpm: 90.0, beats_per_bar: 3, loop_on: true, loop_start: 2.0, loop_end: 4.0, master_gain: 0.625
+        bpm: 90.0, numerator: 6, denominator: 8, loop_on: true, loop_start: 2.0, loop_end: 4.0, master_gain: 0.625
         regions: [OutRegion { start: 0.0, end: 2.0, name: "Verse \"1\"", colour: 0xff8000 }, OutRegion { start: 2.0, end: 6.0, name: "Chorus", colour: 0 }]
         tracks: [
             OutTrack { name: "Drums", colour: 0x123456, gain: 0.75, pan: -0.25, solo: true }
@@ -20,7 +20,7 @@ test "tracks, folders and items are the same after reading them back" {
         ]
     }
     let s = back(song)?
-    assert s.bpm == 90.0 && s.beats_per_bar == 3 && s.loop_on && s.loop_start == 3.0 && s.loop_end == 6.0 && s.master_gain == 0.625
+    assert s.bpm == 90.0 && s.numerator == 6 && s.denominator == 8 && s.loop_on && s.loop_start == 3.0 && s.loop_end == 6.0 && s.master_gain == 0.625
     assert [t.name.clone() for t in s.tracks] == ["Drums", "Kit", "Kick", "Bass"]
     assert [t.parent for t in s.tracks] == [.None, .Some(0), .Some(1), .None]
     assert [t.folder for t in s.tracks] == [true, true, false, false]
@@ -84,8 +84,8 @@ test "sends, envelopes and the delay of a track" {
 }
 
 test "changes of tempo and meter" {
-    let text = write(OutSong { bpm: 120.0, tempos: [OutTempo { at: 0.0, bpm: 120.0, beats: 4 }, OutTempo { at: 2.0, bpm: 120.0, slides: true }, OutTempo { at: 3.5, bpm: 90.0, beats: 3 }] })
-    assert text.contains("  <TEMPOENVEX\n    ACT 1 -1\n    PT 0 120 1 262148 0 1\n    PT 2 120 0\n    PT 3.5 90 1 262147 0 1\n  >\n")
+    let text = write(OutSong { bpm: 120.0, tempos: [OutTempo { at: 0.0, bpm: 120.0, beats: 4 }, OutTempo { at: 2.0, bpm: 120.0, slides: true }, OutTempo { at: 3.5, bpm: 90.0, beats: 3 }, OutTempo { at: 5.0, bpm: 90.0, beats: 7, value: 8 }] })
+    assert text.contains("  <TEMPOENVEX\n    ACT 1 -1\n    PT 0 120 1 262148 0 1\n    PT 2 120 0\n    PT 3.5 90 1 262147 0 1\n    PT 5 90 1 524295 0 1\n  >\n")
     let _ = read(std.bytes.of_str(text))?
 }
 

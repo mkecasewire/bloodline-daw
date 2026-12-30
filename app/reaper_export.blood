@@ -230,14 +230,15 @@ priv fn tree_order(p: session.Project) -> Vec<(u64, u64)> {
 // The tempo, meter, loop and parts of the song.
 priv fn Model.reaper_time(m: Model) -> reaper.OutSong {
     let p = m.song.project()
-    let song = reaper.OutSong { bpm: p.bpm.start(), beats_per_bar: p.beats_per_bar.at(0.0), loop_on: p.loop_on }
+    let first = p.beats_per_bar.change(0.0)
+    let song = reaper.OutSong { bpm: p.bpm.start(), numerator: first.beats, denominator: first.value, loop_on: p.loop_on }
     song.loop_start = p.bpm.between(0.0, p.loop_start)
     song.loop_end = p.bpm.between(0.0, p.loop_end)
     if !(p.bpm.is_steady() && p.beats_per_bar.is_steady()) { song.tempos = reaper_tempos(p) }
     for i in 0..p.markers.len() {
         let x: view session.Marker = p.markers[i]
         // The last part lasts to the end of the song, but at least a bar.
-        let end = if i + 1 < p.markers.len() { p.markers[i + 1].beat } else { std.f64.max(p.length(), x.beat + p.beats_per_bar.at(x.beat).to_f64()) }
+        let end = if i + 1 < p.markers.len() { p.markers[i + 1].beat } else { std.f64.max(p.length(), x.beat + p.beats_per_bar.at(x.beat)) }
         song.regions.push(reaper.OutRegion {
             start: p.bpm.between(0.0, x.beat), end: p.bpm.between(0.0, end), name: x.name.clone(), colour: TRACK_COLOURS[(x.colour % session.PALETTE_SIZE).to_u64()]
         })
@@ -248,16 +249,16 @@ priv fn Model.reaper_time(m: Model) -> reaper.OutSong {
 // Our tempo slides evenly over beats and REAPER's evenly over time, so a slide becomes short pieces.
 priv fn reaper_tempos(p: session.Project) -> Vec<reaper.OutTempo> {
     let points = p.bpm.points()
-    let beats: Vec<(f64, u32)> = []
+    let beats: Vec<(f64, Option<session.Signature>)> = []
     for i in 0..points.len {
-        beats.push((points[i].beat, 0))
+        beats.push((points[i].beat, .None))
         if i + 1 == points.len || !points[i + 1].ramp { continue }
         let (a, b) = (points[i], points[i + 1])
         let by = (b.bpm - a.bpm) / ((a.bpm + b.bpm) / 2.0)
         let n = std.f64.clamp(std.f64.ceil(std.f64.sqrt(p.bpm.between(a.beat, b.beat) * by * by / (12.0 * DRIFT_S))), 1.0, MOST_SLIDES).to_u64()
-        for k in 1..n { beats.push((a.beat + (b.beat - a.beat) * k.to_f64() / n.to_f64(), 0)) }
+        for k in 1..n { beats.push((a.beat + (b.beat - a.beat) * k.to_f64() / n.to_f64(), .None)) }
     }
-    for x in p.beats_per_bar.signatures() { beats.push((p.beats_per_bar.beat_of(x.bar.to_f64()), x.beats)) }
+    for x in p.beats_per_bar.signatures() { beats.push((p.beats_per_bar.beat_of(x.bar.to_f64()), .Some(x))) }
     beats.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<reaper.OutTempo> = []
     let last: f64 = -1.0
@@ -266,11 +267,13 @@ priv fn reaper_tempos(p: session.Project) -> Vec<reaper.OutTempo> {
         while next < points.len && points[next].beat <= beat + 0.000001 { next += 1 }
         if beat - last <= 0.000001 {
             let n = out.len()
-            if meter != 0 { out[n - 1].beats = meter }
+            if meter is .Some(x) { out[n - 1].beats = x.beats; out[n - 1].value = x.value }
             continue
         }
         last = beat
-        out.push(reaper.OutTempo { at: p.bpm.between(0.0, beat), bpm: p.bpm.at(beat), slides: next < points.len && points[next].ramp, beats: meter })
+        let point = reaper.OutTempo { at: p.bpm.between(0.0, beat), bpm: p.bpm.at(beat), slides: next < points.len && points[next].ramp }
+        if meter is .Some(x) { point.beats = x.beats; point.value = x.value }
+        out.push(point)
     }
     out
 }

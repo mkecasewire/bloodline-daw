@@ -15,11 +15,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
-        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 150.0, 7.0 * ITEM_H) { mut v =>
-            for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
-                item(mut v, "beats", "${n}/4", 150.0, m.bars().at(m.marker).to_u64() == n, Msg.SetBeats { n: n.to_u32() })
-            } }
-            item(mut v, "changes", "Change within the song…", 150.0, false, Msg.Time { msg: .Open })
+        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 200.0, SIGNATURES_H + ITEM_H) { mut v =>
+            signature_rows(mut v, m, 200.0, false)
+            item(mut v, "changes", "Change within the song…", 200.0, false, Msg.Time { msg: .Open })
         }
         .Grid => {
             let show_sec = m.ruler.shows_seconds()
@@ -43,6 +41,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
+        .Strips => strips_menu(mut v, m)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
@@ -86,6 +85,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .PaintOut => paint_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
+        .Zones { .. } => zones_panel(mut v, m)
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .BuiltinKey => draw_builtin_keys(mut v, m)
@@ -96,6 +96,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Match => draw_match(mut v, m)
         .Tuning => draw_tuning(mut v, m)
         .SongKey => draw_song_key(mut v, m)
+        .Layers => draw_layers(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -124,6 +125,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .LoopSong => loop_song_panel(mut v, m)
         .Harmonies => harmony_panel(mut v, m)
         .Groove => groove_panel(mut v, m)
+        .Chord => draw_chord_panel(mut v, m)
+        .ChordNotes => draw_chord_notes(mut v, m)
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -315,7 +318,7 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
 pub fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - m.heads_w() + 32.0, LANES_Y + m.row_y(row) + under) }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - m.heads_w() + 32.0, m.lanes_y() + m.row_y(row) + under) }
 }
 
 /// The track colours to choose from, 66 pixels high.

@@ -39,7 +39,7 @@ priv const BEAT_WAVE_H: f64 = 84.0
 pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_gesture() }
 
 /// The project to store: a beat, voices or a groove that are only being tried are not part of it.
-pub fn Model.saved(m: Model) -> str { if m.trying_beat() || m.trying_voices() || m.trying_groove() { m.song.save_base() } else { m.song.save() } }
+pub fn Model.saved(m: Model) -> str { if m.trying_beat() || m.trying_voices() || m.trying_groove() || m.moving_notes() || m.trying_mix() { m.song.save_base() } else { m.song.save() } }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
@@ -144,7 +144,7 @@ priv struct Hit { inside: f64, dur: f64, hit: bool }
 // The slices and where `remix` finds them. A cut whose grid line is taken stays inside the slice before it.
 priv fn beat_cuts(m: Model, c: session.Clip) -> (Vec<Hit>, Vec<remix.Cut>) {
     let step = if m.slicing.beats == 0.125 { 0.125 } else { HIT_GRID }
-    let bar = m.song.project().beats_per_bar.at(c.start).to_f64()
+    let bar = m.song.project().beats_per_bar.at(c.start)
     let total = c.end(m.bpm()) - c.start
     let slices: Vec<Hit> = []
     let cuts: Vec<remix.Cut> = []
@@ -188,7 +188,7 @@ priv fn beat_steps(m: Model, cuts: [remix.Cut], total: u64) -> Vec<(u64, remix.S
     if x.fill && remix.make(cuts, total, seed + 2, remix.Settings { mode: .Fill, amount: 100 }) is .Some(steps) {
         // The last two beats, or one in a loop of up to a bar. Clips play forwards at one pitch, so of a fill they take the
         // order and the repeats.
-        let long = total.to_f64() > (m.bars().at(if m.slicing.source is .Some(c) { c.start } else { 0.0 }).to_f64() + 0.5) * UNITS
+        let long = total.to_f64() > (m.bars().at(if m.slicing.source is .Some(c) { c.start } else { 0.0 }) + 0.5) * UNITS
         let from = std.u64.saturating_sub(total, (if long { 2.0 } else { 1.0 } * UNITS).to_u64())
         let fill = with_starts(steps)
         for i in 1..out.len() { if cuts[i].grid >= from && !cuts[i].downbeat { out[i] = fill[i] } }

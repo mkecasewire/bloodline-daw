@@ -109,7 +109,7 @@ pub fn Model.list_grid(mut m: Model) {
 
 priv fn fill_grid(mut g: Grid, song: session.Session) {
     let p = song.project()
-    let bar = p.beats_per_bar.at(0.0).to_f64()
+    let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
         id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain), mute: t.mute, solo: t.solo
@@ -298,18 +298,20 @@ pub fn Model.grid_action(mut m: Model) {
     let track = if at.col < m.launch.grid.tracks.len() { m.launch.grid.tracks[at.col].id } else { 0 }
     let row = if at.row < m.launch.grid.rows.len() { m.launch.grid.rows[at.row].id } else { 0 }
     match action {
-        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.send_launch(GO, id.to_f64(), 0.0) }
+        .Launch => if m.clip_at(from) is .Some(id) { let _ = m.launch_cell(id) }
         .LaunchRow => m.launch_row(row)
         .Stop => if track != 0 {
             let stop = from is .Some(p) && m.song.cell(p.row, p.track) is .Some(c) && c.clip.is_none()
-            if m.send_launch(STOP_TRACK, track.to_f64(), 0.0) {
-                m.mark_stop(track, row, stop)
-            }
+            if m.stop_track(track) { m.mark_stop(track, row, stop) }
         }
-        .Back => if track != 0 { let _ = m.send_launch(BACK, track.to_f64(), 0.0) }
+        .Back => if track != 0 && m.send_launch(BACK, track.to_f64(), 0.0) {
+            for id in m.following_layers(track) { let _ = (m.playing(id).now != 0.0 || m.playing(id).seq != 0.0) && m.send_launch(BACK, id.to_f64(), 0.0) }
+        }
         .StopAll => if m.send_launch(STOP_ALL, 0.0, 0.0) { m.launch.stops = Map.new() }
         .BackAll => { let _ = m.send_launch(BACK_ALL, 0.0, 0.0) }
-        .Cancel => if track != 0 { let _ = m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) }
+        .Cancel => if track != 0 && m.send_launch(CANCEL, track.to_f64(), m.playing(track).seq) {
+            for id in m.following_layers(track) { let _ = m.playing(id).seq > 0.0 && m.send_launch(CANCEL, id.to_f64(), m.playing(id).seq) }
+        }
         .Details => if from is .Some(p) { m.open_cell(p) }
         .Rename => if m.clip_at(from) is .Some(id) { m.start_edit(.ClipName { id }) } else { m.notice = "Only a cell with a loop has a name." }
         .RenameRow => if row != 0 { m.start_edit(.Row { id: row }) }
@@ -381,6 +383,26 @@ fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool 
     true
 }
 
+/// Launches a cell, and with it the tracks that play the notes of its track.
+pub fn Model.launch_cell(mut m: Model, clip: u32) -> bool {
+    if !m.send_launch(GO, clip.to_f64(), 0.0) { return false }
+    for (track, cell) in m.song.layer_cells(clip) {
+        let _ = if cell == 0 { m.send_launch(STOP_TRACK, track.to_f64(), 0.0) } else { m.send_launch(GO, cell.to_f64(), 0.0) }
+        m.mark_stop(track, 0, false)
+    }
+    true
+}
+
+/// Stops a track, and with it those that play its notes.
+pub fn Model.stop_track(mut m: Model, track: u32) -> bool {
+    if !m.send_launch(STOP_TRACK, track.to_f64(), 0.0) { return false }
+    for id in m.following_layers(track) {
+        let _ = m.send_launch(STOP_TRACK, id.to_f64(), 0.0)
+        m.mark_stop(id, 0, false)
+    }
+    true
+}
+
 // Remembers which Stop cell silenced a track, for the grid to show.
 fn Model.mark_stop(mut m: Model, track: u32, row: u32, stop: bool) {
     if stop { let _ = m.launch.stops.insert(track, row) } else { let _ = m.launch.stops.remove(track) }
@@ -449,7 +471,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     let name = t.name.clone()
     let silent = t.instrument.is_none()
     m.song.begin()
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
         m.song.cancel()
         m.notice = "The project is full."

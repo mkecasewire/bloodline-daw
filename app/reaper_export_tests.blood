@@ -108,7 +108,7 @@ test "notes, tempo changes, meters, parts, lanes and sends" {
     let echo = m.song.add_return("Echo") ?? 0
     let t = m.song.add_track("Keys") ?? 0
     // Four beats at 120, then a slide to 60 until beat 12.
-    assert m.song.set_time([.{ beat: 0.0, bpm: 120.0 }, .{ beat: 4.0, bpm: 120.0 }, .{ beat: 12.0, bpm: 60.0, ramp: true }], [.{ bar: 0, beats: 4 }, .{ bar: 1, beats: 3 }])
+    assert m.song.set_time([.{ beat: 0.0, bpm: 120.0 }, .{ beat: 4.0, bpm: 120.0 }, .{ beat: 12.0, bpm: 60.0, ramp: true }], [.{ bar: 0, beats: 4 }, .{ bar: 1, beats: 7, value: 8 }])
     let id = m.song.add_note_clip(t, "Riff", 2.0, 2.0, [.{ start: 0.5, length: 1.0, pitch: 60, velocity: 1.0 }, .{ start: 1.0, length: 4.0, pitch: 67, velocity: 0.5 }]) ?? 0
     assert m.song.trim_start(id, 2.5) && m.song.set_send(t, echo, 0.5)
     assert m.song.set_lane_points(.{ track: t, target: 0, param: session.VOLUME }, [.{ beat: 0.0, value: 1.0 }, .{ beat: 4.0, value: 0.0 }])
@@ -121,7 +121,7 @@ test "notes, tempo changes, meters, parts, lanes and sends" {
     // The first note begins at the edge that was moved to it.
     assert text.contains("POSITION 1.25\n      LENGTH 0.75\n")
     assert text.contains("HASDATA 1 960 QN\n        E 0 90 3c 7f\n        E 480 90 43 40\n        E 480 80 3c 00\n        E 480 80 43 00\n        E 0 b0 7b 00\n")
-    assert text.contains("PT 0 120 1 262148 0 1\n") && text.contains("PT 2 120 0 262147 0 1\n")
+    assert text.contains("PT 0 120 1 262148 0 1\n") && text.contains("PT 2 120 0 524295 0 1\n")
     // 8 beats at 120 falling to 60 last 8 ln 2 seconds.
     assert text.contains("PT ${short_number(2.0 + 8.0 * std.f64.ln(2.0), 10)} 60 1\n")
     assert text.contains("PT 0 1 0\n      PT 2 0 0\n") && text.contains("<PANENV2\n      ACT 1 -1\n      VIS 1 1 1\n      ARM 0\n      PT 1 -0.5 0\n")

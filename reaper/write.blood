@@ -5,7 +5,8 @@ namespace reaper
 /// A song to write. Tracks stand in the order of the project.
 pub struct OutSong {
     pub bpm: f64 = 120.0
-    pub beats_per_bar: u32 = 4
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
     /// Every change of tempo or meter, from the first at 0. Empty for a song that keeps both.
     pub tempos: Vec<OutTempo> = []
     pub loop_on: bool = false
@@ -19,9 +20,10 @@ pub struct OutSong {
     pub notes: Vec<str> = []
 }
 
-/// The tempo from a second on. With `slides` it moves evenly in time to the next one. `beats` begins a meter; 0 keeps the one before.
+/// The tempo from a second on. With `slides` it moves evenly in time to the next one. `beats` notes of `1/value` begin a
+/// meter; 0 keeps the one before. The tempo always counts quarter notes.
 @derive(Copy)
-pub struct OutTempo { pub at: f64, pub bpm: f64, pub slides: bool = false, pub beats: u32 = 0 }
+pub struct OutTempo { pub at: f64, pub bpm: f64, pub slides: bool = false, pub beats: u32 = 0, pub value: u32 = 4 }
 
 /// A named part of the song. Colours are 0xRRGGBB.
 pub struct OutRegion { pub start: f64, pub end: f64, pub name: str, pub colour: u32 }
@@ -128,7 +130,7 @@ pub fn write(song: OutSong) -> str {
         for text in song.notes { for row in text.split("\n") { put(mut out, 2, "|${row.replace("\r", "")}") } }
         put(mut out, 1, ">")
     }
-    put(mut out, 1, "TEMPO ${digits(song.bpm)} ${song.beats_per_bar} 4")
+    put(mut out, 1, "TEMPO ${digits(song.bpm)} ${song.numerator} ${song.denominator}")
     put(mut out, 1, "LOOP ${flag(song.loop_on)}")
     put(mut out, 1, "SELECTION ${digits(song.loop_start)} ${digits(song.loop_end)}")
     put(mut out, 1, "SELECTION2 ${digits(song.loop_start)} ${digits(song.loop_end)}")
@@ -137,8 +139,8 @@ pub fn write(song: OutSong) -> str {
         put(mut out, 1, "<TEMPOENVEX")
         put(mut out, 2, "ACT 1 -1")
         for t in song.tempos {
-            // The quarter as the beat of the meter, and the flag that there is one.
-            let meter = if t.beats == 0 { "" } else { " ${t.beats + 4 * 65536} 0 1" }
+            // The meter as one number, and the flag that there is one.
+            let meter = if t.beats == 0 { "" } else { " ${t.beats + t.value * 65536} 0 1" }
             put(mut out, 2, "PT ${digits(t.at)} ${digits(t.bpm)} ${flag(!t.slides)}$meter")
         }
         put(mut out, 1, ">")
