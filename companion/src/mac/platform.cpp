@@ -31,6 +31,7 @@ void close_socket (Socket) {}
 
 void start_main () {}
 void post_to_main (std::function<void ()>) {}
+void post_to_main_after_drawing (int, std::function<void ()>) {}
 void do_on_main (const std::function<void ()>&) {}
 void run_main () {}
 void stop_main () {}

@@ -28,6 +28,10 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
+every piece of audio, so these are collected and shown 30 times a second. A plugin is switched off and on again only for changes that
+need it, such as another delay, not each time that one of its values or names has changed.
+
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
 Those for Linux and macOS are still empty shells.
 
@@ -43,8 +47,9 @@ Any website can try to reach a program on this computer, so every connection pas
 
 1. It listens on `127.0.0.1` only, and the `Host` header must be exactly `127.0.0.1:47813`. This stops a website that
    points its own name at this computer.
-2. The `Origin` header must be Bloodline's: `http://localhost` or `http://127.0.0.1` on any port. A published address is added
-   to the list in the source once there is one.
+2. The `Origin` header must be Bloodline's: `http://localhost` or `http://127.0.0.1` on any port, or the public website
+   `https://mkecasewire.github.io`. A browser that knows local network access also asks the user before that website may reach this
+   computer. The origin covers every page of that GitHub account, so nothing but Bloodline should be published there.
 3. The page must be **paired**. It asks, the companion shows a six-digit code in its own window, and the user types it into
    the page. The page then gets a random 256-bit key to keep. The companion keeps only the key's SHA-256 and its origin.
    Five wrong codes end pairing for a minute.

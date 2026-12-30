@@ -232,7 +232,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 56, and versions 1 to 55 still open. The number must rise with every new stored field, because
+- Saved files have version 58, and versions 1 to 55 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -406,7 +406,14 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   `Control`: the track (0 for the main track), the target (0 for the track itself, or its device or send) and the parameter.
   `control_range` says what values it takes. A plugin takes any number
   from 0 to 1 for any setting, because only the plugin knows which it has. `Lane.name` keeps what it calls the setting.
-- A point has a beat and a value. The value runs straight between points and holds before the first and after the last.
+- A point has a beat and a value. The value runs straight between points, unless the first one has a `bend`, and holds before the
+  first and after the last.
+- A `bend` b from −1 to 1 makes the line a piece of an exponential curve: after a part t of its time it has gone
+  (e^(12bt) − 1) / (e^(12b) − 1) of its way (`session/bends.blood`). A part of such a line is one too, with its share of the bend,
+  so every edit that cuts a line keeps its course (`cut_bends`), and `bend_without` says whether a point can go again.
+  A file has `bend` only where it is not 0. The engine knows none: `heard_lanes` puts at most 16 straight pieces in place of a
+  bend, within a 400th of its height, and an edit whose pieces would take a plan over 100,000 points is refused.
+  The pedal, bend and modulation of notes are points too but have no `bend`.
   Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
   kept but not used. A lane never is empty: it comes with its first point and goes with its last.
 - `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a
@@ -860,16 +867,25 @@ sample for sample. With `rings` each part is played alone until it has died away
 picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
 A new format needs its writer there and its reader in `web/tags.js`.
 
-With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for one recording at a
-time (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes the plan
-apart and writes one in which only that track has clips and notes. Everything else stays in it without a sound, so that delays
-and automation are the same in every file. A track is heard through its groups while all returns are silent. For a return, the
+With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
+track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
+the plan apart and writes one in which only that track has clips and notes. Silent strips stay in it if something depends on
+them: what the track runs through or follows, and all that others wait for, because their effects are late or they are moved in
+time (`lateTracks`, `only`). So delays and automation are the same in every file. The engine works on every strip of a plan,
+silent or not, and leaving the others out saves most of the time. A track is heard through its groups while all returns are silent. For a return, the
 tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
 track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
 differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
 A track that an effect follows plays in the file too, unheard. A clip on a group or return stands in for what reaches it,
 so it is used in the file of that group or return, and tracks are heard without it. The clip on the main track is left out.
 Any new way for one track to steer another must also be added to `readSong` and `followed`.
+
+Several files are made at once, each in a worker of its own (`web/stem-worker.js`, `web/stem-pool.js`). The export worker hands
+out the plans and recordings and writes what comes back to its place in the ZIP, so the bytes do not depend on how many work.
+`room` is how many: `workersFor` leaves one core free, or half of them while the song plays, and the page says so again when
+that changes. Together they hold at most `budget` bytes of recordings, a quarter of what Chrome gives as the memory and 1 GB
+elsewhere; a track that needs more runs alone. With one core, or where a worker cannot start, the export worker does it all. It
+also makes a file again whose worker failed. Every file is rendered twice: the first time finds the peak and where the sound ends.
 
 ## `app.wasm`
 
@@ -938,6 +954,7 @@ app_news(h, text: [u8])                          what an update added, shown in 
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
+app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish; other values query without changing
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
@@ -1013,6 +1030,12 @@ app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without 
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
+app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
+app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
+app_dawproject_build(h, ids: [u32]) -> bool      after Import only, one sample id per path, 0 to skip
+app_dawproject_export(h, mut out: [u8]) -> u32   current song as DAWproject `project.xml`
+app_dawproject_export_plan(h, mut out: [u8]) -> u32  JSON manifest of audio clips and renderable tracks for saving
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
@@ -1052,7 +1075,7 @@ choose the folder with its audio (arg 0) or take the files that have only the ri
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -1295,6 +1318,8 @@ list of `session.Point`, but no project state:
   answer the status bar and `app_cursor`.
 
 Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
+The handle that bends a line itself lies on it at half time (`AutoLane.handle_at`) and shows while the pointer is near. A click on
+the handle of a straight line still adds a point; on a bent one it waits for the second click, which makes the line straight.
 `app/lane_range.blood` works on the selected time (`AutoLane.act`): copying, scaling, mirroring and shapes, all in height, the
 place between the lowest and the highest value. `AutoLane.kept` is the copied range, which `Model.autos.kept` hands from lane to
 lane, those of the note editor too. `Model.on_lane_range` sends a command from the search to the lane that has a range.
@@ -1833,7 +1858,9 @@ Groups, returns, sends, notes, and the automation of volume, pan and sends come 
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
 lengths are read as beats, and a send's level as linear; these are guesses, because the format is not documented. A curve of
 automation is read as a Bezier curve whose control points stand in the event where it begins, and becomes straight pieces
-within a hundredth of its height. `Builder.devices` places what `live_devices` makes of a strip, as below.
+within a hundredth of its height. Where a bend of ours comes as close, the point before the pieces has it (`ableton.Point.bend`), and
+`bent_points` puts one line in their place. Curves that bend both ways, envelopes in clips and settings whose units bend the line
+keep the pieces. `Builder.devices` places what `live_devices` makes of a strip, as below.
 
 `app/live_envelopes.blood` works the envelopes inside clips into the lanes of the track, written out for each time round a
 loop, or into the gain and pitch of the clip. A set stores a level from −1 for silence to 1 for all of it, a pan from −1 to 1
@@ -1964,7 +1991,8 @@ app](design/companion.md) and gives the engine the result as a sample.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
 4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
-   together, step by step, each after those that go into it. In the first pass each level waits for the one before.
+   together, step by step, each after those that go into it. In the first pass each level waits for the one before, but the
+   tracks of one level do not wait for each other. Up to four plugins open at a time.
 5. While the user turns a knob, or moves a fader in front of a plugin, and the song plays, processing goes on without a
    new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
    heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's

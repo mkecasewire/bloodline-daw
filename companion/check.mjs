@@ -48,8 +48,12 @@ const upgrade = (more) => `GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: U
 
 // ---- Who may connect
 await until(() => connectCompanion({ Socket: page }).then((c) => c && (c.end(), true)))
-for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null'])
+for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null',
+  'http://mkecasewire.github.io', 'https://mkecasewire.github.io:444', 'https://mkecasewire.github.io.evil.test', 'https://evil.github.io'])
   assert.equal(await connectCompanion({ Socket: from(origin) }), null, origin)
+const website = await connectCompanion({ Socket: from('https://mkecasewire.github.io') })
+assert.equal(website.paired, false)
+website.end()
 const host = 'Host: 127.0.0.1:47813'
 const origin = 'Origin: http://localhost:4173'
 const [good, noOrigin, wrongHost, twoOrigins] = await Promise.all(
@@ -287,6 +291,21 @@ if (rude) {
   await never
   await play(plugin.plugin)
   step('a plugin that crashes or hangs does not disturb the others')
+}
+
+// Meters that are slow to draw must leave a plugin time for everything else in its window.
+if (rude) {
+  const { plugin: number } = await companion.open(rude.id, 48000)
+  await companion.setState(number, new TextEncoder().encode('meters'))
+  await companion.show(number)
+  const turns = () => events.filter((e) => e.event === 'edit' && e.plugin === number).length
+  const [before, end] = [turns(), Date.now() + 2000]
+  for (let at = 0; Date.now() < end; at += 256, await pause(4)) await play(number, at, noise.subarray(0, 256))
+  const during = turns() - before
+  assert.ok(during >= 15, `its window moved ${during} times in two seconds`)
+  assert.equal((await companion.settingsOf(number))[3].value, 0, 'the sound was not interrupted')
+  await companion.close(number)
+  step(`a window with slow meters moves while sound runs (${during} times in two seconds)`)
 }
 
 // The knob of the same plugin multiplies the sound, so a test can work out what a lane does.

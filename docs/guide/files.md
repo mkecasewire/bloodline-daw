@@ -8,14 +8,14 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 ## Place a recording
 
 - To line up several recordings, stop playback. Click the numbered ruler where they should
-  start. Choose **Import audio** and select the files together. They start at the marker
+  start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
 - To place a sound by hand, drop a file on a track or below the tracks to make a new one.
   Drop several files together on an existing track to put them end to end.
   Dropping a clip over another can replace the part it covers.
-- To collect sounds first, drop a whole folder, or choose **Import a folder…** in the menu beside
+- To collect sounds first, drop a whole folder, or choose **Import › Import a folder…** in the menu beside
   the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
   arrangement. The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
 
@@ -95,7 +95,7 @@ once, in the companion's window. **Forget sound folders…** there takes it back
 
 ## Import MIDI
 
-Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
+Choose **Import › Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
 with notes gets its own track. Open a clip to [edit its notes](notes.md).
 A song without clips takes over the tempo and time signature of the file, with all their changes.
 In a song with clips, the new notes follow your tempo.
@@ -117,7 +117,7 @@ Check the status line for anything left out.
 
 ## Import from Ableton Live
 
-Choose **Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
+Choose **Import › Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
 Session View, note clips, automation, your VST3 plugins and the closest effects and instruments.
 [From Ableton Live](ableton.md) explains the steps and what stays behind.
 
@@ -144,3 +144,9 @@ Render those parts to audio in REAPER first if you need their exact sound.
 Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
 deflated files and up to 512 MiB of expanded contents. For a larger collection,
 choose the project and then its audio folder.
+
+## Import a DAWproject
+
+Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to replace the open song.
+
+Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song.

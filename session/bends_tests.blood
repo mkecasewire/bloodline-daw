@@ -1,0 +1,127 @@
+/// Tests for lines that bend.
+namespace session
+
+// From 0 to 2 over beats 4 to 12, with a bend, and straight on to 1 at beat 16.
+priv fn bent_curve(bend: f64) -> Vec<Point> { [Point { beat: 4.0, value: 0.0, bend }, Point { beat: 12.0, value: 2.0 }, Point { beat: 16.0, value: 1.0 }] }
+
+// The largest distance between two curves at 1,000 places, none of which is on a jump.
+priv fn apart(a: [Point], b: [Point], from: f64, to: f64, by: f64) -> f64 {
+    let most: f64 = 0.0
+    for i in 0..1000 {
+        let beat = from + (to - from) * (i.to_f64() + 0.5) / 1000.0
+        most = std.f64.max(most, std.f64.abs(leaving(a, beat) - leaving(b, beat + by)))
+    }
+    most
+}
+
+// A random curve, with some lines that bend.
+priv fn random_bends(mut t: std.Tape, r: ControlRange) -> Vec<Point> {
+    [Point { bend: if t.bool() { 0.0 } else { t.pick(9).to_f64() / 4.0 - 1.0 }, ..x } for x in random_curve(mut t, r)]
+}
+
+priv fn bent_song() -> Session {
+    let s = fixture()
+    assert s.set_lane_points(GAIN, bent_curve(0.7))
+    s
+}
+
+test "a bend follows its formula, and the plan stays within a 400th of its height with few points" {
+    for bend in [-1.0f64, -0.6, -0.01, 0.2, 1.0] {
+        let xs = bent_curve(bend)
+        for i in 0..1001 {
+            let part = i.to_f64() / 1000.0
+            let want = 2.0 * std.f64.expm1(12.0 * bend * part) / std.f64.expm1(12.0 * bend)
+            assert std.f64.abs(leaving(xs, 4.0 + 8.0 * part) - want) < 0.000000001
+        }
+        let flat = straightened(xs)
+        assert !has_bends(flat) && in_order(flat) && flat.len() <= 18 && flat.len() == straight_count(xs)
+        assert apart(xs, flat, 4.0, 16.0, 0.0) <= 0.0025 * 2.0
+        assert std.f64.abs(bend_through(leaving(xs, 8.0) / 2.0) - bend) < 0.001 || std.f64.abs(bend) < 0.02
+    }
+    assert straightened(bent_curve(0.0)) == bent_curve(0.0) && bend_through(0.5) == 0.0 && bend_through(0.0) == 1.0 && bend_through(9.0) == -1.0
+}
+
+test "a point in the middle of a bend changes nothing until it moves" {
+    let s = fixture()
+    assert s.set_lane_points(GAIN, bent_curve(0.8))
+    let was = points_of(s, GAIN)
+    assert s.add_point(GAIN, 7.0, leaving(was, 7.0)) && points_of(s, GAIN).len() == 4
+    assert apart(was, points_of(s, GAIN), 0.0, 20.0, 0.0) < 0.000000001
+    // On the beat of a point it makes a jump, and the bend begins after that.
+    assert s.undo() && s.add_point(GAIN, 4.0, 1.0)
+    let xs = points_of(s, GAIN)
+    assert xs[0].bend == 0.0 && xs[1].bend == 0.8 && xs[1].value == 1.0
+}
+
+test "every way to edit a lane keeps its bends" {
+    let xs = bent_curve(0.7)
+    // Points that move, up and sideways.
+    let s = bent_song()
+    assert s.move_points(GAIN, [0, 1, 2], 2.0, 0.5) && [p.bend for p in points_of(s, GAIN)] == [0.7, 0.0, 0.0]
+    // Bars inserted within the bend, taken out and repeated.
+    s = bent_song()
+    assert s.ripple(.Insert, 8.0, 12.0)
+    assert apart(xs, points_of(s, GAIN), 0.0, 8.0, 0.0) < 0.000001 && apart(xs, points_of(s, GAIN), 8.0, 20.0, 4.0) < 0.000001
+    s = bent_song()
+    assert s.ripple(.Remove, 8.0, 12.0) && apart(xs, points_of(s, GAIN), 0.0, 8.0, 0.0) < 0.000001
+    s = bent_song()
+    assert s.ripple(.Repeat, 4.0, 8.0) && apart(xs, points_of(s, GAIN), 4.0, 8.0, 4.0) < 0.000001 && apart(xs, points_of(s, GAIN), 8.0, 20.0, 4.0) < 0.000001
+    // A copied range, drawing beside it and clearing beside it.
+    s = bent_song()
+    assert s.move_lane_range(GAIN, 6.0, 10.0, 20.0, true) && apart(xs, points_of(s, GAIN), 6.0, 10.0, 20.0) < 0.000001 && apart(xs, points_of(s, GAIN), 0.0, 20.0, 0.0) < 0.000001
+    s = bent_song()
+    assert s.draw_points(GAIN, curve([(6.0, 3.0), (7.0, 3.0)]), 0.0)
+    assert apart(xs, points_of(s, GAIN), 0.0, 6.0, 0.0) < 0.000001 && apart(xs, points_of(s, GAIN), 7.0, 20.0, 0.0) < 0.000001
+    s = bent_song()
+    assert s.clear_lane_range(GAIN, 10.0, 13.0) && apart(xs, points_of(s, GAIN), 0.0, 10.0, 0.0) < 0.000001
+    // Thinning.
+    assert thin_points(xs, 5.0) == [xs[0], xs[1], xs[2]]
+}
+
+test "what a clip took out of a bend and brought back is one line again" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 6.0, 10.0)
+    assert s.set_lane_points(GAIN, bent_curve(0.7))
+    assert s.duplicate_clips([a]).len() == 1
+    let xs = points_of(s, GAIN)
+    assert apart(bent_curve(0.7), xs, 0.0, 10.0, 0.0) < 0.000001 && apart(bent_curve(0.7), xs, 6.0, 10.0, 4.0) < 0.000001
+    // No point is left at the edge of the first clip, where the line only goes on.
+    assert !xs.view_of().any({ p => p.beat == 6.0 })
+}
+
+test "a plan and a render have straight pieces, and a file keeps the bend and refuses a wrong one" {
+    let s = fixture()
+    assert s.set_lane_points(GAIN, bent_curve(0.0))
+    let plain = s.save()
+    assert !plain.contains("\"bend\"")
+    let none: [f64; 0] = []
+    let few = s.plan(0.0, mut none)
+    assert s.set_lane_points(GAIN, bent_curve(0.7)) && s.plan(0.0, mut none) == few + 2 * (straight_count(bent_curve(0.7)) - 3)
+    let text = s.save()
+    let other = Session.new()
+    other.load(std.bytes.of_str(text)) catch { LoadError { .. } => { assert false } }
+    assert points_of(other, GAIN) == bent_curve(0.7)
+    for wrong in ["1.5", "-7", "1e300"] {
+        let refused = false
+        other.load(std.bytes.of_str(std.text.replace(text, "\"bend\":0.7", "\"bend\":$wrong"))) catch { LoadError { .. } => { refused = true } }
+        assert refused && points_of(other, GAIN) == bent_curve(0.7)
+    }
+    assert !s.set_lane_points(GAIN, bent_curve(1.01)) && !s.set_lane_points(GAIN, bent_curve(std.f64.NAN))
+}
+
+test "a switch or a choice has no bends" {
+    let s = fixture()
+    let d = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    let on = Control { track: 1, target: d, param: catalog.BAND_ON.to_u32() }
+    assert s.set_lane_points(on, bent_curve(0.7)) && !has_bends(points_of(s, on))
+    let other = Session.new()
+    let refused = false
+    other.load(std.bytes.of_str(s.save().replace("\"beat\":4.0,\"value\":0.0", "\"beat\":4.0,\"value\":0.0,\"bend\":0.5"))) catch { LoadError { .. } => { refused = true } }
+    assert refused
+}
+
+test "bends that would not fit into a plan are refused" {
+    let s = fixture()
+    let xs = [Point { beat: i.to_f64() / 4.0, value: (i % 2).to_f64(), bend: 1.0 } for i in 0..7000u64]
+    assert s.set_lane_points(GAIN, xs[0..6000]) && !s.set_lane_points(GAIN, xs) && points_of(s, GAIN).len() == 6000
+}
