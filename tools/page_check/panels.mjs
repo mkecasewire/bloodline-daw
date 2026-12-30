@@ -65,6 +65,7 @@ export const PANELS = [
   panel('groove', notes, 'Groove…'),
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
+  panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('upside down', audio, 'Turn upside down…'),

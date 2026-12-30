@@ -17,6 +17,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and change in a picture
   which track plays when. Fills, risers and an opening filter join the parts. [Make a song from this…](app) Read more in
   [The arrangement](arrangement.md).
+- **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the key of the
+  song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in
+  [The arrangement](arrangement.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
