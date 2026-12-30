@@ -27,6 +27,19 @@ the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
 
+## Play an instrument
+
+While the piano button in the top bar is on, these keys are notes and not shortcuts. See
+[Play an instrument](playing.md).
+
+| Keys | What happens |
+| --- | --- |
+| A to ' (the middle row) | White keys, from C. |
+| W, E, T, Y, U, O and P | Black keys. |
+| Z and X | An octave down or up. |
+| C and V | Softer or louder. |
+| Esc | Turn the keys into shortcuts again. |
+
 ## Write notes
 
 These work after you click in the note grid. See [Writing notes](notes.md).

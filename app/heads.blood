@@ -24,11 +24,12 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
             v.list("rows", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for row in rows { draw_head(mut v, m, row) } }
             let bottom = m.row_y(p.tracks.len())
             if bottom < m.lanes_h() {
-                v.col("add", ui.Box { pad: ui.Insets { left: 11.0, top: std.f64.max(0.0, bottom + 11.0).to_f32(), right: 10.0, bottom: 0.0 } }) { mut v =>
-                    v.stack("track", ui.Box { h: px(28.0) }) { mut v =>
-                        button(mut v, "press", "Add track", .Plain, HEADS_W - 21.0, 28.0, false, Msg.AddTrack)
-                        v.row("plus", ui.Box { h: .Fill, pad: ui.Insets { left: 70.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
+                v.row("add", ui.Box { gap: 7.0, pad: ui.Insets { left: 11.0, top: std.f64.max(0.0, bottom + 11.0).to_f32(), right: 10.0, bottom: 0.0 } }) { mut v =>
+                    v.stack("track", ui.Box { w: px(120.0), h: px(28.0) }) { mut v =>
+                        button(mut v, "press", "Add track", .Plain, 120.0, 28.0, false, Msg.AddTrack)
+                        v.row("plus", ui.Box { h: .Fill, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
                     }
+                    button(mut v, "return", "Add a return", .Plain, 100.0, 28.0, false, Msg.AddReturn)
                 }
             }
         }
@@ -44,25 +45,33 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
     let bg = fill(mut v, if chosen { ROW_PICKED } else { BASE })
     let folded = m.is_folded(id)
     let tall = row.h - 1.0
-    v.stack_at("head", id.to_u64(), ui.Box { h: px(row.h), style: bg }) { mut v =>
-        block(mut v, 0.0, 0.0, 7.0, tall, if p.audible(t) { track_colour(t.colour) } else { ui.Color.mix_srgb(track_colour(t.colour), rgb(LANE), 0.6) })
+    let audible = p.audible(t)
+    let kind = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }
+    // Keep the meters aligned and leave space for the name even in deep groups.
+    let indent = 12.0 * std.num.min(row.depth, 3).to_f64()
+    let pad = ui.Insets { left: indent.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 }
+    v.stack_at("head", id.to_u64(), ui.Box { h: px(row.h), style: bg, pad }) { mut v =>
+        if t.group != 0 && m.song.track(t.group) is .Some(parent) {
+            block(mut v, indent - 12.0, 0.0, 3.0, tall, track_colour(parent.colour))
+        }
+        block(mut v, indent, 0.0, 7.0, tall, if audible { track_colour(t.colour) } else { ui.Color.mix_srgb(track_colour(t.colour), rgb(LANE), 0.6) })
         block(mut v, 0.0, tall, HEADS_W, 1.0, rgb(ROW_RULE))
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Track ${row.ix + 1}. Enter renames it.")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.")
         v.on_input(|move e| { pointer(m, e, .Head { id }) })
         v.row("controls", ui.Box { h: px(tall), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: if folded { 1.0 } else { 6.0 }, right: 8.0, bottom: 0.0 } }) { mut v =>
                 v.row("top", ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
                     fold_button(mut v, m, t, folded)
+                    let wide = (if t.kind == session.TRACK { 84.0 } else { 112.0 }) - indent
                     if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
-                        edit_field(mut v, e, "Track name", if t.kind == session.TRACK { 104.0 } else { 132.0 }, 22.0)
+                        edit_field(mut v, e, "Track name", wide + 20.0, 22.0)
                     } else {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
-                            let status = if t.mute { "Muted" } else if p.audible(t) { "" } else { "Silent" }
-                            let wide = if t.kind == session.TRACK { 84.0 } else { 112.0 }
+                            let status = if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if audible { "" } else { "Silent" }
                             let room = if status.is_empty() { wide } else { wide - 42.0 }
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
                             write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
@@ -76,13 +85,15 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                     }
                     button(mut v, "mute", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, false, Msg.ToggleMute { id })
                     v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
-                    button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, false, Msg.ToggleSolo { id })
-                    v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
+                    if t.kind != session.RETURN {
+                        button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, false, Msg.ToggleSolo { id })
+                        v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
+                    }
                 }
                 // Lower rows have no room for the sliders.
                 if row.h >= 60.0 { v.row("bottom", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                     effects_button(mut v, m, id, t.name)
-                    slider(mut v, m, "volume", "${t.name} volume", .Volume { id }, 119.0)
+                    slider(mut v, m, "volume", "${t.name} volume", .Volume { id }, 119.0 - indent)
                     slider(mut v, m, "pan", "${t.name} pan", .Pan { id }, 52.0)
                 } }
             }

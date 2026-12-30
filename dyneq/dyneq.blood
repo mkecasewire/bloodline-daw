@@ -55,18 +55,18 @@ priv fn Band.set(mut b: Band, i: u64, value: f64, rate: f64, fresh: bool) {
     let before = b.target
     // Precompute the costly functions once per edit. Positive g and k stay positive through a glide.
     match i {
-        SHAPE => {
+        catalog.BAND_SHAPE => {
             b.target[LOW] = if value == LOW_SHELF.to_f64() { 1.0 } else { 0.0 }
             b.target[HIGH] = if value == HIGH_SHELF.to_f64() { 1.0 } else { 0.0 }
         }
-        FREQ => {
+        catalog.BAND_FREQ => {
             let hz = std.f64.min(value, rate * 0.49)
             b.target[FREQ] = std.f64.tan(std.f64.PI * hz / rate)
             b.target[HOLD] = std.f64.ceil(0.5 * rate / hz)
         }
-        Q => b.target[Q] = 1.0 / value
-        RATIO => b.target[RATIO] = 1.0 - 1.0 / value
-        ATTACK | RELEASE => b.target[i] = std.f64.exp(-1000.0 / (rate * value))
+        catalog.BAND_Q => b.target[Q] = 1.0 / value
+        catalog.DYNEQ_RATIO => b.target[RATIO] = 1.0 - 1.0 / value
+        catalog.DYNEQ_ATTACK | catalog.DYNEQ_RELEASE => b.target[i] = std.f64.exp(-1000.0 / (rate * value))
         _ => b.target[i] = value
     }
     if fresh {
