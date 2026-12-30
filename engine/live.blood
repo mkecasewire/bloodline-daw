@@ -16,15 +16,19 @@ pub fn Engine.play_live(mut e: Engine, track: u32, key: u32, velocity: f64, on: 
     if !e.current.plan.tracks[i].audible { return false }
     e.players[slot].strike(key.to_u64(), velocity)
     if !e.live() {
-        // A stopped song sounds as it does after a stop: instruments and effects, no clips.
-        e.tailing = true
-        e.tail = 0
-        e.tail_from = 0
-        e.fade = ramp_at(1.0)
+        e.ring()
     } else if e.fade.target == 0.0 {
         e.end_fade()
     }
     true
+}
+
+/// A stopped song sounds as it does after a stop: instruments and effects, no clips.
+fn Engine.ring(mut e: Engine) {
+    e.tailing = true
+    e.tail = 0
+    e.tail_from = 0
+    e.fade = ramp_at(1.0)
 }
 
 priv fn Player.strike(mut p: Player, key: u64, velocity: f64) {

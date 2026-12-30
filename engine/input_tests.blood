@@ -1,0 +1,153 @@
+namespace engine
+
+// Made-up input: noise that never repeats, and a third of it on the right.
+priv fn voice(from: u64, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let l = [((from + i).to_f64() * 12.9898).sin().to_f32() * 0.5 for i in 0..frames]
+    let r = [x / 3.0 for x in l]
+    (l, r)
+}
+
+// Renders `frames` with the input given block by block.
+priv fn sing(mut e: Engine, from: u64, frames: u64, block: u64) -> Vec<f32> {
+    let left = Vec.filled<f32>(frames, 9.0)
+    let right = Vec.filled<f32>(frames, 9.0)
+    let at = 0u64
+    while at < frames {
+        let n = std.num.min(block, frames - at)
+        let (l, r) = voice(from + at, n)
+        assert e.give_input(l, r)
+        assert e.render(mut left[at..at + n], mut right[at..at + n]) == n
+        at += n
+    }
+    left
+}
+
+priv fn hearing(words: [f64]) -> Engine {
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK
+    e.hear_on(1)
+    e
+}
+
+test "the input is heard on its track only when asked, in the same block, stopped or playing" {
+    for block in [7u64, 64, 128, 4096] {
+        let e = open()
+        assert e.set_plan(plan([1.0, 2.0], [])) == PLAN_OK
+        let (l, r) = voice(0, 128)
+        assert !e.give_input(l, r) && !sounds_for(mut e, 1000)
+        e.hear_on(2)
+        let _ = sing(mut e, 0, 200, block)
+        // Without effects and at unity it passes bit for bit.
+        assert sing(mut e, 200, 4096, block)[..] == voice(200, 4096).0[..]
+        let peaks = Vec.filled<f32>(e.meter_count(), 0.0)
+        e.read_meters(mut peaks)
+        assert peaks[2] == 0.0 && peaks[4] > 0.4
+        assert e.play(0.0) && sing(mut e, 300, 1000, block)[..] == voice(300, 1000).0[..]
+        assert e.seek(3.0) && sing(mut e, 300, 1000, block)[..] == voice(300, 1000).0[..]
+        // It outlasts a stop, and a second one, which only cuts what rings.
+        e.stop()
+        let _ = sing(mut e, 0, 100, block)
+        assert sing(mut e, 300, 1000, block)[..] == voice(300, 1000).0[..]
+        e.stop()
+        let _ = sing(mut e, 0, 4096, block)
+        assert sing(mut e, 300, 1000, block)[..] == voice(300, 1000).0[..]
+        // Off fades out, and then takes no more.
+        e.hear_on(0)
+        let _ = sing(mut e, 0, 80, 40)
+        assert !e.give_input(l, r)
+        assert !sounds_after(mut e, 100) && !e.is_ringing()
+    }
+}
+
+test "the input goes through the effects, level, pan, mute and sends of its track, as a clip does" {
+    let words = with_devices(plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 8000.0)]), [(10.0, 0.0, catalog.EQUALISER), (11.0, 0.0, catalog.REVERB), (12.0, 1.0, catalog.LIMITER)])
+    words[21] = 0.7
+    words[22] = 0.4
+    // The same sound once as a clip, once as the input of a song without it.
+    let song = open()
+    assert song.begin_sample(7, 2, 8000)
+    let (l, r) = voice(0, 8000)
+    assert song.write_sample(7, 0, 0, l) && song.write_sample(7, 1, 0, r)
+    assert song.set_plan(words) == PLAN_OK && song.play(0.0)
+    let (want, _) = render(mut song, 8000, 128)
+    let live = open()
+    assert live.set_plan(words) == PLAN_OK && live.play(0.0)
+    live.hear_on(1)
+    live.input.level = ramp_at(1.0)
+    live.input.track = 1
+    assert sing(mut live, 0, 8000, 128)[..] == want[..]
+    words[23] = 0.0
+    assert live.set_plan(words) == PLAN_OK
+    let _ = sing(mut live, 0, 8000 * 6, 128)
+    assert loudest(sing(mut live, 0, 1000, 128)) == 0.0
+}
+
+test "input that is late, short, too long or damaged leaves silence and is never heard twice" {
+    let e = hearing(plan([1.0], []))
+    let _ = sing(mut e, 0, 1000, 128)
+    let (l, r) = voice(0, 50)
+    assert e.give_input(l, r)
+    let (out, _) = render(mut e, 128, 128)
+    assert out[0..50] == l[..] && silent(out[50..])
+    assert !sounds_for(mut e, 4096) && !e.is_ringing()
+    // More than the block needs is dropped, not kept for the next one.
+    let (long, _) = voice(0, 300)
+    assert e.give_input(long, long)
+    let (some, _) = render(mut e, 128, 128)
+    assert some[1] != 0.0 && !sounds_for(mut e, 500)
+    let bad = [std.f32.NAN, std.f32.INFINITY, 0.25, -std.f32.INFINITY]
+    assert e.give_input(bad, bad)
+    let (clean, _) = render(mut e, 4, 4)
+    assert clean[..] == [0.0f32, 0.0, 0.25, 0.0]
+    assert !e.give_input([], []) && !e.give_input(l, long) && !e.give_input(Vec.filled<f32>(4097, 0.0), Vec.filled<f32>(4097, 0.0))
+    // A track that has gone hears nothing.
+    assert e.set_plan(plan([5.0], [])) == PLAN_OK
+    let _ = sing(mut e, 0, 1000, 128)
+    assert loudest(sing(mut e, 0, 1000, 128)) == 0.0
+}
+
+test "effects that look ahead can be left out, and the catalog names exactly those" {
+    for kind in catalog.EFFECTS {
+        let .Some(d) = fx.Device.new(kind, 48000.0) else { continue }
+        assert (d.latency() > 0) == catalog.looks_ahead(kind)
+    }
+    let words = with_devices(plan([1.0, 2.0], []), [(10.0, 0.0, catalog.SATURATOR), (11.0, 1.0, catalog.LIMITER), (12.0, 2.0, catalog.LIMITER)])
+    let e = hearing(words)
+    let late = e.latency()
+    assert late > 0
+    let _ = sing(mut e, 0, 1000, 128)
+    e.skip_late(true)
+    assert e.latency() == late
+    assert e.set_plan(words) == PLAN_OK && e.latency() == 0
+    let _ = sing(mut e, 0, 1000, 128)
+    // The first track has only a saturator, so now it is untouched.
+    assert sing(mut e, 0, 1000, 128)[..] == voice(0, 1000).0[..]
+    words[23] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = sing(mut e, 0, 1000, 128)
+    e.skip_late(false)
+    assert e.set_plan(words) == PLAN_OK && e.latency() == late
+    let _ = sing(mut e, 0, 1000, 128)
+}
+
+test "hearing the input allocates nothing" {
+    let e = hearing(with_devices(full_plan(), [(10.0, 0.0, catalog.REVERB), (11.0, 2.0, catalog.LIMITER)]))
+    let (l, r) = voice(0, 128)
+    let before = std.perf.heap_allocs()
+    for i in 0..60u64 {
+        if i == 20 { e.play(0.0) }
+        if i == 40 { e.stop() }
+        assert e.give_input(l, r) && render_without_heap(mut e, 1) == 128
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "a compressor that follows another track works on without the effects that look ahead" {
+    let words = duck_plan(true, true, true)
+    let e = duck_engine(words)
+    e.skip_late(true)
+    assert e.set_plan(words) == PLAN_OK && e.latency() == 0
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 4000, 128)
+    assert near(l[999], 0.5) && l[2500] < 0.2
+}

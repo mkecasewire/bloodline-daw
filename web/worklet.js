@@ -20,6 +20,9 @@ class Player extends AudioWorkletProcessor {
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
     this.measuring = false
+    // Whether the engine takes the input, and whether the page asked for that.
+    this.taking = false
+    this.hearing = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -61,6 +64,16 @@ class Player extends AudioWorkletProcessor {
       case 'measure':
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
         this.report()
+        return
+      case 'hear':
+        this.hearing = message.track > 0
+        // Turned off, the engine takes the input until that has faded out.
+        this.taking = true
+        x.bl_hear(handle, message.track)
+        this.quiet = false
+        return
+      case 'skipLate':
+        x.bl_skip_late(handle, message.on)
         return
       case 'live':
         // Heard in the block that comes next.
@@ -151,12 +164,13 @@ class Player extends AudioWorkletProcessor {
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
+    if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     this.port.postMessage(state, [peaks.buffer])
   }
 
-  process(_inputs, outputs) {
+  process([input], outputs) {
     const [left, right] = outputs[0]
     if (this.failed) return false
     try {
@@ -171,6 +185,8 @@ class Player extends AudioWorkletProcessor {
         this.report()
       }
       if (this.launches.length) this.launch()
+      // Without channels, nothing is connected or the input has gone, and silence follows.
+      if (this.taking && input?.length) this.taking = this.engine.hear(input[0], input[1] ?? input[0]) || this.hearing
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)
