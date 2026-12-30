@@ -52,7 +52,7 @@ const describe = ({ rate, channels }) => ({ rate, channels: channels.length, fra
 const sameFormat = (a, b) => a.rate === b.rate && a.channels === b.channels && a.frames === b.frames
 
 /** Compares bits, so that NaN equals itself. */
-async function sameAudio(a, b) {
+export async function sameAudio(a, b) {
   if (!sameFormat(describe(a), describe(b))) return false
   for (const [i, channel] of a.channels.entries()) {
     const [x, y] = [channel, b.channels[i]].map((data) => new Uint32Array(data.buffer, data.byteOffset, data.length))
@@ -112,7 +112,7 @@ export async function addTracks({ json, samples }, song, signal) {
 }
 
 /** The id of the song's recording with the same audio, if it has one. */
-async function findSame(sample, song, signal) {
+export async function findSame(sample, song, signal) {
   for (const item of song.samples()) {
     if (!sameFormat(item, describe(sample))) continue
     const other = await song.read(item.id)
