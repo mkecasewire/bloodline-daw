@@ -346,6 +346,7 @@ priv fn Instrument.tick(mut i: Instrument) {
 /// How many voices sound and are not on their way out.
 pub fn Instrument.voices(i: Instrument) -> u64 {
     for k in i.keys { return k.voices() }
+    for s in i.sampled { return s.sounding() }
     let count: u64 = 0
     for n in i.notes.slots { if n.used && !n.fading { count += 1 } }
     count
@@ -355,6 +356,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
 /// will be. Of equal ones it is the oldest.
 pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for k in i.keys { return k.quietest() }
+    for s in i.sampled { return s.quietest() }
     let best: Option<(u64, f64)> = .None
     for slot in 0..i.notes.slots.len() {
         let n = i.notes.slots[slot]
@@ -384,5 +386,6 @@ priv fn Instrument.voice_level(i: Instrument, n: Note) -> f64 {
 /// Fades one voice out in 5 ms (3 ms for the keyboards).
 pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for k in mut i.keys { k.fade_voice(voice) }
+    for s in mut i.sampled { s.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }
 }

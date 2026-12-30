@@ -88,8 +88,8 @@ test "at most 32 and then 16 voices play, and the quietest go first on every ins
         // The fader counts like the touch, for instruments that do not hear it.
         words[27] = 0.2
         // The sampler gets a recording that lasts.
-        let slots = catalog.sample_count(kind).to_u64()
-        let first = 20 + 18 + 18 + 3 * catalog.param_count(kind).to_u64()
+        let slots = slots_for(kind)
+        let first = 20 + 18 + 18 + words[10].to_u64()
         for i in 0..3 * slots { words[first + i] = 1.0 }
         add_constant(mut e, 1, 60000, 0.1)
         assert e.set_plan(words) == PLAN_OK && e.play(0.0)
