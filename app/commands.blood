@@ -244,7 +244,11 @@ priv fn song_commands() -> Vec<Command> {
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
         all.push(Command { name: "Grid: ${grid_name(grid)}", msg: .SetGrid { grid } })
     }
-    for n in 2..8 { all.push(Command { name: "Beats per bar: $n/4", msg: .SetBeats { n: n.to_u32() } }) }
+    for (beats, value) in COMMON_SIGNATURES {
+        let sign = session.Signature { bar: 0, beats, value }
+        all.push(Command { name: "Time signature: ${sign.text()}", msg: .SetSignature { sign } })
+    }
+    all.push(Command { name: "Time signature: another, or its accents…", msg: .Open { menu: .Signature } })
     all
 }
 

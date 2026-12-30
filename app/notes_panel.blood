@@ -146,7 +146,7 @@ pub fn Model.clip_under(m: Model, grab: Grab) -> Option<u32> {
 /// the track of the selection, and a new one is made where there is none. A track without an instrument gets a synth.
 pub fn Model.new_notes(mut m: Model, track: u32) {
     let from = m.marker
-    let to = std.f64.min(session.MAX_BEATS, from + m.bars().at(from).to_f64())
+    let to = std.f64.min(session.MAX_BEATS, from + m.bars().at(from))
     let on = if track != 0 { track } else { m.track ?? 0 }
     let ranged = track == 0 && m.range.is_some()
     if m.range is .Some(r) && ranged {

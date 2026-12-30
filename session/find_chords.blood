@@ -116,7 +116,7 @@ pub fn Session.find_chords(s: Session, ids: [u32]) -> (f64, f64, Vec<SongChord>)
             let on = from + end.to_f64()
             if std.f64.abs(bars.beat_of(std.f64.floor(bars.bars(on) + TOUCH)) - on) < 0.5 {
                 let last = stop
-                while last < count && roots[last] == roots[at] && from + last.to_f64() < on + bars.at(on).to_f64() - 0.5 { bar = both(bar, beats[last]); last += 1 }
+                while last < count && roots[last] == roots[at] && from + last.to_f64() < on + bars.at(on) - 0.5 { bar = both(bar, beats[last]); last += 1 }
                 if parts_ways(sum, bar) { break }
             }
             sum = both(sum, next)
@@ -169,7 +169,7 @@ priv fn foreign_part(b: Sounding, c: SongChord) -> f64 {
 // Whether a bar begins or is half over, if its half has two beats or more.
 priv fn is_strong(bars: Meter, beat: f64) -> bool {
     let into = beat - bars.beat_of(std.f64.floor(bars.bars(beat) + TOUCH))
-    let half = bars.at(beat).to_f64() / 2.0
+    let half = bars.at(beat) / 2.0
     into < 0.5 || (half >= 2.0 && std.f64.abs(into - half) < TOUCH)
 }
 

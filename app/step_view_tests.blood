@@ -80,7 +80,7 @@ test "swing as wide as Drum steps makes it stays on its step, and rolls are one 
     let g = StepRule { from: 2.0, to: 6.0, w: 0.25 }
     let grid = Vec.filled(128, 0.0f64)
     for i in 0..16u64 { grid[i] = 0.8 }
-    let .Some(made) = patterns.step_notes(16, 1, 4, 0.5, grid) else { assert false; return }
+    let .Some(made) = patterns.step_notes(16, 1, 4.0, 0.5, grid) else { assert false; return }
     let xs = [drum_hit(2.0 + n.start, n.pitch, n.velocity) for n in made]
     assert [c.at for c in step_cells(xs, g, KICK)] == [i for i in 0..16u64]
     for n in ROLLS {

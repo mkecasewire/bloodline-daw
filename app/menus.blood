@@ -15,11 +15,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
-        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 150.0, 7.0 * ITEM_H) { mut v =>
-            for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
-                item(mut v, "beats", "${n}/4", 150.0, m.bars().at(m.marker).to_u64() == n, Msg.SetBeats { n: n.to_u32() })
-            } }
-            item(mut v, "changes", "Change within the song…", 150.0, false, Msg.Time { msg: .Open })
+        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 200.0, SIGNATURES_H + ITEM_H) { mut v =>
+            signature_rows(mut v, m, 200.0, false)
+            item(mut v, "changes", "Change within the song…", 200.0, false, Msg.Time { msg: .Open })
         }
         .Grid => {
             let show_sec = m.ruler.shows_seconds()

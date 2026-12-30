@@ -356,7 +356,7 @@ pub fn Roll.cursor(r: Roll) -> u32 {
 pub fn Roll.x_of(r: Roll, beat: f64) -> f64 { (beat - r.left) * r.zoom }
 
 /// The beat of a click in the ruler, on the grid unless `free`.
-pub fn Roll.marked(r: Roll, x: f64, free: bool) -> f64 { std.f64.min(session.MAX_BEATS, session.snap(r.beat_at(std.f64.clamp(x, 0.0, r.grid_w())), r.unit(free))) }
+pub fn Roll.marked(r: Roll, x: f64, free: bool) -> f64 { std.f64.min(session.MAX_BEATS, r.near(r.beat_at(std.f64.clamp(x, 0.0, r.grid_w())), r.unit(free))) }
 
 priv fn Roll.beat_at(r: Roll, x: f64) -> f64 { r.left + x / r.zoom }
 
@@ -650,6 +650,17 @@ priv fn line_before(beat: f64, step: f64) -> f64 { if step > 0.0 { std.f64.floor
 
 priv fn line_after(beat: f64, step: f64) -> f64 { if step > 0.0 { std.f64.ceil(beat / step - 0.000001) * step } else { beat } }
 
+// The lines of a grid where bars need not begin on whole beats, so that lines may begin again with each. `.None` if all do.
+priv fn Roll.lines(r: Roll, step: f64) -> Option<session.Lines> {
+    if step <= 0.0 || r.meter.in_quarters() { .None } else { .Some(session.Lines { meter: r.meter.clone(), every: step }) }
+}
+
+priv fn Roll.near(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.near(beat) } else { session.snap(beat, step) } }
+
+priv fn Roll.before(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.before(beat) } else { line_before(beat, step) } }
+
+priv fn Roll.after(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.after(beat) } else { line_after(beat, step) } }
+
 // `by`, limited so that the notes stay inside the clip. Notes that were outside may stay there.
 priv fn Roll.within(r: Roll, xs: [notes.Note], by: f64) -> f64 {
     let first = std.f64.INFINITY
@@ -792,8 +803,8 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
                 select_box(mut r, d, t)
                 return true
             }
-            let start = std.f64.max(r.from, line_before(d.beat, r.unit(d.from.alt)))
-            let end = std.f64.max(line_before(start, r.some_unit()) + r.some_unit(), line_after(r.beat_at(t.x), unit))
+            let start = std.f64.max(r.from, r.before(d.beat, r.unit(d.from.alt)))
+            let end = std.f64.max(r.before(start, r.some_unit()) + r.some_unit(), r.after(r.beat_at(t.x), unit))
             let xs = [(n, false) for n in d.list]
             let pitch = if r.lock { r.locked(d.pitch) } else { d.pitch }
             r.held = .Some((pitch, NEW_VELOCITY))
@@ -808,7 +819,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let at = n.start + r.origin
             // A drag straight up leaves a note off the grid where it is.
             let sideways = std.f64.abs(t.x - d.from.x) >= CLICK_PX
-            let shift = if sideways { r.within(mine, session.snap(at + by, unit) - at) } else { 0.0 }
+            let shift = if sideways { r.within(mine, r.near(at + by, unit) - at) } else { 0.0 }
             let moved = shifted(r.moved(mine, r.climb(n.pitch, r.pitch_at(t.y))), shift)
             // `moved` has the notes of the drag in their order.
             let own = [i for i in 0..ix if owns(d, i, ix)].len()
@@ -821,8 +832,8 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
         .End { ix } => {
             let n = d.list[ix]
             let start = n.start + r.origin
-            let end = session.snap(start + n.length + by, unit)
-            if end - start < notes.MIN_LENGTH { end = line_after(start + notes.MIN_LENGTH, unit) }
+            let end = r.near(start + n.length + by, unit)
+            if end - start < notes.MIN_LENGTH { end = r.after(start + notes.MIN_LENGTH, unit) }
             let mine = [d.list[i] for i in 0..d.list.len() if owns(d, i, ix)]
             let xs = [(d.list[i], false) for i in 0..d.list.len() if !owns(d, i, ix)]
             for m in r.stretched(mine, end - start - n.length) { xs.push((m, true)) }
@@ -906,7 +917,7 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
             let old = n.start + r.origin
             // A note must not leave the clip, where it would not be heard.
             if old >= r.from && old < r.to {
-                if at >= r.to { at = line_before(r.to - notes.MIN_LENGTH, step) }
+                if at >= r.to { at = r.before(r.to - notes.MIN_LENGTH, step) }
                 at = std.f64.max(r.from, at)
             }
             if std.f64.abs(at - old) > 0.000001 {
@@ -948,7 +959,7 @@ pub fn Roll.field_text(r: Roll, n: notes.Note, field: NoteField) -> str {
     match field {
         .Pitch => pitch_text(n.pitch)
         .Start => session.position_text(n.start + r.origin, r.meter)
-        .Length => session.length_text(n.length, r.meter.at(n.start + r.origin))
+        .Length => session.length_text(n.length, r.meter.change(n.start + r.origin))
         .Velocity => "${std.f64.round(n.velocity * 127.0).to_u32()}"
         .Chance => "${std.f64.round(n.chance * 100.0).to_u32()}%"
         .Range => {
@@ -977,7 +988,7 @@ priv fn finish_typing(mut r: Roll) {
     let done: Option<Vec<notes.Note>> = match x.field {
         .Pitch => if parse_pitch(text) is .Some(p) { .Some(typed_pitch(xs, p - n.pitch)) } else { .None }
         .Start => if session.parse_position(text, r.meter) is .Some(at) { .Some(shifted(xs, r.within(xs, at - r.origin - n.start))) } else { .None }
-        .Length => if session.parse_length(text, r.meter.at(n.start + r.origin)) is .Some(by) && by >= notes.MIN_LENGTH {
+        .Length => if session.parse_length(text, r.meter.change(n.start + r.origin)) is .Some(by) && by >= notes.MIN_LENGTH {
             .Some([r.stretched([m], by - m.length)[0] for m in xs])
         } else { .None }
         .Velocity => if parse_velocity(text) is .Some(v) { .Some([notes.Note { velocity: v, ..m } for m in xs]) } else { .None }
@@ -1236,11 +1247,11 @@ priv fn paste_notes(mut r: Roll) {
         return
     }
     let unit = r.unit(false)
-    let at = line_after(std.f64.max(r.from, r.left), unit)
+    let at = r.after(std.f64.max(r.from, r.left), unit)
     if at >= r.to { at = r.from }
     let p = if r.playing { r.playhead ?? r.marker } else { r.marker }
     if p >= std.f64.max(r.from, r.left) && p < std.f64.min(r.to, r.beat_at(r.grid_w())) {
-        at = session.snap(p, unit)
+        at = r.near(p, unit)
         if at < r.from || at >= r.to { at = p }
     }
     let room = r.to - r.origin

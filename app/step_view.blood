@@ -301,7 +301,7 @@ priv fn step_rows(r: Roll) -> Vec<i32> {
 priv fn lay_steps(s: StepGrid, r: Roll) -> StepLay {
     let w = ROLL_STEPS[s.size].1
     let rule = StepRule { from: r.from - r.origin, to: r.to - r.origin, w }
-    let bar = std.f64.round(r.meter.at(r.from).to_f64() / w).to_u64()
+    let bar = std.num.max(1, std.f64.round(r.meter.at(r.from) / w).to_u64())
     let room = std.f64.max(1.0, r.w - FILES_W - STEP_NAMES_W - 8.0)
     let bars = (rule.count() + bar - 1) / bar
     let fit = std.num.clamp((room / (bar.to_f64() * LEAST_STEP_W)).to_u64(), 1, bars)
@@ -556,7 +556,7 @@ priv fn Model.vary_steps(mut m: Model, l: StepLay, key: i32) {
     let old = row_notes(now, g, key)
     let looped = m.step_grid.loop_of(now, g, key)
     let len = if looped is .Some(i) { m.step_grid.loops[i].len } else { g.count() }
-    let beats = std.f64.round(l.bar.to_f64() * g.w).to_u32()
+    let beats = std.num.max(1, std.f64.round(l.bar.to_f64() * g.w).to_u32())
     // A short row can come out as it was, or empty.
     for _ in 0..24 {
         let row = vary_row(old, g, key, beats, m.next_seed_of_steps(), step_feel_beats(now, g))
