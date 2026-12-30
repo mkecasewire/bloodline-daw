@@ -1,2 +1,172 @@
-/// Prepares a finished mix for release: tone, width and loudness.
+/// Offline mastering of a mono or stereo recording in bounded processing blocks.
 namespace master
+
+/// Loudness, true peak and desired bass and treble RMS relative to the middle band.
+@derive(Copy, Eq)
+pub struct Target {
+    pub lufs: f64
+    pub ceiling_dbtp: f64
+    pub keep: bool = false
+    pub low_db: f64 = -3.0
+    pub high_db: f64 = -9.0
+}
+
+/// Streaming release at −14 LUFS with one dB of peak headroom.
+pub const STREAMING: Target = Target { lufs: -14.0, ceiling_dbtp: -1.0 }
+/// A louder release, with the same peak headroom.
+pub const LOUD: Target = Target { lufs: -10.0, ceiling_dbtp: -1.0 }
+/// A quieter release with more peak headroom.
+pub const QUIET: Target = Target { lufs: -20.0, ceiling_dbtp: -2.0 }
+/// Aim for the input loudness while still observing the peak ceiling.
+pub const KEEP: Target = Target { keep: true, lufs: -14.0, ceiling_dbtp: -1.0 }
+
+/// Gated integrated loudness and the highest four-times oversampled peak, including the final filter tail.
+@derive(Copy, Eq)
+pub struct Levels {
+    pub lufs: f64
+    pub dbtp: f64
+    /// For quiet signals below the meter gate, an estimate from a louder measurement.
+    pub reference_lufs: f64
+}
+
+/// Measured levels and the decisions made for this mix. A negative trim leaves room for intersample peaks.
+pub struct Report {
+    pub before: Levels
+    pub balance: Balance
+    pub thresholds_db: [f64; 3]
+    pub ratio: f64
+    /// Measured after equalisation, stereo adjustment and compression.
+    pub shaped: Levels
+    /// Loudness requested at the chosen amount, before enforcing the peak ceiling.
+    pub goal_lufs: f64
+    pub ceiling_dbtp: f64
+    pub drive_db: f64 = 0.0
+    pub trim_db: f64 = 0.0
+    /// True when the look-ahead limiter was needed.
+    pub limited: bool = false
+    pub after: Levels
+    /// False when the meter has no gated loudness or the result misses the goal by more than half a LU.
+    pub reached: bool = false
+}
+
+/// The original channel layout and frame count, plus the decisions behind the sound.
+pub struct Output {
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+    pub report: Report
+}
+
+priv fn valid(t: Target) -> bool {
+    t.lufs >= -70.0 && t.lufs <= 0.0 && t.ceiling_dbtp >= -24.0 && t.ceiling_dbtp <= 0.0
+        && t.low_db.abs() <= 60.0 && t.high_db.abs() <= 60.0
+}
+
+priv fn measure(mut m: meter.Meter, left: [f32], right: [f32], block: u64) -> Levels {
+    m.reset()
+    let at: u64 = 0
+    while at < left.len() {
+        let end = at + std.num.min(block, left.len() - at)
+        let _ = m.feed(left[at..end], right[at..end])
+        at = end
+    }
+    let lufs = m.read().integrated_lufs
+    // The true peak interpolator has twelve taps. Flush it without including
+    // these extra zeros in the loudness or in the delivered recording.
+    let tail: [f32; 12] = [0.0; 12]
+    let _ = m.feed(tail, tail)
+    let peak = m.read().true_peak_dbtp.to_f64()
+    let reference = lufs.to_f64()
+    // Distinguish a quiet recording from silence or less than one 400 ms window.
+    // Re-measure at a known peak and subtract the temporary gain. The public
+    // integrated reading stays exactly what the original samples measured.
+    if lufs == meter.FLOOR_DB && peak > meter.FLOOR_DB.to_f64() && peak < -12.0
+        && left.len().to_f64() >= std.f64.round(m.rate().to_f64() * 0.4) {
+        let lift = -12.0 - peak
+        let g = gain(lift)
+        let a: [f32; 4096] = [0.0; 4096]
+        let b: [f32; 4096] = [0.0; 4096]
+        m.reset()
+        at = 0
+        while at < left.len() {
+            let n = std.num.min(block, left.len() - at)
+            for i in 0..n {
+                a[i] = (left[at + i].to_f64() * g).to_f32()
+                b[i] = (right[at + i].to_f64() * g).to_f32()
+            }
+            let _ = m.feed(a[0..n], b[0..n])
+            at += n
+        }
+        let raised = m.read().integrated_lufs
+        if raised > meter.FLOOR_DB { reference = raised.to_f64() - lift }
+    }
+    Levels { lufs: lufs.to_f64(), dbtp: peak, reference_lufs: reference }
+}
+
+/// Master a complete recording. An empty right channel means mono, monitored on both speakers.
+/// Use 8–192 kHz, amount 0–1, and any positive piece size. Returns .None for invalid input.
+/// At zero amount both output channels are exact copies, including samples above the ceiling.
+pub fn render(left: [f32], right: [f32], rate: f32, target: Target, amount: f64, piece: u64) -> Option<Output> {
+    render_pieces([Piece { left, right }], rate, target, amount, piece)
+}
+
+/// Borrowed consecutive samples. Leave right empty for a mono recording.
+@derive(Copy)
+pub struct Piece {
+    pub left: [f32]
+    pub right: [f32]
+}
+
+/// Master even when the recording is stored in separate pieces of unequal length.
+/// All nonempty pieces must have the same channel layout. Only the work buffers
+/// are joined, so the caller can retain the originals for undo or comparison.
+pub fn render_pieces(pieces: [Piece], rate: f32, target: Target, amount: f64, piece: u64) -> Option<Output> {
+    if piece == 0 || !(amount >= 0.0 && amount <= 1.0) || !valid(target) { return .None }
+    let .Some(m) = move meter.Meter.new(rate) else { return .None }
+    let block = std.num.min(piece, meter.MAX_BLOCK)
+    let frames: u64 = 0
+    let mono = true
+    for part in pieces {
+        let n = part.left.len()
+        if part.right.len() != 0 && part.right.len() != n { return .None }
+        if n == 0 { continue }
+        if frames == 0 { mono = part.right.len() == 0 }
+        if mono != (part.right.len() == 0) || n > std.u64.MAX / 4 - frames { return .None }
+        frames += n
+    }
+    let space = frames + tail_frames(rate)
+    let l: Vec<f32> = Vec.with_capacity(space)
+    let r: Vec<f32> = Vec.with_capacity(space)
+    for part in pieces {
+        for x in part.left {
+            if !std.f32.is_finite(x) { return .None }
+            l.push(x)
+        }
+        for x in part.right {
+            if !std.f32.is_finite(x) { return .None }
+            r.push(x)
+        }
+    }
+    if mono { for x in l { r.push(x) } }
+    let before = measure(mut m, l, r, block)
+    let floor = meter.FLOOR_DB.to_f64()
+    let active = amount > 0.0 && before.dbtp > floor
+    let strength = if active { amount } else { 0.0 }
+    let balance = balance_plan(l, r, rate.to_f64(), target.low_db, target.high_db, strength, block)
+    let start = before.reference_lufs
+    let goal = if target.keep || amount == 0.0 { start }
+        else if start == floor { target.lufs }
+        else { start + amount * (target.lufs - start) }
+    let report = Report {
+        before, balance, thresholds_db: thresholds(balance), ratio: 1.0 + 0.35 * strength
+        shaped: before, goal_lufs: goal, ceiling_dbtp: target.ceiling_dbtp, after: before
+    }
+    if active {
+        apply_balance(mut l, mut r, rate.to_f64(), balance, block)
+        if !compress(mut l, mut r, rate, report.thresholds_db, report.ratio, block) { return .None }
+        report.shaped = measure(mut m, l, r, block)
+        if !finish(mut l, mut r, mut m, mut report, block) { return .None }
+    }
+    report.reached = report.after.lufs > floor && (report.after.lufs - goal).abs() <= 0.5
+    if mono { r = [] }
+    .Some(Output { left: move l, right: move r, report: move report })
+}
