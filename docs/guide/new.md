@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the
+  tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,

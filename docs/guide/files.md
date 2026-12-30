@@ -56,6 +56,28 @@ to open it, or type a name or a style, such as "house", above the list.
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
+## Use your own sample folders
+
+Click **Sounds**, then **Add a folder…** below the list. The folder appears below the built-in groups with
+the folders in it. Only the names are read, so a large collection is there quickly, and nothing is copied into the
+song until you place a sound.
+
+- Listen, drag and double-click as with the built-in sounds. With **Auto** on, the up and down arrows play one
+  sound after the other.
+- If a file says its tempo, in its tags or in a name such as `Break 95 BPM.wav`, you hear it at the tempo of the
+  song, and in time with it while the song plays. Files over a minute play at their own tempo.
+- The field above the list searches the built-in sounds, your folders and **My sounds** at once. The names of folders
+  count too, so `packs kick` finds the kicks in **Packs**.
+- Click the star at the left of a chosen sound to find it under **Favourites**. **Used last** has the last fifty sounds
+  that you placed.
+- Click a sound under **My sounds** to put it on the track whose instrument or effects are open.
+- **…** beside a folder looks for new files or removes the folder from the list. Your files are never changed.
+
+Chrome and Edge remember the folder. After a restart they may ask again: click **Allow** beside it, or play one of its
+sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choose** beside the folder and choose it again
+before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
+once, in the companion's window. **Forget sound folders…** there takes it back.
+
 ## Import MIDI
 
 Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
