@@ -197,7 +197,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
+- Saved files have version 27, and versions 1 to 26 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -1582,6 +1582,20 @@ Live set opens the Live importer. Loose MIDI files make note clips, and loose `.
 `.bloodsounds` files open as before. A dropped folder or ZIP that holds an SF2 or SFZ instrument or a REAPER project opens that
 (`openWhole` in `web/main.js`).
 `web/main.js` connects the picker and drop events to `web/folders.js`.
+
+## The video of the song
+
+`Project.video` keeps the name, the size in bytes and the start of one video, not its pictures. The start is a beat, so it
+moves with the bars when the tempo changes; undo covers it, and inserted or removed time moves it. `app_video` writes
+`{name, size, at, place}` as JSON, with `at` in seconds, and `web/film.js` reads it after every change of the project.
+`app_video_put(name, size)` adds or replaces the video at the same place, and removes it with an empty name.
+`app_video_start(place)` moves it, to the start marker with an empty text, and `app_video_sound(sample)` puts its sound on a
+new track. Effect `80` (the command Video) shows or hides the window, or asks for a file if the song has none.
+
+A single loose video, dropped or chosen, becomes the video of the song if the browser can show it; otherwise only its sound
+is imported. `web/video.js` follows each report of the engine, plus the output latency. `web/video-store.js` keeps the last
+three files in a database of their own, by name and size, and only if at least as much room is left. Without the file the
+window asks for it by name. A closed window and its place are settings of the browser.
 
 ## Plugins on tracks
 

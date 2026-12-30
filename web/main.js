@@ -28,12 +28,14 @@ import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpack
 import { createLiveSets, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
+import { createFilm } from './film.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems, createSession } from './problems.js'
 import { watchSound } from './devices.js'
+import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -127,6 +129,7 @@ const EFFECT = {
   leaveLate: 191,
   soundNote: 193,
   tuner: 90,
+  video: 80,
   drumSteps: 121,
   trimClip: 100,
   checkMix: 130,
@@ -455,6 +458,35 @@ function storageProblem(error) {
 
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
+const film = createFilm({
+  app: {
+    read: () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_video(ui.handle, ptr, length))) || 'null'),
+    put: (name, size) => changeVideo('app_video_put', name, size),
+    start: (place) => changeVideo('app_video_start', place),
+    sound: (id) => ui.exports.app_video_sound(ui.handle, id),
+  },
+  files: openVideos(),
+  settings,
+  enqueue,
+  async importSound(name, sample, place) {
+    const id = await importSample(name, sample)
+    if (!place(id)) {
+      ui.exports.app_import_cancel(ui.handle, id)
+      throw Error('There is no room for the sound of the video in the project')
+    }
+    await store.putSample(id, sample)
+    ui.wake()
+  },
+  report: show,
+  status,
+  onDone: () => surface.focus({ preventScroll: true }),
+})
+
+function changeVideo(name, text, ...rest) {
+  const changed = lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports[name](ui.handle, ptr, length, ...rest))
+  ui.wake()
+  return !!changed
+}
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
 let alignWorker = null
@@ -814,6 +846,7 @@ function update() {
   problems.step('edit')
   revision = now
   steps.changed()
+  film.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
@@ -979,6 +1012,7 @@ function perform(effect, argument) {
       stretches.forget()
       audio.dropSamples()
       return store.clear()
+    case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.checkMix: return startCheck()
@@ -1411,6 +1445,8 @@ function onState({ position, playing, mixing = false, peaks, measured, latency, 
   songPlaying = playing
   refreshReload()
   songPosition = position
+  // The sound is heard a little after it is made.
+  film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
   problems.playing(playing && audio.running() && !document.hidden && !activeExport)
@@ -1467,7 +1503,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, importMidi, importFile,
+  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */

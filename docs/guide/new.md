@@ -9,6 +9,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Export each part of the song as its own file.** Get several formats at once, with artist, title and a cover picture in the files.
   [Export each part of the song…](app) Read more in [Export](export.md).
+- **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
+  Read more in [Files and formats](files.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
   the first. [Line up](app)
 - **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
@@ -33,7 +35,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Launching loops](launcher.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
-- **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
+- **Bring in a whole folder of sounds.** Drop a folder on the page.
   [Import a folder…](app) Read more in [Files and formats](files.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.
   [Preferences: Controllers](app)
