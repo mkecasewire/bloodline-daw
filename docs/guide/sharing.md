@@ -17,7 +17,7 @@ members. Select a return too if you want to include it. Effects on **Main** stay
 
 ## Add tracks
 
-1. Drop the `.bloodtracks` file on Bloodline or choose **Add tracks from a file…** in the project menu.
+1. Drop the `.bloodtracks` file on Bloodline or choose **Import › Add tracks from a file…** in the project menu.
 2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
 3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
 4. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together.

@@ -54,7 +54,33 @@ test "nested groups, returns and sends of a Live set" {
     assert t[0].sends.is_empty() && t[2].sends.is_empty() && t[1].sends[0].to == t[4].id && t[3].sends[0].gain == 0.25
     assert says(report.came, "2 tracks, 2 groups, 1 return,") && says(report.came, "2 sends")
     assert t[2].effects.len() == 1 && t[3].effects.len() == 2 && t[3].effects[0].on && !t[3].effects[1].on
-    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send from one return")
+    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send of a return that would feed itself")
+}
+
+priv fn late(ms: str, samples: str) -> str { "<TrackDelay>${val("Value", ms)}${val("IsValueSampleBased", samples)}</TrackDelay>" }
+
+priv fn routed(tag: str, id: u32, name: str, sends: [str], more: str) -> str {
+    live_strip(tag, id, -1, name, sends, "", "", "").replace("<DeviceChain><Mixer>", "$more<DeviceChain><Mixer>")
+}
+
+test "sends before the fader, sends between returns and track delays of a Live set" {
+    // Echo goes into Hall. Hall going back into Echo, and Echo into itself, would go round.
+    let tracks = "${routed("AudioTrack", 1, "Vox", ["0.5", "0.25"], late("-12.5", "false"))}${routed("MidiTrack", 2, "Keys", ["0", "1"], late("441", "true"))}${routed("AudioTrack", 3, "Far", [], late("-250", "false"))}${routed("ReturnTrack", 5, "Echo", ["1", "0.5"], "")}${routed("ReturnTrack", 6, "Hall", ["0.5", "0"], "")}"
+    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><SendsPre><SendPreBool Id=\"0\" Value=\"true\" /><SendPreBool Id=\"1\" Value=\"false\" /></SendsPre></LiveSet></Ableton>")) catch { ableton.Refused { .. } => ableton.Set {} }
+    let (s, report) = imported(set)?
+    let t = s.project().tracks.clone()
+    assert [x.delay for x in t] == [-0.0125, 0.01, -0.2, 0.0, 0.0]
+    assert [(x.to == t[3].id, x.gain, x.before) for x in t[0].sends] == [(true, 0.5, true), (false, 0.25, false)]
+    assert t[3].sends.len() == 1 && t[3].sends[0].to == t[4].id && t[3].sends[0].gain == 0.5 && !t[3].sends[0].before && t[4].sends.is_empty()
+    assert says(report.came, "4 sends") && says(report.came, "delay of 3 tracks") && says(report.changed, "delay of 1 track:") && says(report.left_out, "2 sends of a return")
+    // A send that is switched off stays silent, however high it is and whatever moves it.
+    for tag in ["Active", "EnabledByUser"] {
+        let off = tracks.replace("<TrackSendHolder>", "<TrackSendHolder>${val(tag, "false")}")
+        let (quiet, _) = imported(set_from(off))?
+        assert !quiet.project().tracks.view_of().any({ x => !x.sends.is_empty() })
+        let (loud, _) = imported(set_from(off.replace(val(tag, "false"), val(tag, "true"))))?
+        assert loud.project().tracks[0].sends.len() == 2
+    }
 }
 
 test "looped note clips are written out and share their notes" {
@@ -161,9 +187,9 @@ test "the Session View becomes the launcher" {
     let sound = "<SampleRef><FileRef>${val("Path", "D:/hat.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
     let hat = "<AudioClip>${val("Name", "Hat")}<Loop>${val("LoopStart", "0")}${val("LoopEnd", "1")}${val("LoopOn", "false")}</Loop>$sound</AudioClip>"
     // The notes of a loop from beat 0 to 4 are at 0, 3 and, never heard, 4.
-    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}")
+    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}").replace("</MidiClip>", "<FollowAction>${val("FollowActionEnabled", "true")}${val("FollowTime", "6")}${val("FollowActionA", "4")}${val("FollowActionB", "1")}${val("FollowChanceA", "3")}${val("FollowChanceB", "1")}</FollowAction></MidiClip>")
     let tracks = "${slots_of(keys, ["", notes, "", "", ""])}${slots_of(live_strip("AudioTrack", 4, -1, "Hats", [], "", "", ""), ["", "", "", hat, ""])}${slots_of(live_strip("AudioTrack", 5, -1, "Vox", [], "", "", ""), ["", "", "", "", ""])}"
-    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}</Scene></Scenes></LiveSet></Ableton>"))?
+    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}${val("IsTempoEnabled", "true")}${val("Tempo", "90")}</Scene></Scenes></LiveSet></Ableton>"))?
     let s = session.Session.new()
     let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
     s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
@@ -175,6 +201,8 @@ test "the Session View becomes the launcher" {
     let p = s.project()
     let (rows, t) = ([r.id for r in p.rows], [x.id for x in p.tracks])
     assert [r.name.clone() for r in p.rows] == ["Intro", "Scene 2", "Scene 3", "Scene 4"] && p.clips.is_empty()
+    assert [r.tempo for r in p.rows] == [0.0, 90.0, 0.0, 0.0] && p.rows[1].then.is_none()
+    if s.cell(rows[1], t[0]) is .Some(c) && c.clip is .Some(x) { assert x.then == .Some(session.Then { after: 6.0, first: session.NEXT, second: session.STOP, chance: 0.25 }) } else { assert false }
     // A scene silences a track without a clip, except one that is never launched.
     assert p.cells.len() == 4 && s.cell(rows[0], t[0]).is_none() && s.cell(rows[1], t[2]).is_none()
     assert s.cell(rows[3], t[0]) is .Some(a) && a.clip.is_none() && s.cell(rows[1], t[1]) is .Some(b) && b.clip.is_none()
@@ -209,4 +237,20 @@ test "a delay in beats keeps time where the tempo of the set changes" {
     let t = s.project().tracks[0].clone()
     assert t.lanes.len() == 1 && t.lanes[0].target == t.effects[0].id && t.lanes[0].param == catalog.DELAY_TIME.to_u32()
     assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
+}
+
+priv fn painted(start: str, end: str, tag: str, colour: str) -> str {
+    riff(start, end, "4", event("0", "")).replace("<Notes><KeyTracks>", "${val(tag, colour)}<Notes><KeyTracks>")
+}
+
+test "clips and cells of a Live set keep a colour that differs from their track" {
+    // The track has colour 15, which looks like 1. The last clip is written as in Live 10.
+    let clips = "${painted("8", "12", "Color", "15")}${painted("16", "20", "Color", "5")}${painted("24", "28", "Color", "-1")}${painted("32", "36", "ColorIndex", "148")}"
+    let track = live_strip("MidiTrack", 3, -1, "Keys", [], "", clips, "")
+    let (s, _) = imported(set_from(slots_of(track, [painted("0", "4", "Color", "8"), painted("0", "4", "Color", "15")])))?
+    let p = s.project()
+    // Each clip begins a beat into its loop, so it goes round in two pieces.
+    let (third, fourth) = (live_colour(5), live_colour(8))
+    assert [c.colour for c in p.clips] == [.None, .None, .Some(third), .Some(third), .None, .None, .Some(fourth), .Some(fourth)]
+    assert [if c.clip is .Some(x) { x.colour } else { Option<u32>.None } for c in p.cells] == [.Some(live_colour(8)), .None]
 }

@@ -23,7 +23,7 @@ pub enum Reach { Song, Fields, Page }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, AutoRange, AutoLane }
 
 /// What the search finds.
 @derive(Eq)
@@ -86,10 +86,12 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select time from the start marker on", keys: "Shift+.", msg: .StepMarker { later: true, select: true }, lanes: true },
         Command { name: "Select less time", keys: "Shift+,", msg: .StepMarker { later: false, select: true }, lanes: true },
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
+        Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
         Command { name: "Loop on or off", msg: .ToggleLoop },
         Command { name: "Metronome on or off", msg: .ToggleMetronome },
+        Command { name: "Metronome sound and level…", msg: .Click { msg: .Open } },
         Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
         Command { name: "Change the tempo from the start marker on", msg: .Time { msg: .Tempo } },
         Command { name: "Tempo and time signature changes…", msg: .Time { msg: .Open }, lanes: true },
@@ -113,6 +115,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
@@ -130,8 +133,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
         Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
         Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
+        Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
         Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
+        Command { name: "Launcher: Colour of the cell…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Launcher },
         Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
         Command { name: "Launcher: Copy the cell", msg: .Launcher { act: .Do { action: .Copy } }, needs: .Launcher },
         Command { name: "Launcher: Paste into the cell", msg: .Launcher { act: .Do { action: .Paste } }, needs: .Launcher },
@@ -178,6 +184,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
+        Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
         Command { name: "Project audio", msg: .Builtin { msg: .Show { on: false } } },
         Command { name: "Key of the built-in loops…", msg: .Open { menu: .BuiltinKey } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
@@ -275,6 +282,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
         Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
+        Command { name: "Colour of the clips…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Clips, lanes: true },
         Command { name: "Copy to launcher", msg: .Launcher { act: .CopyClips }, needs: .Clips },
         Command { name: "Insert silence here", msg: .Ripple { edit: .Insert }, needs: .Time, lanes: true },
         Command { name: "Remove this time", msg: .Ripple { edit: .Remove }, needs: .Time, lanes: true },
@@ -302,7 +310,14 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
+        Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
+        Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
+        Command { name: "Paste effects", msg: .Chain { msg: .Paste } },
+        Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
+        Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -315,6 +330,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
+    all.push(Command { name: "Use instrument: Hardware synth", msg: .Find { msg: .UseInstrument { kind: catalog.HARDWARE } }, needs: .Plain, track: true })
     for colour in 0..12 {
         all.push(Command { name: "Track colour ${colour + 1}", msg: .Colour { id, colour: colour.to_u32() }, needs: .Track, track: true })
     }
@@ -345,11 +361,13 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
+        .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
-        .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")
+        .Sender => (kind.is_some() && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN && t.id != id }), "Select a track first, and add a return.")
     }
     if met { "" } else { why }
 }

@@ -156,7 +156,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
     let .Some(id) = m.detail_clip() else { return }
     let .Some(c) = m.song.clip(id) else { return }
     let .Some(t) = m.song.track(c.track) else { return }
-    let hue = track_colour(t.colour)
+    let hue = track_colour(c.colour ?? t.colour)
     let bg = fill(mut v, PANEL)
     v.col("detail", ui.Box { h: px(DETAIL_H), style: bg }) { mut v =>
         let rule = fill(mut v, DETAIL_RULE)

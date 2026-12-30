@@ -1796,8 +1796,28 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
     assert r.m.live_found([1])
     r.redraw()
+    assert !r.controls("Import").is_empty()
+
+    // While a folder is looked through the window counts, and the search can be stopped.
+    assert r.m.live_looking(43000)
+    r.redraw()
+    assert r.controls("Import").is_empty()
+    r.pick("Stop looking")
+    assert r.m.menu is .LiveSet && !r.m.live_looking(43001)
+    // The end of a search makes room for the next. Closing the window ends one as well.
+    assert r.m.live_found([1]) && r.m.live_looking(1)
+    r.m.menu = .None
+    assert !r.m.live_looking(2) && r.m.live_found([1])
+    r.m.menu = .LiveSet
+    r.redraw()
     assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
     if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
+
+    // It lies at the right place in a `Samples` folder of a project without a name.
+    assert r.m.open_live("Song", set) && r.m.live_found([2])
+    r.redraw()
+    assert r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert says(x.report.changed, "1 audio file, taken by the place in the folder you chose, since the set gives no sizes: clap.wav") }
     r.redraw()
 }
 
@@ -2621,7 +2641,7 @@ test "sends turn on, move, reset and go" {
     let r = desk()
     let a = id_of(r, "A")
     let room = id_of(r, "Room")
-    assert r.controls("Off").len() == 6
+    assert r.controls("Off").len() == 8
     hit(mut r, "Off", 0.5, 0.5)
     assert r.m.send(a, room) == .Some(1.0)
     hit(mut r, "A to Room", 0.0, 0.5)
@@ -2913,7 +2933,6 @@ test "more tracks than channels, and more parts than fit" {
 }
 
 test "a hundred thousand notes" {
-    // The reader and writer take 200,000 events, two for a note.
     let r = Rig.empty()
     let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
     assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
@@ -2922,11 +2941,12 @@ test "a hundred thousand notes" {
     assert r.m.effects.len() == 1
     let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
     assert back.song.tracks[0].notes == song.tracks[0].notes
-    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
-    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    // Twice as many still fit, in the song and in a file. Of a third time, the first 20 notes do.
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
-    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
-    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+    assert r.m.effects.len() == 2
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.notice.contains("99970 notes more than the 200000 of a song")
+    assert !r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.song.project().tracks.len() == 3
 }
 
 test "files without a tempo or an end, with several channels in a track, and with nothing to use" {

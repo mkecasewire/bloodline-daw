@@ -27,30 +27,41 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
         }
         .Repeat => repeat_menu(mut v, m)
+        .Clicks => clicks_menu(mut v, m)
         .Time { x, y } => time_menu(mut v, m, x, y)
+        .ClipColour { x, y } => draw_clip_colours(mut v, m, x, y)
         .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Motion { of, x, y } => motion_panel(mut v, m, of, x, y)
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
+        .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
         }
         .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
+        .HardwareOutputs => draw_outputs(mut v, m)
+        .HardwareNames => draw_controller_names(mut v, m)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
         .Send { track, to } => send_menu(mut v, m, track, to)
+        .Delay { id } => {
+            let (x, y) = track_menu_at(m, id)
+            delay_menu(mut v, m, id, x, y)
+        }
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
         .WebEffect => web_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
+        .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .Capture => ask_capture(mut v, m)
+        .KeepPlayed => ask_keep(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
@@ -61,10 +72,12 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .BuiltinKey => draw_builtin_keys(mut v, m)
+        .SampleFolder { root } => draw_folder_menu(mut v, m, root)
         .Normalise => normalise_panel(mut v, m)
         .Tune => tune_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
         .Match => draw_match(mut v, m)
+        .Tuning => draw_tuning(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -270,6 +283,13 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
     }
     m.range = .None
     m.picked = move made
+}
+
+/// Where the menus of a track open: below its name.
+pub fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
+    let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
+    let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
 }
 
 /// The track colours to choose from, 66 pixels high.

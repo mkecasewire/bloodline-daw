@@ -18,14 +18,22 @@ Every Live project has folders such as `Samples/Imported`, so two songs can both
 such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
 the window and the list after the import say where a file of the same name is. If you know that
 those are the right ones, for example in a folder of sounds that you share between songs, click **Use all** in the window. If you renamed the project, choose its own
-folder, with the `.als` file in it.
+folder, with the `.als` file in it, or a larger folder that holds it.
+
+You can also choose just the `Samples` folder of the project. If the set names no sizes, Bloodline then takes the files that
+lie at the right place in it and are as long as they were, as long as most of them are there. The list after the import names them.
+
+A large folder can take a while. The window counts the files, and **Stop looking** goes on with what was found so far.
+Only files that are there under their old name can be found. If a set points to a drive that you no longer have, look for a
+backup of that drive.
 
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
 project first, so that one folder is enough.
 
 | In Live | In Bloodline |
 | --- | --- |
-| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends |
+| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends, also before the fader and from one return to another |
+| Track delay | The same, up to 200 ms. In samples it is worked out for 44.1 kHz |
 | Warped clips | Follow the tempo, also when you change it later |
 | Changes of tempo and time signature | The same, above the ruler. See below |
 | Clips that are not warped | Keep their speed |
@@ -43,7 +51,7 @@ project first, so that one folder is enough.
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | Macros | What they set and automate, on the devices themselves |
-| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument |
+| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
@@ -59,16 +67,17 @@ project first, so that one folder is enough.
 
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
 scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
-Warped clips and clips with notes follow the tempo there too.
+Warped clips and clips with notes follow the tempo there too. Follow actions of clips and scenes and the tempos of scenes come
+across; **Any** becomes any other one.
 
-Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
+Colours are the nearest that Bloodline has. A clip keeps its own colour if it looks different from its track. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
 different. After the import, clips with dashes under their name are still being stretched.
 Those that you can hear come first, then those on muted tracks.
 
 ## Look through all your sets
 
-If you have many sets, choose **Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
+If you have many sets, choose **Import › Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
 folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
 
 The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many
@@ -131,16 +140,16 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 ## What stays behind
 
-- Other MIDI effects, the groove, offset and repeats of Arpeggiator, and a Velocity or Note Length that reacts to keys you let go.
+- Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
 - The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
   worked into the notes. It can differ a little from Live.
-- Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
+- The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
 - Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
+- A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector, and of macros that move settings of plugins.
-- Sends from one return to another.
 - Notes and clips that are switched off.

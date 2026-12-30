@@ -8,7 +8,7 @@ Your notes go through the selected track's instrument, effects and volume contro
 ## Choose a track
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
-   and choose **Play an instrument**.
+   and choose **Play and write › Play an instrument**.
 2. Click a track name or one of its clips. The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
@@ -64,7 +64,7 @@ Switching tracks or leaving the window resets both wheels. Unplugging a keyboard
 the wheels it controls. When you record, both wheels
 are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
 the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
-**Remove bends and modulation**. Draw or change them [under the notes](notes.md).
+**Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
@@ -109,7 +109,10 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 The same menu has more effects that change notes on their way to the instrument. They work one after the other, from
 top to bottom, and always before the effects on the sound.
 
-- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher.
+- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher,
+  in steps of a scale if you switch on **Follow scale**. **Offset** begins with a later note, **Repeats** ends the pattern after
+  so many rounds, and **Restart** begins it again with each new key or at a fixed place in the song. **Groove** gives it a
+  swing. With **Fade**, it grows softer or louder until it reaches **Fade to**.
 - **Chord** adds up to six notes to each key. With **Follow scale** they stay in the scale you choose.
 - **Note echo** repeats each note, softer every time.
 - **Velocity** makes notes softer, louder or all the same. **Softest out** and **Loudest out** set the range.

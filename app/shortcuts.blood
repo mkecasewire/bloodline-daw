@@ -141,7 +141,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     for at in 0..m.shortcuts.bound.len() {
         let b: view Bound = m.shortcuts.bound[at]
         if b.lanes && m.launch.open { continue }
-        if b.lanes && m.mixer && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
+        if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
         if m.edit.is_some() && b.key is .Char { .. } | .PageUp | .PageDown && !b.mods.cmd && !b.mods.opt { continue }
         if b.key is .Enter && !noted { continue }

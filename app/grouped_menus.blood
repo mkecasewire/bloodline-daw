@@ -86,11 +86,10 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Join", "Join clips")
     (.Clip, "Edit", "Crossfade", "Crossfade, or remove the crossfade")
     (.Clip, "Edit", "Bounce in place", "Bounce in place")
+    (.Clip, "Edit", "Colour…", "Colour of the clips…")
     (.Clip, "Edit", "Copy to launcher", "Copy to launcher")
     (.Clip, "Edit", "Loop selection", "Loop selection")
     (.Clip, "Edit", "Select all clips", "Select all clips")
-    (.Clip, "Edit", "Show takes", "Show or hide takes")
-    (.Clip, "Edit", "Keep only what plays", "Keep only what plays of the takes")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
     (.Clip, "Sound", "Correct pitch…", "Correct pitch…")
@@ -120,8 +119,10 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends and modulation")
-    (.Clip, "Export", "Export MIDI", "Export MIDI of the selected clips")
-    (.Clip, "Export", "Export sheet music", "Export sheet music of the selected clips")
+    (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
+    (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")
+    (.Clip, "Takes", "Show takes", "Show or hide takes")
+    (.Clip, "Takes", "Keep only what plays", "Keep only what plays of the takes")
 
     (.Empty, "", "Paste", "Paste")
     (.Empty, "", "New note clip", "New note clip")
@@ -134,7 +135,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "", "Delete", "Delete track")
     (.Track, "", "Instrument", "Instrument of the track")
     (.Track, "", "Show automation", "Show or hide automation")
-    (.Track, "", "Send to…", "Send track to…")
+    (.Track, "Send and delay", "Send to…", "Send track to…")
+    (.Track, "Send and delay", "Track delay…", "Track delay…")
     (.Track, "", "Group", "Group track")
     (.Track, "", "Ungroup", "Ungroup")
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
@@ -151,9 +153,11 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "", "Paste", "Launcher: Paste into the cell")
     (.Cell, "", "Clear", "Launcher: Clear the cell")
     (.Cell, "", "Details…", "Launcher: Details of the cell…")
+    (.Cell, "", "What follows…", "Launcher: What follows the cell…")
     (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
     (.Cell, "", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Row", "Launch row", "Launcher: Launch the row")
+    (.Cell, "Row", "Next and tempo…", "Launcher: Row: next and tempo…")
     (.Cell, "Row", "Rename row", "Launcher: Rename row")
     (.Cell, "Row", "Move row up", "Launcher: Move row up")
     (.Cell, "Row", "Move row down", "Launcher: Move row down")
@@ -161,8 +165,9 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row", "Delete row", "Launcher: Delete row")
     (.Cell, "Track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Track", "Solo track", "Launcher: Solo the track")
-    (.Cell, "Notes", "Edit notes", "Launcher: Edit notes of the cell")
-    (.Cell, "Notes", "New notes", "Launcher: New notes in the cell")
+    (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
+    (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
+    (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
 
@@ -212,9 +217,10 @@ pub fn entries(m: Model) -> Vec<Entry> {
             break
         }
     }
-    // With the lanes in sight there are quicker ways to another take.
+    // With the lanes in sight there are quicker ways to another take, and a long list is easier there.
     if kind is .Clip && !(m.takes_track() is .Some(id) && m.shows_takes(id)) { for (clip, take, name) in other_takes(m) {
-        out.push(Entry { group: "Edit", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
+        if members(out, "Takes").len() == MOST_LINES { break }
+        out.push(Entry { group: "Takes", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
     } }
     out
 }
@@ -233,6 +239,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
+        "Colour…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipColour { x, y } } }
         "Put on a drum pad…" => if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
         _ => ()
     }
@@ -273,8 +280,9 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     let clip = m.clip_at(place)
     let noted = if clip is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
     if place.is_none() { if e.label != "Add row" { e.why = "Add a row and a track first." }; return }
+    if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
     match e.label {
-        "Launch" | "Details…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Launch" | "Details…" | "What follows…" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
         "Edit notes" => if !noted { e.why = "There are no notes in this cell." }
         "Mute track" => e.on = g.tracks[g.cursor.col].mute
@@ -329,9 +337,7 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
     match m.menu {
         .Lane { x, y } => (x, y, 200.0, 0.0)
         .Track { id } => {
-            let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
-            let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-            let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+            let (x, y) = track_menu_at(m, id)
             (x, y, 170.0, 66.0)
         }
         .Cell => {
@@ -357,6 +363,8 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     // Where the box really is, to put the group beside its line.
     let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
     let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
+    // Whether the group has room on the right.
+    let after = left + w + SIDE_MENU_W + 3.0 <= m.w
     over_all(mut v, m) { mut v =>
         v.key(.Down, ui.Mods {}, Msg.Grouped { msg: .Step { by: 1 } })
         v.key(.Up, ui.Mods {}, Msg.Grouped { msg: .Step { by: -1 } })
@@ -365,14 +373,13 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
         box_at(mut v, m, "place", x, y, w, h) { mut v =>
             for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => match lines[i] {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
-                .Group { name } => draw_group_line(mut v, m, name, w)
+                .Group { name } => draw_group_line(mut v, m, name, w, after)
             } } }
             if m.menu is .Track { id } && m.song.track(id) is .Some(t) { swatches(mut v, t.colour, |colour| Msg.Colour { id, colour }) }
         }
         if !inner.is_empty() {
             let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0
-            let right = left + w + 1.0
-            let side = if right + SIDE_MENU_W + 2.0 <= m.w { right } else { left - SIDE_MENU_W - 1.0 }
+            let side = if after { left + w + 1.0 } else { left - SIDE_MENU_W - 1.0 }
             box_at(mut v, m, "side", side, top + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
                 for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], SIDE_MENU_W) } }
             }
@@ -393,13 +400,15 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     }
 }
 
-priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64) {
+priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after: bool) {
     let open = m.grouped.open == name
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         entry_button(mut v, name, w, open, false, Msg.Grouped { msg: .Open { name: name.clone() } })
         v.describe(if open { ui.EXPANDED } else { 0 }, "Opens more entries")
         let of = name.clone()
-        v.on_input(|move i| { if i.kind is .Move && m.grouped.open != of { .Send(Msg.Grouped { msg: .Open { name: of.clone() } }) } else { .Pass } })
+        // On the way over to an open group the pointer crosses the near ends of other lines. Those leave it open.
+        let any = m.grouped.open.is_empty()
+        v.on_input(|move i| { if i.kind is .Move && m.grouped.open != of && (any || (i.x.to_f64() < w * 0.6) == after) { .Send(Msg.Grouped { msg: .Open { name: of.clone() } }) } else { .Pass } })
         right_text(mut v, "›", open)
     }
 }

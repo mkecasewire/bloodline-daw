@@ -66,6 +66,7 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
         .Effect { kind: .Scale } => [
             catalog.Param { max: if p.name == "Scale" { p.max - 1.0 } else { p.max }, ..p.clone() } for p in notefx.Kind.Scale.params()[0..3]
         ]
+        .Effect { kind: .Arpeggiator } => [p.clone() for p in notefx.Kind.Arpeggiator.params()[0..9]]
         .Effect { kind: .Chord } => [p.clone() for p in notefx.Kind.Chord.params()[0..9]]
         .Effect { kind: .Strength } => [p.clone() for p in notefx.Kind.Strength.params()[0..5]]
         .Effect { kind } => kind.params()
@@ -77,6 +78,10 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
 pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
     let names: Vec<str> = match setting {
         "Order" => ["Up", "Down", "Up and down", "As played", "Random", "Down and up", "Outside in", "Inside out", "All at once"]
+        "Repeats" => ["Endless"]
+        "Restart" => ["New chord", "New key", "In the song"]
+        "Restart every" => ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
+        "Groove" => ["Straight", "Swing 1/8", "Swing 1/16", "Swing 1/32"]
         "Moves" => ["Up", "Down", "Both"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]

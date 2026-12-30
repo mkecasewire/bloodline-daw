@@ -1,0 +1,142 @@
+/// What comes next by itself in the clip launcher: for a cell another cell of its track, for a row another row. A row can
+/// also have a tempo. `launch/follow.blood` says what the engine makes of it.
+namespace session
+
+/// Plays on.
+pub const STAY: u32 = 0
+/// Falls silent.
+pub const STOP: u32 = 1
+/// The cell or row below, and from the last of a block the first.
+pub const NEXT: u32 = 2
+/// The one above, and from the first the last.
+pub const PREVIOUS: u32 = 3
+/// The first of the block.
+pub const FIRST: u32 = 4
+/// The last of the block.
+pub const LAST: u32 = 5
+/// Any other of the block.
+pub const OTHER: u32 = 6
+
+/// Most beats or rounds before something follows.
+pub const MAX_AFTER: f64 = 10000.0
+/// Fewest beats before something follows.
+pub const MIN_AFTER: f64 = 0.25
+
+/// What follows a cell or a row, and when. If it plays on, the count begins again.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Then {
+    /// Beats, or rounds of the cell, which are whole. Rounds of a row are those of its longest cell.
+    pub after: f64
+    pub rounds: bool = false
+    pub first: u32 = NEXT
+    pub second: u32 = STAY
+    /// How often `second` comes instead of `first`, from 0 to 1.
+    pub chance: f64 = 0.0
+}
+
+/// Whether the launcher can do this.
+pub fn Then.is_valid(t: Then) -> bool {
+    t.first <= OTHER && t.second <= OTHER && within(t.chance, 0.0, 1.0)
+        && within(t.after, if t.rounds { 1.0 } else { MIN_AFTER }, MAX_AFTER) && (!t.rounds || std.f64.floor(t.after) == t.after)
+}
+
+priv fn valid_rule(t: Option<Then>) -> bool { if t is .Some(x) { x.is_valid() } else { true } }
+
+/// Sets what follows a cell, or that nothing does. False for an empty cell, a Stop, and what the launcher cannot do.
+pub fn Session.set_cell_then(mut s: Session, row: u32, track: u32, then: Option<Then>) -> bool {
+    valid_rule(then) && edit_cell(mut s, row, track, { mut c => c.then = then })
+}
+
+/// Sets what follows a row, or that nothing does.
+pub fn Session.set_row_then(mut s: Session, id: u32, then: Option<Then>) -> bool {
+    let i = row_index(s.p, id) ?? return false
+    if !valid_rule(then) { return false }
+    let before = s.p.clone()
+    s.p.rows[i].then = then
+    finish(mut s, move before)
+}
+
+/// Sets the tempo that a row brings when it is launched, clamped to 20 to 400; 0 is none. False if a cell would be too short
+/// at it, or audio in this row that follows the tempo would play too slowly or too fast.
+pub fn Session.set_row_tempo(mut s: Session, id: u32, bpm: f64) -> bool {
+    let i = row_index(s.p, id) ?? return false
+    if !bpm.is_finite() { return false }
+    let before = s.p.clone()
+    s.p.rows[i].tempo = if bpm == 0.0 { 0.0 } else { std.f64.clamp(bpm, MIN_BPM, MAX_BPM) }
+    finish(mut s, move before)
+}
+
+/// Says at which tempo the launcher plays now, because a row brought it, or 0. All cells then get audio for it.
+pub fn Session.set_pace(mut s: Session, bpm: f64) {
+    if s.pace == bpm || !bpm.is_finite() { return }
+    s.pace = bpm
+    let follows = s.p.cells.view_of().any({ c => c.clip is .Some(x) && x.tempo != 0.0 && list_index(s.lists, x.sample).is_none() })
+    if !follows { return }
+    s.rev += 1
+    new_material(mut s)
+}
+
+priv fn row_tempo(p: Project, row: u32) -> f64 { if row_index(p, row) is .Some(i) { p.rows[i].tempo } else { 0.0 } }
+
+// Whether every cell lasts long enough at the tempo of every row.
+priv fn rows_fit(p: Project) -> bool {
+    for r in p.rows {
+        if r.tempo == 0.0 { continue }
+        let bpm = Tempo.steady(r.tempo)
+        for c in p.cells { if c.clip is .Some(x) && !(x.seconds(bpm) >= MIN_CELL_S && x.beats(bpm) >= MIN_CELL_BEATS) { return false } }
+    }
+    true
+}
+
+// What the engine must know about the rows besides their cells.
+priv fn same_rows(a: Vec<Row>, b: Vec<Row>) -> bool {
+    a.len() == b.len() && for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].tempo != b[i].tempo || a[i].then != b[i].then { break false }
+    } else { true }
+}
+
+// The tempos at which audio that follows the tempo is needed in a cell: the song's, that of its row, and the one that plays.
+priv fn paces_of(p: Project, c: Cell, pace: f64) -> Vec<f64> {
+    let out: Vec<f64> = [p.bpm.start()]
+    let x = c.clip ?? return out
+    if x.tempo == 0.0 { return out }
+    for bpm in [row_tempo(p, c.row), pace] {
+        if bpm != 0.0 && !out.contains(bpm) && within(bpm / x.tempo, MIN_SPEED, MAX_SPEED) { out.push(bpm) }
+    }
+    out
+}
+
+// The table behind the cells of a plan: what follows, the tempos of the rows, and audio for them. Nothing if there is none of it.
+priv fn rule_words(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Option<Render>>, take: Take, pace: f64) -> Vec<f64> {
+    let thens: Vec<[f64; 6]> = []
+    let variants: Vec<[f64; 6]> = []
+    let place = 0u64
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        let at = place.to_f64()
+        let plugins = ready[place].is_some()
+        place += 1
+        let x = c.clip ?? continue
+        if x.then is .Some(t) { thens.push([at, t.after, flag(t.rounds), t.first.to_f64(), t.second.to_f64(), t.chance]) }
+        if plugins || x.tempo == 0.0 || list_index(lists, x.sample).is_some() { continue }
+        for bpm in paces_of(p, c, pace)[1..] {
+            let (sample, offset, speed) = source_of(stretches, clip_of(x, c.track, 0.0), Tempo.steady(bpm))
+            variants.push([at, bpm, sample.to_f64(), offset, speed, flag(is_seamless(stretches, x, sample))])
+        }
+    }
+    let ruled = p.rows.view_of().any({ r => r.tempo != 0.0 || r.then.is_some() })
+    if place == 0 || (thens.is_empty() && !ruled) { return [] }
+    let words: Vec<f64> = [p.rows.len().to_f64(), thens.len().to_f64(), variants.len().to_f64()]
+    for r in p.rows {
+        let t = r.then ?? Then { after: 0.0, first: STAY }
+        words.append_copy([r.id.to_f64(), r.tempo, t.after, flag(t.rounds), t.first.to_f64(), t.second.to_f64(), t.chance])
+    }
+    for w in thens { for v in w { words.push(v) } }
+    for w in variants { for v in w { words.push(v) } }
+    words
+}
+
+// Whether the sound a cell plays was made to repeat, so that nothing is to hide the place where it does.
+priv fn is_seamless(stretches: Vec<Stretch>, x: CellClip, sample: u32) -> bool {
+    !x.once && stretches.view_of().any({ y => y.id == sample && y.from == x.offset && y.dur == x.dur })
+}

@@ -37,7 +37,8 @@ start of bar 3. A length of `2.0.0` means two whole bars. For audio, enter
 
 ## Cut, copy and join
 
-Right-click a clip or inside your selection. The menu changes with the selection.
+Right-click a clip or inside your selection. The entries keep their places, and those that do not suit the
+selection are grey.
 
 - **Cut** takes the selection out. **Copy** leaves it in place. Right-click empty
   space on the destination track and choose **Paste**. The marker moves to the
@@ -50,6 +51,8 @@ Right-click a clip or inside your selection. The menu changes with the selection
   touch on one track, have matching gain and have no fades where they meet.
 - **Rename** changes the selected clip's name. **Select all clips** selects the
   whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
+- **Colour…** gives all selected clips a colour of their own, for example for the choruses. It
+  stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
   from the selected note clips.
 
@@ -65,7 +68,7 @@ its recording allows. Notes slide the same way: those pushed past an edge are ke
 
 ## Cut a loop at its hits
 
-Right-click one audio clip and choose **Cut at hits…**. The lines over the waveform show where it will be cut.
+Right-click one audio clip and choose **Sound › Cut at hits…**. The lines over the waveform show where it will be cut.
 
 - **Hits** cuts at each drum hit. **More hits** and **Fewer hits** change how quiet a hit may be.
 - **1/4** to **1/32** cut on the grid instead, or at a hit that lies close to a grid line.
@@ -83,7 +86,7 @@ Where two audio clips touch, a **crossfade** turns one into the other without a 
 
 - Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
   crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
-- Or select both clips, right-click and choose **Crossfade** for a short one of a tenth of a second. **Remove crossfade**
+- Or select both clips, right-click and choose **Edit › Crossfade** for a short one of a tenth of a second. **Remove crossfade**
   takes it away.
 
 The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
@@ -147,9 +150,9 @@ boundaries with the music.
 
 ## Edit one audio clip
 
-Right-click one audio clip. **Turn upside down…** flips the waveform above
+Right-click one audio clip. **Sound › Turn upside down…** flips the waveform above
 and below its centre line on both channels. This changes polarity. To play
-backwards, use **Edit audio…** and choose **Reverse**.
+backwards, open **Edit audio** and choose **Reverse**.
 
 | Edit audio command | What changes |
 | --- | --- |
@@ -166,13 +169,13 @@ in progress. **Retry** starts a stopped job again. **Apply** keeps the result.
 **Cancel** leaves the clip alone.
 
 The other edits take effect straight away. **Remove silence at the ends** trims
-the existing clip. The other commands under **Edit audio…** make a new recording
+the existing clip. The other commands under **Edit audio** make a new recording
 of just the part the clip plays. Other clips using the original recording stay
 as they were. Use **Undo** to go back.
 
 ## More for one audio clip
 
-Right-click the clip for these. Each leaves the original recording in the project.
+Right-click the clip and look under **Sound**, **Time** or **Notes** for these. Each leaves the original recording in the project.
 
 | Command | What it does |
 | --- | --- |
@@ -214,7 +217,7 @@ Right-click a track name or open its small menu.
 
 ## Keep notes with the song
 
-Open **Notes** from the **Project** menu or by pressing **Ctrl+K** and typing `Notes`.
+Open **Play and write › Notes** from the **Project** menu or by pressing **Ctrl+K** and typing `Notes`.
 The panel stays open beside the arrangement while you play or record. Everything you write
 is plain text saved with the project, including line breaks, accents, right-to-left text
 and emoji.

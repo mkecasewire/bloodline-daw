@@ -1,0 +1,140 @@
+/// Copies and drags effects between tracks and compares settings, with real events.
+namespace app;
+
+// Three effects on the first of two tracks, with the panel open and the first of them chosen.
+priv fn chain_rig() -> Rig {
+    let r = effects_rig()
+    for name in ["Equaliser", "Delay", "Reverb"] { add_named(mut r, name) }
+    press_on(mut r, "Equaliser", 0)
+    r
+}
+
+priv fn kinds_of(r: Rig, row: u64) -> Vec<u32> { [d.kind for d in r.m.song.project().tracks[row].effects] }
+
+priv fn row_at(r: Rig, name: str) -> (f64, f64) {
+    let (x, y, _, h) = r.controls(name)[0]
+    (x + 60.0, y + h / 2.0)
+}
+
+test "effects are copied, cut and pasted with the usual keys" {
+    let r = chain_rig()
+    r.key(CTRL, 99.0)
+    assert r.m.notice == "Copied 1 effect."
+    // Pasted after the selected one, which the copy then is.
+    r.key(CTRL, 118.0)
+    assert kinds_of(r, 0) == [catalog.EQUALISER, catalog.EQUALISER, catalog.DELAY, catalog.REVERB]
+    assert r.m.song.device(edited(r)) is .Some(_) && r.m.dock is .Some(d) && d.row == 1
+    r.key(CTRL, 120.0)
+    assert kinds_of(r, 0) == [catalog.EQUALISER, catalog.DELAY, catalog.REVERB]
+    // On to the other track: a click on its name, then the same key.
+    r.click(0, m_head_x(), head(1.0))
+    assert r.m.dock is .Some(e) && e.track == r.m.song.project().tracks[1].id
+    r.key(CTRL, 118.0)
+    assert kinds_of(r, 1) == [catalog.EQUALISER]
+    r.key(CTRL, 100.0)
+    assert kinds_of(r, 1) == [catalog.EQUALISER, catalog.EQUALISER]
+    for _ in 0..2 { r.key(CTRL, 122.0) }
+    assert kinds_of(r, 1).is_empty()
+}
+
+priv fn m_head_x() -> f64 { 1440.0 - HEADS_W + 60.0 }
+
+test "there is one thing to paste: clips or effects, whichever were copied last" {
+    let r = chain_rig()
+    let clips = r.m.song.project().clips.len()
+    r.key(CTRL, 99.0)
+    r.m.dock = .None
+    r.redraw()
+    r.key(CTRL, 118.0)
+    assert r.m.notice == "Open the effects of a track to paste 1 effect." && r.m.song.project().clips.len() == clips
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.m.marker = 40.0
+    r.key(CTRL, 99.0)
+    assert r.m.desk.held.is_empty() && r.m.clipboard.is_some()
+    r.key(CTRL, 118.0)
+    assert r.m.song.project().clips.len() == clips + 1
+}
+
+test "several effects are chosen with Ctrl and Shift, and removed in one step" {
+    let r = chain_rig()
+    let (x, y) = row_at(r, "Reverb")
+    r.click(CTRL, x, y)
+    assert r.m.chosen_effects().len() == 2
+    r.click(CTRL, x, y)
+    assert r.m.chosen_effects().len() == 1
+    press_on(mut r, "Equaliser", 0)
+    r.click(SHIFT, x, y)
+    assert r.m.chosen_effects().len() == 3
+    r.key(0, 127.0)
+    assert kinds_of(r, 0).is_empty()
+    r.key(CTRL, 122.0)
+    assert kinds_of(r, 0).len() == 3
+}
+
+test "a right click opens the menu of an effect" {
+    let r = chain_rig()
+    let (x, y) = row_at(r, "Delay")
+    r.click(RIGHT_BUTTON, x, y)
+    r.redraw()
+    assert r.m.menu is .Effect { .. } && r.m.dock is .Some(d) && d.row == 1
+    press_on(mut r, "Duplicate", 0)
+    assert kinds_of(r, 0) == [catalog.EQUALISER, catalog.DELAY, catalog.DELAY, catalog.REVERB] && r.m.menu is .None
+}
+
+test "an effect dragged onto a track moves there, and with Ctrl it is copied" {
+    let r = chain_rig()
+    let from = row_at(r, "Delay")
+    let to = (TIMELINE_X + 300.0, wave(1.0))
+    r.press(CTRL, from.0, from.1)
+    r.move_to(CTRL, to.0, to.1)
+    assert r.m.desk.over == .Some(r.m.song.project().tracks[1].id) && r.m.desk.copying
+    r.lift(CTRL, to.0, to.1)
+    assert kinds_of(r, 0).len() == 3 && kinds_of(r, 1) == [catalog.DELAY]
+    // The panel shows where it went.
+    assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[1].id && r.m.desk.over.is_none()
+    let back = row_at(r, "Delay")
+    r.drag(0, back, (TIMELINE_X + 300.0, wave(0.0)))
+    assert kinds_of(r, 1).is_empty() && kinds_of(r, 0).len() == 4
+    r.key(CTRL, 122.0)
+    assert kinds_of(r, 1) == [catalog.DELAY] && kinds_of(r, 0).len() == 3
+    // Let go elsewhere, it stays.
+    let rev = r.m.song.revision()
+    let own = row_at(r, "Delay")
+    r.drag(0, own, (700.0, 860.0))
+    assert r.m.song.revision() == rev
+}
+
+test "an effect is dragged onto a strip of the mixer and onto Main" {
+    let r = chain_rig()
+    r.m.mixer = true
+    r.redraw()
+    let from = row_at(r, "Reverb")
+    r.drag(0, from, (r.m.strip_x(1) + 20.0, RULER_Y + 60.0))
+    assert kinds_of(r, 1) == [catalog.REVERB] && kinds_of(r, 0).len() == 2
+    let again = row_at(r, "Reverb")
+    r.drag(0, again, (1430.0, RULER_Y + 60.0))
+    assert kinds_of(r, 1).is_empty() && r.m.song.project().main_effects.len() == 1
+}
+
+priv fn feedback(r: Rig, id: u32) -> f64 { if r.m.song.device(id) is .Some(d) { d.params[1] } else { -1.0 } }
+
+test "A and B are switched and matched in the panel, and Reset brings the first settings back" {
+    let r = chain_rig()
+    press_on(mut r, "Delay", 0)
+    let id = edited(r)
+    let first = feedback(r, id)
+    press_on(mut r, "Settings B", 0)
+    assert r.m.song.compared(id) == (true, true)
+    assert r.m.song.set_device_param(id, 1, 77.0)
+    r.redraw()
+    let undo = r.m.song.revision()
+    press_on(mut r, "Settings A", 0)
+    assert feedback(r, id) == first && r.m.song.revision() > undo
+    press_on(mut r, "Settings B", 0)
+    assert feedback(r, id) == 77.0
+    press_on(mut r, "Copy B to A", 0)
+    press_on(mut r, "Settings A", 0)
+    assert feedback(r, id) == 77.0
+    press_on(mut r, "Reset settings", 0)
+    assert feedback(r, id) == first
+}

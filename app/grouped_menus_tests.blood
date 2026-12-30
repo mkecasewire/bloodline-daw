@@ -85,6 +85,12 @@ test "the pointer opens a group by passing over it, and another menu begins clos
     r.move_to(0, x + 20.0, y + 8.0)
     r.redraw()
     assert r.m.grouped.open == "Import" && r.controls("Import MIDI").len() == 1
+    // On the way over to the group its line and the next one's near end are crossed.
+    let (_, below, cw, _) = r.control("Finish and share")
+    r.move_to(0, x + cw - 30.0, below + 8.0)
+    assert r.m.grouped.open == "Import"
+    r.move_to(0, x + 30.0, below + 8.0)
+    assert r.m.grouped.open == "Finish and share"
     r.key(0, 27.0)
     r.click_on(0, "Project menu")
     assert r.m.grouped.open.is_empty() && r.controls("Import MIDI").is_empty()

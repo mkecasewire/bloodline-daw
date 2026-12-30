@@ -21,13 +21,13 @@ An audio track gets a synth if it needs one. Below the last track this adds a tr
 too. Groups and returns can't hold clips.
 
 For a different length, drag across the time you want, then right-click inside it
-and choose **New note clip**. This replaces anything in that stretch of the first
+and choose **Notes › New note clip**. This replaces anything in that stretch of the first
 selected track. **Ctrl+Z** undoes the change.
 
 ## Turn a recording into notes
 
 1. Trim the recording to the part you want. Right-click that audio clip and choose
-   **Turn into notes…**.
+   **Notes › Turn into notes…**.
 2. Keep **On the grid** off to preserve the timing. Turn it on to move the starts
    of notes to the arrangement grid. If the grid is off, this uses sixteenth notes.
 3. Choose **Melody** for a single voice or instrument, or **Drums** for a beat.
@@ -110,7 +110,7 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
-   **Ctrl+K**, then choose **Groove…**. It is also in the menu of a right-click on a clip.
+   **Ctrl+K**, then choose **Time › Groove…**. It is also in the menu of a right-click on a clip.
 2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
    and which are louder. A recording must have hits, as drums do.
 3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
@@ -142,7 +142,7 @@ chance above 50% and the likeliest of each group.
 ## Copy between clips
 
 1. Select notes and press **Ctrl+C** to copy or **Ctrl+X** to cut.
-2. Right-click the destination clip and choose **Edit notes**. Click the ruler
+2. Right-click the destination clip and choose **Notes › Edit notes**. Click the ruler
    over the notes where the first copied note should go.
 3. Press **Ctrl+V**. During playback the paste follows the playhead instead.
 
@@ -174,7 +174,7 @@ it to write a bass line against the chords. You cannot select or change them by 
 ## Compare clips and switch panels
 
 Shift+click several note clips' name strips. Press **Enter** or right-click and choose
-**Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
+**Notes › Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
 appear faintly. Use **more clips** to cycle through a long list. Clips of the same track stand
 in a row: click in any of them to change its notes.
 
@@ -192,11 +192,11 @@ note editor as tall as it gets, and again for the normal height. The browser rem
 
 ## Work with MIDI files
 
-Choose **Import MIDI** in the project menu to place notes at the start marker,
+Choose **Import › Import MIDI** in the project menu to place notes at the start marker,
 or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
 its own track at about −6 dB. Double-click a clip to edit the notes.
 
-Choose **Export MIDI** in the project menu for the whole song.
+Choose **Finish and share › Export MIDI** in the project menu for the whole song.
 To [export just one part](export.md), right-click a track name or selected note clips.
 
 ## Save notes as sheet music
@@ -206,8 +206,8 @@ Dorico, Finale or Sibelius can open.
 
 - Click the project name at the top left and choose **Export sheet music** to save the whole song, with each
   track that has notes as a part.
-- Open a track's menu and choose **Export sheet music** to save that track on its own.
-- Select one or more note clips, right-click them and choose **Export sheet music** to save just those clips.
+- Open a track's menu and choose **Export › Export sheet music** to save that track on its own.
+- Select one or more note clips, right-click them and choose **Notes › Export sheet music** to save just those clips.
 
 The file carries the name of the song, its tempo and time signature, and writes drum tracks on a percussion
 staff. After saving, the status bar tells you which key signature was chosen and whether any timing or

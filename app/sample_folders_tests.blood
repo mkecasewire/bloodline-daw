@@ -1,0 +1,193 @@
+/// Drives the person's own folders in the list of sounds, in the place of the host.
+namespace app;
+
+priv fn give_files(mut r: Rig, json: str) -> bool { r.m.samples_news(std.bytes.of_str(json)) }
+
+priv const PACKS: str = "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":0}],\"folders\":[{\"at\":0,\"root\":7,\"name\":\"Packs\"},{\"at\":1,\"root\":7,\"parent\":0,\"name\":\"Deep\"},{\"at\":2,\"root\":7,\"parent\":0,\"name\":\"Texts\"}],\"files\":[{\"folder\":0,\"first\":0,\"names\":[\"Loose.wav\"]},{\"folder\":1,\"first\":1,\"names\":[\"Zoom.wav\",\"Loop 100 BPM.wav\"]}]}"
+
+priv fn packs() -> Rig {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    r.m.effects.clear()
+    assert give_files(mut r, PACKS)
+    r.redraw()
+    r
+}
+
+// Places what was asked for last, as audio of `seconds`.
+priv fn hand(mut r: Rig, wish: u32, seconds: f64) {
+    let n = (seconds * 8000.0).to_u64()
+    let data: Vec<f32> = [0.25f32 for _ in 0..n]
+    let id = r.m.song.begin_sample("made", 8000.0, 1, n) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.builtin_made(wish, id)
+}
+
+priv fn asks(mut r: Rig, effect: u32) -> Vec<f64> {
+    let out = [x.1 for x in r.m.effects if x.0 == effect]
+    r.m.effects.clear()
+    out
+}
+
+priv fn search(mut r: Rig, text: str) {
+    let change = ui.TextField {}
+    change.set(text)
+    r.m.filter = move change
+    r.m.list_builtin()
+    r.redraw()
+}
+
+// The number of a file in the list of sounds.
+priv fn own_file(n: u64) -> u64 { sounds.SOUNDS.len() + n }
+
+test "a chosen folder stands below the built-in groups with the folders in it" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    // The host loads what it keeps when the list is first shown.
+    assert asks(mut r, 216) == [-1.0]
+    r.press_button("Add a folder…")
+    assert asks(mut r, 216) == [0.0]
+    assert give_files(mut r, PACKS)
+    let n = r.m.builtin.rows.len()
+    assert r.m.builtin.rows[n - 1] == .Folder { at: 0 }
+    r.m.builtin.top = 5
+    r.redraw()
+    r.press_button("Packs")
+    // A folder without audio is not shown.
+    assert r.m.builtin.rows[n - 1..] == [.Folder { at: 0 }, .Sound { index: own_file(0) }, .Folder { at: 1 }]
+    r.press_button("Deep")
+    assert r.m.builtin.rows.len() == n + 4 && r.controls("Zoom").len() == 1
+    // Read again with one file less; what was open stays open.
+    let again = "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":0}],\"again\":[7],\"folders\":[{\"at\":3,\"root\":7,\"name\":\"Packs\"},{\"at\":4,\"root\":7,\"parent\":3,\"name\":\"Deep\"}],\"files\":[{\"folder\":4,\"first\":3,\"names\":[\"Zoom.wav\"]}]}"
+    assert give_files(mut r, again)
+    assert r.m.builtin.rows[n - 1..] == [.Folder { at: 3 }, .Folder { at: 4 }, .Sound { index: own_file(3) }]
+    assert give_files(mut r, "{\"roots\":[]}") && r.m.builtin.rows.len() == n - 1
+}
+
+test "one search finds built-in sounds, files and own sounds" {
+    let r = packs()
+    r.m.own.book.sounds.push(OwnSound { id: 4, name: "Zoom bass", chain: false, devices: [] })
+    search(mut r, "zoom")
+    assert r.m.builtin.rows == [.Part { part: MINE }, .Own { id: 4 }, .Folder { at: 1 }, .Sound { index: own_file(1) }]
+    // Words of the folder count for its files.
+    search(mut r, "packs deep loop")
+    assert r.m.builtin.rows == [.Folder { at: 1 }, .Sound { index: own_file(2) }]
+    search(mut r, "round kick")
+    assert r.m.builtin.rows.len() == 2
+}
+
+test "a file is heard at the tempo of the song once its own is known, and placed as it is" {
+    let r = packs()
+    search(mut r, "loop 100")
+    r.m.preview.auto = true
+    r.m.select_builtin(own_file(2))
+    assert asks(mut r, 75).len() == 1
+    assert r.m.builtin_request(0) == "{\"file\":2,\"name\":\"Loop 100 BPM\",\"bpm\":0.0,\"semitones\":0,\"repeats\":false,\"place\":false}"
+    assert r.m.file_heard(2, 100.0, 4.8) == 120.0 && r.m.builtin_request(0).contains("\"bpm\":120")
+    check_builtin(mut r.m)
+    assert asks(mut r, 75).is_empty()
+    r.m.song.set_bpm(90.0)
+    check_builtin(mut r.m)
+    assert asks(mut r, 75).len() == 1 && r.m.sound_beats(own_file(2)) == 8.0
+    assert r.m.file_heard(1, 0.0, 0.5) == 0.0 && r.m.file_heard(99, 100.0, 1.0) == 0.0 && r.m.file_heard(1, 100.0, std.f64.NAN) == 0.0
+    r.m.add_builtin(own_file(2))
+    assert asks(mut r, 77) == [1.0] && r.m.builtin_request(1).contains("\"bpm\":0") && r.m.builtin_request(1).contains("\"place\":true")
+}
+
+test "a file goes where a built-in sound goes, and is then among those used last" {
+    let r = packs()
+    search(mut r, "zoom")
+    let clips = r.m.song.project().clips.len()
+    r.drag(0, (60.0, RULER_Y + RULER_H + 34.0 + 24.0 + 12.0), (TIMELINE_X + 24.0 * 16.0, LANES_Y + 40.0))
+    assert asks(mut r, 77) == [1.0]
+    hand(mut r, 1, 0.1)
+    assert r.m.song.project().clips.len() == clips + 1 && asks(mut r, 218).len() == 1
+    search(mut r, "")
+    assert r.m.builtin.rows[0] == .Part { part: RECENT }
+    r.press_button("Used last")
+    assert r.m.builtin.rows[1] == .Again { part: RECENT, index: own_file(1) }
+    for i in 0..60 { r.m.sound_used(i) }
+    assert r.m.builtin.own.recent.len() == 50
+}
+
+test "a placed loop follows the song as it was heard, in one undo step" {
+    let r = packs()
+    r.m.song.set_bpm(120.0)
+    let clips = r.m.song.project().clips.len()
+    for (seconds, tempo) in [(4.8f64, 100.0f64), (4.9, 0.0), (0.2, 0.0)] {
+        let _ = r.m.file_heard(2, 100.0, seconds)
+        r.m.add_builtin(own_file(2))
+        hand(mut r, r.m.builtin.last, seconds)
+        assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.tempo == tempo && c.start == r.m.marker
+        r.m.song.undo()
+        assert r.m.song.project().clips.len() == clips
+    }
+}
+
+test "stars are kept by name, for built-in sounds and for files that come later" {
+    let r = packs()
+    search(mut r, "zoom")
+    r.click(0, 60.0, RULER_Y + RULER_H + 34.0 + 24.0 + 12.0)
+    r.press_button("Give this sound a star")
+    assert asks(mut r, 218).len() == 1 && r.m.has_star(own_file(1))
+    r.m.star(3)
+    search(mut r, "")
+    assert r.m.builtin.rows[0..3] == [.Part { part: STARS }, .Again { part: STARS, index: own_file(1) }, .Again { part: STARS, index: 3 }]
+    // The arrow keys go on under the same heading.
+    r.click(0, 60.0, RULER_Y + RULER_H + 34.0 + 24.0 + 12.0)
+    r.key(0, 63233.0)
+    assert r.m.builtin.at == .Some(.Again { part: STARS, index: 3 }) && r.m.preview.sound == .Some(3)
+
+    let other = Rig.new()
+    other.press_button("Sounds")
+    assert other.m.load_marks(std.bytes.of_str(r.m.sample_marks()))
+    assert other.m.builtin.rows[0..2] == [.Part { part: STARS }, .Again { part: STARS, index: 3 }]
+    assert give_files(mut other, PACKS) && other.m.builtin.rows[1] == .Again { part: STARS, index: own_file(1) }
+    other.m.star(3)
+    other.m.star(own_file(1))
+    assert other.m.builtin.own.stars.is_empty()
+}
+
+test "a folder that waits says so and has a menu" {
+    let r = packs()
+    for (state, label) in [(2u32, "Allow reading Packs"), (3, "Choose Packs again"), (4, "Look for Packs again")] {
+        assert give_files(mut r, "{\"roots\":[{\"id\":7,\"name\":\"Packs\",\"state\":$state}]}")
+        r.redraw()
+        r.press_button(label)
+        assert asks(mut r, 216) == [7.0]
+    }
+    r.press_button("Menu of Packs")
+    r.press_button("Remove from this list")
+    assert asks(mut r, 217) == [7.0] && r.m.menu is .None
+}
+
+test "damaged news change nothing" {
+    let r = packs()
+    let rows = r.m.builtin.rows.clone()
+    for bad in ["", "{}", "[]",
+        "{\"roots\":[],\"folders\":[{\"at\":9,\"root\":7,\"name\":\"x\"}]}",
+        "{\"roots\":[],\"folders\":[{\"at\":3,\"root\":7,\"parent\":3,\"name\":\"x\"}]}",
+        "{\"roots\":[],\"folders\":[{\"at\":3,\"root\":8,\"parent\":0,\"name\":\"x\"}]}",
+        "{\"roots\":[],\"files\":[{\"folder\":3,\"first\":3,\"names\":[\"x\"]}]}",
+        "{\"roots\":[],\"files\":[{\"folder\":0,\"first\":2,\"names\":[\"x\"]}]}"] {
+        assert !give_files(mut r, bad) && r.m.builtin.rows == rows
+        assert !r.m.load_marks(std.bytes.of_str(bad)) || bad.contains("stars")
+    }
+}
+
+test "fifty thousand files are listed and searched" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    let news = SampleNews { roots: [SampleRoot { id: 1, name: "All", state: 0 }], folders: [NewFolder { at: 0, root: 1, name: "All" }] }
+    for i in 0..500u64 {
+        news.folders.push(NewFolder { at: i + 1, root: 1, parent: .Some(0), name: "Pack $i" })
+        news.files.push(NewFiles { folder: i + 1, first: i * 100, names: ["Sound ${i * 100 + k}.wav" for k in 0..100u64] })
+    }
+    assert give_files(mut r, std.json.encode(news)) && r.m.builtin.own.files.len() == 50000
+    search(mut r, "pack 499 sound 49999")
+    assert r.m.builtin.rows == [.Folder { at: 500 }, .Sound { index: own_file(49999) }]
+    search(mut r, ".wav")
+    assert r.m.builtin.rows.len() == 50500
+    r.m.scroll_builtin(60000)
+    r.redraw()
+    assert r.controls("Sound 49999").len() == 1
+}
