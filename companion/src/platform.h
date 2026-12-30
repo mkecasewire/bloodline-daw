@@ -79,7 +79,9 @@ void close_socket (Socket socket);
 void start_main ();
 /** Any thread: leaves work for the main thread, which does it in `run_main`, in order. */
 void post_to_main (std::function<void ()> work);
-/** Another thread: the same, but waits until it is done. */
+/** Any thread: the same, but later, and only once the main thread has nothing else to do, such as drawing windows. */
+void post_to_main_after_drawing (int milliseconds, std::function<void ()> work);
+/** Another thread: like `post_to_main`, but waits until it is done. */
 void do_on_main (const std::function<void ()>& work);
 /** The loop of the main thread, for windows and for work. It returns after `stop_main`. */
 void run_main ();

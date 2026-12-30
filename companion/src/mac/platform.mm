@@ -5,6 +5,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <crt_externs.h>
 #include <csignal>
 #include <deque>
@@ -246,6 +247,25 @@ void post_to_main (std::function<void ()> work) {
 	}
 	wake_main ();
 }
+/** Once the loop has ended there may be nothing left that such work can touch, though a plugin that closes may still run the loop. */
+static bool ended;
+
+void post_to_main_after_drawing (int milliseconds, std::function<void ()> work) {
+	__block auto later = std::move (work);
+	auto timer = CFRunLoopTimerCreateWithHandler (nullptr, CFAbsoluteTimeGetCurrent () + milliseconds / 1000.0, 0, 0, 0, ^(CFRunLoopTimerRef) {
+		// The loop says so before it sleeps, when no event, timer or other work is left. macOS draws then too, with a lower number.
+		auto idle = CFRunLoopObserverCreateWithHandler (nullptr, kCFRunLoopBeforeWaiting, false, INT_MAX - 1, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+			if (!ended) later ();
+			// What has changed now is drawn in another round.
+			CFRunLoopWakeUp (CFRunLoopGetMain ());
+		});
+		CFRunLoopAddObserver (CFRunLoopGetMain (), idle, kCFRunLoopCommonModes);
+		CFRelease (idle);
+	});
+	CFRunLoopAddTimer (CFRunLoopGetMain (), timer, kCFRunLoopCommonModes);
+	CFRelease (timer);
+	CFRunLoopWakeUp (CFRunLoopGetMain ());
+}
 void do_on_main (const std::function<void ()>& work) {
 	auto done = dispatch_semaphore_create (0);
 	post_to_main ([&work, done] {
@@ -254,7 +274,10 @@ void do_on_main (const std::function<void ()>& work) {
 	});
 	dispatch_semaphore_wait (done, DISPATCH_TIME_FOREVER);
 }
-void run_main () { [NSApp run]; }
+void run_main () {
+	[NSApp run];
+	ended = true;
+}
 void stop_main () {
 	post_to_main ([] {
 		[NSApp stop:nil];

@@ -293,6 +293,23 @@ if (rude) {
   step('a plugin that crashes or hangs does not disturb the others')
 }
 
+// Meters that are slow to draw must leave a plugin time for everything else in its window. It is left out where a system shows no windows yet.
+const metered = rude && (await companion.open(rude.id, 48000))
+if (metered && !metered.window) await companion.close(metered.plugin)
+if (metered?.window) {
+  const number = metered.plugin
+  await companion.setState(number, new TextEncoder().encode('meters'))
+  await companion.show(number)
+  const turns = () => events.filter((e) => e.event === 'edit' && e.plugin === number).length
+  const [before, end] = [turns(), Date.now() + 2000]
+  for (let at = 0; Date.now() < end; at += 256, await pause(4)) await play(number, at, noise.subarray(0, 256))
+  const during = turns() - before
+  assert.ok(during >= 15, `its window moved ${during} times in two seconds`)
+  assert.equal((await companion.settingsOf(number))[3].value, 0, 'the sound was not interrupted')
+  await companion.close(number)
+  step(`a window with slow meters moves while sound runs (${during} times in two seconds)`)
+}
+
 // The knob of the same plugin multiplies the sound, so a test can work out what a lane does.
 if (rude && companion.settings) {
   const { plugin: number } = await companion.open(rude.id, 48000)
