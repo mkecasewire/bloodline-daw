@@ -197,8 +197,8 @@ test "a note ends at the seam, and the one below it does not start late" {
     let s = Session.new()
     let track = s.add_track("Keys") ?? 0
     let xs = tune([(0.0, 4.0, 60), (4.0, 4.0, 62), (6.0, 1.0, 64)])
-    assert s.begin_takes(0, track, 8.0)
-    let id = s.end_takes(0, 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 0, pass: 4.0 }) })[0]
+    assert s.begin_takes([], track, 8.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 0, pass: 4.0 }) })[0]
     assert s.play_take(track, 1, 9.0, 11.0) && take_row(s, track) == "-8.00-9.00:1 -9.00-11.00:2 -11.00-12.00:1"
     let heard: Vec<str> = []
     for c in s.take_pieces(id) { if s.clip(c) is .Some(x) { for n in s.placed_notes(x) { heard.push("${n.pitch}@${n.start}+${n.length}") } } }

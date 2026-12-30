@@ -11,7 +11,7 @@ priv fn take_rig() -> (Rig, u32) {
     let recorded = sample(mut r.m, "Voice", 16.0)
     assert r.m.song.begin_take(a, 0.0)
     let none = session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let made = r.m.song.end_takes(recorded, 0.0, none, .Some(session.Takes { count: 4, take: 3, pass: 4.0 }))
+    let made = r.m.song.end_takes([recorded], 0.0, none, .Some(session.Takes { count: 4, take: 3, pass: 4.0 }))
     r.m.zoom = 24.0
     r.m.grid = .Quarter
     r.m.picked = [made[0]]
@@ -94,7 +94,7 @@ test "lanes of twenty takes scroll, fold with their track, and leave automation 
     let recorded = sample(mut r.m, "Voice", 40.0)
     assert r.m.song.begin_take(a, 0.0)
     let none = session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    r.m.picked = r.m.song.end_takes(recorded, 0.0, none, .Some(session.Takes { count: 20, take: 0, pass: 2.0 }))
+    r.m.picked = r.m.song.end_takes([recorded], 0.0, none, .Some(session.Takes { count: 20, take: 0, pass: 2.0 }))
     r.m.zoom = 24.0
     r.m.grid = .Quarter
     let _ = on(mut r.m, .Takes { msg: .Show { track: 0 } }, ui.Cmds.new())
