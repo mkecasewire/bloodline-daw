@@ -12,6 +12,8 @@ async function executable() {
   const names = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome', 'chrome.exe']
   const paths = (process.env.PATH ?? '').split(delimiter).flatMap(dir => names.map(name => join(dir, name)))
   paths.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium')
+  // Where cloud machines have the browser of Playwright.
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH) paths.push(join(process.env.PLAYWRIGHT_BROWSERS_PATH, 'chromium'))
   for (const path of paths) {
     try { await access(path, constants.X_OK); return path } catch {}
   }
@@ -92,6 +94,8 @@ export async function open(url, switches = []) {
   const child = spawn(browser, [
     '--remote-debugging-pipe', '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-dev-shm-usage', '--disable-extensions',
+    // Chrome does not start for root, as in a container, without this.
+    ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
     ...(switches.includes('--sound') ? [] : ['--mute-audio']), ...switches, '--user-data-dir=' + profile, 'about:blank',
   ], { detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
   let stderr = ''
