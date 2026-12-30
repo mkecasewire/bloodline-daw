@@ -1,0 +1,104 @@
+/// Tests for Human touch in a song: the plan, tempo, lanes, the launcher and notes that play by chance.
+namespace session
+
+// Track 1 with a chord of C, E and G on beats 0 and 8, and a strum of 100 ms without chance.
+priv fn strummed() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 12.0, tune([(0.0, 1.0, 60), (0.0, 1.0, 64), (0.0, 1.0, 67), (8.0, 1.0, 60), (8.0, 1.0, 64), (8.0, 1.0, 67)]))
+    let id = s.add_effect(1, catalog.NOTE_HUMAN, 0) ?? 0
+    for (param, value) in [(catalog.HUMAN_STRUM, 100.0f64), (catalog.HUMAN_LATE, 0.0), (catalog.HUMAN_STRENGTH, 0.0)] { assert s.set_device_param(id, param, value) }
+    (s, id)
+}
+
+// The start of every note in the plan, in seconds.
+priv fn start_times(s: Session) -> Vec<f64> {
+    let p = s.project()
+    let out: Vec<f64> = []
+    for row in note_rows(s.lists, p, Take {}, p.heard_ends()) { for r in row { out.push(r[0]) } }
+    out
+}
+
+priv fn near(got: Vec<f64>, want: [f64]) -> bool {
+    if got.len() != want.len { return false }
+    for i in 0..want.len { if (got[i] - want[i]).abs() > 0.001 { return false } }
+    true
+}
+
+test "a strum lasts as many milliseconds at any tempo, and the clip keeps its notes" {
+    let (s, id) = strummed()
+    let clip = s.project().clips.view_of().find_index({ c => c.track == 1 }) ?? 0
+    let id_of = s.project().clips[clip].id
+    let written = tune([(0.0, 1.0, 60), (0.0, 1.0, 64), (0.0, 1.0, 67), (8.0, 1.0, 60), (8.0, 1.0, 64), (8.0, 1.0, 67)])
+    for bpm in [60.0f64, 120.0, 187.5] {
+        assert s.set_bpm(bpm)
+        let second = 480.0 / bpm
+        assert near(start_times(s), [0.0, 0.05, 0.1, second, second + 0.05, second + 0.1])
+    }
+    // From beat 4 on at half the tempo: 4 beats at 120 are 2 seconds, and 4 at 60 are 4.
+    assert s.set_bpm(120.0) && s.set_tempo(4.0, 60.0, false)
+    assert near(start_times(s), [0.0, 0.05, 0.1, 6.0, 6.05, 6.1])
+    assert s.clip_notes(id_of) is .Some(xs) && xs == written.view_of()
+    assert s.set_device_on(id, false) && near(start_times(s), [0.0, 0.0, 0.0, 6.0, 6.0, 6.0])
+}
+
+test "a lane moves the strum, and undo and a saved file keep it" {
+    let (s, id) = strummed()
+    assert s.set_bpm(120.0)
+    assert s.set_lane_points(Control { track: 1, target: id, param: catalog.HUMAN_STRUM }, curve([(0.0, 0.0), (8.0, 200.0)]))
+    let want = [0.0f64, 0.0, 0.0, 4.0, 4.1, 4.2]
+    assert near(start_times(s), want)
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && start_times(t) == start_times(s)
+    assert s.undo() && near(start_times(s), [0.0, 0.05, 0.1, 4.0, 4.05, 4.1]) && s.redo() && near(start_times(s), want)
+}
+
+test "the same differences come each time, before and after other effects" {
+    let (s, id) = strummed()
+    for (param, value) in [(catalog.HUMAN_LATE, 40.0f64), (catalog.HUMAN_STRENGTH, 50.0), (catalog.HUMAN_LENGTH, 30.0)] { assert s.set_device_param(id, param, value) }
+    let first = heard_notes(s, 1)
+    assert heard_notes(s, 1) == first && s.set_device_param(id, catalog.HUMAN_SEED, 3.0) && heard_notes(s, 1) != first
+    let chord = s.add_effect(1, catalog.NOTE_CHORD, 0) ?? 0
+    assert heard_notes(s, 1).split(" ").len() > 6
+    s.reorder_effect(chord, 1)
+    assert heard_notes(s, 1).split(" ").len() > 6
+}
+
+// The beats between the two notes of the only cell.
+priv fn cell_strum(s: Session) -> Vec<f64> {
+    let row = cell_rows(s.lists, s.project(), Take {})[0].clone()
+    if row.len() == 2 { [row[1][0] - row[0][0]] } else { [] }
+}
+
+test "a launcher cell strums at the tempo of its row" {
+    let s = fixture()
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Keys", 4.0, tune([(1.0, 1.0, 60), (1.0, 1.0, 67)])) ?? 0
+    let id = s.add_effect(1, catalog.NOTE_HUMAN, 0) ?? 0
+    for (param, value) in [(catalog.HUMAN_STRUM, 200.0f64), (catalog.HUMAN_LATE, 0.0), (catalog.HUMAN_STRENGTH, 0.0)] { assert s.set_device_param(id, param, value) }
+    // 200 ms at the tempo of the song and at two of the row.
+    assert cell != 0 && s.set_bpm(120.0) && near(cell_strum(s), [0.4])
+    assert s.set_row_tempo(row, 60.0) && near(cell_strum(s), [0.2])
+    assert s.set_row_tempo(row, 150.0) && near(cell_strum(s), [0.5])
+}
+
+test "notes that play by chance are strummed as they fall" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    let xs: Vec<notes.Note> = []
+    for i in 0..40u64 { for k in 0..3u64 { xs.push(notes.Note { chance: 0.5, ..tune([(i.to_f64() * 2.0, 1.0, 60 + 4 * k.to_i32())])[0] }) } }
+    s.add_note_clip(1, "", 0.0, 80.0, xs)
+    let id = s.add_effect(1, catalog.NOTE_HUMAN, 0) ?? 0
+    for (param, value) in [(catalog.HUMAN_STRUM, 100.0f64), (catalog.HUMAN_LATE, 0.0)] { assert s.set_device_param(id, param, value) }
+    assert s.set_bpm(120.0)
+    let got = start_times(s)
+    assert got.len() > 30 && got.len() < 90
+    // Of two or three notes that are left the first plays on the beat and the last 100 ms later.
+    for i in 0..40u64 {
+        let chord = [t - i.to_f64() for t in got if t >= i.to_f64() && t < i.to_f64() + 1.0]
+        if chord.len() == 1 { assert near(chord, [0.0]) }
+        if chord.len() == 2 { assert near(chord, [0.0, 0.1]) }
+        if chord.len() == 3 { assert near(chord, [0.0, 0.05, 0.1]) }
+    }
+}

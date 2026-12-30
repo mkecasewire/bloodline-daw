@@ -358,7 +358,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         for r in rows[t] { end = std.f64.max(end, r[1]) }
         if changes_notes(p.tracks[t].effects) {
             let plain = [[r[0], r[1], r[2], r[3]] for r in rows[t]]
-            rows[t] = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, harmony, plain, end, true)]
+            rows[t] = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, harmony, plain, end, true, bpm)]
         }
         if links is .Some(x) && x.source.contains(t) { played[t] = rows[t].clone() }
         rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3], r[4], r[5]] for r in rows[t]]
@@ -370,6 +370,12 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         room -= r.len()
     }
     rows
+}
+
+// The tempo that turns milliseconds into beats for the cells of a row: its own, or the one the song begins with.
+priv fn cell_pace(p: Project, row: u32) -> Tempo {
+    let own = row_tempo(p, row)
+    Tempo.steady(if own > 0.0 { own } else { p.bpm.start() })
 }
 
 // The notes of each cell in the plan, through the effects of its track, as `[start, end, pitch, velocity, curves, 0]` in beats from its beginning, cut at its end and
@@ -413,7 +419,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
             }
         }
         if c.clip is .Some(x) && track_index(p, c.track) is .Some(i) && changes_notes(p.tracks[i].effects) {
-            row = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[i].effects, [], harmony, [[r[0], r[1], r[2], r[3]] for r in row], x.dur, false)]
+            row = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[i].effects, [], harmony, [[r[0], r[1], r[2], r[3]] for r in row], x.dur, false, cell_pace(p, c.row))]
         }
         row.truncate(std.num.min(row.len(), room))
         room -= row.len()

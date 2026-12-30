@@ -87,6 +87,7 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "At once" => ["Any number"]
         "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Moves" => ["Up", "Down", "Both"]
+        "Stroke" => ["Upwards", "Downwards", "In turn"]
         "Notes go to" => ["The chord", "Its scale", "Softer"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
