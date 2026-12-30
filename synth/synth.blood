@@ -64,6 +64,8 @@ pub struct Instrument {
     priv grains_inst: Vec<granular.Instrument>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
+    /// See `tune_keys`.
+    priv tuning: Option<[f64; 128]> = .None
 }
 
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
@@ -192,27 +194,39 @@ pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64) -> 
     true
 }
 
+/// Sets where each key sounds from its next note on, in semitones with 440 Hz at 69; below 0 it is silent. `.None` is equal
+/// temperament. Drums take no notice.
+pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) { i.tuning = tuning }
+
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
-    for k in mut i.keys { return k.press(pitch, velocity, live) }
-    for s in mut i.strings_inst { return s.press(pitch, velocity, live) }
+    let place = pitch.to_f64()
+    if i.tuning is .Some(table) {
+        if pitch < 128 && i.kind != DRUMS { place = table[pitch.to_u64()] }
+        if place < 0.0 {
+            i.note_off(pitch)
+            return velocity >= 0.0 && velocity <= 1.0
+        }
+    }
+    for k in mut i.keys { return k.press(pitch, place, velocity, live) }
+    for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
     for g in mut i.grains_inst {
         if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
         if velocity == 0.0 {
             g.note_off(pitch)
             return true
         }
-        return g.press(pitch, velocity, live)
+        return g.press(pitch, place, velocity, live)
     }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
-        s.press(pitch, velocity, live, mut i.values)
+        s.press(pitch, place, velocity, live, mut i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
-    for s in mut i.samplers { if s.slide_to(mut i.notes, pitch, i.values) { return true } }
-    let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
+    for s in mut i.samplers { if s.slide_to(mut i.notes, pitch, place, i.values) { return true } }
+    let .Some(slot) = i.notes.start(pitch, place, velocity) else { return true }
     i.values.enter(i.kind, pitch, 0)
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]

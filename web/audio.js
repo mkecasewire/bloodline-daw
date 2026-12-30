@@ -137,6 +137,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = []
   let skipping = false
+  // The effect that is open in the page, or 0.
+  let watching = 0
+  // How the metronome sounds, once that was said.
+  let clicks = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -247,6 +251,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     engineNode = node
     input?.connect(node)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (clicks) port.postMessage(clicks)
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -495,8 +501,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /**
-     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
-     * `PlayedStream`. There is one at a time.
+     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
+     * as in `PlayedStream`. There is one at a time.
      */
     playStream(stream) {
       endPlayed()
@@ -524,6 +530,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'openBus', ...stream }, [stream.port])
     },
 
+    /** Gives a stream other lanes, of an instrument played by hand by its `track` or of `openBus` by its `device`. */
+    streamLanes(change) {
+      port?.postMessage({ type: 'streamLanes', ...change })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },
@@ -539,6 +550,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       hearing = inputs
       if (port) return port.postMessage({ type: 'hear', inputs })
       open().catch((error) => report(error.message))
+    },
+
+    /** Sets how the metronome sounds: `level` in dB, `sound`, clicks in a beat, and whether the song has them too. */
+    clicks({ level, sound, parts, song }) {
+      clicks = { type: 'clicks', level: 10 ** (level / 20), sound, parts, song }
+      port?.postMessage(clicks)
     },
 
     /** Leaves out the effects that look ahead, from the next whole plan on. */
@@ -560,6 +577,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       open()
         .then(() => port?.postMessage({ type: 'measure', action }))
         .catch((error) => report(error.message))
+    },
+
+    /** Measures what this effect does, or none for 0. The reports then have `effect`. See `bl_watch`. */
+    watch(device) {
+      watching = device
+      port?.postMessage({ type: 'watch', device })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */

@@ -201,7 +201,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. } | .Builtin { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: m.notes_h(), end: m.end()
@@ -363,7 +363,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
-        .Device { .. } => m.drag_device(t.y)
+        .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
@@ -526,7 +526,7 @@ priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.moved {
-        if d.grab is .Device { id } { m.drop_device(id) }
+        if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -562,7 +562,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Fold { id } => m.fold(id, t.alt)
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
-        .Device { id } => m.pick_device(id)
+        .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -619,7 +619,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Pan { id } => m.song.set_track_pan(id, value)
         .Send { track, to } => {
             let sent = m.song.set_send(track, to, value)
-            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            if !sent { m.notice = m.no_send(track, to) }
             sent
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)

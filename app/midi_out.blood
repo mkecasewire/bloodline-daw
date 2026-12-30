@@ -1,0 +1,219 @@
+/// The panel of a hardware synth: its MIDI output, the names of its controllers, and what the host sends there.
+namespace app;
+
+/// Asks the host for the MIDI outputs. The browser may ask the user first.
+pub const FIND_OUTPUTS: u32 = 213
+/// Asks the host to end every note on hardware synths, for one that hangs.
+pub const END_NOTES: u32 = 214
+priv const MAX_OUTPUTS: u64 = 64
+priv const NAMES_W: f64 = 300.0
+priv const OUTPUTS_W: f64 = 260.0
+
+/// Whether the host may use MIDI outputs.
+@derive(Copy, Eq)
+pub enum MidiAccess { Unknown, Refused, Allowed }
+
+/// The MIDI outputs of this computer and the names being typed. None of it is in the project.
+pub struct MidiOut {
+    pub access: MidiAccess = .Unknown
+    pub ports: Vec<str> = []
+    pub names: Vec<ui.TextField> = []
+}
+
+/// What the panel of a hardware synth asks for.
+pub enum HardwareMsg {
+    Find
+    EndNotes
+    Outputs
+    Port { name: str }
+    Names
+    Typed { index: u64, change: ui.FieldChange }
+    KeepNames
+}
+
+priv fn port_of(x: session.Device) -> str { if x.outlet is .Some(o) { o.port.clone() } else { "" } }
+
+/// What a setting of a hardware synth is called: a controller goes by the name the user gave it, or its number.
+pub fn hardware_name(x: session.Device, index: u32) -> str {
+    let plain = if catalog.param(x.kind, index) is .Some(p) { p.name } else { "" }
+    if index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS { return plain }
+    let i = index - catalog.HARDWARE_VALUES
+    if x.outlet is .Some(o) && i.to_u64() < o.names.len() && !o.names[i.to_u64()].is_empty() { return o.names[i.to_u64()].clone() }
+    let number = x.params[(catalog.HARDWARE_NUMBERS + i).to_u64()]
+    if number > 0.0 { "CC ${number.to_u32()}" } else { plain }
+}
+
+/// The settings in rows of five, each number under the controller it belongs to. The last place of those rows is empty.
+pub fn hardware_settings() -> Vec<u32> {
+    let none = catalog.param_count(catalog.HARDWARE)
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, none, 13, 14, 15, 16, none, 9, 10, 11, 12, none, 17, 18, 19, 20]
+}
+
+/// Why a track's hardware synth cannot be heard, empty if it can or if the track has none.
+pub fn Model.outlet_problem(m: Model, x: session.Device) -> str {
+    if x.kind != catalog.HARDWARE { return "" }
+    let port = port_of(x)
+    if port.is_empty() { "No MIDI output is chosen." }
+        else if m.midi_out.access is .Unknown { "MIDI is not allowed yet." }
+        else if m.midi_out.access is .Refused { "This browser gives no access to MIDI." }
+        else if !m.midi_out.ports.contains(port) { "The MIDI output is not connected." }
+        else { "" }
+}
+
+/// The names of the tracks on hardware synths that an export leaves silent.
+pub fn Model.silent_tracks(m: Model) -> Vec<str> {
+    let p = m.song.project()
+    [t.name.clone() for t in p.tracks if t.plays_outside() && !t.mute && p.clips.view_of().any({ c => c.track == t.id && m.song.sample(c.sample).is_none() })]
+}
+
+/// Those names in one line that fits the export dialog.
+pub fn Model.silence_note(m: Model) -> str {
+    let names = m.silent_tracks()
+    if names.is_empty() { return "" }
+    let text = names[0].clone()
+    let shown: u64 = 1
+    while shown < names.len() && text.len() + names[shown].len() < 40 { text.push(", ${names[shown]}"); shown += 1 }
+    if text.len() > 48 { text = "${text[0..text.floor_char_boundary(48)]}…" }
+    if shown < names.len() { text.push(" and ${names.len() - shown} more") }
+    "Silent until you record it: $text"
+}
+
+/// Why a track or a group cannot be turned into audio, empty if hardware synths are not the reason.
+pub fn Model.refuse_outside(m: Model, id: u32) -> str {
+    for t in m.song.project().tracks {
+        if (t.id == id || t.group == id) && t.plays_outside() {
+            return "${t.name} plays a synth outside the computer. Record its sound on an audio track instead."
+        }
+    }
+    ""
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_hardware(mut m: Model, move msg: HardwareMsg) {
+    let .Some(d) = m.dock else { return }
+    let outlet = if m.song.device(d.device) is .Some(x) && x.outlet is .Some(o) { o.clone() } else { return }
+    match move msg {
+        .Find => m.ask(FIND_OUTPUTS, 0.0)
+        .EndNotes => m.ask(END_NOTES, 0.0)
+        .Outputs => {
+            m.menu = .HardwareOutputs
+            m.ask(FIND_OUTPUTS, 0.0)
+        }
+        .Port { name } => {
+            m.menu = .None
+            outlet.port = name
+            let _ = m.song.set_outlet(d.device, outlet)
+        }
+        .Names => {
+            m.midi_out.names = Vec.filled(catalog.HARDWARE_CONTROLLERS.to_u64(), ui.TextField {})
+            for i in 0..outlet.names.len() { m.midi_out.names[i].set(outlet.names[i]) }
+            m.menu = .HardwareNames
+        }
+        .Typed { index, change } => if index < m.midi_out.names.len() { let _ = m.midi_out.names[index].apply_change(change) }
+        .KeepNames => {
+            m.menu = .None
+            outlet.names = [f.value.clone() for f in m.midi_out.names]
+            let _ = m.song.set_outlet(d.device, outlet)
+        }
+    }
+}
+
+/// Draws the settings of a hardware synth.
+pub fn draw_hardware(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let port = port_of(x)
+    v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        button(mut v, "kind", device_name(x), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
+        button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
+        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, 200.0, 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        button(mut v, "names", "Name controllers…", .Plain, 126.0, 23.0, false, Msg.Hardware { msg: .Names })
+        button(mut v, "end", "End all notes", .Plain, 92.0, 23.0, false, Msg.Hardware { msg: .EndNotes })
+        button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+    }
+    draw_fields(mut v, m, d, x)
+}
+
+/// Says beside the settings whether the device can be reached.
+pub fn hardware_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let problem = m.outlet_problem(x)
+    let font = ui.Font.sized(11.0, 0)
+    v.stack("state", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, if problem.is_empty() { "The MIDI output is connected." } else { problem }, 10.0, 10.0, FILES_W - 20.0, 14.0, if problem.is_empty() { TEXT } else { RED }, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        let lines = ["The sound stays outside Bloodline.", "To export it, record the device", "on an audio track first."]
+        for i in 0..lines.len() { write(mut v, lines[i], 10.0, 64.0 + i.to_f64() * 15.0, FILES_W - 20.0, 14.0, DIM_TEXT, font) }
+        if m.midi_out.access is .Allowed { return }
+        v.row("allow", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, "press", if m.midi_out.access is .Refused { "Try again" } else { "Allow MIDI" }, .On, 90.0, 23.0, false, Msg.Hardware { msg: .Find })
+        }
+    }
+}
+
+/// Draws the list of MIDI outputs.
+pub fn draw_outputs(mut v: ui.View<Msg>, m: Model) {
+    let chosen = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { port_of(x.to_owned()) } else { "" }
+    let names = m.midi_out.ports
+    let rows = std.num.max(1, names.len()).to_f64()
+    let y = m.h - STATUS_H - m.dock_h() + TABS_H + TITLE_H
+    panel(mut v, m, FILES_W + 184.0, y, OUTPUTS_W, rows * ITEM_H) { mut v =>
+        if names.is_empty() {
+            item(mut v, "none", if m.midi_out.access is .Allowed { "No MIDI output is connected" } else { "Allow MIDI in the browser first" }, OUTPUTS_W, false, Msg.Escape)
+        }
+        for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
+            item(mut v, "output", names[i], OUTPUTS_W, names[i] == chosen, Msg.Hardware { msg: .Port { name: names[i].clone() } })
+        } }
+    }
+}
+
+/// Draws the fields for the names of the controllers.
+pub fn draw_controller_names(mut v: ui.View<Msg>, m: Model) {
+    let h = 78.0 + m.midi_out.names.len().to_f64() * 28.0
+    panel(mut v, m, (m.w - NAMES_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), NAMES_W, h) { mut v =>
+        v.col("names", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.stack("title", ui.Box { h: px(18.0) }) { mut v => write(mut v, "Names of the controllers", 0.0, 0.0, NAMES_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            for i in 0..m.midi_out.names.len() { v.row_at("row", i, ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                v.text_box("number", "${i + 1}", px(12.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+                v.text_field("name", "Controller ${i + 1}", m.midi_out.names[i], spec, |move change| Msg.Hardware { msg: .Typed { index: i, change } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                v.on_key(.Enter, ui.Mods {}, Msg.Hardware { msg: .KeepNames })
+            } }
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0, align: .Center, justify: .End }) { mut v =>
+                button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
+                button(mut v, "keep", "Keep names", .On, 90.0, 24.0, false, Msg.Hardware { msg: .KeepNames })
+            }
+        }
+    }
+}
+
+/// Takes the names of the MIDI outputs as a JSON list. `access` is 0 while the user has not been asked, 1 if there is no
+/// access and 2 if there is. False changes nothing.
+pub fn Model.set_midi_outputs(mut m: Model, access: u32, json: [u8]) -> bool {
+    if json.len() > 100000 { return false }
+    let state: MidiAccess = match access { 0 => .Unknown, 1 => .Refused, 2 => .Allowed, _ => return false }
+    let names = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    let ports: Vec<str> = []
+    for n in names { if ports.len() < MAX_OUTPUTS && !n.is_empty() && n.len() <= session.MAX_PORT_NAME && !ports.contains(n) { ports.push(n.clone()) } }
+    m.midi_out.access = state
+    m.midi_out.ports = ports
+    m.stale = true
+    true
+}
+
+// Exports
+
+/// Tells the app about the MIDI outputs; see `Model.set_midi_outputs`.
+@export("app_midi_outputs")
+pub fn app_midi_outputs(handle: u64, access: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_midi_outputs(access, json)
+}
+
+/// Writes what goes to hardware synths as JSON if `out` is long enough; returns the bytes it needs, 0 if no track plays one.
+@export("app_hardware")
+pub fn app_hardware(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.hardware(), mut out[0..len])
+}

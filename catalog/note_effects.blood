@@ -54,7 +54,7 @@ priv fn note_scale_param(index: u32) -> Option<Param> {
 }
 
 // The settings of the others. Their numbers have names in `notefx/`.
-priv const ARPEGGIATOR_PARAMS: [Param; 9] = [
+priv const ARPEGGIATOR_PARAMS: [Param; 21] = [
     Param { name: "Order", unit: "", min: 0.0, max: 8.0, default: 0.0, whole: true }
     Param { name: "Octaves", unit: "", min: 1.0, max: 9.0, default: 1.0, whole: true }
     Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 4.0, whole: true }
@@ -64,6 +64,18 @@ priv const ARPEGGIATOR_PARAMS: [Param; 9] = [
     Param { name: "Hold", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
     Param { name: "Seed", unit: "", min: 0.0, max: 9999.0, default: 0.0, whole: true }
     Param { name: "Octave size", unit: "st", min: -24.0, max: 24.0, default: 12.0, whole: true }
+    Param { name: "Offset", unit: "", min: -8.0, max: 8.0, default: 0.0, whole: true }
+    Param { name: "Repeats", unit: "", min: 0.0, max: 16.0, default: 0.0, whole: true }
+    Param { name: "Restart", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Restart every", unit: "", min: 0.0, max: 8.0, default: 4.0, whole: true }
+    Param { name: "Groove", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Follow scale", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Tonic", unit: "", min: 0.0, max: 11.0, default: 0.0, whole: true }
+    Param { name: "Scale", unit: "", min: 0.0, max: 12.0, default: 0.0, whole: true }
+    Param { name: "Fade", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Fade length", unit: "beats", min: 0.0625, max: 128.0, default: 4.0 }
+    Param { name: "Fade to", unit: "", min: 0.0, max: 1.0, default: 0.0 }
+    Param { name: "Fade again", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
 ]
 priv const ECHO_PARAMS: [Param; 4] = [
     Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 3.0, whole: true }

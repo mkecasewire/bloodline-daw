@@ -11,6 +11,7 @@ const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
 let posted
 let Player
 globalThis.sampleRate = RATE
+globalThis.currentFrame = 0
 globalThis.AudioWorkletProcessor = class {
   port = { postMessage: (message) => posted.push(message) }
 }
@@ -317,6 +318,36 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   assert.equal(posted.at(-1).launches, undefined)
 })
 
+test('switches that come by themselves are reported once, with their frame on the clock of the context', () => {
+  const p = loaded()
+  // Two cells of half a second, each followed by the next one, and the second row at 60 bpm.
+  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0]
+  const words = Float64Array.from([...PLAN, ...cells, 2, 2, 0, 10, 0, 0, 0, 0, 0, 0, 11, 60, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 1, 1, 2, 0, 0])
+  words[14] = 1 + 3 + 14 + 12
+  words[19] = 2
+  p.send({ type: 'plan', words })
+  globalThis.currentFrame = 0
+  p.send({ type: 'launch', seq: 1, action: 0, id: 20, expected: 0, grid: 0, at: 0 })
+  const heard = []
+  for (let i = 0; i < 400; i++) {
+    p.render(1)
+    globalThis.currentFrame += BLOCK
+  }
+  const { frame } = posted.find((x) => x.type === 'launch')
+  for (const x of posted) if (x.switches) for (let i = 1; i < x.switches.length; i += 4) heard.push([...x.switches.slice(i, i + 4)])
+  assert.ok(heard.length >= 2)
+  assert.deepEqual(heard[0], [1, 21, frame + RATE / 2, 1])
+  assert.deepEqual(heard[1], [1, 20, frame + RATE, 2])
+  // A row at another tempo is reported when it starts.
+  posted = []
+  p.send({ type: 'launch', seq: 2, action: 1, id: 11, expected: 0, grid: 0, at: 0 })
+  for (let i = 0; i < 20; i++) {
+    p.render(1)
+    globalThis.currentFrame += BLOCK
+  }
+  assert.equal(posted.find((x) => x.switches)?.switches[0], 60)
+})
+
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
@@ -438,6 +469,28 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
 })
 
+test('reports carry what the watched effect does, and nothing once none is watched', () => {
+  const p = loaded()
+  // The plan with a limiter, device 9, on its track.
+  const words = Float64Array.from([...PLAN.slice(0, 26), 9, 0, 0, 6, 5, 0, 0, 12, 20000, 0, 100, ...PLAN.slice(26)])
+  words[9] = 1
+  words[10] = 5
+  p.send({ type: 'plan', words })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(40)
+  assert.ok(posted.every((message) => message.effect === undefined))
+  p.send({ type: 'watch', device: 9 })
+  p.render(40)
+  const { effect } = posted.at(-1)
+  assert.equal(effect.device, 9)
+  assert.equal(effect.values.length, 68)
+  assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
+  p.send({ type: 'watch', device: 0 })
+  assert.equal(posted.at(-1).effect, undefined)
+  p.send({ type: 'watch', device: 'x' })
+  assert.equal(posted.at(-1).effect, undefined)
+})
+
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
   const p = loaded()
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]
@@ -541,8 +594,8 @@ test('while a cell plays the main track goes through its plugins outside, and th
 })
 
 test('keys played by hand go through the effects on notes, and end when those go', () => {
-  // Scale: C major, all keys. 18 settings.
-  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1)])
+  // Scale: C major, all keys. 18 settings, and no lanes.
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
   const press = (p, pitch, on = true) => p.send({ type: 'live', track: 1, pitch, velocity: on ? 0.8 : 0, on })
   const turned = withSynth()
   const plain = withSynth()

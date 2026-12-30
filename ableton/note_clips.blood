@@ -13,6 +13,8 @@ pub struct NoteEvent {
     pub velocity: f64
     pub release: f64
     pub chance: f64
+    /// How far the velocity may go up or down, from -127 to 127.
+    pub range: f64 = 0.0
     pub off: bool
 }
 
@@ -20,7 +22,7 @@ pub struct NoteEvent {
 @derive(Eq)
 pub struct NoteClip {
     pub name: str
-    pub colour: u32
+    pub colour: Option<u32>
     pub off: bool
     pub place: Place
     pub notes: Vec<NoteEvent>
@@ -66,15 +68,24 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
         r.notes_read += 1
         notes.push(n)
     }
+    r.with_groove(clip, place, mut notes)
     notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
     .Some(NoteClip {
-        name: r.doc.text(clip, "Name"), colour: r.colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
+        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
         envelopes: r.envelopes(clip, place, targets)
     })
 }
 
+// Up to Live 10 the number has another name, and the palette of 70 colours begins at 140 there.
 pub fn Reader.colour(r: Reader, node: u32) -> u32 {
-    std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+    let ix = std.f64.clamp(r.doc.num(node, "Color") ?? r.doc.num(node, "ColorIndex") ?? 0.0, 0.0, 1000.0).to_u32()
+    if ix >= 140 && ix < 210 { ix - 140 } else { ix }
+}
+
+// The colour of a clip, in the numbers of its track. A negative number means none.
+fn Reader.clip_colour(r: Reader, clip: u32) -> Option<u32> {
+    let ix = r.doc.num(clip, "Color") ?? r.doc.num(clip, "ColorIndex") ?? -1.0
+    if ix >= 0.0 { .Some(r.colour(clip)) } else { .None }
 }
 
 /// The note clips of the arrangement and of the Session View.
@@ -95,6 +106,7 @@ pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
                 velocity: std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
                 release: std.f64.clamp(number(r.doc.attr(n, "OffVelocity")) ?? 64.0, 0.0, 127.0)
                 chance: std.f64.clamp(number(r.doc.attr(n, "Probability")) ?? 1.0, 0.0, 1.0)
+                range: std.f64.clamp(number(r.doc.attr(n, "VelocityDeviation")) ?? 0.0, -127.0, 127.0)
                 off: r.doc.attr(n, "IsEnabled") == "false"
             })
         }
