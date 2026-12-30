@@ -1,0 +1,278 @@
+/// "Cut at hits…": cuts an audio clip into one clip for each hit or grid step, shown over the waveform first.
+/// `web/slice-worker.js` finds the hits, once for each time the panel opens; the rest happens here.
+namespace app
+
+@derive(Copy)
+pub enum SliceMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Cuts at the hits.
+    Hits
+    /// Cuts on grid lines this many beats apart.
+    Grid { beats: f64 }
+    More { up: bool }
+    /// Moves each hit to its nearest grid line, or leaves it where it is.
+    Move
+    Apply
+}
+
+/// The panel and its choices. They stay for the next clip.
+pub struct Slicing {
+    /// The clip as it was when the panel opened. An edit of it closes the panel.
+    source: Option<session.Clip> = .None
+    /// Three numbers for each start, from `stretch_hits`: seconds in the clip, the sensitivity from which it counts and a
+    /// fade in seconds. `.None` while the host listens.
+    hits: Option<Vec<f64>> = .None
+    /// In tenths.
+    sensitivity: u32 = 5
+    /// 0 to cut at the hits.
+    beats: f64 = 0.0
+    to_grid: bool = false
+}
+
+priv const FIND_HITS: u32 = 133
+priv const STOP_HITS: u32 = 134
+priv const SLICE_W: f64 = 900.0
+priv const SLICE_H: f64 = 316.0
+priv const SLICE_WAVE_H: f64 = 120.0
+/// The grid that hits move to when they are not cut on a coarser or finer one, in beats.
+priv const HIT_GRID: f64 = 0.25
+/// A hit this close to a grid line, in seconds of the song, is where the grid cuts.
+priv const HIT_NEAR_S: f64 = 0.03
+/// Closest two slices start, in seconds of the song.
+priv const SLICE_GAP_S: f64 = 0.002
+
+priv fn slicing_valid(m: Model) -> bool {
+    m.menu is .Slices && m.slicing.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
+}
+
+// Escape, a click outside and an edit of the clip end the panel.
+priv fn check_slices(mut m: Model) {
+    if m.slicing.source.is_none() || slicing_valid(m) { return }
+    if m.menu is .Slices { m.menu = .None }
+    end_slicing(mut m)
+}
+
+priv fn end_slicing(mut m: Model) {
+    if m.slicing.source.is_some() && m.slicing.hits.is_none() { m.ask(STOP_HITS, 0.0) }
+    m.slicing.source = .None
+    m.slicing.hits = .None
+    m.stale = true
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
+    if msg is .Open {
+        end_slicing(mut m)
+        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+        let .Some(c) = m.song.clip(m.picked[0]) else { return }
+        m.slicing.source = .Some(c.to_owned())
+        m.menu = .Slices
+        m.ask(FIND_HITS, c.id.to_f64())
+        return
+    }
+    // Every message closes the menu, so it opens again here.
+    if m.slicing.source.is_none() { return }
+    m.menu = .Slices
+    match msg {
+        .Open | .Ignore => ()
+        .Hits => m.slicing.beats = 0.0
+        .Grid { beats } => m.slicing.beats = beats
+        .More { up } => {
+            let now = m.slicing.sensitivity
+            m.slicing.sensitivity = if up { std.num.min(10, now + 1) } else { std.u32.saturating_sub(now, 1) }
+        }
+        .Move => m.slicing.to_grid = !m.slicing.to_grid
+        .Apply => apply_slices(mut m)
+    }
+}
+
+priv fn apply_slices(mut m: Model) {
+    if !slicing_valid(m) { return }
+    let cuts = slices_of_clip(m)
+    if !worth_cutting(m, cuts) { return }
+    let .Some(c) = m.slicing.source.clone() else { return }
+    let made = m.song.slice_clip(c.id, cuts)
+    if made.is_empty() {
+        // A frozen track says so itself.
+        m.notice = "There is no room for ${cuts.len()} clips. A project holds up to ${session.MAX_CLIPS}."
+        return
+    }
+    m.menu = .None
+    end_slicing(mut m)
+    m.notice = "“${c.name}” is now ${made.len()} clips."
+    m.picked = made
+}
+
+priv fn worth_cutting(m: Model, cuts: [session.Slice]) -> bool {
+    cuts.len() > 1 || (cuts.len() == 1 && m.slicing.source is .Some(c) && cuts[0].start != c.start)
+}
+
+/// The slices that the choices give, in order. None before the hits are known.
+priv fn slices_of_clip(m: Model) -> Vec<session.Slice> {
+    let .Some(c) = m.slicing.source else { return [] }
+    let .Some(rows) = m.slicing.hits else { return [] }
+    let bpm = m.bpm()
+    let speed = c.speed(bpm)
+    let least = m.slicing.sensitivity.to_f64() / 10.0 + 0.000001
+    // Fades of the clip itself would jump at a cut.
+    let first = std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_in, c.cross_in * speed))
+    let last = c.dur - std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_out, c.cross_out * speed))
+    let hits: Vec<session.Slice> = []
+    let hit_first = false
+    for i in 0..rows.len() / 3 {
+        let at = rows[3 * i]
+        if rows[3 * i + 1] > least { continue }
+        if i == 0 { hit_first = true; continue }
+        if at >= first && at <= last { hits.push(session.Slice { inside: at, start: c.beat_at(at, bpm), hit: true, fade_in: std.f64.min(rows[3 * i + 2], c.dur) }) }
+    }
+    let cuts: Vec<session.Slice> = [session.Slice { inside: 0.0, start: c.start, hit: hit_first }]
+    let step = m.slicing.beats
+    if step == 0.0 { cuts.append_copy(hits) } else {
+        // Half a step each way at most, so that two lines never take the same hit.
+        let near = std.f64.min(session.seconds_to_beats(HIT_NEAR_S, bpm), step * 0.499)
+        let next: u64 = 0
+        let line = std.f64.floor(c.start / step) + 1.0
+        while cuts.len() <= session.MAX_CLIPS {
+            let beat = line * step
+            line += 1.0
+            let inside = c.inside(beat, bpm)
+            if inside - near * c.inside(c.start + 1.0, bpm) > last { break }
+            let cut = session.Slice { inside, start: beat }
+            let off = near
+            while next < hits.len() && hits[next].start < beat - near { next += 1 }
+            for k in next..hits.len() {
+                if hits[k].start > beat + near { break }
+                let gap = std.f64.abs(hits[k].start - beat)
+                if gap <= off { off = gap; cut = hits[k] }
+            }
+            if cut.inside >= first && cut.inside <= last { cuts.push(cut) }
+        }
+    }
+    if m.slicing.to_grid { move_to_grid(mut cuts, if step == 0.0 { HIT_GRID } else { step }, c.end(bpm), session.seconds_to_beats(SLICE_GAP_S, bpm)) }
+    cuts
+}
+
+// Starts each hit on its nearest line. One that would leave the clip stays, and of two on the same line the second keeps
+// its distance.
+priv fn move_to_grid(mut cuts: Vec<session.Slice>, step: f64, end: f64, gap: f64) {
+    let was: f64 = 0.0
+    for i in 0..cuts.len() {
+        let own = cuts[i].start
+        if cuts[i].hit {
+            let to = session.snap(own, step)
+            if to < end - gap { cuts[i].start = to }
+        }
+        if i > 0 && cuts[i].start < cuts[i - 1].start + gap { cuts[i].start = cuts[i - 1].start + std.f64.max(gap, own - was) }
+        was = own
+    }
+}
+
+priv fn grid_label(beats: f64) -> str { "1/${(4.0 / beats).to_u32()}" }
+
+priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.slicing.source else { return }
+    let x = m.slicing
+    let w = std.f64.min(SLICE_W, std.f64.floor(m.w) - 20.0)
+    let wave = w - 32.0
+    let cuts = slices_of_clip(m)
+    let ready = worth_cutting(m, cuts)
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - SLICE_H) / 2.0), w, SLICE_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Slices { msg: .Ignore })
+            v.decorative()
+            v.col("slices", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                line(mut v, "title", "Cut at hits", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave) }
+                v.row("where", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    group(mut v, "places") { mut v =>
+                        slice_choice(mut v, "hits", "Hits", 60.0, x.beats == 0.0, .Hits)
+                        for beats in [1.0f64, 0.5, 0.25, 0.125] {
+                            let label = grid_label(beats)
+                            slice_choice(mut v, label, label, 46.0, x.beats == beats, .Grid { beats })
+                        }
+                    }
+                    v.space()
+                    line(mut v, "sensitivity", "Sensitivity ${x.sensitivity * 10}%", 11.0, 0, TEXT)
+                    button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: false } })
+                    button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: true } })
+                }
+                v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    let step = if x.beats == 0.0 { HIT_GRID } else { x.beats }
+                    slice_choice(mut v, "move", "Move hits to the grid", 146.0, x.to_grid, .Move)
+                    line(mut v, "moving", if x.to_grid { "Each hit starts on its nearest ${grid_label(step)} line." } else { "Every hit stays where it is." }, 11.0, 0, DIM_TEXT)
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    let text = if x.hits.is_none() { "Listening for hits…" }
+                        else if !ready { "No hits found. Try more hits, or a grid." }
+                        else { "${cuts.len()} clips. The recording stays as it is." }
+                    line(mut v, "count", text, 11.0, 0, TEXT)
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Cut", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.Slices { msg: .Apply })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn slice_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: SliceMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.Slices { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// The waveform of the clip with a line for each cut: blue at a hit, red elsewhere.
+priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [session.Slice], w: f64) {
+    block(mut v, 0.0, 0.0, w, SLICE_WAVE_H, rgb(LANE))
+    let columns = std.num.max(1, w.to_u64())
+    let peaks = Vec.filled<session.Peak>(columns, session.Peak { min: 0.0, max: 0.0 })
+    if m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) {
+        let half = SLICE_WAVE_H * 0.46
+        for i in 0..columns {
+            let top = std.f64.min(half, half * std.f64.max(0.0, peaks[i].max.to_f64()))
+            let low = std.f64.min(half, half * std.f64.max(0.0, -peaks[i].min.to_f64()))
+            block(mut v, i.to_f64(), SLICE_WAVE_H / 2.0 - top, 1.0, 1.0 + top + low, rgb(DARK))
+        }
+    }
+    // More cuts than columns are one line in each.
+    let drawn: f64 = 0.0
+    for k in 1..cuts.len() {
+        let at = std.f64.floor(cuts[k].inside / c.dur * w)
+        if at <= drawn { continue }
+        drawn = at
+        block(mut v, at, 0.0, 1.0, SLICE_WAVE_H, rgb(if cuts[k].hit { ON } else { RED }))
+    }
+}
+
+/// Takes the hits of the clip the panel is open for: rows of seconds from its left edge, the sensitivity from which a hit
+/// counts and a fade in seconds. The first row is its beginning. No rows if it could not be read. False if it is not open.
+@export("app_hits")
+pub fn app_hits(handle: u64, clip: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    take_hits(mut s.model, clip, rows)
+}
+
+priv fn take_hits(mut m: Model, clip: u32, rows: [f64]) -> bool {
+    check_slices(mut m)
+    let .Some(c) = m.slicing.source else { return false }
+    if c.id != clip || m.slicing.hits.is_some() { return false }
+    m.stale = true
+    let fine = !rows.is_empty() && rows.len() % 3 == 0 && rows[0] == 0.0
+    for x in rows { if !x.is_finite() || x < 0.0 { fine = false } }
+    if fine { for i in 1..rows.len() / 3 { if rows[3 * i] <= rows[3 * i - 3] { fine = false } } }
+    if !fine {
+        m.slicing.hits = .Some([])
+        m.menu = .None
+        check_slices(mut m)
+        m.notice = "Could not listen to this recording."
+        return false
+    }
+    m.slicing.hits = .Some([x for x in rows])
+    true
+}

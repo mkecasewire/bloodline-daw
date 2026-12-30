@@ -1,0 +1,26 @@
+/// The `stretch_*` WebAssembly exports, for work on a whole recording away from the page.
+namespace stretch
+
+/// Finds the hits of a recording; an empty right channel means mono. Writes three numbers for each slice, the first at frame
+/// 0: its frame, the lowest sensitivity from 0 to 1 that finds it (2 for a start without a hit), and its fade in as frames.
+/// Returns the numbers needed, 0 if refused, and writes only if `out` holds them.
+@export("stretch_hits")
+pub fn stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 {
+    let .Some(cuts) = hit_cuts(left, right, rate.to_f64(), 1.0) else { return 0 }
+    let need = 3 * cuts.len()
+    if out.len() >= need {
+        for i in 0..cuts.len() {
+            out[3 * i] = cuts[i].frame.to_f64()
+            out[3 * i + 1] = sensitivity_for(cuts[i].strength.to_f64())
+            out[3 * i + 2] = cuts[i].fade_in.to_f64()
+        }
+    }
+    need.to_u32()
+}
+
+// The reverse of the threshold and strength in `hit_cuts`.
+priv fn sensitivity_for(strength: f64) -> f64 {
+    if strength <= 0.0 { return 2.0 }
+    let rise = 10.0 * strength / std.f64.max(0.000001, 1.0 - strength)
+    std.f64.clamp(1.0 - std.f64.sqrt(std.f64.max(0.0, rise - ATTACK_DB.to_f64()) / 18.0), 0.0, 1.0)
+}

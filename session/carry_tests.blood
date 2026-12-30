@@ -107,3 +107,18 @@ test "copies that need too many points are refused" {
     let had = points_of(s, GAIN)
     assert s.repeat_clips([a], .Copies { count: 4 }).is_empty() && points_of(s, GAIN) == had && s.project().clips.len() == 1
 }
+
+test "a song opens again after a clip over the automation of a choice was deleted" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 2.0, 4.0)
+    let id = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    let all = catalog.params(catalog.EQUALISER)
+    let param = all.find_index({ x => x.whole && x.max >= 3.0 }) ?? 0
+    // The line is between two choices where the clip begins and ends.
+    let control = Control { track: 1, target: id, param: param.to_u32() }
+    assert s.set_lane_points(control, [Point { beat: 0.0, value: 0.0 }, Point { beat: 3.0, value: 3.0 }, Point { beat: 5.0, value: 0.0 }])
+    assert s.delete_clips([a]) && s.project().clips.is_empty()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+}

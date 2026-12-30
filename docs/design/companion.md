@@ -96,5 +96,5 @@ connection.
 
 ## Left out of the first version
 
-Automation, live playing of instruments, mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
+Automation, mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
 and starting by itself.
