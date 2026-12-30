@@ -1,6 +1,9 @@
 // The autosaved project and its decoded samples, in IndexedDB. A sample is `{ rate, channels: [Float32Array] }`.
 
 const PROJECT_KEY = 'current'
+// Frames per stored piece of a sample. Chromium refuses values over 127 MB, and storing even less than that in one go
+// interrupts playback in Firefox.
+const PIECE = 1 << 19
 
 /** Whether this page is the only one that may write; other tabs would overwrite each other's samples. */
 async function claimStorage() {
@@ -12,7 +15,8 @@ async function claimStorage() {
         resolve(true)
         return new Promise(() => {})
       })
-      .catch(() => resolve(false))
+      // Where locks are refused, so is the database, and that gets its own message.
+      .catch((error) => resolve(error.name !== 'TimeoutError'))
   })
 }
 
@@ -38,6 +42,36 @@ export function savedSampleIds(json) {
   return Array.isArray(samples) ? new Set(samples.map((sample) => sample.id)) : null
 }
 
+/**
+ * Stores a sample as pieces under `[id, first frame]` and, under its id, a record without audio. All in one
+ * transaction, so there is never half a sample.
+ */
+function putPieces(samples, id, { rate, channels }) {
+  const frames = channels[0].length
+  let at = 0
+  // One at a time, so that only one copy of a piece is in memory.
+  const next = () => {
+    if (at >= frames) return samples.put({ rate, frames, count: channels.length }, id)
+    samples.put(channels.map((data) => data.slice(at, at + PIECE)), [id, at]).onsuccess = next
+    at += PIECE
+  }
+  next()
+}
+
+/** Reads what `putPieces` stored, or a sample from before there were pieces, and hands it to `done`. */
+function getPieces(samples, id, done) {
+  samples.get(id).onsuccess = ({ target: { result: head } }) => {
+    if (!head || head.channels) return done(head)
+    const channels = Array.from({ length: head.count }, () => new Float32Array(head.frames))
+    for (let at = 0; at < head.frames; at += PIECE) {
+      samples.get([id, at]).onsuccess = ({ target }) => {
+        channels.forEach((data, channel) => data.set(target.result[channel], at))
+      }
+    }
+    done({ rate: head.rate, channels })
+  }
+}
+
 /** Opens the storage. It never throws: problems go to `report` and the session then lives in memory only. */
 export async function openStore(report) {
   // Samples that are not on disk, or not yet.
@@ -54,11 +88,13 @@ export async function openStore(report) {
   let asked = false
   if (!owner) report('Bloodline is already open in another tab. Changes made in this one are not saved.')
 
+  /** Runs `work(projects, samples, done)`. Resolves, once all of it is on disk, to what `done` was given. */
   function transact(mode, work) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(['project', 'samples'], mode)
-      const request = work(tx.objectStore('project'), tx.objectStore('samples'))
-      tx.oncomplete = () => resolve(request?.result)
+      let result
+      work(tx.objectStore('project'), tx.objectStore('samples'), (value) => (result = value))
+      tx.oncomplete = () => resolve(result)
       tx.onabort = () => reject(tx.error ?? Error('the browser stopped the save'))
     })
   }
@@ -66,7 +102,10 @@ export async function openStore(report) {
   return {
     /** The saved project as JSON bytes, or undefined. */
     async project() {
-      return db ? transact('readonly', (projects) => projects.get(PROJECT_KEY)) : undefined
+      if (!db) return undefined
+      return transact('readonly', (projects, _, done) => {
+        projects.get(PROJECT_KEY).onsuccess = ({ target }) => done(target.result)
+      })
     },
 
     /** Saves the project and forgets the samples it no longer lists. Resolves to whether it is on disk. */
@@ -78,12 +117,15 @@ export async function openStore(report) {
       try {
         const listed = savedSampleIds(json)
         // Two transactions, so a closing page can finish the short one, but both created now: a sample added after
-        // this point is not in `listed` and must not be seen by the clean-up.
-        const save = transact('readwrite', (projects) => projects.put(json, PROJECT_KEY))
+        // this point is not in `listed` and must not be seen by the clean-up. That one starts when the first has ended,
+        // and does nothing if it failed: the project still on disk needs its samples.
+        let saved = false
+        const save = transact('readwrite', (projects) => projects.put(json, PROJECT_KEY)).then(() => (saved = true))
         const clean = transact('readwrite', (_, samples) => {
           const keys = samples.getAllKeys()
           keys.onsuccess = () => {
-            for (const id of keys.result) if (listed && !listed.has(id)) samples.delete(id)
+            if (!saved || !listed) return
+            for (const key of keys.result) if (!listed.has(Array.isArray(key) ? key[0] : key)) samples.delete(key)
           }
         })
         await Promise.all([save, clean])
@@ -95,7 +137,8 @@ export async function openStore(report) {
     },
 
     async sample(id) {
-      return unsaved.get(id) ?? (db ? transact('readonly', (_, samples) => samples.get(id)) : undefined)
+      if (unsaved.has(id) || !db) return unsaved.get(id)
+      return transact('readonly', (_, samples, done) => getPieces(samples, id, done))
     },
 
     /** Keeps a sample; it stays in memory until it is safely on disk. */
@@ -103,7 +146,7 @@ export async function openStore(report) {
       unsaved.set(id, sample)
       if (!writable) return
       try {
-        await transact('readwrite', (_, samples) => samples.put(sample, id))
+        await transact('readwrite', (_, samples) => putPieces(samples, id, sample))
         if (unsaved.get(id) === sample) unsaved.delete(id)
       } catch (error) {
         report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`)

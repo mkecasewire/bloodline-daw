@@ -6,7 +6,7 @@ import { needsConversion } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
 import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
-import { encodeWav, renderMix } from './wav.js'
+import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
 const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
@@ -138,6 +138,47 @@ test('exports that cannot work are refused with a reason', async () => {
   await assert.rejects(renderMix(engine, plan(), RATE), /nothing to export/)
   await assert.rejects(renderMix(engine, plan(clip(1, 900000, 1)), RATE), /too long/)
   await assert.rejects(renderMix(engine, plan(clip(1, -1, 2)), RATE), /refused/)
+})
+
+test('a WAV file with many channels comes apart into mono files, and others stay as they are', async () => {
+  const apart = async (bytes) => {
+    const files = []
+    for await (const file of monoFiles(bytes)) files.push(file)
+    return files
+  }
+  /** 24-bit, in the long header, after a chunk of odd length. Channel 1 holds 1, 2, 3...; channel 2 holds 101... */
+  const file = (channels, frames) => {
+    const bytes = Buffer.alloc(82 + frames * channels * 3)
+    bytes.write('RIFF')
+    bytes.write('WAVEjunk', 8)
+    bytes.writeUInt32LE(5, 16)
+    bytes.write('fmt ', 26)
+    bytes.writeUInt32LE(40, 30)
+    for (const [at, value] of [[34, 0xfffe], [36, channels], [46, channels * 3], [48, 24], [58, 1]]) bytes.writeUInt16LE(value, at)
+    bytes.writeUInt32LE(RATE, 38)
+    bytes.write('data', 74)
+    bytes.writeUInt32LE(frames * channels * 3, 78)
+    for (let i = 0; i < frames * channels; i++) {
+      bytes.writeIntLE((i % channels) * 100 + Math.floor(i / channels) + 1, 82 + i * 3, 3)
+    }
+    return new Uint8Array(bytes).buffer
+  }
+  const mono = (await apart(file(5, 4))).map((bytes) => Buffer.from(bytes))
+  assert.equal(mono.length, 5)
+  for (const [channel, bytes] of mono.entries()) {
+    assert.deepEqual([bytes.length, bytes.readUInt32LE(4), bytes.readUInt32LE(40)], [56, 48, 12])
+    assert.deepEqual([20, 22, 32, 34].map((at) => bytes.readUInt16LE(at)), [1, 1, 3, 24])
+    assert.deepEqual([24, 28].map((at) => bytes.readUInt32LE(at)), [RATE, RATE * 3])
+    assert.deepEqual([0, 1, 2, 3].map((i) => bytes.readIntLE(44 + i * 3, 3)), [1, 2, 3, 4].map((n) => channel * 100 + n))
+  }
+  // Cut in the middle of the third frame.
+  assert.equal((await apart(file(5, 4).slice(0, 82 + 40)))[4].byteLength, 44 + 2 * 3)
+
+  const packed = file(3, 2)
+  new DataView(packed).setUint16(58, 7, true)
+  for (const other of [file(2, 4), new ArrayBuffer(0), new ArrayBuffer(3), file(5, 4).slice(0, 60), packed]) {
+    assert.deepEqual(await apart(other), [other])
+  }
 })
 
 test('a demo loop is stereo and audible', () => {

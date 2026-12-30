@@ -11,6 +11,8 @@ class Player extends AudioWorkletProcessor {
     this.seq = 0
     this.elapsed = 0
     this.quiet = true
+    // Messages about samples that still have to be carried out, in order.
+    this.incoming = []
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -40,11 +42,12 @@ class Player extends AudioWorkletProcessor {
         return
       }
       case 'begin':
-        return this.answer(this.engine.begin(message.id, message.channels, message.frames))
       case 'write':
-        return this.answer(this.engine.write(message.id, message.at, message.parts))
       case 'drop':
-        x.bl_sample_drop(handle, message.id)
+        this.incoming.push(message)
+        // During playback `process` takes them one by one: Firefox delivers every waiting message before it renders
+        // again, and a long file would keep it from doing so.
+        if (!x.bl_playing(handle)) while (this.incoming.length) this.takeIn()
         return
       case 'play':
         x.bl_play(handle, message.at)
@@ -60,7 +63,10 @@ class Player extends AudioWorkletProcessor {
     this.report()
   }
 
-  answer(ok) {
+  takeIn() {
+    const { type, id, channels, frames, at, parts } = this.incoming.shift()
+    if (type === 'drop') return this.engine.x.bl_sample_drop(this.engine.handle, id)
+    const ok = type === 'begin' ? this.engine.begin(id, channels, frames) : this.engine.write(id, at, parts)
     this.port.postMessage({ type: 'answer', ok })
   }
 
@@ -82,6 +88,7 @@ class Player extends AudioWorkletProcessor {
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)
+      if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
       if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report()

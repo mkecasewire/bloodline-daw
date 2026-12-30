@@ -1,10 +1,12 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
 import { breathe, chunks, planSamples } from './wasm.js'
-import { encodeWav, renderMix } from './wav.js'
+import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+// Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
+const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
@@ -31,9 +33,24 @@ async function convert(sample, rate) {
   const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
   channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
   const source = new AudioBufferSourceNode(offline, { buffer })
-  source.connect(offline.destination)
+  if (MIXED_BY_BROWSER.includes(channels.length)) source.connect(offline.destination)
+  else mixDown(source, channels.length)
   source.start()
   return fromBuffer(await offline.startRendering())
+}
+
+/** Connects a source to stereo output: its first two channels stay left and right, the others go to the middle. */
+function mixDown(source, count) {
+  const { context } = source
+  const split = new ChannelSplitterNode(context, { numberOfOutputs: count })
+  const middle = new GainNode(context, { gain: Math.SQRT1_2 })
+  const stereo = new ChannelMergerNode(context, { numberOfInputs: 2 })
+  source.connect(split)
+  split.connect(stereo, 0, 0).connect(context.destination)
+  split.connect(stereo, 1, 1)
+  for (let channel = 2; channel < count; channel++) split.connect(middle, channel)
+  middle.connect(stereo, 0, 0)
+  middle.connect(stereo, 0, 1)
 }
 
 function fromBuffer(buffer) {
@@ -98,16 +115,22 @@ export function createAudio({ store, onState, onSound, report }) {
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
-    node.onprocessorerror = () => fail('unexpected error')
-    node.port.onmessage = ({ data }) => receive(data)
+    node.onprocessorerror = () => fail(node, 'unexpected error')
+    node.port.onmessage = ({ data }) => {
+      if (node.port === port) receive(node, data)
+    }
     node.connect(target.destination)
     port = node.port
+    if (failed) {
+      failed = false
+      onSound()
+    }
     if (plan) sendPlan()
   }
 
-  function receive(message) {
+  function receive(node, message) {
     if (message.type === 'answer') waiting.shift()?.(message.ok)
-    else if (message.type === 'failed') fail(message.message)
+    else if (message.type === 'failed') fail(node, message.message)
     else if (message.type === 'refused') {
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
@@ -116,11 +139,15 @@ export function createAudio({ store, onState, onSound, report }) {
     }
   }
 
-  function fail(reason) {
-    if (failed) return
+  /** Gives up on an engine. The next gesture or command starts a new one, which gets the plan and samples again. */
+  function fail(node, reason) {
+    if (node.port !== port) return
+    node.disconnect()
+    port = opening = null
     failed = true
+    sent.clear()
     for (const resolve of waiting.splice(0)) resolve(false)
-    report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
+    report(`Audio has stopped: ${reason}. Press play to start it again.`)
     silence()
     onSound()
   }
@@ -135,8 +162,7 @@ export function createAudio({ store, onState, onSound, report }) {
     open()
       .then(() => {
         resume()
-        if (failed) silence()
-        else port.postMessage({ type, at, seq: mine })
+        port?.postMessage({ type, at, seq: mine })
       })
       .catch((error) => {
         report(error.message)
@@ -145,7 +171,7 @@ export function createAudio({ store, onState, onSound, report }) {
   }
 
   function request(message, transfer = []) {
-    if (failed) return Promise.resolve(false)
+    if (!port) return Promise.resolve(false)
     return new Promise((resolve) => {
       waiting.push(resolve)
       port.postMessage(message, transfer)
@@ -159,7 +185,7 @@ export function createAudio({ store, onState, onSound, report }) {
       const token = {}
       sent.set(id, token)
       uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .then(() => upload(id, () => sent.get(id) === token))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
   }
@@ -201,7 +227,7 @@ export function createAudio({ store, onState, onSound, report }) {
     /** Replaces the arrangement and loads the samples it is the first to use. */
     setPlan(words) {
       plan = words
-      if (port && !failed) sendPlan()
+      if (port) sendPlan()
     },
 
     /** Forgets every sample, for a new project. */
@@ -216,8 +242,17 @@ export function createAudio({ store, onState, onSound, report }) {
 
     /** Decodes an audio file to the output's sample rate and at most two channels. */
     async decode(file) {
-      const buffer = await ensureContext().decodeAudioData(await file.arrayBuffer())
-      return convert(fromBuffer(buffer), buffer.sampleRate)
+      // For an empty file WebKit never answers, and then decodes nothing after it either.
+      if (!file.size) throw Error('it is empty')
+      const channels = []
+      let rate
+      for await (const part of monoFiles(await file.arrayBuffer())) {
+        const decoded = fromBuffer(await ensureContext().decodeAudioData(part))
+        channels.push(...decoded.channels)
+        rate = decoded.rate
+      }
+      if (!channels[0]?.length) throw Error('it has no audio')
+      return convert({ rate, channels }, rate)
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
