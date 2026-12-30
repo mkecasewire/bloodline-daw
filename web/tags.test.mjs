@@ -261,6 +261,14 @@ test('FLAC comments and sample count, Ogg comments, pre-skip and EOS granules', 
   assert.deepEqual(await readTags(file(pages)), { lead: 312, frames: 1000, key: { tonic: 0, minor: false } })
 })
 
+test('a bare note is major only in an ID3 key field', async () => {
+  const comment = fields('KEY=Bb')
+  assert.deepEqual(await readTags(file([...bytes('fLaC'), 132, ...u32(comment.length).slice(1), ...comment])), {})
+  const id3 = tag(4, frame(4, 'TKEY', [3, ...bytes('Bb')]))
+  assert.deepEqual(await readTags(file(id3)), { key: { tonic: 10, minor: false } })
+  assert.deepEqual(factsFromName('Bb.mp3'), {})
+})
+
 test('a 100 MB picture is skipped, even a 256 MiB claim cannot allocate that much', async () => {
   const size = 100_000_000
   const tail = frame(4, 'TIT2', [3, 65])

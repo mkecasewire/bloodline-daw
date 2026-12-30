@@ -22,7 +22,7 @@ function tempo(s) {
   if (bpm >= 20 && bpm <= 400) return bpm
 }
 
-function key(s, tag = false) {
+function key(s, tag = '') {
   // Camelot wheel, 8A = A minor and 8B = C major.
   const wheel = tag && /^(1[0-2]|[1-9])([AB])$/i.exec(s)
   if (wheel) {
@@ -30,7 +30,8 @@ function key(s, tag = false) {
     return { tonic: (7 * (Number(wheel[1]) + 4) + (minor ? 9 : 0)) % 12, minor }
   }
   const m = /^([a-g])([#♯b♭]?)[ -]?(major|minor|maj|min|m)?$/i.exec(s)
-  if (!m || (!tag && !m[3])) return
+  // Only ID3 defines a bare tonic as major. A filename or free-form comment needs a mode.
+  if (!m || (tag !== 'TKEY' && !m[3])) return
   const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase()]
   const alter = !m[2] ? 0 : /[#♯]/.test(m[2]) ? 1 : -1
   return { tonic: (base + alter + 12) % 12, minor: m[3] === 'm' || /^min/i.test(m[3]) }
@@ -76,11 +77,13 @@ function put(out, field, raw) {
       if (bpm) out.bpm = bpm
       break
     }
+    case 'TKEY':
     case 'KEY':
     case 'INITIALKEY':
-    case 'INITIAL KEY':
-      const parsed = key(value, true)
+    case 'INITIAL KEY': {
+      const parsed = key(value, field)
       if (parsed) out.key = parsed
+    }
   }
 }
 
@@ -142,8 +145,8 @@ const frameNames = new Map([
   ['TPE1', 'artist'],
   ['TBP', 'bpm'],
   ['TBPM', 'bpm'],
-  ['TKE', 'key'],
-  ['TKEY', 'key'],
+  ['TKE', 'TKEY'],
+  ['TKEY', 'TKEY'],
 ])
 
 async function id3(read, header, end, out) {
