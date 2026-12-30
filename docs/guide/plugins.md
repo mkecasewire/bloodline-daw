@@ -53,12 +53,12 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
    effect in the chain and click **Open its window**. The project remembers
    the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
 
-## Let a plugin listen to another track
+## Let a plugin listen to another track (sidechain)
 
 A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
-panel shows **Listens to**.
+panel shows **Sidechain** at the top right, as our own **Compressor** does.
 
-1. Select the plugin in the chain and click the field beside **Listens to**. Choose the track.
+1. Select the plugin in the chain and click the field beside **Sidechain**. Choose the track.
 2. Choose whether it hears that track **Before its effects** or **After its effects**.
 3. Switch the plugin itself to its external sidechain, in its own window. Each maker calls that something else.
 

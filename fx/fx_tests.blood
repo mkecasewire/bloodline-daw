@@ -152,7 +152,7 @@ test "the kinds and their parameters keep their numbers" {
     for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
-        "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Key low cut Hz, Key high cut Hz, Listen to key",
+        "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Sidechain low cut Hz, Sidechain high cut Hz, Listen to sidechain",
         "3 Delay: Time s, Feedback %, Low cut Hz, High cut Hz, Ping-pong, Mix %",
         "4 Reverb: Size %, Decay s, Pre-delay ms, Damping %, Low cut Hz, Mix %",
         "5 Limiter: Ceiling dB, Release ms",
