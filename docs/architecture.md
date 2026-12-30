@@ -18,6 +18,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `fx/`, `synth/`, `stretch/` | pure Blood packages, not connected to the engine yet | effects, instruments, time and pitch |
 | `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
