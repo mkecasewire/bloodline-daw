@@ -16,7 +16,7 @@ pub struct Command {
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane }
 
 /// What the search finds.
 @derive(Eq)
@@ -58,6 +58,7 @@ pub fn commands(m: Model) -> Vec<Command> {
     all.append_move(clip_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(m))
+    all.append_move(range_commands())
     all
 }
 
@@ -297,6 +298,8 @@ priv fn missing(m: Model, needs: Need) -> str {
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
+        .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
         .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")

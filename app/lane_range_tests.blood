@@ -1,0 +1,258 @@
+/// Selected ranges of automation. The pan lane of `LaneRig` goes from 0 at beat 4 to 0.5 at 8 and -0.5 at 16.
+namespace app;
+
+priv const OPT: u32 = 4
+
+priv fn fine(xs: [session.Point]) -> str { std.text.join(["${short_number(p.beat, 2)}:${short_number(p.value, 2)}" for p in xs], " ") }
+
+// The lane with the time between two beats selected.
+priv fn ranged(from: f64, to: f64) -> LaneRig {
+    let r = LaneRig.new()
+    r.select(from, to)
+    r
+}
+
+priv fn LaneRig.select(mut r: LaneRig, from: f64, to: f64) {
+    r.drag(SHIFT, spot(from + 0.1, 0.9), spot(to - 0.1, 0.9))
+    assert r.d.lane.span == .Some((from, to))
+}
+
+test "each action on a range gives the values worked out by hand, in one undo step" {
+    // Between beats 6 and 12 the curve goes from 0.25 up to 0.5 at 8 and down to 0.
+    for (mods, key, want) in [
+        // Without the point at 8 the range runs straight, and the rest is as it was.
+        (0u32, DELETE, "4:0 6:0.25 12:0 16:-0.5"),
+        (CTRL, 120.0, "4:0 6:0.25 12:0 16:-0.5"),
+        (CTRL, 100.0, "4:0 8:0.5 12:0 12:0.25 14:0.5 18:0 18:-0.5"),
+        // A quarter more and a fifth less to both sides of the middle, which is 0.25.
+        (OPT, 63232.0, "4:0 6:0.25 8:0.56 12:-0.06 12:0 16:-0.5"),
+        (OPT, 63233.0, "4:0 6:0.25 8:0.45 12:0.05 12:0 16:-0.5"),
+        (0, 102.0, "4:0 6:0.25 8:0 12:0.5 12:0 16:-0.5"),
+        (0, 98.0, "4:0 6:0.25 6:0 10:0.5 12:0.25 12:0 16:-0.5"),
+        // Ramps between the lowest and the highest value of the range.
+        (0, 49.0, "4:0 6:0.25 6:0 12:0.5 12:0 16:-0.5"),
+        (0, 50.0, "4:0 6:0.25 6:0.5 12:0 16:-0.5"),
+        (0, 52.0, "4:0 6:0.25 6:0 9:0.5 12:0 16:-0.5"),
+    ] {
+        let r = ranged(6.0, 12.0)
+        r.key(mods, key)
+        assert "$key ${fine(r.d.now)}" == "$key $want"
+        assert r.d.past.len() == 1
+        r.key(CTRL, 122.0)
+        assert fine(r.d.now) == THREE
+    }
+}
+
+test "a copy goes to the playhead or over the selected time, and its ends keep the curve outside" {
+    let r = ranged(10.0, 14.0)
+    r.key(CTRL, 99.0)
+    assert r.d.past.is_empty()
+    r.d.lane.can_paste = true
+    r.key(0, 27.0)
+    r.key(CTRL, 118.0)
+    assert fine(r.d.now) == "2:0 2:0.25 6:-0.25 6:0.25 8:0.5 16:-0.5"
+    assert r.d.lane.span == .Some((2.0, 6.0))
+    // Over selected time it begins where that begins. After the last point the value holds.
+    r.select(20.0, 21.0)
+    r.key(CTRL, 118.0)
+    assert fine(r.d.now).ends_with("16:-0.5 20:-0.5 20:0.25 24:-0.25 24:-0.5")
+    // At the end of the timeline the rest is left out.
+    r.d.lane.span = .Some((session.MAX_BEATS - 2.0, session.MAX_BEATS))
+    r.key(CTRL, 118.0)
+    let end = r.d.now[r.d.now.len() - 2]
+    assert end.beat == session.MAX_BEATS && std.f64.abs(end.value) < 0.000001 && in_order(r.d.now)
+}
+
+test "several selected points are a range too, and one is not" {
+    let r = LaneRig.new()
+    // A click with Shift selects nothing, but gives the lane the keys.
+    r.click(SHIFT, spot(2.0, 0.9))
+    r.key(CTRL, 97.0)
+    r.key(0, 98.0)
+    assert fine(r.d.now) == "4:-0.5 12:0.5 16:0" || fine(r.d.now) == "4:0 4:-0.5 12:0.5 16:0 16:-0.5"
+    let one = LaneRig.new()
+    one.click(0, spot(8.0, 0.5))
+    one.key(0, 98.0)
+    assert fine(one.d.now) == THREE
+}
+
+test "a range made larger stays in the lane, and a flat one says why nothing happens" {
+    let r = ranged(6.0, 12.0)
+    for _ in 0..20 { r.key(OPT, 63232.0) }
+    // The middle, 0.25, is three quarters away from the top.
+    let values = [p.value for p in r.d.now]
+    assert values.view_of().any({ x => std.f64.abs(x - 1.0) < 0.000001 }) && values.view_of().any({ x => std.f64.abs(x + 0.5) < 0.000001 })
+    assert values.view_of().all({ x => x >= -1.0 && x <= 1.0 }) && r.d.lane.hint().contains("edge of the lane")
+    let flat = LaneRig.with(.Pan, [lane_point(0.0, 0.5)])
+    flat.select(4.0, 8.0)
+    flat.key(OPT, 63232.0)
+    assert fine(flat.d.now) == "0:0.5" && flat.d.lane.hint().contains("flat")
+}
+
+test "a shape repeats in its length, and the last round ends with the range" {
+    let r = ranged(6.0, 12.0)
+    r.d.lane.round = 4
+    r.key(0, 52.0)
+    // Triangles of four beats from 0 to 0.5: one and a half.
+    assert fine(r.d.now) == "4:0 6:0.25 6:0 8:0.5 10:0 12:0.5 12:0 16:-0.5"
+    // Ramps begin again with a jump.
+    r.d.lane.round = 2
+    r.key(0, 49.0)
+    assert fine(r.d.now) == "4:0 6:0.25 6:0 8:0.5 8:0 10:0.5 10:0 12:0.5 12:0 16:-0.5"
+    // Eight stairs of a beat each, from the lowest to the highest value.
+    let s = LaneRig.new()
+    s.select(8.0, 16.0)
+    s.key(0, 53.0)
+    for i in 0..8 { assert std.f64.abs(curve_at(s.d.now, 8.5 + i.to_f64(), true) - (-0.5 + i.to_f64() / 7.0)) < 0.000001 }
+    // A sine starts in the middle and goes up first.
+    let w = LaneRig.new()
+    w.select(8.0, 16.0)
+    w.key(0, 51.0)
+    for (beat, value) in [(8.0f64, 0.0f64), (10.0, 0.5), (12.0, 0.0), (14.0, -0.5)] { assert std.f64.abs(curve_at(w.d.now, beat, true) - value) < 0.000001 }
+    // From nothing it takes the whole lane, and beside it the parameter keeps its own value.
+    let e = LaneRig.with(.Pan, [])
+    e.select(4.0, 8.0)
+    e.key(0, 49.0)
+    assert fine(e.d.now) == "4:0 4:-1 8:1 8:0"
+}
+
+test "a ramp is straight on the screen on a scale in decibels" {
+    let r = LaneRig.with(.Gain, [])
+    r.d.lane.base = 0.0
+    r.select(0.0, 16.0)
+    r.key(0, 49.0)
+    assert r.d.now.len() > 2 && r.d.now.len() < 18
+    for i in 0..33 {
+        let up = LaneKnob.Gain.up(.None, curve_at(r.d.now, i.to_f64() / 2.0, false))
+        assert std.f64.abs(up - i.to_f64() / 32.0) < 0.02
+    }
+}
+
+test "a shape with too many points is refused before it is made" {
+    let r = LaneRig.new()
+    r.click(SHIFT, spot(2.0, 0.9))
+    r.d.lane.span = .Some((0.0, session.MAX_BEATS))
+    r.d.lane.lines = session.Lines { every: 0.0001, meter: session.Meter.steady(4) }
+    r.d.lane.round = 1
+    r.redraw()
+    r.key(0, 51.0)
+    assert fine(r.d.now) == THREE && r.d.lane.hint().contains("more points than a project holds")
+}
+
+test "Shift and the arrows select time, forwards and backwards" {
+    let r = LaneRig.new()
+    r.click(SHIFT, spot(2.0, 0.9))
+    // From the playhead at beat 2.
+    r.key(SHIFT, 63235.0)
+    r.key(SHIFT, 63235.0)
+    assert r.d.lane.span == .Some((2.0, 4.0)) && r.d.lane.picked[0]
+    // Back over the beginning, and on to the other side.
+    r.key(SHIFT, 63234.0)
+    r.key(SHIFT, 63234.0)
+    assert r.d.lane.span.is_none()
+    r.key(SHIFT, 63234.0)
+    r.key(SHIFT, 63234.0)
+    assert r.d.lane.span == .Some((0.0, 2.0))
+    r.key(SHIFT, 63235.0)
+    assert r.d.lane.span == .Some((1.0, 2.0))
+}
+
+test "the menu of a range has the shapes and their length" {
+    let r = ranged(6.0, 12.0)
+    r.click(RIGHT_BUTTON, spot(11.0, 0.9))
+    r.push("2 beats")
+    r.push("Ramp down")
+    assert fine(r.d.now) == "4:0 6:0.25 6:0.5 8:0 8:0.5 10:0 10:0.5 12:0 16:-0.5" && !r.d.lane.has_menu()
+    // With a key as well.
+    r.key(SHIFT, 63245.0)
+    r.push("Whole range")
+    r.push("Triangle")
+    assert fine(r.d.now) == "4:0 6:0.25 6:0 9:0.5 12:0 16:-0.5"
+}
+
+// In the song
+
+test "a range goes to a lane with another unit by its place between lowest and highest" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let pan = session.Control { track: a, target: 0, param: session.PAN }
+    assert r.m.song.set_lane_points(pan, [session.Point { beat: 4.0, value: 1.0 }, session.Point { beat: 8.0, value: -1.0 }])
+    assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 1.0 }])
+    r.redraw()
+    r.press_button("Automation")
+    let y = r.lane_top(pan) + 50.0
+    r.drag(SHIFT, (at(4.1), y), (at(7.9), y))
+    r.key(CTRL, 99.0)
+    assert r.m.autos.kept.is_some()
+    let to = r.lane_top(volume_of(a)) + 90.0
+    r.drag(SHIFT, (at(2.1), to), (at(2.9), to))
+    assert r.m.autos.open[0].auto.span == .Some((2.0, 3.0)) || r.m.autos.open[1].auto.span == .Some((2.0, 3.0))
+    r.key(CTRL, 118.0)
+    // The far right is the top of the fader and the far left is silence.
+    let .Some(l) = r.m.song.lane(volume_of(a)) else { assert false; return }
+    assert l.points[1].beat == 2.0 && l.points[1].value == 1.0 && l.points[2].value == fader_gain(1.0)
+    assert l.points[3].beat == 6.0 && l.points[3].value == 0.0 && l.points[4].value == 1.0
+    // The clips have not moved, and one undo takes it back.
+    assert r.m.song.project().clips.len() == 3
+    r.key(CTRL, 122.0)
+    assert points_of(r, volume_of(a)) == "0:1"
+}
+
+test "the search does it too, and says what is missing" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 8.0, value: 1.0 }])
+    r.run("Automation: Turn backwards")
+    assert r.m.notice.contains("Hold Shift and drag")
+    r.press_button("Automation")
+    r.click(0, at(2.0), r.lane_top(volume_of(a)) + 50.0)
+    r.key(CTRL, 122.0)
+    r.m.autos.open[0].auto.span = .Some((0.0, 8.0))
+    r.run("Automation: Turn backwards")
+    assert points_of(r, volume_of(a)) == "0:1 8:0 8:1" || points_of(r, volume_of(a)) == "0:1 8:0"
+    for c in range_commands() {
+        r.m.autos.open[0].auto.span = .Some((0.0, 8.0))
+        r.find(c.name)
+        assert r.m.find.found[0].name == c.name
+        r.key(0, 13.0)
+    }
+}
+
+test "the lane shows a move while it is written" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let of = volume_of(a)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 1.0 }])
+    r.redraw()
+    r.press_button("Automation")
+    let (x, y, w, h) = r.control("A volume")
+    r.write_from(1.0)
+    r.press(0, x + w * 0.71, y + h - 4.0)
+    for i in 0..60 { r.move_to(0, x + w * (0.71 - 0.005 * i.to_f64()), y + h - 4.0) }
+    let live = r.m.autos.open[0].auto.live.clone()
+    assert live.len() == 1 && points_of(r, of) == "0:1"
+    let n = live[0].len()
+    assert live[0][n - 1].value == r.m.knob(.Volume { id: a }) && std.f64.abs(live[0][n - 1].beat - r.m.playhead()) < 0.1
+    r.lift(0, x + w * 0.4, y + h - 4.0)
+    r.redraw()
+    assert r.m.autos.open[0].auto.live.is_empty() && points_of(r, of) != "0:1"
+    r.halt()
+}
+
+test "a range is shaped quickly among a hundred lanes" {
+    let r = Rig.empty()
+    let last: u32 = 0
+    for i in 0..100 {
+        last = r.m.song.add_track("T$i") ?? 0
+        assert r.m.song.set_lane_points(volume_of(last), [session.Point { beat: k.to_f64(), value: (k % 5).to_f64() / 5.0 } for k in 0..500u64])
+    }
+    r.redraw()
+    r.press_button("Automation")
+    r.m.top = r.m.lowest()
+    r.redraw()
+    let y = r.lane_top(volume_of(last)) + 5.0
+    r.drag(SHIFT, (TIMELINE_X + 4.0 * r.m.zoom, y), (TIMELINE_X + 12.0 * r.m.zoom, y))
+    let before = r.m.song.revision()
+    for _ in 0..50 { r.key(0, 51.0); r.key(0, 98.0) }
+    assert r.m.song.revision() > before
+}

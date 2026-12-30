@@ -335,6 +335,8 @@ pub enum Msg {
     /// Lets automation go along with clips, or keeps it in place.
     ToggleCarry
     ToggleTrackAutos { id: u32 }
+    /// For the automation lane that has a range selected.
+    LaneRange { msg: LaneMsg }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
     OpenMotion { of: session.Control, x: f64, y: f64 }
