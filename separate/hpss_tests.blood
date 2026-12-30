@@ -1,0 +1,60 @@
+namespace separate
+
+test "a stricter margin leaves the crossing of a hit and a tone in the remainder" {
+    let mag = [0.0f32; 289]
+    for i in 0..17u64 {
+        mag[i * 17 + 8] = 2.0
+        mag[8 * 17 + i] = 1.0
+    }
+    let hits = [9.0f32; 289]
+    let tones = [9.0f32; 289]
+    hpss(mag, 17, 17, 0.0, mut hits, mut tones)
+    let centre_bin = 8u64 * 17 + 8
+    assert hits[centre_bin] == 0.2 && tones[centre_bin] == 0.8
+    hpss(mag, 17, 17, 1.0, mut hits, mut tones)
+    assert hits[centre_bin] < 0.02 && tones[centre_bin] == 0.2
+    assert hits[centre_bin - 8] == 1.0 && hits[centre_bin + 8] == 1.0
+    assert tones[8] == 1.0 && hits[8] == 0.0
+    assert tones[0] == 0.0 && hits[0] == 0.0
+}
+
+// Two seconds of steady hiss and two other sources span a piece boundary.
+// The easy case adds 30 ms noise bursts and two steady frequencies.
+// A ringing drum and fast sweep do the opposite of what the filters expect.
+priv fn hits_scores(amount: f32, difficult: bool) -> (f64, f64, f64) {
+    let hits: Vec<f32> = []
+    let tones: Vec<f32> = []
+    let hiss: Vec<f32> = []
+    let noise = 91u64
+    let mix: Vec<f32> = []
+    let seed = 517u64
+    for i in 0..24000u64 {
+        let t = i.to_f64() / 12000.0
+        let age = (i % 3000).to_f64() / 12000.0
+        let hit = if difficult {
+            (0.3 * std.f64.sin(std.f64.TAU * 170.0 * age) * std.f64.exp(-9.0 * age)).to_f32()
+        } else {
+            0.85 * audio.rng_bipolar(mut seed) * std.num.max(0.0, 1.0 - age / 0.03).to_f32()
+        }
+        let tone = if difficult {
+            0.14 * std.f64.sin(std.f64.TAU * (300.0 + 600.0 * t) * t)
+        } else {
+            0.12 * std.f64.sin(std.f64.TAU * 300.0 * t) + 0.06 * std.f64.sin(std.f64.TAU * 470.0 * t)
+        }
+        hits.push(hit)
+        tones.push(tone.to_f32())
+        let floor = 0.1 * audio.rng_bipolar(mut noise)
+        hiss.push(floor)
+        mix.push(hit + tone.to_f32() + floor)
+    }
+    let parts = split(.Hits, 12000, amount, mix, [])
+    (improvement(hits, mix, parts.first.left), improvement(tones, mix, parts.second.left),
+     improvement(hiss, mix, parts.remainder.left))
+}
+
+test "separate hits, tones and hiss, including a ringing drum under a sweep" {
+    let (hits, tones, hiss) = hits_scores(HPSS_DEFAULT, false)
+    assert hits > 11.0 && tones > 13.5 && hiss > 10.5
+    let (drum, sweep, rest) = hits_scores(HPSS_DEFAULT, true)
+    assert drum > 1.0 && sweep > 0.5 && rest > 8.5
+}
