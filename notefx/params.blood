@@ -27,7 +27,7 @@ pub fn Kind.code(kind: Kind) -> u32 {
 }
 
 /// Every kind, in menu order.
-pub const KINDS: [Kind; 9] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pass, .Human, .Pattern]
+pub const KINDS: [Kind; 11] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random, .Pattern, .Human, .Pass]
 
 /// 0 up, 1 down, 2 up and down, 3 as played, 4 random, 5 down and up, 6 from the outside in, 7 from the inside out, 8 all at once.
 pub const ARP_ORDER: u32 = 0
