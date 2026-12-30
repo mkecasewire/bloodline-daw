@@ -1,0 +1,248 @@
+/// Tests for "Make a song from this…", with the test in the place of the host.
+namespace app
+
+priv const LOOP_NAMES: [str; 5] = ["Drums", "Bass", "Pads", "Lead", "Vocal"]
+
+// So many tracks with a loop of eight bars at 120 bpm: drums as notes, the others in turn as audio and notes. A short
+// recording plays every two bars, and a long one all eight.
+priv fn loop_rig(tracks: u64) -> Rig {
+    let r = Rig.empty()
+    let short = sample(mut r.m, "short", 4.0)
+    let long = sample(mut r.m, "long", 16.0)
+    for i in 0..tracks {
+        let name = if i < 5 { LOOP_NAMES[i].clone() } else { "${LOOP_NAMES[i % 5]} ${i}" }
+        let id = r.m.song.add_track(name) ?? 0
+        if i % 5 == 0 {
+            r.m.song.set_instrument(id, catalog.DRUMS)
+            let beat = [notes.Note { start: b.to_f64(), length: 0.2, pitch: if b % 2 == 1 { 38 } else { 36 }, velocity: 0.8 } for b in 0..16u32]
+            for k in 0..2 { assert r.m.song.add_note_clip(id, "Beat", 16.0 * k.to_f64(), 16.0, beat).is_some() }
+        } else if i % 2 == 1 { for k in 0..4 { assert r.m.song.add_clip(id, short, 8.0 * k.to_f64()).is_some() } }
+        else { assert r.m.song.add_clip(id, long, 0.0).is_some() }
+    }
+    pick_loop(mut r)
+    r
+}
+
+priv fn pick_loop(mut r: Rig) {
+    r.m.range = .Some(Range { from: 0.0, to: 32.0, tracks: [t.id for t in r.m.song.project().tracks] })
+    r.redraw()
+}
+
+priv fn open_song(mut r: Rig) {
+    command(mut r.m, Msg.LoopSong { msg: .Open })
+    r.redraw()
+    assert r.m.menu is .LoopSong
+}
+
+// Presses the button and hands over the sounds: a riser of three seconds and a crash of two.
+priv fn write_it(mut r: Rig) {
+    r.press_button("Make the song")
+    while !r.m.loop_song.wishes.is_empty() {
+        let (wish, extra) = r.m.loop_song.wishes[0]
+        assert !r.m.builtin_request(wish).is_empty()
+        let id = sample(mut r.m, "sound", if extra == .Riser { 3.0 } else { 2.0 })
+        assert r.m.builtin_made(wish, id)
+    }
+    r.redraw()
+    assert r.m.menu is .None && r.m.notice.starts_with("A song of")
+}
+
+// The clips of a track from a beat on, in order.
+priv fn song_clips(m: Model, track: u32, from: f64) -> Vec<session.Clip> {
+    let out = [c.clone() for c in m.song.project().clips if c.track == track && c.start >= from - 0.001 && c.start < 2000.0]
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+// Whether each track plays without a gap or an overlap in the parts where its squares are on, and nowhere else: its clips follow
+// each other, stay inside those parts and are as long together.
+priv fn check_song(m: Model, at: f64) {
+    let x: view LoopSong = m.loop_song
+    let bpm = m.bpm()
+    let end = at + song_beats(x)
+    let starts = part_starts(x, at)
+    for t in x.tracks {
+        let beat = at
+        for c in song_clips(m, t.id, at) {
+            assert c.start > beat - 0.0001
+            beat = c.end(bpm)
+            for i in 0..starts.len() { if !t.plays[i] { assert beat <= starts[i] + 0.0001 || c.start >= starts[i] + x.parts[i].bars.to_f64() * x.bar - 0.0001 } }
+        }
+        let sounding = 0.0f64
+        for c in song_clips(m, t.id, at) { sounding += c.end(bpm) - c.start }
+        let wanted = 0.0f64
+        for i in 0..starts.len() { if t.plays[i] { wanted += x.parts[i].bars.to_f64() * x.bar } }
+        assert std.f64.abs(sounding - wanted) < 0.001 && beat <= end + 0.0001
+    }
+}
+
+test "loops of one, five and thirty tracks become songs of the length that was said, in one undo step" {
+    for (count, plan) in [(1u64, 5u32), (5, 0), (5, 1), (5, 2), (5, 3), (5, 4), (30, 1)] {
+        let r = loop_rig(count)
+        let before = r.m.song.project().to_owned()
+        open_song(mut r)
+        command(mut r.m, Msg.LoopSong { msg: .Plan { index: plan } })
+        r.redraw()
+        let beats = song_beats(r.m.loop_song)
+        let parts = r.m.loop_song.parts.len()
+        for i in 0..parts { assert r.m.loop_song.tracks.view_of().any({ t => t.plays[i] }) }
+        write_it(mut r)
+        let p = r.m.song.project()
+        assert std.f64.abs(p.length() - 32.0 - beats) < 0.001 && p.markers.len() == parts && p.markers[0].beat == 32.0 && r.m.marker == 32.0
+        check_song(r.m, 32.0)
+        r.key(CTRL, 122.0)
+        assert r.m.song.project() == before
+        r.key(CTRL, 121.0)
+        assert r.m.song.project().markers.len() == parts
+    }
+}
+
+test "tracks are recognised, and what they do can be corrected" {
+    let r = loop_rig(5)
+    open_song(mut r)
+    assert [t.role for t in r.m.loop_song.tracks] == [patterns.Role.Drums, .Bass, .Chords, .Lead, .Voice]
+    // The bass is silent in the intro of the club plan; chords are too, but drums play.
+    assert !r.m.loop_song.tracks[1].plays[0] && r.m.loop_song.tracks[0].plays[0]
+    r.press_button("What “Bass” does")
+    assert r.m.loop_song.tracks[1].role == .Chords && r.m.menu is .LoopSong
+    r.press_button("Bass in part 1, Intro")
+    assert r.m.loop_song.tracks[1].plays[0]
+    r.press_button("Pop, 3 minutes")
+    assert r.m.loop_song.plan == 1 && r.m.loop_song.tracks[1].role == .Chords
+}
+
+test "fills, sounds and the filter each have a switch" {
+    let r = loop_rig(5)
+    open_song(mut r)
+    write_it(mut r)
+    let p = r.m.song.project()
+    let fills = [c.clone() for c in p.clips if c.name == "Fill"]
+    // Drums play in all parts of the club plan but the break, and the last has none.
+    assert fills.len() == 6 && fills.view_of().all({ c => c.track == p.tracks[0].id })
+    assert p.tracks.len() == 6 && p.tracks[5].name == RISE_TRACK
+    let sounds = song_clips(r.m, p.tracks[5].id, 0.0)
+    // A riser up to each drop, and a crash where it begins.
+    assert sounds.len() == 4 && std.f64.abs(sounds[0].end(r.m.bpm()) - sounds[1].start) < 0.001
+    assert p.markers.view_of().any({ x => x.name == "Drop" && x.beat == sounds[1].start })
+    let filters = [t.id for t in p.tracks if !t.effects.is_empty()]
+    assert filters == [p.tracks[2].id, p.tracks[3].id]
+    let build = [x.beat for x in p.markers if x.name == "Build"][0]
+    let on = session.Control { track: p.tracks[2].id, target: p.tracks[2].effects[0].id, param: 15 }
+    let .Some(lane) = r.m.song.lane(on) else { assert false; return }
+    assert lane.value_at(0.0) == 0.0 && lane.value_at(build) == 1.0 && lane.value_at(1000.0) == 0.0
+    let .Some(freq) = r.m.song.lane(session.Control { param: 17, ..on }) else { assert false; return }
+    assert freq.value_at(build) == FILTER_LOW && freq.value_at(build + 16.0) > 2000.0
+
+    let plain = loop_rig(5)
+    open_song(mut plain)
+    for (_, name) in EXTRAS { plain.press_button(name) }
+    write_it(mut plain)
+    let q = plain.m.song.project()
+    assert q.tracks.len() == 5 && q.tracks.view_of().all({ t => t.effects.is_empty() && t.lanes.is_empty() }) && !q.clips.view_of().any({ c => c.name == "Fill" })
+}
+
+test "drums as audio repeat their first hit before the next part" {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "beat", 8.0)
+    let track = r.m.song.add_track("Drum loop") ?? 0
+    for k in 0..2 { r.m.song.add_clip(track, id, 16.0 * k.to_f64()) }
+    pick_loop(mut r)
+    open_song(mut r)
+    for name in ["Riser", "Crash", "Opening filter"] { r.press_button(name) }
+    write_it(mut r)
+    let second = r.m.song.project().markers[1].beat
+    let hits = [c.clone() for c in song_clips(r.m, track, second - 2.0) if c.start < second - 0.001]
+    // The first beat of the last bar, four times.
+    assert hits.len() == 4 && hits.view_of().all({ c => std.f64.abs(c.dur - 0.25) < 0.0001 && std.f64.abs(c.offset - 6.0) < 0.0001 })
+    check_song(r.m, 32.0)
+}
+
+test "behind changes of tempo and bars the song goes at the speed of the loop, and before other clips it follows what is there" {
+    let r = loop_rig(5)
+    assert r.m.song.set_tempo(32.0, 90.0, false) && r.m.song.set_signature(8, 3)
+    let track = r.m.song.project().tracks[1].id
+    let id = r.m.song.project().clips[2].sample
+    assert r.m.song.add_clip(track, id, 32.0).is_some()
+    pick_loop(mut r)
+    open_song(mut r)
+    let at = song_place(r.m)
+    assert at == 38.0
+    write_it(mut r)
+    assert r.m.bpm().at(at) == 120.0 && r.m.bars().at(at) == 4 && r.m.bpm().at(33.0) == 90.0
+    check_song(r.m, at)
+    r.key(CTRL, 122.0)
+    // At the start marker, with a clip far behind it.
+    assert r.m.song.add_clip(track, id, 3000.0).is_some()
+    pick_loop(mut r)
+    open_song(mut r)
+    r.m.marker = 45.0
+    r.press_button("At the start marker")
+    let here = song_place(r.m)
+    assert here == 47.0
+    write_it(mut r)
+    assert r.m.bpm().at(here) == 90.0 && r.m.song.project().clips.view_of().any({ c => c.start == 3000.0 })
+    check_song(r.m, here)
+}
+
+test "nothing is written over clips or named parts" {
+    let r = loop_rig(5)
+    let before = r.m.song.save()
+    open_song(mut r)
+    r.m.marker = 0.0
+    r.press_button("At the start marker")
+    assert song_blocked(r.m).starts_with("Something is there")
+    r.m.on_loop_song(.Make)
+    assert r.m.song.save() == before && r.m.menu is .LoopSong
+    r.press_button("Behind the song")
+    let _ = r.m.song.add_marker(32.0, "End")
+    assert song_place(r.m) == 36.0 && song_blocked(r.m).is_empty()
+}
+
+test "a panel that closes gives its sounds up, and a sound that fails is left out" {
+    let r = loop_rig(5)
+    let before = r.m.song.save()
+    open_song(mut r)
+    r.press_button("Make the song")
+    let wish = r.m.loop_song.wishes[0].0
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.loop_song.wishes.is_empty() && !r.m.builtin_made(wish, 1) && r.m.song.save() == before
+    pick_loop(mut r)
+    open_song(mut r)
+    r.press_button("Make the song")
+    while !r.m.loop_song.wishes.is_empty() { assert r.m.builtin_made(r.m.loop_song.wishes[0].0, 0) }
+    assert r.m.notice.contains("could not be made") && r.m.song.project().tracks.len() == 5
+}
+
+test "a selection must have 4 to 32 bars, and may be selected clips" {
+    let r = loop_rig(5)
+    for (to, ok) in [(8.0f64, false), (15.0, true), (32.0, true), (128.0, true), (140.0, false)] {
+        r.m.menu = .None
+        r.m.range = .Some(Range { from: 0.0, to, tracks: [t.id for t in r.m.song.project().tracks] })
+        r.m.on_loop_song(.Open)
+        assert (r.m.menu is .LoopSong) == ok && r.m.notice.is_empty() == ok
+        r.m.notice = ""
+    }
+    r.m.range = .None
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    r.m.on_loop_song(.Open)
+    assert r.m.loop_song.long == 8 && r.m.loop_song.tracks.len() == 5
+}
+
+test "a row of the launcher becomes a song, its short loops side by side" {
+    let r = loop_rig(2)
+    let p = r.m.song.project()
+    let (drums, bass) = (p.tracks[0].id, p.tracks[1].id)
+    let clips = [c.id for c in p.clips if c.start == 0.0]
+    let row = r.m.song.add_row("Loop") ?? 0
+    assert r.m.song.set_cell_clip(row, drums, clips[0]).is_some() && r.m.song.set_cell_clip(row, bass, clips[1]).is_some()
+    r.m.show_launcher(true)
+    r.m.list_grid()
+    r.redraw()
+    command(mut r.m, Msg.LoopSong { msg: .OpenRow })
+    r.redraw()
+    assert r.m.menu is .LoopSong && r.m.loop_song.long == 4 && r.m.loop_song.tracks[0].role == .Drums
+    write_it(mut r)
+    assert !r.m.launch.open
+    check_song(r.m, 32.0)
+    assert song_clips(r.m, bass, 32.0)[0].dur == 4.0
+}
