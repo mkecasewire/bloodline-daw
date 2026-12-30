@@ -41,6 +41,7 @@ priv fn open_instrument(mut m: Model, track: u32) {
     m.track = .Some(track)
     m.dock = .Some(Dock { track, instrument: true })
     m.check_dock()
+    if m.song.project().tracks.find_index({ x => x.id == track }) is .Some(row) { m.reveal_row(row) }
     if t.instrument.is_none() { m.menu = .Instrument { menu: .Kinds } }
 }
 
@@ -80,6 +81,17 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
     }
+}
+
+// A track that nobody has named goes by its instrument, with a number if another track is called that.
+priv fn name_after(mut m: Model, track: u32, instrument: str) {
+    let name = instrument.clone()
+    let n: u64 = 1
+    while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != track }) {
+        n += 1
+        name = "$instrument $n"
+    }
+    let _ = m.name_track(track, name)
 }
 
 // Sample instruments have no factory banks. These variations use the catalog defaults and keep the files.
@@ -142,17 +154,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
     }
-    // A track that nobody has named goes by its instrument.
-    if unnamed(old) {
-        let kind_name = catalog.kind_name(kind) ?? "Instrument"
-        let name = kind_name.clone()
-        let n: u64 = 1
-        while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != d.track }) {
-            n += 1
-            name = "$kind_name $n"
-        }
-        m.name_track(d.track, name)
-    }
+    if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
     m.song.commit()
     m.check_dock()
 }
