@@ -1,0 +1,161 @@
+/// The sound of the main track, a group, a return or a track, handed out beside the mix so that it can be recorded.
+namespace engine
+
+/// `now_l` and `now_r` hold the run being rendered, `left` and `right` the whole of the last render.
+priv struct Outlet {
+    /// The id of the track, 0 for the main track.
+    source: u64 = 0
+    place: u32 = OUTLET_OFF
+    /// Frames it comes later than it is heard.
+    later: u64 = 0
+    line: Line = Line {}
+    now_l: [f32; 64] = [0.0; 64]
+    now_r: [f32; 64] = [0.0; 64]
+    left: Vec<f32> = []
+    right: Vec<f32> = []
+    frames: u64 = 0
+}
+
+/// Most outlets at a time.
+pub const MAX_OUTLETS: u64 = 16
+
+/// Where an outlet takes the sound: nowhere, after the effects, or after level, pan and mute as well.
+pub const OUTLET_OFF: u32 = 0
+pub const BEFORE_LEVEL: u32 = 1
+pub const AFTER_LEVEL: u32 = 2
+
+/// Has an outlet, by its number from 0, give the sound of a track, or of the main track for 0. It comes in the frame in
+/// which it is heard, or `later` frames after that, up to a second. The metronome is not in it. False for a bad number.
+/// Allocates.
+pub fn Engine.set_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
+    if number >= MAX_OUTLETS || place > AFTER_LEVEL || later.to_f64() > e.rate { return false }
+    if e.outlets.len() <= number { e.outlets.reserve(number + 1 - e.outlets.len()) }
+    while e.outlets.len() <= number { e.outlets.push(Outlet {}) }
+    let same = e.outlets[number].place == place && e.outlets[number].source == source.to_u64()
+    if same && e.outlets[number].later == later.to_u64() { return true }
+    if place == OUTLET_OFF {
+        e.outlets[number] = Outlet {}
+        return true
+    }
+    if !same {
+        // Room for every delay there can be, so that a new plan needs no other line.
+        let room = MAX_DELAY + to_frame(1.0, e.rate)
+        e.outlets[number] = Outlet { line: new_line(room), left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0) }
+    }
+    e.outlets[number].source = source.to_u64()
+    e.outlets[number].place = place
+    e.outlets[number].later = later.to_u64()
+    true
+}
+
+/// Copies what an outlet gave in the last render. False, and silence, if it is off or the lengths are not those of that render.
+pub fn Engine.read_outlet(e: Engine, number: u64, mut left: [f32], mut right: [f32]) -> bool {
+    left.fill(0.0)
+    right.fill(0.0)
+    let n = left.len()
+    if number >= e.outlets.len() || e.outlets[number].place == OUTLET_OFF || n != e.outlets[number].frames || right.len() != n { return false }
+    let _ = std.slice.copy_from(mut left, e.outlets[number].left[0..n])
+    let _ = std.slice.copy_from(mut right, e.outlets[number].right[0..n])
+    true
+}
+
+fn Engine.begin_outlets(mut e: Engine, n: u64) {
+    for o in mut e.outlets {
+        if o.place == OUTLET_OFF { continue }
+        o.frames = n
+        std.slice.fill(mut o.left[0..n], 0.0)
+        std.slice.fill(mut o.right[0..n], 0.0)
+    }
+}
+
+fn Engine.begin_outlet_run(mut e: Engine) {
+    for o in mut e.outlets {
+        o.now_l = [0.0; 64]
+        o.now_r = [0.0; 64]
+    }
+}
+
+/// Takes the sound of a strip, which is in the scratch buffers and has been through its effects.
+fn Engine.fill_outlets(mut e: Engine, index: u64, n: u64) {
+    let id = e.current.strips[index].id
+    for k in 0..e.outlets.len() {
+        if e.outlets[k].place == OUTLET_OFF || e.outlets[k].source != id { continue }
+        let after = e.outlets[k].place == AFTER_LEVEL
+        // Copies: `route` moves the real ones.
+        let s: view Strip = e.current.strips[index]
+        let (left, right, dip, gate, hold) = (s.left, s.right, s.dip, s.gate, s.hold)
+        for i in 0..n {
+            let both = if after { held_ramp(mut hold, mut dip) * ramp_next(mut gate) } else { 1.0f32 }
+            let l = if after { ramp_next(mut left) * both } else { 1.0f32 }
+            let r = if after { ramp_next(mut right) * both } else { 1.0f32 }
+            e.outlets[k].now_l[i] = finite_level(e.mix_l[i] * l)
+            e.outlets[k].now_r[i] = finite_level(e.mix_r[i] * r)
+        }
+    }
+}
+
+/// The same for the main track, once before its level and once after it.
+fn Engine.fill_main_outlets(mut e: Engine, place: u32, left: [f32], right: [f32]) {
+    for o in mut e.outlets {
+        if o.place != place || o.source != 0 { continue }
+        for i in 0..left.len() {
+            o.now_l[i] = finite_level(left[i])
+            o.now_r[i] = finite_level(right[i])
+        }
+    }
+}
+
+/// Moves the run to the frames in which it is heard, from frame `at` of the render.
+fn Engine.pass_outlets(mut e: Engine, at: u64, n: u64) {
+    for k in 0..e.outlets.len() {
+        if e.outlets[k].place == OUTLET_OFF { continue }
+        let source = e.outlets[k].source
+        // A strip is done before its sound has been through what follows.
+        let wait = if source == 0 { 0u64 } else if e.current.strips.view_of().find_index({ s => s.id == source }) is .Some(i) {
+            heard_after(e.current, i)
+        } else { 0u64 }
+        let delay = wait + e.outlets[k].later
+        e.outlets[k].pass(at, delay, n)
+    }
+}
+
+// The frames from the end of a strip until its sound is heard, with its track delay and those of the groups around it.
+priv fn heard_after(m: Mix, strip: u64) -> u64 {
+    let wait = m.latency.to_i64() - m.done[strip].to_i64() + m.plan.tracks[strip].delay
+    let out = m.strips[strip].out
+    for _ in m.strips {
+        if out == 0 { break }
+        let .Some(i) = m.strips.view_of().find_index({ s => s.bus == out }) else { break }
+        wait += m.plan.tracks[i].delay
+        out = m.strips[i].out
+    }
+    std.num.clamp(wait, 0, MAX_DELAY.to_i64()).to_u64()
+}
+
+priv fn Outlet.pass(mut o: Outlet, at: u64, delay: u64, n: u64) {
+    let (l, r) = (o.now_l, o.now_r)
+    o.line.write(l[0..n], r[0..n])
+    let out = Bus {}
+    o.line.add(delay, n, ramp_at(1.0), mut ramp_at(1.0), mut out)
+    let _ = std.slice.copy_from(mut o.left[at..at + n], out.left[0..n])
+    let _ = std.slice.copy_from(mut o.right[at..at + n], out.right[0..n])
+}
+
+/// Nothing sounds any more, so nothing is on its way.
+fn Engine.rest_outlets(mut e: Engine) { for o in mut e.outlets { o.line.clear() } }
+
+/// Has an outlet give the sound of a track, or stop; see `Engine.set_outlet`.
+@export("bl_outlet")
+pub fn bl_outlet(handle: u64, number: u32, source: u32, place: u32, later: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_outlet(number.to_u64(), source, place, later)
+}
+
+/// Copies what an outlet gave in the last render; see `Engine.read_outlet`.
+@export("bl_outlet_read")
+pub fn bl_outlet_read(handle: u64, number: u32, mut left: [f32], mut right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_outlet(number.to_u64(), mut left, mut right)
+}

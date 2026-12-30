@@ -164,11 +164,12 @@ priv fn listen_plan(s: OwnSound, samples: [SoundAudio]) -> Vec<f64> {
     let device = s.devices[0].clone()
     let instrument = catalog.is_instrument(device.kind)
     let phrase: Vec<notes.Note> = []
+    let words = device.zones()
+    let places = [i * multisample.ZONE_WORDS for i in 0..words.len() / multisample.ZONE_WORDS if multisample.is_zone(words[i * multisample.ZONE_WORDS..])]
     for i in 0..4u64 {
-        let place = i * device.zones().len() / multisample.ZONE_WORDS / 4 * multisample.ZONE_WORDS
         let (pitch, velocity) = if device.kind == catalog.SAMPLED {
             // Four zones from all over it.
-            let z = device.zones()[place..place + multisample.ZONE_WORDS]
+            let z = words[places[i * places.len() / 4]..]
             (((z[1] + z[2]) / 2.0).to_i32(), std.f64.max(1.0, std.f64.clamp(102.0, z[3], z[4])) / 127.0)
         } else if device.kind == catalog.DRUMS { (catalog.DRUM_FIRST.to_i32() + i.to_i32(), 0.8f64) }
         else { ([48i32, 60, 64, 67][i], 0.8f64) }
@@ -198,6 +199,7 @@ priv fn needed_for(d: session.Device, phrase: [notes.Note]) -> Vec<u32> {
     let words = d.zones()
     for i in 0..words.len() / multisample.ZONE_WORDS {
         let z = words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]
+        if !multisample.is_zone(z) { continue }
         let plays = phrase.any({ n =>
             let v = std.f64.round(n.velocity * 127.0)
             n.pitch.to_f64() >= z[1] && n.pitch.to_f64() <= z[2] && v >= z[3] && v <= z[4]

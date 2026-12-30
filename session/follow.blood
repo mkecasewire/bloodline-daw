@@ -107,7 +107,7 @@ priv fn paces_of(p: Project, c: Cell, pace: f64) -> Vec<f64> {
 }
 
 // The table behind the cells of a plan: what follows, the tempos of the rows, and audio for them. Nothing if there is none of it.
-priv fn rule_words(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Option<Render>>, take: Take, pace: f64) -> Vec<f64> {
+priv fn rule_words(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Option<Render>>, take: Take, pace: f64) -> Vec<f64> {
     let thens: Vec<[f64; 6]> = []
     let variants: Vec<[f64; 6]> = []
     let place = 0u64
@@ -120,7 +120,7 @@ priv fn rule_words(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
         if x.then is .Some(t) { thens.push([at, t.after, flag(t.rounds), t.first.to_f64(), t.second.to_f64(), t.chance]) }
         if plugins || x.tempo == 0.0 || list_index(lists, x.sample).is_some() { continue }
         for bpm in paces_of(p, c, pace)[1..] {
-            let (sample, offset, speed) = source_of(stretches, clip_of(x, c.track, 0.0), Tempo.steady(bpm))
+            let (sample, offset, speed) = source_of(samples, stretches, clip_of(x, c.track, 0.0), Tempo.steady(bpm))
             variants.push([at, bpm, sample.to_f64(), offset, speed, flag(is_seamless(stretches, x, sample))])
         }
     }
@@ -138,5 +138,5 @@ priv fn rule_words(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
 
 // Whether the sound a cell plays was made to repeat, so that nothing is to hide the place where it does.
 priv fn is_seamless(stretches: Vec<Stretch>, x: CellClip, sample: u32) -> bool {
-    !x.once && stretches.view_of().any({ y => y.id == sample && y.from == x.offset && y.dur == x.dur })
+    !x.once && stretches.view_of().any({ y => y.id == sample && !y.part && y.from == x.offset && y.dur == x.dur })
 }

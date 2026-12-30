@@ -196,3 +196,27 @@ test "shortened and damaged files never trap" {
     }
     assert sounded > 1000
 }
+
+test "movement and the pitch envelope of an SF2 file" {
+    let p = parts()
+    // Vibrato of 20 cents at 8.176 Hz * 2^(-600/1200) after a second; the other LFO moves pitch, filter and level.
+    p.igen = gens([
+        (6, 20), (24, -600), (23, 0), (5, 10), (10, 100), (13, 60), (22, -1200), (7, 700), (26, 0), (29, 1000), (53, 0),
+        (53, 1), (0, 0),
+    ])
+    p.ibag = words([0, 0, 11, 0, 12, 1])
+    // The wheel on the vibrato of the second zone: 80 cents instead of 50.
+    p.imod = words([0x0081, 6, 80, 0, 0, 0, 0, 0, 0, 0])
+    let bytes = file_of(p, 2, false)
+    let .Ok(file) = open_sf2(bytes) else { assert false; return }
+    let .Ok(l) = read_sf2(bytes, file, 0) else { assert false; return }
+    let a = l.instrument.zones[0].clone()
+    assert l.instrument.choices.whole && l.left_out.is_empty()
+    assert a.lfos.len() == 2 && same(a.lfos[0].rate, 8.175798915643707 / 2.0) && a.lfos[0].shape == .Triangle
+    assert a.lfos[0].pitch == 10.0 && a.lfos[0].cutoff == 100.0 && a.lfos[0].volume == 6.0
+    assert same(a.lfos[1].rate, 8.175798915643707 / std.f64.sqrt(2.0)) && a.lfos[1].delay == 1.0 && a.lfos[1].pitch == 20.0
+    assert a.routes == [Route { target: .LfoPitch, lfo: 1, amount: 50.0 }]
+    assert a.pitch_depth == 700.0 && a.pitch_envelope.attack == 1.0 && a.pitch_envelope.sustain == 0.0
+    let b = l.instrument.zones[1].clone()
+    assert b.lfos.len() == 1 && b.routes[0].amount == 80.0 && b.pitch_depth == 0.0
+}

@@ -1,0 +1,57 @@
+/// How the metronome sounds. It belongs to the person, not to the song, so it is not in the plan.
+namespace engine
+
+// Of the sounds of `bl_click`, in order.
+priv const CLICK: u32 = 0
+priv const WOOD: u32 = 1
+priv const BEEP: u32 = 2
+// The most clicks in a beat, and the loudest level.
+priv const MAX_PARTS: u32 = 4
+priv const MAX_CLICK_LEVEL: f64 = 4.0
+// Those between the beats, beside those on them.
+priv const PART_LEVEL: f32 = 0.4
+
+/// The choices, at first what the metronome always was.
+@derive(Copy)
+struct Clicks {
+    level: f32 = 1.0
+    sound: u32 = CLICK
+    /// Clicks in a beat.
+    parts: u64 = 1
+    /// Whether the song has them too, and not only a count-in.
+    song: bool = true
+}
+
+/// One click: its sound, frequency and level.
+@derive(Copy)
+struct Tick {
+    sound: u32 = CLICK
+    hz: f32 = 0.0
+    level: f32 = 0.0
+}
+
+/// Sets how clicks sound from the next one on: `level` beside the usual one, 0 to 4; `sound` 0 click, 1 wood or 2 beep;
+/// `parts` of a beat that click, 1 to 4; and whether the song has them too or only a count-in. False for bad values.
+pub fn Engine.set_clicks(mut e: Engine, level: f64, sound: u32, parts: u32, song: bool) -> bool {
+    if !in_range(level, 0.0, MAX_CLICK_LEVEL) || sound > BEEP || parts == 0 || parts > MAX_PARTS { return false }
+    e.ticking = Clicks { level: level.to_f32(), sound, parts: parts.to_u64(), song }
+    true
+}
+
+/// The click on a beat, or between two.
+priv fn tick_of(c: Clicks, first: bool, between: bool) -> Tick {
+    let hz: f32 = match c.sound { WOOD => if first { 1150.0 } else { 820.0 }, BEEP => if first { 1318.5 } else { 880.0 }, _ => if first { 1600.0 } else { 1000.0 } }
+    Tick { sound: c.sound, hz, level: CLICK_LEVEL * c.level * if between { PART_LEVEL } else { 1.0 } }
+}
+
+/// The sound `t` seconds after its beginning, times `gain`. `tail` goes from 1 at the beginning to 0 at the end.
+fn Tick.at(k: Tick, gain: f32, t: f32, tail: f32) -> f32 {
+    let wave = gain * k.level * audio.fast_sin01(audio.wrap01(k.hz * t))
+    match k.sound {
+        // A block of wood has overtones that fit no scale, and hardly rings.
+        WOOD => (wave + 0.6 * gain * k.level * audio.fast_sin01(audio.wrap01(k.hz * 2.57 * t))) * std.f32.exp(-140.0 * t) * tail
+        // Even in level, with soft ends.
+        BEEP => 0.6 * wave * std.f32.min(1.0, t * 500.0) * std.f32.min(1.0, tail * 6.0)
+        _ => wave * std.f32.exp(-90.0 * t) * tail
+    }
+}

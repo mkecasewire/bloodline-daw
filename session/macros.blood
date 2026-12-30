@@ -1,0 +1,346 @@
+/// Macros: one knob that moves several controls of a track, group, return or the main track.
+///
+/// A macro is a control itself, so lanes, writing and undo treat it like a volume. What it moves always stands where the
+/// macro has it; `finish` sees to that. The engine knows nothing of macros: a plan has the lanes of the controls instead.
+namespace session
+
+/// `Control.param` of the first macro of a track, with target 0. The others follow.
+pub const MACRO: u32 = 100
+/// Most macros of a track.
+pub const MAX_MACROS: u32 = 8
+/// Most controls that one macro moves.
+pub const MAX_MOVED: u64 = 16
+// Pieces of a lane between two points, on a slider that does not run straight.
+priv const RAMP_PIECES: f64 = 32.0
+
+/// A control that a macro moves, on the same track. While the macro goes from 0 to 1, its slider goes from `low` to `high`,
+/// both from 0 to 1. `low` may be the higher one.
+@derive(Eq, std.Json)
+pub struct Moved {
+    /// As in `Lane`.
+    pub target: u32
+    pub param: u32
+    pub low: f64
+    pub high: f64
+    /// What a plugin calls the setting, as in `Lane`.
+    @std.Json(omit_empty)
+    pub name: str = ""
+}
+
+/// One knob. It goes with the last control that it moves.
+@derive(Eq, std.Json)
+pub struct Macro {
+    /// Its place among the macros of the track, from 0.
+    pub slot: u32
+    pub name: str
+    /// From 0 to 1.
+    pub value: f64
+    pub moves: Vec<Moved>
+}
+
+/// Whether a control is a macro.
+pub fn Control.is_macro(c: Control) -> bool { c.target == 0 && c.param >= MACRO }
+
+/// The macros of a track, or of the main track for 0, by their places.
+pub fn Session.macros(s: Session, track: u32) -> Vec<Macro> { macros_of(s.p, track) }
+
+priv fn macros_of(p: Project, track: u32) -> Vec<Macro> {
+    if track == 0 { return p.main_macros.clone() }
+    if track_index(p, track) is .Some(i) { p.tracks[i].macros.clone() } else { [] }
+}
+
+priv fn edit_macros(mut p: Project, track: u32, f: (mut Vec<Macro>) -> ()) {
+    if track == 0 { f(mut p.main_macros) } else if track_index(p, track) is .Some(i) { f(mut p.tracks[i].macros) }
+}
+
+/// The macro behind a control. `.None` if there is no such macro.
+pub fn Session.macro_at(s: Session, id: Control) -> Option<Macro> { find_macro(s.p, id) }
+
+priv fn find_macro(p: Project, id: Control) -> Option<Macro> {
+    if !id.is_macro() { return .None }
+    for m in macros_of(p, id.track) { if m.slot == id.param - MACRO { return .Some(m.clone()) } }
+    .None
+}
+
+/// The macro that moves a control.
+pub fn Session.mover(s: Session, id: Control) -> Option<Control> {
+    if id.is_macro() { return .None }
+    for m in macros_of(s.p, id.track) {
+        if m.moves.view_of().any({ x => x.target == id.target && x.param == id.param }) {
+            return .Some(Control { track: id.track, target: 0, param: MACRO + m.slot })
+        }
+    }
+    .None
+}
+
+/// Where the macro of a control puts it while the macro stands at `place`.
+pub fn Session.moved_to(s: Session, id: Control, place: f64) -> Option<f64> {
+    let m = find_macro(s.p, s.mover(id) ?? return .None) ?? return .None
+    let slider = slider_of(s.p, id) ?? return .None
+    for x in m.moves { if x.target == id.target && x.param == id.param { return .Some(slider.at(x.place(place))) } }
+    .None
+}
+
+/// The scale of the slider of a control.
+pub fn Session.slider(s: Session, id: Control) -> Option<catalog.Slider> { slider_of(s.p, id) }
+
+priv fn slider_of(p: Project, id: Control) -> Option<catalog.Slider> {
+    if limits_of(p, id).is_none() || id.is_macro() { return .None }
+    if id.track == 0 { return .Some(slider_in(p.main_effects, id.target, id.param)) }
+    .Some(slider_in(track_devices(p.tracks[track_index(p, id.track) ?? return .None]), id.target, id.param))
+}
+
+// Of a control that is there. What is not a device is a level or a pan.
+priv fn slider_in(devices: [Device], target: u32, param: u32) -> catalog.Slider {
+    if target == 0 && param == PAN { return catalog.PAN_SLIDER }
+    for d in devices {
+        if d.id != target { continue }
+        if catalog.param(d.kind, param) is .Some(x) { return x.slider() }
+        return catalog.Slider { min: 0.0, max: 1.0, whole: false, log: false }
+    }
+    catalog.LEVEL_SLIDER
+}
+
+priv fn Moved.place(x: Moved, place: f64) -> f64 { std.f64.clamp(x.low + (x.high - x.low) * place, 0.0, 1.0) }
+
+// Edits
+
+/// Has a macro move a control, which keeps its present value: the macro at `slot`, or a new one that moves the whole
+/// slider. A control obeys one macro, so it leaves any other. `now` is its value where only the host knows it. Returns the macro.
+/// `.None` for an unknown control, a full macro, without a free place, and for a device on a frozen track.
+pub fn Session.move_by(mut s: Session, id: Control, slot: Option<u32>, now: Option<f64>) -> Option<Control> {
+    let slider = slider_of(s.p, id) ?? return .None
+    let value = now ?? stored_value(s.p, id) ?? slider.min
+    if !value.is_finite() { return .None }
+    let at = std.f64.clamp(slider.travel(value), 0.0, 1.0)
+    let all = macros_of(s.p, id.track)
+    let free: u32 = 0
+    while all.view_of().any({ m => m.slot == free }) { free += 1 }
+    let place = slot ?? free
+    if place >= MAX_MACROS { return .None }
+    let name: str = ""
+    for (of, given) in s.named { if of == id { name = given.clone() } }
+    let before = s.p.clone()
+    edit_macros(mut s.p, id.track) { mut macros =>
+        drop_moved(mut macros, id)
+        if !macros.view_of().any({ m => m.slot == place }) { macros.push(Macro { slot: place, name: "Macro ${place + 1}", value: at, moves: [] }) }
+        for m in mut macros {
+            if m.slot != place { continue }
+            // The widest way through its present place.
+            let (low, high): (f64, f64) = if m.value > 0.0 && at <= m.value { (0.0, at / m.value) } else { ((at - m.value) / (1.0 - m.value), 1.0) }
+            m.moves.push(Moved { target: id.target, param: id.param, low, high, name: name.clone() })
+        }
+        macros.sort_by { a, b => a.slot.cmp(b.slot) }
+    }
+    let of = Control { track: id.track, target: 0, param: MACRO + place }
+    if find_macro(s.p, of) is .Some(m) && m.moves.len() > MAX_MOVED { s.p = before; return .None }
+    if finish(mut s, move before) { .Some(of) } else { .None }
+}
+
+priv fn drop_moved(mut macros: Vec<Macro>, id: Control) {
+    for m in mut macros { m.moves.retain { x => x.target != id.target || x.param != id.param } }
+}
+
+/// Lets a control go from its macro. It stays where it is. False if no macro moves it.
+pub fn Session.move_alone(mut s: Session, id: Control) -> bool {
+    if s.mover(id).is_none() { return false }
+    let before = s.p.clone()
+    edit_macros(mut s.p, id.track, { mut macros => drop_moved(mut macros, id) })
+    finish(mut s, move before)
+}
+
+/// Turns a macro, and with it all that it moves. False for an unknown one, and if it moves a device on a frozen track.
+pub fn Session.set_macro(mut s: Session, id: Control, value: f64) -> bool { value.is_finite() && edit_macro(mut s, id, { mut m => m.value = std.f64.clamp(value, 0.0, 1.0) }) }
+
+/// Renames a macro. False for a blank name.
+pub fn Session.name_macro(mut s: Session, id: Control, name: str) -> bool {
+    let clean = clean_name(name) ?? return false
+    edit_macro(mut s, id, { mut m => m.name = clean.clone() })
+}
+
+/// Changes how far a macro moves a control. False if none moves it.
+pub fn Session.set_way(mut s: Session, id: Control, low: f64, high: f64) -> bool {
+    if !low.is_finite() || !high.is_finite() { return false }
+    edit_macro(mut s, s.mover(id) ?? return false) { mut m =>
+        for x in mut m.moves {
+            if x.target == id.target && x.param == id.param { x.low = std.f64.clamp(low, 0.0, 1.0); x.high = std.f64.clamp(high, 0.0, 1.0) }
+        }
+    }
+}
+
+/// Gives a track macros made elsewhere, in its free places. What does not fit or is not there is left out.
+pub fn Session.add_macros(mut s: Session, track: u32, macros: Vec<Macro>) -> bool {
+    let before = s.p.clone()
+    let all = macros_of(s.p, track)
+    let next: u32 = 0
+    for m in macros {
+        while all.view_of().any({ x => x.slot == next }) { next += 1 }
+        all.push(Macro { slot: next, ..m.clone() })
+    }
+    let made = fitted_macros(s.p, track, all)
+    edit_macros(mut s.p, track, { mut list => list = made.clone() })
+    finish(mut s, move before)
+}
+
+/// Removes a macro with its automation. What it moved stays where it is.
+pub fn Session.delete_macro(mut s: Session, id: Control) -> bool { edit_macro(mut s, id, { mut m => m.moves.clear() }) }
+
+priv fn edit_macro(mut s: Session, id: Control, f: (mut Macro) -> ()) -> bool {
+    if find_macro(s.p, id).is_none() { return false }
+    let before = s.p.clone()
+    edit_macros(mut s.p, id.track, { mut macros => for m in mut macros { if m.slot == id.param - MACRO { f(mut m) } } })
+    finish(mut s, move before)
+}
+
+// Keeping the project whole
+
+// Forgets what is gone, and macros that move nothing.
+priv fn prune_macros(mut p: Project) {
+    for i in 0..p.tracks.len() {
+        if p.tracks[i].macros.is_empty() { continue }
+        let made = known_macros(p, p.tracks[i].id, p.tracks[i].macros)
+        p.tracks[i].macros = made
+    }
+    if !p.main_macros.is_empty() { p.main_macros = known_macros(p, 0, p.main_macros) }
+}
+
+priv fn known_macros(p: Project, track: u32, macros: Vec<Macro>) -> Vec<Macro> {
+    let made: Vec<Macro> = []
+    for m in macros {
+        let moves = [x.clone() for x in m.moves if slider_of(p, Control { track, target: x.target, param: x.param }).is_some()]
+        if !moves.is_empty() { made.push(Macro { moves, ..m.clone() }) }
+    }
+    made
+}
+
+// The macros of an import, as far as they make sense, with their numbers in range.
+priv fn fitted_macros(p: Project, track: u32, macros: Vec<Macro>) -> Vec<Macro> {
+    let made: Vec<Macro> = []
+    let seen: Vec<(u32, u32)> = []
+    for m in known_macros(p, track, macros) {
+        if m.slot >= MAX_MACROS || made.view_of().any({ x => x.slot == m.slot }) { continue }
+        let moves: Vec<Moved> = []
+        for x in m.moves {
+            if moves.len() == MAX_MOVED || seen.view_of().any({ y => y == (x.target, x.param) }) { continue }
+            seen.push((x.target, x.param))
+            moves.push(Moved { low: finite(x.low, 0.0, 1.0), high: finite(x.high, 0.0, 1.0), ..x.clone() })
+        }
+        if !moves.is_empty() { made.push(Macro { name: clean_name(m.name) ?? "Macro ${m.slot + 1}", value: finite(m.value, 0.0, 1.0), moves, ..m.clone() }) }
+    }
+    made.sort_by { a, b => a.slot.cmp(b.slot) }
+    made
+}
+
+// Puts everything that a macro moves where the macro has it.
+priv fn obey_macros(mut p: Project) {
+    for t in mut p.tracks {
+        if t.macros.is_empty() { continue }
+        let devices = track_devices(t)
+        for (id, value) in macro_values(t.id, t.macros, devices) { put_control(mut t, id, value) }
+    }
+    for (id, value) in macro_values(0, p.main_macros, p.main_effects) { put_main(mut p, id, value) }
+}
+
+// A plugin keeps its settings itself; `heard_lanes` is for those.
+priv fn macro_values(track: u32, macros: Vec<Macro>, devices: Vec<Device>) -> Vec<(Control, f64)> {
+    let out: Vec<(Control, f64)> = []
+    for m in macros {
+        for x in m.moves {
+            if is_plugin(devices, x.target) { continue }
+            out.push((Control { track, target: x.target, param: x.param }, slider_in(devices, x.target, x.param).at(x.place(m.value))))
+        }
+    }
+    out
+}
+
+priv fn is_plugin(devices: [Device], id: u32) -> bool { devices.any({ d => d.id == id && d.kind == PLUGIN }) }
+
+// The course of the controls
+
+// The lanes that are heard: those of the track, and in place of those of macros one for each control that has none of its own.
+// A setting of a plugin has one even while its macro stands still.
+priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>) -> Vec<Lane> {
+    let out = [l.clone() for l in lanes if !(l.target == 0 && l.param >= MACRO)]
+    for m in macros {
+        let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
+        for x in m.moves {
+            if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
+            let slider = slider_in(devices, x.target, x.param)
+            if own is .Some(i) { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, lanes[i].points) }) }
+            else if is_plugin(devices, x.target) { out.push(Lane { target: x.target, param: x.param, points: [Point { beat: 0.0, value: x.place(m.value) }] }) }
+        }
+    }
+    out
+}
+
+priv fn track_heard_lanes(t: Track) -> Vec<Lane> {
+    if t.macros.is_empty() { t.lanes.clone() } else { heard_lanes(t.lanes, t.macros, track_devices(t)) }
+}
+
+priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
+    let out = [Point { beat: xs[0].beat, value: unrounded(s, x.place(xs[0].value)) }]
+    for i in 1..xs.len() {
+        let (a, b) = (xs[i - 1], xs[i])
+        let n: f64 = if a.beat == b.beat || !(s.log || s.root) { 1.0 } else {
+            std.f64.clamp(std.f64.ceil(std.f64.abs((x.high - x.low) * (b.value - a.value)) * RAMP_PIECES), 1.0, RAMP_PIECES)
+        }
+        for k in 1..n.to_u64() + 1 {
+            let part = k.to_f64() / n
+            out.push(Point { beat: a.beat + (b.beat - a.beat) * part, value: unrounded(s, x.place(a.value + (b.value - a.value) * part)) })
+        }
+    }
+    out
+}
+
+// The engine rounds a choice when it plays it, so its line may run between two of them.
+priv fn unrounded(s: catalog.Slider, travel: f64) -> f64 { catalog.Slider { whole: false, ..s }.at(travel) }
+
+priv fn has_macros(p: Project) -> bool { !p.main_macros.is_empty() || p.tracks.view_of().any({ t => !t.macros.is_empty() }) }
+
+// The project as the engine has to know it.
+priv fn without_macros(p: Project) -> Project {
+    let out = p.clone()
+    for t in mut out.tracks {
+        let lanes = track_heard_lanes(t)
+        t.lanes = lanes
+        t.macros = []
+    }
+    out.main_lanes = heard_lanes(p.main_lanes, p.main_macros, p.main_effects)
+    out.main_macros = []
+    out
+}
+
+// Whether the lanes that macros make fit into a plan beside all others.
+priv fn macros_fit(p: Project) -> bool {
+    if !has_macros(p) { return true }
+    let x = without_macros(p)
+    lane_count(x) <= MAX_LANES && point_count(x) <= MAX_POINTS
+}
+
+// Whether two tracks with the same lanes also have the same ones made by macros.
+priv fn same_macro_lanes(lanes: Vec<Lane>, a: Vec<Macro>, b: Vec<Macro>, devices: Vec<Device>) -> bool {
+    if a == b { return true }
+    let led = lanes.view_of().any({ l => l.target == 0 && l.param >= MACRO }) || devices.view_of().any({ d => d.kind == PLUGIN })
+    !led || heard_lanes(lanes, a, devices) == heard_lanes(lanes, b, devices)
+}
+
+priv fn check_macros(p: Project) fails { LoadError } {
+    check_macros_of(p, 0, p.main_macros)?
+    for t in p.tracks { check_macros_of(p, t.id, t.macros)? }
+    check(macros_fit(p), "too much automation")?
+}
+
+priv fn check_macros_of(p: Project, track: u32, macros: Vec<Macro>) fails { LoadError } {
+    let seen: Vec<(u32, u32)> = []
+    for i in 0..macros.len() {
+        let m: view Macro = macros[i]
+        check(m.slot < MAX_MACROS && (i == 0 || m.slot > macros[i - 1].slot) && valid_name(m.name) && within(m.value, 0.0, 1.0), "invalid macro")?
+        check(!m.moves.is_empty() && m.moves.len() <= MAX_MOVED, "invalid macro")?
+        for x in m.moves {
+            let known = slider_of(p, Control { track, target: x.target, param: x.param }).is_some()
+            check(known && within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0) && x.name.len() <= MAX_NAME, "invalid macro")?
+            check(!seen.view_of().any({ y => y == (x.target, x.param) }), "two macros move one setting")?
+            seen.push((x.target, x.param))
+        }
+    }
+}

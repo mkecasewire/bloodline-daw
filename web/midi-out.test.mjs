@@ -259,7 +259,7 @@ test('cells of the launcher play in place of the song from the beat of their lau
 test('keys played by hand go out at once and written notes do not cut them', async () => {
   const s = await studio([row({ notes: [0.1, 0.3, 60, 1] })]).open()
   assert.equal(s.out.play(9, 60, 1, true), false)
-  assert.equal(s.out.wheels(9, 0, 0), false)
+  assert.equal(s.out.wheels(9, 0, 0, 0), false)
   s.play(0)
   s.run(200)
   assert.equal(s.out.play(1, 60, 0.5, true), true)
@@ -269,8 +269,15 @@ test('keys played by hand go out at once and written notes do not cut them', asy
   assert.deepEqual(s.hanging(), [60])
   s.out.play(1, 60, 0, false)
   assert.deepEqual(s.hanging(), [])
-  assert.equal(s.out.wheels(1, -1, 1), true)
-  assert.deepEqual(s.ports[0].got.slice(-2).map(({ data }) => data), [[0xe0, 0, 0], [0xb0, 1, 127]])
+  assert.equal(s.out.wheels(1, -1, 1, 0.5), true)
+  assert.deepEqual(s.ports[0].got.slice(-3).map(({ data }) => data), [[0xe0, 0, 0], [0xb0, 1, 127], [0xd0, 64]])
+})
+
+test('the pressure in the song goes out as that of the whole keyboard', async () => {
+  const s = await studio([row({ notes: [0, 1, 60, 1], moves: [{ what: 10, points: [0, 0.5] }] })]).open()
+  s.play(0)
+  s.run(300)
+  assert.deepEqual(s.ports[0].got.map(({ data }) => data).filter(([status]) => status >= 0xb0), [[0xd0, 64]])
 })
 
 test('the end of all notes reaches every key', async () => {
@@ -302,4 +309,12 @@ test('damaged values send nothing wrong and never hang', async () => {
   s.run(300)
   assertOns(s.notes(), [[60, 1100], [61, 1200]])
   assert.deepEqual(s.hanging(), [])
+})
+
+test('without a hardware synth the timing of the sound is never asked for, as Firefox can hang on it', () => {
+  let asked = 0
+  const context = { currentTime: 0, getOutputTimestamp: () => (asked++, {}), get outputLatency() { return asked++ } }
+  const out = createMidiOut({ read: () => '', context: () => context, tempo: () => ({ bpm: 120, from: 0 }), permissions: undefined, requestMidi: undefined })
+  out.update({ position: 1, time: 1, playing: true })
+  assert.equal(asked, 0)
 })

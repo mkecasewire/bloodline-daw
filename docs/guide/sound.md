@@ -4,6 +4,31 @@
 
 ## Nothing plays
 
+Bloodline looks for the reason and says it. The line goes away by itself as soon as the sound runs.
+
+At the top of the page, about the computer and the browser:
+
+| What it says | Good to know |
+| --- | --- |
+| The browser holds the sound back until you click. Click the page. | Browsers want one click or key press on a page before it makes a sound. |
+| This computer has no sound output. Plug in headphones or speakers, and the sound starts by itself. | It takes a few seconds. After half a minute without sound the song has stopped: press **Play** again. |
+| The sound does not start. Another program may be using the sound device. Close that program, then press Play again. | Some music programs keep the device for themselves. |
+| The sound stands still, and Bloodline is trying to start it again. If it stays silent, close other programs that use the sound device. | The sound ran before. After a short break the song goes on by itself. |
+
+If the output that you chose is gone, a line begins with its name: “… is not available, so the sound goes to this
+computer's default output. It goes back when the device returns.” Until then you can choose another one, as below.
+
+At the bottom left, about the song, when you press **Play**:
+
+- The song is empty. Add a clip to hear something.
+- Nothing plays after this place. Click the ruler above a clip, then press Play.
+- The loop has no clips in it. Move it over a clip, or press Ctrl+L to turn it off.
+- The tracks that play from here are muted. Click a highlighted M to hear one.
+- Only soloed tracks are heard, and none of them plays from here. Click Clear solo above the tracks.
+- The Main slider is at Off. Raise it to hear the song.
+
+If none of these shows, look at the meters.
+
 **Sound off** at the bottom right can be normal when you first open the page.
 Click the numbered ruler above a clip, then click the **Play** triangle. Look
 for **Sound on** and a moving red line. This playhead can carry on past the last
@@ -50,7 +75,7 @@ sound of yours has the same name, the new one gets a number.
 
 ## Play a clip as an instrument
 
-Right-click an audio clip and choose **Play as instrument**. A new track below plays that part of
+Right-click an audio clip and choose **Sound › Play as instrument**. A new track below plays that part of
 the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
 keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
 plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
@@ -60,7 +85,7 @@ a clip by its name onto an open sampler or onto a pad.
 
 ## Turn a loop into a new beat
 
-Right-click an audio clip and choose **New beat from this loop…**. The upper waveform shows where
+Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper waveform shows where
 the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
 clear hits.
 

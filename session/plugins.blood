@@ -14,6 +14,7 @@ priv const MAX_PLUGIN_ID: u64 = 64
 // The numbers that a companion takes for the wheels in place of a setting: 2³¹ and that of the MIDI controller.
 priv const MODULATION: u32 = 2147483649
 priv const BEND: u32 = 2147483777
+priv const PRESSURE: u32 = 2147483776
 
 /// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched. In the
 /// project of a session, read it with `Session.settings`.
@@ -27,6 +28,8 @@ pub struct Plugin {
     pub vst2: bool = false
     /// An imported instrument that is kept among the effects, where it cannot run.
     pub instrument: bool = false
+    /// It was off, or in a rack, in the set that it came from. One that has no version to run is always off here.
+    pub was_off: bool = false
     /// Class id and settings of the VST3 version used in place of the VST2 plugin.
     pub replacement: str = ""
     pub replacement_state: str = ""
@@ -73,8 +76,10 @@ priv struct PluginRow {
     device: u32
     // 0 for the main track.
     track: u32
-    // The sound of a track goes only into those of a higher level.
+    // The sound of a track goes only into those of a higher level, and is followed only from there.
     level: u32
+    // Whether it is a group, a return or the main track, which other tracks run into.
+    bus: bool
     plugin: str
     // Whether it plays the notes of its track.
     instrument: bool
@@ -87,6 +92,8 @@ priv struct PluginRow {
     end: f64
     // The sample that holds its sound, 0 for none.
     sound: u32
+    // The track it listens to, 0 for none.
+    key: u32
 }
 
 @derive(std.Json)
@@ -217,8 +224,8 @@ pub fn Session.plugin_cells(s: Session) -> str {
         let moves: Vec<MoveRow> = []
         let notes = as_clip(x)
         if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
-            for param in 0..2u64 {
-                let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, notes, s.p.bpm)
+            for param in 0..TURNS {
+                let turns = placed_turns(s.lists[k].wheels.curve(param), notes, s.p.bpm)
                 if turns.is_empty() { continue }
                 let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
                 moves.push(wheel_moves(param, curves, x.seconds(s.p.bpm), s.p.bpm))
@@ -304,9 +311,9 @@ pub fn Session.plugin_list(s: Session) -> str {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
-    let lanes: view Vec<Lane> = if track_index(s.p, track) is .Some(i) { s.p.tracks[i].lanes } else { s.p.main_lanes }
-    // Members stand below their group.
-    let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001 + returns_before(s.p, track), .None => 2000 }
+    let lanes = if track_index(s.p, track) is .Some(i) { track_heard_lanes(s.p.tracks[i]) } else { heard_lanes(s.p.main_lanes, s.p.main_macros, s.p.main_effects) }
+    let level = level_of(s.p, track)
+    let bus = kind_of(s.p, track) != .Some(TRACK)
     for d in chain {
         let instrument = s.track(track) is .Some(t) && t.instrument is .Some(x) && x.id == d.id
         if runs(d) && d.plugin is .Some(x) {
@@ -320,9 +327,27 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
                 for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
                 moves.push(MoveRow { setting: l.param, points })
             }
-            rows.push(PluginRow { device: d.id, track, level, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
+}
+
+// How many tracks are needed before this one can be worked out. Whatever is needed there is needed here too, and nothing goes
+// round in a circle, so this is always more than for any of those.
+priv fn level_of(p: Project, track: u32) -> u32 {
+    if track == 0 { return p.tracks.len().to_u32() }
+    let found: Vec<u32> = [track]
+    let next: u64 = 0
+    while next < found.len() {
+        let from = sources(p, found[next])
+        if track_index(p, found[next]) is .Some(i) {
+            from.append_move(heard_by(p.tracks[i]))
+            for d in p.tracks[i].effects { if d.key != 0 { from.push(d.key) } }
+        }
+        next += 1
+        for id in from { if !has(found, id) { found.push(id) } }
+    }
+    found.len().to_u32() - 1
 }
 
 // A wheel's lane for the companion: the curves one after the other, each `length` seconds after the one before.
@@ -334,7 +359,7 @@ priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: Tempo) -
             points.push(if param == 0 { (x.value + 1.0) / 2.0 } else { x.value })
         }
     }
-    MoveRow { setting: if param == 0 { BEND } else { MODULATION }, points }
+    MoveRow { setting: if param == 0 { BEND } else if param == 1 { MODULATION } else { PRESSURE }, points }
 }
 
 priv fn runs(d: Device) -> bool { d.on && d.plugin is .Some(x) && !x.active_id().is_empty() }
@@ -357,24 +382,6 @@ priv fn sources(p: Project, track: u32) -> Vec<u32> {
     all
 }
 
-// How many returns a sound goes through before this one, at most.
-priv fn returns_before(p: Project, id: u32) -> u32 {
-    let most = Vec.filled(p.tracks.len(), 0u32)
-    // Each round reaches one return further, and none feeds itself.
-    let moved = true
-    while moved {
-        moved = false
-        for i in 0..p.tracks.len() {
-            if p.tracks[i].kind != RETURN { continue }
-            for x in p.tracks[i].sends {
-                let .Some(k) = track_index(p, x.to) else { continue }
-                if most[k] <= most[i] { most[k] = most[i] + 1; moved = true }
-            }
-        }
-    }
-    if track_index(p, id) is .Some(i) { most[i] } else { 0 }
-}
-
 priv fn chain_end(p: Project, track: u32) -> f64 {
     let from = sources(p, track)
     let end: f64 = 0.0
@@ -391,62 +398,120 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let chain = if s.track(track) is .Some(t) { track_devices(t) } else { s.p.main_effects.clone() }
     let .Some(at) = chain.find_index({ d => d.id == device }) else { return 0 }
     if !runs(chain[at]) { return 0 }
-    let seconds = chain_end(s.p, track) + RENDER_TAIL_S
     let (from, after) = plugin_before(chain, at)
-    let effects = [d.clone() for d in chain[from..at]]
+    let own = [d.id for d in chain]
+    let renders = [r for r in s.renders if !has(own, r.device)]
+    chain_input(s, s.p, track, [d.clone() for d in chain[from..at]], after, renders, 0.0, mut out)
+}
+
+/// Writes the plan of the track that a plugin listens to, at full level and as if no track were soloed. If that has plugins, the
+/// sound of the last one stands in for all before it, as in the song. Returns the length it needs, 0 for a plugin that listens to none.
+pub fn Session.plugin_key_input(s: Session, device: u32, mut out: [f64]) -> u64 {
+    let .Some(d) = s.device(device) else { return 0 }
+    let .Some(row) = track_index(s.p, d.key) else { return 0 }
+    if !runs(d) { return 0 }
+    let song = s.p.clone()
+    for t in mut song.tracks { t.solo = false }
+    let renders = [r for r in s.renders if r.cell == 0]
+    let t: view Track = s.p.tracks[row]
+    let chain: Vec<Device> = if t.plays_frozen(s.p.bpm) { [] } else { track_devices(t) }
+    let plays = note_effects(t.effects) + if t.instrument.is_some() { 1 } else { 0 }
+    if d.key_before && !chain.is_empty() {
+        // Of a VST3 instrument there is only the sound after all plugins of its track.
+        if plays > 0 && runs(chain[plays - 1]) && render_of(chain, renders) is .Some((r, _)) { renders.push(Render { device: chain[plays - 1].id, ..r }) }
+        chain.truncate(plays)
+    }
+    // As much later or earlier as it is heard in the song.
+    let owner = owner_of(s.p, device)
+    chain_input(s, song, t.id, chain, .None, renders, later_than(s.p, t.id, owner), mut out)
+}
+
+// Has the tracks that devices in `made` follow play along unheard, as far as they are not in it.
+priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
+    let keys = device_keys(made.main_effects)
+    for t in made.tracks {
+        keys.append_move(device_keys(track_devices(t)))
+        add_followed(mut keys, t.motions)
+        for x in t.sends { add_followed(mut keys, x.motions) }
+    }
+    let ids = trail_of(p, track, keys)
+    let inside = [t.id for t in made.tracks]
+    let missing = [id for id in ids if !has(inside, id)]
+    if missing.is_empty() { return 0.0 }
+    let song = song_of(p, track, ids)
+    // What is there already may be sent to a return that is not.
+    for t in mut made.tracks {
+        let .Some(i) = track_index(p, t.id) else { continue }
+        for x in p.tracks[i].sends { if has(missing, x.to) { t.sends.push(x.clone()) } }
+    }
+    add_unheard(mut made, FIRST_RENDER + 1, [t.clone() for t in song.tracks if has(missing, t.id)])
+    let end: f64 = 0.0
+    for c in song.clips {
+        if !has(missing, c.track) { continue }
+        end = std.f64.max(end, beats_to_seconds(c.end(p.bpm), p.bpm))
+        made.clips.push(c.clone())
+    }
+    end
+}
+
+// The plan of all that reaches a track, or the main track for 0, through these devices. With `after` they come after that plugin,
+// whose sound is sample `FIRST_RENDER`. `renders` are the sounds of the other plugins, and `delay` is in seconds.
+priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
+    let end = chain_end(p, track)
     // Its own fader comes after the plugin.
-    let own: view Vec<Lane> = if track == 0 { s.p.main_lanes } else { s.p.tracks[track_index(s.p, track) ?? return 0].lanes }
+    let own = if track == 0 { heard_lanes(p.main_lanes, p.main_macros, p.main_effects) } else { track_heard_lanes(p.tracks[track_index(p, track) ?? return 0]) }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
-    alone.bpm = s.p.bpm.clone()
-    alone.beats_per_bar = s.p.beats_per_bar.clone()
-    alone.tuning = s.p.tuning.clone()
-    if after is .Some(id) {
-        // Its sound stands in for everything before it, so nothing else is needed.
-        let t = plain_track(FIRST_RENDER, TRACK, move effects)
+    alone.bpm = p.bpm.clone()
+    alone.beats_per_bar = p.beats_per_bar.clone()
+    alone.tuning = p.tuning.clone()
+    let known = renders.clone()
+    if after is .Some(id) { known.push(Render { device: id, sample: FIRST_RENDER, seconds: 0.0 }) }
+    if after.is_some() || kind_of(p, track) == .Some(TRACK) {
+        // The sound of the plugin stands in for everything before it, so nothing else is needed. Without one, an instrument in
+        // front is the first of these devices, which is all the plan asks for.
+        let t = plain_track(if track == 0 { FIRST_RENDER } else { track }, TRACK, effects.clone())
+        if track_index(p, track) is .Some(i) && p.tracks[i].plays_frozen(p.bpm) { t.frozen = p.tracks[i].frozen.clone() }
         t.lanes = move lanes
+        t.delay = delay
         alone.tracks = [t]
-        prune_lanes(mut alone)
-        return write_plan(alone, s.samples, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, 0.0, false, mut out)
+        if after.is_none() { alone.clips = [c.clone() for c in p.clips if c.track == track] }
+        return finish_input(s, p, track, known, end, move alone, Take {}, mut out)
     }
-    if kind_of(s.p, track) == .Some(TRACK) {
-        // An instrument in front of the plugin is the first of these devices, which is all the plan asks for.
-        let t = plain_track(track, TRACK, move effects)
-        t.lanes = move lanes
-        alone.tracks = [t]
-        alone.clips = [c.clone() for c in s.p.clips if c.track == track]
-        prune_lanes(mut alone)
-        return write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
-    }
-    // The sounds of plugins before it are as long as they can get, so that only a change of the song changes the plan.
-    let renders = [Render { seconds, ..r } for r in s.renders if !has([d.id for d in chain], r.device)]
-    let from_here = sources(s.p, track)
-    alone.clips = [c.clone() for c in s.p.clips if has(from_here, c.track)]
+    let from_here = sources(p, track)
+    alone.clips = [c.clone() for c in p.clips if has(from_here, c.track)]
     if track == 0 {
-        alone.tracks = [t.clone() for t in s.p.tracks]
-        alone.main_effects = move effects
+        alone.tracks = [t.clone() for t in p.tracks]
+        alone.main_effects = effects.clone()
         alone.main_lanes = move lanes
-    } else if kind_of(s.p, track) == .Some(GROUP) {
-        for t in s.p.tracks {
-            if t.id == track { alone.tracks.push(Track { lanes: lanes.clone(), ..plain_track(track, GROUP, effects.clone()) }) }
+    } else if kind_of(p, track) == .Some(GROUP) {
+        for t in p.tracks {
+            if t.id == track { alone.tracks.push(Track { delay, lanes: lanes.clone(), ..plain_track(track, GROUP, effects.clone()) }) }
             else if has(from_here, t.id) { alone.tracks.push(Track { sends: [], ..t.clone() }) }
         }
     } else {
         // Only what is sent to the return may be heard, so everything else ends in a group at level 0.
-        let audible = heard(s.p, targets(s.p))
+        let audible = heard(p, targets(p))
         let nowhere = Track { gain: 0.0, ..plain_track(FIRST_RENDER, GROUP, []) }
         alone.tracks.push(move nowhere)
-        for i in 0..s.p.tracks.len() {
-            let t = s.p.tracks[i].clone()
+        for i in 0..p.tracks.len() {
+            let t = p.tracks[i].clone()
             if !has(from_here, t.id) { continue }
             let group = if has(from_here, t.group) { t.group } else { FIRST_RENDER }
             let sends = [x.clone() for x in t.sends if x.to == track || has(from_here, x.to)]
             alone.tracks.push(Track { group, mute: !audible[i], solo: false, sends: move sends, ..t })
         }
-        alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })
+        alone.tracks.push(Track { delay, lanes: move lanes, ..plain_track(track, RETURN, effects.clone()) })
     }
+    finish_input(s, p, track, known, end, move alone, s.take.clone() ?? Take {}, mut out)
+}
+
+priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end: f64, move alone: Project, take: Take, mut out: [f64]) -> u64 {
+    let seconds = std.f64.max(end, add_keys(p, track, mut alone)) + RENDER_TAIL_S
+    // The sounds of plugins are as long as they can get, so that only a change of the song changes the plan.
+    let renders = [Render { seconds, ..r } for r in known if r.cell == 0]
     prune_lanes(mut alone)
-    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, s.take.clone() ?? Take {}, 0.0, false, mut out)
+    write_plan(alone, s.samples, s.lists, s.stretches, renders, 1.0, true, take, 0.0, false, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {

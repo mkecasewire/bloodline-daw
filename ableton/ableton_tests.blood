@@ -151,9 +151,17 @@ test "warp markers in one place count once" {
     assert says(set_of(audio_track(back, "")), "1 clip whose audio or timing")
 }
 
-test "a clip without length is named" {
-    let c = clip(("4", "4.0000001"), ("0", "4", "0"), "false", "false", sample("a.wav", "44100"))
-    assert says(set_of(audio_track(c, "")), "1 audio clip shorter than")
+test "a clip that plays nothing is named" {
+    let a = sample("a.wav", "44100")
+    // Markers a 32nd of a note apart at one moment of the recording: 16 beats go through a few hundredths of a millisecond.
+    let still = markers([("0.5", "0"), ("0.50000005", "0.03125")])
+    for c in [
+        clip(("4", "4.0000001"), ("0", "4", "0"), "false", "false", a), clip(("4", "4"), ("0", "4", "0"), "false", "false", a)
+        clip(("0", "16"), ("0", "16", "0"), "false", "true", "$still$a")
+    ] {
+        let s = set_of(audio_track(c, ""))
+        assert says(s, "1 audio clip that plays less than") && s.left_out.len() == 1 && s.tracks[0].clips.is_empty()
+    }
 }
 
 test "a file already at the song's tempo is not converted" {
@@ -205,16 +213,21 @@ priv fn moves(id: str) -> str {
     "<AutomationEnvelopes><Envelopes><AutomationEnvelope><EnvelopeTarget>${v("PointeeId", id)}</EnvelopeTarget><Automation><Events>$events</Events></Automation></AutomationEnvelope></Envelopes></AutomationEnvelopes>"
 }
 
+test "locators keep their names, and one without a name is counted" {
+    let named = "<Locators><Locators><Locator Id=\"0\">${v("Time", "0")}${v("Name", "Intro")}</Locator><Locator Id=\"1\">${v("Time", "16")}${v("Name", " ")}</Locator></Locators></Locators>"
+    assert read(std.bytes.of_str(live("", "", named)))?.locators == [(0.0, "Intro"), (16.0, "Part 2")]
+}
+
 test "what cannot come across is listed" {
     let plugin = "<PluginDevice><On>${v("Manual", "true")}</On><PluginDesc><Vst3PluginInfo>${v("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice><Eq8><On>${v("Manual", "false")}</On></Eq8>"
     let slot = "<ClipSlotList><ClipSlot><ClipSlot><Value><AudioClip /></Value></ClipSlot></ClipSlot><ClipSlot><ClipSlot><Value /></ClipSlot></ClipSlot></ClipSlotList>"
     let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
     let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
     let s = read(std.bytes.of_str(xml))?
-    for text in ["1 marker ", "2 clips whose"] {
+    for text in ["2 clips whose"] {
         assert says(s, text)
     }
-    assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3
+    assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3 && s.locators.is_empty()
     assert s.tracks[0].strip.devices[0].name == "Pro-Q 3 (plugin)" && !s.tracks[0].strip.devices[1].on
 }
 

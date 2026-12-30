@@ -4,7 +4,7 @@ import { outputDelay, outputTimestamp } from './output-time.js'
 /** What the app hears about MIDI outputs; the numbers of `app_midi_outputs`. */
 export const ACCESS = { unknown: 0, refused: 1, allowed: 2 }
 
-const NOTE_ON = 0x90, NOTE_OFF = 0x80, CONTROL = 0xb0, PROGRAM = 0xc0, BEND = 0xe0
+const NOTE_ON = 0x90, NOTE_OFF = 0x80, CONTROL = 0xb0, PROGRAM = 0xc0, PRESSURE = 0xd0, BEND = 0xe0
 const ALL_NOTES_OFF = 123
 // In ms: how far ahead messages are sent, how often, how close together a moving controller sends, and how far the
 // engine may be from where it is expected before that counts as a jump.
@@ -19,6 +19,8 @@ const LOST = 700
 const REREAD = 100
 // The places in `settings`; see `catalog.HARDWARE_CHANNEL` and those after it.
 const CHANNEL = 0, BANK = 1, FINE_BANK = 2, PROGRAM_NUMBER = 3, DELAY = 4, VALUES = 5, NUMBERS = 13, CONTROLLERS = 8
+// The pressure of the keys among the moves of a track: behind bend, modulation and the controllers.
+const PRESSED = 2 + CONTROLLERS
 
 const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch <= 127
 const byte = (value) => Math.max(0, Math.min(127, Math.round(value) || 0))
@@ -170,6 +172,12 @@ export function createMidiOut({
       track.sent.set(0, bend)
       return send(track, [BEND | track.channel, bend & 127, bend >> 7], at)
     }
+    if (what === PRESSED) {
+      const amount = byte(value * 127)
+      if (track.sent.get(what) === amount) return
+      track.sent.set(what, amount)
+      return send(track, [PRESSURE | track.channel, amount], at)
+    }
     const number = what === 1 ? 1 : track.settings[NUMBERS + what - 2]
     const amount = byte(what === 1 ? value * 127 : value)
     if (track.sent.get(what) === amount) return
@@ -190,7 +198,7 @@ export function createMidiOut({
 
   /** Starts to play a source, 0 for the song, −1 for nothing and otherwise a cell. */
   function begin(track, source, at, position, middle = true) {
-    const run = { source, at, position, held: new Map(), wheels: [undefined, undefined], fresh: true }
+    const run = { source, at, position, held: new Map(), wheels: [], fresh: true }
     const what = track.source(source)
     if (middle && what) {
       for (const [start, end, pitch, velocity] of what.rows) {
@@ -202,7 +210,7 @@ export function createMidiOut({
   }
 
   function turn(track, run, what, position, at) {
-    for (const wheel of [0, 1]) {
+    for (const wheel of [0, 1, PRESSED]) {
       const curve = what?.moves.get(wheel)
       // Without a curve a wheel goes back once, unless a hand moved it.
       if (!curve && (!run.fresh || track.wheels || !track.sent.has(wheel))) continue
@@ -504,7 +512,8 @@ export function createMidiOut({
     /** The engine reports `position` in seconds, which leaves it at `time` on the audio clock, and `launches` as `bl_launches` does. */
     update({ position, time, playing, launches = [] }) {
       const before = last.playing
-      last = { at: heardAt(time), position, playing, launches }
+      // Asked only for a hardware synth, as Firefox can hang on it.
+      last = { at: tracks.size ? heardAt(time) : now(), position, playing, launches }
       reported = now()
       if (!tracks.size) return
       if (dirty && playing && !before) load()
@@ -525,13 +534,14 @@ export function createMidiOut({
       return true
     },
 
-    /** The wheels moved by hand: bend from −1 to 1 and modulation from 0 to 1. False as for `play`. */
-    wheels(id, bend, modulation) {
+    /** The wheels moved by hand: bend from −1 to 1, modulation and pressure from 0 to 1. False as for `play`. */
+    wheels(id, bend, modulation, pressure) {
       const track = trackOf(id)
       if (!track) return false
-      track.wheels = bend !== 0 || modulation !== 0
+      track.wheels = bend !== 0 || modulation !== 0 || pressure !== 0
       move(track, 0, bend, now())
       move(track, 1, modulation, now())
+      move(track, PRESSED, pressure, now())
       return true
     },
 

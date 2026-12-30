@@ -100,3 +100,18 @@ test('browsers that cannot choose say so', async () => {
   assert.deepEqual(r.last(), { state: 0, chosen: 0, names: [] })
   assert.equal(r.listeners.length, 0)
 })
+
+test('without any output the chosen one is not named, and the number is known where the browser lists outputs', async () => {
+  const r = rig({ saved: { id: 'h', name: 'Headphones' }, devices: [device('m', 'Mic', 'audioinput')] })
+  assert.equal(r.output.count(), null)
+  await r.output.refresh()
+  assert.equal(r.output.count(), 0)
+  assert.deepEqual(r.reports, [])
+  r.devices = ALL.filter((d) => d.deviceId !== 'h')
+  await r.output.refresh()
+  assert.equal(r.output.count(), 2)
+  assert.match(r.reports[0], /^Headphones is not available/)
+  const other = rig({ sinks: false })
+  await other.output.refresh()
+  assert.equal(other.output.count(), null)
+})

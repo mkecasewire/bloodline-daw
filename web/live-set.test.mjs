@@ -86,8 +86,31 @@ test('VST2 conversion only keeps accepted VST3 state and closes every temporary 
   }
   const requests = [17, 24, 35, 80].map(source => ({ source, original: '80000001', replacement: id, state: 'AP8=' }))
   await convertPluginSettings(companion, requests, 48000, (...pair) => kept.push(pair))
-  assert.deepEqual(kept, [[80, 'CP8=']])
+  assert.deepEqual(kept, [[80, 'CP8=', undefined]])
   assert.deepEqual(calls, [1, 2, 3, 4].flatMap(i => [[id, 48000], [i, 0, 255, 0x80000001], ['closed', i]]))
+})
+
+test('the settings of a converted plugin are read only for its automation, and a failure there loses nothing else', async () => {
+  const asked = []
+  const companion = {
+    settings: true,
+    open: async () => ({ plugin: 1 }),
+    setState: async () => {},
+    state: async () => Uint8Array.of(8, 255),
+    close: async () => {},
+    async settingsOf() {
+      asked.push(1)
+      if (asked.length === 2) throw Error('Disconnected')
+      return [{ id: 7, name: 'Cutoff', value: 0.5 }]
+    },
+  }
+  const kept = []
+  const requests = [true, false, true].map((automated, source) => ({ source, original: '80000001', replacement: 'A', state: 'AP8=', automated }))
+  await convertPluginSettings(companion, requests, 48000, (...all) => kept.push(all))
+  assert.deepEqual(kept, [[0, 'CP8=', [{ id: 7, name: 'Cutoff', value: 0.5 }]], [1, 'CP8=', undefined], [2, 'CP8=', undefined]])
+  assert.equal(asked.length, 2)
+  await convertPluginSettings({ ...companion, settings: false }, requests, 48000, () => {})
+  assert.equal(asked.length, 2)
 })
 
 test('a file that shares only its name is not taken if the set gives no size', async () => {

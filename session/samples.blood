@@ -92,21 +92,52 @@ pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32,
 /// Adds the next frames of a sample, in order. A mono sample ignores `right`. The revision changes when the last
 /// frame arrives. False, changing nothing, for an unknown sample, too many frames or channels of unequal length.
 pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -> bool {
+    if s.again.take() is .Some(x) {
+        if x.id == id {
+            if !feed(mut x, left, right) { s.again = .Some(move x); return false }
+            if !x.complete() { s.again = .Some(move x); return true }
+            if sample_index(s.samples, id) is .Some(k) {
+                s.samples[k].levels = x.levels.clone()
+                s.rev += 1
+            }
+            return true
+        }
+        s.again = .Some(move x)
+    }
     let .Some(k) = sample_index(s.samples, id) else { return false }
-    let stereo = s.samples[k].channels == 2
-    if left.is_empty() || left.len() > s.samples[k].frames - s.samples[k].fed { return false }
+    if !feed(mut s.samples[k], left, right) { return false }
+    if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+priv fn feed(mut x: Sample, left: [f32], right: [f32]) -> bool {
+    let stereo = x.channels == 2
+    if left.is_empty() || left.len() > x.frames - x.fed { return false }
     if stereo && right.len() != left.len() { return false }
     for i in 0..left.len() {
-        widen(mut s.samples[k], left[i])
-        if stereo { widen(mut s.samples[k], right[i]) }
-        s.samples[k].fed += 1
-        if s.samples[k].fed % PEAK_FRAMES == 0 { flush_peak(mut s.samples[k]) }
+        widen(mut x, left[i])
+        if stereo { widen(mut x, right[i]) }
+        x.fed += 1
+        if x.fed % PEAK_FRAMES == 0 { flush_peak(mut x) }
     }
-    if s.samples[k].complete() {
-        if s.samples[k].frames % PEAK_FRAMES != 0 { flush_peak(mut s.samples[k]) }
-        build_levels(mut s.samples[k].levels)
-        s.rev += 1
+    if x.complete() {
+        if x.frames % PEAK_FRAMES != 0 { flush_peak(mut x) }
+        build_levels(mut x.levels)
     }
+    true
+}
+
+/// Begins to feed a complete sample once more, because its last part has only now arrived. It keeps its old waveform until
+/// all of it is fed again. False for an unknown sample or one still being fed.
+pub fn Session.refeed_sample(mut s: Session, id: u32) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !s.samples[k].complete() { return false }
+    let x = s.samples[k].clone()
+    x.fed = 0
+    x.lo = std.f32.INFINITY
+    x.hi = std.f32.NEG_INFINITY
+    x.levels = [[]]
+    s.again = .Some(move x)
     true
 }
 
@@ -134,7 +165,7 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
 
 priv fn uses(p: Project, sample: u32) -> bool {
     // An empty slot holds 0, which is no sample's id.
-    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || for t in p.tracks {
+    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || p.others.view_of().any({ x => has(x.kept.samples, sample) }) || for t in p.tracks {
         if t.instrument is .Some(d) && has(d.samples, sample) { break true }
         if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
         if t.frozen is .Some(f) && f.sample == sample { break true }
