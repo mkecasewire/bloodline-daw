@@ -700,6 +700,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.sampled.players = []
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()
+    m.builtin.phrases = PhraseList {}
     m.render = .None
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }

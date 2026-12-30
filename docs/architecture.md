@@ -29,6 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
 | `notes/` | pure Blood package, not connected yet | note editing |
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
+| `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
@@ -1743,6 +1744,20 @@ in one worker. Which list shows, the open groups and the key belong to the windo
 - The app places finished wishes in order, each as one undo step, and waits while there is a drag, an open menu or a take.
   Another project forgets all wishes.
 - New lists fit in as more groups of `BuiltinRow`.
+
+### Phrases
+
+`phrases/` holds short phrases written as steps of a scale, and `app/phrases.blood` lists them as further groups of sounds. A
+phrase is a sound with the number 2^40 plus its place in `phrases.PHRASES`, so clicks, drags and stars are those of the sounds.
+
+- `Phrase.notes(tonic, scale)` gives its notes in a key. Pentatonic scales and blues borrow the major or minor scale around them.
+  `likeness` compares two phrases as the share of notes at the same time on the same step; a test keeps it low.
+- Placing needs no audio and no request: the app adds a note clip or fills a cell itself. Its wishes wait like those of the
+  sounds while a drag, a menu or a take is under way. The first one opens "Key of the song…" if the song has no key.
+- For listening the request holds `{ phrase, name, bpm, beats, track, notes, preset, sound, repeats }`. With a `track`,
+  `web/phrases.js` plays the notes on its instrument with the calls for playing by hand, timed on the page, and joins the
+  playing song at its beat. With `track` 0 (no instrument, or one that does not suit) `lab_notes` makes a loop with the
+  given sound.
 
 ### Own sample folders
 

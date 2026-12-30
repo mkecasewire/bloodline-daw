@@ -58,6 +58,7 @@ export const PANELS = [
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
   { name: 'built-in sounds', open: ['Built-in sounds'], after: ['Project audio'] },
+  { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Bicycle' }], after: ['Project audio'] },
   panel('unused files', 'Remove unused audio files…'),
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),

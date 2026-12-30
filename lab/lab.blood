@@ -68,6 +68,16 @@ pub fn synth_job(notes: [patterns.Note], timing: Timing, settings: [f64]) -> Opt
     .Some(Job.new(frames, timing.rate, move events, move synths, []))
 }
 
+/// Plays notes on the drum machine with the kit it starts with. .None if anything is out of range.
+pub fn kit_job(notes: [patterns.Note], timing: Timing) -> Option<Job> {
+    let .Some(frames) = timing.frames() else { return .None }
+    let .Some(events) = schedule(notes, timing, frames) else { return .None }
+    let .Some(kit) = synth.Instrument.new(synth.DRUMS, timing.rate.to_f32()) else { return .None }
+    let players: Vec<synth.Instrument> = []
+    players.push(move kit)
+    .Some(Job.new(frames, timing.rate, move events, move players, []))
+}
+
 /// Plays notes on the built-in drums. .None if the timing or a note is out of range.
 pub fn drum_job(notes: [patterns.Note], timing: Timing) -> Option<Job> {
     let .Some(frames) = timing.frames() else { return .None }

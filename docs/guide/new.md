@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood. Hear one with
+  the sound of your track, then drag it to a track or the launcher. It fits the key of the song.
+  [Phrases: chords, bass lines, melodies and drums](app) Read more in [Ideas and drum steps](ideas.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

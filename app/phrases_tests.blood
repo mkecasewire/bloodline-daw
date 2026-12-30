@@ -1,0 +1,133 @@
+/// Drives the phrases in the list of sounds with a pointer and keys, in the place of the host.
+namespace app;
+
+// The list with only what has these words. Row 0 is the heading.
+priv fn look_in_list(mut r: Rig, text: str) {
+    if !r.m.builtin.shown { r.press_button("Sounds") }
+    look_for(mut r, text)
+}
+
+priv fn drop_on(mut r: Rig, beat: f64, y: f64) { r.drag(0, (60.0, row(1.0)), (TIMELINE_X + 24.0 * beat, y)) }
+
+priv fn last_clip(r: Rig) -> view session.Clip { let xs = r.m.song.project().clips.view_of(); xs[xs.len() - 1] }
+
+test "a phrase lies in the list by its kind and is found by name and mood" {
+    let r = Rig.new()
+    look_in_list(mut r, "slow tide")
+    assert r.m.builtin.rows.len() == 2 && r.controls("Phrases: chords").len() == 1 && r.controls("Slow tide").len() == 1
+    look_in_list(mut r, "dark bass lines")
+    assert r.m.builtin.rows.len() == 6
+}
+
+test "a command goes to the phrases, also from the mixer" {
+    let r = Rig.new()
+    look_in_list(mut r, "kick")
+    r.m.mixer = true
+    let all = commands(r.m)
+    assert all.view_of().any({ c => c.name.starts_with("Phrases: ") && c.msg is .Builtin { msg: .Phrases } })
+    r.m.show_phrases()
+    r.redraw()
+    assert !r.m.mixer && r.m.filter.value.is_empty() && r.controls("Phrases: chords").len() == 1 && r.controls("Open window").len() == 1
+}
+
+test "a dropped phrase becomes notes in the key of the song, on a new track with an instrument, in one undo step" {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    look_in_list(mut r, "slow tide")
+    drop_on(mut r, 16.0, LANES_Y + 3.0 * ROW_H)
+    let c = last_clip(r)
+    assert c.name == "Slow tide" && c.start == 16.0 && c.dur == 16.0 && r.m.song.project().tracks.len() == 3
+    let xs = r.m.song.clip_notes(c.id) ?? []
+    // A minor: A, C and E.
+    assert xs.len() == 18 && xs[0].pitch == 57 && xs[1].pitch == 60 && xs[2].pitch == 64
+    assert r.m.song.track(c.track) is .Some(t) && t.name == "Chords" && t.instrument is .Some(d) && d.kind == catalog.SYNTH
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 2 && r.m.song.project().clips.len() == 3
+}
+
+test "the key is asked for once, and the phrase follows" {
+    let r = Rig.new()
+    look_in_list(mut r, "slow tide")
+    drop_on(mut r, 16.0, LANES_Y + 40.0)
+    assert r.m.menu is .SongKey && r.m.song.project().clips.len() == 3
+    on_song_key(mut r.m, .Tonic { tonic: 2 })
+    on_song_key(mut r.m, .Use)
+    r.redraw()
+    r.redraw()
+    assert r.m.menu is .None && r.m.song.project().clips.len() == 4
+    let c = last_clip(r)
+    // On the track it was dropped on, which had no instrument.
+    assert c.track == r.m.song.project().tracks[0].id && r.m.song.track(c.track) is .Some(t) && t.instrument.is_some()
+    assert r.m.song.clip_notes(c.id) is .Some(xs) && xs[0].pitch == 62
+    // Without an answer it is C, and the question does not come again.
+    let bare = Rig.new()
+    look_in_list(mut bare, "slow tide")
+    drop_on(mut bare, 16.0, LANES_Y + 40.0)
+    bare.key(0, 27.0)
+    drop_on(mut bare, 40.0, LANES_Y + 40.0)
+    assert bare.m.menu is .None && bare.m.song.project().clips.len() == 5 && bare.m.song.song_key().is_none()
+    assert bare.m.song.clip_notes(last_clip(bare).id) is .Some(ys) && ys[0].pitch == 60
+}
+
+test "Enter adds a phrase at the start marker, on the chosen track if that suits it and is free there" {
+    let r = Rig.empty()
+    let drums = r.m.song.add_track("Kit") ?? 0
+    let _ = r.m.song.set_instrument(drums, catalog.DRUMS)
+    choose_track(mut r.m, drums)
+    look_in_list(mut r, "plain pop")
+    r.click(0, 60.0, row(1.0))
+    r.key(0, 13.0)
+    assert r.m.song.project().clips.len() == 1 && last_clip(r).track == drums && last_clip(r).dur == 8.0
+    r.m.marker = 4.0
+    r.m.add_builtin(r.m.preview.sound ?? 0)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 2 && last_clip(r).start == 4.0
+}
+
+test "a phrase goes to a cell of the launcher, which is asked about if it has something" {
+    let r = Rig.new()
+    look_in_list(mut r, "plain pop")
+    r.m.launch.open = true
+    r.redraw()
+    let to = (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 36.0), to)
+    let cells = r.m.song.project().cells.view_of()
+    assert cells.len() == 1 && cells[0].clip is .Some(c) && c.name == "Plain pop" && c.dur == 8.0
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 36.0), to)
+    assert r.m.menu is .ReplaceCell
+}
+
+test "a phrase is heard on the chosen track if its instrument suits, else as a loop of its own" {
+    let r = Rig.empty()
+    let keys = r.m.song.add_track("Keys") ?? 0
+    let _ = r.m.song.set_instrument(keys, catalog.FM)
+    look_in_list(mut r, "slow tide")
+    r.click(0, 60.0, row(1.0))
+    r.press_button("Play preview")
+    assert r.m.preview.playing && [x for x in r.m.effects if x.0 == 75].len() == 1
+    let alone = r.m.builtin_request(0)
+    assert alone.contains("\"track\":0") && alone.contains("\"preset\":101") && alone.contains("\"bpm\":120") && alone.contains("\"beats\":16")
+    // Choosing a track or another key makes the host start again.
+    r.m.effects.clear()
+    choose_track(mut r.m, keys)
+    r.press_button("Auto")
+    assert r.m.builtin_request(0).contains("\"track\":$keys,") && [x for x in r.m.effects if x.0 == 75].len() == 1
+    look_in_list(mut r, "plain pop")
+    r.click(0, 60.0, row(1.0))
+    assert r.m.builtin_request(0).contains("\"track\":0") && r.m.builtin_request(0).contains("\"preset\":103")
+}
+
+test "a phrase keeps its star, and a sampler refuses it" {
+    let r = Rig.new()
+    look_in_list(mut r, "slow tide")
+    r.click(0, 60.0, row(1.0))
+    let index = r.m.preview.sound ?? 0
+    r.m.star(index)
+    let marks = r.m.sample_marks()
+    let other = Rig.new()
+    assert other.m.load_marks(std.bytes.of_str(marks)) && other.m.has_star(index)
+    look_in_list(mut other, "")
+    assert other.m.builtin.rows[1] == .Again { part: 0, index }
+    r.m.dock = .Some(Dock { track: 1, device: 1, instrument: true })
+    r.m.assign_builtin(index)
+    assert r.m.notice.contains("Drag it to a track") && r.m.song.project().clips.len() == 3
+}
