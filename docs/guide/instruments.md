@@ -93,7 +93,7 @@ piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument
 
-Choose **VST3 instrument…** in the list of kinds to play a note clip through a plugin on
+Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
 your Windows computer. See [VST3 plugins](plugins.md).
 
 ## Keep a sound you made

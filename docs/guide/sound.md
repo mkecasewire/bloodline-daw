@@ -42,6 +42,16 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 in this browser, so clearing site data erases them. Click **Save to a file…** to keep a copy,
 and **Add from a file…** to bring it back or use it on another computer.
 
+## Play a clip as an instrument
+
+Right-click an audio clip and choose **Play as instrument**. A new track below plays that part of
+the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
+keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
+plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
+
+**Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
+a clip by its name onto an open sampler or onto a pad.
+
 ## A recording is missing
 
 A waveform can still be visible when the recording is missing. If you have a

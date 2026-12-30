@@ -55,6 +55,9 @@ less background sound.
 Drag beyond the edge to scroll as you work. Playback cuts a note short if it
 reaches the clip boundary or another note of the same pitch.
 
+You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
+piano keys on the left always play, and you can slide along them.
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to
@@ -97,11 +100,21 @@ If that point is outside the clip or out of view, the paste starts at the first 
 line in view. Pasting replaces notes of the same pitch at the same start. Notes
 that would start past the end stay out. Editing a copied clip leaves the original alone.
 
+## See the other parts
+
+**Other parts** shows the notes of the other tracks behind yours, in the colours of their tracks. Use
+it to write a bass line against the chords. You cannot select or change them by accident.
+
+- The arrow beside it lists the tracks with notes at this time. Click a coloured box to show or hide
+  that track, or click a name to go over to its notes.
+- If the other parts are higher or lower than what you see, scroll up or down.
+
 ## Compare clips and switch panels
 
 Shift+click several note clips' name strips. Press **Enter** or right-click and choose
 **Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
-appear faintly. Use **more clips** to cycle through a long list.
+appear faintly. Use **more clips** to cycle through a long list. Clips of the same track stand
+in a row: click in any of them to change its notes.
 
 **+ New note clip** starts a clip at the marker if there's room. You can also
 right-click a track name and choose **New note clip** there.

@@ -61,8 +61,14 @@ test "a VST3 instrument is chosen for a track, shown and removed" {
     assert r.m.song.track(track) is .Some(t) && t.instrument is .Some(d) && d.kind == session.PLUGIN
     let id = edited(r)
     assert r.m.menu is .None && r.m.effects[r.m.effects.len() - 1] == (48, id.to_f64())
-    assert r.m.live_track() == 0
+    // It is played by hand as the built-in ones are, once the companion runs it.
+    r.m.use_keys(true)
+    r.redraw()
+    assert r.m.live_track() == track && !r.m.plugin_runs(id)
     r.m.vst.status.insert(id, 2)
+    r.redraw()
+    assert r.m.plugin_runs(id)
+    r.m.use_keys(false)
     r.redraw()
     r.click_on(0, "Open its window")
     r.click_on(0, "Remove instrument")

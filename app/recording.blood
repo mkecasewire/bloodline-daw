@@ -343,7 +343,7 @@ pub fn draw_take(mut v: ui.View<Msg>, m: Model) {
         if to <= from { return }
         let y = m.row_y(row)
         let tall = m.height(id) - 1.0
-        block(mut v, from, y, to - from, tall, ui.Color.mix_srgb(rgb(RED), rgb(WHITE), 0.8))
+        block(mut v, from, y, to - from, tall, rgb(TAKE))
         block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
         let half = (tall - CLIP_HEAD_H) / 2.0
         paint_levels(mut v, m.rec.wave, (x0, x1), (from, to), y + CLIP_HEAD_H + half, half - 2.0)
@@ -363,7 +363,7 @@ priv fn paint_levels(mut v: ui.View<Msg>, wave: [f32], own: (f64, f64), span: (f
         let top: f32 = 0.0
         for x in wave[first..last] { top = std.f32.max(top, x) }
         let high = std.f64.max(0.5, std.f64.round(std.f64.min(1.0, top.to_f64()) * half))
-        block(mut v, span.0 + i.to_f64(), mid - high, 1.0, 2.0 * high, rgb(RED))
+        block(mut v, span.0 + i.to_f64(), mid - high, 1.0, 2.0 * high, rgb(SIGNAL))
     }
 }
 
@@ -455,7 +455,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 12.0, 30.0, w, 8.0, rgb(METER))
         block(mut v, 12.0, 30.0, std.f64.round(full), 8.0, rgb(METER_LEVEL))
         let peak = std.f64.round(w * std.f64.min(1.0, level_at(m.rec.peak)))
-        if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { RED } else { METER_PEAK })) }
+        if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { SIGNAL } else { METER_PEAK })) }
         let top = 46.0
         let h = DETAIL_H - 1.0 - top - 10.0 - hear_h(m)
         block(mut v, 12.0, top, w, h, rgb(FIELD))

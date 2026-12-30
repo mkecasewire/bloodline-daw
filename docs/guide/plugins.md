@@ -34,8 +34,8 @@ plugins installed on your Windows computer, run **Bloodline Companion** on that 
 2. Click the kind of instrument and choose **VST3 instrument…**. Pick one from the list.
 3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
 
-You can't play a VST3 instrument by hand yet, and it can't play notes in the
-[clip launcher](launcher.md). An older companion only knows effects. If yours finds no
+You can also [play it by hand](playing.md), and it plays notes in the
+[clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
 
 ## Check the sound before exporting
@@ -53,5 +53,7 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 ## What does not work yet
 
 - Settings of plugins have no [automation](automation.md) lanes.
-- VST2 plugins and plugins on a Mac are not supported.
-- The settings of plugins in an [Ableton set](ableton.md) stay behind.
+- The pitch and modulation wheels do not reach VST3 instruments. The sustain pedal works.
+- Plugins on groups, returns and Main are left out while you play by hand or a launcher cell plays.
+- VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the
+  VST3 version of a VST2 plugin.

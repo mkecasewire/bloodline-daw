@@ -28,17 +28,17 @@ export function openTuner(context, settings) {
   panel.setAttribute('aria-labelledby', 'tuner-title')
   panel.innerHTML = `
     <style>
-      #tuner { width: min(360px, 92vw); padding: 16px; box-sizing: border-box; color: #161616;
-        background: #edeeee; border: 1px solid #55575a; font: 13px/1.45 system-ui, sans-serif }
+      #tuner { width: min(360px, 92vw); padding: 16px; box-sizing: border-box; color: var(--text);
+        background: var(--field); border: 1px solid var(--detail-rule); font: 13px/1.45 system-ui, sans-serif }
       #tuner::backdrop { background: #16161630 }
       #tuner header, #tuner .controls, #tuner .scale, #tuner-strings {
         display: flex; align-items: center; justify-content: space-between; gap: 8px }
       #tuner h2 { margin: 0; font-size: 16px }
-      #tuner :is(select, input, button) { border: 1px solid #85898e; border-radius: 0;
-        padding: 5px 8px; color: inherit; background: white; font: inherit }
-      #tuner button { background: #dcddde; cursor: pointer }
-      #tuner button:hover { background: white }
-      #tuner :focus-visible { outline: 2px solid #2457a6; outline-offset: 2px }
+      #tuner :is(select, input, button) { border: 1px solid var(--button-edge); border-radius: 0;
+        padding: 5px 8px; color: inherit; background: var(--white); font: inherit }
+      #tuner button { background: var(--button); cursor: pointer }
+      #tuner button:hover { background: var(--button-hover) }
+      #tuner :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 2px }
       #tuner .controls { margin: 14px 0; flex-wrap: wrap }
       #tuner label { display: grid; gap: 3px }
       #tuner label:first-child { flex: 1 }
@@ -58,9 +58,9 @@ export function openTuner(context, settings) {
       #tuner .scale, #tuner-stats { color: #c6d0d9; font-size: 12px }
       #tuner-stats { margin-top: 8px }
       #tuner-strings { list-style: none; padding: 0; gap: 4px; margin: 10px 0 0 }
-      #tuner-strings li { flex: 1; padding: 4px 0; border: 1px solid #a4a6a8; text-align: center }
-      #tuner-strings [aria-current] { background: #2457a6; color: white; font-weight: 700 }
-      #tuner-error { color: #8b2626 }
+      #tuner-strings li { flex: 1; padding: 4px 0; border: 1px solid var(--soft-rule); text-align: center }
+      #tuner-strings [aria-current] { background: var(--on); color: var(--white-ink); font-weight: 700 }
+      #tuner-error { color: var(--red-ink) }
       #tuner p { margin: 10px 0 0 }
     </style>
     <header><h2 id="tuner-title">Tuner</h2><button type="button" autofocus>Close</button></header>

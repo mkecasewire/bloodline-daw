@@ -73,6 +73,9 @@ field and press **Enter** for the first match. Press **Esc** to get back to the 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
 tracks, clips and audio files.
 
+If the window is too bright or too small, click the gear at the top right and open **Appearance**.
+It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
+
 | I want to… | Read |
 | --- | --- |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
@@ -101,6 +104,6 @@ tracks, clips and audio files.
 
 - The browser keeps one current song. Save a copy before you start another.
 - The tempo and time signature stay the same for the whole song.
-- VST3 plugins need the companion app on a Windows computer. VST3 instruments play
-  note clips, but you can't play them by hand.
+- VST3 plugins need the companion app on a Windows computer. The pitch and modulation
+  wheels don't reach VST3 instruments.
 - Pitch bends and the modulation wheel work while you play. They aren't recorded.

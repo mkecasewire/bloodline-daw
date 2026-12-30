@@ -21,7 +21,7 @@ is selected. **Shift+Z** goes back to the previous view.
 | Grab here | What happens |
 | --- | --- |
 | Name strip across the top of a clip | Click to select. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
-| Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. |
+| Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Pull back out to reveal more of the recording, up to its end. |
 | Square just below the name strip | Pull the left one right to fade in. Pull the right one left to fade out. Zoom in if you can't see the handles. |
 
@@ -52,6 +52,27 @@ Right-click a clip or inside your selection. The menu changes with the selection
   whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
 - **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
   from the selected note clips.
+
+## Slide the sound inside a clip
+
+To bring a drum hit onto the beat without moving the clip, hold **Ctrl+Alt** and drag the waveform. On a Mac, hold
+**Command+Option**. The edges stay where they are and the sound moves with the pointer. It stops where the recording
+begins or ends, so trim the clip first if nothing is hidden behind its edges.
+
+The sound moves freely. Hold **Shift** too to move it by whole grid steps. All selected clips slide together, each as far as
+its recording allows. Notes slide the same way: those pushed past an edge are kept, and come back when you slide them back.
+**Esc** gives up while you drag. From the keyboard, press **Ctrl+K** and type "slide".
+
+## Cut a loop at its hits
+
+Right-click one audio clip and choose **Cut at hits…**. The lines over the waveform show where it will be cut.
+
+- **Hits** cuts at each drum hit. **More hits** and **Fewer hits** change how quiet a hit may be.
+- **1/4** to **1/32** cut on the grid instead, or at a hit that lies close to a grid line.
+- **Move hits to the grid** tightens a loose loop: each hit starts exactly on its nearest line. Leave it off to keep the
+  loop sounding as it was.
+
+Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
 
 ## Blend two clips
 
@@ -145,6 +166,7 @@ Right-click the clip for these. Each leaves the original recording in the projec
 | **Find key and chords** | Lists the most likely keys and the chords with their times. |
 | **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+| **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
 
 ## Work with tracks
 

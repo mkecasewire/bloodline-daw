@@ -77,6 +77,7 @@ again. This browser remembers your view when you reload the page.
 | --- | --- |
 | Shift+click or Ctrl+click a clip's name strip | Add it to the selection or remove it. |
 | Ctrl+drag a name strip | Copy the selected clips. |
+| Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
 | Alt+click the ruler | Place the start marker between grid lines. |
 | Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
