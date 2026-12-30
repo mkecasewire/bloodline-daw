@@ -59,8 +59,12 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
     }
-    if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
+    if m.dock is .Some(d) && d.instrument { return m.instrument_room() }
+    m.normal_dock()
 }
+
+// The height that a window gives the panel.
+fn Model.normal_dock(m: Model) -> f64 { if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H } }
 
 priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
@@ -209,13 +213,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let track = if m.song.device(d.device) is .Some(x) { x.key } else { 0 }
             let _ = m.song.set_device_key(d.device, track, before)
         }
-        .Nudge { index, up, fine } => {
-            let .Some((p, stored)) = m.setting(d.device, index) else { return }
-            let value = m.led(m.setting_control(d.device, index)) ?? stored
-            if p.whole { let _ = write_setting(mut m, d.device, index, value + if up { 1.0 } else { -1.0 }); return }
-            let by: f64 = if fine { 0.002 } else { 0.02 }
-            let _ = write_setting(mut m, d.device, index, value_at(p, travel_of(p, value) + if up { by } else { -by }))
-        }
+        .Nudge { index, up, fine } => m.step_setting(d.device, index, if up { 1.0 } else { -1.0 }, fine)
     }
 }
 
@@ -500,6 +498,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
                 }
+                if d.instrument { v.on_input(|move e| { pointer(m, e, .InstrumentEdge) }) }
                 if d.instrument { draw_instrument(mut v, m, d) } else if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
                     v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         write(mut v, "No effects on ${dock_name(m, d)} yet. Press Add and choose one.", 12.0, 14.0, m.w - FILES_W - 24.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
@@ -811,6 +810,20 @@ pub fn Model.setting_place(m: Model, id: u32, index: u32) -> (u64, u64) {
     (i / m.columns(x).0, i)
 }
 
+/// Whether a setting changes nothing because another one is at rest: cuts have no gain, and a sampler uses the loop points
+/// only when looping.
+priv fn setting_idle(x: session.Device, index: u32) -> bool {
+    x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
+        && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
+        || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
+        && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
+        || synth_idle(x.kind, index, x.params)
+        || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
+        && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
+        || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS
+        && x.params[(index + catalog.HARDWARE_CONTROLLERS).to_u64()] == 0.0
+}
+
 priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
     let .Some(p) = catalog.param(x.kind, index) else { return }
     let id = x.id
@@ -834,16 +847,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) } else { p.name.clone() }
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED { name } else { p.name }
-    // Cuts have no gain. A sampler uses the loop points only when looping.
-    let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
-        && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
-        || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
-        && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
-        || synth_idle(x.kind, index, x.params)
-        || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
-        && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
-        || x.kind == catalog.HARDWARE && index >= catalog.HARDWARE_VALUES && index < catalog.HARDWARE_NUMBERS
-        && x.params[(index + catalog.HARDWARE_CONTROLLERS).to_u64()] == 0.0
+    let idle = setting_idle(x, index)
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)

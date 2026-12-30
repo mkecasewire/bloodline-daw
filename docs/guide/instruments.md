@@ -48,7 +48,9 @@ silent until you choose an instrument again.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
   a pulse. Compare **Felt hammers** and **Bell attack**.
-- **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
+- **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
+  Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
+  reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 

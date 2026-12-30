@@ -740,7 +740,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Level { knob } => gain_text(m.knob(knob))
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
-        .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
     field.set(text)
@@ -779,7 +779,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !(if place is .Some(p) { m.song.rename_cell(p.row, p.track, text) } else { m.song.rename_clip(id, text) }) { m.notice = "Enter a clip name." }
         }
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
-        .Setting { id, index } => m.set_setting_text(id, index, text)
+        .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
@@ -863,6 +863,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {
