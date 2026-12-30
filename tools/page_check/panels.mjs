@@ -95,12 +95,12 @@ export const PANELS = [
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Hardware synth'].map(instrument),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Space', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur'].map((name) => effect(name)),
 ]
 
 /** Commands with a panel that are left out, and why. */

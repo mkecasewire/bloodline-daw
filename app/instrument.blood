@@ -140,11 +140,18 @@ priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
     .Some(catalog.Preset { name, values })
 }
 
+/// Whether two lists of settings are the same sound, in whatever key.
+pub fn same_settings(kind: u32, a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] && !names_key(kind, i) { return false } }
+    true
+}
+
 // Derive the selection so opening a project, undo and redo all show the right name.
 priv fn current_sound(x: session.Device) -> Option<u32> {
     if x.kind == catalog.DRUMS && catalog.kit_of(x.params) is .Some(kit) { return .Some(PLAIN_KITS + kit) }
     for index in 0..if x.kind == catalog.DRUMS { PLAIN_KITS } else { sound_count(x.kind) } {
-        if sound(x.kind, index) is .Some(p) && p.values == x.params { return .Some(index) }
+        if sound(x.kind, index) is .Some(p) && same_settings(x.kind, p.values, x.params) { return .Some(index) }
     }
     .None
 }
@@ -172,7 +179,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
         return
     }
     for i in 0..p.values.len() {
-        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] {
+        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] && !names_key(kind, i) {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
     }

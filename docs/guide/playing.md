@@ -79,7 +79,8 @@ If your keyboard has aftertouch, press a key harder after you struck it. **Press
 - **Level** makes the notes up to twice as loud.
 - **Nothing** for a keyboard that sends pressure when you don't want it.
 
-Other instruments get a little vibrato, and drums ignore it. If your keyboard tells the pressure of each key, the hardest one
+In **Winds and brass** it is more breath, so a held note swells. Other instruments get a little vibrato, and drums ignore it. A breath
+controller (MIDI controller 2) does the same as pressure. If your keyboard tells the pressure of each key, the hardest one
 counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Bend each finger on its own (MPE)

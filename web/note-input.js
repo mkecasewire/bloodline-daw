@@ -97,6 +97,8 @@ export function parseMidiMessage(data) {
     case 0xb0:
       if (d1 === 64) return { kind: 'sustain', channel, value: d2 / 127, down: d2 >= 64 }
       if (d1 === 1) return { kind: 'modulation', channel, value: d2 / 127 }
+      // A breath controller counts as pressure.
+      if (d1 === 2) return { kind: 'pressure', channel, value: d2 / 127 }
       if (d1 === 120) return { kind: 'allSoundOff', channel }
       if (d1 === 123) return { kind: 'allNotesOff', channel }
       return null
