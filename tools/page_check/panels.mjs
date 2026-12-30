@@ -111,6 +111,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
+  [/^notes from: Cut off: "(Instrument 2|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],

@@ -3,7 +3,7 @@ namespace app;
 
 priv const LAYER_W: f64 = 460.0
 priv const LAYER_LIST_W: f64 = 200.0
-priv const LAYER_HEAD: f64 = 72.0
+priv const LAYER_HEAD: f64 = 62.0
 priv const LAYER_FOOT: f64 = 44.0
 priv const LAYER_ROW_H: f64 = 30.0
 priv const LAYER_ROWS: u64 = 10
@@ -28,6 +28,7 @@ pub enum LayersMsg {
 }
 
 /// Which track the panel is for.
+@derive(Copy)
 pub struct LayerPanel {
     priv track: u32 = 0
     priv first: u64 = 0
@@ -141,10 +142,12 @@ pub fn draw_layers(mut v: ui.View<Msg>, m: Model) {
     let others = [x.id for x in m.song.project().tracks if x.kind == session.TRACK && x.id != id]
     let first = if m.layers.first < others.len() { m.layers.first } else { 0 }
     let end = std.num.min(others.len(), first + LAYER_ROWS)
-    let h = LAYER_HEAD + (LAYER_ROWS + 3).to_f64() * ITEM_H + LAYER_FOOT
+    // The limits need as much room as ten rows.
+    let rows = 1 + end - first + (if first > 0 { 1 } else { 0 }) + (if end < others.len() { 1 } else { 0 })
+    let h = LAYER_HEAD + std.num.max(rows, LAYER_ROWS).to_f64() * ITEM_H + LAYER_FOOT
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("head", ui.Box { w: .Fill, h: px(LAYER_HEAD), gap: 4.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 16.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "title", "Notes from…", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "title", "Notes from…", 14.0, ui.FACE_SEMIBOLD, TEXT)
             let text = if t.layer is .Some(l) { "“${t.name}” plays the notes of “${track_name(m, l.of)}” besides its own." }
                 else if others.is_empty() { "Add another track first. “${t.name}” can then play its notes." }
                 else { "“${t.name}” plays only its own notes. Choose a track to play its notes too." }

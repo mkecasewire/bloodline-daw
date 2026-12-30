@@ -99,7 +99,7 @@ test "the host hears which tracks sound with the keys" {
     assert r.m.layer_words() == [b.to_f64(), 48.0, 60.0, 20.0, 100.0, 12.0]
     choose_track(mut r.m, b)
     assert r.m.layer_words().is_empty()
-    r.m.song.set_instrument(b, session.PLUGIN)
+    let _ = r.m.song.set_plugin_instrument(b, "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer")
     choose_track(mut r.m, t)
     assert r.m.layer_words().is_empty()
 }
