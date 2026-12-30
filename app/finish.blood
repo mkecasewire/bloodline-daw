@@ -67,6 +67,7 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
         .Again if stage is .Ready => m.drop_finish()
         .Before | .After if stage is .Ready => {
             if m.preview.playing { m.preview_play(false) }
+            quiet_idea(mut m)
             if m.clock.playing { stop(mut m, m.position()) }
             m.finish.heard = if action is .Before { 1 } else { 2 }
             m.ask(LISTEN_FINISH, m.finish.heard.to_f64())

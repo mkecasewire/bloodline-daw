@@ -16,6 +16,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 | Alt+T | Add an empty track. |
 | Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
 | Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
+| Enter | Open the notes of the selected note clip. |
 | Delete or Backspace | Remove the selected clips, audio in the selected time range or the selected track. |
 | Ctrl+Z | Undo. |
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
@@ -26,15 +27,39 @@ the clip. **Shift+click** a strip to add or remove it from the selection. **Ctrl
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
 
+## Write notes
+
+These work after you click in the note grid. See [Writing notes](notes.md).
+
+| Keys | What happens |
+| --- | --- |
+| D | Draw: click or drag to add notes. |
+| V | Select: drag a box around notes. |
+| Arrows | Move the selected notes by a grid step or a semitone. |
+| Shift+Left or Shift+Right | Make the selected notes shorter or longer. |
+| Ctrl+D | Copy the selected notes to right after them. |
+| Ctrl+A | Select all notes of the clip. |
+| Delete or Backspace | Remove the selected notes. |
+
 ## Find your place
 
 | Shortcut | What happens |
 | --- | --- |
 | W or double-click the song map above the ruler | Fit the song in the window. |
+| Z | Fit the selected clips or time range in the window. With nothing selected, fit the loop. |
+| Shift+Z | Return to the zoom and position you had before pressing Z. |
+| `+` or `-` | Zoom in or out around the start marker, or around the playhead during playback. |
+| Page Up or Page Down | Move one screen earlier or later in the song. |
 | Wheel over the tracks | Scroll up or down through the tracks. |
+| Alt+wheel over the track headers | Make all tracks taller or shorter. |
 | Shift+wheel over the timeline | Scroll sideways. |
 | Ctrl+wheel over the timeline | Zoom around the pointer. |
 | Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
+
+Open **Follow the playhead** to turn pages, keep the playhead in the centre or turn following
+off. Zooming or scrolling sideways pauses following until you start playback again.
+This browser remembers the zoom and scroll position when you reload the page. They stay out
+of the saved project.
 
 ## Work with controls
 

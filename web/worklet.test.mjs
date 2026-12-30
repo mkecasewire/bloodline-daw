@@ -223,3 +223,59 @@ test('a stop before the next process cancels the pending count', () => {
   assert.equal(posted[1].seq, 2)
   assert.equal(posted[1].playing, false)
 })
+
+/** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
+function withCell(material = 2) {
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0])
+  words[13] = material
+  words[19] = 1
+  return words
+}
+
+test('a launch is answered with the frame and the beat of the bar, and heard from there', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: withCell() })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  posted = []
+  globalThis.currentFrame = 5000
+  p.send({ type: 'launch', seq: 1, action: 0, id: 20, expected: 0, grid: 1, at: 0 })
+  p.send({ type: 'launch', seq: 2, action: 0, id: 99, expected: 0, grid: 1, at: 0 })
+  assert.deepEqual(posted, [])
+  p.render(1)
+  const beat = RATE / 2
+  assert.deepEqual(posted.slice(0, 2), [
+    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1 },
+    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0 },
+  ])
+  assert.deepEqual([...posted[2].launches], [1, 0, 0, 1, 20, 1])
+  // The switch falls inside the last of these blocks.
+  const [left] = p.render(Math.floor(beat / BLOCK) - 10)
+  const at = beat % BLOCK
+  assert.equal(left[at - 1], 0.5)
+  assert.ok(left[at] > 0.5)
+  assert.equal(p.render(3)[0][0], 0.25)
+  p.render(20)
+  assert.deepEqual([...posted.at(-1).launches].slice(0, 2), [1, 20])
+})
+
+test('a launch waits for a stop to finish, starts the song, and a newer transport command takes it back', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: withCell() })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  p.send({ type: 'stop', seq: 2 })
+  posted = []
+  p.send({ type: 'launch', seq: 1, action: 1, id: 10, expected: 0, grid: 2, at: 0.25 })
+  p.render(1)
+  assert.deepEqual(posted, [])
+  p.render(3)
+  assert.deepEqual([posted[0].type, posted[0].code, posted[0].beat], ['launch', 0, 0.5])
+  assert.deepEqual([posted[1].playing, posted[1].position], [true, 0.25])
+  posted = []
+  p.send({ type: 'launch', seq: 2, action: 5, id: 0, expected: 0, grid: 0, at: 0 })
+  p.send({ type: 'stop', seq: 3 })
+  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0 })
+  p.render(20)
+  assert.equal(posted.at(-1).launches, undefined)
+})
