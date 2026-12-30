@@ -45,6 +45,7 @@ export const PANELS = [
   panel('earlier versions', 'Earlier versions…'),
   panel('export', 'Export song or tracks as WAV…'),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
+  panel('REAPER project', 'Save as REAPER project…'),
   panel('undo steps', 'Undo steps…'),
   panel('key of the song', 'Key of the song…'),
   panel('missing plugins', 'Missing plugins…'),

@@ -1,0 +1,225 @@
+/// Songs saved as REAPER projects, and read again by our own import.
+namespace app;
+
+// What the page does: it asks for the plan and then for the text.
+priv fn saved(mut m: Model) -> (str, str) {
+    m.on_reaper_save(.Start)
+    assert m.reaper_save.run is .Running
+    let plan = m.reaper_save_plan()
+    assert plan == m.reaper_save_plan()
+    (plan, m.reaper_save_text())
+}
+
+test "a song saved and imported again is the same song" {
+    let m = Model.new(1280.0, 800.0)
+    let kick = sample(mut m, "Kick.wav", 4.0)
+    let bass = sample(mut m, "Bass: \"deep\"", 8.0)
+    m.song.set_name("Round trip")
+    m.song.set_bpm(150.0)
+    m.song.set_beats_per_bar(3)
+    m.song.set_loop(4.0, 12.0)
+    m.song.set_loop_on(true)
+    m.song.set_master_gain(0.5)
+    let drums = m.song.add_group("Drums") ?? 0
+    let one = m.song.add_track("Kick \"one\"") ?? 0
+    let two = m.song.add_track("Bass") ?? 0
+    assert m.song.set_track_group(one, drums)
+    m.song.set_track_colour(drums, 3)
+    m.song.set_track_colour(two, 7)
+    m.song.set_track_gain(one, 0.25)
+    m.song.set_track_pan(one, -0.5)
+    m.song.set_track_mute(two, true)
+    m.song.set_track_solo(one, true)
+    let a = m.song.add_clip(one, kick, 2.0) ?? 0
+    let b = m.song.add_clip(one, kick, 20.0) ?? 0
+    let c = m.song.add_clip(two, bass, 0.0) ?? 0
+    assert m.song.rename_clip(a, "First 'hit'") && m.song.trim_start(a, 3.0) && m.song.trim_end(a, 9.0)
+    assert m.song.set_fade_in(a, 0.25) && m.song.set_fade_out(a, 0.5) && m.song.set_clip_gain(a, 0.75)
+    assert m.song.trim_end(b, 24.0) && m.song.trim_end(c, 5.0)
+
+    let (plan, text) = saved(mut m)
+    assert plan.contains("\"name\":\"Round trip\"") && plan.contains("\"path\":\"Media/01 Kick.wav\"") && plan.contains("\"path\":\"Media/02 Bass_ _deep_.wav\"")
+    let n = Model.new(1280.0, 800.0)
+    let ids = [sample(mut n, "Kick.wav", 4.0), sample(mut n, "Bass", 8.0)]
+    assert n.open_reaper("Round trip", std.bytes.of_str(text)) && n.reaper_needs() == "[\"Media/01 Kick.wav\",\"Media/02 Bass_ _deep_.wav\"]"
+    n.on_import()
+    assert n.build_reaper(ids)
+
+    let (p, q) = (m.song.project().clone(), n.song.project().clone())
+    assert q.name == p.name && q.bpm == p.bpm && q.beats_per_bar == p.beats_per_bar && q.master_gain == p.master_gain
+    assert q.loop_on && matches(q.loop_start, 4.0) && matches(q.loop_end, 12.0)
+    assert q.tracks.len() == 3 && q.clips.len() == 3
+    for i in 0..3 {
+        let (x, y) = (p.tracks[i].clone(), q.tracks[i].clone())
+        assert y.name == x.name && y.colour == x.colour && y.gain == x.gain && y.pan == x.pan && y.mute == x.mute && y.solo == x.solo && y.kind == x.kind
+        assert (y.group == 0) == (x.group == 0)
+    }
+    for x in p.clips {
+        let row = p.tracks.find_index({ t => t.id == x.track }) ?? 9
+        let found = [y.clone() for y in q.clips if y.track == q.tracks[row].id && matches(y.start, x.start)]
+        assert found.len() == 1
+        let y = found[0]
+        assert y.name == x.name && matches(y.offset, x.offset) && matches(y.dur, x.dur) && y.gain == x.gain && matches(y.fade_in, x.fade_in) && matches(y.fade_out, x.fade_out)
+    }
+}
+
+priv fn matches(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+priv fn Model.on_import(mut m: Model) {
+    let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return }
+    x.importing = true
+    m.reaper = .Some(x)
+}
+
+test "200 tracks with a clip each come back" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "Hit", 0.5)
+    for i in 0..200 { assert m.song.add_clip(m.song.add_track("Track $i") ?? 0, id, i.to_f64()).is_some() }
+    let (_, text) = saved(mut m)
+    let set = reaper.read(std.bytes.of_str(text))?
+    assert set.tracks.len() == 200 && set.files.len() == 1
+    for i in 0..200 { assert set.tracks[i].name == "Track $i" && set.tracks[i].clips.len() == 1 && matches(set.tracks[i].clips[0].start, i.to_f64()) }
+}
+
+test "clips that blend overlap, and one at another speed keeps its pitch" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "Pad", 8.0)
+    let t = m.song.add_track("Pads") ?? 0
+    // Seconds 0 to 3 at 0 and seconds 1 to 4 at second 3 of the song, with a quarter second on each side of the edge.
+    let a = m.song.add_clip(t, id, 0.0) ?? 0
+    assert m.song.trim_end(a, 6.0)
+    let b = m.song.add_clip(t, id, 10.0) ?? 0
+    assert m.song.trim_start(b, 12.0) && m.song.trim_end(b, 18.0) && m.song.move_clips([b], -6.0, 0)
+    assert m.song.crossfade(a, b, 0.5) is .Done
+    let c = m.song.add_clip(t, id, 40.0) ?? 0
+    assert m.song.set_clip_tempo(c, 60.0) && m.song.set_clip_pitch(c, -2.0) && m.song.set_fade_in(c, 1.0)
+    let (_, text) = saved(mut m)
+    let clips = reaper.read(std.bytes.of_str(text))?.tracks[0].clips.clone()
+    assert clips.len() == 3
+    assert matches(clips[0].start, 0.0) && matches(clips[0].dur, 3.25) && matches(clips[0].fade_out, 0.5)
+    assert matches(clips[1].start, 5.5) && matches(clips[1].offset, 0.75) && matches(clips[1].dur, 3.25) && matches(clips[1].fade_in, 0.5)
+    // Two different places of a recording get round fades.
+    assert text.contains("FADEOUT 1 0.5 0") && text.contains("FADEIN 1 0.5 0")
+    assert matches(clips[2].rate, 2.0) && clips[2].semitones == -2.0 && clips[2].preserve_pitch && matches(clips[2].dur, 4.0) && matches(clips[2].fade_in, 0.5)
+}
+
+test "notes, tempo changes, meters, parts, lanes and sends" {
+    let m = Model.new(1280.0, 800.0)
+    let echo = m.song.add_return("Echo") ?? 0
+    let t = m.song.add_track("Keys") ?? 0
+    // Four beats at 120, then a slide to 60 until beat 12.
+    assert m.song.set_time([.{ beat: 0.0, bpm: 120.0 }, .{ beat: 4.0, bpm: 120.0 }, .{ beat: 12.0, bpm: 60.0, ramp: true }], [.{ bar: 0, beats: 4 }, .{ bar: 1, beats: 3 }])
+    let id = m.song.add_note_clip(t, "Riff", 2.0, 2.0, [.{ start: 0.5, length: 1.0, pitch: 60, velocity: 1.0 }, .{ start: 1.0, length: 4.0, pitch: 67, velocity: 0.5 }]) ?? 0
+    assert m.song.trim_start(id, 2.5) && m.song.set_send(t, echo, 0.5)
+    assert m.song.set_lane_points(.{ track: t, target: 0, param: session.VOLUME }, [.{ beat: 0.0, value: 1.0 }, .{ beat: 4.0, value: 0.0 }])
+    assert m.song.set_lane_points(.{ track: t, target: 0, param: session.PAN }, [.{ beat: 2.0, value: 0.5 }])
+    let send = m.song.project().tracks[0].sends.len() + m.song.project().tracks[1].sends.len()
+    assert send == 1
+    assert m.song.add_marker(0.0, "Intro").is_some() && m.song.add_marker(4.0, "Verse").is_some()
+    let (_, text) = saved(mut m)
+    let set = reaper.read(std.bytes.of_str(text))?
+    // The first note begins at the edge that was moved to it.
+    assert text.contains("POSITION 1.25\n      LENGTH 0.75\n")
+    assert text.contains("HASDATA 1 960 QN\n        E 0 90 3c 7f\n        E 480 90 43 40\n        E 480 80 3c 00\n        E 480 80 43 00\n        E 0 b0 7b 00\n")
+    assert text.contains("PT 0 120 1 262148 0 1\n") && text.contains("PT 2 120 0 262147 0 1\n")
+    // 8 beats at 120 falling to 60 last 8 ln 2 seconds.
+    assert text.contains("PT ${short_number(2.0 + 8.0 * std.f64.ln(2.0), 10)} 60 1\n")
+    assert text.contains("PT 0 1 0\n      PT 2 0 0\n") && text.contains("<PANENV2\n      ACT 1 -1\n      VIS 1 1 1\n      ARM 0\n      PT 1 -0.5 0\n")
+    let from = set.tracks.find_index({ x => x.name == "Keys" }) ?? 9
+    assert text.contains("AUXRECV $from 0 0.5 ")
+    assert [(x.id, x.name.clone(), x.flags) for x in set.markers] == [(1, "Intro", 1), (1, "", 1), (2, "Verse", 1), (2, "", 1)]
+    assert text.contains("MARKER 1 2 \"\" 1\n") && text.contains("MARKER 2 2 \"Verse\" 1 ")
+}
+
+test "tempo slides stay in time" {
+    let m = Model.new(1280.0, 800.0)
+    assert m.song.set_time([.{ beat: 0.0, bpm: 60.0 }, .{ beat: 64.0, bpm: 180.0, ramp: true }], [.{ bar: 0, beats: 4 }])
+    // REAPER moves evenly in time from one point to the next.
+    let beat: f64 = 0.0
+    let tempos = reaper_tempos(m.song.project())
+    for i in 1..tempos.len() {
+        assert tempos[i - 1].slides && tempos[i].at > tempos[i - 1].at
+        beat += (tempos[i].at - tempos[i - 1].at) * (tempos[i].bpm + tempos[i - 1].bpm) / 120.0
+    }
+    assert (beat - 64.0).abs() * 60.0 / 180.0 < 0.001 && matches(tempos[tempos.len() - 1].bpm, 180.0)
+}
+
+test "rendered tracks play beside what they were made from" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "Voice", 2.0)
+    let voice = m.song.add_track("Voice") ?? 0
+    let keys = m.song.add_track("Keys") ?? 0
+    let bus = m.song.add_return("Bus") ?? 0
+    assert m.song.add_clip(voice, id, 2.0).is_some() && m.song.set_send(voice, bus, 1.0)
+    assert m.song.add_note_clip(keys, "Riff", 0.0, 4.0, [.{ start: 0.0, length: 1.0, pitch: 60, velocity: 1.0 }]).is_some()
+    assert m.song.set_instrument(keys, catalog.SYNTH).is_some() && m.song.add_effect(voice, catalog.DELAY, 0).is_some() && m.song.add_effect(bus, catalog.REVERB, 0).is_some()
+    assert m.reaper_leaves() == ["Delay on Voice", "Reverb on Bus"]
+
+    let (plan, text) = saved(mut m)
+    assert plan.contains("\"renders\":[{\"name\":\"Keys\",\"path\":\"Media/02 Keys rendered.wav\",\"end\":2.0}]")
+    assert text.contains("<NOTES 0 2\n    |Saved by Bloodline without:\n    |- Delay on Voice\n    |- Reverb on Bus\n  >\n")
+    let none: [f64; 0] = []
+    assert m.reaper_save_input(0, mut none[..]) > 0 && m.reaper_save_input(1, mut none[..]) == 0
+    assert !m.reaper_save_rendered(1, 3.0) && !m.reaper_save_rendered(0, 0.0) && !m.reaper_save_rendered(0, std.f64.NAN) && m.reaper_save_rendered(0, 3.0)
+    let set = reaper.read(std.bytes.of_str(m.reaper_save_text()))?
+    assert [(t.name.clone(), t.mute) for t in set.tracks] == [("Voice", false), ("Keys", false), ("Keys (original)", true), ("Bus", false)]
+    assert set.tracks[1].clips.len() == 1 && set.tracks[1].clips[0].start == 0.0 && set.tracks[1].clips[0].dur == 3.0
+    m.on_reaper_save(.Close)
+    m.set_reaper_save(2, 1.0, "Saved.")
+    assert m.reaper_save_text() == "" && m.notice == "Saved."
+
+    // With both choices only the return keeps something back.
+    m.on_reaper_save(.Effects)
+    assert m.reaper_leaves() == ["Reverb on Bus"]
+    let (both, text) = saved(mut m)
+    assert both.contains("Media/02 Voice rendered.wav") && both.contains("Media/03 Keys rendered.wav") && text.contains("AUXRECV 0 0 1 ")
+    assert !text.contains("AUXRECV 1 ")
+}
+
+test "a frozen track gives the audio it plays" {
+    let m = Model.new(1280.0, 800.0)
+    let id = sample(mut m, "Voice", 2.0)
+    let t = m.song.add_track("Voice") ?? 0
+    assert m.song.add_clip(t, id, 0.0).is_some() && m.song.add_effect(t, catalog.DELAY, 0).is_some()
+    let made = sample(mut m, "made", 3.0)
+    assert m.song.freeze([(t, made)])
+    m.on_reaper_save(.Effects)
+    let (plan, text) = saved(mut m)
+    assert plan.contains("{\"sample\":$made,\"name\":\"Voice\",\"path\":\"Media/02 Voice rendered.wav\"}],\"renders\":[]")
+    assert matches(reaper.read(std.bytes.of_str(text))?.tracks[0].clips[0].dur, 3.0)
+}
+
+test "names of files fit every system" {
+    assert media_name(1, "Kick.WAV") == "01 Kick.wav" && media_name(12, "a/b\\c:d*e?\"f\"<g>|h") == "12 a_b_c_d_e__f__g__h.wav"
+    assert media_name(3, "  ... ") == "03 Audio.wav" && media_name(4, "") == "04 Audio.wav" && media_name(100, "x\n\ty.") == "100 x__y.wav"
+    let long = std.text.repeat("\u{1F3B9}", 60)
+    assert media_name(5, long) == "05 ${std.text.repeat("\u{1F3B9}", 20)}.wav" && media_name(6, "ab$long") == "06 ab${std.text.repeat("\u{1F3B9}", 19)}.wav"
+}
+
+test "the panel lists what stays behind, starts and stops" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    let _ = r.m.song.add_effect(t, catalog.DELAY, 0)
+    r.m.on_reaper_save(.Open)
+    r.redraw()
+    assert r.m.reaper_leaves() == ["Delay on A"]
+    r.click_on(0, "Tracks with effects")
+    assert r.m.reaper_leaves().is_empty()
+    r.m.effects.clear()
+    r.click_on(0, "Save")
+    assert r.m.effects.view_of().any({ e => e == (EFF_REAPER_SAVE, 0.0) })
+    r.m.set_reaper_save(1, 0.5, "Rendering A\u{2026}")
+    r.redraw()
+    r.m.effects.clear()
+    r.click_on(0, "Stop")
+    assert r.m.effects.view_of().any({ e => e == (EFF_REAPER_SAVE, -1.0) })
+    r.m.set_reaper_save(0, 0.0, "Stopped.")
+    assert r.m.reaper_save_plan() == ""
+    r.redraw()
+    r.click_on(0, "Close")
+    assert r.m.menu is .None
+
+    let empty = Rig.empty()
+    empty.m.on_reaper_save(.Open)
+    assert empty.m.menu is .None && !empty.m.notice.is_empty()
+}

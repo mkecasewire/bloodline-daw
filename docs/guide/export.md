@@ -104,3 +104,25 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 
 Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers. Tick **Export audio beside notes** to include rendered audio for instrument tracks when supported by the host.
 
+## Save as a REAPER project
+
+1. Open the project menu and choose **Finish and share › REAPER project…**, or search the commands for **Save as REAPER project…**.
+2. Choose what to save as audio too, then click **Save**.
+3. Unpack the ZIP and open the `.rpp` file. Keep the folder `Media` beside it: the recordings are in there.
+
+It holds tracks, groups, colours, volume, pan, mute, solo and sends, and the automation of volume, pan and sends. Audio clips keep
+their fades, level, speed and pitch. Notes, tempo and time signature changes come along too, and named parts become regions.
+
+Instruments and effects cannot move to another program, so their tracks can be saved as they sound here:
+
+- **Instrument tracks** adds the audio of every track with notes. This is on at first.
+- **Tracks with effects** does the same for audio tracks with effects.
+
+The rendered audio is on the track. What it is made from is on a muted track below with **(original)** after its name, so you can
+still change the notes there.
+
+The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
+rendered: export [every track on its own](#every-track-on-its-own) if you want them. The notes of the REAPER project have the same
+list. A missing recording is left out, and the message at the end names it.
+
+REAPER spreads a panned track differently, so a mix can sound a little louder or quieter there. Check the levels before you go on.

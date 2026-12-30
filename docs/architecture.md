@@ -1046,6 +1046,11 @@ app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without 
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_reaper_save_plan(h, mut out: [u8]) -> u32    takes down the song for "Save as REAPER project" and gives its recordings and the tracks to render as JSON; 0 unless saving
+app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those tracks; 0 after a notice if it cannot be made
+app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
+app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
+app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
