@@ -18,9 +18,8 @@ test "each place adds an instrument track in one undo step" {
     let r = small()
     let empty = r.m.song.save()
     // The first is below the tracks, the other in the middle of the empty song.
-    for i in 0..2 {
-        let (x, y, w, h) = r.controls("Add instrument track")[i]
-        r.click(0, x + w / 2.0, y + h / 2.0)
+    for name in ["Instrument track", "Add instrument track"] {
+        r.click_on(0, name)
         assert has_first_synth(r) && r.m.song.project().tracks[0].name == "Instrument 1"
         r.key(CTRL, 122.0)
         assert r.m.song.save() == empty && r.m.dock.is_none()

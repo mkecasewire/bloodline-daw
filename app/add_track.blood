@@ -50,8 +50,8 @@ priv fn draw_add(mut v: ui.View<Msg>) {
     let font = ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center)
     v.stack("plus", ui.Box { w: px(16.0), h: px(28.0) }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
     group(mut v, "kinds") { mut v =>
-        value_button(mut v, "audio", "Add audio track", "Audio track", .Plain, 68.0, 26.0, font, Msg.AddTrack)
-        value_button(mut v, "instrument", "Add instrument track", "Instrument track", .Plain, 92.0, 26.0, font, Msg.AddInstrument)
+        value_button(mut v, "audio", "Audio track", "Audio track", .Plain, 68.0, 26.0, font, Msg.AddTrack)
+        value_button(mut v, "instrument", "Instrument track", "Instrument track", .Plain, 92.0, 26.0, font, Msg.AddInstrument)
         value_button(mut v, "return", "Add a return", "Return", .Plain, 46.0, 26.0, font, Msg.AddReturn)
     }
 }
