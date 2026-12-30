@@ -355,6 +355,8 @@ const CALLS = {
     app_idea: ['h', 'time'],
     app_idea_request: ['h', 'out8'],
     app_idea_place: ['h', 'ids'],
+    app_beats: ['h', 'id', 'time', 'map'],
+    app_beats_bar: ['h'],
     app_hear_mode: ['h'],
     app_hear_progress: ['h', 'time'],
     app_hear_place: ['h', 'map'],

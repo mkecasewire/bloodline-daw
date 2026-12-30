@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { connectBeats } from './beats.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -80,6 +81,7 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  findBeats: 112,
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
@@ -363,6 +365,7 @@ function storageProblem(error) {
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
+const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
@@ -682,6 +685,7 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.findBeats: return findBeats(argument)
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)

@@ -33,11 +33,12 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `score/` | pure Blood package, not connected yet | sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
+| `beats/` | Blood package, builds `beats.wasm` | beats and bars of live playing, and the map that makes them even |
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | Blood package, not connected yet | another sound maker |
-| `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
+| `align/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
 | `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
@@ -562,6 +563,8 @@ app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
+app_beats(h, clip: u32, progress: f64, data: [f64]) -> bool     the search for beats: 0 to 1, −1 on failure, at 1 with what `beats_finish` wrote; false when nobody waits for it
+app_beats_bar(h) -> u32                          the beats in a bar to look for, 0 to find out
 app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
@@ -673,6 +676,8 @@ delay from playing a sound to recording it, `190` hear the input through the tra
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
+
+Beats: `112` finds the beats of the clip with id arg; see [The Beats panel](#the-beats-panel).
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -997,6 +1002,22 @@ closes a failed job. Below 1 the panel shows progress. At 1, data holds the harm
 offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
+
+## The Beats panel
+
+`app/beats.blood` is a clip tool that begins with a search. Opening it sends `112`; `web/beats.js` gives the range the clip
+plays to `web/beats-worker.js`, which feeds it to `beats.wasm`, and hands the answer to `app_beats`. The words of
+`beats_finish` are: beats in a bar, the number of beats, their seconds from the start of the clip, their places in the bar
+(0 for the first), and for each stretch with a beat its number of beats and how clear they are (0 to 1). `Beats.from_words`
+checks them. The bar has as many beats as the song's if that is 3, 4 or 6.
+
+**Use this tempo** gives the song the average tempo, to two decimals, and moves the clip to the nearest place where its first
+bar line falls on a bar. The clip then plays as recorded, also if it followed the tempo before.
+
+**Straighten** is the clip tool of that name. Its settings are `{ bpm, beats }`, with the song's tempo and the words above.
+The worker turns them into a map with `beats_map` and plays the recording along it with `bl_warp`. The sound before the first
+beat and after the last keeps the speed beside it, and a pause lasts a whole number of beats. `app_clip_replace` also moves
+the clip onto a bar, in the same undo step.
 
 ## Drum steps
 
