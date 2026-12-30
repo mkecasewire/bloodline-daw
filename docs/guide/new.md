@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
+  Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.

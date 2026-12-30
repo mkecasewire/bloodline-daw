@@ -95,7 +95,7 @@ through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
 
-### Give a drum its own track
+## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
 drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
