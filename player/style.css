@@ -1,0 +1,89 @@
+:root {
+  font: 16px/1.4 system-ui, sans-serif;
+  color: #24282d;
+  background: #f4f5f6;
+  accent-color: #a3152a;
+}
+* { box-sizing: border-box }
+body { margin: 0; padding: clamp(.5rem, 3vw, 2rem) }
+main {
+  margin: auto;
+  max-width: 44rem;
+  background: white;
+  border: 1px solid #dadde0;
+  border-radius: .8rem;
+  padding: 0 clamp(.75rem, 4vw, 2rem) 1.25rem;
+  box-shadow: 0 .25rem 1rem #24282d08;
+}
+header, .transport, .track { display: flex; align-items: center; gap: .5rem }
+header {
+  font-weight: 750;
+  font-size: 1.125rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid #e3e5e8;
+}
+header svg { color: #a3152a }
+button {
+  border: 1px solid #c7ccd0;
+  border-radius: .4rem;
+  font: 600 .9rem system-ui, sans-serif;
+  background: #fafafa;
+  color: inherit;
+  height: 2.5rem;
+  min-width: 2.5rem;
+}
+button:enabled, input { cursor: pointer }
+button:enabled:hover { border-color: #24282d }
+button:disabled { opacity: .5 }
+:focus-visible { outline: 3px solid #2457a6; outline-offset: 3px }
+#open { margin-left: auto; padding: 0 .85rem }
+#empty { text-align: center; padding: 2rem 0 }
+h1 { font-size: clamp(1.2rem, 4vw, 1.6rem); overflow-wrap: anywhere; margin: 1.2rem 0 }
+h2 { font-size: .9rem; margin: 1.8rem 0 .5rem }
+p, .timeline, .track span { color: #535d68 }
+#status { overflow-wrap: anywhere; color: #9b1b2f }
+#status:empty { margin: 0 }
+#play {
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  margin-right: .5rem;
+  border: none;
+  border-radius: 50%;
+  color: white;
+  background: #a3152a;
+}
+#play:hover { background: #821025 }
+.timeline {
+  flex: 1;
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+}
+canvas { grid-column: 1/-1; width: 100%; height: 4.5rem; min-width: 0 }
+#position {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 4.5rem;
+  margin: 0;
+  opacity: 0;
+}
+.timeline:focus-within { outline: 3px solid #2457a6; outline-offset: 3px }
+.track {
+  padding: .65rem 0;
+  border-top: 1px solid #e3e5e8;
+}
+.track bdi { flex: 1; overflow-wrap: anywhere; font-weight: 500 }
+.track input { width: 30%; margin: 0; height: 2.5rem }
+.track span { width: 3.25rem; text-align: right; font: .9rem ui-monospace, monospace }
+[aria-pressed=true] { color: white; background: #a3152a; border-color: #a3152a }
+[aria-label=Solo][aria-pressed=true] { background: #2457a6; border-color: #2457a6 }
+@media (max-width: 30rem) {
+  .track { flex-wrap: wrap }
+  .track bdi { flex: 0 0 100% }
+  .track input { flex: 1; min-width: 0 }
+}
