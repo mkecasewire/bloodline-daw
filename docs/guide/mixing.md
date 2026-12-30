@@ -78,6 +78,19 @@ Click the clip’s name strip. In the bottom panel click **Gain**, type `-6` and
 **Enter** to cut just that clip by 6 dB. Type `0` to restore the original level.
 Make the window taller if the panel is missing.
 
+## Bring a sung line in tune
+
+Right-click a clip with one voice and choose **Correct pitch…**. Grey bars show the notes as sung,
+blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
+old sound back.
+
+- **Scale** starts with all notes, so each goes to the nearest one. If you know the key, choose
+  it, and notes outside it are corrected too.
+- Lower **Strength** and a slower **Speed** sound more natural. **Instant** is the robot effect.
+- Click a bar and press **↑** or **↓** to move that note. **Leave alone** keeps it as sung.
+
+Chords, drums and several voices at once cannot be corrected. Bloodline says so and leaves the clip alone.
+
 ## Check the whole mix
 
 **Main** at the bottom right sets the level of the combined tracks. The two vertical

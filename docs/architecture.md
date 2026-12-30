@@ -33,6 +33,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `score/` | pure Blood package, not connected yet | sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
+| `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | Blood package, not connected yet | another sound maker |
@@ -1093,6 +1094,24 @@ number of bars to within half a source frame, Fit uses that exact bar count at t
 map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pitch is within ±48 semitones,
 `ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
 frames. The new recording starts at offset zero and the clip keeps its position in the song.
+
+### Correct pitch
+
+`app/tune.blood` holds the panel and `web/tune-worker.js` its worker, which calls `tune.wasm`:
+
+```
+tune_open(rate: f64) -> u64
+tune_feed(job: u64, left: [f32], right: [f32]) -> bool
+tune_find(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32    start, end, pitch sung and target of each note
+tune_correct(job: u64, strength: f64, glide: f64, vibrato: f64, left, right, mut out_left, mut out_right) -> bool
+tune_close(job: u64) -> bool
+```
+
+`steps` has a bit for each semitone above `root`. `own` has a number for each note, or none: 0 for the nearest note of the
+scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `tune_find` returns 0 unless it hears one voice.
+The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
+reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
+are not in `stretch/`, because those would also end up in the engine.
 
 ### Web effects on a clip
 

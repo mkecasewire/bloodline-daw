@@ -60,6 +60,20 @@ function setup(t, overrides = {}) {
   return { jobs, source, workers, clips, stored, imported, cancelled, progress, errors }
 }
 
+test('notes a tool heard arrive before its result', async (t) => {
+  const order = []
+  const { jobs, workers } = setup(t, {
+    notes: (clip, rows) => order.push([clip, ...rows]),
+    progress: (value) => order.push(value),
+  })
+  const started = jobs.start(request)
+  await new Promise(setImmediate)
+  const { channels, offset, dur } = workers[0].input
+  workers[0].send({ channels, offset, dur, notes: Float64Array.of(0, 1, 60, 61) })
+  assert.equal(await started, true)
+  assert.deepEqual(order, [0, [3, 0, 1, 60, 61], 1])
+})
+
 test('invert leaves both clips untouched until Apply and stores only the new recording', async (t) => {
   const { jobs, source, clips, stored, imported, progress, errors } = setup(t)
   globalThis.Worker = WebWorker

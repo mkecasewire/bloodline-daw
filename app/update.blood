@@ -76,6 +76,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
+        .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
             m.notice = ""
             // The grid gets its keys back from a menu or a name.
