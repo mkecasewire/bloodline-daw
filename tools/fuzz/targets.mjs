@@ -316,6 +316,7 @@ const CALLS = {
     bl_meters: ['h', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
+    bl_stretch: ['rate', 'speed', 'semitones', 'f32', 'same', 'out', 'same'],
     bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
   },
   app: {
@@ -328,6 +329,10 @@ const CALLS = {
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
+    app_stretch_next: ['h', 'out64'],
+    app_stretch_done: ['h', 'id', 'frames'],
+    app_stretch_drop: ['h', 'id'],
+    app_stretches: ['h', 'ids'],
     app_import_end: ['h', 'id', 'px', 'px'],
     app_import_cancel: ['h', 'id'],
     app_clip_source: ['h', 'id', 'out64'],
@@ -371,6 +376,9 @@ const CALLS = {
     app_plugin_keep: ['h', 'id', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_status: ['h', 'id', 'channel'],
+    app_render_request: ['h', 'out8'],
+    app_render_input: ['h', 'channel', 'out64'],
+    app_render_done: ['h', 'ids'],
     app_live_track: ['h'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
@@ -407,7 +415,7 @@ const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
 const SANE = {
   h: ['h'], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
-  semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  speed: [0.25, 0.8, 1, 1.5, 4], semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
 }
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
