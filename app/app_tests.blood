@@ -425,6 +425,36 @@ test "every shortcut does its job" {
     assert r.m.marker == 0.0
 }
 
+test "dragging the tempo up or down is one undo step and respects both limits" {
+    for (dy, want) in [(-40.0f64, 140.0f64), (40.0, 100.0), (-600.0, 400.0), (300.0, 20.0)] {
+        let r = Rig.empty()
+        let (x, y, w, h) = r.control("Tempo, beats per minute")
+        r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + dy))
+        assert r.m.bpm() == want
+        assert r.m.edit is .None && !r.m.song.in_gesture()
+        r.key(CTRL, 122.0)
+        assert r.m.bpm() == 120.0 && !r.m.song.can_undo()
+    }
+}
+
+test "clicking the tempo opens the field for typing" {
+    let r = Rig.empty()
+    r.press_button("Tempo, beats per minute")
+    assert r.m.edit is .Some(e) && e.what is .Tempo
+    assert r.m.bpm() == 120.0 && !r.m.song.can_undo()
+}
+
+test "Enter and Space on the focused tempo open the field without starting playback" {
+    for key in [13.0f64, 32.0] {
+        let r = Rig.empty()
+        let (x, y, w, h) = r.control("Tempo, beats per minute")
+        r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + 20.0))
+        r.key(0, key)
+        assert r.m.edit is .Some(e) && e.what is .Tempo
+        assert !r.m.clock.playing
+    }
+}
+
 test "taps set the tempo from the time between them" {
     // Milliseconds between taps, and the tempo after them.
     let cases: Vec<(Vec<u64>, f64)> = [
