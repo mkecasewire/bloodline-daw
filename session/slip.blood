@@ -15,7 +15,7 @@ pub fn Session.slip_clips(mut s: Session, ids: [u32], beats: f64) -> bool {
         let .Some(length) = source_length(s.samples, s.lists, c.sample) else { continue }
         let to = c.offset - c.inside(c.start + beats, s.p.bpm)
         // Nothing lies before the first beat of a list, so its notes make room instead.
-        if to < 0.0 && list_index(s.lists, c.sample) is .Some(k) {
+        if to < 0.0 && c.takes.is_none() && list_index(s.lists, c.sample) is .Some(k) {
             if made.find_index({ x => x.0 == c.sample && x.1 == to }) is .Some(j) {
                 s.p.clips[i].sample = made[j].2
                 s.p.clips[i].offset = 0.0
@@ -30,8 +30,10 @@ pub fn Session.slip_clips(mut s: Session, ids: [u32], beats: f64) -> bool {
                 continue
             }
         }
-        // An edge that is a rounding error beyond the recording stays where it is.
-        s.p.clips[i].offset = std.f64.clamp(to, 0.0, std.f64.max(c.offset, length - c.dur))
+        // The window has to fit into every take. An edge that is a rounding error beyond its end stays where it is.
+        let first = std.f64.min(c.offset, before_take(c))
+        let last = std.f64.max(c.offset, reach(c, length) - after_take(c) - c.dur)
+        s.p.clips[i].offset = std.f64.clamp(to, first, last)
     }
     finish(mut s, move before)
 }

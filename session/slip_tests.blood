@@ -80,3 +80,16 @@ test "a crossfade keeps to the sound that is left beyond the edge, and a frozen 
     let old = s.project().to_owned()
     assert !s.slip_clips([4], 0.5) && s.take_refusal() && s.project() == old
 }
+
+test "a clip with takes slides as far as each of them goes" {
+    let (s, id) = loop_take()
+    // Half a second lies before every take and after the last one. At 120 bpm that is one beat.
+    for (by, offset) in [(0.5f64, 4.25f64), (3.0, 4.0), (-3.0, 5.0)] {
+        assert s.slip_clips([id], by) && layout(s, 1) == "$id:2.0-6.0@$offset"
+        for take in 0..4u32 { assert s.choose_take(id, take) }
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        for _ in 0..5 { assert s.undo() }
+        assert layout(s, 1) == "$id:2.0-6.0@4.5"
+    }
+}
