@@ -211,41 +211,52 @@ priv fn synthesise(mut bins: Spectrum, mut out: [f32], window: [f32], gain: [f32
     }
 }
 
-/// Learns a selected noise-only span, or the quietest steady quarter second, then filters with one
-/// FFT of lookahead. Without a selection or such a stretch the take comes back unchanged.
-pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
-    if bypass(s, edit) { return s.clone() }
+/// Noise removal on its way through a take.
+priv struct Denoiser {
+    window: Vec<f32>
+    noise: Vec<f64>
+    left: Spectrum
+    right: Spectrum
+    gain: Vec<f32>
+    prior: Vec<f64>
+    recent: Vec<f64>
+    ratios: Vec<f64>
+    mix: f32
+    centre: u64 = 0
+}
+
+// `.None` without a place to learn the noise from.
+priv fn denoiser(s: Sample, selected: Option<Span>, mix: f32) -> Option<Denoiser> {
     let n: u64 = 256
     while n * 50 < s.rate { n *= 2 }
     let hop = n / 2
     let window = sine(n)
-    let span = if selected is .Some(chosen) { chosen } else if quietest(s, window) is .Some(found) { found } else { return copy_audio(s) }
+    let span = if selected is .Some(chosen) { chosen } else if quietest(s, window) is .Some(found) { found } else { return .None }
     let noise = profile(s, span, window)
-    if !noise.any({ x => x > 0.0 }) { return copy_audio(s) }
-    let stereo = !s.right.is_empty()
-    let left = spectrum(n)
-    let right = spectrum(if stereo { n } else { 0 })
-    let gain = Vec.filled<f32>(hop + 1, 0.0)
-    let prior = Vec.filled<f64>(hop + 1, 0.0)
-    let recent = Vec.filled<f64>(hop + 1, 1.0)
-    let ratios = prior.clone()
-    let out = Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
-    let mix = std.f32.min(edit.amount, 1.0)
-    // Sine windows overlap at half length. Their squares add to one, including at both ends.
-    let centre: u64 = 0
-    let at: u64 = 0
-    while at < s.left.len() {
-        at = block_end(at, edit.chunk, s.left.len())
-        while centre < at || (at == s.left.len() && centre < at + hop) {
-            let skip = if centre == 0 { hop } else { 0 }
-            let start = centre + skip - hop
-            analyse(mut left, s.left[start..], window, skip)
-            if stereo { analyse(mut right, s.right[start..], window, skip) }
-            mask(left, right, noise, mut prior, mut recent, mut ratios, mut gain)
-            synthesise(mut left, mut out.left[start..], window, gain, mix, skip)
-            if stereo { synthesise(mut right, mut out.right[start..], window, gain, mix, skip) }
-            centre += hop
-        }
-    }
-    out
+    if !noise.any({ x => x > 0.0 }) { return .None }
+    let zeros = Vec.filled<f64>(hop + 1, 0.0)
+    .Some(Denoiser {
+        window: move window, noise: move noise, left: spectrum(n), right: spectrum(if s.right.is_empty() { 0 } else { n })
+        gain: Vec.filled(hop + 1, 0.0), prior: zeros.clone(), recent: Vec.filled(hop + 1, 1.0), ratios: zeros.clone(), mix
+    })
 }
+
+// Goes on up to frame `at`, or to the end of the take.
+priv fn run_noise(mut d: Denoiser, s: Sample, mut out: Sample, at: u64) {
+    // Sine windows overlap at half length. Their squares add to one, including at both ends.
+    let hop = d.window.len() / 2
+    while d.centre < at || (at == s.left.len() && d.centre < at + hop) {
+        let skip = if d.centre == 0 { hop } else { 0 }
+        let start = d.centre + skip - hop
+        analyse(mut d.left, s.left[start..], d.window, skip)
+        if !s.right.is_empty() { analyse(mut d.right, s.right[start..], d.window, skip) }
+        mask(d.left, d.right, d.noise, mut d.prior, mut d.recent, mut d.ratios, mut d.gain)
+        synthesise(mut d.left, mut out.left[start..], d.window, d.gain, d.mix, skip)
+        if !s.right.is_empty() { synthesise(mut d.right, mut out.right[start..], d.window, d.gain, d.mix, skip) }
+        d.centre += hop
+    }
+}
+
+/// Learns a selected noise-only span, or the quietest steady quarter second, then filters with one
+/// FFT of lookahead. Without a selection or such a stretch the take comes back unchanged.
+pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample { repaired(s, .Noise(selected), edit) }

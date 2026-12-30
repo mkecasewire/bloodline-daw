@@ -40,6 +40,19 @@ To change a clip just once, right-click it. **Tempo and pitch…** makes a new r
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
+## Make a live recording keep time
+
+A recording played without a click speeds up and slows down. Right-click its clip and choose
+**Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+
+- If the lines are twice too close or too far apart, click **Half** or **Double**.
+- If a bar begins on another line, click that line.
+- **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
+- **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
+  Compare **Before** and **After**, then click **Apply**. **Undo** brings the old one back.
+
+For a live take, click **Use this tempo** first and then **Straighten**: that changes the sound least.
+
 ## Start and stop
 
 The top display shows bar, beat and sixteenth, then minutes and seconds.

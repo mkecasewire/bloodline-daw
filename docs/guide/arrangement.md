@@ -100,6 +100,19 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Shape the level inside a clip
+
+For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
+the bottom. A blue line appears over the waveform.
+
+- Click the line to add a point, up to 32 in a clip. Drag a point up for louder or down for quieter.
+- The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
+  at the middle; hold **Alt** to place it close by.
+- Double-click a point to remove it.
+
+The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
+
 ## Make copies
 
 **Duplicate** puts one copy straight after your selection. For more, choose
@@ -160,6 +173,9 @@ Right-click the clip for these. Each leaves the original recording in the projec
 
 | Command | What it does |
 | --- | --- |
+| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
+| **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
+| **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
 | **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
@@ -179,6 +195,9 @@ row. Alt-click it to fold or open all the rows. Double-click the name for effect
 
 Right-click a track name or open its small menu.
 
+- To work on several tracks at once, Shift-click another track name to select all from one to
+  the other, or Ctrl-click to add or remove one. Mute, solo, colour, group, duplicate and
+  delete then act on all of them.
 - Choose a colour, **Rename**, **Duplicate** or **Delete**. Here the command
   affects the track and its clips. **Instrument** opens the sound controls
   for an ordinary track. **New note clip** opens an empty clip for writing notes.

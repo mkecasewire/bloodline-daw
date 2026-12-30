@@ -83,6 +83,7 @@ again. This browser remembers your view when you reload the page.
 | Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
 | Double-click empty space on an instrument track | Create a note clip. |
 | Double-click a note clip | Edit its notes. |
+| Shift+click or Ctrl+click a track name | Select all tracks from one to the other, or add or remove one. |
 | Double-click a track name in the arrangement | Open its effects. |
 | Drag the bottom of a track header | Resize that track. |
 | Alt+wheel over the track headers | Make all tracks taller or shorter. |

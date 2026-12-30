@@ -57,6 +57,8 @@ Choose **Export MIDI** from the menu for what you want to keep.
 | Arrow by a track with notes | **Bloodline track.mid** with one track at its place in the song |
 | Right-click selected note clips | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
+For printed notes, [save them as sheet music](notes.md) instead.
+
 MIDI carries notes, their timing and how hard they play. It includes the tempo and meter.
 It does not contain recordings, instrument sounds or effects. Muting a track does not
 remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,

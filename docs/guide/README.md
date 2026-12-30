@@ -106,4 +106,4 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 - The tempo and time signature stay the same for the whole song.
 - VST3 plugins need the companion app on a Windows computer. The pitch and modulation
   wheels don't reach VST3 instruments.
-- Pitch bends and the modulation wheel work while you play. They aren't recorded.
+- Recorded pitch bends and modulation can be removed, but not drawn or changed by hand.

@@ -38,6 +38,9 @@ You can also [play it by hand](playing.md), and it plays notes in the
 [clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
 
+To make a knob change during the song, click **Automate a setting…** beside the plugin. See
+[Automation](automation.md).
+
 ## Check the sound before exporting
 
 The companion processes the track ahead of playback. While it works you may hear
@@ -52,7 +55,6 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 ## What does not work yet
 
-- Settings of plugins have no [automation](automation.md) lanes.
 - The pitch and modulation wheels do not reach VST3 instruments. The sustain pedal works.
 - Plugins on groups, returns and Main are left out while you play by hand or a launcher cell plays.
 - VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the

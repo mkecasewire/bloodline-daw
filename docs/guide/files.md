@@ -61,8 +61,9 @@ An empty song can take the tempo and meter at the first note. In a song with cli
 the new notes follow your tempo.
 
 Channel 10 plays the drum machine. Notes without a matching pad can be silent.
-Other parts start with a synth. The file's instrument choices, pedal and controller
-moves, pitch bends, aftertouch, lyrics and markers do not carry over.
+Other parts start with a synth. The sustain pedal, modulation and pitch bends of up to two
+semitones carry over. The file's instrument choices, other controllers, aftertouch, lyrics
+and markers do not.
 Check the status line for anything left out, including changes of tempo or meter.
 
 ## Import from Ableton Live

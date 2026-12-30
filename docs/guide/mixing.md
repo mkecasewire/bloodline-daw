@@ -181,6 +181,27 @@ until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alon
 settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
 boost. **Undo** restores all the settings from before a sound change.
 
+## Let a level or pan move by itself
+
+Right-click a volume, a pan, a send or the volume of **Main** and choose **Move by itself**. A pan
+with **Sine** drifts from side to side. A volume with **Steps** and a length of 1 bar becomes a
+rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
+the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
+so check the main meter. [More about movement](automation.md)
+
+## Bring a sung line in tune
+
+Right-click a clip with one voice and choose **Correct pitch…**. Grey bars show the notes as sung,
+blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
+old sound back.
+
+- **Scale** starts with all notes, so each goes to the nearest one. If you know the key, choose
+  it, and notes outside it are corrected too.
+- Lower **Strength** and a slower **Speed** sound more natural. **Instant** is the robot effect.
+- Click a bar and press **↑** or **↓** to move that note. **Leave alone** keeps it as sung.
+
+Chords, drums and several voices at once cannot be corrected. Bloodline says so and leaves the clip alone.
+
 ## Freeze a track
 
 A long chain of effects makes the computer work hard. Open the track menu and choose

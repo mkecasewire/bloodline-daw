@@ -39,18 +39,28 @@ pub struct CellClip {
     pub fade_out: f64
     /// Whether it stops at its end instead of repeating.
     pub once: bool
-    /// `NOTE_TEMPO` for notes and 0 for audio, as in `Clip`.
+    /// As in `Clip`: the tempo of audio that follows the song, 0 for audio at its own speed, `NOTE_TEMPO` for notes.
     pub tempo: f64 = 0.0
+    /// Semitones by which audio is raised, as in `Clip`.
+    pub pitch: f64 = 0.0
 }
 
-/// Whether it holds notes and not audio.
-pub fn CellClip.is_notes(x: CellClip) -> bool { x.tempo != 0.0 }
-
 /// The length of a cycle in beats.
-pub fn CellClip.beats(x: CellClip, bpm: f64) -> f64 { if x.is_notes() { x.dur } else { seconds_to_beats(x.dur, bpm) } }
+pub fn CellClip.beats(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { seconds_to_beats(x.dur, bpm) } }
 
 /// The length of a cycle in seconds.
-pub fn CellClip.seconds(x: CellClip, bpm: f64) -> f64 { if x.is_notes() { beats_to_seconds(x.dur, bpm) } else { x.dur } }
+pub fn CellClip.seconds(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm) } else { x.dur } }
+
+/// Whether a cell holds notes and not audio.
+pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, x.sample).is_some() }
+
+// The clip that plays a cell once, without an id.
+priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
+    Clip {
+        id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch
+    }
+}
 
 priv fn row_index(p: Project, id: u32) -> Option<u64> { p.rows.find_index { r => r.id == id } }
 
@@ -156,7 +166,7 @@ pub fn Session.set_cell_notes(mut s: Session, row: u32, track: u32, name: str, d
     let .Some(clean) = tidy(xs) else { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    let sample = add_list(mut s, move clean)
+    let sample = add_list(mut s, move clean, Wheels {})
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample, name: clean_name(name) ?? "Notes", offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0
         once: false, tempo: NOTE_TEMPO
@@ -164,18 +174,17 @@ pub fn Session.set_cell_notes(mut s: Session, row: u32, track: u32, name: str, d
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for audio that follows
-/// the tempo or has another pitch, because a cell plays its sample as it is, a group, a return, an unknown row, track or
-/// clip, a clip that is too short, and in a full project.
+/// Puts a copy of a clip from the song into a cell as a loop, in place of what is there. `.None` for a group, a return, an
+/// unknown row, track or clip, a clip that is too short, and in a full project.
 pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) -> Option<u32> {
     let .Some(i) = clip_index(s.p, clip) else { return .None }
-    if !is_place(s.p, row, track) || (s.p.clips[i].tempo != 0.0 && !is_notes(s, s.p.clips[i])) || s.p.clips[i].pitch != 0.0 { return .None }
+    if !is_place(s.p, row, track) { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let c = s.p.clips[i].clone()
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -188,10 +197,7 @@ pub fn Session.add_cell_clip(mut s: Session, row: u32, track: u32, to_track: u32
     if kind_of(s.p, to_track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    place(mut s.p, [Clip {
-        id, track: to_track, sample: x.sample, name: x.name, start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo
-    }])
+    place(mut s.p, [Clip { id, ..clip_of(x, to_track, start) }])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
@@ -271,6 +277,21 @@ pub fn Session.set_cell_gain(mut s: Session, row: u32, track: u32, gain: f64) ->
     gain.is_finite() && edit_cell(mut s, row, track, { mut c => c.gain = std.f64.clamp(gain, 0.0, MAX_GAIN) })
 }
 
+/// Makes the audio of a cell follow the song's tempo, as `set_clip_tempo` does for a clip. False for notes, and if it would
+/// have to play too slowly or too fast or last too short.
+pub fn Session.set_cell_tempo(mut s: Session, row: u32, track: u32, bpm: f64) -> bool {
+    bpm.is_finite() && edit_sound(mut s, row, track, { mut c => c.tempo = if bpm == 0.0 { 0.0 } else { std.f64.clamp(bpm, MIN_BPM, MAX_BPM) } })
+}
+
+/// Sets how many semitones higher the audio of a cell sounds, clamped to `MAX_PITCH` up or down. Its length stays.
+pub fn Session.set_cell_pitch(mut s: Session, row: u32, track: u32, semitones: f64) -> bool {
+    semitones.is_finite() && edit_sound(mut s, row, track, { mut c => c.pitch = std.f64.clamp(semitones, -MAX_PITCH, MAX_PITCH) })
+}
+
+priv fn edit_sound(mut s: Session, row: u32, track: u32, f: (mut CellClip) -> ()) -> bool {
+    !(s.cell(row, track) is .Some(c) && c.clip is .Some(x) && s.has_notes(x)) && edit_cell(mut s, row, track, f)
+}
+
 /// Sets which part of its sample a cell plays, in seconds, cut to the sample, or of its notes, in beats. Fades shrink to fit.
 /// False if what is left is too short.
 pub fn Session.set_cell_window(mut s: Session, row: u32, track: u32, offset: f64, dur: f64) -> bool {
@@ -305,7 +326,8 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
         used[at] = true
         if c.clip is .Some(x) {
             let .Some(most) = source_length(samples, lists, x.sample) else { fail LoadError { reason: "a cell uses a missing sample" } }
-            check(x.tempo == if list_index(lists, x.sample).is_some() { NOTE_TEMPO } else { 0.0 }, "invalid cell tempo")?
+            if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
+            else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
             let length = most + SLACK_S
             check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?

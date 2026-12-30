@@ -1,6 +1,6 @@
 // Owns the connection to the companion, away from the page: sound that is played by hand must not wait while the page draws.
 
-const [KIND_PLACE, RE_PLACE, PLUGIN_PLACE, EXTRA_PLACE] = [0, 4, 8, 44]
+const [KIND_PLACE, RE_PLACE, PLUGIN_PLACE, COUNT_PLACE, EXTRA_PLACE] = [0, 4, 8, 40, 44]
 const AUDIO = 1
 // The page numbers its own requests below this.
 const FIRST_RE = 2 ** 30
@@ -23,8 +23,11 @@ export function createBridge(post, Socket) {
     view.setUint32(KIND_PLACE, AUDIO, true)
     view.setUint32(RE_PLACE, re, true)
     view.setUint32(PLUGIN_PLACE, request.chain[request.place], true)
-    // Only the first plugin gets the notes.
-    if (request.place) view.setUint32(EXTRA_PLACE, 0, true)
+    // Only the first plugin gets the notes. In an answer the count is that of edits, in a request that of moves.
+    if (request.place) {
+      view.setUint32(COUNT_PLACE, 0, true)
+      view.setUint32(EXTRA_PLACE, 0, true)
+    }
     if (request.socket.readyState !== 1) return
     waiting.set(re, request)
     request.socket.send(data)

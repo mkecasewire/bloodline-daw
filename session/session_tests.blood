@@ -521,7 +521,7 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         12 => { let _ = s.split(clip, beat) }
         13 => { let _ = s.duplicate_clips(clips) }
         14 => { let _ = s.delete_clips(clips) }
-        15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
+        15 => { let _ = if t.bool() { s.set_fade_in(clip, beat / 8.0) } else { s.add_level_point(clip, beat / 8.0, by / 10.0).is_some() } }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
         18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
