@@ -1374,7 +1374,7 @@ test "a right click inside a range keeps the range and a focused slider owns Shi
 }
 
 // Holds a drag still for some frames of 16 ms.
-priv fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
+pub fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
 
 // The beat under a surface x, on a quarter-note grid.
 priv fn near(r: Rig, x: f64) -> f64 { std.f64.round(r.m.beat_at(x)) }

@@ -197,7 +197,12 @@ pub fn Session.move_lane_range(mut s: Session, id: Control, from: f64, to: f64, 
 
 /// The points of a curve without those that change it by no more than `most` anywhere. The ends and jumps stay.
 pub fn thin_points(xs: [Point], most: f64) -> Vec<Point> {
-    if xs.is_empty() || !(most >= 0.0) { return xs.to_vec() }
+    if most >= 0.0 { thin_by(xs, { _ => most }) } else { xs.to_vec() }
+}
+
+// The same, with how much each point may be off.
+priv fn thin_by(xs: [Point], slack: (Point) -> f64) -> Vec<Point> {
+    if xs.is_empty() { return [] }
     let out: Vec<Point> = [xs[0]]
     // The last point kept, and the slopes from it that pass all points since closely enough.
     let kept: u64 = 0
@@ -220,11 +225,119 @@ pub fn thin_points(xs: [Point], most: f64) -> Vec<Point> {
             }
         }
         let run = xs[i].beat - xs[kept].beat
+        let most = slack(xs[i])
         lo = std.f64.max(lo, (xs[i].value - most - xs[kept].value) / run)
         hi = std.f64.min(hi, (xs[i].value + most - xs[kept].value) / run)
     }
     if kept != xs.len() - 1 { out.push(xs[xs.len() - 1]) }
     out
+}
+
+// Moves made while the song plays
+
+/// The value that counts for a control without a lane. `.None` for an unknown one.
+pub fn Session.control_value(s: Session, id: Control) -> Option<f64> {
+    if limits_of(s.p, id).is_none() { return .None }
+    if id.track == 0 && id.target == 0 { return .Some(s.p.master_gain) }
+    if s.device(id.target) is .Some(d) { return .Some(d.params[id.param.to_u64()]) }
+    let t: view Track = s.p.tracks[track_index(s.p, id.track) ?? return .None]
+    if id.target == 0 { return .Some(if id.param == PAN { t.pan } else { t.gain }) }
+    .Some(t.sends[t.sends.find_index({ x => x.id == id.target }) ?? return .None].gain)
+}
+
+/// Holds a control at a value in the plan, whatever its lane says, until `let_go`. It changes neither the project nor its
+/// history. Returns the value, clamped; `.None` for an unknown control and a value that is not finite.
+pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
+    if !value.is_finite() { return .None }
+    let .Some(r) = limits_of(s.p, id) else { return .None }
+    let v = fitted(r, value)
+    if s.held.find_index({ h => h.0 == id }) is .Some(i) {
+        if s.held[i].1 == v { return .Some(v) }
+        s.held[i] = (id, v)
+    } else {
+        s.held.push((id, v))
+        // The engine hears the hand only without the lane.
+        if s.lane(id).is_some() { new_material(mut s) }
+    }
+    s.rev += 1
+    .Some(v)
+}
+
+/// Ends `hold`: the lane has the say again.
+pub fn Session.let_go(mut s: Session, id: Control) {
+    if !s.held.view_of().any({ h => h.0 == id }) { return }
+    s.held.retain { h => h.0 != id }
+    if s.lane(id).is_some() { new_material(mut s) }
+    s.rev += 1
+}
+
+// The project as it sounds while controls are held.
+priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
+    let out = p.clone()
+    for (id, value) in held {
+        if limits_of(out, id).is_none() { continue }
+        if id.track == 0 {
+            put_lane(mut out.main_lanes, id, [])
+            if id.target == 0 { out.master_gain = value }
+            for d in mut out.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+        } else if track_index(out, id.track) is .Some(i) {
+            put_lane(mut out.tracks[i].lanes, id, [])
+            put_control(mut out.tracks[i], id, value)
+        }
+    }
+    out
+}
+
+priv fn put_control(mut t: Track, id: Control, value: f64) {
+    if id.target == 0 { if id.param == PAN { t.pan = value } else { t.gain = value }; return }
+    for x in mut t.sends { if x.id == id.target { x.gain = value } }
+    for d in mut t.effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+    if t.instrument is .Some(d) && d.id == id.target {
+        let played = d.clone()
+        played.params[id.param.to_u64()] = value
+        t.instrument = .Some(played)
+    }
+}
+
+/// Points of a hand's moves without those that nobody would hear missing. `coarse` above 1 leaves out more. Jumps stay.
+pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> Vec<Point> {
+    let .Some(r) = limits_of(s.p, id) else { return xs.to_vec() }
+    let level = r.max == MAX_GAIN && id.param == VOLUME && s.device(id.target).is_none()
+    let octaves = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) {
+        p.unit == "Hz" || p.unit == "ms" || p.unit == "s"
+    } else { false }
+    // A fixed part, and a share of the value where the ear counts in ratios: 0.3 dB for a level, about a pixel of a slider.
+    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.03) }
+        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { ((r.max - r.min) * 0.003, 0.0) }
+    thin_by(xs, { x => coarse * std.f64.max(least, share * std.f64.abs(x.value)) })
+}
+
+/// Writes runs of moves over the lane of a control, the later over the earlier. After a run the value goes back to the lane
+/// within `back` beats; with `keep` it stays where it is if no point follows. Without a lane the control had its stored
+/// value all along. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
+/// for an unknown control, no runs, points out of order or not finite, and in a full project.
+pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back: f64, keep: bool, pass: u64) -> bool {
+    if runs.is_empty() || !runs.all({ xs => !xs.is_empty() && in_order(xs) }) || !(back >= 0.0) { return false }
+    let base = s.control_value(id) ?? return false
+    let joins = pass != 0 && s.wrote == pass
+    s.wrote = pass
+    let done = edit_lane(mut s, id) { old, r =>
+        let xs = if old.is_empty() { [Point { beat: 0.0, value: base }] } else { old.to_vec() }
+        for run in runs {
+            let to = run[run.len() - 1].beat
+            if keep && first_after(xs, to) == xs.len() {
+                xs = joined([head(xs, run[0].beat), run.clone()])
+            } else {
+                xs = splice(xs, run[0].beat, std.f64.min(MAX_BEATS, to + if r.whole { 0.0 } else { back }), run.clone())
+            }
+        }
+        xs
+    }
+    // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
+    let recorded = s.wrote == 0
+    s.wrote = if joins || recorded { pass } else { 0 }
+    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    done
 }
 
 // Gives a control the points that `f` makes of those it has. False for an unknown control.

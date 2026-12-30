@@ -220,6 +220,9 @@ session edit, so undo and save need no separate preset field.
   share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars; moving clips does not.
+- `hold(control, value)` makes the plan leave out a lane and send this value instead, until `let_go`. Only the first call and
+  `let_go` need a whole plan. Neither is saved or undone. `write_moves` writes what a hand did over a lane, after
+  `thin_moves` has left out what nobody would hear. Writes of one `pass` in a row share one undo step.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
 
 ## Stretched clips in `session`
@@ -727,6 +730,11 @@ a track by its place. The lanes of the main track lie above its row and take roo
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.
+
+`app/write_moves.blood` writes moves while the song plays and **Write** is on. A press holds the control (`grasp`), and
+`set_knob` and `write_setting` give their value to `write_value` before they touch the project. `tick_moves` follows the
+playhead before each frame and starts a new run where it jumps. Letting go writes all runs at once, so a drag's own
+session gesture stays empty. A setting that does not go through these two functions is not written.
 
 ## Turning a recording into notes
 
