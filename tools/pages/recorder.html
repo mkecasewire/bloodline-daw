@@ -20,8 +20,8 @@
   <legend>Input</legend>
   <select id="inputs" aria-label="Input"><option value="">System default</option></select>
   <select id="use" aria-label="Channels">
-    <option>mono</option><option>stereo</option>
-    <option value="1">channel 1</option><option value="2">channel 2</option>
+    <option value="">all channels</option><option value="0,1">1 and 2</option>
+    <option value="0">1</option><option value="1">2</option><option value="2,3">3 and 4</option>
   </select>
   <button id="open">Open</button>
   <button id="close">Close</button>
@@ -72,6 +72,9 @@ function click(at) {
   tone.stop(at + 0.2)
 }
 
+/** The channels to record, from 0, or all of them. */
+const use = () => $('use').value ? $('use').value.split(',').map(Number) : undefined
+
 async function keep() {
   recording = await recorder.stop()
   const { rate, channels, startTime } = recording
@@ -92,7 +95,7 @@ function on(id, action) {
 }
 
 on('open', async () => {
-  const { label, channels } = await recorder.open($('inputs').value, $('use').value)
+  const { label, channels } = await recorder.open($('inputs').value)
   say(`Opened ${label}, ${channels} channel(s).`)
   const chosen = $('inputs').value
   $('inputs').replaceChildren(...(await recorder.inputs()).map(({ id, label }) => new Option(label, id)))
@@ -101,13 +104,13 @@ on('open', async () => {
 on('close', recorder.close)
 on('monitor', () => recorder.monitor($('monitor').checked))
 on('now', () => {
-  recorder.start()
+  recorder.start(undefined, null, use())
   clicks = []
   say('Recording.')
 })
 on('count', () => {
   const first = context.currentTime + 0.2
-  recorder.start(first + 2)
+  recorder.start(first + 2, null, use())
   // Four clicks before the start and eight after it: clap along to these.
   clicks = Array.from({ length: 12 }, (_, i) => first + i / 2)
   clicks.forEach(click)

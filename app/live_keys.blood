@@ -36,7 +36,7 @@ pub fn Model.drop_keys(mut m: Model) {
     m.rec.keys = .None
     m.rec.played.clear()
     m.rec.turned.clear()
-    if m.rec.armed.is_none() { m.rec.open = false }
+    if m.rec.armed.is_empty() { m.rec.open = false }
 }
 
 /// Disarms a track that has gone or has lost its instrument.
@@ -49,7 +49,7 @@ pub fn Model.ask_notes(mut m: Model) {
     m.rec.played.clear()
     m.rec.turned.clear()
     m.rec.notes = .None
-    if m.rec.keys.is_some() { m.ask(TAKE_NOTES, if m.rec.armed.is_some() { 1.0 } else { 2.0 }) }
+    if m.rec.keys.is_some() { m.ask(TAKE_NOTES, if !m.rec.armed.is_empty() { 1.0 } else { 2.0 }) }
 }
 
 /// A key went down or up at a second of the take, as the player heard the song. Before its start it is negative.
@@ -199,7 +199,7 @@ pub fn Model.close_notes(mut m: Model) {
     } else { m.rec.notes = .Some(session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }) }
     m.rec.played.clear()
     m.rec.turned.clear()
-    if m.rec.stage is .Running && m.rec.armed.is_none() && m.rec.notes is .Some(x) && x.notes.is_empty() { m.notice = "No notes were played." }
+    if m.rec.stage is .Running && m.rec.armed.is_empty() && m.rec.notes is .Some(x) && x.notes.is_empty() { m.notice = "No notes were played." }
 }
 
 /// Draws the notes of the take on their lane. The caller's container covers the lanes.
@@ -237,7 +237,7 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
 }
 
 /// Whether the recording panel is about the notes of an instrument track.
-pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_none() || m.track == m.rec.keys) }
+pub fn Model.shows_keys(m: Model) -> bool { m.rec.keys.is_some() && (m.rec.armed.is_empty() || m.track == m.rec.keys) }
 
 /// Draws the choices for notes in the place of the input.
 priv fn draw_key_choices(mut v: ui.View<Msg>, m: Model, w: f64) {
@@ -259,10 +259,10 @@ pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, loops: 
     m.cancel_drag()
     let from = session.seconds_to_beats(at, m.bpm())
     let on = track
-    if on == 0 || !m.song.begin_takes(0, on, from) {
+    if on == 0 || !m.song.begin_takes([], on, from) {
         let .Some(id) = m.song.add_track("Rescued notes") else { return false }
         on = id
-        if !m.song.begin_takes(0, on, from) { return false }
+        if !m.song.begin_takes([], on, from) { return false }
     }
     let before = m.rec.keys
     m.rec.keys = .Some(on)
@@ -283,7 +283,7 @@ pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, loops: 
     m.rec.stage = .Idle
     m.rec.keys = before
     m.stale = true
-    let made = m.song.end_takes(0, 0.0, x)
+    let made = m.song.end_takes([], 0.0, x)
     if made.is_empty() { return false }
     m.picked = made
     m.range = .None

@@ -54,3 +54,14 @@ pub fn bench_drag_clip_with_lane(mut b: std.perf.Bencher) -> u64 { drag_clip(mut
 
 /// Drags a clip and leaves the automation where it is.
 pub fn bench_drag_clip_alone(mut b: std.perf.Bencher) -> u64 { drag_clip(mut b, false) }
+
+/// Moves a fader in a song with 40 MB of plugin settings, one undo step each.
+pub fn bench_edit_beside_plugin_settings(mut b: std.perf.Bencher) -> u64 {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = s.add_plugin(t, "5A1D0C113B7E4F029C6A2D8471E05B93", "A", "", 0) ?? 0
+    s.set_plugin_state(id, "QUJD".repeat(10000000))
+    let n: u64 = 0
+    while b.step() { n += 1; s.set_track_gain(t, (n % 100).to_f64() / 100.0) }
+    s.revision()
+}

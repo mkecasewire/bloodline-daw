@@ -1,0 +1,38 @@
+/// Tests for drum racks that need several tracks. The XML is written by hand, with the names that Live 9 to 12 save.
+namespace ableton
+
+priv fn drum(name: str, key: u32, choke: str, gain: str, more: str) -> str {
+    let player = sampler("OriginalSimpler", part("$name.wav", ("0", "127"), ""), "")
+    chain("DrumBranch", name, gain, pad("${128 - key}", choke), "$player$more")
+}
+
+priv fn keys_of(t: Track) -> Vec<f64> { [n.key for n in t.note_clips[0].notes] }
+
+test "a pad with effects becomes a track of a group, and the others stay in the kit" {
+    // The snare's effects stand inside a rack with one chain, and behind it. The clap is not played.
+    let inside = "${sampler("OriginalSimpler", part("Snare.wav", ("0", "127"), ""), "")}<Reverb>${set_to("On", "true")}</Reverb>"
+    let snare = chain("DrumBranch", "Snare", "0.5", pad("90", "0"), "${rack("InstrumentGroupDevice", chain("InstrumentBranch", "", "0.5", "", inside))}<Eq8>${set_to("On", "true")}</Eq8><Delay>${set_to("On", "false")}</Delay>")
+    let kit = rack("DrumGroupDevice", "${drum("Kick", 36, "0", "1", "")}$snare${drum("Clap", 39, "0", "1", "<Eq8>${set_to("On", "true")}</Eq8>")}")
+    let s = unpacked(midi(key_notes([36, 38, 36]), "", "$kit<Limiter />"), 256)
+    assert s.groups.len() == 1 && s.groups[0].name == "Keys" && s.groups[0].gain == 0.8 && [d.kind.clone() for d in s.groups[0].devices] == ["Limiter"]
+    assert [t.name.clone() for t in s.tracks] == ["Keys", "Snare"] && keys_of(s.tracks[0]) == [36.0, 36.0] && keys_of(s.tracks[1]) == [38.0]
+    let x = s.tracks[1].strip.clone()
+    assert [d.kind.clone() for d in x.devices] == ["DrumGroupDevice", "Reverb", "Eq8"] && x.devices[0].chains.len() == 1
+    // The pad's level and pan are on the fader, that of the rack inside stays with the recording.
+    assert x.gain == 0.5 && x.pan == -0.5 && x.zones.len() == 1 && near(x.zones[0].gain, 0.5) && near(x.zones[0].pan, -0.5)
+    assert [z.file.path.clone() for z in s.tracks[0].strip.zones] == ["Kick.wav", "Clap.wav"] && s.tracks[0].strip.devices.len() == 1
+    assert told_of(s.changed, "a drum rack on Keys (2 tracks)") && s.changed.len() == 1
+}
+
+test "seventeen pads that are played fill two kits, and pads on two tracks no longer cut each other off" {
+    let all = ""
+    for k in 36..53u32 { all.push(drum("P$k", k, if k == 36 || k == 52 { "2" } else { "0" }, "1", "")) }
+    let track = midi(key_notes([k for k in 36..53u32]), "", rack("DrumGroupDevice", all))
+    let s = unpacked(track, 256)
+    assert [t.name.clone() for t in s.tracks] == ["Keys", "Keys 2"] && keys_of(s.tracks[0]).len() == 16 && keys_of(s.tracks[1]) == [52.0]
+    assert s.tracks[1].strip.devices[0].chains.len() == 1 && s.tracks[1].strip.zones.len() == 1 && told_of(s.left_out, "2 pads of drum racks cut off")
+    // Sixteen that are played fit, and so does everything in a full song.
+    assert unpacked(track.replace("${v("MidiKey", "52")}", v("MidiKey", "51")), 256).tracks.len() == 1
+    let full = unpacked(track, 1)
+    assert full.tracks.len() == 1 && told_of(full.left_out, "the song is full") && keys_of(full.tracks[0]).len() == 17
+}
