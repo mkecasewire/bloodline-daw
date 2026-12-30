@@ -9,26 +9,13 @@
 /// be changed while running.
 namespace fx
 
-priv const COMP_THRESHOLD: u64 = 0
-priv const COMP_RATIO: u64 = 1
-priv const COMP_ATTACK: u64 = 2
-priv const COMP_RELEASE: u64 = 3
-priv const COMP_KNEE: u64 = 4
-priv const COMP_MAKEUP: u64 = 5
-priv const COMP_MIX: u64 = 6
-
-priv fn compressor_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        COMP_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -18.0))
-        COMP_RATIO => .Some(knob("Ratio", "", 1.0, 20.0, 4.0))
-        COMP_ATTACK => .Some(knob("Attack", "ms", 0.1, 200.0, 10.0))
-        COMP_RELEASE => .Some(knob("Release", "ms", 5.0, 2000.0, 150.0))
-        COMP_KNEE => .Some(knob("Knee", "dB", 0.0, 24.0, 6.0))
-        COMP_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
-        COMP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
-        _ => .None
-    }
-}
+priv const COMP_THRESHOLD: u64 = catalog.COMP_THRESHOLD
+priv const COMP_RATIO: u64 = catalog.COMP_RATIO
+priv const COMP_ATTACK: u64 = catalog.COMP_ATTACK
+priv const COMP_RELEASE: u64 = catalog.COMP_RELEASE
+priv const COMP_KNEE: u64 = catalog.COMP_KNEE
+priv const COMP_MAKEUP: u64 = catalog.COMP_MAKEUP
+priv const COMP_MIX: u64 = catalog.COMP_MIX
 
 priv struct Compressor {
     rate: f64
@@ -57,12 +44,12 @@ priv fn decay_of(ms: f64, rate: f64) -> f64 { std.f64.exp(-1000.0 / (ms * rate))
 priv fn compressor_set(mut c: Compressor, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, c.rate) }
     match index {
-        COMP_THRESHOLD => glide_to(mut c.threshold, value, n)
-        COMP_RATIO => glide_to(mut c.slope, 1.0 - 1.0 / value, n)
-        COMP_ATTACK => { c.attack = decay_of(value, c.rate) }
-        COMP_RELEASE => { c.release = decay_of(value, c.rate) }
-        COMP_KNEE => glide_to(mut c.knee, value, n)
-        COMP_MAKEUP => glide_to(mut c.makeup, db_to_gain(value), n)
+        catalog.COMP_THRESHOLD => glide_to(mut c.threshold, value, n)
+        catalog.COMP_RATIO => glide_to(mut c.slope, 1.0 - 1.0 / value, n)
+        catalog.COMP_ATTACK => { c.attack = decay_of(value, c.rate) }
+        catalog.COMP_RELEASE => { c.release = decay_of(value, c.rate) }
+        catalog.COMP_KNEE => glide_to(mut c.knee, value, n)
+        catalog.COMP_MAKEUP => glide_to(mut c.makeup, db_to_gain(value), n)
         _ => glide_to(mut c.mix, value / 100.0, n)
     }
     c.find_open()
