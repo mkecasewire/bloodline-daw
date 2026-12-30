@@ -74,6 +74,7 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
+  watch: 227,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -878,6 +879,8 @@ function perform(effect, argument) {
       return enqueue(buildLiveSet)
     case EFFECT.measure:
       return audio.measure(argument)
+    case EFFECT.watch:
+      return audio.watch(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.saveFile:
@@ -1326,7 +1329,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1344,6 +1347,7 @@ function onState({ position, playing, mixing = false, peaks, measured, latency, 
   pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
+  lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }

@@ -483,6 +483,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         v.describe(if d.instrument { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
                         button(mut v, "notes", "Notes", .Plain, 90.0, 21.0, true, Msg.EditNotes { clip: 0 })
                     }
+                    draw_effect_meters(mut v, m, d)
                     button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                 }
                 if d.instrument { draw_instrument(mut v, m, d) } else if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
@@ -597,7 +598,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if x.kind == catalog.EQUALISER { draw_curve(mut v, m, d, x) }
         let (columns, each) = m.columns(x)
-        let wide: ui.Sizing = if x.kind == catalog.DUCKER { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
+        let wide: ui.Sizing = if has_drawing(x.kind) { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
         v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let shown = m.shown_settings(d, x)
             let height = if x.kind == catalog.MULTIBAND { band_height(m) } else { CELL_H }
@@ -606,7 +607,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
                 for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
             } }
         }
-        if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) }
+        if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if has_drawing(x.kind) { draw_transfer(mut v, m, x) }
     }
 }
 
@@ -719,7 +720,7 @@ priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
 priv fn rows_of(n: u64, columns: u64) -> u64 { (n + columns - 1) / columns }
 
 // How many columns of settings there are, and how wide one is.
-priv fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
+fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.EQUALISER { return (1, BAND_W) }
     let rows = std.f64.floor((m.dock_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
     let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
@@ -877,6 +878,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 let y = std.f64.round(top + c.h * i.to_f64() / 4.0)
                 block(mut v, left - 5.0, y, c.w + 10.0, 1.0, rgb(if i == 2 { RULE } else { MAP_VIEW }))
             }
+            draw_spectra(mut v, m, x, left, top, c.w, c.h)
             let marks: [(f64, str); 10] = [(20.0, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k")]
             for (hz, _) in marks { block(mut v, std.f64.round(left + c.w * std.f64.log10(hz / 20.0) / 3.0), top, 1.0, c.h, rgb(MAP_VIEW)) }
             for i in 0..5 {

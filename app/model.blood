@@ -287,6 +287,8 @@ pub enum Msg {
     ToggleLoudness
     RestartLoudness
     MeasureFile
+    /// Makes the open effect as loud as what goes into it.
+    MatchLevel
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -514,6 +516,7 @@ pub struct Model {
     pub export_ui: ExportState
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
+    pub effect_meters: EffectMeters = EffectMeters {}
     pub ideas: Ideas = Ideas {}
     pub notepad: Notepad = Notepad {}
     pub finish: Finish = Finish {}

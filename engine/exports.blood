@@ -255,6 +255,23 @@ pub fn bl_measured(handle: u64, mut out: [f32]) -> u32 {
     e.read_measured(mut out).to_u32()
 }
 
+/// Watches what the effect with this id does, from nothing if it already did, or stops for 0.
+@export("bl_watch")
+pub fn bl_watch(handle: u64, device: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_watch(device.to_u64())
+    true
+}
+
+/// Writes what the watched effect does if `out` holds it, and begins its peaks anew; returns the values needed, 0 without one.
+@export("bl_watched")
+pub fn bl_watched(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_watch(mut out).to_u32()
+}
+
 /// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.
 @export("bl_demo_sample")
 pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32 {

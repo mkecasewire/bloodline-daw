@@ -183,7 +183,7 @@ fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
 /// Runs a chain in place. False if everything in `left` and `right` is silent because the chain rests.
 /// Falling asleep and waking up happen on the exact frame, so the block size makes no difference.
 priv fn run_chain(
-    mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock, paces: Vec<Pace>,
+    mut c: Chain, slots: [u64], mut units: Vec<Unit>, mut watch: Vec<Watch>, rest: u64, clock: EffectClock, paces: Vec<Pace>,
     keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
@@ -205,7 +205,15 @@ priv fn run_chain(
         for i in c.first..c.limit {
             let slot = slots[i]
             if slot == NO_UNIT { continue }
-            if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) { continue }
+            let watched = !watch.is_empty() && watch[0].id == units[slot].id
+            if watched {
+                if key_of[i] == NO_UNIT { enter_watch(mut watch[0], left[at..to], right[at..to], left[at..to], right[at..to]) }
+                else { enter_watch(mut watch[0], left[at..to], right[at..to], keys[key_of[i]].now.left[at..to], keys[key_of[i]].now.right[at..to]) }
+            }
+            if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) {
+                if watched { leave_watch(mut watch[0], left[at..to], right[at..to], 0.0) }
+                continue
+            }
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
@@ -222,6 +230,7 @@ priv fn run_chain(
                 units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, bpm)
             }
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
+            if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }

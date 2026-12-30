@@ -137,6 +137,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = 0
   let skipping = false
+  // The effect that is open in the page, or 0.
+  let watching = 0
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -246,6 +248,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     engineNode = node
     input?.connect(node)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (watching) port.postMessage({ type: 'watch', device: watching })
     if (hearing) port.postMessage({ type: 'hear', track: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -555,6 +558,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       open()
         .then(() => port?.postMessage({ type: 'measure', action }))
         .catch((error) => report(error.message))
+    },
+
+    /** Measures what this effect does, or none for 0. The reports then have `effect`. See `bl_watch`. */
+    watch(device) {
+      watching = device
+      port?.postMessage({ type: 'watch', device })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */

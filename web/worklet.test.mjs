@@ -429,6 +429,28 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
 })
 
+test('reports carry what the watched effect does, and nothing once none is watched', () => {
+  const p = loaded()
+  // The plan with a limiter, device 9, on its track.
+  const words = Float64Array.from([...PLAN.slice(0, 26), 9, 0, 0, 6, 5, 0, 0, 12, 20000, 0, 100, ...PLAN.slice(26)])
+  words[9] = 1
+  words[10] = 5
+  p.send({ type: 'plan', words })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(40)
+  assert.ok(posted.every((message) => message.effect === undefined))
+  p.send({ type: 'watch', device: 9 })
+  p.render(40)
+  const { effect } = posted.at(-1)
+  assert.equal(effect.device, 9)
+  assert.equal(effect.values.length, 68)
+  assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
+  p.send({ type: 'watch', device: 0 })
+  assert.equal(posted.at(-1).effect, undefined)
+  p.send({ type: 'watch', device: 'x' })
+  assert.equal(posted.at(-1).effect, undefined)
+})
+
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
   const p = loaded()
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]

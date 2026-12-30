@@ -258,6 +258,7 @@ priv fn track_commands(m: Model) -> Vec<Command> {
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
+        Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
     for kind in catalog.EFFECTS {
