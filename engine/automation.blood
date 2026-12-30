@@ -106,32 +106,84 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
 
 // Multiplies a run of frames from `from` with the line over a clip, whose points count in frames.
 priv fn shape(points: [Point], from: u64, mut out: [f32]) {
+    let n = out.len()
+    let len = points.len()
     let k = 0u64
-    while k < points.len() && points[k].at <= from.to_f64() { k += 1 }
-    for i in 0..out.len() {
+    let first = from.to_f64()
+    while k < len && points[k].at <= first { k += 1 }
+    let i = 0u64
+    while i < n {
         let at = (from + i).to_f64()
-        while k < points.len() && points[k].at <= at { k += 1 }
-        let level = if k == 0 { points[0].value } else if k == points.len() { points[k - 1].value } else {
+        while k < len && points[k].at <= at { k += 1 }
+        if k == 0 {
+            let level = points[0].value.to_f32()
+            let gap = points[0].at - first
+            let stop = if gap >= n.to_f64() { n } else { std.num.min(n, std.f64.ceil(gap).to_u64()) }
+            if stop <= i { stop = i + 1 }
+            let lv = std.simd.f32x4.splat(level)
+            while i + 4 <= stop {
+                std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) * lv, mut out, i)
+                i += 4
+            }
+            while i < stop { out[i] *= level; i += 1 }
+        } else if k == len {
+            let level = points[len - 1].value.to_f32()
+            let lv = std.simd.f32x4.splat(level)
+            while i + 4 <= n {
+                std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) * lv, mut out, i)
+                i += 4
+            }
+            while i < n { out[i] *= level; i += 1 }
+        } else {
             let a = points[k - 1]
-            a.value + (points[k].value - a.value) * ((at - a.at) / (points[k].at - a.at))
+            let b = points[k]
+            let span = b.at - a.at
+            if a.value == b.value {
+                let level = a.value.to_f32()
+                let lv = std.simd.f32x4.splat(level)
+                while i < n && (from + i).to_f64() < b.at {
+                    if i + 4 <= n && (from + i + 3).to_f64() < b.at {
+                        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) * lv, mut out, i)
+                        i += 4
+                    } else {
+                        out[i] *= level
+                        i += 1
+                    }
+                }
+            } else {
+                let slope = (b.value - a.value) / span
+                while i < n {
+                    let cur = (from + i).to_f64()
+                    if cur >= b.at { break }
+                    out[i] *= (a.value + slope * (cur - a.at)).to_f32()
+                    i += 1
+                }
+            }
         }
-        out[i] *= level.to_f32()
     }
 }
 
 // First point strictly later than the query. At a jump the earlier point ends
 // the incoming line and the later one starts the outgoing line.
 priv fn lane_value(points: [Point], time: f64) -> f64 {
+    let len = points.len()
+    if len == 1 { return points[0].value }
+    if time < points[0].at { return points[0].value }
+    let last = points[len - 1]
+    if time >= last.at { return last.value }
     let lo = 0u64
-    let hi = points.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if points[mid].at <= time { lo = mid + 1 } else { hi = mid }
+    if len == 2 {
+        lo = 1
+    } else {
+        let hi = len
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if points[mid].at <= time { lo = mid + 1 } else { hi = mid }
+        }
     }
-    if lo == 0 { return points[0].value }
     let a = points[lo - 1]
-    if lo == points.len() { return a.value }
     let b = points[lo]
+    if a.value == b.value { return a.value }
     let part = (time - a.at) / (b.at - a.at)
     std.f64.clamp(a.value + (b.value - a.value) * part,
                   std.num.min(a.value, b.value), std.num.max(a.value, b.value))
