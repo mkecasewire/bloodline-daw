@@ -444,7 +444,7 @@ Drum hits keep their origin for their lifetime. The hand's wheels are transient 
 A VST3 instrument plays through the companion instead, together with the plugins behind it on its track:
 
 - `web/companion-worker.js` holds the connection to the companion, so a busy page never delays a note. The first key
-  gives the worklet a port to that worker (`audio.playByHand`), and later keys go straight to the worklet.
+  gives the worklet a port to that worker (`audio.playStream`), and later keys go straight to the worklet.
 - `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
   gap and makes the delay one block longer; the next silence takes that back.
 - `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
@@ -452,7 +452,8 @@ A VST3 instrument plays through the companion instead, together with the plugins
   playback starts again.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
   processing ahead of playback.
-- The wheels do not reach VST3 instruments yet.
+- The wheels go along as moves of the settings `BEND` and `MODULATION` (`web/played-stream.js`), in a straight line through each block.
+  They rest again when the stream ends.
 
 ### Hearing the input
 

@@ -227,9 +227,10 @@ pub fn Session.plugin_cells(s: Session) -> str {
         if last_plugin(s.p, c.track).is_none() { continue }
         let sound = if cell_render(s.p, s.renders, c) is .Some(r) { r.sample } else { 0u32 }
         let moves: Vec<MoveRow> = []
+        let notes = Clip { id: x.id, track: c.track, sample: x.sample, name: "", start: 0.0, offset: x.offset, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: x.tempo }
         if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
             for param in 0..2u64 {
-                let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, as_clip(x), s.p.bpm)
+                let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, notes, s.p.bpm)
                 if turns.is_empty() { continue }
                 let curves: Vec<Vec<Point>> = if x.once { [turns] } else { [turns.clone(), turns] }
                 moves.push(wheel_moves(param, curves, x.seconds(s.p.bpm), s.p.bpm))
@@ -309,7 +310,7 @@ pub fn Session.plugin_list(s: Session) -> str {
     if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
     for w in wheel_rows(s.lists, s.p, Take {}) {
         let id = s.p.tracks[w.track].id
-        for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points], 0.0, s.p.bpm)) } }
+        for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points.clone()], 0.0, s.p.bpm)) } }
     }
     std.json.encode(rows)
 }

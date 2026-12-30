@@ -431,6 +431,27 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
 }
 
+test "the wheels of note clips and cells go to a VST3 instrument, and to no other plugin" {
+    let s = fixture()
+    let _ = s.set_plugin_instrument(1, ID, "Serum", "Xfer")
+    let _ = s.add_plugin(1, "AB13", "Rude", "", 99)
+    let second = beats_to_seconds(1.0, s.project().bpm)
+    let clip = s.add_note_clip(1, "bent", 40.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 60, velocity: 0.5 }]) ?? 0
+    assert !s.plugin_list().contains("setting")
+    let curve: Vec<Point> = [Point { beat: 0.0, value: -1.0 }, Point { beat: 4.0, value: 1.0 }]
+    assert s.set_clip_wheels(clip, Wheels { bend: curve.clone(), modulation: [Point { beat: 0.0, value: 0.25 }] })
+    let rows = s.plugin_list()
+    assert rows.contains("\"moves\":[{\"setting\":2147483777,\"points\":[${40.0 * second},0.0,${44.0 * second},1.0]},{\"setting\":2147483649,\"points\":[${40.0 * second},0.25,${44.0 * second},0.25]}]")
+    // Only the instrument has a lane at all.
+    assert rows.contains("\"moves\":[]")
+    let row = s.add_row("A") ?? 0
+    assert s.set_clip_wheels(clip, Wheels { bend: curve }) && s.set_cell_clip(row, 1, clip).is_some()
+    // Each time round it bends again.
+    let (once, twice) = (4.0 * second, 8.0 * second)
+    assert s.plugin_cells().contains("\"points\":[0.0,0.0,$once,1.0,$once,0.0,$twice,1.0]")
+    assert s.set_cell_once(row, 1, true) && s.plugin_cells().contains("\"points\":[0.0,0.0,$once,1.0]")
+}
+
 test "automation of a plugin's setting goes to the host in seconds, with the plugin, and into the saved file" {
     let (s, _, _) = plugged()
     let track: u32 = 1

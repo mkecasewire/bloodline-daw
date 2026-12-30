@@ -57,7 +57,11 @@ effect on the track adds a little more.
 
 - Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
   left out while you play, and come back when you start the song again.
-- The pitch and modulation wheels don't reach VST3 instruments yet. The sustain pedal works.
+- The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
+  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
+  is up to the instrument, and some ignore the wheels.
+- The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
+  other strings ring along.
 
 ## If you hear nothing
 
