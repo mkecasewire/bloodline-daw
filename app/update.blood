@@ -33,6 +33,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .EditDone => m.finish_edit()
+        .Tool { action } => tool_action(mut m, action)
         .Escape => {
             m.notice = ""
             if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
@@ -47,6 +48,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.clamp_view()
         }
     }
+    check_tool(mut m)
     m.list_files()
     if m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {

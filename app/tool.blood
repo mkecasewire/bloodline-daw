@@ -1,0 +1,148 @@
+/// A clip tool owns its settings. The panel and worker controls are shared.
+namespace app
+
+/// Commands from the tool panel and its menu item.
+@derive(Copy)
+pub enum ToolAction { Ignore, Invert, Before, After, Stop, Retry, Apply }
+
+/// The source range must still be the same when the worker finishes.
+pub struct ToolPanel {
+    menu: Menu = .None
+    clip: u32 = 0
+    sample: u32 = 0
+    offset: f64 = 0.0
+    dur: f64 = 0.0
+    request: str = ""
+    progress: f64 = -1.0
+    applying: bool = false
+}
+
+// Open or restart a tool on the selected clip. Pass its own menu and JSON settings.
+priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
+    if m.picked.len() != 1 { return }
+    cancel_tool(mut m)
+    let clip = m.picked[0]
+    let .Some(c) = m.song.clip(clip) else { return }
+    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings}"
+    m.menu = menu
+    m.tool = ToolPanel { menu, clip, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0 }
+    m.ask(67, 0.0)
+}
+
+priv fn tool_valid(m: Model) -> bool {
+    if m.menu != m.tool.menu || m.tool.clip == 0 { return false }
+    let .Some(c) = m.song.clip(m.tool.clip) else { return false }
+    c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur
+}
+
+priv fn job_request(m: Model) -> str {
+    if tool_valid(m) { m.tool.request.clone() } else { "" }
+}
+
+priv fn job_progress(mut m: Model, progress: f64) {
+    if !progress.is_finite() || progress > 1.0 || m.tool.clip == 0 { return }
+    if !tool_valid(m) { cancel_tool(mut m); return }
+    m.tool.progress = progress
+    if progress < 0.0 || progress == 1.0 { m.tool.applying = false }
+    m.stale = true
+}
+
+priv fn close_tool(mut m: Model) {
+    if m.menu == m.tool.menu { m.menu = .None }
+    m.tool = ToolPanel {}
+    m.stale = true
+}
+
+priv fn cancel_tool(mut m: Model) {
+    if m.tool.clip == 0 { return }
+    m.ask(68, 0.0)
+    close_tool(mut m)
+}
+
+priv fn check_tool(mut m: Model) {
+    if m.tool.clip != 0 && !tool_valid(m) { cancel_tool(mut m) }
+}
+
+priv fn tool_action(mut m: Model, action: ToolAction) {
+    if action is .Invert {
+        start_tool(mut m, .Invert, "invert", "{}")
+        return
+    }
+    if !tool_valid(m) || m.tool.applying { return }
+    let ready = m.tool.progress == 1.0
+    match action {
+        .Retry if m.tool.progress < 0.0 => {
+            m.tool.progress = 0.0
+            m.ask(67, 0.0)
+        }
+        .Apply if ready => {
+            m.tool.applying = true
+            m.tool.progress = 0.0
+            m.ask(67, 1.0)
+        }
+        .Before | .After if ready => {
+            if m.preview.playing { m.preview_play(false) }
+            m.ask(69, if action is .Before { 1.0 } else { 2.0 })
+        }
+        .Stop if ready => m.ask(69, 0.0)
+        .Stop if m.tool.progress >= 0.0 => {
+            m.tool.progress = -1.0
+            m.ask(68, 0.0)
+        }
+        _ => ()
+    }
+}
+
+priv fn invert_panel(mut v: ui.View<Msg>, m: Model) {
+    tool_panel(mut v, m, "Turn upside down", 36.0) { mut v =>
+        line(mut v, "polarity", "Inverts the polarity of this clip on every channel.", 12.0, 0, TEXT)
+        line(mut v, "compare", "You may only hear a difference when other tracks play.", 11.0, 0, DIM_TEXT)
+    }
+}
+
+priv fn tool_button(mut v: ui.View<Msg>, label: str, enabled: bool, action: ToolAction) {
+    button(mut v, label, label, if enabled { .Plain } else { .Off }, 64.0, 26.0, false, Msg.Tool { action })
+    if !enabled { v.describe(ui.DISABLED, "") }
+}
+
+// Each tool draws its controls in the space between the clip name and the progress bar.
+priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body: |mut ui.View<Msg>| -> ()) {
+    let .Some(c) = m.song.clip(m.tool.clip) else { return }
+    let w = 420.0
+    let h = 150.0 + body_h
+    let p = m.tool.progress
+    let ready = p == 1.0 && !m.tool.applying
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // Clicks inside the panel, even on a disabled button, must not dismiss it.
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Tool { action: .Ignore })
+            v.decorative()
+            v.col("tool", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "clip", c.name, 12.0, 0, DIM_TEXT)
+                v.col("body", ui.Box { h: px(body_h), gap: 3.0 }, body)
+                let status = if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
+                    else if p < 0.0 { "No result" } else { "Processing ${(p * 100.0).to_u32()}%" }
+                line(mut v, "status", status, 11.0, 0, DIM_TEXT)
+                v.stack("progress", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
+                    block(mut v, 0.0, 0.0, w - 32.0, 4.0, rgb(BASE))
+                    if p > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * p, 4.0, rgb(ON)) }
+                }
+                v.space()
+                v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>
+                    tool_button(mut v, "Before", ready, .Before)
+                    tool_button(mut v, "After", ready, .After)
+                    tool_button(mut v, "Stop", p >= 0.0 && !m.tool.applying, .Stop)
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 68.0, 26.0, false, Msg.Escape)
+                    if p < 0.0 { tool_button(mut v, "Retry", true, .Retry) }
+                    else {
+                        button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 68.0, 26.0, false, Msg.Tool { action: .Apply })
+                        if !ready { v.describe(ui.DISABLED, "") }
+                    }
+                }
+            }
+        }
+    }
+}

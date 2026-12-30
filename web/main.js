@@ -1,6 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
+import { connectClipJobs } from './clip-job.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
@@ -57,7 +58,8 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -93,12 +95,13 @@ function onFrame() {
 }
 
 function onPreview(id, seconds, playing) {
+  if (id < 0) return // Temporary Before and After audio has no file row.
   ui.exports.app_preview_state(ui.handle, id, seconds, playing)
   ui.wake()
 }
 
 function update() {
-  audio.preview.select(ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, ui.exports.app_preview_sample(ui.handle))
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
@@ -114,6 +117,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
     case EFFECT.preview:
       return audio.preview.play()
