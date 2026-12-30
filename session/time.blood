@@ -18,6 +18,36 @@ pub fn position_text(beat: f64, beats_per_bar: u32) -> str {
     "${n / bar + 1}.${n % bar / 4 + 1}.${n % 4 + 1}"
 }
 
+/// `bars.beats.sixteenths`, each counted from 0, for lengths up to `MAX_BEATS`; anything outside is clamped.
+pub fn length_text(beats: f64, beats_per_bar: u32) -> str {
+    let n = (std.f64.min(std.f64.max(0.0, beats), MAX_BEATS) * 4.0 + 0.00001).to_u64()
+    let bar = 4 * std.num.max(1, beats_per_bar.to_u64())
+    "${n / bar}.${n % bar / 4}.${n % 4}"
+}
+
+/// The beat a `position_text` stands for. Beat and sixteenth may be left out. `.None` if it is not a position.
+pub fn parse_position(text: str, beats_per_bar: u32) -> Option<f64> { parse_places(text, beats_per_bar, 1.0) }
+
+/// The beats a `length_text` stands for. Beats and sixteenths may be left out. `.None` if it is not a length.
+pub fn parse_length(text: str, beats_per_bar: u32) -> Option<f64> { parse_places(text, beats_per_bar, 0.0) }
+
+// Each place counts from `first`.
+priv fn parse_places(text: str, beats_per_bar: u32, first: f64) -> Option<f64> {
+    let bar = std.num.max(1, beats_per_bar).to_f64()
+    // How many beats one of each place is, and how many of it there are.
+    let places: [(f64, f64); 3] = [(bar, MAX_BEATS), (1.0, bar), (0.25, 4.0)]
+    let parts = std.text.split(text.trim(), ".")
+    if parts.len() > 3 { return .None }
+    let beats: f64 = 0.0
+    for i in 0..parts.len() {
+        let n = try { std.num.parse_f64(parts[i])? } catch { std.Malformed => return .None } - first
+        let (unit, count) = places[i]
+        if !(n >= 0.0 && n < count) || std.f64.floor(n) != n { return .None }
+        beats += n * unit
+    }
+    if beats <= MAX_BEATS { .Some(beats) } else { .None }
+}
+
 /// Grid division. Notes are fractions of a whole note of four beats.
 @derive(Copy, Eq, Show)
 pub enum Grid { Off, Bar, Half, Quarter, Eighth, Sixteenth, Adaptive }

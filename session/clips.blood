@@ -71,34 +71,52 @@ pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> 
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-/// and at the first and last track. Unknown ids are ignored; false if none is known.
-pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
-    let group = picked(s.p, ids)
-    if group.is_empty() || !beats.is_finite() { return false }
+// Shifts clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
+// and at the first and last track. False when it stays where it is.
+priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool {
     let first = MAX_BEATS
     let last: f64 = 0.0
     let top = MAX_TRACKS.to_i64()
     let bottom: i64 = 0
     for c in group {
-        let row = (track_index(s.p, c.track) ?? 0).to_i64()
+        let row = (track_index(p, c.track) ?? 0).to_i64()
         first = std.f64.min(first, c.start)
         last = std.f64.max(last, c.start)
         top = std.num.min(top, row)
         bottom = std.num.max(bottom, row)
     }
     let by = std.f64.clamp(beats, -first, MAX_BEATS - last)
-    let rows = std.num.clamp(tracks, -top, s.p.tracks.len().to_i64() - 1 - bottom)
-    if by == 0.0 && rows == 0 { return true }
-    let before = s.p.clone()
+    let rows = std.num.clamp(tracks, -top, p.tracks.len().to_i64() - 1 - bottom)
+    if by == 0.0 && rows == 0 { return false }
     for c in mut group {
         c.start = std.f64.min(c.start + by, MAX_BEATS)
-        let row = (track_index(s.p, c.track) ?? 0).to_i64() + rows
-        c.track = s.p.tracks[row.to_u64()].id
+        let row = (track_index(p, c.track) ?? 0).to_i64() + rows
+        c.track = p.tracks[row.to_u64()].id
     }
+    true
+}
+
+/// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
+/// and at the first and last track. Unknown ids are ignored; false if none is known.
+pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
+    let group = picked(s.p, ids)
+    if group.is_empty() || !beats.is_finite() { return false }
+    if !shift(s.p, mut group, beats, tracks) { return true }
+    let before = s.p.clone()
     s.p.clips.retain { c => !has(ids, c.id) }
     place(mut s.p, move group)
     finish(mut s, move before)
+}
+
+/// Places copies of clips where `move_clips` would move them. Returns the new ids, or none if nothing was copied.
+pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> Vec<u32> {
+    let group = picked(s.p, ids)
+    if group.is_empty() || !beats.is_finite() || !shift(s.p, mut group, beats, tracks) { return [] }
+    let before = s.p.clone()
+    for c in mut group { c.id = new_id(mut s.p) }
+    let made = [c.id for c in group]
+    place(mut s.p, move group)
+    if finish(mut s, move before) { made } else { [] }
 }
 
 /// Moves a clip's left edge to a beat, limited by the source audio, beat 0 and the minimum length.
@@ -172,14 +190,7 @@ pub fn Session.duplicate_clips(mut s: Session, ids: [u32]) -> Vec<u32> {
     }
     let by = end - first
     if last + by > MAX_BEATS { return [] }
-    let before = s.p.clone()
-    for c in mut group {
-        c.id = new_id(mut s.p)
-        c.start += by
-    }
-    let made = [c.id for c in group]
-    place(mut s.p, move group)
-    if finish(mut s, move before) { made } else { [] }
+    s.copy_clips(ids, by, 0)
 }
 
 /// Deletes clips. Unknown ids are ignored; false if none is known.
