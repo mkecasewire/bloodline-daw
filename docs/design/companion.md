@@ -46,7 +46,14 @@ companion's own scan, never by a file.
 A paired page can also read **audio files** whose whole path it knows, so that an imported song finds its recordings. That
 is more than plugins need, so it is kept narrow:
 
-- Nothing is listed or written, and every refusal has the same words, so a page cannot learn which other files exist.
+- Nothing is written, and only Ableton Live sets are ever listed. Every refusal of a path has the same words, so a page cannot
+  learn which other files exist.
+- **Pairing does not give access to Live sets.** The first time a paired page asks for them, the companion asks the user in its
+  own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
+  window shows the answer and changes it. While it is off, sets are neither listed nor read, and switching it off ends a search
+  that runs. The answer is in `sets.txt`, and **Disconnect all pages** takes it back.
+- The search for sets covers the fixed and removable drives. It leaves out the folders of Windows and of programs, `AppData`,
+  and links. A set is read like an audio file: its name ends in `.als`, and it must begin like one.
 - The name must have the ending of an audio format, and the file must begin like that format.
 - Only paths such as `D:\folder\name.wav` are taken: no network shares or drives, no `..`, no devices. After links are
   followed, the file must still be on a drive of this computer.
@@ -58,7 +65,7 @@ One WebSocket. Requests are text: a number chosen by the page, a word, then argu
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"wheels":true,"hands":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"wheels":true,"hands":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -72,7 +79,8 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 12 text 1 <setting> <values>  {"re":12,"texts":["2.4 kHz"]}                   how the plugin writes up to 1,024 values, empty if it does not say
 13 look <path>                {"re":13,"size":1638860}       the bytes of an audio file. The path is the rest of the line, spaces included
 14 read <offset> <path>       a binary frame of kind 4       up to 256 KB of it from there on
-15 follow 1 <setting> <value> …    {"re":15}                 moves knobs in the plugin's window, as many pairs as the page likes
+15 sets / sets stop           {"re":15}                      looks for Live sets on all drives, or ends that. The results are events
+16 follow 1 <setting> <value> …    {"re":16}                 moves knobs in the plugin's window, as many pairs as the page likes
 
 {"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
 {"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
@@ -80,6 +88,8 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
+{"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;
+                                                        also "asks":true while the user is asked, and "refused":true with "done"
 {"event":"scanned"}                                          ask for the list again
 ```
 

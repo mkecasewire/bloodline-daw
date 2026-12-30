@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <thread>
 
 /** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
 static const std::vector<std::string> ADDRESSES {};
@@ -121,10 +122,44 @@ private:
 	}
 };
 
+// ---- Live sets
+
+/** Whether pages may find and read Live sets, which is more than a page is paired for. Only the user decides, in the window. */
+class Consent {
+public:
+	enum State { UNASKED, ASKING, YES, NO };
+	void start (const std::wstring& folder) {
+		file = folder + L"\\sets.txt";
+		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+			char word[4] {};
+			auto length = fread (word, 1, 3, from);
+			fclose (from);
+			set (std::string (word, length) == "yes" ? YES : NO);
+		}
+	}
+	State get () const { return state; }
+	/** Lets the window ask, but only the first time: a page must not be able to go on asking. */
+	void ask () { auto from = UNASKED; state.compare_exchange_strong (from, ASKING); }
+	void answer (bool yes) {
+		set (yes ? YES : NO);
+		if (FILE* to = _wfopen (file.c_str (), L"wb")) { fputs (yes ? "yes" : "no", to); fclose (to); }
+	}
+	void forget () {
+		set (UNASKED);
+		DeleteFileW (file.c_str ());
+	}
+
+private:
+	std::atomic<State> state {UNASKED};
+	std::wstring file;
+	void set (State next) { allow_sets (next == YES); state = next; }
+};
+
 // ---- One page
 
 static Scanner* scanner;
 static Pairing pairing;
+static Consent consent;
 static std::function<void ()> changed;
 static std::atomic<uint32_t> last_plugin {0};
 
@@ -145,6 +180,8 @@ private:
 	std::string origin;
 	std::mutex sending, lock;
 	std::map<uint32_t, std::shared_ptr<Child>> children;
+	/** True ends the search for Live sets that runs. */
+	std::shared_ptr<std::atomic<bool>> search;
 
 	bool give (const void* data, size_t size);
 	bool take (void* data, size_t size);
@@ -154,6 +191,8 @@ private:
 	bool greet ();
 	void request (const std::string& message);
 	void open (const std::string& re, const std::string& id, const std::string& rate);
+	void look_for_sets (const std::string& re, bool stop);
+	std::weak_ptr<Page> self ();
 	std::shared_ptr<Child> child (uint32_t number) {
 		std::lock_guard<std::mutex> guard (lock);
 		auto found = children.find (number);
@@ -309,6 +348,35 @@ void Page::run () {
 	shutdown (socket, SD_BOTH);
 }
 
+std::weak_ptr<Page> Page::self () {
+	std::lock_guard<std::mutex> guard (pages_lock);
+	for (auto& p : pages) if (p.get () == this) return p;
+	return {};
+}
+
+/** The search has a thread of its own, because sound shares the connection. Only the thread of the page calls this. */
+void Page::look_for_sets (const std::string& re, bool stop) {
+	if (search) *search = true;
+	search = nullptr;
+	text ("{\"re\":" + re + "}");
+	if (stop) return;
+	consent.ask ();
+	auto ended = search = std::make_shared<std::atomic<bool>> (false);
+	std::thread ([weak = self (), ended, re] {
+		auto send = [&] (const std::string& files, bool done, const char* more = "") {
+			auto page = weak.lock ();
+			if (page) page->text ("{\"event\":\"sets\",\"search\":" + re + ",\"files\":[" + files + "]" + more + ",\"done\":" + (done ? "true}" : "false}"));
+			return page != nullptr;
+		};
+		auto wanted = [&] { return !*ended && !weak.expired (); };
+		if (consent.get () == Consent::ASKING) send ("", false, ",\"asks\":true");
+		while (consent.get () == Consent::ASKING && wanted ()) Sleep (50);
+		auto allowed = [] { return consent.get () == Consent::YES; };
+		if (allowed ()) find_sets ([&] (const std::string& files) { return wanted () && allowed () && (files.empty () || send (files, false)); });
+		send ("", true, allowed () || *ended ? "" : ",\"refused\":true");
+	}).detach ();
+}
+
 void Page::open (const std::string& re, const std::string& id, const std::string& rate_text) {
 	Found found;
 	char* end;
@@ -320,11 +388,7 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	uint32_t number = ++last_plugin;
 	std::wstring arguments = L"plugin " + std::to_wstring (number) + L" " + widen (re) + L" " + widen (id) + L" " + std::to_wstring (rate) + L" \"" + found.path + L"\"";
 	// The process may answer before this function returns, so it has to find itself in the list.
-	std::weak_ptr<Page> weak;
-	{
-		std::lock_guard<std::mutex> guard (pages_lock);
-		for (auto& p : pages) if (p.get () == this) weak = p;
-	}
+	auto weak = self ();
 	std::lock_guard<std::mutex> guard (lock);
 	auto child = Child::start (arguments,
 		[weak, number] (Pipe::Type type, const Bytes& data) {
@@ -364,7 +428,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"wheels\":true,\"hands\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"wheels\":true,\"hands\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -378,6 +442,8 @@ void Page::request (const std::string& message) {
 	} else if (word == "scan") {
 		scanner->scan (true);
 		text (ok + "}");
+	} else if (word == "sets") {
+		look_for_sets (re, first == "stop");
 	} else if (word == "look") {
 		uint64_t size;
 		bool there = audio_size (rest (message, 2), size);
@@ -421,6 +487,7 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 	scanner = &the_scanner;
 	changed = std::move (on_change);
 	pairing.start (folder);
+	consent.start (folder);
 	WSADATA data;
 	if (WSAStartup (MAKEWORD (2, 2), &data)) return false;
 	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
@@ -453,14 +520,17 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 }
 
 Status status () {
-	Status now {0, 0, scanner->busy (), pairing.shown ()};
+	Status now {0, 0, scanner->busy (), pairing.shown (), consent.get () == Consent::YES, consent.get () == Consent::ASKING};
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) if (p->paired) { now.pages++; now.plugins += p->plugins (); }
 	return now;
 }
 
+void answer_sets (bool yes) { consent.answer (yes); }
+
 void forget_pages () {
 	pairing.forget ();
+	consent.forget ();
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) p->end ();
 }
