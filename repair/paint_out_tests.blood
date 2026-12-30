@@ -1,0 +1,152 @@
+namespace repair
+
+// Three held chords with overtones, a pluck every half second and a little hiss.
+priv fn music(rate: u64, seconds: f64, side: f64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let seed = 7u64
+    for i in 0..(seconds * rate.to_f64()).to_u64() {
+        let t = i.to_f64() / rate.to_f64()
+        seed = (seed * 48271) % 2147483647
+        let x = 0.0005 * (seed.to_f64() / 1073741824.0 - 1.0)
+        for (hz, level) in [(220.0f64, 0.08f64), (277.18, 0.06), (329.63, 0.07), (440.0, 0.04), (554.4, 0.03), (659.3, 0.03), (880.0, 0.015)] {
+            x += level * std.f64.sin(std.f64.TAU * hz * t + side * hz)
+        }
+        let since = t - std.f64.floor(t * 2.0) / 2.0
+        x += 0.1 * std.f64.exp(-since * 14.0) * std.f64.sin(std.f64.TAU * 1244.5 * t + side)
+        out.push(x.to_f32())
+    }
+    out
+}
+
+priv fn decibels(x: f64) -> f64 { 10.0 * std.f64.log10(std.f64.max(x, 1.0e-14)) }
+
+// How far `a` is from `b` between two moments, in dB below the level of `b` there.
+priv fn harm(a: [f32], b: [f32], from: u64, to: u64) -> f64 {
+    let (off, level) = (0.0f64, 0.0f64)
+    for i in from..to {
+        let d = (a[i] - b[i]).to_f64()
+        off += d * d
+        level += b[i].to_f64() * b[i].to_f64()
+    }
+    decibels(off / level)
+}
+
+// The level of one frequency between two moments, in dB of a full sine.
+priv fn level_of(x: [f32], rate: u64, hz: f64, from: u64, to: u64) -> f64 {
+    let (re, im, sum) = (0.0f64, 0.0f64, 0.0f64)
+    for i in from..to {
+        let w = 1.0 - std.f64.cos(std.f64.TAU * (i - from).to_f64() / (to - from).to_f64())
+        let phase = std.f64.TAU * hz * i.to_f64() / rate.to_f64()
+        re += w * x[i].to_f64() * std.f64.cos(phase)
+        im += w * x[i].to_f64() * std.f64.sin(phase)
+        sum += w
+    }
+    decibels(4.0 * (re * re + im * im) / (sum * sum))
+}
+
+priv fn area(rate: u64, from: f64, to: f64, low: f64, high: f64, gain: Option<f64>) -> Patch {
+    let r = rate.to_f64()
+    Patch { points: [(from * r, low), (to * r, low), (to * r, high), (from * r, high)], gain }
+}
+
+test "a tone leaves music by itself, with its overtones, at every rate and on both sides" {
+    for rate in [44100u64, 48000, 96000, 8000] {
+        let r = rate.to_f64()
+        let plain = Sample { rate, left: music(rate, 3.0, 0.0), right: music(rate, 3.0, 0.3) }
+        let s = plain.clone()
+        let (from, to) = (rate, 2 * rate)
+        for i in from..to {
+            let t = i.to_f64() / r
+            let ramp = std.f64.min(1.0, std.f64.min(t - 1.0, 2.0 - t) * 200.0)
+            for (k, level) in [(1.0f64, 0.2f64), (2.0, 0.1), (3.0, 0.05)] {
+                let x = (ramp * level * std.f64.sin(std.f64.TAU * 1000.0 * k * t)).to_f32()
+                s.left[i] += x
+                s.right[i] += 0.5 * x
+            }
+        }
+        let .Some(tone) = s.find_tone(1.5 * r, 1070.0) else { assert false; return }
+        assert tone.partials == [1, 2, 3]
+        let (start, end) = (tone.points[0].0 / r, tone.points[tone.points.len() - 1].0 / r)
+        assert std.f64.abs(start - 1.0) < 0.07 && std.f64.abs(end - 2.0) < 0.07
+        assert s.paint_out(Patch { points: tone.points, partials: tone.partials }) == .Done
+        let inside = (rate * 11 / 10, rate * 19 / 10)
+        for (now, was) in [(s.left.clone(), plain.left.clone()), (s.right.clone(), plain.right.clone())] {
+            let worst = std.f64.max(level_of(now, rate, 1000.0, inside.0, inside.1), std.f64.max(level_of(now, rate, 2000.0, inside.0, inside.1), level_of(now, rate, 3000.0, inside.0, inside.1)))
+            // Measured: the tone at -91 dB or less, the music changed by -44 dB, and by -24 dB with the edges of the tone.
+            assert worst < -85.0 && harm(now, was, inside.0, inside.1) < -40.0 && harm(now, was, rate * 9 / 10, rate * 21 / 10) < -20.0
+        }
+        assert s.left[..rate * 9 / 10] == plain.left[..rate * 9 / 10] && s.right[rate * 21 / 10..] == plain.right[rate * 21 / 10..]
+    }
+}
+
+test "a noise in a drawn box goes and the held chord goes on under it" {
+    let rate = 48000u64
+    let plain = Sample { rate, left: music(rate, 3.0, 0.0), right: music(rate, 3.0, 0.3) }
+    let s = plain.clone()
+    let seed = 99u64
+    let (from, to) = (62400u64, 69600u64)
+    for i in from..to {
+        seed = (seed * 48271) % 2147483647
+        let x = (0.4 * (seed.to_f64() / 1073741824.0 - 1.0) * std.f64.sin(std.f64.PI * (i - from).to_f64() / (to - from).to_f64())).to_f32()
+        s.left[i] += x
+        s.right[i] -= x
+    }
+    assert harm(s.left, plain.left, from, to) > 3.0
+    let p = area(rate, 1.3, 1.45, 0.0, 24000.0, .None)
+    assert s.paint_out(p) == .Done
+    // Measured: from 4.6 dB above the music to 14 dB below it.
+    for (now, was) in [(s.left.clone(), plain.left.clone()), (s.right.clone(), plain.right.clone())] { assert harm(now, was, from, to) < -12.0 }
+    for hz in [220.0f64, 329.63, 554.4, 880.0] { assert std.f64.abs(level_of(plain.left, rate, hz, from, to) - level_of(s.left, rate, hz, from, to)) < 2.0 }
+}
+
+test "what is outside the shape keeps every bit, and a gain turns only the shape down" {
+    let rate = 44100u64
+    let r = rate.to_f64()
+    let plain = Sample { rate, left: music(rate, 2.0, 0.0) }
+    let reach = rate / 200 + 2
+    // A free shape, a very short one, one at each end of the recording and one over all of it.
+    let shapes: [(f64, f64, Vec<(f64, f64)>); 5] = [
+        (0.8, 1.2, [(0.8 * r, 300.0), (1.0 * r, 900.0), (1.2 * r, 400.0), (1.0 * r, 200.0)])
+        (1.0, 1.003, area(rate, 1.0, 1.003, 20.0, 22050.0, .None).points)
+        (0.0, 0.2, area(rate, 0.0, 0.2, 100.0, 500.0, .None).points)
+        (1.9, 2.0, area(rate, 1.9, 2.0, 100.0, 22050.0, .None).points)
+        (0.0, 2.0, area(rate, 0.0, 2.0, 400.0, 470.0, .None).points)
+    ]
+    for (from, to, points) in shapes {
+        for gain in [Option.Some(0.1f64), .None] {
+            let s = plain.clone()
+            assert s.paint_out(Patch { points: points.clone(), gain }) == .Done
+            let a = (from * r).to_u64()
+            let b = std.num.min((to * r).to_u64() + reach, s.left.len())
+            assert s.left != plain.left && s.left[..a - std.num.min(a, reach)] == plain.left[..a - std.num.min(a, reach)] && s.left[b..] == plain.left[b..]
+            assert s.left.all({ x => x.is_finite() && x.abs() < 1.0 })
+        }
+    }
+    let s = plain.clone()
+    assert s.paint_out(area(rate, 0.5, 1.5, 400.0, 470.0, .Some(0.1))) == .Done
+    let (from, to) = (rate * 6 / 10, rate * 14 / 10)
+    let (down, next) = (level_of(s.left, rate, 440.0, from, to) - level_of(plain.left, rate, 440.0, from, to), level_of(s.left, rate, 329.63, from, to) - level_of(plain.left, rate, 329.63, from, to))
+    assert std.f64.abs(down + 20.0) < 0.2 && std.f64.abs(next) < 0.1
+}
+
+test "bad shapes and numbers are refused and change nothing" {
+    let rate = 48000u64
+    let plain = Sample { rate, left: music(rate, 1.0, 0.0) }
+    let s = plain.clone()
+    let nan = std.f64.NAN
+    let shapes: Vec<Vec<(f64, f64)>> = [[(0.0, 100.0)], [(0.0, 100.0), (9.0, 100.0)], [(5.0, 100.0), (5.0, 200.0), (5.0, 300.0)], [(0.0, nan), (100.0, 5.0), (3.0, 9.0)], [(0.0, 1.0), (1.0e9, 5.0), (3.0, 9.0)]]
+    for points in shapes {
+        assert s.paint_out(Patch { points: points.clone() }) == .Refused
+    }
+    assert s.paint_out(Patch { gain: .Some(nan), ..area(rate, 0.1, 0.2, 100.0, 200.0, .None) }) == .Refused
+    assert s.paint_out(Patch { points: [(0.0, 100.0), (900.0, 100.0)], partials: [0] }) == .Refused
+    assert s.find_tone(nan, 100.0).is_none() && s.find_tone(100.0, 1.0e9).is_none() && s.find_tone(24000.0, 9000.0).is_none()
+    assert s.left == plain.left
+    // Hiss has chance peaks everywhere, but no tone.
+    let hiss = Sample { rate, left: Vec.filled(2 * rate, 0.0) }
+    let seed = 5u64
+    for x in mut hiss.left { seed = (seed * 48271) % 2147483647; x = (0.1 * (seed.to_f64() / 1073741824.0 - 1.0)).to_f32() }
+    for i in 1..20 { assert hiss.find_tone(i.to_f64() * 4000.0, 900.0 * i.to_f64()).is_none() }
+    let long = Sample { rate, left: Vec.filled(200 * rate, 0.0) }
+    assert long.paint_out(area(rate, 0.0, 200.0, 0.0, 24000.0, .None)) == .TooLarge
+}
