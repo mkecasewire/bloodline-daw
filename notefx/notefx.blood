@@ -99,6 +99,10 @@ pub struct Effect {
     /// The arpeggiator's last part of `ARP_EVERY`, and the clock when its fade began. NaN waits for the next step.
     priv part: f64 = std.f64.NAN
     priv faded: f64 = std.f64.NAN
+    /// The harmonies of the song for `FollowChords`, the place of the present one, and its value.
+    song: Vec<(f64, u64)> = []
+    song_at: u64 = 0
+    harmony: u64 = 0
 }
 
 /// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
@@ -136,12 +140,15 @@ pub fn Effect.set(mut e: Effect, param: u32, value: f64) -> bool {
 /// no points, points out of order, and numbers that are not finite. This allocates.
 pub fn Effect.follow(mut e: Effect, all: [(u32, Vec<(f64, f64)>)]) -> bool {
     for (param, points) in all {
-        if param.to_u64() >= e.table.len() || points.is_empty() { return false }
+        let harmonies = param == SONG_HARMONY && e.kind == .FollowChords
+        if (param.to_u64() >= e.table.len() && !harmonies) || points.is_empty() || (harmonies && !valid_harmony(points)) { return false }
         for i in 0..points.len() {
             if !points[i].0.is_finite() || !points[i].1.is_finite() || (i > 0 && points[i].0 < points[i - 1].0) { return false }
         }
     }
-    e.courses = [Course { param, points: points.clone() } for (param, points) in all]
+    e.song.clear()
+    for (param, points) in all { if param == SONG_HARMONY { e.song = [(beat, value.to_u64()) for (beat, value) in points] } }
+    e.courses = [Course { param, points: points.clone() } for (param, points) in all if param != SONG_HARMONY]
     true
 }
 
@@ -168,7 +175,7 @@ priv fn Effect.value_of(e: Effect, course: u64, time: f64) -> f64 {
 }
 
 // Takes the settings that hold at a time on the clock.
-priv fn Effect.refresh(mut e: Effect, time: f64) {
+fn Effect.refresh(mut e: Effect, time: f64) {
     for i in 0..e.courses.len() {
         let value = e.value_of(i, time)
         e.values[e.courses[i].param.to_u64()] = value
@@ -215,7 +222,8 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     e.speed = time.bpm / 60.0 / e.rate
     e.origin = time.beat - e.clock
     let jumped = false
-    if e.ending || (e.playing && !time.playing) {
+    // Held keys that follow the chords go on through a stop.
+    if e.ending || (e.playing && !time.playing && e.kind != .FollowChords) {
         e.end_all(0)
         e.forget_keys()
         e.begin_again()
@@ -230,6 +238,7 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     // Where the next step is depends on the settings here, not on those before the jump.
     if jumped && e.kind == .Arpeggiator { e.refresh(e.clock) }
     e.drop_released_keys(0)
+    e.find_harmony()
 
     e.run(input, frames)
 
@@ -271,10 +280,14 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
         }
         let key_at = if next < input.len { input[next].frame } else { frames }
         let step_at = if e.keys.is_empty() { frames } else { e.frame_of(e.step_time(step), frames) }
-        now = std.num.min(std.num.min(end_at, key_at), std.num.min(start_at, step_at))
+        let change_at = std.num.max(now, e.next_harmony(frames))
+        now = std.num.min(std.num.min(std.num.min(end_at, key_at), std.num.min(start_at, step_at)), change_at)
         if now >= frames { return }
         if end_at == now {
             e.stop_voice(ends, now)
+        } else if change_at == now && !(key_at == now && !input[next].on) {
+            // After the keys that go up and before those that go down.
+            e.pass_harmony(now)
         } else if key_at == now {
             let x = input[next]
             next += 1
@@ -294,12 +307,12 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
 }
 
 // The frame of a time on the clock. Past times give 0, times after the block give `frames`.
-priv fn Effect.frame_of(e: Effect, time: f64, frames: u64) -> u64 {
+fn Effect.frame_of(e: Effect, time: f64, frames: u64) -> u64 {
     let x = (time - e.clock + ROUNDING) / e.speed
     if x < 0.0 { 0 } else if x >= frames.to_f64() { frames } else { x.to_u64() }
 }
 
-priv fn Effect.value(e: Effect, param: u32) -> f64 { e.values[param.to_u64()] }
+fn Effect.value(e: Effect, param: u32) -> f64 { e.values[param.to_u64()] }
 
 priv fn draw(seed: f64, index: u64) -> u64 {
     let z = seed.to_u64().wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
@@ -310,7 +323,7 @@ priv fn draw(seed: f64, index: u64) -> u64 {
 
 // Starts and ends
 
-priv fn Effect.start_voice(mut e: Effect, i: u64, frame: u64) {
+fn Effect.start_voice(mut e: Effect, i: u64, frame: u64) {
     let v = e.voices[i]
     let p = v.pitch.to_u64()
     // Keep room for the end of everything that sounds, this note included.
@@ -324,7 +337,7 @@ priv fn Effect.start_voice(mut e: Effect, i: u64, frame: u64) {
     e.out.push(Event { frame, pitch: v.pitch, velocity: v.velocity, on: true })
 }
 
-priv fn Effect.stop_voice(mut e: Effect, i: u64, frame: u64) {
+fn Effect.stop_voice(mut e: Effect, i: u64, frame: u64) {
     let v = e.voices[i]
     e.voices[i].used = false
     if !v.sounding { return }
@@ -349,7 +362,7 @@ priv fn Effect.end_timed(mut e: Effect) {
 }
 
 // Adds a voice, which starts at once unless it lags behind its key.
-priv fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
+fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
     for i in 0..VOICES {
         if e.voices[i].used { continue }
         e.voices[i] = Voice { used: true, sounding: false, ..v }
@@ -416,6 +429,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
             let to = pitch + e.random_move()
             if to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
         }
+        .FollowChords => e.press_fitting(v, x.frame)
     }
 }
 

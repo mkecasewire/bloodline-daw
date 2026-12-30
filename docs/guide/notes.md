@@ -183,6 +183,9 @@ selected, only those change.
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
 
+To have all notes of a track fit the chords of the song while it plays, use the effect
+**Follow the chords**. See [Chords of the song](chords.md).
+
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press

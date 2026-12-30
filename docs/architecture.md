@@ -375,6 +375,11 @@ An echo or a fixed length may go on after the last note of a track; a launcher c
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
+Follow the chords (213, `notefx/follow_chords.blood`) gets the key and the chords of the song from `session` as one more lane, with the
+number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts until the next. They reach a hand with the other words of
+`app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
+the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

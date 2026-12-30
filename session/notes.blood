@@ -329,6 +329,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if !sorted { r.sort_by { a, b => a[0].cmp(b[0]) } }
     }
     let order = if links is .Some(x) { x.order.clone() } else { [i for i in 0..rows.len()] }
+    let harmony = harmonies(p, true)
     // What comes out of the effects of each track, in beats, for its layers.
     let played: Vec<Vec<[f64; 4]>> = if links.is_some() { [[] for _ in p.tracks] } else { [] }
     let total: u64 = 0
@@ -344,7 +345,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         }
         let end = 0.0
         for r in rows[t] { end = std.f64.max(end, r[1]) }
-        let made = through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)
+        let made = through_effects(p.tracks[t].effects, p.tracks[t].lanes, harmony, rows[t], end, true)
         rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in made]
         if links is .Some(x) && x.source.contains(t) { played[t] = made }
     }
@@ -363,6 +364,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = []
     let room = MAX_NOTES
+    let harmony = harmonies(p, false)
     let links = links_of(p)
     // The place in `rows` of each cell by its row and track.
     let places: Vec<u64> = if links.is_some() { Vec.filled(p.rows.len() * p.tracks.len(), NO_ROW) } else { [] }
@@ -374,7 +376,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
         if links is .Some(all) && c.clip is .Some(x) && x.id.to_u64() >= LAYER_CELL {
             // The cell of its source comes before it.
             let from = if all.source[column] == NO_ROW { NO_ROW } else { places[line * p.tracks.len() + all.source[column]] }
-            if from != NO_ROW && p.tracks[column].layer is .Some(l) { row = through_effects(p.tracks[column].effects, [], layer_rows(l, rows[from], room), x.dur, false) }
+            if from != NO_ROW && p.tracks[column].layer is .Some(l) { row = through_effects(p.tracks[column].effects, [], harmony, layer_rows(l, rows[from], room), x.dur, false) }
         } else if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
             let xs: view Vec<notes.Note> = lists[k].notes
             let (from, to) = part(xs, x.offset, x.dur)
@@ -395,7 +397,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
                 }
                 row.push([start, end, key, velocity])
             }
-            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, [], row, x.dur, false) }
+            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, [], harmony, row, x.dur, false) }
         }
         row.truncate(std.num.min(row.len(), room))
         room -= row.len()

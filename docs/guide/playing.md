@@ -134,6 +134,7 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 
 ## When a device goes away
 

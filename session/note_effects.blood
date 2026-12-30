@@ -16,8 +16,27 @@ priv fn same_notes(a: [Device], b: [Device]) -> bool {
     [(d.id, d.params.clone()) for d in a[0..note_effects(a)] if d.on] == [(d.id, d.params.clone()) for d in b[0..note_effects(b)] if d.on]
 }
 
+// Whether a track has notes follow the chords of the song.
+priv fn follows_chords(t: Track) -> bool { t.effects.view_of().any({ d => d.on && d.kind == catalog.NOTE_FOLLOW_CHORDS }) }
+
+// The key and the chords of the song as `notefx` takes them: beats, each with what holds from there on. A cell has no place in the song
+// and so no chords.
+priv fn harmonies(p: Project, placed: bool) -> Vec<(f64, f64)> {
+    let plain = if p.key is .Some(k) { notefx.Harmony { scale: notefx.scale_bits(k.tonic, k.scale), tonic: k.tonic } } else { notefx.Harmony {} }
+    let out = [(0.0f64, plain.word())]
+    if !placed { return out }
+    for c in p.chords {
+        // The place of the last chord's end is taken by the next one if they touch.
+        if c.beat <= out[out.len() - 1].0 + TOUCH { out.truncate(out.len() - 1) }
+        out.push((c.beat, notefx.Harmony { chord: chord_bits(c), root: c.root, bass: c.bass, ..plain }.word()))
+        out.push((c.end(), plain.word()))
+    }
+    out
+}
+
 /// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
-/// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values.
+/// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values. The
+/// chords of the song come as one more lane.
 pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
     if s.held.is_empty() { words_for_hand(s.p, track) } else { words_for_hand(with_held(s.p, s.held), track) }
 }
@@ -32,7 +51,14 @@ priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
         out.push(d.kind.to_f64())
         out.push(d.params.len().to_f64())
         for x in d.params { out.push(x) }
-        out.push(lanes.count({ l => l.target == d.id }).to_f64())
+        let chords = d.kind == catalog.NOTE_FOLLOW_CHORDS
+        out.push((lanes.count({ l => l.target == d.id }) + if chords { 1 } else { 0 }).to_f64())
+        if chords {
+            let all = harmonies(p, true)
+            out.push(notefx.SONG_HARMONY.to_f64())
+            out.push(all.len().to_f64())
+            for (beat, value) in all { out.push(beat); out.push(value) }
+        }
         for l in lanes {
             if l.target != d.id { continue }
             out.push(l.param.to_f64())
@@ -62,8 +88,8 @@ priv fn longest(d: Device, courses: [(u32, Vec<(f64, f64)>)]) -> Vec<f64> {
 }
 
 // Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain, whose settings follow
-// `lanes`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
-priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
+// `lanes` and `chords`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, lanes: [Lane], chords: Vec<(f64, f64)>, rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
     let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
@@ -71,6 +97,7 @@ priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, 
         if d.on && notefx.kind_of(d.kind) is .Some(kind) {
             let courses = courses_of(lanes, d.id)
             if tails { end += kind.tail(longest(d, courses)) }
+            if d.kind == catalog.NOTE_FOLLOW_CHORDS { courses.push((notefx.SONG_HARMONY, chords.clone())) }
             xs = play_through(kind, xs, d.params, courses, 0.0, end)
         }
     }
