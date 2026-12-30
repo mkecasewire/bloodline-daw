@@ -28,10 +28,12 @@ const realtime = {
  * press('jog', signedSteps) moves the playhead.
  *
  * A parameter that begins with `pad.` is a button for the clip launcher: press(key) on the way down, get(key) for its
- * lamp, 0 to 3. learn('pad.fill') waits for the two corners of a box and gives it all places between, `pad.cell.row.column`.
+ * lamp, 0 to 3. commit(key, true) ends a single turn of a knob, which the next one may go on with. learn('pad.fill') waits for the two corners of a box and gives it all places between, `pad.cell.row.column`.
+ *
+ * `knobs` is what web/follow-knobs.js makes: it gets what no assignment takes, and everything while it learns.
  */
 export async function connectControllers(program, {
-  navigator = globalThis.navigator, surfaces = [], assignments, clock = realtime,
+  navigator = globalThis.navigator, surfaces = [], assignments, knobs, clock = realtime,
 } = {}) {
   const pairs = new Map(surfaces.map(({ input, output }) => [input, output]))
   if (pairs.size !== surfaces.length || new Set(pairs.values()).size !== pairs.size) {
@@ -45,7 +47,7 @@ export async function connectControllers(program, {
     throw Error('Could not access MIDI devices. Check MIDI permission for this site.', { cause })
   }
 
-  const controls = mappings(program, assignments)
+  const controls = mappings(program, assignments, knobs)
   const ports = new Map()
   // Lamps are only sent to boxes that have pads assigned.
   function light(id) {
@@ -191,7 +193,7 @@ function midiOutput(clock, sysex) {
 
 // Relative encoders disagree on direction and on the value for a single tick.
 // Choose the mode explicitly: the same byte can be a position or a step.
-function relativeStep(mode, value) {
+export function relativeStep(mode, value) {
   switch (mode) {
     case 'twos-complement': return value < 64 ? value : value - 128
     case 'binary-offset': return value - 64
@@ -202,7 +204,7 @@ function relativeStep(mode, value) {
 
 const FILL = 'pad.fill'
 
-function mappings(program, saved = []) {
+function mappings(program, saved = [], knobs) {
   let bindings = []
   let pending
 
@@ -262,6 +264,7 @@ function mappings(program, saved = []) {
     const channel = status & 15
     const command = status >> 4
     if (command !== 11 && command !== 9 && command !== 8) return
+    if (knobs && knobs.learning() !== null) return knobs.receive(input, [status, number, value])
     const type = command === 11 ? 'cc' : 'note'
     const down = type === 'cc' ? value >= 64 : command === 9 && value > 0
     let binding = bindings.find(b => b.matches(input, channel, type, number))
@@ -281,7 +284,7 @@ function mappings(program, saved = []) {
       binding = bind({ input, channel, type, number: base, mode, parameter })
       pending = null
     }
-    if (!binding) return
+    if (!binding) return knobs?.receive(input, [status, number, value])
 
     const { assignment: { mode, parameter }, state } = binding
     const current = program.get(parameter)
@@ -330,6 +333,7 @@ function mappings(program, saved = []) {
   }
 
   function disconnect(input) {
+    knobs?.disconnect(input)
     for (const b of bindings) if (b.assignment.input === input) b.state = {}
   }
 
@@ -345,7 +349,7 @@ function mappings(program, saved = []) {
 function edit(program, key, value) {
   program.begin(key)
   program.set(key, value)
-  program.commit(key)
+  program.commit(key, true)
 }
 
 // Mackie Control MIDI Map (buttons), and TouchMCU's Mackie Control Protocol (display and feedback).

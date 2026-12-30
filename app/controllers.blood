@@ -49,6 +49,8 @@ pub enum ControllerMsg {
     PickOut
     Pair
     Unpair
+    /// About the knobs that follow the open panel.
+    Knobs { msg: KnobsMsg }
 }
 
 /// Whether a control can be assigned to a MIDI knob or fader.
@@ -127,6 +129,7 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
             m.controllers.error = ""
             m.ask(CONTROLLER_PAIR, 0.0)
         }
+        .Knobs { msg: asked } => m.on_knobs(asked)
     }
     m.stale = true
 }
@@ -151,7 +154,7 @@ pub fn controllers_page_h(m: Model) -> f64 {
     let c = m.controllers
     let devices = c.inputs.len() + c.outputs.len()
     let rows = devices + c.assigned.len()
-    std.f64.max(290.0, 220.0 + ITEM_H * rows.to_f64())
+    std.f64.max(290.0, 220.0 + knobs_h(m) + ITEM_H * rows.to_f64())
 }
 
 /// Draws the Controllers page inside the preferences panel.
@@ -175,8 +178,9 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
         .Connected | .Learning => {
             if c.state is .Learning {
                 let target = if c.learning.is_empty() { "the selected control" } else { c.learning }
-                write(mut v, "Move a knob or fader for ${target}. The first move binds and changes nothing.", text_x, 38.0, content_w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, learning_text(c, target), text_x, 38.0, content_w, 14.0, TEXT, ui.Font.sized(11.0, 0))
                 placed(mut v, "cancel", text_x, 62.0) { mut v => button(mut v, "press", "Cancel learn", .Plain, 110.0, 24.0, false, Msg.Controllers { msg: .CancelLearn }) }
+                draw_knobs_done(mut v, m, text_x + 118.0, 62.0)
             } else {
                 write(mut v, "Connected. Right-click a volume or pan slider, a cell, Capture or Play to assign.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 placed(mut v, "disconnect", text_x, 62.0) { mut v => button(mut v, "press", "Disconnect", .Plain, 100.0, 24.0, false, Msg.Controllers { msg: .Disconnect }) }
@@ -215,6 +219,8 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
                 }
             }
             y += 32.0
+            draw_knobs(mut v, m, text_x, y, content_w)
+            y += knobs_h(m)
             draw_assigned(mut v, c, text_x, pages_w, w, y)
         }
     }
@@ -281,6 +287,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
             else if tag == 73 { inputs.push(body) }   // 'I'
             else if tag == 79 { outputs.push(body) }  // 'O'
             else if tag == 65 { assigned.push(body) } // 'A'
+            else if tag == 70 { if !m.set_follow_knobs(body) { return false } } // 'F'
             else if tag == 80 {                       // 'P'
                 if parse_pair(body) is .Some((i, o)) { pair_in = i; pair_out = o }
                 else { return false }
@@ -349,6 +356,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
         out.push("\nT\t${t.id}\t${norm_gain(t.gain)}\t${norm_pan(t.pan)}\t${mute}\t${solo}\t${armed}\t${selected}\t${meter_norm(m, 2 + 2 * i)}\t${clean_name(t.name)}")
     }
     if !p.rows.is_empty() { out.push(m.pad_lamps()) }
+    out.push(m.knob_lines())
     let owners: Vec<u32> = [t.id for t in p.tracks]
     owners.push(0)
     for id in owners { for x in m.song.macros(id) {
@@ -442,6 +450,8 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
         return true
     } else if op == 4 {
         return m.press_pad(kind, track_id, value)
+    } else if op <= 8 {
+        return m.follow_gesture(op, kind, value)
     }
     false
 }
@@ -468,7 +478,7 @@ pub fn app_control_snapshot(handle: u64, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
-/// Applies a MIDI controller gesture (op 0 begin, 1 set, 2 commit, 3 press, 4 pad). False changes nothing.
+/// Applies a MIDI controller gesture (op 0 begin, 1 set, 2 commit, 3 press, 4 pad, 5 to 8 knobs that follow). False changes nothing.
 @export("app_control_gesture")
 pub fn app_control_gesture(handle: u64, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
