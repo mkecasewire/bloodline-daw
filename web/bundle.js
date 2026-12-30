@@ -224,6 +224,11 @@ export async function writeArchive(entries, totalSize, put) {
   await put(new Blob([...await Promise.all(directory), eocdRecord(entries.length, totalSize - 22 - offset, offset)]), offset)
 }
 
+/** The folder for such files. */
+export async function packFolder() {
+  return (await navigator.storage.getDirectory()).getDirectoryHandle(PACK_FOLDER, { create: true })
+}
+
 /** Deletes packs that a closed page or an earlier download left behind. */
 export async function deleteOldPacks(folder) {
   for await (const [name, handle] of folder.entries()) {
@@ -237,8 +242,7 @@ export async function deleteOldPacks(folder) {
 
 /** Builds the archive on disk, because Chrome cannot build a Blob of more than about 500 MB. */
 async function packToFile(entries, totalSize) {
-  const root = await navigator.storage.getDirectory()
-  const folder = await root.getDirectoryHandle(PACK_FOLDER, { create: true })
+  const folder = await packFolder()
   await deleteOldPacks(folder)
   const name = `${crypto.randomUUID()}.zip`
   const handle = await folder.getFileHandle(name, { create: true })
@@ -267,11 +271,8 @@ async function packToBlob(entries, totalSize) {
   return new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
 }
 
-/** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
-export const packProject = (json, samples) => pack(PROJECT_ENTRY, json, samples)
-
-/** Packs tracks in the same way. The name of the JSON entry says what a file holds. */
-export async function pack(jsonName, json, samples) {
+/** The entries of an archive and its size, for `writeArchive`. */
+export function archive(jsonName, json, samples) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
   if (!(samples instanceof Map)) throw Error('Samples must be provided as a Map.')
 
@@ -298,7 +299,15 @@ export async function pack(jsonName, json, samples) {
   // Each name is in its local header (30 bytes) and its directory record (46 bytes). Every offset is below the total.
   const totalSize = entries.reduce((sum, { name, size }) => sum + 76 + 2 * name.length + size, 22)
   if (totalSize > MAX_ZIP_U32) throw Error('This project is too large for a .bloodline file (over 4 GB).')
+  return { entries, totalSize }
+}
 
+/** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
+export const packProject = (json, samples) => pack(PROJECT_ENTRY, json, samples)
+
+/** Packs tracks in the same way. The name of the JSON entry says what a file holds. */
+export async function pack(jsonName, json, samples) {
+  const { entries, totalSize } = archive(jsonName, json, samples)
   let storageFull = false
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
