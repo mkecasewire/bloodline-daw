@@ -10,17 +10,19 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
-import { damageBytes, damageJson, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomWave } from './damage.mjs'
+import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomWave } from './damage.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'] }
 
 // The packages behind tools/fuzz/readers.blood.
 const READERS = ['flac', 'midi', 'wave']
 const MB = 2 ** 20
 const RATE = 48000
+
+const LIVE = readFileSync(join(root, 'tools/fuzz/sample.xml'), 'utf8')
 
 export class Failure extends Error {}
 
@@ -79,7 +81,6 @@ class Instance {
     this.x = instantiate(module)
     this.beat = beat
     this.limit = limit
-    this.arity = (name) => this.x[name].length
   }
   /** Calls an export. A typed array becomes a pointer and a length, and holds what the call left there afterwards. */
   call(name, ...args) {
@@ -125,10 +126,9 @@ class App extends Instance {
     return this.call('step_surface', this.handle, this.time, kind, mods, a, b, this.header)
   }
   plan() {
-    // Version 2 asks for the material the host has; 0 means none.
-    const has = this.arity('app_plan') === 4 ? [0] : []
-    const words = new Float64Array(this.call('app_plan', this.handle, ...has, new Float64Array(0)) >>> 0)
-    this.call('app_plan', this.handle, ...has, words)
+    // 0 asks for a whole plan.
+    const words = new Float64Array(this.call('app_plan', this.handle, 0, new Float64Array(0)) >>> 0)
+    this.call('app_plan', this.handle, 0, words)
     finite('app_plan', words)
     return words
   }
@@ -142,7 +142,7 @@ class App extends Instance {
   }
   /** Imports `seconds` of a quiet tone and returns its id. */
   sample(name, seconds) {
-    const wave = Float32Array.from({ length: seconds * 8000 }, (_, i) => Math.sin(i) * Math.exp(-(i % 4000) / 2000))
+    const wave = Float32Array.from({ length: Math.floor(seconds * 8000) }, (_, i) => Math.sin(i) * Math.exp(-(i % 4000) / 2000))
     const id = this.call('app_import_begin', this.handle, new TextEncoder().encode(name), 8000, 2, wave.length)
     this.call('app_import_feed', this.handle, id, wave.slice(), wave.slice())
     return id
@@ -194,6 +194,39 @@ function project(modules, seeds) {
       const same = before[0] === after[0] && before.slice(1).every((data, i) => Buffer.compare(Buffer.from(data.buffer), Buffer.from(after[i + 1].buffer)) === 0)
       check(same, 'app_load: a refused file changed the project')
       return false
+    },
+  }
+}
+
+/** Imports a Live set the way the page does, with a tone for each file it names. */
+function ableton(modules, seeds) {
+  const text = new TextEncoder()
+  return {
+    extension: 'xml',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/<[^>]*>|[^<]+|</g) ?? [],
+    make: (r) => damageXml(r, LIVE),
+    run(bytes, beat) {
+      const app = new App(modules, beat)
+      app.load(text.encode(seeds.projects[0]))
+      const before = app.save()
+      const same = () => Buffer.compare(before, app.save()) === 0
+      if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
+        check(same(), 'app_live_open: a refused set changed the project')
+        return false
+      }
+      const json = new Uint8Array(app.call('app_live_needs', app.handle, new Uint8Array(0)) >>> 0)
+      app.call('app_live_needs', app.handle, json)
+      const { files, sources } = JSON.parse(new TextDecoder().decode(json))
+      check(app.call('app_live_found', app.handle, new Uint8Array(files.length).fill(1)), 'app_live_found: refuses one flag per file')
+      app.step()
+      // The page leaves out a file that it cannot convert; here that is one that lasts too long.
+      const ids = sources.map(({ file, map }, i) => {
+        const seconds = map.at(-1) ?? files[file].seconds
+        return i < 20 && seconds * 8000 >= 1 && seconds <= 10 ? app.sample(`File ${file}`, seconds) : 0
+      })
+      check(app.call('app_live_build', app.handle, Uint32Array.from(ids)), 'app_live_build: refuses the samples it asked for')
+      useProject(modules, app, beat)
+      return true
     },
   }
 }
@@ -278,10 +311,11 @@ const CALLS = {
     bl_meters: ['h', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
+    bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
   },
   app: {
     app_revision: ['h'],
-    app_plan: ['h', 'out64'],
+    app_plan: ['h', 'time', 'out64'],
     app_effect: ['h'],
     app_effect_arg: ['h'],
     app_transport: ['h', 'time', 'channel'],
@@ -294,6 +328,10 @@ const CALLS = {
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
+    app_live_open: ['h', 'text', 'xml'],
+    app_live_needs: ['h', 'out8'],
+    app_live_found: ['h', 'out8'],
+    app_live_build: ['h', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
@@ -315,7 +353,7 @@ const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
 const SANE = {
   h: ['h'], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
-  delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
 }
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
@@ -324,7 +362,9 @@ const WHOLE = ['id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'com
 function argument(r, kind) {
   if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
-  if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*nan'])
+  if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
+  if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
+  if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
   if (kind === 'f32') return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? 'noise' : r.pick(HOSTILE_FLOATS)}`
@@ -336,7 +376,8 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, xml: Uint8Array, map: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
   // One clip of sample 1 from the start, so that the calls in `useful` are heard.
   if (token === 'plan') return seeds.plans[1].slice()
@@ -348,7 +389,6 @@ function slice(kind, token, seeds) {
 
 function calls(name, modules, seeds) {
   const table = CALLS[name]
-  if (name === 'app' && instantiate(modules.app).app_plan.length === 4) table.app_plan = ['h', 'time', 'out64']
   const names = Object.keys(table)
   const line = (r, call) => {
     const tokens = []
@@ -397,7 +437,7 @@ function calls(name, modules, seeds) {
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (kind === 'h') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          return /^(f32|out|text|xml|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {
@@ -464,7 +504,7 @@ export function open(target, files = {}) {
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
-  return { ...{ project, plan, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
+  return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
 
 /** Valid projects and their plans. The app itself makes them, so they always have the current format. */

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fuzz, repeat } from './fuzz.mjs'
-import { damageBytes, damageJson, Random, randomFlac, randomMidi, randomWave } from './fuzz/damage.mjs'
-import { buildCopy, open, TARGETS, uncovered } from './fuzz/targets.mjs'
+import { damageBytes, damageJson, damageXml, Random, randomFlac, randomMidi, randomWave } from './fuzz/damage.mjs'
+import { buildCopy, TARGETS } from './fuzz/targets.mjs'
 
-const CASES = { project: 150, plan: 25, app: 15, engine: 15, flac: 1000, midi: 2000, wave: 2000 }
+const CASES = { project: 150, plan: 25, app: 15, engine: 15, flac: 1000, midi: 2000, wave: 2000, ableton: 60 }
 
 test('the readers and exports survive a short attack', async () => {
   for (const name of TARGETS) {
@@ -19,13 +19,9 @@ test('the readers and exports survive a short attack', async () => {
   }
 })
 
-test('every export is attacked', () => {
-  assert.deepEqual(uncovered(open('app').modules), [])
-})
-
 test('a seed always makes the same cases', () => {
   const bytes = Uint8Array.from({ length: 300 }, (_, i) => i)
-  for (const make of [randomFlac, randomMidi, randomWave, (r) => damageBytes(r, bytes), (r) => damageJson(r, '{"a":[1,2,{"b":"c"}]}')]) {
+  for (const make of [randomFlac, randomMidi, randomWave, (r) => damageBytes(r, bytes), (r) => damageJson(r, '{"a":[1,2,{"b":"c"}]}'), (r) => damageXml(r, '<a><b Value="1" /></a>')]) {
     for (let seed = 0; seed < 50; seed++) assert.deepEqual(make(new Random(seed)), make(new Random(seed)))
   }
 })

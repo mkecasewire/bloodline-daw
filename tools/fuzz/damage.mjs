@@ -110,6 +110,27 @@ export function damageJson(r, text) {
   return r.chance(0.15) ? damageBytes(r, bytes) : bytes
 }
 
+/** XML with hostile values and with elements left out, doubled and swapped, and sometimes with damaged bytes as well. */
+export function damageXml(r, text) {
+  const pieces = text.match(/<[^>]*>|[^<]+/g)
+  for (let left = 1 + r.below(5); left > 0 && pieces.length; left--) {
+    const at = r.below(pieces.length)
+    const value = r.pick([...HOSTILE_FLOATS, '', 'true', 'false', '-1', '1e999', 'x'.repeat(300), '&#0;', '&#xd800;', '&amp', '../..'])
+    const damage = [
+      () => (pieces[at] = pieces[at].replace(/"[^"]*"/, () => `"${value}"`)),
+      () => (pieces[at] = pieces[at].replace(/"[^"]*"/, () => `"${value}"`)),
+      () => (pieces[at] = pieces[at].replace(/"(-?[\d.]+)"/, (_, x) => `"${x * r.pick([-1, 0.5, 2, 1000]) + r.pick([0, 1, -1])}"`)),
+      () => pieces.splice(at, 1 + r.below(3)),
+      () => pieces.splice(at, 0, ...pieces.slice(at, at + 1 + r.below(12))),
+      () => ([pieces[at], pieces[0]] = [pieces[0], pieces[at]]),
+      () => pieces.splice(at, 0, ...Array(r.pick([1, 100, 20000])).fill('<a>')),
+    ]
+    r.pick(damage)()
+  }
+  const bytes = new TextEncoder().encode(pieces.join(''))
+  return r.chance(0.15) ? damageBytes(r, bytes) : bytes
+}
+
 /** A MIDI file built from random events with correct lengths, so that damage reaches the events themselves. */
 export function randomMidi(r) {
   const number = (n) => [n >>> 21, n >>> 14, n >>> 7, n].map((x, i) => (x & 127) | (i < 3 ? 128 : 0))
