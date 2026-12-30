@@ -251,6 +251,8 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
   const heldKeys = new Map()
 
   const audioTime = (eventMs) => toAudioTime(context, eventMs)
+  // The time at which notes are released. Asked only if something is held, as Firefox can hang on the question.
+  const releaseTime = (eventMs) => (heldKeys.size || midiState.size ? audioTime(eventMs) : 0)
 
   function emitNote(event) {
     onNote?.(event)
@@ -314,7 +316,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     }
   }
 
-  function releaseAll(time = audioTime()) {
+  function releaseAll(time = releaseTime()) {
     releaseKeyboard(time)
     releaseAllMidi(time)
   }
@@ -434,7 +436,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
     if (closed || !midiAccess) return
     const inputs = connectedInputs()
     const byId = new Map(inputs.map((port) => [String(port.id), port]))
-    const now = audioTime(eventMs)
+    const now = releaseTime(eventMs)
 
     // Release notes and detach handlers for any device that disappeared, disconnected, changed port object or is no longer selected.
     for (const [deviceId, port] of [...attachedPorts]) {
@@ -574,11 +576,11 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
   }
 
   function onBlur(event) {
-    if (!closed) releaseAll(audioTime(event?.timeStamp))
+    if (!closed) releaseAll(releaseTime(event?.timeStamp))
   }
 
   function onVisibilityChange(event) {
-    if (!closed && doc?.hidden) releaseAll(audioTime(event?.timeStamp))
+    if (!closed && doc?.hidden) releaseAll(releaseTime(event?.timeStamp))
   }
 
   if (win?.addEventListener) {
@@ -593,7 +595,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
 
   function close() {
     if (closed) return
-    releaseAll(audioTime())
+    releaseAll()
     closed = true
     if (win?.removeEventListener) {
       win.removeEventListener('keydown', onKeyDown, { capture: true })
@@ -625,7 +627,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       if (closed) return
       const next = id === null || id === undefined || id === '' || id === 'all' ? null : String(id)
       if (next === selectedId) return
-      releaseAllMidi(audioTime())
+      releaseAllMidi(releaseTime())
       selectedId = next
       syncMidiInputs(false)
     },
@@ -638,7 +640,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       if (closed) return
       const next = Boolean(on)
       if (next === keyboardOn) return
-      if (!next) releaseKeyboard(audioTime())
+      if (!next) releaseKeyboard(releaseTime())
       keyboardOn = next
       emitKeyboardState()
     },
@@ -647,7 +649,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
 
     /** Sets the computer keyboard's base octave (-1 to 9; 4 puts C4 / MIDI 60 on A). */
     setOctave(next) {
-      if (!closed) setOctaveInternal(next, audioTime())
+      if (!closed) setOctaveInternal(next, releaseTime())
     },
 
     octave: () => octave,
@@ -661,7 +663,7 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
 
     /** Releases every held and sustained note across MIDI and the computer keyboard. */
     releaseAll: () => {
-      if (!closed) releaseAll(audioTime())
+      if (!closed) releaseAll()
     },
 
     /** Releases everything held and detaches all listeners and MIDI ports. */
