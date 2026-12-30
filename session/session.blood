@@ -342,6 +342,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
     prune_keys(mut s.p)
+    check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)

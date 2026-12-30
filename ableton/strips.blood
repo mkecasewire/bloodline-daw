@@ -38,6 +38,7 @@ pub struct Device {
     pub on: bool
     pub params: Vec<Param>
     pub chains: Vec<Chain>
+    pub plugin: Option<Plugin> = .None
     /// Whether automation switches it on and off.
     pub switched: bool = false
     /// The `Strip.id` of the track its sidechain listens to, empty for none, and whether before that track's effects.
@@ -140,9 +141,11 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         }
         let name = r.doc.text(d, "UserName")
         if name.is_empty() { name = r.device_name(d) }
+        let plugin: Option<Plugin> = if kind == "PluginDevice" { read_plugin(mut r, d) } else { .None }
+        if plugin.is_some() { name = plugin_name(name) }
         let (side, side_before) = r.side(d)
         let switched = r.curve(r.doc.child(d, "On")) is .Some(e) && r.moving(e)
-        made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, switched, side, side_before })
+        made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, switched, side, side_before })
         d = r.doc.next(d)
     }
     made

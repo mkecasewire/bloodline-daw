@@ -12,7 +12,7 @@ const FRAMES_PER_SLICE = 1 << 20
 const HEADER_PCM_BYTES = 44
 const HEADER_FLOAT_BYTES = 58
 // -100 dB. What rings on below this is cut from the end of a whole-song export.
-const SILENCE = 1e-5
+export const SILENCE = 1e-5
 const MAX_WAV_BYTES = 0xffffffff
 const MAX_WAV24_FRAMES = Math.floor((MAX_WAV_BYTES - HEADER_PCM_BYTES) / 6)
 // Safety cap for non-WAV in-memory exports (about 4 hours at 48 kHz) and loop tail wraparound (5 minutes).
