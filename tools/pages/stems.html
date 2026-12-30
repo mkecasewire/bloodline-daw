@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stems · Bloodline</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#edeeee; color:#161616; font:14px system-ui,sans-serif }
+  main { margin:5vh auto; width:min(860px,96vw) }
+  header, .bar { display:flex; gap:14px; align-items:center; flex-wrap:wrap }
+  header { border-bottom:1px solid #7e8082; padding-bottom:14px }
+  strong { letter-spacing:-.04em; font-size:20px }
+  h1 { font-size:17px; font-weight:450; margin:0 }
+  .bar { padding:14px 0 }
+  button, select { padding:7px 11px; border:1px solid #8e9092; background:#fff; font:inherit }
+  label { display:flex; align-items:center; gap:8px }
+  progress { width:100%; accent-color:#2457a6 }
+</style>
+<main>
+  <header><strong>Bloodline</strong><h1>Stems of the demo loops (track 3 is muted, the loop is the second bar)</h1></header>
+  <div class="bar">
+    <label>Format <select id="bits"><option value="16">16-bit</option><option value="24" selected>24-bit</option><option value="32">32-bit float</option></select></label>
+    <label>Rate <select id="rate"><option>44100</option><option selected>48000</option></select></label>
+    <label>Range <select id="range"><option value="song">Whole song</option><option value="loop">Loop</option></select></label>
+    <label>Tracks <select id="tracks"><option value="heard">As heard</option><option value="all">All</option></select></label>
+    <label>Repeats <select id="repeats"><option>4</option><option>100</option></select></label>
+    <button id="export">Export</button>
+    <button id="cancel" disabled>Cancel</button>
+  </div>
+  <progress id="progress" max="1" value="0"></progress>
+  <p><output id="status">Build dist/engine.wasm first</output> <a id="save" hidden>Save the ZIP</a></p>
+</main>
+<script type="module">
+  import { exportStems } from '../../web/stems.js'
+  import { demoLoop, instantiate } from '../../web/wasm.js'
+  const $ = (id) => document.getElementById(id)
+  const BPM = 112
+  const names = ['Drums', 'Bass', 'Chords', 'Lead']
+  let stop
+
+  /** Four tracks that repeat their loop. */
+  function demo(module, rate, repeats) {
+    const x = instantiate(module)
+    const loops = names.map((_, i) => demoLoop(x, i, BPM, rate))
+    const bar = 240 / BPM
+    const clips = loops.flatMap(([left], track) => Array.from({ length: repeats }, (_, k) =>
+      [track, track + 1, (k * left.length) / rate, 0, left.length / rate, 1, 0, 0, 1]))
+    const tracks = names.map((_, i) => [i + 1, 0.7, (i - 1.5) / 4, i === 2 ? 0 : 1, 0, 4])
+    const plan = Float64Array.from([
+      2, BPM, 4, 0, 1, bar, 2 * bar, 1, 4, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0,
+      ...tracks.flat(), ...clips.flat(), 0, 0, 0, 0,
+    ])
+    return {
+      module, rate, plan,
+      saved: { project: { name: 'Demo', tracks: names.map((name, i) => ({ id: i + 1, name })) } },
+      sample: async (id) => ({ rate, channels: loops[id - 1] }),
+    }
+  }
+
+  $('export').onclick = async () => {
+    stop = new AbortController()
+    $('export').disabled = true
+    $('cancel').disabled = false
+    $('save').hidden = true
+    $('status').textContent = 'Exporting…'
+    try {
+      const response = await fetch('../../dist/engine.wasm')
+      if (!response.ok) throw Error('Build dist/engine.wasm first')
+      const module = await WebAssembly.compile(await response.arrayBuffer())
+      const choices = { bits: Number($('bits').value), range: $('range').value, tracks: $('tracks').value }
+      const song = demo(module, Number($('rate').value), Number($('repeats').value))
+      const start = performance.now()
+      const { file, name } = await exportStems({ ...song, ...choices }, (x) => { $('progress').value = x }, stop.signal)
+      URL.revokeObjectURL($('save').href)
+      Object.assign($('save'), { href: URL.createObjectURL(file), download: name, hidden: false })
+      $('status').textContent = `${name}, ${(file.size / 1e6).toFixed(1)} MB in ${Math.round(performance.now() - start)} ms.`
+    } catch (error) {
+      $('status').textContent = error.name === 'AbortError' ? 'Cancelled' : error.message
+    } finally {
+      $('export').disabled = false
+      $('cancel').disabled = true
+    }
+  }
+  $('cancel').onclick = () => stop.abort()
+  $('status').textContent = 'Ready'
+</script>
+</html>

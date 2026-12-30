@@ -40,7 +40,7 @@ const YIELD_BYTES = 2 * 1024 * 1024
 const YIELD_ITEMS = 32
 
 // Where packProject builds large files, in the browser's private storage. web/store.js keeps nothing there.
-const PACK_FOLDER = 'bloodline-packs'
+export const PACK_FOLDER = 'bloodline-packs'
 // An older pack may still be downloading, here or in another tab, and no browser reports when that ends.
 const PACK_KEEP_MS = 60 * 60 * 1000
 
@@ -179,7 +179,7 @@ function* wavChunks({ rate, channels }) {
 }
 
 /** Writes the archive with `put(data, position)`. A local header follows its data, when the checksum is known. */
-async function writeArchive(entries, totalSize, put) {
+export async function writeArchive(entries, totalSize, put) {
   const directory = []
   let offset = 0
   let workBytes = 0
@@ -208,7 +208,7 @@ async function writeArchive(entries, totalSize, put) {
 }
 
 /** Deletes packs that a closed page or an earlier download left behind. */
-async function deleteOldPacks(folder) {
+export async function deleteOldPacks(folder) {
   for await (const [name, handle] of folder.entries()) {
     try {
       if ((await handle.getFile()).lastModified < Date.now() - PACK_KEEP_MS) await folder.removeEntry(name)

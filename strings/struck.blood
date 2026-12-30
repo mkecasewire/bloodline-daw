@@ -1,0 +1,84 @@
+/// Ringing modes for a bar, bell or electric piano.
+namespace strings
+
+// Two samples of a damped sinusoid. Set both poles once at the strike.
+@derive(Copy)
+priv struct Partial {
+    a: f64 = 0.0
+    b: f64 = 0.0
+    x: f64 = 0.0
+    last: f64 = 0.0
+}
+
+priv struct Struck {
+    modes: [Partial; 6] = [Partial {}; 6]
+    count: u64 = 0
+}
+
+// The fundamental rings for the full note. Higher modes lose energy faster.
+priv fn partial(cycles: f64, level: f64, decay: f64) -> Partial {
+    let angle = std.f64.TAU * cycles
+    Partial { a: 2.0 * decay * std.f64.cos(angle), b: decay * decay, x: level * std.f64.sin(angle) }
+}
+
+// Ratios to the fundamental, from a free bar through a bell to a glassy chime.
+priv const WOOD: [f64; 5] = [2.756, 5.404, 8.933, 13.346, 18.64]
+priv const METAL: [f64; 5] = [2.0, 2.4, 3.01, 4.16, 5.42]
+priv const GLASS: [f64; 5] = [2.68, 4.91, 7.61, 10.93, 14.8]
+priv const BAR_LEVEL: [f64; 5] = [0.19, 0.125, 0.075, 0.045, 0.03]
+
+priv fn start_struck(mut p: Struck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
+    let pitch = hz / rate
+    p.modes[0] = partial(pitch, 0.52, 1.0)
+    p.count = 1
+    let piano = v[0] == 2.0
+    let force = velocity * (0.4 + 0.6 * v[1])
+    let bright = (0.25 + 0.75 * v[4]) * (0.2 + 0.8 * force)
+    let material = v[8]
+    let wood = std.num.max(0.0, 1.0 - material * 2.0)
+    let glass = std.num.max(0.0, material * 2.0 - 1.0)
+    for i in 0u64..5 {
+        let ratio = 0.0f64
+        let level = 0.0f64
+        let seconds = 0.0f64
+        if piano {
+            // The pickup contributes even and odd harmonics. A strong strike adds
+            // a brief bark and the inharmonic bending mode of the tine.
+            let bark = velocity * force * force
+            ratio = if i == 4 { 6.27 } else { 2.0 + i.to_f64() }
+            level = match i {
+                0 => 0.075 + 0.07 * v[7]
+                1 => (0.18 - 0.07 * v[7]) * bark
+                2 => 0.05 * bark
+                3 => 0.065 * bark
+                _ => 0.09 * force
+            }
+            seconds = std.num.min(v[5], 1.6 / (1.0 + i.to_f64()))
+        } else {
+            ratio = METAL[i] + wood * (WOOD[i] - METAL[i]) + glass * (GLASS[i] - METAL[i])
+            level = BAR_LEVEL[i]
+            seconds = v[5] * (1.3 - 1.15 * wood - 0.5 * glass) / (1.0 + 0.6 * i.to_f64())
+        }
+        let cycles = pitch * ratio
+        if cycles >= 0.48 { break }
+        let rolloff = std.num.min(1.0, (0.48 - cycles) / 0.06)
+        let sharp = 1.0 - 0.2 * i.to_f64() * (1.0 - v[2])
+        let decay = std.f64.exp(std.f64.ln(0.001) / (rate * seconds))
+        p.modes[i + 1] = partial(cycles, level * bright * sharp * rolloff, decay)
+        p.count += 1
+    }
+}
+
+@inline
+priv fn next_struck(mut p: Struck) -> f64 {
+    let sample = 0.0f64
+    for i in 0..p.count {
+        let m = p.modes[i]
+        sample += m.x
+        p.modes[i].x = m.a * m.x - m.b * m.last
+        p.modes[i].last = m.x
+        // The highest modes die away first. Retire them before they reach subnormal levels.
+        if i > 0 && i + 1 == p.count && m.x.abs() + m.last.abs() < 1.0e-15 { p.count -= 1 }
+    }
+    sample
+}

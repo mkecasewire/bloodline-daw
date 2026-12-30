@@ -57,10 +57,10 @@ priv fn place(mut p: Project, move placed: Vec<Clip>) {
 
 priv fn picked(p: Project, ids: [u32]) -> Vec<Clip> { [c.clone() for c in p.clips if has(ids, c.id)] }
 
-/// Places a whole sample on a track at a beat. `.None` if the track or sample is unknown, the sample is still
-/// being fed, or the beat is outside 0 to `MAX_BEATS`.
+/// Places a whole sample on a track at a beat. `.None` for a group, a return, an unknown track or sample, a sample still
+/// being fed, or a beat outside 0 to `MAX_BEATS`.
 pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> Option<u32> {
-    if track_index(s.p, track).is_none() || !within(start, 0.0, MAX_BEATS) { return .None }
+    if kind_of(s.p, track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) { return .None }
     let .Some(k) = sample_index(s.samples, sample) else { return .None }
     if !s.samples[k].complete() { return .None }
     let name = s.samples[k].name.clone()
@@ -72,7 +72,8 @@ pub fn Session.add_clip(mut s: Session, track: u32, sample: u32, start: f64) -> 
 }
 
 // Shifts clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-// and at the first and last track. False when it stays where it is.
+// and at the first and last track. It changes only its time if a clip would land on a group or return.
+// False when it stays where it is.
 priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool {
     let first = MAX_BEATS
     let last: f64 = 0.0
@@ -87,6 +88,9 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
     }
     let by = std.f64.clamp(beats, -first, MAX_BEATS - last)
     let rows = std.num.clamp(tracks, -top, p.tracks.len().to_i64() - 1 - bottom)
+    if group.view_of().any({ c =>
+        p.tracks[((track_index(p, c.track) ?? 0).to_i64() + rows).to_u64()].kind != TRACK
+    }) { rows = 0 }
     if by == 0.0 && rows == 0 { return false }
     for c in mut group {
         c.start = std.f64.min(c.start + by, MAX_BEATS)
@@ -97,7 +101,8 @@ priv fn shift(p: Project, mut group: Vec<Clip>, beats: f64, tracks: i64) -> bool
 }
 
 /// Moves clips by `beats` and by `tracks` rows, keeping their relative positions: the whole group stops at beat 0
-/// and at the first and last track. Unknown ids are ignored; false if none is known.
+/// and at the first and last track. If one would land on a group or return, only their time changes.
+/// Unknown ids are ignored; false if none is known.
 pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> bool {
     let group = picked(s.p, ids)
     if group.is_empty() || !beats.is_finite() { return false }
@@ -279,7 +284,11 @@ pub fn Session.set_fade_out(mut s: Session, id: u32, seconds: f64) -> bool {
     })
 }
 
-/// A snapshot, independent of clip and track ids. Rows and start beats are relative to the selection.
+// The tracks that can hold clips, from the top. A clipboard counts its rows in these.
+priv fn clip_rows(p: Project) -> Vec<u32> { [t.id for t in p.tracks if t.kind == TRACK] }
+
+/// A snapshot, independent of clip and track ids. Rows, which skip groups and returns, and start beats are relative to
+/// the selection.
 pub struct Clipboard {
     priv items: Vec<(u64, Clip)>
     priv range_length: Option<f64>
@@ -288,8 +297,9 @@ pub struct Clipboard {
 priv fn snapshot(p: Project, move clips: Vec<Clip>, top: u64, from: f64, length: Option<f64>) -> Option<Clipboard> {
     if clips.is_empty() { return .None }
     let items: Vec<(u64, Clip)> = []
+    let rows = clip_rows(p)
     for c in move clips {
-        let row = track_index(p, c.track) ?? top
+        let row = rows.find_index({ x => x == c.track }) ?? top
         c.start -= from
         items.push((row - top, move c))
     }
@@ -299,10 +309,11 @@ priv fn snapshot(p: Project, move clips: Vec<Clip>, top: u64, from: f64, length:
 /// Copies the selected clips relative to the earliest start and the topmost selected row.
 pub fn Session.copy_selection(s: Session, ids: [u32]) -> Option<Clipboard> {
     let group = picked(s.p, ids)
-    let top = s.p.tracks.len()
+    let rows = clip_rows(s.p)
+    let top = rows.len()
     let from = MAX_BEATS
     for c in group {
-        top = std.num.min(top, track_index(s.p, c.track) ?? top)
+        top = std.num.min(top, rows.find_index({ x => x == c.track }) ?? top)
         from = std.f64.min(from, c.start)
     }
     snapshot(s.p, move group, top, from, .None)
@@ -311,15 +322,19 @@ pub fn Session.copy_selection(s: Session, ids: [u32]) -> Option<Clipboard> {
 /// Copies the audible pieces in the range, retaining leading and trailing space.
 pub fn Session.copy_range(s: Session, tracks: [u32], from: f64, to: f64) -> Option<Clipboard> {
     if !is_range(from, to) { return .None }
-    let .Some(top) = s.p.tracks.find_index({ t => has(tracks, t.id) }) else { return .None }
+    let .Some(top) = clip_rows(s.p).find_index({ x => has(tracks, x) }) else { return .None }
     snapshot(s.p, pieces(s.p, tracks, from, to), top, from, .Some(to - from))
 }
 
-/// Pastes at the chosen track or the first one. Returns new ids and the next paste position.
+/// Pastes at the chosen track or the first one, skipping groups and returns. Returns new ids and the next paste position.
 /// Missing files are skipped. Any tracks needed below the destination share the same undo step.
 pub fn Session.paste(mut s: Session, copy: Clipboard, track: Option<u32>, at: f64) -> (Vec<u32>, f64) {
     if !within(at, 0.0, MAX_BEATS) { return ([], at) }
-    let top = if track is .Some(id) { track_index(s.p, id) ?? 0 } else { 0 }
+    let rows = clip_rows(s.p)
+    let top: u64 = 0
+    if track is .Some(id) && track_index(s.p, id) is .Some(i) {
+        for t in s.p.tracks[0..i] { if t.kind == TRACK { top += 1 } }
+    }
     let parts: Vec<Clip> = []
     let end = at
     let before = s.p.clone()
@@ -328,7 +343,7 @@ pub fn Session.paste(mut s: Session, copy: Clipboard, track: Option<u32>, at: f6
         let c = original.clone()
         c.start += at
         if c.start > MAX_BEATS || top + row >= MAX_TRACKS { s.p = before; return ([], at) }
-        while top + row >= s.p.tracks.len() {
+        while top + row >= rows.len() {
             // Build the missing rows in this edit, without cloning the project once per row.
             let index = s.p.tracks.len()
             let id = new_id(mut s.p)
@@ -336,8 +351,9 @@ pub fn Session.paste(mut s: Session, copy: Clipboard, track: Option<u32>, at: f6
                 id, name: "Track ${index + 1}", colour: (index % PALETTE_SIZE.to_u64()).to_u32()
                 gain: 1.0, pan: 0.0, mute: false, solo: false
             })
+            rows.push(id)
         }
-        c.track = s.p.tracks[top + row].id
+        c.track = rows[top + row]
         c.id = new_id(mut s.p)
         end = std.f64.max(end, c.end(s.p.bpm))
         parts.push(move c)

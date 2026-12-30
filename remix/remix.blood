@@ -1,2 +1,150 @@
 /// Rearranges the slices of a loop.
 namespace remix
+
+/// Source start and nearest grid point in frames. The first cut begins a bar.
+@derive(Copy, Eq)
+pub struct Cut {
+    pub frame: u64
+    pub grid: u64
+    pub downbeat: bool = false
+    pub strong: bool = false
+}
+
+/// One slot of a pattern. Length includes all repetitions, pitch is in semitones.
+@derive(Copy, Eq)
+pub struct Step {
+    pub slice: u64
+    pub length: u64
+    pub gain: f32 = 1.0
+    pub reverse: bool = false
+    pub pitch: i32 = 0
+    pub repeats: u64 = 1
+    pub silent: bool = false
+}
+
+/// Six ways to rearrange a loop.
+@derive(Copy, Eq)
+pub enum Mode { Shuffle, Roll, Stutter, HalfTime, Drop, Fill }
+
+/// Generator controls. Amount is a percentage.
+@derive(Copy)
+pub struct Settings {
+    pub mode: Mode = .Shuffle
+    pub amount: u64 = 70
+    pub protect: bool = true
+    pub groove: bool = true
+}
+
+
+// SplitMix64, with its own stream for each bar.
+priv fn draw(mut seed: u64, limit: u64) -> u64 {
+    seed = seed.wrapping_add(0x9e3779b97f4a7c15)
+    let z = (seed ^ (seed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
+    (z ^ (z >> 31)) % limit
+}
+
+priv fn valid(cuts: [Cut], frames: u64) -> bool {
+    if cuts.len() > 128 || frames > 4_294_967_295 { return false }
+    for i in 0..cuts.len() {
+        let c = cuts[i]
+        if c.frame >= frames || c.grid >= frames { return false }
+        if i == 0 {
+            if c.frame != 0 || c.grid != 0 { return false }
+        } else if cuts[i - 1].frame >= c.frame || cuts[i - 1].grid >= c.grid { return false }
+    }
+    true
+}
+
+priv fn locked(c: Cut, settings: Settings) -> bool {
+    settings.protect && (c.downbeat || c.strong)
+}
+
+priv fn change(mut steps: Vec<Step>, cuts: [Cut], first: u64, end: u64, seed: u64, settings: Settings) {
+    if settings.mode is .Fill && end != cuts.len() { return }
+    let rng = seed ^ first.wrapping_mul(0xd1342543de82ef95)
+    let choices: Vec<u64> = []
+    for i in first..end {
+        if locked(cuts[i], settings) || (settings.protect && i == 0) { continue }
+        if draw(mut rng, 100) >= settings.amount { continue }
+        match settings.mode {
+            .Shuffle => {
+                // Inside-out Fisher-Yates over the selected slots only.
+                choices.push(i)
+                let j = choices[draw(mut rng, choices.len())]
+                let old = steps[j].slice
+                steps[j].slice = i
+                steps[i].slice = old
+            }
+            .Roll => {
+                steps[i].repeats = if draw(mut rng, 2) == 0 { 2 } else { 4 }
+                steps[i].gain = 0.85
+            }
+            .Stutter => {
+                steps[i].slice = if i == first { first } else { i - 1 }
+                steps[i].repeats = 4 + draw(mut rng, 5)
+            }
+            .HalfTime => {
+                steps[i].slice = first + (i - first) / 2
+                steps[i].silent = (i - first) % 2 == 1
+            }
+            .Drop => { steps[i].silent = true }
+            .Fill => {
+                steps[i].slice = first + draw(mut rng, end - first)
+                steps[i].reverse = draw(mut rng, 4) == 0
+                steps[i].pitch = draw(mut rng, 13).to_i32() - 6
+                steps[i].repeats = if i + 2 >= end { 4 } else { 2 }
+            }
+        }
+    }
+}
+
+// Clamp each side independently so adjacent hits can never trade places.
+priv fn onset(cuts: [Cut], i: u64, source: u64, frames: u64, settings: Settings) -> u64 {
+    let at = cuts[i].grid
+    if settings.amount == 0 { return cuts[i].frame }
+    if !settings.groove || i == 0 || cuts[i].downbeat { return at }
+    let c = cuts[source]
+    if c.frame < c.grid {
+        return at - std.num.min(c.grid - c.frame, (at - cuts[i - 1].grid) / 3)
+    }
+    let next = if i + 1 == cuts.len() { frames } else { cuts[i + 1].grid }
+    at + std.num.min(c.frame - c.grid, (next - at) / 3)
+}
+
+/// Generate one slot per cut. At zero amount the original timing is exact.
+pub fn make(cuts: [Cut], frames: u64, seed: u64, settings: Settings) -> Option<Vec<Step>> {
+    if !valid(cuts, frames) || settings.amount > 100 { return .None }
+    let steps: Vec<Step> = []
+    for i in 0..cuts.len() { steps.push(Step { slice: i, length: 0 }) }
+    let first: u64 = 0
+    while first < cuts.len() {
+        let end = first + 1
+        while end < cuts.len() && !cuts[end].downbeat { end += 1 }
+        change(mut steps, cuts, first, end, seed, settings)
+        first = end
+    }
+    let at: u64 = 0
+    for i in 0..cuts.len() {
+        let next = if i + 1 == cuts.len() { frames } else {
+            onset(cuts, i + 1, steps[i + 1].slice, frames, settings)
+        }
+        steps[i].length = next - at
+        steps[i].repeats = std.num.min(steps[i].repeats, next - at)
+        at = next
+    }
+    .Some(steps)
+}
+
+/// Replace only the requested zero-based bar, retaining edits elsewhere.
+pub fn another(steps: [Step], cuts: [Cut], frames: u64, bar: u64, seed: u64, settings: Settings) -> Option<Vec<Step>> {
+    if steps.len() != cuts.len() { return .None }
+    let result = make(cuts, frames, seed, settings)?
+    let current: u64 = 0
+    for i in 0..cuts.len() {
+        if i > 0 && cuts[i].downbeat { current += 1 }
+        if current != bar { result[i] = steps[i] }
+    }
+    if cuts.is_empty() || current < bar { return .None }
+    .Some(result)
+}

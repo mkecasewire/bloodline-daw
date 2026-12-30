@@ -1,0 +1,236 @@
+namespace fx
+
+/// Local minima below `threshold` in the 1 ms RMS envelope, returning their timestamps in seconds.
+priv fn phaser_test_notch_minima(xs: [f32], rate: f64, threshold: f64) -> Vec<f64> {
+    let win: u64 = 48
+    let env: Vec<f64> = []
+    for m in 20..(xs.len() / win) {
+        env.push(std.f64.sqrt(power(xs[m * win..(m + 1) * win]) / win.to_f64()))
+    }
+    let out: Vec<f64> = []
+    let last_idx: u64 = 0
+    let have_last = false
+    for k in 1..(env.len() - 1) {
+        if env[k] < threshold && env[k] <= env[k - 1] && env[k] < env[k + 1] {
+            if !have_last || k - last_idx > 50 {
+                out.push(((k + 20) * win).to_f64() / rate)
+                last_idx = k
+                have_last = true
+            }
+        }
+    }
+    out
+}
+
+/// Measures LFO rate in Hz directly from periodic notch dips of a probe sine at the top of the 4-stage sweep.
+priv fn phaser_test_measure_rate(xs: [f32], rate: f64) -> f64 {
+    let mins = phaser_test_notch_minima(xs, rate, 0.15)
+    assert mins.len() >= 3
+    (mins.len() - 1).to_f64() / (mins[mins.len() - 1] - mins[0])
+}
+
+/// Minimum and maximum RMS envelope over windows of `win` frames, skipping the first `skip_wins` windows.
+priv fn phaser_test_env_minmax(xs: [f32], win: u64, skip_wins: u64) -> (f64, f64) {
+    let lo: f64 = 1.0e9
+    let hi: f64 = 0.0
+    for m in skip_wins..(xs.len() / win) {
+        let rms = std.f64.sqrt(power(xs[m * win..(m + 1) * win]) / win.to_f64())
+        if rms < lo { lo = rms }
+        if rms > hi { hi = rms }
+    }
+    (lo, hi)
+}
+
+test "static phaser places an exact notch at Center across rates and keeps unity all-pass magnitude" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for center in [350.0f64, 700.0, 1800.0] {
+            let d = device(PHASER, rate.to_f32(), [
+                (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+                (PHASER_CENTER, center), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0),
+            ])
+            let (l, r) = both(mut d, impulse(4096))
+            assert l == r
+            // Six first-order all-pass stages hit -3*pi/2 * 2 = -3*pi at Center, cancelling dry exactly.
+            assert spectrum_at(l, center, rate) < 1.0e-3
+            assert spectrum_at(l, 20.0, rate) > 0.9
+        }
+    }
+    // Pure wet (Mix = 100%, Feedback = 0%) is strictly unity-gain all-pass at every frequency.
+    let ap = device(PHASER, RATE, [
+        (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 0.0), (PHASER_CENTER, 700.0),
+        (PHASER_STAGES, PHASER_12.to_f64()), (PHASER_MIX, 100.0),
+    ])
+    let (l, _) = both(mut ap, impulse(4096))
+    for hz in [100.0f64, 700.0, 2500.0, 8000.0] {
+        assert (spectrum_at(l, hz, 48_000.0) - 1.0).abs() < 0.005
+    }
+}
+
+test "stage counts 4, 6, 8 and 12 produce N/2 notches and crossfade without clicks" {
+    let imp = impulse(2048)
+    for c in [(PHASER_4, 2u64), (PHASER_6, 3), (PHASER_8, 4), (PHASER_12, 6)] {
+        let (stage_choice, want) = c
+        let d = device(PHASER, RATE, [
+            (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+            (PHASER_CENTER, 1000.0), (PHASER_STAGES, stage_choice.to_f64()), (PHASER_MIX, 50.0),
+        ])
+        let (l, _) = both(mut d, imp)
+        let mags: Vec<f64> = Vec.with_capacity(240)
+        for k in 0..240u64 {
+            let hz = 40.0 * std.f64.pow(18_000.0 / 40.0, k.to_f64() / 239.0)
+            mags.push(spectrum_at(l, hz, 48_000.0))
+        }
+        let notches: u64 = 0
+        for k in 1..(mags.len() - 1) {
+            if mags[k] < 0.15 && mags[k] <= mags[k - 1] && mags[k] < mags[k + 1] {
+                notches += 1
+            }
+        }
+        assert notches == want
+    }
+
+    // Switching between all stage counts while a low tone plays stays smooth and click-free.
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let left = tone.clone()
+    let right = tone.clone()
+    let d = device(PHASER, RATE, [
+        (PHASER_RATE, 0.8), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 40.0),
+        (PHASER_CENTER, 700.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    play(mut d, mut left[0..12_000], mut right[0..12_000], 128)
+    assert d.set(PHASER_STAGES.to_u32(), PHASER_12.to_f64())
+    play(mut d, mut left[12_000..24_000], mut right[12_000..24_000], 128)
+    assert d.set(PHASER_STAGES.to_u32(), PHASER_8.to_f64())
+    play(mut d, mut left[24_000..36_000], mut right[24_000..36_000], 128)
+    assert d.set(PHASER_STAGES.to_u32(), PHASER_6.to_f64())
+    play(mut d, mut left[36_000..48_000], mut right[36_000..48_000], 128)
+    let level = std.num.max(peak(left[10_000..48_000]), 0.5)
+    let corner = std.num.max(sharpest(left[10_000..48_000]), sharpest(right[10_000..48_000])) / level
+    assert corner < 0.006
+}
+
+test "phaser modulation rate matches Hz setting and beat sync across BPMs" {
+    // 4 stages at Center = 1000 Hz, Depth = 50%: upper notch touches 5495 Hz once per LFO cycle.
+    let probe = sine(192_000, 5495.0, 0.8, 48_000.0)
+    for hz in [1.0f64, 2.5, 5.0] {
+        let d = device(PHASER, RATE, [
+            (PHASER_SYNC, 0.0), (PHASER_RATE, hz), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 0.0),
+            (PHASER_SPREAD, 0.0), (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+        ])
+        let (l, _) = both(mut d, probe)
+        let got = phaser_test_measure_rate(l, 48_000.0)
+        assert (got / hz - 1.0).abs() < 0.03
+    }
+    for c in [(60.0f64, 0.5f64), (120.0, 1.0), (180.0, 1.0), (180.0, 0.5)] {
+        let (bpm, beats) = c
+        let want = bpm / (60.0 * beats)
+        let d = device(PHASER, RATE, [
+            (PHASER_SYNC, 1.0), (PHASER_BEATS, beats), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 0.0),
+            (PHASER_SPREAD, 0.0), (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+        ])
+        assert d.set_tempo(bpm)
+        let (l, _) = both(mut d, probe)
+        let got = phaser_test_measure_rate(l, 48_000.0)
+        assert (got / want - 1.0).abs() < 0.03
+    }
+    // Reset preserves tempo so beat-synced modulation keeps the set BPM.
+    let d = device(PHASER, RATE, [
+        (PHASER_SYNC, 1.0), (PHASER_BEATS, 1.0), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 0.0),
+        (PHASER_SPREAD, 0.0), (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    assert d.set_tempo(180.0)
+    let _ = both(mut d, sine(4000, 5495.0, 0.8, 48_000.0))
+    d.reset()
+    let (l, _) = both(mut d, probe)
+    let got = phaser_test_measure_rate(l, 48_000.0)
+    assert (got / 3.0 - 1.0).abs() < 0.03
+}
+
+test "phaser modulation depth widens the notch frequency excursion" {
+    // 800 samples at 48 kHz is an exact integer number of cycles for both 120 Hz (2) and 300 Hz (5).
+    let sig300 = sine(72_000, 300.0, 0.8, 48_000.0)
+    let sig120 = sine(72_000, 120.0, 0.8, 48_000.0)
+
+    let d0_a = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (l0_300, _) = both(mut d0_a, sig300)
+    let (lo0, hi0) = phaser_test_env_minmax(l0_300, 800, 5)
+    assert hi0 - lo0 < 0.005
+
+    // At 30% depth the lower notch sweeps ~246..696 Hz: catches 300 Hz deeply, does not reach 120 Hz.
+    let d30_a = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 30.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let d30_b = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 30.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (l30_300, _) = both(mut d30_a, sig300)
+    let (l30_120, _) = both(mut d30_b, sig120)
+    let (lo30_300, hi30_300) = phaser_test_env_minmax(l30_300, 800, 5)
+    let (lo30_120, _) = phaser_test_env_minmax(l30_120, 800, 5)
+    assert lo30_300 < 0.06
+    assert hi30_300 - lo30_300 > 0.30
+    assert lo30_120 > 0.30
+
+    // At 80% depth the lower notch sweeps down to ~104 Hz, now catching 120 Hz deeply as well.
+    let d80 = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 80.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (l80_120, _) = both(mut d80, sig120)
+    let (lo80_120, hi80_120) = phaser_test_env_minmax(l80_120, 800, 5)
+    assert lo80_120 < 0.06
+    assert hi80_120 - lo80_120 > 0.40
+}
+
+test "phaser stereo spread moves from identical mono to 180 degrees out of phase" {
+    let probe = sine(144_000, 5495.0, 0.8, 48_000.0)
+    let mono = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (ml, mr) = both(mut mono, probe)
+    assert ml == mr
+
+    let wide = device(PHASER, RATE, [
+        (PHASER_RATE, 2.0), (PHASER_DEPTH, 50.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 100.0),
+        (PHASER_CENTER, 1000.0), (PHASER_STAGES, PHASER_4.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (wl, wr) = both(mut wide, probe)
+    let mins_l = phaser_test_notch_minima(wl, 48_000.0, 0.15)
+    let mins_r = phaser_test_notch_minima(wr, 48_000.0, 0.15)
+    assert mins_l.len() >= 3 && mins_r.len() >= 3
+    let raw_lag = (mins_r[0] - mins_l[0]) * 2.0
+    let lag = raw_lag - std.f64.floor(raw_lag)
+    assert (lag - 0.5).abs() < 0.02
+}
+
+test "phaser feedback extends the tail and differentiates positive from negative polarity" {
+    let imp = impulse(8192)
+    let d0 = device(PHASER, RATE, [
+        (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 0.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 700.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let dp = device(PHASER, RATE, [
+        (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, 80.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 700.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let dn = device(PHASER, RATE, [
+        (PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, -80.0), (PHASER_SPREAD, 0.0),
+        (PHASER_CENTER, 700.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0),
+    ])
+    let (l0, _) = both(mut d0, imp)
+    let (lp, _) = both(mut dp, imp)
+    let (ln, _) = both(mut dn, imp)
+    // Feedback rings far longer than the zero-feedback impulse response.
+    assert power(l0[1000..]) < 1.0e-9
+    assert power(lp[1000..]) > 1.0e-4
+    assert power(ln[1000..]) > 1.0e-4
+    // Negative feedback resonates near the 700 Hz notch; positive feedback resonates between notches (1212 Hz).
+    assert db(spectrum_at(ln, 700.0, 48_000.0) / spectrum_at(lp, 700.0, 48_000.0)) > 12.0
+    assert db(spectrum_at(lp, 1212.0, 48_000.0) / spectrum_at(ln, 1212.0, 48_000.0)) > 8.0
+}
