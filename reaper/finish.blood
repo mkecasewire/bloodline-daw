@@ -1,0 +1,155 @@
+/// The last step of reading: seconds become quarter notes, and the lines of tracks find each other.
+namespace reaper
+
+priv fn is_envelope(tag: str) -> bool { tag.starts_with("<") && (tag.ends_with("ENV") || tag.ends_with("ENV2") || tag.ends_with("ENV3") || tag == "<TEMPOENVEX" || tag == "<DUALPANENVL" || tag == "<DUALPANENVL2") }
+
+priv const MAX_GAIN: f64 = 1000.0
+
+// TEMPO and its envelope can follow the items, so positions are converted only once, at the end.
+priv fn finish(move r: Reader) -> Set fails { Refused } {
+    let set = move r.set
+    for p in r.tempo.points { if p.value <= 0.0 || p.value > 1000.0 { fail refuse("invalid tempo or meter") } }
+    let tempo: Vec<RawPoint> = if r.tempo.active { r.tempo.points } else { [] }
+    let t = Timing.new(tempo, set.bpm)
+    set.bpm = t.marks[0].bpm
+    set.tempos = t.tempos()
+    set.loop_start = t.beat(set.loop_start)
+    set.loop_end = t.beat(set.loop_end)
+    if tempo.view_of().any({ p => p.shape > 1 }) { omit(mut set, "The exact way of curved tempo changes. The tempo follows them closely.") }
+    let first = bar_of(set.numerator, set.denominator)
+    if first is .Some(beats) { set.beats_per_bar = beats }
+    let odd = first.is_none()
+    for p in tempo {
+        if p.meter == 0 { continue }
+        let (above, below) = (p.meter % 65536, p.meter / 65536)
+        let beats = bar_of(above, below)
+        if beats.is_none() { odd = true }
+        if p.at == 0.0 {
+            set.numerator = above
+            set.denominator = below
+            set.beats_per_bar = beats ?? 4
+        } else if beats is .Some(n) { set.meters.push((t.beat(p.at), n)) }
+    }
+    if odd { omit(mut set, "Meter outside Bloodline's whole beats per bar.") }
+    for m in mut set.markers { m.start = t.beat(m.start) }
+
+    // The sends of each track, which the receiving tracks listed.
+    let sends: Vec<Vec<Send>> = [[] for _ in set.tracks]
+    let lost: u64 = 0
+    for i in 0..set.tracks.len() {
+        for x in std.mem.replace(mut set.tracks[i].receives, []) {
+            if x.gain == 0.0 && x.envelopes.is_empty() { continue }
+            if x.from >= sends.len() || x.from == i { lost += 1; continue }
+            let moves = Moves {}
+            for (tag, e) in x.envelopes {
+                if !e.counts() { continue }
+                if e.items { omit(mut set, "Automation items.") }
+                match tag {
+                    "<AUXVOLENV" => moves.volume = t.curve(e.points, 0.0, MAX_GAIN)
+                    "<AUXPANENV" => moves.pan = turned(t.curve(e.points, -1.0, 1.0))
+                    "<AUXMUTEENV" => moves.mute = silent(t, e.points)
+                    _ => ()
+                }
+            }
+            if x.mute { continue }
+            // The mode of its automation says what its level does beside an envelope: by itself -1, as that of the track.
+            sends[x.from].push(Send { to: i, gain: x.gain, pan: x.pan, before: x.mode != 0, moves })
+            if x.mode == 1 { omit(mut set, "Sends in front of the effects. They leave after them here.") }
+        }
+    }
+    if lost > 0 { fail refuse("a send comes from a track that is not there") }
+    for i in 0..set.tracks.len() {
+        let track = std.mem.replace(mut set.tracks[i], Track {})
+        track.sends = std.mem.replace(mut sends[i], [])
+        for c in mut track.clips { c.start = t.beat(c.start) }
+        for p in mut track.parts {
+            let end = t.beat(p.start + p.length)
+            let slip = r.slips[p.score]
+            let bpm = set.scores[p.score].bpm
+            let local = t.bpm(p.start)
+            p.start = t.beat(p.start)
+            p.length = end - p.start
+            // Its second number counts quarter notes. An old file has only the seconds.
+            if p.offset.is_nan() { p.offset = slip * (bpm ?? local) / 60.0 }
+            // Of a tempo of its own as many quarter notes pass as fit in the time of one of the project.
+            if bpm is .Some(own) { p.rate *= own / local }
+        }
+        if set.scores.view_of().any({ s => s.bpm is .Some(_) }) && t.changes() { omit(mut set, "The own tempo of MIDI items, where that of the song changes.") }
+        close_track(mut set, mut track, t)
+        set.tracks[i] = move track
+    }
+    let master = std.mem.replace(mut set.master, Track {})
+    master.gain = set.master_gain
+    master.pan = set.master_pan
+    close_track(mut set, mut master, t)
+    set.master = move master
+    share_scores(mut set)
+    move set
+}
+
+// The whole quarter notes in a bar.
+priv fn bar_of(numerator: u32, denominator: u32) -> Option<u32> {
+    let ticks = numerator * 4
+    if denominator != 0 && numerator != 0 && ticks % denominator == 0 && ticks / denominator <= 16 { .Some(ticks / denominator) } else { .None }
+}
+
+// The envelopes and effects of a track or the master.
+priv fn close_track(mut set: Set, mut track: Track, t: Timing) {
+    let chain = std.mem.replace(mut track.chain, Chain {})
+    track.effects = chain.closed(t, mut set)
+    if track.fx_off { for e in mut track.effects { e.on = false } }
+    let (gain, pan) = (track.gain, track.pan)
+    // Those after the effects win over those before them.
+    let late = false
+    for (tag, e) in std.mem.replace(mut track.envelopes, []) {
+        if !e.counts() { continue }
+        if e.items { omit(mut set, "Automation items.") }
+        if e.points.is_empty() { continue }
+        match tag.replace("<", "").replace("MASTER", "") {
+            "VOLENV2" => {
+                if track.moves.volume.len() > 0 { omit(mut set, "Volume envelopes in front of the effects.") }
+                track.moves.volume = by_fader(t.curve(e.points, 0.0, MAX_GAIN), if track.trims { gain } else { 1.0 })
+                late = true
+            }
+            "VOLENV" => if late { omit(mut set, "Volume envelopes in front of the effects.") } else {
+                track.moves.volume = by_fader(t.curve(e.points, 0.0, MAX_GAIN), gain)
+                omit(mut set, "The place of volume envelopes in front of the effects. They come after them here.")
+            }
+            "PANENV2" => track.moves.pan = shifted(turned(t.curve(e.points, -1.0, 1.0)), if track.trims { pan } else { 0.0 })
+            "MUTEENV" => track.moves.mute = silent(t, e.points)
+            "PLAYSPEEDENV" => omit(mut set, "Moves of the playback speed of the project.")
+            "PANENV" => omit(mut set, "Pan envelopes in front of the effects.")
+            "VOLENV3" => omit(mut set, "Trim volume envelopes.")
+            _ => omit(mut set, "Envelopes for the width and for two pans of a track.")
+        }
+    }
+}
+
+priv fn by_fader(move xs: Vec<Point>, gain: f64) -> Vec<Point> { [Point { value: x.value * gain, ..x } for x in xs] }
+
+priv fn shifted(move xs: Vec<Point>, pan: f64) -> Vec<Point> { [Point { value: std.f64.clamp(x.value + pan, -1.0, 1.0), ..x } for x in xs] }
+
+// Pan envelopes are upside down: 1 is left.
+priv fn turned(move xs: Vec<Point>) -> Vec<Point> { [Point { value: 0.0 - x.value, ..x } for x in xs] }
+
+// A mute envelope is 1 where the track plays and 0 where it is silent. It switches at each point.
+priv fn silent(t: Timing, points: [RawPoint]) -> Vec<Point> {
+    [Point { time: t.beat(p.at), value: if p.value < 0.5 { 1.0 } else { 0.0 } } for p in points]
+}
+
+// The events of a pool stand in its first item only. The others name it.
+priv fn share_scores(mut set: Set) {
+    let from: Vec<u64> = [i for i in 0..set.scores.len()]
+    let pools: Map<str, u64> = Map.new()
+    for i in 0..set.scores.len() {
+        let s: view Score = set.scores[i]
+        if !s.pool.is_empty() && s.length > 0.0 && !pools.contains_str(s.pool) { pools.insert(s.pool.clone(), i) }
+    }
+    let empty = false
+    for i in 0..from.len() {
+        if set.scores[i].length > 0.0 { continue }
+        if pools.get_cloned_str(set.scores[i].pool) is .Some(k) { from[i] = k } else { empty = true }
+    }
+    if empty { omit(mut set, "MIDI items without notes in the project itself.") }
+    for t in mut set.tracks { for p in mut t.parts { p.score = from[p.score] } }
+}
