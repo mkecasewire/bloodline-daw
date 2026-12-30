@@ -41,7 +41,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
-| `align/` | Blood package, not connected yet | fitting recordings together |
+| `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -782,6 +782,11 @@ Effect `154` launches cells: the host takes one request with `app_launch`, passe
 
 Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops),
 `114` looks again with `app_beats_hints` (−1 when the panel is closed); see [The Beats panel](#the-beats-panel).
+
+Line up: `109` starts aligning the selected audio clips to the first one in `web/align-worker.js` using `align.wasm`
+(`app_align_targets` gives `[ref_id, target_id...]`, `app_clip_source` reads each clip's slice, `app_align_progress` reports
+0..1, and `app_align_apply` moves the target clips in one undo step without stretching); `110` cancels the running worker;
+`111` notes completion.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.

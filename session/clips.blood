@@ -119,6 +119,34 @@ pub fn Session.move_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -
     finish(mut s, move before)
 }
 
+/// Moves each clip to its given start beat in one undo step without stretching.
+pub fn Session.set_clip_starts(mut s: Session, moves: [(u32, f64)]) -> bool {
+    if moves.is_empty() { return false }
+    let ids: Vec<u32> = []
+    let old: Vec<Clip> = []
+    let group: Vec<Clip> = []
+    let changed = false
+    for (id, beat) in moves {
+        if !beat.is_finite() || has(ids, id) { return false }
+        let .Some(i) = clip_index(s.p, id) else { return false }
+        let c = s.p.clips[i].clone()
+        let next = std.f64.clamp(beat, 0.0, MAX_BEATS)
+        if next != c.start { changed = true }
+        ids.push(id)
+        old.push(c.clone())
+        c.start = next
+        group.push(move c)
+    }
+    s.left_behind = false
+    if !changed { return true }
+    let pairs = [(old[i].clone(), group[i].clone()) for i in 0..group.len()]
+    let before = s.p.clone()
+    s.p.clips.retain { c => !has(ids, c.id) }
+    place(mut s.p, move group)
+    carry_along(mut s, before, pairs, true)
+    finish(mut s, move before)
+}
+
 /// Places copies of clips where `move_clips` would move them. Returns the new ids, or none if nothing was copied.
 pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -> Vec<u32> {
     let group = picked(s.p, ids)
