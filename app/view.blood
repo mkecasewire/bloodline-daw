@@ -129,24 +129,24 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         }
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
         if m.mixer {
-            if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED)) }
+            if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(SIGNAL)) }
             return
         }
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {
-            block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED))
+            block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(SIGNAL))
         }
         if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && m.playhead() >= c.start && m.playhead() < c.end(m.bpm()) {
             let x = DETAIL_X + std.f64.round((m.playhead() - c.start) * m.detail_zoom(c))
             arrow(mut v, x, end + 10.0)
-            block(mut v, x - 1.0, end + 19.0, 2.0, DETAIL_H - 19.0, rgb(RED))
+            block(mut v, x - 1.0, end + 19.0, 2.0, DETAIL_H - 19.0, rgb(SIGNAL))
         }
         let x = m.x_of(m.playhead())
         if x < 0.0 || x > m.timeline_w() { return }
         let at = TIMELINE_X + std.f64.round(x)
         arrow(mut v, at, RULER_Y + 19.0)
-        block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(RED))
+        block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(SIGNAL))
     }
 }
 
@@ -154,7 +154,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
 priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
     for i in 0..9 {
         let half = 5.5 * (1.0 - i.to_f64() / 9.0)
-        block(mut v, x - half, y + i.to_f64(), half * 2.0, 1.0, rgb(RED))
+        block(mut v, x - half, y + i.to_f64(), half * 2.0, 1.0, rgb(SIGNAL))
     }
 }
 

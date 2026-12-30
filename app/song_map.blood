@@ -88,7 +88,7 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     let scale = m.map_zoom()
     for row in 0..p.tracks.len() {
         let t = p.tracks[row]
-        let ink = ui.Color.mix_srgb(track_colour(t.colour), rgb(0), 0.5)
+        let ink = TrackInks.of(track_colour(t.colour)).map
         for c in p.clips {
             if c.track != t.id { continue }
             let x = std.f64.round(c.start * scale)

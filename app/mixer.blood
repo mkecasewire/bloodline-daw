@@ -223,7 +223,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
     let hue = track_colour(t.colour)
     let bg = fill(mut v, if chosen { ROW_PICKED } else if sends { PANEL } else { MAIN })
     v.stack_at("strip", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
-        block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ui.Color.mix_srgb(hue, rgb(LANE), 0.6) })
+        block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ClipInks.of(hue, true).head })
         block(mut v, w - 1.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
         // The whole strip selects its track; the controls lie above it.
         let clear = invisible(mut v)
@@ -414,10 +414,10 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
                 let high = std.f64.round(long * fader_at(level.now))
                 block(mut v, x, FADER_PAD + long - high, 6.0, high, rgb(METER_LEVEL))
                 let peak = std.f64.round(long * fader_at(level.peak))
-                if peak >= 2.0 { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if level.peak > 1.0 { RED } else { METER_PEAK })) }
+                if peak >= 2.0 { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
             }
             if over {
-                block(mut v, 0.0, 0.0, 14.0, FADER_PAD - 2.0, rgb(RED))
+                block(mut v, 0.0, 0.0, 14.0, FADER_PAD - 2.0, rgb(SIGNAL))
                 let clear = invisible(mut v)
                 v.button_box("over", "Clear the overload mark", px(16.0), px(22.0), clear, Msg.ClearOver { id })
             }

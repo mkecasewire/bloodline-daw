@@ -23,6 +23,8 @@ priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
+priv const USE_THEME: u32 = 88
+priv const USE_SIZE: u32 = 89
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -353,6 +355,14 @@ priv fn command(mut m: Model, move msg: Msg) {
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
         // These leave the panel open.
+        .UseTheme { theme } => {
+            m.menu = .Preferences { page: .Appearance }
+            m.ask(USE_THEME, theme.to_f64())
+        }
+        .UseSize { percent } => {
+            m.menu = .Preferences { page: .Appearance }
+            m.ask(USE_SIZE, percent.to_f64())
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())

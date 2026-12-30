@@ -25,6 +25,7 @@ import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
+import { createAppearance } from './appearance.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createStretches } from './stretches.js'
@@ -57,6 +58,8 @@ const EFFECT = {
   chooseFile: 25,
   openFile: 26,
   preferences: 40,
+  useTheme: 88,
+  useSize: 89,
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
@@ -114,6 +117,8 @@ const isMidi = (file) => /\.midi?$/i.test(file.name)
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
 
 const surface = document.getElementById('surface')
+const settings = openSettings()
+const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const openGuide = createGuide(document.getElementById('guide'), surface)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
@@ -325,7 +330,6 @@ const finish = createFinish({
   report: show,
   download,
 })
-const settings = openSettings()
 const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
@@ -430,6 +434,7 @@ try {
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
+  sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
@@ -610,6 +615,10 @@ function perform(effect, argument) {
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
+    case EFFECT.useTheme:
+      return appearance.useTheme(argument)
+    case EFFECT.useSize:
+      return appearance.useSize(argument)
     case EFFECT.allowOutputs:
       return settle(output.allow())
     case EFFECT.useOutput:
@@ -1642,10 +1651,18 @@ folderPicker.addEventListener('change', () => {
   enqueue(() => findAudio((wanted) => findInList(files, wanted)))
 })
 
+/** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
+function sendAppearance() {
+  if (!ui || appFailed) return
+  ui.exports.app_appearance(ui.handle, ...appearance.now())
+  ui.wake()
+}
+
 /** A pointer position in the surface's own coordinates. */
 function surfacePoint(event) {
   const box = surface.getBoundingClientRect()
-  return [event.clientX - box.left, event.clientY - box.top]
+  const scale = surface.offsetWidth / box.width
+  return [(event.clientX - box.left) * scale, (event.clientY - box.top) * scale]
 }
 
 const bringsFiles = (event) => event.dataTransfer?.types.includes('Files')

@@ -17,7 +17,8 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
-| `host.js` | field and focus colors, square corners | they were made for dark themes |
+| `host.js` | field and focus colors from the variables of `web/style.css`, square corners | they follow the theme |
+| `host.js` | the canvases have a pixel for each of the screen's when CSS scales the surface | the size of the interface can be chosen |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
