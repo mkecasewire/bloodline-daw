@@ -1,0 +1,182 @@
+/// Sampled copies, driven through the panel and what the host answers.
+namespace app;
+
+// Track A has a synth, a delay and two notes: C3 for one beat and E4 for two, at 120 bpm.
+priv fn with_synth() -> (Rig, u32) {
+    let r = Rig.new()
+    r.m.host.rate = 48000.0
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some() && r.m.song.add_effect(track, catalog.DELAY, 99).is_some()
+    assert r.m.song.add_note_clip(track, "Tune", 16.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 48 }, notes.Note { start: 1.0, length: 2.0, pitch: 64 }]).is_some()
+    r.m.on_copy_sound(.Open { track })
+    r.redraw()
+    (r, track)
+}
+
+// The host's recordings: one for each key and layer.
+priv fn Rig.recorded(mut r: Rig) -> (Vec<u32>, Vec<f64>) {
+    let .Some(run) = r.m.copying.run else { return ([], []) }
+    let ids: Vec<u32> = []
+    let rows: Vec<f64> = []
+    for key in run.keys { for layer in 0..run.layers.len() {
+        ids.push(sample(mut r.m, "A: $key", 0.5))
+        for x in [key.to_f64(), layer.to_f64(), 0.5, 0.25] { rows.push(x) }
+    } }
+    (ids, rows)
+}
+
+test "the panel offers the keys and the length that the track plays, and says how large it gets" {
+    let (r, _) = with_synth()
+    let c = r.m.copying
+    assert (c.low, c.high, c.step, c.layers) == (48, 64, 3, 3) && c.hold == 1.0
+    r.press_button("Record every 4 semitones")
+    r.press_button("Velocities 2 velocities")
+    // 48, 52, 56, 60 and 64, at 2 velocities, each 1 s with a tail of 2 s.
+    let size = r.m.copy_size()
+    assert size.notes == 10 && size.bytes == 10.0 * 3.0 * r.m.host.rate * 8.0
+    r.press_button("Make the copy")
+    assert asked(mut r) == "240:1" && r.m.copy_request().contains("\"keys\":[48,52,56,60,64],\"velocities\":[32,96],\"hold\":1.0")
+    r.redraw()
+    assert r.controls("Stop").len() == 1 && r.m.copy_text() == "Sampled copy: 0 of 10"
+}
+
+test "each key has the nearest recording, and each velocity one layer" {
+    assert copy_keys(48, 64, 3) == [48, 51, 54, 57, 60, 63] && copy_keys(48, 48, 6) == [48] && copy_keys(120, 127, 6) == [120, 126]
+    assert copy_keys(0, 3, 1) == [0, 1, 2, 3]
+    for step in COPY_STEPS {
+        let next: u32 = 0
+        for key in copy_keys(24, 100, step) {
+            let (low, high) = keys_around(key, step)
+            if next > 0 { assert low == next }
+            assert low <= key && key <= high && high - low == step - 1
+            next = high + 1
+        }
+        assert next > 100
+    }
+    for count in COPY_LAYERS {
+        let next: u32 = 0
+        let all = copy_velocities(count)
+        for i in 0..all.len() {
+            let (low, high) = layer_range(i, all.len())
+            assert low == next && low <= all[i] && all[i] <= high
+            next = high + 1
+        }
+        assert next == 128
+    }
+}
+
+test "a copy is one undo step: a new track below with the notes, and the original muted" {
+    let (r, track) = with_synth()
+    let before = r.m.song.project().to_owned()
+    r.m.copying.effects = true
+    r.m.on_copy_sound(.Start)
+    // The song goes on changing meanwhile, and the copy keeps the sound it began with.
+    assert r.m.copy_notes([0.1, 1.0, 60.0, 100.0], 3.0) && r.m.copy_progress(4, 2.0)
+    let (ids, rows) = r.recorded()
+    let steps = r.m.song.project().to_owned()
+    assert r.m.finish_copy(ids, rows) == 1
+    let p = r.m.song.project()
+    assert names(r) == "A A (sampled) B" && p.tracks[0].mute && !p.tracks[1].mute
+    // The delay is in the recordings.
+    assert p.tracks[0].effects.len() == 1 && p.tracks[1].effects.is_empty() && p.tracks[1].instrument is .Some(d) && d.kind == catalog.SAMPLED && d.samples == ids
+    let copied = [c.id for c in p.clips if c.track == p.tracks[1].id && r.m.song.clip_notes(c.id).is_some()]
+    assert copied.len() == 1 && (r.m.song.clip_notes(copied[0]) ?? []).len == 2
+    assert r.m.song.undo() && r.m.song.project().tracks == before.tracks && r.m.song.project().clips == before.clips && steps.tracks == before.tracks
+    assert r.m.song.track(track) is .Some(t) && !t.mute
+}
+
+test "without its effects the copy keeps them, and a recording plays at its own velocity as it was" {
+    let (r, _) = with_synth()
+    r.m.on_copy_sound(.Start)
+    let (ids, rows) = r.recorded()
+    let .Some(run) = r.m.copying.run else { assert false; return }
+    let zone = copy_zone(run, 0, 51, 0, 0.5, 0.25, false)
+    let v = run.layers[0].to_f64() / 127.0
+    assert std.f64.abs(zone.gain * (1.0 - 0.5 * (1.0 - v * v)) - 1.0) < 0.000001 && zone.amp.release == 0.25
+    // The lowest recording serves all keys below it, the others only those around them.
+    assert (zone.key_low, zone.key_high) == (50, 52) && copy_zone(run, 0, 48, 0, 0.5, 0.25, false).key_low == 0
+    // One channel comes from both sides at equal power.
+    assert std.f64.abs(copy_zone(run, 0, 51, 0, 0.5, 0.25, true).gain / zone.gain - std.f64.sqrt(2.0)) < 0.000001
+    assert r.m.finish_copy(ids, rows) == 1
+    let p = r.m.song.project()
+    assert [d.kind for d in p.tracks[1].effects] == [catalog.DELAY]
+}
+
+test "Stop at any moment leaves the song as it was" {
+    let (r, _) = with_synth()
+    let before = r.m.song.project().to_owned()
+    r.press_button("Make the copy")
+    let _ = asked(mut r)
+    r.redraw()
+    r.press_button("Stop")
+    assert asked(mut r) == "240:0" && r.m.copy_request().is_empty() && !r.m.copy_progress(1, 1.0) && !r.m.copy_notes([0.1, 1.0, 60.0, 100.0], 3.0)
+    assert r.m.finish_copy([1], [48.0, 0.0, 0.5, 0.5]) == 0 && r.m.song.project() == before
+    // A host that gives up, or that sends nonsense, changes nothing either.
+    r.m.on_copy_sound(.Start)
+    assert r.m.finish_copy([], []) == 0 && r.m.copying.run.is_none()
+    for bad in [[48.0f64, 0.0, std.f64.NAN, 0.5], [49.0, 0.0, 0.5, 0.5], [48.0, 99.0, 0.5, 0.5]] {
+        r.m.on_copy_sound(.Start)
+        assert r.m.finish_copy([1], bad) == 0
+    }
+    assert r.m.song.project() == before && !r.m.song.in_gesture()
+}
+
+test "a copy waits for a drag, and is of no use once its track or song is gone" {
+    let (r, track) = with_synth()
+    r.m.on_copy_sound(.Start)
+    let (ids, rows) = r.recorded()
+    r.m.song.begin()
+    assert r.m.finish_copy(ids, rows) == 2 && r.m.copying.run.is_some()
+    r.m.song.cancel()
+    assert r.m.song.delete_track(track) && r.m.finish_copy(ids, rows) == 0 && r.m.notice.starts_with("The track is gone")
+    let (other, _) = with_synth()
+    other.m.on_copy_sound(.Start)
+    let _ = asked(mut other)
+    other.m.reset_view()
+    assert asked(mut other).contains("240:0") && other.m.copying.run.is_none()
+}
+
+test "what is too large is refused before anything is made" {
+    let (r, _) = with_synth()
+    r.m.copying.low = 0
+    r.m.copying.high = 127
+    r.m.copying.step = 1
+    r.m.copying.hold = 10.0
+    r.redraw()
+    r.press_button("Make the copy")
+    assert r.m.copying.run.is_none() && r.m.copy_problem().starts_with("That is too large")
+    r.m.copying.hold = 0.1
+    r.m.copying.tail = 0.0
+    r.m.copying.layers = 8
+    assert r.m.copy_problem().starts_with("A song holds at most")
+}
+
+test "a synth on the desk needs its MIDI output and an input, which is given back" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let id = r.m.song.set_instrument(track, catalog.HARDWARE) ?? 0
+    r.m.on_copy_sound(.Open { track })
+    r.redraw()
+    assert r.m.copy_problem() == "No MIDI output is chosen."
+    assert r.m.song.set_outlet(id, session.Outlet { port: "Desk" }) && r.m.set_midi_outputs(2, std.bytes.of_str("[\"Desk\"]"))
+    assert r.m.copy_problem().starts_with("Open the input")
+    let _ = asked(mut r)
+    r.redraw()
+    r.press_button("Open the input")
+    assert asked(mut r) == "8:1"
+    r.m.input_state(INPUT_OPEN, 4)
+    r.redraw()
+    assert r.m.copy_problem().is_empty()
+    r.press_button("Channels of the input")
+    r.m.on_copy_sound(.Start)
+    assert r.m.copy_request().contains("\"way\":\"outside\"") && r.m.copy_request().contains("\"channels\":[0],") && !r.m.copy_notes([0.1, 1.0, 60.0, 100.0], 3.0)
+    // Closing the panel keeps the input for the copy, and recording waits.
+    r.key(0, 27.0)
+    r.m.record()
+    assert r.m.rec.input == INPUT_OPEN && r.m.notice.starts_with("Wait until the sampled copy")
+    let _ = asked(mut r)
+    assert r.m.finish_copy([], []) == 0
+    r.redraw()
+    r.key(0, 27.0)
+    assert asked(mut r) == "8:0" && r.m.rec.input == INPUT_CLOSED
+}

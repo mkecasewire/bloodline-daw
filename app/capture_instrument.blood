@@ -1,0 +1,681 @@
+/// "Make a sampled copy…": plays the instrument of a track note by note, and turns the recordings into a sampled instrument on
+/// a new track below. The host makes the sound; see `web/capture-instrument.js` and docs/architecture.md.
+namespace app;
+
+/// Asks the host to begin (1), or to stop (0).
+priv const COPY_SOUND: u32 = 240
+/// How many notes the panel offers for a stretch of keys, and how many levels of velocity.
+priv const COPY_STEPS: [u32; 5] = [1, 2, 3, 4, 6]
+priv const COPY_LAYERS: [u32; 6] = [1, 2, 3, 4, 6, 8]
+/// The most audio of a copy, in bytes: as much as `web/sampled.js` takes from a file.
+priv const MOST_COPY_BYTES: f64 = 536870912.0
+/// Silence before each note, and the short note for each key that tells how the sound ends, in seconds.
+priv const COPY_LEAD_S: f64 = 0.1
+priv const SHORT_NOTE_S: f64 = 0.3
+priv const LEAST_HOLD_S: f64 = 0.1
+priv const MOST_HOLD_S: f64 = 20.0
+priv const MOST_TAIL_S: f64 = 10.0
+/// The velocity of the only layer, and of the short note that is compared with it.
+priv const ONE_VELOCITY: u32 = 100
+priv const SOFT_VELOCITY: u32 = 40
+priv const COPY_W: f64 = 380.0
+priv const COPY_LABEL_W: f64 = 130.0
+
+/// What the panel asks for.
+@derive(Copy)
+pub enum CopySoundMsg {
+    /// Opens the panel for a track.
+    Open { track: u32 }
+    Step { keys: u32 }
+    Layers { count: u32 }
+    Effects
+    /// Moves a slider: the lowest key, the highest key, the length of a note or its tail.
+    Slide { index: u64, at: f64, phase: Phase }
+    Nudge { index: u64, up: bool }
+    /// Opens the input that hears a hardware synth, or takes the next choice of its channels.
+    Input
+    Channels
+    Start
+    Stop
+}
+
+/// Where the sound comes from.
+@derive(Copy, Eq)
+priv enum CopyWay { Ours, Plugin, Outside }
+
+// A copy that the host is making.
+priv struct CopyRun {
+    track: u32
+    name: str
+    way: CopyWay
+    // The effects are in the recordings.
+    baked: bool
+    keys: Vec<u32>
+    step: u32
+    layers: Vec<u32>
+    // The track by itself; nothing for a synth outside the computer.
+    source: session.Session
+    done: u32 = 0
+    // Seconds left as the host reckons, below 0 while it does not know.
+    left: f64 = -1.0
+}
+
+/// The panel and the copy under way.
+pub struct CopySound {
+    track: u32 = 0
+    low: u32 = 36
+    high: u32 = 84
+    step: u32 = 3
+    layers: u32 = 3
+    hold: f64 = 2.0
+    tail: f64 = 2.0
+    effects: bool = false
+    sliding: Option<u64> = .None
+    /// The place of the input among `copy_channels`.
+    channels: u64 = 0
+    /// The input was opened for this and is given back.
+    input: bool = false
+    run: Option<CopyRun> = .None
+}
+
+@derive(std.Json)
+priv struct CopyRequest {
+    name: str
+    // "ours", "plugin" or "outside".
+    way: str
+    track: u32
+    keys: Vec<u32>
+    // From the softest to the loudest.
+    velocities: Vec<u32>
+    hold: f64
+    tail: f64
+    lead: f64
+    // The short note of each key.
+    short_hold: f64
+    short_velocity: u32
+    // The channels of the input, counted from 0.
+    channels: Vec<u32>
+    // How much memory the recordings may take.
+    most_bytes: f64
+}
+
+priv struct CopySize { notes: u64, bytes: f64, seconds: f64 }
+
+// Choices
+
+// The keys to record. Each serves the `step` keys around it, so the last one is as high as the range needs.
+priv fn copy_keys(low: u32, high: u32, step: u32) -> Vec<u32> {
+    let keys: Vec<u32> = []
+    let at = low
+    while true {
+        keys.push(at)
+        let (_, top) = keys_around(at, step)
+        if top >= high || at + step > 127 { return keys }
+        at += step
+    }
+    keys
+}
+
+// The keys that a recording serves: as many below it as above, or one more below, which sounds better than one above.
+priv fn keys_around(key: u32, step: u32) -> (u32, u32) {
+    let low = if key > step / 2 { key - step / 2 } else { 0 }
+    (low, std.num.min(127, key + step - step / 2 - 1))
+}
+
+// The velocities that a layer serves.
+priv fn layer_range(layer: u64, count: u64) -> (u32, u32) {
+    let low = if layer == 0 { 0 } else { (127 * layer / count).to_u32() + 1 }
+    (low, (127 * (layer + 1) / count).to_u32())
+}
+
+priv fn copy_velocities(count: u32) -> Vec<u32> {
+    if count <= 1 { return [ONE_VELOCITY] }
+    [{ let (low, high) = layer_range(i, count.to_u64()); (low + high + 1) / 2 } for i in 0..count.to_u64()]
+}
+
+fn Model.copy_size(m: Model) -> CopySize {
+    let c = m.copying
+    let keys = copy_keys(c.low, c.high, c.step).len().to_f64()
+    let notes = keys * c.layers.to_f64()
+    let bytes = notes * (c.hold + c.tail) * (if m.host.rate > 0.0 { m.host.rate } else { 48000.0 }) * 8.0
+    let sound = notes * (COPY_LEAD_S + c.hold + c.tail) + keys * (COPY_LEAD_S + std.f64.min(SHORT_NOTE_S, c.hold / 2.0) + c.tail)
+    // A synth on the desk plays as fast as it does. The others are a rough guess until the first notes are done.
+    let seconds = match m.copy_way() { .Outside => sound + 0.3 * notes, .Plugin => 2.0 + (sound + 10.0 * keys) / 15.0, .Ours => 1.0 + sound / 40.0 }
+    CopySize { notes: notes.to_u64(), bytes, seconds }
+}
+
+priv fn Model.copy_way(m: Model) -> CopyWay {
+    let .Some(t) = m.song.track(m.copying.track) else { return .Ours }
+    if t.plays_outside() { return .Outside }
+    let plug = t.instrument is .Some(d) && d.kind == session.PLUGIN
+        || m.copying.effects && t.effects.view_of().any({ d => d.on && d.kind == session.PLUGIN })
+    if plug { .Plugin } else { .Ours }
+}
+
+priv fn sounding_effects(t: session.Track) -> bool { t.effects.view_of().any({ d => d.on && !catalog.is_note_effect(d.kind) }) }
+
+// Every single input of the device, and each pair, the first pair first.
+priv fn Model.copy_channels(m: Model) -> Vec<Vec<u32>> {
+    let count = std.num.min(m.rec.channels, 32)
+    let all: Vec<Vec<u32>> = []
+    let i: u32 = 0
+    while i < count {
+        if i + 1 < count { all.push([i, i + 1]) }
+        all.push([i])
+        if i + 1 < count { all.push([i + 1]) }
+        i += 2
+    }
+    all
+}
+
+/// Why the copy cannot be made now, empty if it can.
+fn Model.copy_problem(m: Model) -> str {
+    let c = m.copying
+    let .Some(t) = m.song.track(c.track) else { return "The track is gone." }
+    if m.taking() || m.cell_taking() { return stop_first("make a sampled copy") }
+    if t.kind != session.TRACK || !(t.instrument is .Some(d) && d.on) { return "The track needs an instrument that is on." }
+    if t.frozen.is_some() { return "This track is frozen. Unfreeze it first." }
+    let way = m.copy_way()
+    if way == .Outside {
+        if t.instrument is .Some(d) {
+            let why = m.outlet_problem(d)
+            if !why.is_empty() { return why }
+        }
+        if m.rec.input != INPUT_OPEN { return "Open the input that the synth is connected to." }
+        if m.clock.playing { return "Stop playback first." }
+    }
+    if way == .Plugin {
+        let chain = [d.clone() for d in t.effects if c.effects]
+        if t.instrument is .Some(d) { chain.push(d.clone()) }
+        for d in chain {
+            if !d.on || d.kind != session.PLUGIN { continue }
+            let status = m.vst.status.get(d.id) ?? 0
+            if status != 1 && status != 2 { return "${device_name(d)} is not running. Start the companion first." }
+        }
+    }
+    let size = m.copy_size()
+    if size.bytes > MOST_COPY_BYTES { return "That is too large. Take fewer keys, fewer velocities or shorter notes." }
+    if m.song.samples().len() + size.notes > session.MAX_SAMPLES { return "A song holds at most ${session.MAX_SAMPLES} recordings. Take fewer keys or velocities." }
+    ""
+}
+
+// The keys and the longest note that the track plays, and whether any clip has notes.
+priv fn Model.fit_copy(mut m: Model, track: u32) {
+    let c = CopySound { track, step: m.copying.step, layers: m.copying.layers, channels: m.copying.channels, input: m.copying.input }
+    let .Some(t) = m.song.track(track) else { return }
+    c.effects = false
+    let ids = [x.id for x in m.song.project().clips if x.track == track]
+    for x in m.song.project().cells { if x.track == track && x.clip is .Some(y) { ids.push(y.id) } }
+    let low = 127i32
+    let high = 0i32
+    let longest: f64 = 0.0
+    for id in ids {
+        for n in m.song.clip_notes(id) ?? [] {
+            low = std.num.min(low, n.pitch)
+            high = std.num.max(high, n.pitch)
+            longest = std.f64.max(longest, n.length)
+        }
+    }
+    let known = low <= high && !t.effects.view_of().any({ d => d.on && catalog.is_note_effect(d.kind) })
+    if known { c.low = low.to_u32(); c.high = high.to_u32() }
+    if t.instrument is .Some(d) && d.kind == catalog.DRUMS {
+        if !known { c.low = catalog.DRUM_FIRST; c.high = catalog.DRUM_FIRST + catalog.DRUM_PADS - 1 }
+        c.step = 1
+    } else if c.step == 1 { c.step = 3 }
+    if longest > 0.0 { c.hold = tidy_hold(longest * 60.0 / m.tempo_here().bpm) }
+    if c.hold > 8.0 { c.hold = 8.0 }
+    m.copying = c
+}
+
+priv fn tidy_hold(x: f64) -> f64 { std.f64.clamp(std.f64.round(x * 20.0) / 20.0, LEAST_HOLD_S, MOST_HOLD_S) }
+
+// Where a slider stands, from 0 to 1, and what it does at a place.
+priv fn copy_at(c: CopySound, index: u64) -> f64 {
+    match index {
+        0 => c.low.to_f64() / 127.0
+        1 => c.high.to_f64() / 127.0
+        2 => std.f64.ln(c.hold / LEAST_HOLD_S) / std.f64.ln(MOST_HOLD_S / LEAST_HOLD_S)
+        _ => std.f64.sqrt(c.tail / MOST_TAIL_S)
+    }
+}
+
+priv fn set_copy(mut c: CopySound, index: u64, to: f64) {
+    let at = std.f64.clamp(to, 0.0, 1.0)
+    let key = std.f64.round(at * 127.0).to_u32()
+    match index {
+        0 => { c.low = key; c.high = std.num.max(c.high, key) }
+        1 => { c.high = key; c.low = std.num.min(c.low, key) }
+        2 => c.hold = tidy_hold(LEAST_HOLD_S * std.f64.pow(MOST_HOLD_S / LEAST_HOLD_S, at))
+        3 => c.tail = std.f64.round(at * at * MOST_TAIL_S * 10.0) / 10.0
+        _ => ()
+    }
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_copy_sound(mut m: Model, msg: CopySoundMsg) {
+    match msg {
+        .Open { track } => {
+            m.finish_edit()
+            m.notice = ""
+            if m.copying.run.is_none() {
+                if !(m.song.track(track) is .Some(t) && t.instrument.is_some()) { m.notice = "Choose an instrument for the track first."; return }
+                if m.copying.track != track { m.fit_copy(track) }
+            }
+            m.menu = .CopySound
+        }
+        .Stop => m.stop_copy()
+        _ if m.copying.run.is_some() || !(m.menu is .CopySound) => ()
+        .Step { keys } => if COPY_STEPS.any({ x => x == keys }) { m.copying.step = keys }
+        .Layers { count } => if COPY_LAYERS.any({ x => x == count }) { m.copying.layers = count }
+        .Effects => m.copying.effects = !m.copying.effects
+        .Slide { index, at, phase } => {
+            m.copying.sliding = if phase is .Up | .Cancel { .None } else { .Some(index) }
+            if phase is .Down | .Move && at.is_finite() { set_copy(mut m.copying, index, at) }
+        }
+        .Nudge { index, up } => {
+            let by = if index < 2 { 1.0 / 127.0 } else { 0.02 }
+            set_copy(mut m.copying, index, copy_at(m.copying, index) + by * (if up { 1.0 } else { -1.0 }))
+        }
+        .Input => if !m.taking() {
+            m.copying.input = m.copying.input || m.rec.armed.is_empty()
+            m.rec.input = INPUT_OPENING
+            m.ask(INPUT, 1.0)
+        }
+        .Channels => { let n = m.copy_channels().len(); if n > 0 { m.copying.channels = (m.copying.channels + 1) % n } }
+        .Start => m.start_copy()
+    }
+}
+
+priv fn Model.start_copy(mut m: Model) {
+    let why = m.copy_problem()
+    if !why.is_empty() { m.notice = why; return }
+    let c = m.copying
+    let track = c.track
+    let way = m.copy_way()
+    let .Some(t) = m.song.track(track) else { return }
+    let baked = way != .Outside && c.effects && sounding_effects(t)
+    let name = t.name.clone()
+    let .Some(source) = (if way == .Outside { Option<session.Session>.Some(session.Session.new()) } else { m.song.source_of(track, baked) }) else {
+        m.notice = "The instrument of this track cannot be copied."
+        return
+    }
+    m.copying.run = .Some(CopyRun { track, name, way, baked, keys: copy_keys(c.low, c.high, c.step), step: c.step, layers: copy_velocities(c.layers), source })
+    m.ask(COPY_SOUND, 1.0)
+}
+
+/// Ends the copy under way. Nothing of it was in the song yet.
+pub fn Model.stop_copy(mut m: Model) {
+    if m.copying.run.is_none() { return }
+    m.copying.run = .None
+    m.ask(COPY_SOUND, 0.0)
+    m.notice = "Stopped. No sampled copy was made."
+    m.stale = true
+}
+
+/// Whether the input stays open without an armed track.
+pub fn Model.copy_listens(m: Model) -> bool { m.copying.input && (m.menu is .CopySound || m.copies_outside()) }
+
+/// Whether a synth outside the computer is being copied, which needs the input and silence.
+pub fn Model.copies_outside(m: Model) -> bool { m.copying.run is .Some(r) && r.way == .Outside }
+
+/// Gives back the input that was opened for the panel, once neither the panel nor a copy needs it.
+pub fn Model.check_copy(mut m: Model) {
+    if !m.copying.input || m.copy_listens() { return }
+    m.copying.input = false
+    if m.rec.armed.is_empty() { m.drop_input() }
+}
+
+/// Forgets the panel and the copy, because the project was replaced.
+pub fn Model.reset_copy(mut m: Model) {
+    if m.copying.run.is_some() { m.ask(COPY_SOUND, 0.0) }
+    if m.menu is .CopySound { m.menu = .None }
+    m.copying = CopySound { input: m.copying.input }
+    m.check_copy()
+}
+
+// The host
+
+/// What to record, as JSON; empty when there is nothing.
+pub fn Model.copy_request(m: Model) -> str {
+    let c = m.copying
+    let .Some(r) = c.run else { return "" }
+    let all = m.copy_channels()
+    let channels: Vec<u32> = if r.way == .Outside && !all.is_empty() { all[c.channels % all.len()].clone() } else { [] }
+    std.json.encode(CopyRequest {
+        name: r.name.clone(), way: match r.way { .Ours => "ours", .Plugin => "plugin", .Outside => "outside" }, track: r.track
+        keys: r.keys.clone(), velocities: r.layers.clone(), hold: c.hold, tail: c.tail, lead: COPY_LEAD_S
+        short_hold: std.f64.min(SHORT_NOTE_S, c.hold / 2.0), short_velocity: if r.layers.len() == 1 { SOFT_VELOCITY } else { r.layers[r.layers.len() - 1] }
+        channels, most_bytes: MOST_COPY_BYTES
+    })
+}
+
+/// Has the track by itself play notes: rows of a start and a length in seconds, a key and a velocity from 1 to 127.
+pub fn Model.copy_notes(mut m: Model, rows: [f64], seconds: f64) -> bool {
+    if m.copying.run.is_none() || rows.len() % 4 != 0 || rows.len() > 400 { return false }
+    for x in rows { if !(x >= 0.0 && x <= 3600.0) { return false } }
+    let xs: Vec<notes.Note> = []
+    for i in 0..rows.len() / 4 {
+        let row = rows[4 * i..4 * i + 4]
+        if row[2] > 127.0 || row[3] > 127.0 { return false }
+        xs.push(notes.Note { start: row[0], length: row[1], pitch: row[2].to_i32(), velocity: std.f64.max(1.0, row[3]) / 127.0 })
+    }
+    let ok = false
+    m.with_source { mut s => ok = s.play_notes(xs, seconds) }
+    ok
+}
+
+// Changes the track by itself, if there is one.
+priv fn Model.with_source(mut m: Model, change: (mut session.Session) -> ()) {
+    let held = std.mem.replace(mut m.copying.run, .None)
+    let .Some(r) = move held else { return }
+    if r.way != .Outside { change(mut r.source) }
+    m.copying.run = .Some(r)
+}
+
+/// Handles `app_copy_sound`.
+pub fn Model.copy_render(mut m: Model, device: u32, sample: u32, seconds: f64) -> bool {
+    let ok = false
+    m.with_source { mut s => ok = s.set_render(device, sample, seconds) }
+    ok
+}
+
+/// Handles `app_copy_progress`.
+pub fn Model.copy_progress(mut m: Model, done: u32, left: f64) -> bool {
+    let held = std.mem.replace(mut m.copying.run, .None)
+    let .Some(r) = move held else { return false }
+    r.done = std.num.min(done, (r.keys.len() * r.layers.len()).to_u32())
+    r.left = if left >= 0.0 && left < 360000.0 { left } else { -1.0 }
+    m.copying.run = .Some(r)
+    m.stale = true
+    true
+}
+
+/// Puts the recordings in, each a complete sample, as a sampled instrument on a new track below: one undo step. `rows` has for
+/// each its key, its layer from 0, how much the level follows velocity from 0 to 1, and in how many seconds a note that is let
+/// go falls by 60 dB. Without any it gives up. 0 if they are of no use, 1 done, 2 not now.
+pub fn Model.finish_copy(mut m: Model, samples: [u32], rows: [f64]) -> u32 {
+    if m.copying.run.is_none() { return 0 }
+    if !samples.is_empty() && (m.drag.is_some() || m.taking() || m.cell_taking() || m.song.in_gesture()) { return 2 }
+    let held = std.mem.replace(mut m.copying.run, .None)
+    let .Some(r) = move held else { return 0 }
+    m.stale = true
+    if samples.is_empty() { return 0 }
+    m.notice = "The sampled copy could not be added to the song."
+    let zones: Vec<f64> = multisample.choice_words(multisample.Choices { whole: true })
+    if rows.len() != 4 * samples.len() { return 0 }
+    for i in 0..samples.len() {
+        let .Some(x) = m.song.sample(samples[i]) else { return 0 }
+        let row = rows[4 * i..4 * i + 4]
+        if !row.all({ y => y >= 0.0 && y <= 1000.0 }) || !r.keys.contains(row[0].to_u32()) || row[1] >= r.layers.len().to_f64() { return 0 }
+        let zone = copy_zone(r, i, row[0].to_u32(), row[1].to_u64(), std.f64.min(1.0, row[2]), row[3], x.channels == 1)
+        multisample.push_zone(mut zones, zone, x.rate, .None)
+    }
+    if m.song.track(r.track).is_none() { m.notice = "The track is gone, so its sampled copy was not added."; return 0 }
+    m.song.begin()
+    let .Some(made) = m.put_copy(r, zones, samples) else {
+        m.song.cancel()
+        m.notice = "There is no room for another track with an instrument. Remove one, then try again."
+        return 0
+    }
+    m.song.commit()
+    m.heights.remove(made)
+    m.set_height(made, m.height(r.track))
+    m.notice = "The sampled copy of ${r.name} is on a new track below it. The original is muted."
+    m.prune()
+    m.list_files()
+    m.clamp_view()
+    1
+}
+
+priv fn copy_zone(r: CopyRun, recording: u64, key: u32, layer: u64, depth: f64, release: f64, mono: bool) -> multisample.Zone {
+    let (low, high) = keys_around(key, r.step)
+    // The keys beyond the range sound too, but not where each key may be another drum.
+    if r.step > 1 && key == r.keys[0] { low = 0 }
+    if r.step > 1 && key == r.keys[r.keys.len() - 1] { high = 127 }
+    let (soft, loud) = layer_range(layer, r.layers.len())
+    let zone = multisample.Zone {
+        recording, key_low: low.to_u8(), key_high: high.to_u8(), velocity_low: soft.to_u8(), velocity_high: loud.to_u8(), root: key.to_f64(), velocity_depth: depth
+    }
+    // At its own velocity the recording is as loud as it was, whatever the level follows between the layers.
+    let v = r.layers[layer].to_f64() / 127.0
+    let follows = 1.0 - depth * (1.0 - std.f64.pow(v, zone.velocity_curve))
+    // The instrument plays one channel at equal power from both sides.
+    zone.gain = std.f64.min(1000.0, (if mono { std.f64.sqrt(2.0) } else { 1.0 }) / std.f64.max(0.001, follows))
+    zone.amp.release = std.f64.clamp(release, 0.01, 60.0)
+    zone
+}
+
+priv fn Model.put_copy(mut m: Model, r: CopyRun, zones: [f64], samples: [u32]) -> Option<u32> {
+    let made = m.song.duplicate_track(r.track) ?? return .None
+    if !m.song.frozen_tracks(made).is_empty() && !m.song.unfreeze([made]) { return .None }
+    if r.baked && m.song.track(made) is .Some(t) {
+        let gone = [d.id for d in t.effects if d.on && !catalog.is_note_effect(d.kind)]
+        for id in gone { if !m.song.remove_device(id) { return .None } }
+    }
+    if m.song.set_sampled(made, zones, samples).is_none() { return .None }
+    if !m.song.rename_track(made, "${r.name} (sampled)") || !m.song.set_track_mute(made, false) || !m.song.set_track_mute(r.track, true) { return .None }
+    .Some(made)
+}
+
+/// What the status bar says while a copy is made, empty without one.
+pub fn Model.copy_text(m: Model) -> str {
+    let .Some(r) = m.copying.run else { return "" }
+    "Sampled copy: ${r.done} of ${r.keys.len() * r.layers.len()}"
+}
+
+// Drawing
+
+priv fn ask_copy(msg: CopySoundMsg) -> Msg { Msg.CopySound { msg } }
+
+/// The button in the instrument panel.
+pub fn copy_sound_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    if m.song.device(d.device).is_none() { return }
+    button(mut v, "sampled-copy", "Make a sampled copy…", .Plain, 150.0, 23.0, false, ask_copy(.Open { track: d.track }))
+    v.describe(0, "Records the instrument note by note")
+}
+
+priv fn about_time(seconds: f64) -> str {
+    if seconds < 90.0 { return "${std.f64.max(1.0, std.f64.ceil(seconds)).to_u32()} s" }
+    "${std.f64.ceil(seconds / 60.0).to_u32()} min"
+}
+
+/// The panel.
+pub fn draw_copy_sound(mut v: ui.View<Msg>, m: Model) {
+    let c = m.copying
+    let h = if c.run.is_some() { 150.0 } else if m.copy_way() == .Outside { 356.0 } else { 326.0 }
+    panel(mut v, m, (m.w - COPY_W) / 2.0, std.f64.max(40.0, (m.h - h) / 3.0), COPY_W, h) { mut v =>
+        v.col("copy", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            if c.run is .Some(r) { draw_copy_run(mut v, m, r) } else { draw_copy_choices(mut v, m) }
+        }
+    }
+}
+
+priv fn draw_copy_run(mut v: ui.View<Msg>, m: Model, r: CopyRun) {
+    let all = r.keys.len() * r.layers.len()
+    line(mut v, "title", "Making a sampled copy of ${r.name}", 14.0, ui.FACE_SEMIBOLD, TEXT)
+    line(mut v, "done", "${r.done} of ${counted(all, "note")}${if r.left >= 0.0 { ", about ${about_time(r.left)} left" } else { "" }}", 11.0, 0, TEXT)
+    v.stack("bar", ui.Box { w: .Fill, h: px(6.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON_EDGE))
+        block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(ON))
+    }
+    line(mut v, "about", if r.way == .Outside { "Leave the synth and the song alone until it is done." } else { "You can close this and go on working." }, 11.0, 0, DIM_TEXT)
+    v.space()
+    v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        v.space()
+        button(mut v, "stop", "Stop", .Plain, 80.0, 26.0, false, ask_copy(.Stop))
+        button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape)
+    }
+}
+
+priv fn draw_copy_choices(mut v: ui.View<Msg>, m: Model) {
+    let c = m.copying
+    let .Some(t) = m.song.track(c.track) else { return }
+    let outside = m.copy_way() == .Outside
+    line(mut v, "title", "Make a sampled copy of ${t.name}", 14.0, ui.FACE_SEMIBOLD, TEXT)
+    line(mut v, "about", if outside { "Records the synth note by note. The copy plays without it." } else { "Records every note. The copy costs little and plays anywhere." }, 11.0, 0, DIM_TEXT)
+    copy_slider(mut v, c, 0, "Lowest key", pitch_text(c.low.to_i32()))
+    copy_slider(mut v, c, 1, "Highest key", pitch_text(c.high.to_i32()))
+    copy_choice(mut v, "step", "Record every", "semitones", COPY_STEPS, c.step) { n => ask_copy(.Step { keys: n }) }
+    copy_choice(mut v, "layers", "Velocities", "velocities", COPY_LAYERS, c.layers) { n => ask_copy(.Layers { count: n }) }
+    copy_slider(mut v, c, 2, "Length of a note", "${short_number(c.hold, 2)} s")
+    copy_slider(mut v, c, 3, "Tail after it", "${short_number(c.tail, 1)} s")
+    v.row("effects", ui.Box { h: px(23.0), align: .Center }) { mut v =>
+        write(mut v, "Effects of the track", 0.0, 4.0, COPY_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        if outside { write(mut v, "Stay on the new track", COPY_LABEL_W, 4.0, 220.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) } else {
+            let some = sounding_effects(t)
+            value_button(mut v, "with", "Record with the effects", if !some { "It has none" } else if c.effects { "In the recordings" } else { "On the new track" }, if !some { .Off } else if c.effects { .On } else { .Plain }, 150.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask_copy(.Effects))
+        }
+    }
+    if outside { copy_input(mut v, m) }
+    let why = m.copy_problem()
+    let size = m.copy_size()
+    line(mut v, "size", "${counted(size.notes, "note")}, up to ${std.f64.ceil(size.bytes / 1000000.0).to_u32()} MB, about ${about_time(size.seconds)}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+    line(mut v, "why", why, 11.0, 0, RED)
+    v.space()
+    v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        v.space()
+        button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+        button(mut v, "start", "Make the copy", if why.is_empty() { .On } else { .Off }, 110.0, 26.0, false, ask_copy(.Start))
+        if !why.is_empty() { v.describe(ui.DISABLED, "") }
+    }
+}
+
+priv fn copy_input(mut v: ui.View<Msg>, m: Model) {
+    let r = m.rec
+    v.row("input", ui.Box { h: px(23.0), align: .Center, gap: 6.0 }) { mut v =>
+        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
+        write(mut v, "Input: ${if r.input == INPUT_OPEN { name } else if r.input == INPUT_OPENING { "waiting for permission" } else { "closed" }}", 0.0, 4.0, 218.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        let all = m.copy_channels()
+        if r.input == INPUT_OPEN && !all.is_empty() {
+            let now = all[m.copying.channels % all.len()].clone()
+            value_button(mut v, "channels", "Channels of the input", if now.len() == 2 { "${now[0] + 1} and ${now[1] + 1}" } else { "Only ${now[0] + 1}" }, .Plain, 100.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask_copy(.Channels))
+        } else { button(mut v, "open", "Open the input", .Plain, 110.0, 23.0, false, ask_copy(.Input)) }
+    }
+}
+
+// Some numbers side by side, one of them chosen.
+priv fn copy_choice(mut v: ui.View<Msg>, key: str, label: str, what: str, all: [u32], now: u32, ask: (u32) -> Msg) {
+    v.row(key, ui.Box { h: px(23.0), align: .Center }) { mut v =>
+        write(mut v, label, 0.0, 4.0, COPY_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        if what == "semitones" { write(mut v, what, COPY_W - 28.0 - 62.0, 4.0, 62.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+        group(mut v, "numbers") { mut v =>
+            for n in all {
+                value_button(mut v, "n$n", "$label $n $what", "$n", if n == now { .On } else { .Plain }, 27.0, 21.0, ui.Font.aligned(11.0, 0, .Center), ask(n))
+            }
+        }
+        if what == "semitones" { v.rect("room", ui.Box { w: px(66.0), h: px(1.0) }) }
+    }
+}
+
+// Drag the bar or use the arrow keys.
+priv fn copy_slider(mut v: ui.View<Msg>, c: CopySound, index: u64, label: str, text: str) {
+    let w = 220.0
+    let sliding = c.sliding == .Some(index)
+    let at = std.f64.clamp(copy_at(c, index), 0.0, 1.0)
+    v.row_ix(index, ui.Box { h: px(19.0) }) { mut v =>
+        write(mut v, label, 0.0, 3.0, COPY_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
+            block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
+            block(mut v, 1.0, 15.0, (w - 2.0) * at, 3.0, rgb(ON))
+            write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
+            let clear = invisible(mut v)
+            v.button_box("press", label, .Fill, .Fill, clear, ask_copy(.Nudge { index, up: true }))
+            v.describe(0, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_copy(.Nudge { index, up })) }
+            v.on_input(|move e| {
+                let to = e.x.to_f64() / w
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(ask_copy(.Slide { index, at: to, phase: .Down }))
+                    .Move => if sliding { .Send(ask_copy(.Slide { index, at: to, phase: .Move })) } else { .Pass }
+                    .Up { .. } | .Cancel => .Send(ask_copy(.Slide { index, at: to, phase: .Up }))
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
+
+// Exports
+
+/// Writes what to record as JSON if `out` is long enough; returns the bytes it needs, 0 for nothing.
+@export("app_copy_request")
+pub fn app_copy_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.copy_request(), mut out[0..len])
+}
+
+/// Has the instrument play notes by itself for `seconds`: rows of a start and a length in seconds, a key and a velocity from 1
+/// to 127. False if no copy is under way, for a hardware synth and for numbers out of range.
+@export("app_copy_notes")
+pub fn app_copy_notes(handle: u64, rows: [f64], seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.copy_notes(rows, seconds)
+}
+
+/// Writes the engine plan of those notes, or with a device that of what goes into this plugin, if `out` is long enough; returns
+/// the words it needs, 0 if there are none.
+@export("app_copy_input")
+pub fn app_copy_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    if s.model.copying.run is .Some(r) {
+        let x = r.source
+        return (if device == 0 { x.render_input(.Track { id: r.track }, mut out[0..len]) } else { x.plugin_input(device, mut out[0..len]) }).to_u32()
+    }
+    0
+}
+
+/// Writes the plugins that the notes go through, as `app_plugin_list` does.
+@export("app_copy_plugins")
+pub fn app_copy_plugins(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let list = if s.model.copying.run is .Some(r) { r.source.plugin_list() } else { "" }
+    let len = out.len()
+    copy_text(list, mut out[0..len])
+}
+
+/// Writes the settings that one of them had when the copy began, as `app_plugin_state` does.
+@export("app_copy_state")
+pub fn app_copy_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let state = ""
+    if s.model.copying.run is .Some(r) && r.source.device(device) is .Some(d) && d.plugin is .Some(p) { state = r.source.settings(p.active_state()).to_owned() }
+    let len = out.len()
+    copy_text(state, mut out[0..len])
+}
+
+/// Says that a sample holds the first `seconds` of the notes up to and including a plugin, as `app_plugin_sound` does.
+@export("app_copy_sound")
+pub fn app_copy_sound(handle: u64, device: u32, sample: u32, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.copy_render(device, sample, seconds)
+}
+
+/// Says how many notes are recorded and how many seconds the rest takes, below 0 if that is not known. False once the copy was stopped.
+@export("app_copy_progress")
+pub fn app_copy_progress(handle: u64, done: u32, left: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.copy_progress(done, left)
+}
+
+/// Ends the copy with a complete sample for each recording and four numbers for each, as in `finish_copy`, or without any. 0 if
+/// they were not used, 1 if they were, 2 to try again a little later.
+@export("app_copy_done")
+pub fn app_copy_done(handle: u64, samples: [u32], rows: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.finish_copy(samples, rows)
+}

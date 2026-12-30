@@ -74,6 +74,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .ReplaceCell => ask_replace_cell(mut v, m)
         .FlattenCells { id } => ask_flatten(mut v, m, id)
         .Capture => ask_capture(mut v, m)
+        .CopySound => draw_copy_sound(mut v, m)
         .KeepPlayed => ask_keep(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)

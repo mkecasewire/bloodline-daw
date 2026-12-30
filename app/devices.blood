@@ -496,6 +496,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     }
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        if d.instrument { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
