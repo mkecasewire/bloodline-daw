@@ -183,8 +183,11 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     v.stack("status", ui.Box { h: px(STATUS_H) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
-        write(mut v, status_text(m), 12.0, 4.0, m.w - 200.0, 15.0, DARK, font)
+        let left = if m.shows_news() { NEWS_X } else { 12.0 }
+        write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, 4.0, m.w - 188.0 - left, 15.0, DARK, font)
         write(mut v, sound_text(m.host), m.w - 172.0, 4.0, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right))
+        // Text painted after a control does not show.
+        if m.shows_news() { news_buttons(mut v) }
     }
 }
 

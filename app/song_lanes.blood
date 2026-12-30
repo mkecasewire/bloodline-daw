@@ -394,10 +394,12 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
 /// The menu of a control that can be automated.
 pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let has = m.song.lane(of).is_some()
-    let lines = if has { 2.0 } else { 1.0 } + motion_lines(m, of)
+    let learnable = can_assign_controller(of)
+    let lines = (if has { 2.0 } else { 1.0 }) + (if learnable { 1.0 } else { 0.0 }) + motion_lines(m, of)
     panel(mut v, m, x, y, 170.0, lines * ITEM_H) { mut v =>
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
         if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
+        if learnable { item(mut v, "assign", "Assign to a controller", 170.0, false, Msg.Controllers { msg: .Learn { of } }) }
         motion_items(mut v, m, of, x, y, 170.0)
     }
 }

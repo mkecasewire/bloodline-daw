@@ -360,6 +360,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Part { msg: asked } => m.on_part(asked)
@@ -425,6 +426,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
+        .Controllers { msg: action } => m.on_controllers(action)
         // These leave the panel open.
         .UseTheme { theme } => {
             m.menu = .Preferences { page: .Appearance }

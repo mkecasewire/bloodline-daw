@@ -296,6 +296,8 @@ pub enum Msg {
     /// For the panel that matches a song; see `on_match`.
     Match { action: MatchAction }
     Guide
+    /// Opens the page What is new, or only takes its line away.
+    News { read: bool }
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock sync; see `on_sync`.
@@ -312,6 +314,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
     /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
@@ -490,6 +493,7 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}
@@ -497,6 +501,8 @@ pub struct Model {
     pub copied_motion: Option<session.Motion> = .None
     pub notice: str
     pub import_progress: str = ""
+    /// What an update added, until it is read or closed.
+    pub news: str = ""
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
