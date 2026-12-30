@@ -310,6 +310,8 @@ pub struct Model {
     pub marker: f64
     /// Local to this project and independent of undo.
     pub clipboard: Option<session.Clipboard> = .None
+    /// The notes copied in the note editor.
+    pub copied_notes: Vec<notes.Note> = []
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
