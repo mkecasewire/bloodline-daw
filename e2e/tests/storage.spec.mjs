@@ -122,13 +122,16 @@ test('a second tab warns and changes nothing, and saving goes on in the first', 
     const before = await bl.onDisk()
     const saved = await bl.store.saveProject(bl.project('second', []))
     await bl.store.putSample(1, { rate: 1, channels: [new Float32Array(1)] })
-    await bl.store.clear()
-    return { before, saved, writable: bl.store.writable(), reports: bl.reports }
+    const mayWrite = bl.store.writable()
+    await bl.store.newSong()
+    return { before, saved, mayWrite, mayWriteNew: bl.store.writable(), reports: bl.reports }
   })
   expect(tried).toEqual({
     before: { name: 'first', ids: [1], lost: [] },
     saved: false,
-    writable: false,
+    mayWrite: false,
+    // A song of its own is not in anyone's way.
+    mayWriteNew: true,
     reports: [expect.stringMatching(/already open in another tab/)],
   })
   expect(await page.evaluate(() => bl.store.saveProject(bl.project('first again', [1])))).toBe(true)
