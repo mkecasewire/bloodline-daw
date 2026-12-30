@@ -67,8 +67,8 @@ priv struct Plan {
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 
-/// Seconds to the nearest frame, for a time already known to be in `0..=MAX_SECONDS`.
-priv fn to_frame(seconds: f64, rate: f64) -> u64 { (seconds * rate + 0.5).to_u64() }
+/// Bias half-frame ties slightly so start + duration and the next start round together.
+priv fn to_frame(seconds: f64, rate: f64) -> u64 { (seconds * rate + 0.5001).to_u64() }
 
 /// An exact integer in `0..=max`.
 priv fn whole(x: f64, max: u64) -> Option<u64> {
