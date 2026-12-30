@@ -5,11 +5,12 @@ import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23, importFolder: 65, stopImport: 66 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
+const FOLDERS = { importFolder: 65, stopImport: 66 }
 const LINE_PIXELS = 24
 
 const surface = document.getElementById('surface')
@@ -129,8 +130,8 @@ function perform(effect, argument) {
       return audio.stop()
     case EFFECT.seek:
       return audio.seek(argument)
-    case EFFECT.importFolder: return document.getElementById('import-folder').click()
-    case EFFECT.stopImport: return media.stop()
+    case FOLDERS.importFolder: return document.getElementById('import-folder').click()
+    case FOLDERS.stopImport: return media.stop()
     case EFFECT.chooseFiles:
       return picker.click()
     case EFFECT.exportWav: {

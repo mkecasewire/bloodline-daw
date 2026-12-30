@@ -192,19 +192,6 @@ successful autosave removes unreferenced files from IndexedDB.
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
 
-## Importing audio, folders and video
-
-Effect `65` opens the media folder input, separate from the Live set audio search. Effect `66` stops the current
-batch. `app_notice` with a leading U+001F updates the progress line and Stop button. Sending just U+001F clears
-them. Ordinary notices still use the status bar. A batch with skipped files or errors gets one scrollable report.
-
-The page calls `gather` during the drop or picker event. It queues `decodeAll` with the other host jobs. The browser
-decodes audio or a video's soundtrack. Each different sound goes into Project audio once per batch. The host uses
-the title and tempo when present and stores the audio before accepting the next file. Dropping up to four loose
-files also calls `app_import_end` at the drop point for each, reusing ids for identical sound. Choosing up to four
-loose files places them at the marker or playhead. A folder or larger selection adds no clips. Stopping keeps
-completed files and lets work already in progress finish. Only a Live set dropped on its own opens the Live importer.
-
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
@@ -218,6 +205,19 @@ completed files and lets work already in progress finish. Only a Live set droppe
 
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
+
+## Importing audio, folders and video
+
+Effect `65` opens the media folder input, separate from the Live set audio search. Effect `66` stops the current
+batch. `app_notice` with a leading U+001F updates the progress line and Stop button. Sending just U+001F clears
+them. Ordinary notices still use the status bar. A batch with skipped files or errors gets one scrollable report.
+
+The page calls `gather` during the drop or picker event. It queues `decodeAll` with the other host jobs. The browser
+decodes audio or a video's soundtrack. Each different sound goes into Project audio once per batch. The host uses
+the title and tempo when present and stores the audio before accepting the next file. Dropping up to four loose
+files also calls `app_import_end` at the drop point for each, reusing ids for identical sound. Choosing up to four
+loose files places them at the marker or playhead. A folder or larger selection adds no clips. Stopping keeps
+completed files and lets work already in progress finish. Only a Live set dropped on its own opens the Live importer.
 
 ## Host glue
 
