@@ -272,7 +272,7 @@ priv fn beat_panel(mut v: ui.View<Msg>, m: Model) {
                 v.stack("result", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_beat(mut v, m, c, pieces, wave) }
                 cut_choices(mut v, m.slicing)
                 v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    line(mut v, "far", "Change", 11.0, 0, TEXT)
+                    line(mut v, "far", "How far", 11.0, 0, TEXT)
                     group(mut v, "fars") { mut v =>
                         for i in 0..3u32 { beat_choice(mut v, FAR[i.to_u64()].0, 56.0, x.far == i, .Far { index: i }) }
                     }

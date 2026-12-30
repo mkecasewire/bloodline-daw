@@ -48,7 +48,7 @@ Right-click an audio clip and choose **New beat from this loop…**. The upper w
 the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
 clear hits.
 
-- **Change** says how far the beat may go from the loop. **A little** leaves the hits on the beat alone.
+- **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
 - **Density** leaves hits out or repeats some.
 - **Fill at the end** makes the last beats busier.
 - **Another one** makes a new beat, and **Previous** goes back. The same number with the same choices

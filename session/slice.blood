@@ -80,7 +80,7 @@ pub struct Piece {
     pub start: f64
     /// Multiplies the clip's gain.
     pub gain: f64 = 1.0
-    /// It begins with a hit. If not, a crossfade joins it to the piece it touches.
+    /// It begins with a hit. If not, and it goes on where the piece it touches stopped, a crossfade joins them.
     pub hit: bool = false
 }
 
@@ -110,7 +110,9 @@ pub fn Session.arrange_clip(mut s: Session, id: u32, track: u32, pieces: [Piece]
         if from > end + TOUCH { s.p = before; return [] }
         if !x.hit && !parts.is_empty() {
             let prev = parts.len() - 1
-            if touch(s.p, parts[prev], part) {
+            // Elsewhere a crossfade would play the start of the next hit.
+            let on = std.f64.abs(parts[prev].offset + parts[prev].dur - part.offset) <= 0.000001
+            if on && touch(s.p, parts[prev], part) {
                 parts[prev].fade_out = 0.0
                 parts[prev].cross_out = SLICE_BLEND_S
                 part.fade_in = 0.0

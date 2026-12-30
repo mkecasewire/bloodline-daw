@@ -104,9 +104,9 @@ test "pieces of a clip must follow each other inside it" {
         [Piece { inside: 0.0, dur: 1.0, start: 2.0 }, Piece { inside: 0.0, dur: 1.0, start: 2.5 }], [Piece { inside: 0.0, dur: 1.0, start: 2.0, gain: std.f64.NAN }],
     ]
     for xs in bad { assert s.arrange_clip(4, 1, xs).is_empty() && s.project() == old }
-    let good = [Piece { inside: 1.0, dur: 1.0, start: 2.0, hit: true }, Piece { inside: 0.0, dur: 1.0, start: 3.0, gain: 0.5 }, Piece { inside: 3.0, dur: 1.0, start: 5.0 }]
+    let good = [Piece { inside: 1.0, dur: 1.0, start: 2.0, hit: true }, Piece { inside: 2.0, dur: 1.0, start: 3.0 }, Piece { inside: 0.0, dur: 1.0, start: 4.0, gain: 0.5 }, Piece { inside: 3.0, dur: 1.0, start: 5.0 }]
     assert s.arrange_clip(4, 99, good).is_empty() && s.arrange_clip(99, 1, good).is_empty() && s.project() == old
-    assert s.arrange_clip(4, 1, good).len() == 3
-    assert slices_of(s) == "2.000:2.000+1.000 0.001/0.000 0.000/0.004, 3.000:1.000+1.000 0.000/0.002 0.004/0.000, 5.000:4.000+1.000 0.001/0.000 0.000/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
+    assert s.arrange_clip(4, 1, good).len() == 4
+    assert slices_of(s) == "2.000:2.000+1.000 0.001/0.000 0.000/0.004, 3.000:3.000+1.000 0.000/0.002 0.004/0.000, 4.000:1.000+1.000 0.001/0.002 0.000/0.000, 5.000:4.000+1.000 0.001/0.000 0.000/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
     assert s.undo() && s.project() == old
 }
