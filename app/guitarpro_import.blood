@@ -6,7 +6,7 @@ namespace app;
 pub fn Model.import_guitarpro(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
     if !can_import_notes(mut m, x, y, "import a Guitar Pro file") { return false }
     let read = guitarpro.read(bytes) catch { guitarpro.Refused { reason } => { m.notice = "$name was not imported. $reason"; return false } }
-    place_song(mut m, name, read.song, read.left_out, x, y)
+    place_song(mut m, name, read.song.clone(), read.left_out, x, y)
 }
 
 /// Imports a Guitar Pro file at a place on the lanes, or at the start marker for a negative one.

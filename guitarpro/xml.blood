@@ -5,7 +5,7 @@ priv const MAX_NODES: u64 = 2_000_000
 priv const MAX_DEPTH: u64 = 64
 
 @derive(Copy)
-priv struct Node { name: u32, name_end: u32, end: u32, text: u32, text_end: u32, plain: bool, child: u32, next: u32 }
+priv struct Node { name: u32, name_end: u32, end: u32, close: u32, text: u32, text_end: u32, plain: bool, child: u32, next: u32 }
 
 /// Node 0 stands for "not there": it has no name, text or children.
 pub struct Doc { data: view [u8], nodes: Vec<Node> }
@@ -29,7 +29,7 @@ priv fn seek(data: [u8], from: u64, word: str) -> u64 fails { Refused } {
 }
 
 priv fn parse(data: [u8]) -> Doc fails { Refused } {
-    let empty = Node { name: 0, name_end: 0, end: 0, text: 0, text_end: 0, plain: false, child: 0, next: 0 }
+    let empty = Node { name: 0, name_end: 0, end: 0, close: 0, text: 0, text_end: 0, plain: false, child: 0, next: 0 }
     // The second node holds the root.
     let nodes: Vec<Node> = [empty, empty]
     // Open elements, each with its last child.
@@ -59,6 +59,7 @@ priv fn parse(data: [u8]) -> Doc fails { Refused } {
             if top == 0 { fail damaged() }
             let n = nodes[open[top].0]
             if !starts(data, at + 2, name_of(data, n)) { fail damaged() }
+            nodes[open[top].0].close = end.to_u32()
             open.truncate(top)
             at = end + 1
         } else {
@@ -73,7 +74,7 @@ priv fn parse(data: [u8]) -> Doc fails { Refused } {
             }
             if at >= data.len() || nodes.len() >= MAX_NODES { fail damaged() }
             let id = nodes.len()
-            nodes.push(Node { name: name.to_u32(), name_end: name_end.to_u32(), end: at.to_u32(), ..empty })
+            nodes.push(Node { name: name.to_u32(), name_end: name_end.to_u32(), end: at.to_u32(), close: at.to_u32(), ..empty })
             let (parent, last) = open[top]
             if last == 0 { nodes[parent].child = id.to_u32() } else { nodes[last].next = id.to_u32() }
             open[top] = (parent, id)
@@ -96,6 +97,9 @@ pub fn Doc.is(d: Doc, n: u64, name: str) -> bool {
     let x = d.nodes[n]
     (x.name_end - x.name).to_u64() == name.len() && starts(d.data, x.name.to_u64(), name)
 }
+
+/// How many bytes an element takes in the file, with all in it.
+pub fn Doc.size(d: Doc, n: u64) -> u64 { (d.nodes[n].close - d.nodes[n].name).to_u64() }
 
 /// The first child with a name, or 0.
 pub fn Doc.child(d: Doc, n: u64, name: str) -> u64 {

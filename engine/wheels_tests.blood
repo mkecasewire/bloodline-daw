@@ -14,7 +14,7 @@ priv fn with_wheels(move words: Vec<f64>, bend: [(f64, f64)], modulation: [(f64,
 }
 
 priv fn wheel_words(kind: u32, bend: [(f64, f64)], modulation: [(f64, f64)]) -> Vec<f64> {
-    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 })]), [(9.0, 0.0, kind)])
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 })]), [(9.0, 0.0, kind)])
     tune_simply(mut words, kind)
     with_wheels(move words, bend, modulation)
 }
@@ -143,6 +143,6 @@ test "written pressure is heard on everything but drums, the same for every bloc
         assert still.set_plan(wheel_words(kind, [], [])) == PLAN_OK && still.play(0.0)
         let (x, _) = render(mut still, 12000, 128)
         // Drum hits stay as they are.
-        assert (x == live) == (kind == catalog.DRUMS)
+        assert (x == live) == catalog.is_drums(kind)
     }
 }

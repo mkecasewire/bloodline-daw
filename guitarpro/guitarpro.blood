@@ -9,7 +9,12 @@ pub const MAX_PLAYED: u64 = 10_000
 pub const MAX_NOTES: u64 = 200_000
 
 priv const MAX_BARS: u64 = 10_000
-priv const MAX_PARTS: u64 = 512
+priv const MAX_PARTS: u64 = 256
+// What a file may store of notes, bends and changes together.
+priv const MAX_STORED: u64 = 1_000_000
+// Repeats multiply what is stored. This many notes, turns of bends and changes are looked at when they are written out.
+priv const MAX_STEPS: u64 = 1_000_000
+priv const MAX_TEMPOS: u64 = 100_000
 // Bends reach this far, in semitones; the song tells it with controllers 100, 101 and 6.
 priv const BEND_RANGE: f64 = 24.0
 priv const MAX_BENDS: u64 = 1_000_000
@@ -90,6 +95,9 @@ priv struct Part {
 /// The tempo from a place on.
 @derive(Copy)
 priv struct Pace { bar: u64, at: f64, bpm: f64 }
+
+// What is left of the limits while the parts are written out, and what had to go.
+priv struct Room { notes: u64 = MAX_NOTES, bends: u64 = MAX_BENDS, steps: u64 = MAX_STEPS, full: bool = false, mixed: bool = false }
 
 /// What both readers make: the song as it is written.
 priv struct Score {
@@ -194,9 +202,7 @@ priv fn write_out(score: Score) -> Read fails { Refused } {
         for x in from[i]..from[i + 1] { add_tempo(mut song, mut bpm, starts[p] + paces[x].at, paces[x].bpm) }
     }
 
-    let notes: u64 = 0
-    let bends: u64 = 0
-    let mixed = false
+    let room = Room {}
     let voices: u8 = 0
     for part in score.parts {
         let channel = DRUMS
@@ -204,13 +210,11 @@ priv fn write_out(score: Score) -> Read fails { Refused } {
             channel = if voices < DRUMS { voices } else { voices + 1 }
             voices = (voices + 1) % 15
         }
-        let track = perform(part, score.bars, order, starts, channel, MAX_NOTES - notes, MAX_BENDS - bends, mut mixed)
-        notes += track.notes.len()
-        bends += track.bends.len()
-        song.tracks.push(move track)
+        song.tracks.push(perform(part, score.bars, order, starts, channel, mut room))
     }
-    if notes == MAX_NOTES { left_out.push("notes beyond the first $MAX_NOTES") }
-    if mixed { left_out.push("that some bends and slides move only one string of a chord") }
+    if room.notes == 0 { left_out.push("notes beyond the first $MAX_NOTES") }
+    if room.full || song.tempos.len() == MAX_TEMPOS { left_out.push("later bends, notes and changes, which are more than a song can hold") }
+    if room.mixed { left_out.push("that some bends and slides move only one string of a chord") }
     if score.quick { left_out.push("trills and fast picking") }
     if score.swing { left_out.push("the swing of the file") }
     if score.jumps { left_out.push("jumps such as Da Capo") }
@@ -223,7 +227,7 @@ priv fn in_order(bar: u64, at: f64, other: u64, there: f64) -> Ordering {
 }
 
 priv fn add_tempo(mut song: midi.Song, mut now: f64, beat: f64, bpm: f64) {
-    if bpm == now { return }
+    if bpm == now || song.tempos.len() == MAX_TEMPOS { return }
     now = bpm
     song.tempos.push(midi.Tempo { beat, bpm })
 }
@@ -232,8 +236,15 @@ priv fn add_tempo(mut song: midi.Song, mut now: f64, beat: f64, bpm: f64) {
 @derive(Copy)
 priv struct Held { end: f64, value: f64, string: u64 }
 
+// Takes some of the steps that are left. False if there are not enough.
+priv fn Room.step(mut r: Room, n: u64) -> bool {
+    if n > r.steps { r.steps = 0; r.full = true; return false }
+    r.steps -= n
+    true
+}
+
 /// The notes of a part as they sound, with everything that bends them.
-priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u8, room: u64, bend_room: u64, mut mixed: bool) -> midi.Track {
+priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u8, mut room: Room) -> midi.Track {
     let t = midi.Track { name: part.name.clone(), channel, program: .Some(midi.Program { beat: 0.0, number: part.program }) }
     for (number, value) in [(7u8, part.volume), (10, part.pan), (101, 0), (100, 0), (6, BEND_RANGE.to_u8())] {
         t.controls.push(midi.Control { beat: 0.0, number, value })
@@ -255,15 +266,18 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
         let start = starts[p]
         let after = start + bars[i].beats()
         for x in from[i]..from[i + 1] {
+            if !room.step(1) { break }
             let m = moves[x]
             let beat = start + m.at
             if m.number == PROGRAM { t.changes.push(midi.Program { beat, number: m.value }) } else {
                 t.controls.push(midi.Control { beat, number: m.number, value: m.value })
             }
         }
+        if room.steps == 0 { break }
         if i >= part.bars.len() { continue }
         let hits = part.bars[i].view_of()
         for h in 0..hits.len() {
+            if !room.step(1) { break }
             let x = hits[h]
             let at = std.f64.max(0.0, start + x.at)
             let end = start + x.at + x.length
@@ -278,13 +292,14 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
                 }
             }
             if !tied {
-                if t.notes.len() == room { break }
+                if room.notes == 0 { break }
                 if x.key < 0 || x.key > 127 { continue }
                 if rings[x.string] && last[x.string] is .Some(k) && t.notes[k].start < at {
                     t.notes[k].length = std.f64.min(t.notes[k].length, at - t.notes[k].start)
                 }
                 let long = if x.ring { after - at } else if x.hammer { end - at + 0.03 } else { end - at }
                 let velocity = std.f64.clamp(x.velocity, 1.0, 127.0).to_u8()
+                room.notes -= 1
                 last[x.string] = .Some(t.notes.len())
                 rings[x.string] = x.ring
                 t.notes.push(midi.Note { start: at, length: std.f64.max(long, 0.01), pitch: x.key.to_u8(), velocity })
@@ -292,6 +307,7 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
             if part.drums { continue }
             let target = if x.slide & SLIDE_ON != 0 { next_key(part, order, p, h) } else { Option<i32>.None }
             let turns = turns_of(part, x, target)
+            if !room.step(turns.len()) { break }
             if turns.is_empty() {
                 // A note that is tied to a bent one stays where it is.
                 if tied && held.string == x.string && held.value != 0.0 && (held.end - at).abs() < 0.01 {
@@ -299,13 +315,13 @@ priv fn perform(part: Part, bars: [Bar], order: [u64], starts: [f64], channel: u
                     held.end = end
                     t.bends.push(bend(end, 0.0))
                 }
-                if held.end > at + TINY { mixed = true }
+                if held.end > at + TINY { room.mixed = true }
                 continue
             }
             // One wheel moves all strings, so the first bend wins.
-            if held.end > at + TINY { if !same_beat(hits, h) { mixed = true }; continue }
-            if has_still_neighbour(hits, h) { mixed = true }
-            write_turns(mut t.bends, turns, at, end - at, bend_room)
+            if held.end > at + TINY { if !same_beat(hits, h) { room.mixed = true }; continue }
+            if has_still_neighbour(hits, h) { room.mixed = true }
+            write_turns(mut t.bends, turns, at, end - at, mut room)
             held = Held { end, value: turns[turns.len() - 1].value, string: x.string }
         }
     }
@@ -324,9 +340,10 @@ priv fn bend(beat: f64, value: f64) -> midi.Bend {
 }
 
 // Lines between the turns in small steps, and the wheel back at rest at the end.
-priv fn write_turns(mut out: Vec<midi.Bend>, turns: [Turn], at: f64, length: f64, room: u64) {
+priv fn write_turns(mut out: Vec<midi.Bend>, turns: [Turn], at: f64, length: f64, mut room: Room) {
     let wanted = (length / STEP).to_u64() + turns.len() * 2 + 2
-    if out.len() + wanted > room { return }
+    if wanted > room.bends { room.full = true; return }
+    let before = out.len()
     out.push(bend(at, turns[0].value))
     for i in 1..turns.len() {
         let (a, b) = (turns[i - 1], turns[i])
@@ -338,6 +355,7 @@ priv fn write_turns(mut out: Vec<midi.Bend>, turns: [Turn], at: f64, length: f64
         }
     }
     out.push(bend(at + length, 0.0))
+    room.bends -= std.num.min(room.bends, out.len() - before)
 }
 
 /// How a note moves away from its key. Empty if it does not.

@@ -306,3 +306,31 @@ test "a newer file that is cut or points nowhere is refused" {
     assert (try read(std.bytes.of_str(text.replace("<Time>6/8</Time>", "<Time>6/7</Time>")))) is .Err(_)
     assert (try read(std.bytes.of_str("<!DOCTYPE x [<!ENTITY a \"b\">]><GPIF></GPIF>"))) is .Err(_)
 }
+
+test "a small file that repeats its changes very often stops at a limit" {
+    let f = begin(300, 1, 1)
+    f.bars([Head { flags: 12, plays: 254 }])
+    f.track(0, "Lead", 1, GUITAR, 0)
+    // 4,096 short beats, each with a change of volume, of pan and of the tempo.
+    f.int(4096)
+    for k in 0..4096u32 {
+        for b in [16u8, 6, 255, (k % 16).to_u8(), 8, 255, 255, 255, 255] { f.out.push(b) }
+        f.int(100 + k % 2)
+        f.zeros(4)
+    }
+    let got = read(f.out)?
+    let t: view midi.Track = got.song.tracks[0]
+    assert t.controls.len() <= MAX_STEPS + 5 && got.song.tempos.len() == MAX_TEMPOS
+    assert got.left_out.view_of().any({ x => x.contains("more than a song can hold") })
+}
+
+test "a small file that uses one large note very often is refused" {
+    let text = std.text.from_utf8(gpif())?
+    let many = std.text.replace(text, "<Note id=\"0\"><Properties>", "<Note id=\"0\"><Properties>${"<Property/>".repeat(4000)}")
+    assert (try read(std.bytes.of_str(many))) is .Ok(_)
+    let often = std.text.replace(many, "<Beats>0 1</Beats>", "<Beats>${"0 ".repeat(60_000)}</Beats>")
+    assert (try read(std.bytes.of_str(often))) is .Err(e) && e.reason == "There are too many notes in this file."
+    let voices = std.text.replace(text, "<Voices>0 -1 -1 -1</Voices>", "<Voices>${"-1 ".repeat(1_000_000)}</Voices>")
+    let bars = std.text.replace(voices, "</MasterBars>", "${"<MasterBar><Bars>0 -1</Bars></MasterBar>".repeat(1000)}</MasterBars>")
+    assert (try read(std.bytes.of_str(bars))) is .Err(e) && e.reason == "There are too many notes in this file."
+}

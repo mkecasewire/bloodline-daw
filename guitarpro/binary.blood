@@ -8,6 +8,8 @@ priv struct Reader {
     major: u32
     // Guitar Pro 5.10 stores more than 5.00.
     later: bool
+    // Notes, turns and changes so far.
+    stored: u64 = 0
 }
 
 // A channel as the mixer of the file has it.
@@ -21,6 +23,11 @@ priv fn Reader.skip(mut r: Reader, n: u64) fails { Refused } {
     let left = r.data.len() - r.at
     if n > left { fail damaged() }
     r.at += n
+}
+
+priv fn Reader.store(mut r: Reader, n: u64) fails { Refused } {
+    r.stored += n
+    if r.stored > MAX_STORED { fail refuse("There are too many notes and changes in this file.") }
 }
 
 priv fn Reader.byte(mut r: Reader) -> u32 fails { Refused } {
@@ -297,7 +304,9 @@ priv fn semitones(value: i32) -> f64 { std.f64.clamp(value.to_f64() / 50.0, -BEN
 priv fn Reader.bend(mut r: Reader) -> Vec<Turn> fails { Refused } {
     r.skip(5)?
     let out: Vec<Turn> = []
-    for _ in 0..r.count(1000)? {
+    let n = r.count(1000)?
+    r.store(n)?
+    for _ in 0..n {
         let at = std.f64.clamp(r.int()?.to_f64() / 60.0, if out.is_empty() { 0.0 } else { out[out.len() - 1].at }, 1.0)
         out.push(Turn { at, value: semitones(r.int()?) })
         r.skip(1)?
@@ -306,6 +315,7 @@ priv fn Reader.bend(mut r: Reader) -> Vec<Turn> fails { Refused } {
 }
 
 priv fn Reader.mix_change(mut r: Reader, mut score: Score, p: u64, bar: u64, at: f64) fails { Refused } {
+    r.store(1)?
     let program = r.signed()?
     if r.major == 5 { r.skip(16)? }
     let volume = r.signed()?
@@ -332,6 +342,7 @@ priv fn Reader.mix_change(mut r: Reader, mut score: Score, p: u64, bar: u64, at:
 priv fn loudness(dynamic: i32) -> f64 { std.f64.clamp(15.0 + (dynamic - 1).to_f64() * 16.0, 15.0, 127.0) }
 
 priv fn Reader.note(mut r: Reader, mut score: Score, mut neck: Neck, p: u64, bar: u64, string: u64, at: f64, long: f64) fails { Refused } {
+    r.store(1)?
     let flags = r.byte()?
     let kind = if flags & 32 != 0 { r.byte()? } else { 1 }
     if r.major < 5 && flags & 1 != 0 { r.skip(2)? }

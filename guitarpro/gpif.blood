@@ -13,6 +13,17 @@ priv fn list_of(d: Doc, root: u64, list: str, item: str) -> List {
 
 priv fn List.at(x: List, id: u64) -> Option<u64> { x.nodes.lookup(id) }
 
+// An element is stored once but can be used very often, so a small file can stand for very much work. Each use costs one of
+// the `uses` and the size of the element.
+priv struct Work { uses: u64 = 800_000, bytes: u64 = 60_000_000 }
+
+priv fn Work.on(mut w: Work, d: Doc, n: u64) fails { Refused } {
+    let size = d.size(n)
+    if w.uses == 0 || size > w.bytes { fail refuse("There are too many notes in this file.") }
+    w.uses -= 1
+    w.bytes -= size
+}
+
 priv fn number(text: str) -> Option<u64> {
     let n = std.num.parse_u64(text.trim()) catch { std.Malformed | std.Overflow => return .None }
     if n > 1_000_000_000 { .None } else { .Some(n) }
@@ -42,8 +53,9 @@ priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
     let tracks = list_of(d, root, "Tracks", "Track")
     if ids.len() > MAX_PARTS { fail damaged() }
     let players: Vec<Player> = []
-    for id in ids {
-        let .Some(n) = tracks.at(id ?? continue) else { fail damaged() }
+    for i in 0..ids.len() {
+        let .Some(n) = tracks.at(ids[i] ?? continue) else { fail damaged() }
+        for k in 0..i { if ids[k] == ids[i] { fail damaged() } }
         read_player(d, n, mut score, mut players)
     }
     let bars = list_of(d, root, "Bars", "Bar")
@@ -51,8 +63,7 @@ priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
         voices: list_of(d, root, "Voices", "Voice"), beats: list_of(d, root, "Beats", "Beat")
         notes: list_of(d, root, "Notes", "Note"), rhythms: list_of(d, root, "Rhythms", "Rhythm")
     }
-    // An equal bar is stored once, so a small file can stand for very many notes.
-    let room = MAX_NOTES * 2
+    let work = Work {}
     for n in d.all(d.child(root, "MasterBars"), "MasterBar") {
         if score.bars.len() == MAX_BARS { fail refuse("There are more than $MAX_BARS bars in this file.") }
         let i = score.bars.len()
@@ -62,18 +73,20 @@ priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
         for p in 0..players.len() {
             score.parts[p].bars.push([])
             for s in 0..players[p].staves.len() {
-                let place = if k < places.len() { places[k] } else { Option<u64>.None }
+                if k == places.len() { break }
+                let place = places[k]
                 k += 1
                 let .Some(id) = place else { continue }
                 let .Some(bar) = bars.at(id) else { fail damaged() }
+                work.on(d, bar)?
                 for voice in numbers(d.word(bar, "Voices")) {
                     let .Some(v) = lists.voices.at(voice ?? continue) else { fail damaged() }
+                    work.on(d, v)?
                     let at: f64 = 0.0
                     for beat in numbers(d.word(v, "Beats")) {
                         let .Some(b) = lists.beats.at(beat ?? continue) else { fail damaged() }
-                        if room == 0 { fail refuse("There are too many notes in this file.") }
-                        room -= 1
-                        read_beat(d, b, lists, players[p], s, mut score, p, i, mut at, mut room)?
+                        work.on(d, b)?
+                        read_beat(d, b, lists, players[p], s, mut score, p, i, mut at, mut work)?
                     }
                 }
             }
@@ -94,8 +107,9 @@ priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
 
 // A property of a note, a beat, a staff or a track.
 priv fn property(d: Doc, n: u64, name: str) -> u64 {
-    for x in d.all(d.child(n, "Properties"), "Property") { if d.attr(x, "name") == name { return x } }
-    0
+    let x = d.nodes[d.child(n, "Properties")].child.to_u64()
+    while x != 0 && !(d.is(x, "Property") && d.attr(x, "name") == name) { x = d.nodes[x].next.to_u64() }
+    x
 }
 
 priv fn read_player(d: Doc, n: u64, mut score: Score, mut players: Vec<Player>) {
@@ -147,8 +161,9 @@ priv fn read_bar(d: Doc, n: u64, mut score: Score) fails { Refused } {
     score.bars.push(move b)
 }
 
-priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut score: Score, p: u64, bar: u64, mut at: f64, mut room: u64) fails { Refused } {
+priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut score: Score, p: u64, bar: u64, mut at: f64, mut work: Work) fails { Refused } {
     let .Some(rhythm) = x.rhythms.at(number(d.attr(d.child(n, "Rhythm"), "ref")) ?? 1_000_000_001) else { fail damaged() }
+    work.on(d, rhythm)?
     let value: f64 = match d.word(rhythm, "NoteValue") {
         "Long" => 16.0, "DoubleWhole" => 8.0, "Whole" => 4.0, "Half" => 2.0, "Quarter" => 1.0, "Eighth" => 0.5, "16th" => 0.25
         "32nd" => 0.125, "64th" => 0.0625, "128th" => 0.03125, "256th" => 0.015625, _ => fail damaged()
@@ -184,8 +199,7 @@ priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut scor
     let moved = score.parts[p].points.len() - points
     for id in numbers(d.word(n, "Notes")) {
         let .Some(note) = x.notes.at(id ?? continue) else { fail damaged() }
-        if room == 0 { fail refuse("There are too many notes in this file.") }
-        room -= 1
+        work.on(d, note)?
         if read_note(d, note, player, staff, mut score, p, start, length, loudness(dynamic)) is .Some(read) {
             let hit = read
             if shakes { hit.vibrato = true }
