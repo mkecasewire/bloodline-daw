@@ -103,6 +103,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settings: !!hello.settings,
     /** Whether it passes the bend and modulation wheels on to instruments. */
     wheels: !!hello.wheels,
+    /** Whether it tells which knobs a hand holds in a plugin's window, and moves knobs there. Earlier versions do not. */
+    hands: !!hello.hands,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
     /** Whether it lists the Live sets of this computer. Earlier versions do not. */
@@ -144,6 +146,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settingsOf: async (plugin) => (await ask(`settings ${plugin}`, plugin)).settings,
     /** How a plugin writes values of a setting, at most 1,024 at once; empty where it does not say. */
     texts: async (plugin, setting, values) => (await ask(`text ${plugin} ${setting} ${values.map((x) => x.toFixed(9)).join(' ')}`, plugin)).texts,
+    /** Moves knobs in the plugin's window to `{ setting, value }`, except for those that a hand holds. The sound stays as it is. */
+    async follow(plugin, knobs) {
+      await ask(`follow ${plugin} ${knobs.map(({ setting, value }) => `${setting} ${value.toFixed(9)}`).join(' ')}`, plugin)
+    },
     /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
     async setState(plugin, bytes, vst2) {
       await send((re) => {

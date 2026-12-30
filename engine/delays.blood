@@ -140,6 +140,8 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     let begin = begin_chain(mut m, main, ready[0], begins, done)
     ready[0] = begin + main_first
     m.latency = begin + main_delay
+    done.push(m.latency)
+    m.done = done.clone()
     for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     // What goes there comes before those devices.
     ready[0] = begin
@@ -216,12 +218,45 @@ pub fn Engine.latency(e: Engine) -> u64 {
 }
 
 /// The frame heard now, which left the timeline a while ago, perhaps before a loop went round.
-fn Engine.heard(e: Engine) -> u64 {
-    if !e.playing { return e.pos }
-    // Until the first sound arrives, the playhead waits where playback began.
-    let late = std.num.min(e.current.latency, e.since)
-    let in_loop = std.u64.saturating_sub(e.pos, e.last_wrap)
-    if e.wrapped_at <= e.last_wrap || in_loop >= late { return std.u64.saturating_sub(e.pos, late) }
-    let before = (late - in_loop) % (e.wrapped_at - e.last_wrap)
-    if before == 0 { e.last_wrap } else { e.wrapped_at - before }
+fn Engine.heard(e: Engine) -> u64 { e.moment(0).frame(e.current.latency) }
+
+/// How late the sound that a control works on is, for a track (0), a device (1) or a send (2). The main track comes after
+/// the others in `done`. Instruments play on time.
+priv fn lateness(p: Plan, late: [u64], done: [u64], what: u64, index: u64) -> u64 {
+    if done.is_empty() { 0 } else if what == 1 { late[index] } else { done[if what == 2 { p.sends[index].from } else { index }] }
 }
+
+/// A moment of playback, from which to look back at what left the timeline before.
+@derive(Copy)
+struct Moment {
+    pos: u64
+    playing: bool
+    since: u64
+    last_wrap: u64
+    wrapped_at: u64
+    /// Where motions are: the playhead, and what has rung out since a stop.
+    clock: u64
+    rate: f64
+}
+
+/// The moment `ahead` frames from now, with the loop as it goes round now.
+fn Engine.moment(e: Engine, ahead: u64) -> Moment {
+    Moment {
+        pos: if e.playing { e.pos + ahead } else { e.pos }, playing: e.playing, since: e.since + ahead
+        last_wrap: e.last_wrap, wrapped_at: e.wrapped_at, clock: e.pos + ahead + if e.tailing { e.tail } else { 0 }, rate: e.rate
+    }
+}
+
+/// The place in the song that left the timeline `behind` frames ago. After a stop it stays where that was heard.
+fn Moment.frame(m: Moment, behind: u64) -> u64 {
+    if !m.playing { return m.pos }
+    // Until the first sound arrives, this waits where playback began.
+    let late = std.num.min(behind, m.since)
+    let in_loop = std.u64.saturating_sub(m.pos, m.last_wrap)
+    if m.wrapped_at <= m.last_wrap || in_loop >= late { return std.u64.saturating_sub(m.pos, late) }
+    let before = (late - in_loop) % (m.wrapped_at - m.last_wrap)
+    if before == 0 { m.last_wrap } else { m.wrapped_at - before }
+}
+
+/// The same on the clock of motions, which runs on after a stop.
+fn Moment.motions_at(m: Moment, late: u64) -> u64 { if m.playing { m.frame(late) } else { m.clock } }
