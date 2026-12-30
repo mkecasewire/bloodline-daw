@@ -1,0 +1,50 @@
+/// Building a whole arrangement at once, for imports.
+namespace session
+
+/// Replaces all tracks and clips as one edit. Clips name their track by its `id` in `tracks`; everything gets new ids.
+/// Values out of range are clamped and clips are cut to their sample. Clips without a complete sample or a known track are
+/// left out, as is what a later clip on the same track covers. False, changing nothing, beyond the project's limits.
+pub fn Session.arrange(mut s: Session, move tracks: Vec<Track>, move clips: Vec<Clip>) -> bool {
+    if tracks.len() > MAX_TRACKS || clips.len() > MAX_CLIPS { return false }
+    let before = s.p.clone()
+    let bpm = s.p.bpm
+    let old = [t.id for t in tracks]
+    for t in mut tracks {
+        t.id = new_id(mut s.p)
+        t.name = clean_name(t.name) ?? "Track"
+        t.colour %= PALETTE_SIZE
+        t.gain = finite(t.gain, 0.0, MAX_GAIN)
+        t.pan = finite(t.pan, -1.0, 1.0)
+    }
+    let kept: Vec<Clip> = []
+    for c in clips {
+        let .Some(row) = old.find_index { id => id == c.track } else { continue }
+        let .Some(k) = sample_index(s.samples, c.sample) else { continue }
+        let length = s.samples[k].seconds()
+        if !s.samples[k].complete() || !within(c.start, 0.0, MAX_BEATS) || !within(c.offset, 0.0, length) { continue }
+        let dur = std.f64.min(c.dur, length - c.offset)
+        if !(c.dur >= MIN_CLIP_S && dur >= MIN_CLIP_S) { continue }
+        let made = Clip {
+            id: 0, track: tracks[row].id, sample: c.sample, name: clean_name(c.name) ?? "Audio"
+            start: c.start, offset: c.offset, dur, gain: finite(c.gain, 0.0, MAX_GAIN)
+            fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur)
+        }
+        fit_fades(mut made)
+        kept.push(move made)
+    }
+    kept.sort_by { a, b =>
+        if a.track != b.track { a.track.cmp(b.track) } else if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+    }
+    for i in 1..kept.len() {
+        let start = kept[i].start
+        if kept[i - 1].track == kept[i].track && kept[i - 1].end(bpm) > start + TOUCH { keep_head(mut kept[i - 1], start, bpm) }
+    }
+    kept.retain { c => c.dur >= MIN_CLIP_S }
+    for c in mut kept { c.id = new_id(mut s.p) }
+    s.p.tracks = tracks
+    s.p.clips = kept
+    finish(mut s, move before)
+}
+
+// Clamped; the lower limit for NaN.
+priv fn finite(x: f64, lo: f64, hi: f64) -> f64 { if x >= lo { std.f64.min(x, hi) } else { lo } }

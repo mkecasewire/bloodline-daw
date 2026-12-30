@@ -1,0 +1,270 @@
+/// Tests for the catalogue, the audio of every entry, and the parts loops rely on.
+namespace sounds
+
+priv const TEMPOS: [f64; 4] = [60.0, 97.3, 120.0, 180.0]
+priv const RATES: [f64; 2] = [44_100.0, 48_000.0]
+
+priv fn largest_step(side: [f32], from: u64, to: u64) -> f32 {
+    let step: f32 = 0.0
+    for i in from + 1..to { step = std.num.max(step, (side[i] - side[i - 1]).abs()) }
+    step
+}
+
+/// Renders an entry and asserts everything promised about its audio.
+priv fn assert_sound(index: u64, tempo: f64, rate: f64) -> Audio needs { std.test.Asserts } {
+    let s = SOUNDS[index].clone()
+    let .Some(a) = render(s.id, tempo, rate) else { std.test.fail_msg("no audio: ${s.id}"); return Audio { rate, left: [], right: [] } }
+    let label = "${s.id} at ${tempo} BPM, ${rate} Hz"
+    let n = a.left.len()
+    if a.rate != rate || a.right.len() != (if s.stereo { n } else { 0 }) { std.test.fail_msg("format: ${label}") }
+    if s.timing is .Some(t) {
+        let exact = t.beats.to_f64() * 60.0 / tempo * rate
+        if (n.to_f64() - exact).abs() > 0.5 { std.test.fail_msg("length: ${label}") }
+    } else if n.to_f64() < 0.03 * rate || n.to_f64() > 5.0 * rate {
+        std.test.fail_msg("length: ${label}")
+    }
+    for side in [a.left.view_of(), a.right.view_of()] {
+        if side.len() == 0 { continue }
+        if side.any({ x => !std.f32.is_finite(x) || x.abs() > CEILING }) { std.test.fail_msg("range: ${label}") }
+        let m = audio.measure_chunk(side)
+        if m.level_db < -45.0 { std.test.fail_msg("silent: ${label}") }
+        if m.mean.abs() > 0.0001 { std.test.fail_msg("offset: ${label}") }
+        if s.timing.is_some() {
+            // The step over the seam is like the ones beside it.
+            let beside = std.num.max(largest_step(side, 0, 200), largest_step(side, n - 200, n))
+            if (side[0] - side[n - 1]).abs() > beside * 1.5 { std.test.fail_msg("seam: ${label}") }
+        } else if side[0] != 0.0 || side[n - 1].abs() > 0.001 {
+            std.test.fail_msg("edges: ${label}")
+        }
+    }
+    a
+}
+
+/// Which test covers an entry: a quarter of each set and category.
+priv fn quarter_of(index: u64) -> u64 { (index + index / 4) % 4 }
+
+/// One case per entry, with rates and tempos taking turns.
+priv fn assert_quarter(quarter: u64) needs { std.test.Asserts } {
+    for i in 0..SOUNDS.len() {
+        if quarter_of(i) == quarter { assert_sound(i, TEMPOS[i % 4], RATES[(i + i / 8) % 2]) }
+    }
+}
+
+@timeout(ms: 300000)
+test "every sound is clean, 1 of 4" { assert_quarter(0) }
+@timeout(ms: 300000)
+test "every sound is clean, 2 of 4" { assert_quarter(1) }
+@timeout(ms: 300000)
+test "every sound is clean, 3 of 4" { assert_quarter(2) }
+@timeout(ms: 300000)
+test "every sound is clean, 4 of 4" { assert_quarter(3) }
+
+/// Everything at both rates, loops at every tempo, twice each. Only with SOUNDS_FULL=1 and `--release`.
+priv fn assert_all(quarter: u64) needs { std.sys.Env, std.test.Asserts } {
+    if !std.sys.Env.var("SOUNDS_FULL").is_some() { return }
+    for i in 0..SOUNDS.len() {
+        if quarter_of(i) != quarter { continue }
+        for rate in RATES {
+            for tempo in TEMPOS {
+                let a = assert_sound(i, tempo, rate)
+                let b = render(SOUNDS[i].id, tempo, rate) ?? Audio { rate, left: [], right: [] }
+                if a.left != b.left || a.right != b.right { std.test.fail_msg("not repeatable: ${SOUNDS[i].id}") }
+                if SOUNDS[i].timing.is_none() { break }
+            }
+        }
+    }
+}
+
+@timeout(ms: 300000)
+test "with SOUNDS_FULL=1, the whole library, 1 of 4" { provide { std.sys.SystemEnv } { assert_all(0) } }
+@timeout(ms: 300000)
+test "with SOUNDS_FULL=1, the whole library, 2 of 4" { provide { std.sys.SystemEnv } { assert_all(1) } }
+@timeout(ms: 300000)
+test "with SOUNDS_FULL=1, the whole library, 3 of 4" { provide { std.sys.SystemEnv } { assert_all(2) } }
+@timeout(ms: 300000)
+test "with SOUNDS_FULL=1, the whole library, 4 of 4" { provide { std.sys.SystemEnv } { assert_all(3) } }
+
+test "ids and names are unique and sets belong together" {
+    let seen: Vec<str> = []
+    let loops: u64 = 0
+    for s in SOUNDS {
+        assert !seen.contains(s.id) && !seen.contains(s.name)
+        seen.push(s.id.clone())
+        seen.push(s.name.clone())
+        assert s.tags.len() > 0
+        if s.root is .Some(r) { assert r >= 24 && r <= 72 }
+        if s.timing is .Some(t) {
+            loops += 1
+            let same: u64 = 0
+            for other in SOUNDS {
+                if other.timing is .Some(o) && o.set == t.set {
+                    same += 1
+                    assert o.key == t.key && o.tempo == t.tempo
+                }
+            }
+            assert same == 4
+        }
+    }
+    assert loops >= 24 && SOUNDS.len() - loops >= 40
+}
+
+test "loops last exactly their beats" {
+    let cases = [
+        ("attic-drums", 97.3f64, 44_100.0f64, 217_554u64), ("attic-drums", 120.0, 48_000.0, 192_000),
+        ("harbour-bass", 97.3, 48_000.0, 473_587), ("harbour-bass", 400.0, 8_000.0, 19_200),
+    ]
+    for c in cases {
+        let (id, tempo, rate, frames) = c
+        let .Some(a) = render(id, tempo, rate) else { assert false; return }
+        assert a.left.len() == frames
+    }
+}
+
+test "bad arguments give nothing" {
+    let cases = [
+        ("no-such-sound", 120.0f64, 48_000.0f64), ("", 120.0, 48_000.0), ("rim", 19.0, 48_000.0), ("rim", 401.0, 48_000.0),
+        ("rim", std.f64.NAN, 48_000.0), ("rim", 120.0, 7_999.0), ("rim", 120.0, 192_001.0), ("rim", 120.0, std.f64.NAN),
+    ]
+    for c in cases {
+        let (id, tempo, rate) = c
+        assert render(id, tempo, rate).is_none()
+    }
+    assert find("no-such-sound").is_none()
+    assert find("rim").is_some()
+}
+
+test "one-shots ignore the tempo and repeat exactly" {
+    for id in ["snare-gated", "stab-minor", "hat-open"] {
+        let .Some(a) = render(id, 60.0, 44_100.0) else { assert false; return }
+        let .Some(b) = render(id, 180.0, 44_100.0) else { assert false; return }
+        assert a.left == b.left && a.right == b.right
+    }
+}
+
+test "pitch and length do not depend on the rate" {
+    // The oscillators in `audio` assume 48 kHz, so these fail if they are run at the output's rate.
+    for rate in [22_050.0f64, 44_100.0, 48_000.0, 96_000.0] {
+        let .Some(a) = render("bass-sub", 120.0, rate) else { assert false; return }
+        assert (a.left.len().to_f64() / rate - 1.3).abs() < 0.1
+        // Whole cycles of low C, 65.406 Hz, between upward zero crossings once the attack is over.
+        let first: u64 = 0
+        let last: u64 = 0
+        let cycles: u64 = 0
+        for i in (rate * 0.4).to_u64()..(rate * 0.95).to_u64() {
+            if a.left[i - 1] < 0.0 && a.left[i] >= 0.0 {
+                if first == 0 { first = i } else { cycles += 1 }
+                last = i
+            }
+        }
+        assert (cycles.to_f64() * rate / (last - first).to_f64() - 65.406).abs() < 0.3
+    }
+}
+
+test "a loop is as loud as an independent meter says" {
+    for id in ["slipstream-bass", "boulevard-texture"] {
+        let .Some(s) = find(id) else { assert false; return }
+        let .Some(a) = render(id, 120.0, 44_100.0) else { assert false; return }
+        let both: Vec<f32> = []
+        for i in 0..a.left.len() {
+            both.push(a.left[i])
+            both.push(if s.stereo { a.right[i] } else { a.left[i] })
+        }
+        assert (audio.measure_lufs(both, 44_100).integrated_lufs - loudness_of(s.category)).abs() < 0.7
+    }
+}
+
+/// The loudest 100 ms of a sound at 48 kHz, by `audio`'s meter instead of `Bus.loudness`.
+priv fn loudest_tenth(a: Audio) -> f32 {
+    let loudest: f32 = -200.0
+    let start: u64 = 0
+    while start == 0 || start + 4_800 <= a.left.len() {
+        // The meter averages 400 ms, so 100 ms after 300 ms of silence reads 6.02 dB low.
+        let block: Vec<f32> = Vec.filled(38_400, 0.0)
+        for i in 0..std.num.min(4_800, a.left.len() - start) {
+            let l = a.left[start + i]
+            block[28_800 + i * 2] = l
+            block[28_801 + i * 2] = if a.right.len() > 0 { a.right[start + i] } else { l }
+        }
+        loudest = std.num.max(loudest, audio.measure_lufs(block, 48_000).integrated_lufs + 6.02)
+        start += 480
+    }
+    loudest
+}
+
+test "short and long one-shots of a category are equally loud" {
+    // The levels are written out so that changing one by accident is noticed.
+    let cases = [
+        ("kick-tight", -13.0f32), ("kick-long", -13.0), ("snare-crack", -14.0), ("snare-fat", -14.0),
+        ("clap-tight", -15.0), ("clap-room", -15.0), ("hat-tight", -18.0), ("hat-sizzle", -18.0),
+        ("tom-high", -14.0), ("tom-drop", -14.0), ("clave", -18.0), ("triangle", -18.0),
+        ("bass-squelch", -15.0), ("bass-growl", -15.0), ("stab-organ", -16.0), ("stab-glass", -16.0),
+        ("riser-reverse", -16.0), ("riser-noise", -16.0), ("impact-crash", -13.0), ("impact-horn", -13.0),
+    ]
+    let wrong = ""
+    for c in cases {
+        let (id, level) = c
+        let .Some(a) = render(id, 120.0, 48_000.0) else { assert false; return }
+        let got = loudest_tenth(a)
+        if (got - level).abs() > 0.5 { wrong = "${wrong}${id}: ${got} instead of ${level}; " }
+    }
+    assert wrong == ""
+}
+
+test "converting a loop hears across its seam" {
+    let b = Bus.new(24_000, true)
+    let turn = 2.0 * std.f64.PI * 500.0
+    for i in 0..b.frames {
+        let x = turn * i.to_f64() / 24_000.0
+        b.add(i, (0.5 * std.f64.sin(x)).to_f32(), (0.5 * std.f64.cos(x)).to_f32())
+    }
+    let a = b.convert(22_050, 44_100.0, true)
+    assert a.left.len() == 22_050 && a.right.len() == 22_050
+    let worst: f64 = 0.0
+    for i in 0..a.left.len() {
+        let x = turn * i.to_f64() / 22_050.0
+        worst = std.num.max(worst, (a.left[i].to_f64() - 0.5 * std.f64.sin(x)).abs())
+        worst = std.num.max(worst, (a.right[i].to_f64() - 0.5 * std.f64.cos(x)).abs())
+    }
+    if worst > 0.001 { std.test.fail_msg("off by ${worst}") }
+}
+
+test "what outlasts a loop is folded onto its start" {
+    let b = Bus.new(24_000, true)
+    b.add(24_005, 0.25, 0.5)
+    assert b.data[10] == 0.25 && b.data[11] == 0.5
+    let c = Bus.new(24_000, true)
+    c.add(23_990, 1.0, 1.0)
+    c.reverb(1.0, 0.3, 1.0)
+    // The first reflections arrive after the seam.
+    assert audio.measure_chunk(c.data[0..19_200]).peak > 0.01
+    let cut = Bus.shot(0.5)
+    cut.add(24_005, 1.0, 1.0)
+    assert cut.peak() == 0.0
+}
+
+test "swing delays only the second of each pair" {
+    let g = Grid { step: 1000.0, swing: 0.6, steps: 16 }
+    assert g.at(0.0) == 0 && g.at(1.0) == 1200 && g.at(2.0) == 2000 && g.at(3.0) == 3200
+    assert g.at(0.5) == 600 && g.at(1.5) == 1600
+}
+
+test "drum patterns play hits on their steps" {
+    let b = Bus.new(16_000, true)
+    let g = Grid { step: 1000.0, swing: 0.5, steps: 16 }
+    b.lane(g, .HatTight, "9...|....", gain: 1.0, cut: 1.0)
+    // Repeated every eight steps, and cut short after one.
+    for start in [0u64, 8_000] {
+        assert audio.measure_chunk(b.data[start * 2..(start + 1_000) * 2]).peak > 0.1
+        assert audio.measure_chunk(b.data[(start + 1_400) * 2..(start + 7_900) * 2]).peak == 0.0
+    }
+}
+
+test "the loops of a set play together below full scale" {
+    let mix: Vec<f32> = []
+    for id in ["harbour-drums", "harbour-bass", "harbour-chords", "harbour-texture"] {
+        let .Some(a) = render(id, 122.0, 48_000.0) else { assert false; return }
+        while mix.len() < a.left.len() { mix.push(0.0) }
+        for i in 0..mix.len() { mix[i] += a.left[i % a.left.len()] }
+    }
+    assert audio.measure_chunk(mix).peak < 1.0
+}

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spectrogram · Bloodline</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#edeeee; color:#161616; font:14px system-ui,sans-serif }
+  main { margin:5vh auto; width:min(1140px,96vw) }
+  header, .bar, footer { display:flex; gap:14px; align-items:center; flex-wrap:wrap }
+  header { border-bottom:1px solid #7e8082; padding-bottom:14px }
+  strong { letter-spacing:-.04em; font-size:20px }
+  h1 { font-size:17px; font-weight:450; margin:0 }
+  output { margin-left:auto; color:#3a3b3c }
+  .bar { padding:14px 0 }
+  button, input::file-selector-button, select { padding:7px 11px; border:1px solid #8e9092; background:#fff; font:inherit }
+  input::file-selector-button { background:#2457a6; color:white; border-color:#173b73; margin-right:12px }
+  label { display:flex; align-items:center; gap:8px }
+  input { accent-color:#2457a6 }
+  figure { background:white; margin:0; border:1px solid #a4a6a8; padding:18px 16px 16px 74px }
+  .plot { position:relative }
+  canvas { width:100%; height:auto; display:block; background:#edeeee }
+  #hz { position:absolute; right:101%; top:0; height:100%; width:60px }
+  #hz span { position:absolute; right:0; transform:translateY(-50%) }
+  #time { display:flex; justify-content:space-between; margin:8px 0 16px }
+  #hz, #time, footer { font:12px ui-monospace,monospace; color:#3a3b3c }
+  #pan { display:block; width:100%; margin:0 }
+  footer { margin-top:14px }
+  #key { width:160px; height:10px }
+  #cursor { margin-left:auto }
+  @media(max-width:600px) { output { margin-left:0 } #hz span:nth-child(even) { display:none } }
+</style>
+<main>
+  <header><strong>Bloodline</strong><h1>Spectrogram</h1><output id="status">Choose an audio file to begin</output></header>
+  <div class="bar">
+    <input id="file" type="file" accept="audio/*" aria-label="Open local audio">
+    <label>Scale <select id="scale"><option value="1">Logarithmic</option><option value="0">Linear</option><option value="2">Mel</option></select></label>
+    <label>Zoom <input id="zoom" type="range" min="0" max="12" value="0" step=".25"></label>
+    <button id="fit">Fit all</button>
+  </div>
+  <figure>
+    <div class="plot">
+      <div id="hz"></div>
+      <canvas id="image" width="1024" height="384" aria-label="Time horizontally, frequency vertically, darker means louder"></canvas>
+    </div>
+    <div id="time"></div>
+    <input id="pan" type="range" aria-label="Scroll through audio" min="0" max="0" value="0">
+  </figure>
+  <footer>−96 dB <canvas id="key" width="256" height="1"></canvas> 0 dB <span id="cursor">Files stay on this computer</span></footer>
+</main>
+<script type="module">
+  import { spectrogram, paintStrip } from '../../web/spectrogram.js'
+  const $ = (id) => document.getElementById(id)
+  const canvas = $('image')
+  const ctx = canvas.getContext('2d')
+  const { width, height } = canvas
+  const swatch = new ImageData(256, 1)
+  paintStrip(swatch.data, 256, 0, Float32Array.from({ length: 256 }, (_, i) => i * 96 / 255 - 96), 256, 1)
+  $('key').getContext('2d').putImageData(swatch, 0, 0)
+  let view, step, rate, frames, request = 0
+  const fail = (e) => { $('status').textContent = e.message }
+  const seconds = (x) => ((Number($('pan').value) + x * width) * step / rate).toFixed(3)
+  function hz(t) {
+    const high = rate / 2
+    return Math.round([20 + (high - 20) * t, 20 * (high / 20) ** t, 720 * ((high + 700) / 720) ** t - 700][$('scale').value])
+  }
+  function draw() {
+    if (!view) return
+    const first = Number($('pan').value)
+    const ticks = [0, .25, .5, .75, 1]
+    $('hz').innerHTML = ticks.map((t) => '<span style="bottom:' + (100 * t) + '%;transform:translateY(50%)">' + hz(t) + ' Hz</span>').join('')
+    $('time').innerHTML = ticks.map((t) => '<span>' + seconds(t) + ' s</span>').join('')
+    ctx.clearRect(0, 0, width, height)
+    let remaining = Math.ceil((first + width) / 64) - Math.floor(first / 64)
+    const start = performance.now()
+    $('status').textContent = 'Analysing…'
+    view.show({ first, end: first + width, step, rows: height, scale: Number($('scale').value) }, (x, pixels) => {
+      ctx.putImageData(new ImageData(pixels, 64, height), x - first, 0)
+      if (--remaining === 0) $('status').textContent = rate + ' Hz · channel 1 · ' + Math.round(performance.now() - start) + ' ms'
+    })
+  }
+  function zoom() {
+    if (!view) return
+    const centre = (Number($('pan').value) + width / 2) * step
+    step = frames / (width * 2 ** Number($('zoom').value))
+    $('pan').max = Math.round(frames / step - width)
+    $('pan').value = Math.round(centre / step - width / 2)
+    draw()
+  }
+  $('file').onchange = async () => {
+    const file = $('file').files[0]
+    if (!file) return
+    const id = ++request
+    view?.close()
+    view = null
+    $('status').textContent = 'Reading…'
+    const context = new AudioContext({ sampleRate: 48000 })
+    try {
+      const [audio, module] = await Promise.all([
+        file.arrayBuffer().then((data) => context.decodeAudioData(data)),
+        fetch('../../dist/spectro.wasm').then(async (r) => {
+          if (!r.ok) throw Error('Build dist/spectro.wasm first')
+          return WebAssembly.compile(await r.arrayBuffer())
+        }),
+      ])
+      if (id !== request) return
+      frames = audio.length
+      rate = audio.sampleRate
+      step = frames / width
+      view = spectrogram({ module, rate, samples: audio.getChannelData(0).slice(), onError: fail })
+      $('zoom').max = Math.max(0, Math.floor(Math.log2(frames / width)))
+      $('zoom').value = $('pan').value = 0
+      zoom()
+    } catch (e) { if (id === request) fail(e) }
+    finally { await context.close() }
+  }
+  $('scale').onchange = draw
+  $('zoom').oninput = zoom
+  $('pan').oninput = draw
+  $('fit').onclick = () => { $('zoom').value = 0; zoom() }
+  canvas.onpointermove = (event) => {
+    if (!view) return
+    const box = canvas.getBoundingClientRect()
+    $('cursor').textContent = seconds((event.clientX - box.left) / box.width) + ' s · ' + hz(1 - (event.clientY - box.top) / box.height) + ' Hz'
+  }
+</script>
+</html>
