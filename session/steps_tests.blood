@@ -1,0 +1,167 @@
+namespace session
+
+// The name of the last step.
+priv fn last_step(s: Session) -> str { if s.next_step(true) is .Some(x) { x.name } else { "" } }
+
+priv fn last_place(s: Session) -> (f64, f64) { if s.next_step(true) is .Some(x) && x.place is .Some(p) { p } else { (-1.0, -1.0) } }
+
+priv fn a_note(start: f64, pitch: i32) -> notes.Note { notes.Note { start, length: 0.5, pitch } }
+
+test "steps have names" {
+    let s = Session.new()
+    assert s.next_step(true).is_none() && s.next_step(false).is_none() && s.steps().is_empty()
+    let bass = s.add_track("Bass") ?? 0
+    assert last_step(s) == "Add track “Bass”"
+    let room = s.add_return("Room") ?? 0
+    assert last_step(s) == "Add return “Room”"
+    let lead = s.add_track("Lead") ?? 0
+    // Clips and their notes.
+    let clip = s.add_note_clip(bass, "Riff", 4.0, 4.0, [a_note(0.0, 60)]) ?? 0
+    assert last_step(s) == "Add clip “Riff”" && last_place(s) == (4.0, 8.0)
+    s.set_clip_notes(clip, [a_note(0.0, 60), a_note(1.0, 62), a_note(2.0, 64)])
+    assert last_step(s) == "Add 2 notes"
+    s.set_clip_notes(clip, [a_note(0.0, 60), a_note(2.0, 64)])
+    assert last_step(s) == "Delete a note"
+    s.set_clip_notes(clip, [a_note(0.0, 61), a_note(2.0, 64)])
+    assert last_step(s) == "Change notes"
+    let copies = s.duplicate_clips([clip])
+    assert last_step(s) == "Copy clip “Riff”"
+    s.move_clips([clip], 8.0, 0)
+    assert last_step(s) == "Move clip “Riff”" && last_place(s) == (12.0, 16.0)
+    s.move_clips([clip, copies[0]], 1.0, 0)
+    assert last_step(s) == "Move 2 clips" && last_place(s) == (9.0, 17.0)
+    let half = s.split(clip, 15.0) ?? 0
+    assert last_step(s) == "Split a clip"
+    s.join_clips(clip, half)
+    assert last_step(s) == "Join clips"
+    s.trim_end(clip, 16.0)
+    assert last_step(s) == "Change the length"
+    s.rename_clip(clip, "Hook")
+    assert last_step(s) == "Rename a clip"
+    s.set_clip_colour([clip, copies[0]], .Some(3))
+    assert last_step(s) == "Colour a clip, 2 clips"
+    // A clip on top of another trims it, which does not count.
+    s.move_clips([copies[0]], 1.0, 0)
+    assert last_step(s) == "Move clip “Riff”"
+    s.delete_clips([clip])
+    assert last_step(s) == "Delete clip “Hook”"
+    // The mix.
+    s.set_track_gain(bass, 0.5)
+    assert last_step(s) == "Change the volume of “Bass”"
+    s.set_track_pan(bass, 0.5)
+    assert last_step(s) == "Change the pan of “Bass”"
+    s.set_track_mute(bass, true)
+    assert last_step(s) == "Mute “Bass”"
+    s.set_track_solo(bass, true)
+    assert last_step(s) == "Solo “Bass”"
+    s.set_track_delay(bass, 0.01)
+    assert last_step(s) == "Change the delay of “Bass”"
+    s.set_send(bass, room, 0.5)
+    assert last_step(s) == "Add a send to “Bass”"
+    s.set_send(bass, room, 0.7)
+    assert last_step(s) == "Change a send of “Bass”"
+    s.set_instrument(bass, catalog.SYNTH)
+    assert last_step(s) == "Give “Bass” Synth"
+    let delay = s.add_effect(bass, catalog.DELAY, 0) ?? 0
+    assert last_step(s) == "Add Delay to “Bass”"
+    let knob = catalog.params(catalog.DELAY)[0].name.clone()
+    s.set_device_param(delay, 0, catalog.params(catalog.DELAY)[0].max)
+    assert last_step(s) == "Change $knob of Delay on “Bass”"
+    s.set_device_on(delay, false)
+    assert last_step(s) == "Switch Delay of “Bass” off"
+    s.set_lane_points(Control { track: bass, target: 0, param: VOLUME }, [Point { beat: 2.0, value: 0.5 }, Point { beat: 6.0, value: 1.0 }, Point { beat: 9.0, value: 1.0 }])
+    assert last_step(s) == "Add automation of “Bass”" && last_place(s) == (2.0, 9.0)
+    s.move_points(Control { track: bass, target: 0, param: VOLUME }, [1], 1.0, 0.0)
+    assert last_step(s) == "Change automation of “Bass”" && last_place(s) == (6.0, 7.0)
+    s.remove_device(delay)
+    assert last_step(s) == "Remove Delay from “Bass”"
+    // Tracks.
+    s.rename_track(bass, "Low")
+    assert last_step(s) == "Rename “Bass” to “Low”"
+    s.set_track_colour(bass, 5)
+    assert last_step(s) == "Colour “Low”"
+    let at = s.project().tracks.find_index({ t => t.id == lead }) ?? 0
+    s.reorder_track(lead, if at == 0 { 1 } else { 0 })
+    assert last_step(s) == "Move track “Lead”"
+    let band = s.add_group("Band") ?? 0
+    assert last_step(s) == "Add group “Band”"
+    s.set_track_group(lead, band)
+    assert last_step(s).starts_with("Move ")
+    s.ungroup(band)
+    assert last_step(s) == "Ungroup “Band”"
+    s.delete_track(lead)
+    assert last_step(s) == "Delete track “Lead”"
+    // The song.
+    s.set_bpm(97.5)
+    assert last_step(s) == "Change the tempo to 97.5"
+    s.set_tempo(8.0, 110.0, false)
+    assert last_step(s) == "Add a tempo change" && last_place(s) == (8.0, 8.0)
+    s.set_beats_per_bar(3)
+    assert last_step(s) == "Change the time signature"
+    s.set_loop(4.0, 8.0)
+    assert last_step(s) == "Move the loop" && last_place(s) == (4.0, 8.0)
+    s.set_name("Song")
+    assert last_step(s) == "Rename the song"
+    let part = s.add_marker(16.0, "Verse") ?? 0
+    assert last_step(s) == "Add part “Verse”" && last_place(s) == (16.0, 16.0)
+    s.move_marker(part, 20.0)
+    assert last_step(s) == "Move part “Verse”"
+    s.delete_marker(part)
+    assert last_step(s) == "Delete part “Verse”"
+    s.add_row("A")
+    assert last_step(s) == "Add a launcher row"
+    // The list says the same.
+    let all = s.steps()
+    assert all.len() == s.step_counts().0 && all[0].name == "Add track “Bass”" && all[all.len() - 1].name == "Add a launcher row"
+}
+
+test "going back and forward by many steps is the same as one by one" {
+    for seed in 1..30u64 {
+        let t = std.tape.fresh(seed)
+        let (one, many) = (fixture(), fixture())
+        for s in [0u64, 1] {
+            let u = std.tape.fresh(seed + 100)
+            for _ in 0..25 { if s == 0 { random_edit(mut one, mut u, true) } else { random_edit(mut many, mut u, true) } }
+        }
+        let total = one.step_counts().0 + one.step_counts().1
+        for _ in 0..8 {
+            let to = t.pick(total + 1)
+            while one.step_counts().0 > to { assert one.undo() }
+            while one.step_counts().0 < to { assert one.redo() }
+            assert many.go_to_step(to) && many.save() == one.save() && many.step_counts() == one.step_counts() && many.steps().len() == total
+        }
+        assert !many.go_to_step(total + 1)
+    }
+}
+
+test "going back is one change, and a new one forgets the later steps" {
+    let s = Session.new()
+    let id = s.add_track("T") ?? 0
+    for i in 1..20u64 { s.set_track_gain(id, i.to_f64() / 20.0) }
+    let before = s.revision()
+    assert s.go_to_step(5) && s.revision() == before + 1 && s.step_counts() == (5, 15)
+    assert s.next_step(false) is .Some(x) && x.name == "Change the volume of “T”"
+    s.set_track_pan(id, 1.0)
+    assert s.step_counts() == (6, 0)
+    // An open gesture is a step of its own.
+    s.begin()
+    s.set_track_mute(id, true)
+    assert s.step_counts() == (7, 0) && last_step(s) == "Mute “T”"
+    assert s.go_to_step(6) && !s.in_gesture() && s.step_counts() == (6, 1)
+    // Not during a recording.
+    assert s.begin_take(id, 0.0) && !s.go_to_step(2) && s.step_counts() == (6, 1)
+}
+
+test "a hundred steps in a large song have their names in a moment" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = s.add_note_clip(t, "N", 0.0, 1.0, [a_note(0.0, 60)]) ?? 0
+    let last: Vec<u32> = [id]
+    while s.project().clips.len() < 1000 {
+        let all = [c.id for c in s.project().clips]
+        last = s.copy_clips(all, all.len().to_f64(), 0)
+    }
+    for i in 0..100u64 { s.move_clips([last[i]], 5000.0, 0) }
+    let all = s.steps()
+    assert all.len() == MAX_UNDO && all.view_of().all({ x => x.name == "Move clip “N”" })
+}

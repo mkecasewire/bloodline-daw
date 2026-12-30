@@ -56,11 +56,22 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
             v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
         group(mut v, "history") { mut v =>
-            icon_button(mut v, "undo", m.with_key("Undo", "Ctrl+Z"), .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
-            v.describe(if m.song.can_undo() { 0 } else { ui.DISABLED }, "")
-            icon_button(mut v, "redo", m.with_key("Redo", "Ctrl+Shift+Z"), .Redo, if m.song.can_redo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Redo)
-            v.describe(if m.song.can_redo() { 0 } else { ui.DISABLED }, "")
+            history_button(mut v, m, true)
+            history_button(mut v, m, false)
         }
+    }
+}
+
+// Undo, or Redo. The line at the bottom says what it will do.
+priv fn history_button(mut v: ui.View<Msg>, m: Model, undo: bool) {
+    let can = if undo { m.song.can_undo() } else { m.song.can_redo() }
+    v.stack(if undo { "undo" } else { "redo" }, ui.Box { w: px(25.0), h: px(22.0) }) { mut v =>
+        let look: Look = if can { .Plain } else { .Off }
+        let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", if undo { m.with_key("Undo", "Ctrl+Z") } else { m.with_key("Redo", "Ctrl+Shift+Z") }, .Fill, .Fill, style, if undo { Msg.Undo } else { Msg.Redo })
+        v.describe(if can { 0 } else { ui.DISABLED }, "")
+        if can { v.on_input { move e => hint_step(m, e, undo) } }
+        icon_at(mut v, if undo { .Undo } else { .Redo }, 25.0, 22.0, colours(look).2)
     }
 }
 

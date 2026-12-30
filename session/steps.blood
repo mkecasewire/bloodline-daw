@@ -1,0 +1,399 @@
+/// The undo steps as a list with names. No edit says what it does: a name is worked out when it is shown, by comparing the
+/// song before and after a step.
+namespace session
+
+/// A step that can be taken back or repeated.
+pub struct Step {
+    /// What it did, as "Move 3 clips".
+    pub name: str
+    /// The beats between which it did that, if it has a place in the song.
+    pub place: Option<(f64, f64)> = .None
+}
+
+/// How many steps can be taken back, and how many repeated. An open gesture that changed something is one.
+pub fn Session.step_counts(s: Session) -> (u64, u64) {
+    let open = s.base is .Some(b) && s.p != b
+    (s.undos.len() + if open { 1 } else { 0 }, if open { 0 } else { s.redos.len() })
+}
+
+/// The step that `undo` takes back, or with `back` false, the one that `redo` repeats.
+pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
+    if back {
+        if s.base is .Some(b) && s.p != b { return .Some(compare_songs(s.lists, b, s.p)) }
+        let n = s.undos.len()
+        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.undos[n - 1], s.p)) }
+    } else {
+        let n = s.redos.len()
+        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.p, s.redos[n - 1])) }
+    }
+}
+
+/// All steps, the oldest first: those that can be taken back, then those that can be repeated. Commits an open gesture.
+pub fn Session.steps(mut s: Session) -> Vec<Step> {
+    if s.take.is_none() { s.commit() }
+    let out: Vec<Step> = []
+    let n = s.undos.len()
+    for i in 0..n { out.push(if i + 1 < n { compare_songs(s.lists, s.undos[i], s.undos[i + 1]) } else { compare_songs(s.lists, s.undos[i], s.p) }) }
+    let m = s.redos.len()
+    for i in 0..m {
+        let k = m - 1 - i
+        out.push(if i == 0 { compare_songs(s.lists, s.p, s.redos[k]) } else { compare_songs(s.lists, s.redos[k + 1], s.redos[k]) })
+    }
+    out
+}
+
+/// Takes back or repeats steps until `done` of them are left to take back, as `undo` and `redo` do one by one. Commits an
+/// open gesture first. False, changing nothing else, when there are not that many, and during a take.
+pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
+    if s.take.is_some() { return false }
+    s.commit()
+    if done > s.undos.len() + s.redos.len() { return false }
+    if done == s.undos.len() { return true }
+    let from = s.p.clone()
+    while s.undos.len() > done {
+        let p = s.undos.pop() catch { NotFound { .. } => break }
+        s.redos.push(std.mem.replace(mut s.p, move p))
+    }
+    while s.undos.len() < done {
+        let p = s.redos.pop() catch { NotFound { .. } => break }
+        s.undos.push(std.mem.replace(mut s.p, move p))
+    }
+    s.wrote = 0
+    changed(mut s, from)
+    sweep_stretches(mut s)
+    true
+}
+
+priv fn step(name: str) -> Step { Step { name: name.clone() } }
+
+priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } else { "$n $many" } }
+
+// The first kind of difference that is found names the step: what is above often brings what is below with it.
+priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
+    if compare_track_list(a, b) is .Some(x) { return move x }
+    if compare_clips(lists, a, b) is .Some(x) { return move x }
+    if compare_cells(lists, a, b) is .Some(x) { return move x }
+    for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
+    if a.master_gain != b.master_gain { return step("Change the main volume") }
+    if compare_chain(a.main_effects, b.main_effects, "Main") is .Some(name) { return step(name) }
+    if a.main_lanes != b.main_lanes { return compare_lanes(a.main_lanes, b.main_lanes, "Main") }
+    if a.main_motions != b.main_motions { return step("Change how the main volume moves") }
+    compare_settings(a, b)
+}
+
+priv fn compare_settings(a: Project, b: Project) -> Step {
+    if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
+    if a.bpm != b.bpm {
+        let (x, y) = (a.bpm.points(), b.bpm.points())
+        if x.len() == 1 && y.len() == 1 { return step("Change the tempo to ${short(b.bpm.start())}") }
+        let name = if y.len() > x.len() { "Add a tempo change" } else if y.len() < x.len() { "Delete a tempo change" } else { "Change a tempo change" }
+        let at = 0.0
+        for i in 0..std.num.max(x.len(), y.len()) {
+            if i < x.len() && i < y.len() && x[i] == y[i] { continue }
+            at = if i < y.len() { y[i].beat } else { x[i].beat }
+            break
+        }
+        return Step { name: name.clone(), place: .Some((at, at)) }
+    }
+    if a.beats_per_bar != b.beats_per_bar { return step("Change the time signature") }
+    if a.loop_start != b.loop_start || a.loop_end != b.loop_end { return Step { name: "Move the loop", place: .Some((b.loop_start, b.loop_end)) } }
+    if a.loop_on != b.loop_on { return Step { name: if b.loop_on { "Turn the loop on" } else { "Turn the loop off" }, place: .Some((b.loop_start, b.loop_end)) } }
+    if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
+    if a.name != b.name { return step("Rename the song") }
+    if a.tuning != b.tuning { return step("Change the tuning") }
+    if a.throws != b.throws { return step("Throw chance notes anew") }
+    if a.video != b.video {
+        return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
+    }
+    if a.others != b.others { return step("Match A and B") }
+    step("Change the song")
+}
+
+priv fn short(x: f64) -> str {
+    let out = ""
+    std.text.push_f64_trimmed(mut out, x, 2)
+    out
+}
+
+priv fn kind_word(kind: u32, many: bool) -> str {
+    match kind {
+        GROUP => if many { "groups" } else { "group" }
+        RETURN => if many { "returns" } else { "return" }
+        _ => if many { "tracks" } else { "track" }
+    }
+}
+
+// "track “Bass”", "2 returns" or "3 tracks".
+priv fn name_tracks(list: [Track]) -> str {
+    if list.len() == 1 { return "${kind_word(list[0].kind, false)} “${list[0].name}”" }
+    let kind = if list.all({ t => t.kind == list[0].kind }) { list[0].kind } else { TRACK }
+    "${list.len()} ${kind_word(kind, true)}"
+}
+
+priv fn compare_track_list(a: Project, b: Project) -> Option<Step> {
+    let same = a.tracks.len() == b.tracks.len() && for i in 0..a.tracks.len() { if a.tracks[i].id != b.tracks[i].id { break false } } else { true }
+    if same { return .None }
+    let old = Set.new<u32>()
+    for t in a.tracks { let _ = old.insert(t.id) }
+    let new = Set.new<u32>()
+    for t in b.tracks { let _ = new.insert(t.id) }
+    let added = [t.clone() for t in b.tracks if !old.contains(t.id)]
+    let gone = [t.clone() for t in a.tracks if !new.contains(t.id)]
+    if !added.is_empty() && !gone.is_empty() { return .Some(step("Replace tracks")) }
+    if added.len() == 1 && added[0].kind == GROUP {
+        let id = added[0].id
+        let inside = [t.id for t in b.tracks if t.group == id].len()
+        if inside > 0 { return .Some(step("Group ${some(inside, "a track", "tracks")}")) }
+    }
+    if !added.is_empty() { return .Some(step("Add ${name_tracks(added)}")) }
+    if gone.len() == 1 && gone[0].kind == GROUP {
+        let id = gone[0].id
+        if a.tracks.view_of().any({ t => t.group == id }) { return .Some(step("Ungroup “${gone[0].name}”")) }
+    }
+    if !gone.is_empty() { return .Some(step("Delete ${name_tracks(gone)}")) }
+    for i in 0..b.tracks.len() {
+        if a.tracks[i].id == b.tracks[i].id { continue }
+        // The one that moved is no longer beside the others, which only made room.
+        let up = i + 1 < b.tracks.len() && b.tracks[i + 1].id == a.tracks[i].id
+        return .Some(step("Move ${name_tracks([if up { b.tracks[i].clone() } else { a.tracks[i].clone() }])}"))
+    }
+    .None
+}
+
+// The clips that are only in `a`, only in `b`, and in both but not the same.
+priv fn clip_changes(a: [Clip], b: [Clip]) -> (Vec<Clip>, Vec<Clip>, Vec<(Clip, Clip)>) {
+    let (gone, added): (Vec<Clip>, Vec<Clip>) = ([], [])
+    let both: Vec<(Clip, Clip)> = []
+    // Most stay in their places from the start on.
+    let same = 0u64
+    while same < a.len() && same < b.len() && a[same].id == b[same].id {
+        if a[same] != b[same] { both.push((a[same].clone(), b[same].clone())) }
+        same += 1
+    }
+    let at: Map<u32, u64> = Map.new()
+    for i in same..b.len() { let _ = at.insert(b[i].id, i) }
+    for i in same..a.len() {
+        if at.get_cloned(a[i].id) is .Some(k) {
+            if a[i] != b[k] { both.push((a[i].clone(), b[k].clone())) }
+            let _ = at.remove(a[i].id)
+        } else { gone.push(a[i].clone()) }
+    }
+    for i in same..b.len() { if at.get_cloned(b[i].id).is_some() { added.push(b[i].clone()) } }
+    (gone, added, both)
+}
+
+// Whether a clip was cut from another, of which it kept a later part in its place.
+priv fn is_tail(c: Clip, old: Clip) -> bool {
+    c.sample == old.sample && c.track == old.track && c.start > old.start && c.offset > old.offset && c.tempo == old.tempo
+        && (c.offset + c.dur - old.offset - old.dur).abs() < 0.001
+}
+
+priv fn place_of(p: Project, clips: [Clip]) -> Option<(f64, f64)> {
+    let place: Option<(f64, f64)> = .None
+    for c in clips {
+        let (from, to) = place ?? (c.start, c.start)
+        place = .Some((std.f64.min(from, c.start), std.f64.max(to, c.end(p.bpm))))
+    }
+    place
+}
+
+priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<Step> {
+    if a.clips == b.clips { return .None }
+    let (gone, added, both) = clip_changes(a.clips, b.clips)
+    if gone.is_empty() && added.is_empty() && both.is_empty() { return .None }
+    let moved = [y.clone() for (x, y) in both if (x.start != y.start || x.track != y.track) && x.dur == y.dur && x.offset == y.offset]
+    // Clips that were cut leave a part behind, under a new id.
+    let from: Vec<Clip> = [x.clone() for (x, _) in both]
+    from.append_move(gone.clone())
+    let tails = [c.clone() for c in added if from.view_of().any({ x => is_tail(c, x) })]
+    let fresh = [c.clone() for c in added if !tails.view_of().any({ t => t.id == c.id })]
+    if !moved.is_empty() && (a.markers != b.markers || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
+        let first = moved[0].id
+        let later = both.view_of().any({ x => x.1.id == first && x.1.start > x.0.start })
+        return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
+    }
+    for i in 0..b.tracks.len() { if a.tracks[i].frozen.is_some() && b.tracks[i].frozen.is_none() && !fresh.is_empty() { return .Some(Step { name: "Flatten “${b.tracks[i].name}”", place: place_of(b, fresh) }) } }
+    if !fresh.is_empty() {
+        let n = fresh.len()
+        let known = Set.new<u32>()
+        for c in a.clips { let _ = known.insert(c.sample) }
+        let copies = fresh.view_of().all({ c => known.contains(c.sample) })
+        let what = if n == 1 { "clip “${fresh[0].name}”" } else { "$n clips" }
+        return .Some(Step { name: if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
+    }
+    if !moved.is_empty() {
+        return .Some(Step { name: if moved.len() == 1 { "Move clip “${moved[0].name}”" } else { "Move ${moved.len()} clips" }, place: place_of(b, moved) })
+    }
+    if !tails.is_empty() {
+        // Without a gap between the two parts it was split, else something between them went.
+        let split = tails.view_of().all({ t => b.clips.view_of().any({ c => c.track == t.track && (c.end(b.bpm) - t.start).abs() < 0.0001 }) })
+        let cut = [x.clone() for (x, _) in both]
+        return .Some(Step { name: if split && gone.is_empty() { "Split ${some(tails.len(), "a clip", "clips")}" } else { "Delete a part of the song" }, place: if split { place_of(b, tails) } else { place_of(a, cut) } })
+    }
+    if !gone.is_empty() {
+        let grown = [y.clone() for (x, y) in both if y.dur > x.dur]
+        if grown.len() == 1 && grown[0].sample == gone[0].sample { return .Some(Step { name: "Join clips", place: place_of(b, grown) }) }
+        if !grown.is_empty() { return .Some(Step { name: "Change the length of ${some(grown.len(), "a clip", "clips")}", place: place_of(b, grown) }) }
+        return .Some(Step { name: if gone.len() == 1 { "Delete clip “${gone[0].name}”" } else { "Delete ${gone.len()} clips" }, place: place_of(a, gone) })
+    }
+    let now = [y.clone() for (_, y) in both]
+    let name = clip_change(lists, both[0].0, both[0].1)
+    for (x, y) in both { if clip_change(lists, x, y) != name { name = "Change clips" } }
+    if both.len() > 1 && name != "Change clips" { name = "$name, ${both.len()} clips" }
+    .Some(Step { name, place: place_of(b, now) })
+}
+
+// What changed in one clip that is still in its place.
+priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
+    if a.sample != b.sample { return list_change(lists, a.sample, b.sample) }
+    if a.takes != b.takes { return "Choose a take" }
+    if a.tempo != b.tempo { return "Change how a clip follows the tempo" }
+    if a.pitch != b.pitch { return "Transpose" }
+    if a.start != b.start || a.dur != b.dur { return "Change the length" }
+    if a.offset != b.offset { return "Slide the sound inside a clip" }
+    if a.gain != b.gain { return "Change the clip gain" }
+    if a.line != b.line { return "Shape the level of a clip" }
+    if a.cross_in != b.cross_in || a.cross_out != b.cross_out { return "Change a crossfade" }
+    if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
+    if a.name != b.name { return "Rename a clip" }
+    if a.colour != b.colour { return "Colour a clip" }
+    "Change clips"
+}
+
+// What changed between two lists of notes, or two sounds.
+priv fn list_change(lists: Vec<NoteList>, a: u32, b: u32) -> str {
+    let (.Some(i), .Some(k)) = (list_index(lists, a), list_index(lists, b)) else { return "Change the sound of a clip" }
+    let (x, y): (view NoteList, view NoteList) = (lists[i], lists[k])
+    if y.notes.len() > x.notes.len() { return "Add ${some(y.notes.len() - x.notes.len(), "a note", "notes")}" }
+    if y.notes.len() < x.notes.len() { return "Delete ${some(x.notes.len() - y.notes.len(), "a note", "notes")}" }
+    if x.notes != y.notes { "Change notes" } else { "Change bend and modulation" }
+}
+
+priv fn compare_cells(lists: Vec<NoteList>, a: Project, b: Project) -> Option<Step> {
+    if a.rows != b.rows {
+        let more = b.rows.len().to_i64() - a.rows.len().to_i64()
+        if more > 0 { return .Some(step("Add ${some(more.to_u64(), "a launcher row", "launcher rows")}")) }
+        if more < 0 { return .Some(step("Delete ${some((-more).to_u64(), "a launcher row", "launcher rows")}")) }
+        for i in 0..a.rows.len() {
+            let (x, y): (view Row, view Row) = (a.rows[i], b.rows[i])
+            if x.id != y.id { return .Some(step("Move a launcher row")) }
+            if x.name != y.name { return .Some(step("Rename a launcher row")) }
+        }
+        return .Some(step("Change a launcher row"))
+    }
+    if a.cells == b.cells { return .None }
+    let gone = [c.clone() for c in a.cells if !b.cells.view_of().any({ d => d.row == c.row && d.track == c.track })]
+    let added = [c.clone() for c in b.cells if !a.cells.view_of().any({ d => d.row == c.row && d.track == c.track })]
+    if !gone.is_empty() && !added.is_empty() { return .Some(step("Move ${some(added.len(), "a cell", "cells")}")) }
+    if !added.is_empty() { return .Some(step("Fill ${some(added.len(), "a cell", "cells")}")) }
+    if !gone.is_empty() { return .Some(step("Clear ${some(gone.len(), "a cell", "cells")}")) }
+    for d in b.cells {
+        let .Some(k) = a.cells.find_index({ c => c.row == d.row && c.track == d.track }) else { continue }
+        if a.cells[k] == d { continue }
+        if a.cells[k].clip is .Some(x) && d.clip is .Some(y) && x.id == y.id {
+            if x.sample != y.sample { return .Some(step("${list_change(lists, x.sample, y.sample)} in a cell")) }
+            return .Some(step("Change cell “${y.name}”"))
+        }
+        return .Some(step("Replace a cell"))
+    }
+    .None
+}
+
+priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
+    let name = "“${b.name}”"
+    if a.frozen.is_some() != b.frozen.is_some() { return step(if b.frozen.is_some() { "Freeze $name" } else { "Unfreeze $name" }) }
+    if a.group != b.group {
+        let into = [t.name.clone() for t in p.tracks if t.id == b.group]
+        return step(if into.is_empty() { "Take $name out of its group" } else { "Move $name into “${into[0]}”" })
+    }
+    if a.name != b.name { return step("Rename “${a.name}” to $name") }
+    if a.colour != b.colour { return step("Colour $name") }
+    if a.instrument != b.instrument {
+        let .Some(y) = b.instrument else { return step("Remove the instrument of $name") }
+        let .Some(x) = a.instrument else { return step("Give $name ${device_word(y)}") }
+        return step(if x.id != y.id { "Change the instrument of $name to ${device_word(y)}" } else { device_change(x, y, name) })
+    }
+    if compare_chain(a.effects, b.effects, name) is .Some(x) { return step(x) }
+    if a.mute != b.mute { return step(if b.mute { "Mute $name" } else { "Unmute $name" }) }
+    if a.solo != b.solo { return step(if b.solo { "Solo $name" } else { "End the solo of $name" }) }
+    if a.gain != b.gain { return step("Change the volume of $name") }
+    if a.pan != b.pan { return step("Change the pan of $name") }
+    if a.sends != b.sends {
+        return step(if b.sends.len() > a.sends.len() { "Add a send to $name" } else if b.sends.len() < a.sends.len() { "Remove a send of $name" } else { "Change a send of $name" })
+    }
+    if a.lanes != b.lanes { return compare_lanes(a.lanes, b.lanes, name) }
+    if a.delay != b.delay { return step("Change the delay of $name") }
+    if a.motions != b.motions { return step("Change how $name moves by itself") }
+    step("Change $name")
+}
+
+priv fn device_word(d: Device) -> str { if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "an effect" } }
+
+// What changed in a chain of effects.
+priv fn compare_chain(a: [Device], b: [Device], of: str) -> Option<str> {
+    if a == b { return .None }
+    let added = [d.clone() for d in b if !a.any({ x => x.id == d.id })]
+    let gone = [d.clone() for d in a if !b.any({ x => x.id == d.id })]
+    if !added.is_empty() && !gone.is_empty() { return .Some("Replace effects of $of") }
+    if !added.is_empty() { return .Some("Add ${if added.len() == 1 { device_word(added[0]) } else { "${added.len()} effects" }} to $of") }
+    if !gone.is_empty() { return .Some("Remove ${if gone.len() == 1 { device_word(gone[0]) } else { "${gone.len()} effects" }} from $of") }
+    for i in 0..b.len() { if a[i].id != b[i].id { return .Some("Move an effect of $of") } }
+    for i in 0..b.len() { if a[i] != b[i] { return .Some(device_change(a[i], b[i], of)) } }
+    .None
+}
+
+priv fn device_change(a: Device, b: Device, of: str) -> str {
+    let what = device_word(b)
+    if a.on != b.on { return if b.on { "Switch $what of $of on" } else { "Switch $what of $of off" } }
+    if a.params.len() == b.params.len() {
+        let changed = [i for i in 0..b.params.len() if a.params[i] != b.params[i]]
+        if changed.len() == 1 && catalog.param(b.kind, changed[0].to_u32()) is .Some(x) { return "Change ${x.name} of $what on $of" }
+        if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
+    }
+    if a.samples != b.samples { return "Change the sounds of $what on $of" }
+    if a.key != b.key || a.key_before != b.key_before { return "Change what $what on $of follows" }
+    if a.motions != b.motions { return "Change how $what on $of moves by itself" }
+    "Change $what on $of"
+}
+
+priv fn wide(mut place: Option<(f64, f64)>, points: [Point]) {
+    for p in points {
+        let (from, to) = place ?? (p.beat, p.beat)
+        place = .Some((std.f64.min(from, p.beat), std.f64.max(to, p.beat)))
+    }
+}
+
+priv fn compare_lanes(a: [Lane], b: [Lane], of: str) -> Step {
+    let place: Option<(f64, f64)> = .None
+    for y in b {
+        if a.find_index({ x => x.target == y.target && x.param == y.param }) is .Some(i) {
+            if a[i] == y { continue }
+            // Only what lies between the points that are still the same.
+            let (p, q) = (a[i].points.view_of(), y.points.view_of())
+            let least = std.num.min(p.len(), q.len())
+            let head = 0u64
+            while head < least && p[head] == q[head] { head += 1 }
+            let tail = 0u64
+            while tail < least - head && p[p.len() - 1 - tail] == q[q.len() - 1 - tail] { tail += 1 }
+            wide(mut place, p[head..p.len() - tail])
+            wide(mut place, q[head..q.len() - tail])
+        } else { wide(mut place, y.points) }
+    }
+    for x in a { if !b.any({ y => x.target == y.target && x.param == y.param }) { wide(mut place, x.points) } }
+    let what = if b.len() > a.len() { "Add" } else if b.len() < a.len() { "Delete" } else { "Change" }
+    Step { name: "$what automation of $of", place }
+}
+
+priv fn compare_markers(a: [Marker], b: [Marker]) -> Step {
+    for (some, others, word) in [(b, a, "Add"), (a, b, "Delete")] {
+        if some.len() <= others.len() { continue }
+        for x in some { if !others.any({ y => y.id == x.id }) { return Step { name: "$word part “${x.name}”", place: .Some((x.beat, x.beat)) } } }
+    }
+    for y in b {
+        if a.find_index({ x => x.id == y.id }) is .Some(i) && a[i] != y {
+            let word = if a[i].beat != y.beat { "Move" } else if a[i].name != y.name { "Rename" } else { "Colour" }
+            return Step { name: "$word part “${y.name}”", place: .Some((y.beat, y.beat)) }
+        }
+    }
+    step("Change the parts of the song")
+}

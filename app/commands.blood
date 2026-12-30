@@ -86,6 +86,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
+        Command { name: "Undo steps…", msg: .UndoSteps { msg: .Open } },
         Command { name: "Loop on or off", msg: .ToggleLoop },
         Command { name: "Metronome on or off", msg: .ToggleMetronome },
         Command { name: "Metronome sound and level…", msg: .Click { msg: .Open } },

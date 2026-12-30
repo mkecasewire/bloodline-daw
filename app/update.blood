@@ -152,6 +152,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
+        .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
@@ -254,8 +255,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => m.change_signature(n)
-        .Undo => { m.settle_moves(); if m.song.undo() { m.say("Undone") } }
-        .Redo => if m.song.redo() { m.say("Redone") }
+        .Undo => { m.settle_moves(); let said = m.step_text("Undone", true); if m.song.undo() { m.say(said) } }
+        .Redo => { let said = m.step_text("Redone", false); if m.song.redo() { m.say(said) } }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
         .Paste => paste(mut m)

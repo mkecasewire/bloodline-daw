@@ -61,6 +61,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
     v.stack("lines", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         v.decorative()
         let end = m.h - STATUS_H - m.detail_h()
+        draw_step_place(mut v, m)
         if m.launch.open {
             block(mut v, FILES_W - 1.0, BAR_H, 1.0, m.launcher_h(), rgb(RULE))
             draw_drop(mut v, m)
@@ -134,6 +135,7 @@ priv fn sound_text(h: Host) -> str {
 /// The left side of the status bar: a message, or what the pointer can do here.
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
+    if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.hint() }

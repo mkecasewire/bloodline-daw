@@ -25,7 +25,7 @@ the note editor, automation lanes and the clip launcher stay as they are.
 | Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Ctrl+S | Save a copy of the project as a file. |
 | Ctrl+O | Choose a project file to open. |
-| Ctrl+Z | Undo. |
+| Ctrl+Z | Undo. [Undo steps…](storage.md) in the command search goes back several steps at once. |
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause during playback. |
