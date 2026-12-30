@@ -12,6 +12,7 @@ const LANE_WORDS = 4
 const POINT_WORDS = 2
 const CELL_WORDS = 12
 const HEADER_WORDS = 20
+const TUNING_WORDS = 128
 
 export function alloc(x, bytes) {
   const ptr = x.blood_alloc(bytes, 16) >>> 0
@@ -83,11 +84,14 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
+/** Where the tuning begins, which ends a plan of version 3. */
+const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
+
 /**
- * Where the table begins that ends a plan: the changes of the tempo and signature, or in a song with cells what the
+ * Where the table begins that only a tuning follows: the changes of the tempo and signature, or in a song with cells what the
  * launcher does by itself.
  */
-export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
+export const changesAt = (plan) => tuningAt(plan) - Math.max(0, plan[14] - 1)
 
 /** Where the cells of the clip launcher begin. */
 const cellsAt = (plan) => changesAt(plan) - plan[19] * CELL_WORDS
@@ -96,7 +100,7 @@ const cellsAt = (plan) => changesAt(plan) - plan[19] * CELL_WORDS
  * follows a cell and 6 for each of these, the third being the sample. */
 function pacedSamples(plan) {
   const at = changesAt(plan)
-  if (!plan[19] || at === plan.length) return []
+  if (!plan[19] || at === tuningAt(plan)) return []
   const from = at + 3 + plan[at] * 7 + plan[at + 1] * 6
   return Array.from({ length: plan[at + 2] }, (_, i) => plan[from + 6 * i + 2])
 }
@@ -151,11 +155,13 @@ export function planLanesEnd(plan) {
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
   // Without cells, changes of the tempo stay.
-  let end = plan[19] ? cellsAt(plan) : plan.length
+  let end = plan[19] ? cellsAt(plan) : tuningAt(plan)
   // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
   const last = changesAt(plan)
   for (let i = end; i < last; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
-  const words = plan.slice(0, end)
+  const tuning = plan.subarray(tuningAt(plan))
+  const words = plan.slice(0, end + tuning.length)
+  words.set(tuning, end)
   if (plan[19]) words[14] = 1
   words[19] = 0
   words[3] = 0

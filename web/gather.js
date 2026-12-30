@@ -8,7 +8,7 @@ const MAX_BYTES = 2 ** 30
 // Anything this large is decoded alone, everything else in pairs.
 const LARGE_BYTES = 100 * 2 ** 20
 
-const AUDIO_NAME = /\.(wav|wave|bwf|aiff?|aifc|flac|mp3|m4a|m4b|aac|ogg|oga|opus|caf|wma|weba)$/i
+export const AUDIO_NAME = /\.(wav|wave|bwf|aiff?|aifc|flac|mp3|m4a|m4b|aac|ogg|oga|opus|caf|wma|weba)$/i
 const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
@@ -18,7 +18,7 @@ const NAMES = [
 ]
 
 // Files that systems add by themselves. `Icon\r` is a Mac folder's own picture.
-const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
+export const SYSTEM = /^(\..*|thumbs\.db|ehthumbs\.db|desktop\.ini|icon\r|__MACOSX|\$RECYCLE\.BIN|System Volume Information)$/i
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -163,8 +163,8 @@ export async function kindOf(file) {
   return NAMES.find(([, name]) => name.test(file.name))?.[0] ?? 'other'
 }
 
-/** Decodes one file. Every Error it throws has a message for the user. */
-async function readSound({ file, kind }, decode) {
+/** Decodes one file and reads its tags. Every Error it throws has a message for the user. */
+export async function readSound({ file, kind }, decode) {
   if (!file.size) throw Error('the file is empty')
   if (file.size > MAX_BYTES) throw Error('it is larger than 1 GB')
   let sample

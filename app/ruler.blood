@@ -78,7 +78,6 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
         draw_parts(mut v, m, names)
     }
-    v.on_input(|move e| { pointer(m, e, .Ruler) })
 }
 
 /// Draws the time scale under the lanes.

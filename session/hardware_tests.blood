@@ -1,0 +1,61 @@
+/// Hardware synths: what the host gets to send, silence in the engine, saving and damaged files.
+namespace session
+
+priv fn outside_song() -> (Session, u32) {
+    let s = fixture()
+    assert s.set_device_on(1, true) == false
+    let id = s.set_instrument(1, catalog.HARDWARE) ?? 0
+    assert id != 0 && s.set_outlet(id, Outlet { port: "Box", names: [" Cutoff ", "", "Decay", ""] })
+    let xs: Vec<notes.Note> = [notes.Note { start: 0.0, length: 0.5, pitch: 60, velocity: 0.5 }, notes.Note { start: 1.0, length: 9.0, pitch: 62 }]
+    assert s.add_note_clip(1, "Bass", 20.0, 4.0, xs).is_some()
+    (s, id)
+}
+
+priv fn told(s: Session) -> HardwareRow {
+    let song = std.json.decode<HardwareSong>(s.hardware()) catch { std.json.Bad { .. } => HardwareSong { loop_start: 0.0, loop_end: 0.0, tracks: [] } }
+    assert song.tracks.len() == 1
+    song.tracks.try_pop() ?? HardwareRow { track: 0, device: 0, name: "", port: "", heard: false, settings: [], notes: [], moves: [], cells: [] }
+}
+
+test "the host gets the notes of a hardware synth in seconds and the engine gets none" {
+    let (s, id) = outside_song()
+    assert fixture().hardware().is_empty()
+    let x = told(s)
+    let beat = 60.0 / s.project().bpm.start()
+    assert x.track == 1 && x.device == id && x.port == "Box" && x.heard && x.settings.len() == 21
+    assert x.notes.len() == 8 && x.notes[2] == 60.0 && x.notes[3] == 0.5
+    // The second is cut where its clip ends.
+    for (i, want) in [(0u64, 20.0f64), (1, 20.5), (4, 21.0), (5, 24.0)] { assert std.f64.abs(x.notes[i] - want * beat) < 0.000001 }
+    let w = planned(s)
+    assert !plan_kinds(w).contains(catalog.HARDWARE.to_f64())
+    assert s.set_track_mute(1, true) && !told(s).heard
+    assert s.set_device_on(id, false) && s.hardware().is_empty()
+}
+
+test "controllers follow their lanes, and other settings and motions are refused" {
+    let (s, id) = outside_song()
+    let of = Control { track: 1, target: id, param: catalog.HARDWARE_VALUES + 1 }
+    assert s.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 127.0 }])
+    let x = told(s)
+    assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[3] == 127.0
+    assert !s.set_lane_points(Control { param: catalog.HARDWARE_CHANNEL, ..of }, [Point { beat: 0.0, value: 2.0 }])
+    assert !s.set_motion(of, Motion { param: of.param, shape: 0, beats: 4.0, depth: 0.5 })
+    assert planned(s).len() > 0 && s.can_freeze(1).is_empty()
+}
+
+test "the names of a hardware synth are saved, and damaged ones are refused" {
+    let (s, id) = outside_song()
+    assert s.device(id) is .Some(d) && d.outlet is .Some(o) && o.names == ["Cutoff", "", "Decay"]
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && t.hardware() == s.hardware()
+    assert !fixture().save().contains("outlet")
+    let long = "x".repeat(300)
+    for (good, bad) in [("\"port\":\"Box\"", "\"port\":\"$long\""), ("\"Decay\"", "\"$long\""), ("\"Decay\"", "\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\"")] {
+        let made = s.save().replace(good, bad)
+        assert made != s.save() && load_reason(mut t, made) == "a hardware synth has invalid names"
+    }
+    assert s.set_outlet(id, Outlet { port: long.clone(), names: [long.clone() for _ in 0..12] })
+    t.load(std.bytes.of_str(s.save()))?
+    assert !s.set_outlet(1, Outlet {})
+}

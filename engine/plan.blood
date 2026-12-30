@@ -67,6 +67,8 @@ priv struct TrackSpec {
     audible: bool
     kind: u64
     out: u64
+    /// How many frames later than the others it is heard. Only whole plans say so.
+    delay: i64 = 0
 }
 
 @derive(Copy, Eq)
@@ -77,6 +79,8 @@ priv struct Send {
     gain: f32
     /// Original index in the plan, before grouping by source.
     row: u64
+    /// Taken before the fader of its track.
+    before: bool = false
 }
 
 /// One effect or instrument. Its settings are `count` values from `first` in `Plan.params`, its recordings `slots`
@@ -166,6 +170,8 @@ priv struct Plan {
     /// Tempos and time signatures, at least one of each and the first on beat 0.
     paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
     bars: Vec<Bars> = [Bars { beat: 0, beats: 4 }]
+    /// Where each key sounds, for `tune_keys`; none in equal temperament.
+    tuning: Option<[f64; 128]> = .None
 }
 
 /// After taking the material of another plan: a song without changes keeps them in the head, which every plan has.
@@ -198,10 +204,25 @@ priv fn stereo_levels(gain: f32, pan: f32, audible: bool) -> (f32, f32) {
     (gain * l, gain * r)
 }
 
-/// Reads either form of plan, or says which error code refuses it.
+/// Takes the table of a tuned plan off its end. Such a plan has version 3 and is whole.
+priv fn split_tuning(words: [f64]) -> Result<([f64], Option<[f64; 128]>), u32> {
+    if words.len() < HEADER_WORDS || words[0] != 3.0 { return .Ok((words, .None)) }
+    if words[14] == 0.0 { return .Err(PLAN_HEADER) }
+    if words.len() < HEADER_WORDS + 128 { return .Err(PLAN_LENGTH) }
+    let from = words.len() - 128
+    let table: [f64; 128] = [-1.0; 128]
+    for k in 0..128u64 {
+        let place = words[from + k]
+        if place != -1.0 && !in_range(place, 0.0, 128.0) { return .Err(PLAN_HEADER) }
+        table[k] = place
+    }
+    .Ok((words[..from], .Some(table)))
+}
+
+/// Reads either form of plan without its tuning, or says which error code refuses it.
 priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
-    if words[0] != 2.0 { return .Err(PLAN_VERSION) }
+    if words[0] != 2.0 && words[0] != 3.0 { return .Err(PLAN_VERSION) }
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
     let .Some(device_count) = whole(words[9], MAX_DEVICES) else { return .Err(PLAN_DEVICE) }
     // No kind comes near these per device; the exact numbers are checked below.
@@ -219,8 +240,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     // Each clip may have a line, with a point more at both ends than the project counts.
-    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS) else { return .Err(PLAN_AUTOMATION) }
-    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + MAX_TRACKS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + MAX_TRACKS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
     let material_rows = clip_count + note_count + lane_count + point_count + cell_count
@@ -266,7 +287,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let .Some(kind) = whole(t[4], 2) else { return .Err(PLAN_ROUTING) }
         let .Some(out) = whole(t[5], track_count) else { return .Err(PLAN_ROUTING) }
         // Earlier groups only, so reverse traversal visits every member before its parent.
-        if out != track_count && (kind == 2 || out >= i || tracks[out].kind != 1) {
+        if out != track_count && (out >= i || tracks[out].kind != 1) {
             return .Err(PLAN_ROUTING)
         }
         let .Some(id) = whole(t[0], 9_007_199_254_740_991) else { return .Err(PLAN_TRACK) }
@@ -342,12 +363,15 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let s = words[sends_at + row * SEND_WORDS..]
         let .Some(id) = whole(s[0], 9_007_199_254_740_991) else { return .Err(PLAN_ROUTING) }
         let .Some(from) = whole(s[1], track_count - 1) else { return .Err(PLAN_ROUTING) }
-        let .Some(to) = whole(s[2], track_count - 1) else { return .Err(PLAN_ROUTING) }
+        let .Some(place) = whole(s[2], 2 * track_count - 1) else { return .Err(PLAN_ROUTING) }
+        // From the number of tracks on, it takes the sound before the fader.
+        let before = place >= track_count
+        let to = if before { place - track_count } else { place }
         if id == 0 || !ids.insert(id) || !pairs.insert(from * track_count + to) { return .Err(PLAN_ROUTING) }
-        if tracks[from].kind == 2 || tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
+        if tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
             return .Err(PLAN_ROUTING)
         }
-        sends.push(Send { id, from, to, gain: s[3].to_f32(), row })
+        sends.push(Send { id, from, to, gain: s[3].to_f32(), row, before })
     }
     sends.sort_by { a, b => a.from.cmp(b.from) }
     let .Some(order) = run_order(tracks, sends, devices) else { return .Err(PLAN_ROUTING) }
@@ -391,6 +415,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         clips[row.index].count = row.count
         for k in row.first..row.first + row.count { points[k].at *= rate }
     }
+    // Nor are the delays of tracks lanes.
+    for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
+    lanes.retain { l => l.what != 0 || l.param != DELAY }
     if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
     join_clips(mut clips, points)

@@ -172,14 +172,14 @@ priv fn slot(mut i: Instrument) -> Option<u64> {
 
 /// Start a key (0–127) with velocity 0–1. Zero releases the key. Notes above 42% of the rate are silent.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
-    i.press(pitch, velocity, false)
+    i.press(pitch, pitch.to_f64(), velocity, false)
 }
 
-/// Start a key with its origin, so written notes keep apart from the hand's wheels.
-pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Its origin keeps written notes apart from the hand's wheels.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     i.note_off(pitch)
-    let hz = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0)
+    let hz = 440.0 * std.f64.exp2((place - 69.0) / 12.0)
     let values = i.values
     if hz >= i.rate * 0.42 || 0.45 * values[10] * velocity < 0.000001 { return true }
     if !i.active() {

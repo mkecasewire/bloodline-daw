@@ -46,7 +46,7 @@ companion's own scan, never by a file.
 A paired page can also read **audio files** whose whole path it knows, so that an imported song finds its recordings. That
 is more than plugins need, so it is kept narrow:
 
-- Nothing is written, and only Ableton Live sets are ever listed. Every refusal of a path has the same words, so a page cannot
+- Nothing is written, and only Ableton Live sets and the folders of sounds below are ever listed. Every refusal of a path has the same words, so a page cannot
   learn which other files exist.
 - **Pairing does not give access to Live sets.** The first time a paired page asks for them, the companion asks the user in its
   own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
@@ -59,13 +59,23 @@ is more than plugins need, so it is kept narrow:
   followed, the file must still be on a drive of this computer.
 - If the file is not there, the same path is tried on the other drives, because drives come back with other letters.
 
+**Folders of sounds.** A paired page can have the user choose a folder in the companion's own window. One question is open at a
+time, and closing it chooses nothing. The page then gets a number for that folder and its name, not where it is, and can:
+
+- list the names that end like audio, in the folder and below. Links are not followed, nor hidden system folders;
+- read those files. The path from the folder on may have no `..`, and after links are followed the opened file must still lie in
+  the folder. It must begin like audio, as above. Refusals have the same words as above.
+
+The folders are in `folders.txt` and stay until the page removes one, or the user presses **Forget sound folders…** or
+**Disconnect all pages**. That also ends a list on its way and refuses the next part of a file. Network folders are not taken.
+
 ## Protocol, version 1
 
 One WebSocket. Requests are text: a number chosen by the page, a word, then arguments separated by single spaces. The
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"wheels":true,"hands":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"folders":true,"wheels":true,"hands":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -81,6 +91,11 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 14 read <offset> <path>       a binary frame of kind 4       up to 256 KB of it from there on
 15 sets / sets stop           {"re":15}                      looks for Live sets on all drives, or ends that. The results are events
 16 follow 1 <setting> <value> …    {"re":16}                 moves knobs in the plugin's window, as many pairs as the page likes
+17 folder                     {"re":17,"folder":{"id":"<32 hex digits>","name"}}    the user chooses a folder of sounds; without folder if they do not
+18 folder forget <id>         {"re":18}
+19 samples <id>               {"re":19}                      lists the audio files in it, one folder at a time. The results are events
+20 sample <id> <path>         {"re":20,"size":1638860}       like look, for a path from the folder on
+21 piece <offset> <id> <path> a binary frame of kind 4       like read
 
 {"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
 {"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
@@ -90,6 +105,7 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 {"event":"gone","plugin":1}                                  its process ended without being asked to
 {"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;
                                                         also "asks":true while the user is asked, and "refused":true with "done"
+{"event":"samples","list":19,"paths":["Kicks/Boom.wav"],"done":false}    audio files in a folder of sounds; also "gone":true with "done" if it is not there
 {"event":"scanned"}                                          ask for the list again
 ```
 

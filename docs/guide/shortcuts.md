@@ -6,6 +6,18 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 and **Option** for Alt. Finish typing or click outside the file filter first.
 Some keys change with the panel or control you're using.
 
+## Change the keys
+
+Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" with **Ctrl+K**.
+
+1. Type part of a command's name, or the keys you want to look up.
+2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
+3. If another command has those keys, the page names it. **Use here instead** takes them from it.
+
+**Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
+**Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys inside
+the note editor, automation lanes and the clip launcher stay as they are.
+
 ## Project and playback
 
 | Keys | What happens |
@@ -18,8 +30,13 @@ Some keys change with the panel or control you're using.
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause during playback. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
+| End | Move the start marker to the end of the song. |
+| Shift+Home | Move the start marker to the selected clip or time. |
+| `,` or `.` | Move the start marker one grid step earlier or later. |
+| Shift+`.` or Shift+`,` | Select time from the start marker on, or make the selected time shorter. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
-| R | Start or stop a take on an armed track with the [recording panel](recording.md) open. |
+| R | Open the [recording panel](recording.md). With it open, start or stop a take on an armed track. |
+| Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
@@ -39,8 +56,12 @@ For a whole track, click its name on the right.
 | Ctrl+D | Duplicate the selected clips, time range or track. |
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
-| Left or Right | Move selected clips by one grid step, or a sixteenth with the grid off. Hold Shift for a tenth of that distance. |
-| Up or Down | Move selected clips to the track above or below. Holding Shift does the same. With its [takes](recording.md) shown, change the take of the selected part. |
+| Left or Right | Go to the previous or next clip on the track. Hold Shift to select it too. |
+| Up or Down | Go to the nearest clip on the track above or below, or to the track itself if it is empty. Hold Shift to select it too. |
+| Ctrl+Left or Ctrl+Right | Move selected clips by one grid step, or a sixteenth with the grid off. Add Shift for a tenth of that distance. |
+| Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
+| Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
+| Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
 | F2 | Rename one selected clip or track. |
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
@@ -103,6 +124,9 @@ using the letter keys. See [Writing notes](notes.md).
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
 | Up or Down | Move one semitone, or one scale step with Scale on. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
+| N | Add a note after the selected one, like it. With none selected, it goes to the start marker. |
+| Ctrl+Left or Ctrl+Right | Select the previous or next note. |
+| Ctrl+Up or Ctrl+Down | Make the selected notes louder or softer. |
 | Ctrl+A | Select all notes in the clip. |
 | Ctrl+D | Duplicate the selected notes after the selection. |
 | Ctrl+C or Ctrl+X | Copy or cut the selected notes. |
@@ -165,6 +189,14 @@ These work in the [clip launcher](launcher.md).
 | Enter | Open the details of the cell. |
 | Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
 
+## Use a screen reader
+
+Every control has a name, sliders say their value, and clips say what they are, on which track and from where to where.
+Switch your screen reader to the mode that passes keys on to the page (focus mode in NVDA, forms mode in JAWS). What you change is
+announced, but not while the song plays. To hear it then too, switch on **Announce also while playing** in the Keyboard
+preferences. If a screen reader reads something wrong or not at all, please report it: so far nobody has tried
+Bloodline with one.
+
 ## Work with controls
 
 Use **Tab** and **Shift+Tab** to move through controls. **Enter** presses a
@@ -178,7 +210,7 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Song map | Enter fits the whole song. |
 | Tempo | Space or Enter opens the value for typing. |
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
-| Effect name in the chain | Up and Down select effects. Delete or Backspace removes the selected effect. |
+| Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
 | Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
 | Guide search | Enter opens the first match. Esc closes the guide. |

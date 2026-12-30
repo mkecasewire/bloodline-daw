@@ -1,0 +1,39 @@
+/// The panel that gives clips and cells of the launcher a colour of their own.
+namespace app;
+
+priv const COLOURS_W: f64 = 170.0
+
+// What the panel acts on: the cell under the cursor while the launcher is open, otherwise the selected clips.
+priv fn Model.to_colour(m: Model) -> Vec<u32> {
+    if !m.launch.open { return m.picked.clone() }
+    if m.clip_at(m.cursor_place()) is .Some(id) { [id] } else { [] }
+}
+
+/// Colours the selected clips, or the chosen cell, as one undo step. `.None` lets them follow their track again.
+pub fn Model.colour_clips(mut m: Model, colour: Option<u32>) {
+    let ids = m.to_colour()
+    if !ids.is_empty() { let _ = m.song.set_clip_colour(ids, colour) }
+    m.launch.focus = m.launch.open
+}
+
+// The colour that all of them have as their own.
+priv fn shared_colour(m: Model, ids: [u32]) -> Option<Option<u32>> {
+    let out: Option<Option<u32>> = .None
+    for id in ids {
+        let own = if m.song.clip(id) is .Some(c) { c.colour }
+            else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.colour } else { continue }
+        if out is .Some(k) && k != own { return .None }
+        out = .Some(own)
+    }
+    out
+}
+
+/// Draws the panel of colours.
+pub fn draw_clip_colours(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    let shared = shared_colour(m, m.to_colour())
+    let chosen = if shared is .Some(own) { own ?? session.PALETTE_SIZE } else { session.PALETTE_SIZE }
+    panel(mut v, m, x, y, COLOURS_W, ITEM_H + 66.0) { mut v =>
+        item(mut v, "track", "Like the track", COLOURS_W, shared == .Some(Option<u32>.None), Msg.ClipColour { colour: .None })
+        swatches(mut v, chosen, |colour| Msg.ClipColour { colour: .Some(colour) })
+    }
+}
