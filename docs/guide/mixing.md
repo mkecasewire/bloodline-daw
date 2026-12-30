@@ -18,7 +18,7 @@ The short slider pans the sound between speakers. **C** is centre.
 - To lower just one audio clip, select its name strip. Click **Gain** in the
   clip panel, type `-6` and press **Enter** to cut 6 dB.
 
-Press **M** on the keyboard or choose **Mixer** at the top right to see
+Press **M** on the keyboard or choose **Mixer** from the project menu to see
 the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
 or down, or click the number below it to type a level. **Main** controls the
 combined mix. If a meter hits red, lower the level. Click the overload mark
