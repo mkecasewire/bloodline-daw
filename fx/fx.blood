@@ -53,14 +53,14 @@ pub const VOCODER: u32 = catalog.VOCODER
 pub const WARMTH: u32 = catalog.WARMTH
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = catalog.FILTER
+/// Strings, tubes, plates and bars that ring with the sound.
+pub const RESONATORS: u32 = catalog.RESONATORS
 /// Reverb for huge, shimmering and frozen places.
 pub const SPACE: u32 = catalog.SPACE
 /// Two voices at other pitches beside the sound.
 pub const PITCHER: u32 = catalog.PITCHER
 /// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
 pub const SHIFTER: u32 = catalog.SHIFTER
-/// Strings, tubes, plates and bars that ring with the sound.
-pub const RESONATORS: u32 = catalog.RESONATORS
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
@@ -71,6 +71,8 @@ pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 pub const GRAINS: u32 = catalog.GRAINS
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = catalog.DISTORTION
+/// Shapes the sound like the vowels of a voice, by hand, in time or by loudness.
+pub const VOWEL: u32 = catalog.VOWEL
 /// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
@@ -80,7 +82,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 36] = catalog.EFFECTS
+pub const KINDS: [u32; 37] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -120,15 +122,16 @@ priv enum Unit {
     Ducker(Ducker)
     Vocoder(vocoder.Device)
     Filter(Filter)
+    Resonators(Resonators)
     Space(Space)
     Pitcher(Pitcher)
     Shifter(Shifter)
-    Resonators(Resonators)
     Tremolo(Tremolo)
     Rotary(Rotary)
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
+    Vowel(Vowel)
     Clipper(Clipper)
     Worn(Worn)
     StepFx(StepFx)
@@ -191,13 +194,14 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Vocoder(move u)
         }
         catalog.FILTER => .Filter(new_filter(hz))
+        catalog.RESONATORS => .Resonators(new_resonators(hz))
         catalog.SPACE => .Space(new_space(hz))
         catalog.SHIFTER => .Shifter(new_shifter(hz))
-        catalog.RESONATORS => .Resonators(new_resonators(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
+        catalog.VOWEL => .Vowel(new_vowel(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
@@ -338,6 +342,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             filter_set(mut u, i, value, snap)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_set(mut u, i, value, snap)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_set(mut u, i, value, snap)
             d.unit = .Space(move u)
@@ -345,10 +353,6 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Shifter(u) => {
             shifter_set(mut u, i, value, snap)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_set(mut u, i, value, snap)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
@@ -361,6 +365,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Distortion(u) => {
             distortion_set(mut u, i, value, snap)
             d.unit = .Distortion(move u)
+        }
+        .Vowel(u) => {
+            vowel_set(mut u, i, value, snap)
+            d.unit = .Vowel(move u)
         }
         .Clipper(u) => {
             clipper_set(mut u, i, value, snap)
@@ -445,6 +453,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             step_fx_set_tempo(mut u, bpm)
             d.unit = .StepFx(move u)
         }
+        .Vowel(u) => {
+            vowel_set_tempo(mut u, bpm)
+            d.unit = .Vowel(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -462,6 +474,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Space(u) => (0.0f64, u.bpm)
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
+        .Vowel(u) => vowel_beat(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         _ => (0.0f64, DEFAULT_BPM)
@@ -573,6 +586,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             filter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_process(mut u, mut left, mut right)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_set_tempo(mut u, bpm, fresh)
             space_process(mut u, mut left, mut right)
@@ -581,10 +598,6 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Shifter(u) => {
             shifter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_process(mut u, mut left, mut right)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
@@ -601,6 +614,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Distortion(u) => {
             distortion_process(mut u, mut left, mut right)
             d.unit = .Distortion(move u)
+        }
+        .Vowel(u) => {
+            vowel_process(mut u, mut left, mut right, beat, bpm)
+            d.unit = .Vowel(move u)
         }
         .Clipper(u) => {
             clipper_process(mut u, mut left, mut right)
@@ -752,6 +769,10 @@ pub fn Device.reset(mut d: Device) {
             filter_reset(mut u)
             d.unit = .Filter(move u)
         }
+        .Resonators(u) => {
+            resonators_reset(mut u)
+            d.unit = .Resonators(move u)
+        }
         .Space(u) => {
             space_reset(mut u)
             d.unit = .Space(move u)
@@ -759,10 +780,6 @@ pub fn Device.reset(mut d: Device) {
         .Shifter(u) => {
             shifter_reset(mut u)
             d.unit = .Shifter(move u)
-        }
-        .Resonators(u) => {
-            resonators_reset(mut u)
-            d.unit = .Resonators(move u)
         }
         .Tremolo(u) => {
             tremolo_reset(mut u)
@@ -779,6 +796,10 @@ pub fn Device.reset(mut d: Device) {
         .Distortion(u) => {
             distortion_reset(mut u)
             d.unit = .Distortion(move u)
+        }
+        .Vowel(u) => {
+            vowel_reset(mut u)
+            d.unit = .Vowel(move u)
         }
         .Clipper(u) => {
             clipper_reset(mut u)
