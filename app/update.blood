@@ -182,6 +182,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
+        .Guide => m.ask(136, 0.0)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)

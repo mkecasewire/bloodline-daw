@@ -7,7 +7,7 @@ priv const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 8.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
@@ -15,6 +15,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
+            item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>

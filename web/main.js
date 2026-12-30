@@ -1,6 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
+import { createGuide } from './help.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { openSettings } from './settings.js'
@@ -26,6 +27,7 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  guide: 136,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -34,6 +36,7 @@ const SAVE_DELAY_MS = 500
 const LINE_PIXELS = 24
 
 const surface = document.getElementById('surface')
+const openGuide = createGuide(document.getElementById('guide'), surface)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
@@ -175,6 +178,7 @@ function perform(effect, argument) {
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
+    case EFFECT.guide: return openGuide()
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
