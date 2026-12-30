@@ -757,7 +757,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
     let .Some(x) = c.clip else { return }
     let w: f64 = 308.0
     let notes = m.song.has_notes(x)
-    let h: f64 = if notes { 150.0 } else { 186.0 }
+    let h: f64 = if notes { 172.0 } else { 186.0 }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("cell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // A click inside must not close the panel.
@@ -765,7 +765,7 @@ pub fn draw_cell_details(mut v: ui.View<Msg>, m: Model) {
             v.on_click(Msg.Tool { action: .Ignore })
             v.decorative()
             v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
-                line(mut v, "name", x.name, 13.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "name", x.name, 13.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "length", "${short_number(x.beats(m.bpm()), 2)} beats, ${short_number(x.seconds(m.bpm()), 2)} s", 11.0, 0, DIM_TEXT)
                 v.row("mode", ui.Box { h: px(24.0), gap: 12.0, align: .Center }) { mut v =>
                     group(mut v, "end") { mut v =>

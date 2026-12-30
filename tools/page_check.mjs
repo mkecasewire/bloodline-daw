@@ -1,4 +1,4 @@
-// node tools/page_check.mjs [folder] [--compare other/dist]
+// node tools/page_check.mjs [folder] [--compare other/dist] [--panels]
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { open } from './browser.mjs'
 import { serve } from './serve.mjs'
+import { checkPanels, plantedFaults } from './page_check/panels.mjs'
 
 const output = resolve('out/page-check')
 
@@ -290,17 +291,23 @@ async function compare(before, after) {
 }
 
 async function main(args) {
+  const at = args.indexOf('--panels')
+  const all = at >= 0 && args.splice(at, 1).length > 0
   const index = args.indexOf('--compare')
   const other = index >= 0 ? args.splice(index, 2)[1] : undefined
-  if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist]')
+  if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist] [--panels]')
   const images = await withSite(args[0] ?? 'dist', async url => {
     await check(url, 'startup', startup)
     await check(url, 'slowStart', slowStart)
     await check(url, 'firstClick', firstClick)
+    const panels = () => checkPanels(() => open(url), { folder: join(output, 'panels'), readPng, all }).then(() => console.log('Passed: panels'))
+    if (all) return panels()
+    await check(url, 'plantedFaults', (page) => plantedFaults(page, readPng))
     const tests = { playback, roundTrip, accessibility, pictures }
     const results = await Promise.allSettled(Object.entries(tests).map(([name, test]) => check(url, name, test)))
     const failed = results.filter(r => r.status === 'rejected')
     if (failed.length) throw Error(failed.map(r => r.reason.message).join('\n'))
+    await panels()
     return results.at(-1).value
   })
   if (other) await compare(await withSite(other, url => check(url, 'reference', pictures)), images)

@@ -836,7 +836,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if p.whole && p.max <= 20.0 {
-            let choice_w = std.f64.min(w, if p.max == 1.0 || x.kind == catalog.MULTIBAND { 44.0 } else { 102.0 })
+            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
@@ -858,8 +858,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             })
             return
         }
-        let ink = if idle { BUTTON_EDGE } else if led || motion.is_some() { LINK } else { TEXT }
-        write(mut v, name, 0.0, 1.0, w * 0.55, 14.0, ink, ui.Font.sized(11.0, 0))
+        let ink = if idle { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
+        write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
         if !typing { write(mut v, if idle { "Off" } else { setting_text(p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }

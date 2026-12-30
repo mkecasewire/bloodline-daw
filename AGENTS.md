@@ -130,6 +130,10 @@ change against `tools/page_check/known.json`, removing fixed faults and giving
 a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
 
+The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
+`out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
+is meant to be goes in `ACCEPTED` with its reason. Only `--panels` checks all themes and sizes (about five minutes).
+
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
 After a failure, look at `out/song-check/`. If a control was moved

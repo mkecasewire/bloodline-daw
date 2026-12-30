@@ -354,13 +354,13 @@ priv fn match_settings(mut v: ui.View<Msg>, ms: MatchSong) {
         write(mut v, lines[i], 16.0, 200.0 + i.to_f64() * 15.0, MATCH_INNER, 15.0, RED, small)
     }
     placed(mut v, "goals", 86.0, 68.0) { mut v => v.row("row", ui.Box { gap: 5.0 }) { mut v =>
-        for i in 0..MATCH_GOALS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+        for i in 0..MATCH_GOALS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let action: MatchAction = if i == 4 { .ChooseFile } else { .Goal { index: i.to_u32() } }
             match_btn(mut v, MATCH_GOALS[i].0, if ms.goal.to_u64() == i { .On } else { .Plain }, if i == 4 { 88.0 } else { 76.0 }, action)
         } }
     } }
     placed(mut v, "amounts", 86.0, 134.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 1..5 { v.col_ix(i, ui.Box {}) { mut v =>
+        for i in 1..5 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let percent = i.to_u32() * 25
             match_btn(mut v, "$percent%", if ms.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
         } }

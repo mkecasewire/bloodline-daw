@@ -335,8 +335,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
         // Header row with title and close button.
         v.row("head", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-            v.text("title", "Notes", title)
-            v.space()
+            v.text_box("title", "Notes", .Fill, px(16.0), title)
             let count_ink = if notepad_near_limit(full) { RED } else { DIM_TEXT }
             let count_style = v.style(ui.Style { font: small, color: .Some(rgb(count_ink)) })
             v.text("count", "${full.len()} / ${session.MAX_NOTEPAD}", count_style)

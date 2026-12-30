@@ -254,7 +254,7 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
                     v.col("empty", ui.Box { h: .Fill }) { mut v =>
-                        v.text_box("note", "Silent without a recording.", .Fill, px(18.0), dim)
+                        v.text_box("note", "Silent without a recording.", .Fill, px(26.0), dim)
                     }
                 } else {
                     v.rect("space", ui.Box { h: .Fill })
@@ -294,7 +294,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
         let (_, prev) = m.sound_at(x, (here + count - 1) % count)
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, move prev)
-        button(mut v, "sound", name, .Field, 154.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
+        button(mut v, "sound", name, .Field, if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
         let (_, next) = m.sound_at(x, (here + 1) % count)
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, move next)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
@@ -323,9 +323,10 @@ priv fn voice_strip(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Plain, 142.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
             button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
         }
-        v.stack("title", ui.Box { h: px(14.0) }) { mut v =>
+        // The sampler has a row of pages more, which leaves no room for a caption in a low window.
+        if x.kind != catalog.SAMPLER || m.dock_h() == DOCK_H { v.stack("title", ui.Box { h: px(14.0) }) { mut v =>
             write(mut v, "Sound", 0.0, 0.0, 192.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        }
+        } }
         button(mut v, "sound", name, .Field, 192.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         v.row("step", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
             let (_, prev) = m.sound_at(x, (here + count - 1) % count)
