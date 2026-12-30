@@ -134,7 +134,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -286,6 +286,8 @@ pub enum Msg {
     MeasureFile
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
+    /// For the panel that matches a song; see `on_match`.
+    Match { action: MatchAction }
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
@@ -494,6 +496,7 @@ pub struct Model {
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
+    pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
     pub live_play: LivePlay = LivePlay {}
@@ -538,6 +541,8 @@ pub fn Model.reset_view(mut m: Model) {
     close_ideas(mut m)
     m.clip_sound = ClipSound {}
     m.drop_finish()
+    m.drop_match()
+    m.match_song.added = [0; 3]
     m.own.goal = .None
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()

@@ -24,6 +24,7 @@ import { convertPluginSettings, findInFolder, findInList, unpackSet } from './li
 import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
+import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems } from './problems.js'
@@ -120,6 +121,9 @@ const EFFECT = {
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
+  match: 165,
+  listenMatch: 166,
+  matchControl: 167,
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
@@ -405,6 +409,21 @@ const finish = createFinish({
   status,
   report: show,
   download,
+})
+const matcher = createMatch({
+  context: audio.context,
+  sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
+  readPlan: finishedPlan,
+  send: sendMatch,
+  position: () => songPosition,
+  pickFile: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files?.[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  decodeAudio: (bytes, name) => audio.decode(new Blob([bytes], { name })),
+  report: show,
 })
 const mySounds = createMySounds({
   app: {
@@ -749,6 +768,12 @@ function perform(effect, argument) {
     case EFFECT.listenFinished:
     case EFFECT.finishedFile:
       return finish.perform(effect, argument)
+    case EFFECT.match:
+      saveNow()
+      return matcher.perform(effect, argument)
+    case EFFECT.listenMatch:
+    case EFFECT.matchControl:
+      return matcher.perform(effect, argument)
     case EFFECT.trackFile:
       return argument ? projectPicker.click() : sendTracks()
     case EFFECT.tryTracks:
@@ -852,6 +877,12 @@ function sendCompanion({ state, count = 0, text = '' }) {
 function sendFinish(state, values, text = '') {
   const { exports, handle } = ui
   lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_finish(handle, state, ...slices))
+  ui.wake()
+}
+
+function sendMatch(state, values, text = '') {
+  const { exports, handle } = ui
+  lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_match(handle, state, ...slices))
   ui.wake()
 }
 

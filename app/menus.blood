@@ -36,6 +36,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
             item(mut v, "export-sheet", "Export sheet music", 170.0, false, Msg.ExportSheet { scope: .Song })
             item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open })
+            item(mut v, "match", "Match a song…", 170.0, false, Msg.Match { action: .Open })
             item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
             item(mut v, "check", "Check the mix", 170.0, false, Msg.CheckMix { action: .Open })
             divider(mut v, 4, 170.0, gap)
@@ -103,6 +104,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Normalise => normalise_panel(mut v, m)
         .Tune => tune_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
+        .Match => draw_match(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)

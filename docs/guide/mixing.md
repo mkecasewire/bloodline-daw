@@ -242,3 +242,17 @@ that gets lost in mono. Each line says what you can try.
 
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
+
+## Match a song
+
+Open the project menu and choose **Match a song…** to bring your mix closer to a built-in
+goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
+computer. The song file is only measured on your computer and is never stored or added to
+the project. Choose an **Amount** and press **Start** to see what differs in plain words
+and the suggested settings for an equaliser, a compressor and a limiter.
+
+Use **Hear before** and **Hear after** to compare both versions at the same loudness.
+Click **Add to Main** to place the three effects at the end of **Main** as one undo step.
+You can adjust them afterwards like any other effects. Running **Match a song…** again and
+clicking **Add to Main** replaces only the three effects it added before, leaving your
+other effects on **Main** alone.
