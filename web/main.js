@@ -20,7 +20,7 @@ import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
-import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
+import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpackSet } from './live-set.js'
 import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
@@ -1626,7 +1626,8 @@ async function openLiveSet(file) {
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
     liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
-    // Without the user: in the folders of earlier sets.
+    // Without the user: at the paths themselves, and in the folders of earlier sets.
+    if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
     for (const search of audioFolders) await findAudio(search, false)
   }
   ui.wake()

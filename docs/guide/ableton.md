@@ -7,9 +7,11 @@ you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
 1. Click the project name at the top left and choose **Import from Ableton…**, or drop
    the `.als` file on the page.
-2. A set names its recordings but does not hold them. The window shows the folder they are in, or one for each
-   drive. Click **Choose folder…** and pick the first one. Then click **Add folder…** for the next, until nothing
-   is missing. The next set looks in the same folders by itself, until you close or reload the page.
+2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
+   those that are still where the set says, also when their drive has another letter now. For the rest, the window
+   shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
+   **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
+   close or reload the page.
 3. Click **Import**. A list then says what came in, what changed and what was left out.
 
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the

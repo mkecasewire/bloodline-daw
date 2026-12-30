@@ -59,6 +59,22 @@ test "an unwarped clip counts its content in seconds" {
     assert near(made.offset, 0.1) && near(made.dur, 0.25)
 }
 
+// The files of a set that Live 9 or 10 saved.
+priv fn old_files(data: str) -> Vec<File> {
+    let file = "<FileRef>${v("HasRelativePath", "true")}${v("RelativePathType", "3")}<RelativePath><RelativePathElement Id=\"12\" Dir=\"Samples\" /></RelativePath>${v("Name", "clap.wav")}<Data>\r\n\t$data\r\n</Data><SearchHint>${v("FileSize", "1234")}</SearchHint></FileRef>"
+    let ref_ = "<SampleRef>$file${v("DefaultDuration", "44100")}${v("DefaultSampleRate", "44100")}</SampleRef>"
+    set_of(audio_track(clip(("0", "2"), ("0", "1", "0"), "false", "false", ref_), "")).files
+}
+
+test "a set of Live 9 or 10 names its files in another way" {
+    let whole = old_files("4B003A005C004B006900740073005C00041D3ED8\r\n\t41DD5C0063006C00610070002E007700610076000000")
+    assert whole.len() == 1 && whole[0] == File { path: "K:/Kits/ᴄ🥁/clap.wav", size: 1234, seconds: 1.0 }
+    for data in ["", "0000", "4B", "XYZ", "4B003A005C0000D8", "4B003A005C003CD8", "0000000001620002"] {
+        let files = old_files(data)
+        assert files.len() == 1 && files[0].path == "Samples/clap.wav"
+    }
+}
+
 test "a transposed clip without warping plays faster" {
     let c = clip(("0", "4"), ("0.5", "1.0", "0"), "false", "false", "${v("PitchCoarse", "12")}${sample("a.wav", "44100")}")
     let s = set_of(audio_track(c, ""))
