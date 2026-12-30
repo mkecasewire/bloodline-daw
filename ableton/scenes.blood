@@ -42,6 +42,13 @@ fn Reader.scenes(mut r: Reader, live: u32) {
         r.set.scenes.push(Scene { name: r.doc.text(s, "Name"), tempo, follow: r.follow(s, false) })
         if r.doc.on(s, "IsTimeSignatureEnabled") { meters += 1 }
     }
+    // Up to Live 10 there are only their names, and a scene without one has its number there.
+    if r.doc.child(live, "Scenes") == 0 {
+        for s in r.doc.all(r.doc.child(live, "SceneNames"), "Scene") {
+            let name = r.doc.attr(s, "Value")
+            r.set.scenes.push(Scene { name: if number(name).is_some() { "" } else { name }, tempo: 0.0, follow: .None })
+        }
+    }
     if meters > 0 { r.leave("The time signature of ${count(meters, "scene")}.") }
 }
 
@@ -117,6 +124,7 @@ fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
 }
 
 fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Held {
+    r.audio_groove(clip)
     let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
         r.broken += 1
         return .Nothing

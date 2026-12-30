@@ -1,0 +1,280 @@
+/// Live's Operator, Analog and Wavetable on our synths. Other synths of Live, and these without the settings read here, get a
+/// sound by the name of their track instead.
+///
+/// The names of all settings, their ranges and values were seen in real sets, of Live 9 to 12. Seen in Operator: times in
+/// milliseconds and levels as factors, `DecayLevel` as the level at the end of the attack. In Wavetable: times in seconds.
+/// Guesses are marked where they stand. Those for all: a decay lasts as long in Live as ours takes to fall by 60 dB, the
+/// resonance runs from the least to the most of ours, and a whole filter envelope moves the cutoff by six octaves.
+namespace app;
+
+priv const FILTER_SWEEP: f64 = 6.0
+// Operators quieter than this change the sound of the one that they modulate too little to give up the filter of our Synth.
+priv const QUIET: f64 = 0.03
+priv const OPEN: f64 = 18000.0
+
+// A synth being made: its settings, its pitch in cents against the keys, and what is only close.
+priv struct Voice { draft: Draft, cents: f64 = 0.0, lost: Vec<str> = [] }
+
+// Gives the track one of our synths with the settings of Live's. False if they cannot be read.
+priv fn add_synth(mut out: LiveDevices, d: ableton.Device) -> bool {
+    let made: Option<Voice> = match d.kind {
+        "Operator" => operator_from(d)
+        "UltraAnalog" => analog_from(d)
+        "InstrumentVector" => wavetable_from(d)
+        _ => .None
+    }
+    let .Some(v) = move made else { return false }
+    if v.cents != 0.0 {
+        // The first oscillator of the Synth cannot be tuned, so whole keys are moved in front of it.
+        let shift = Draft { device: new_device(catalog.NOTE_PITCH) }
+        set_value(mut shift.device, notefx.RANGE_TRANSPOSE.to_u64(), v.cents / 100.0)
+        let over: u64 = 0
+        if !add_draft(mut out, mut over, move shift) { v.lost.push("the pitch") }
+    }
+    for l in v.draft.lanes { out.lanes.push(LiveLane { effect: .None, param: l.param, points: l.points.clone() }) }
+    leave_automation(mut out, d, v.draft.used)
+    let close = if v.lost.is_empty() { "" } else { " Not taken over: ${std.text.join(v.lost, ", ")}." }
+    out.changed.push("${live_name(d)} became our ${catalog.kind_name(v.draft.device.kind) ?? ""}, with its pitch, level and envelope as close as it gets.$close")
+    out.instrument = .Some(v.draft.device.clone())
+    true
+}
+
+fn Voice.put(mut v: Voice, index: u32, value: f64) { let _ = set_value(mut v.draft.device, index.to_u64(), value) }
+
+fn Voice.take(mut v: Voice, d: ableton.Device, index: u32, name: str, f: f64 -> f64) { v.draft.take(d, index.to_u64(), name, f) }
+
+fn Voice.lose(mut v: Voice, when: bool, what: str) { if when { v.lost.push(what.clone()) } }
+
+// Attack, decay, sustain and release from `at` on, in this order in all of our synths.
+fn Voice.shape(mut v: Voice, at: u32, times: (f64, f64, f64), sustain: f64) {
+    v.put(at, times.0)
+    v.put(at + 1, times.1)
+    v.put(at + 2, sustain)
+    v.put(at + 3, times.2)
+}
+
+// Tunes the second oscillator of the Synth against the first one. The first one's own pitch goes to whole keys.
+fn Voice.tune(mut v: Voice, first: f64, second: f64) {
+    v.cents = std.f64.round(first / 100.0) * 100.0
+    v.put(catalog.SYNTH_DETUNE, second - v.cents)
+}
+
+// Plays one wave of the Synth, on the oscillator that can be tuned.
+fn Voice.solo(mut v: Voice, wave: f64, cents: f64) {
+    v.put(catalog.SYNTH_WAVE_1, wave)
+    v.put(catalog.SYNTH_WAVE_2, wave)
+    v.put(catalog.SYNTH_MIX, 1.0)
+    if cents.abs() <= 2400.0 { v.put(catalog.SYNTH_DETUNE, cents) } else { v.tune(cents, cents) }
+}
+
+priv fn cents_of(ratio: f64) -> f64 { 1200.0 * std.f64.log2(std.f64.max(ratio, 0.001)) }
+
+// Operator
+
+priv fn seconds_of(d: ableton.Device, name: str) -> f64 { (setting_of(d, name) ?? 0.0) / 1000.0 }
+
+// The level that an envelope of Operator is loudest at, and that of its sustain against it.
+priv fn envelope_levels(d: ableton.Device, envelope: str) -> (f64, f64) {
+    let peak = std.f64.clamp(setting_of(d, "$envelope.DecayLevel") ?? 1.0, 0.0, 1.0)
+    let sustain = std.f64.clamp(setting_of(d, "$envelope.SustainLevel") ?? 1.0, 0.0, 1.0)
+    // Live's lowest level is −70 dB, which is silence.
+    if sustain < 0.0004 { return (peak, 0.0) }
+    if sustain >= peak { (sustain, 1.0) } else { (peak, sustain / peak) }
+}
+
+priv fn operator_times(d: ableton.Device, envelope: str) -> (f64, f64, f64) {
+    (seconds_of(d, "$envelope.AttackTime"), seconds_of(d, "$envelope.DecayTime"), seconds_of(d, "$envelope.ReleaseTime"))
+}
+
+// The waves of Operator in the order of its menu, on the four of our Synth. Seen: 0, 1, 10, 18, 21 and 22, the last one with
+// partials drawn by hand. That the menu has this order is a guess.
+priv fn operator_wave(n: f64) -> f64 {
+    if n < 3.0 { 3.0 } else if n < 11.0 { 0.0 } else if n < 19.0 { 1.0 } else if n < 20.0 { 2.0 } else { 0.0 }
+}
+
+priv fn ratio_of(d: ableton.Device, n: u64) -> f64 {
+    let coarse = setting_of(d, "Operator.$n.Tune.Coarse") ?? 1.0
+    // The step below 1 is a half.
+    (if coarse < 1.0 { 0.5 } else { coarse }) + (setting_of(d, "Operator.$n.Tune.Fine") ?? 0.0) / 1000.0
+}
+
+priv fn operator_from(d: ableton.Device) -> Option<Voice> {
+    // Algorithm 0 is a chain in which each operator modulates the one before. No other was seen, nor is their order known.
+    if param_of(d, "Operator.0.Volume").is_none() || param_of(d, "Operator.0.Envelope.AttackTime").is_none() || (setting_of(d, "Globals.Algorithm") ?? 0.0) != 0.0 { return .None }
+    let levels: [f64; 4] = [0.0; 4]
+    for n in 0..4u64 { if n == 0 || is_on(d, "Operator.$n.IsOn") { levels[n] = setting_of(d, "Operator.$n.Volume") ?? 0.0 } }
+    let shift = setting_of(d, "Globals.Transpose") ?? 0.0
+    let wave = setting_of(d, "Operator.0.WaveForm") ?? 0.0
+    let (peak, sustain) = envelope_levels(d, "Operator.0.Envelope")
+    let loud = levels[0] * peak
+    let sensitive = (setting_of(d, "Operator.0.VelScale") ?? 0.0) / 100.0
+    let filtered = is_on(d, "Filter.OnOff")
+    let mixed = levels[1] >= QUIET
+    let v = Voice { draft: Draft { device: new_device(if mixed { catalog.FM } else { catalog.SYNTH }) } }
+    if mixed {
+        v.cents = shift * 100.0
+        v.put(catalog.FM_ROUTE, 2.0)
+        v.put(catalog.FM_FEEDBACK, (setting_of(d, "Operator.3.Feedback") ?? 0.0) / 200.0)
+        v.put(catalog.FM_KEY_SCALE, 0.0)
+        v.put(catalog.FM_VELOCITY, sensitive)
+        v.take(d, catalog.FM_LEVEL, "Globals.Volume") { x => x * loud }
+        for n in 0..4u64 {
+            let at = catalog.FM_OP + n.to_u32() * 6
+            let envelope = "Operator.$n.Envelope"
+            let (top, rest) = envelope_levels(d, envelope)
+            // Our lowest level of a modulator is none. A whole one bends the phase by a cycle here, and by about as much in Live: a guess.
+            v.put(at, ratio_of(d, n))
+            v.put(at + 1, if n == 0 { 1.0 } else if levels[n] < 0.0004 || levels[n - 1] < 0.0004 { 0.0 } else { levels[n] * top })
+            v.shape(at + 2, operator_times(d, envelope), rest)
+        }
+        v.put(catalog.FM_RELEASE, seconds_of(d, "Operator.0.Envelope.ReleaseTime"))
+        let bent = false
+        for n in 0..4u64 { if levels[n] >= QUIET && (setting_of(d, "Operator.$n.WaveForm") ?? 0.0) >= 3.0 { bent = true } }
+        v.lose(bent, "waves other than sines")
+        v.lose(filtered && ((setting_of(d, "Filter.Type") ?? 0.0) != 0.0 || (setting_of(d, "Filter.Frequency") ?? OPEN) < OPEN), "the filter")
+        v.lose(is_on(d, "Globals.PortamentoOn"), "the glide")
+    } else {
+        v.solo(operator_wave(wave), cents_of(ratio_of(d, 0)) + shift * 100.0)
+        // 20 and 21 are noise.
+        if wave == 20.0 || wave == 21.0 { v.put(catalog.SYNTH_NOISE, 1.0) }
+        v.shape(catalog.SYNTH_ATTACK, operator_times(d, "Operator.0.Envelope"), sustain)
+        v.put(catalog.SYNTH_VELOCITY, sensitive)
+        v.take(d, catalog.SYNTH_LEVEL, "Globals.Volume") { x => x * loud }
+        v.put(catalog.SYNTH_CUTOFF, 20000.0)
+        v.put(catalog.SYNTH_RESONANCE, 0.0)
+        v.put(catalog.SYNTH_FILTER_AMOUNT, 0.0)
+        if filtered && (setting_of(d, "Filter.Type") ?? 0.0) == 0.0 {
+            v.take(d, catalog.SYNTH_CUTOFF, "Filter.Frequency") { x => x }
+            v.take(d, catalog.SYNTH_RESONANCE, "Filter.Resonance") { x => x / 1.25 }
+            let (top, rest) = envelope_levels(d, "Filter.Envelope")
+            v.put(catalog.SYNTH_FILTER_AMOUNT, (setting_of(d, "Filter.EnvelopeAmount") ?? 0.0) / 100.0 * FILTER_SWEEP * top)
+            v.shape(catalog.SYNTH_FILTER_ATTACK, operator_times(d, "Filter.Envelope"), rest)
+            v.lose(is_on(d, "Filter.FrequencyKeyScale"), "the filter following the keys")
+        } else if filtered { v.lose(true, "the filter") }
+        if is_on(d, "Globals.PortamentoOn") { v.put(catalog.SYNTH_GLIDE, seconds_of(d, "Globals.PortamentoTime")) }
+        v.lose(wave == 22.0, "the wave drawn by hand")
+        v.lose(levels[1] > 0.002, "a faint modulation")
+    }
+    v.lose(is_on(d, "Operator.0.Feedback"), "the feedback")
+    v.lose(is_on(d, "Operator.0.Tune.FixedFrequencyOn"), "the fixed pitch")
+    v.lose(is_on(d, "PitchEnv.PitchEnvOn") && is_on(d, "PitchEnv.PitchEnv.EnvelopeAmount"), "the pitch envelope")
+    v.lose(is_on(d, "Lfo.LfoOn") && is_on(d, "Lfo.LfoAmount"), "the LFO")
+    v.lose(is_on(d, "Globals.SpreadAmount"), "Spread")
+    v.lose(is_on(d, "EnvScale.EnvTime"), "the Time knob")
+    v.lose(is_on(d, "Shaper.Drive"), "the shaper")
+    .Some(v)
+}
+
+// Analog
+
+// Analog stores its times and its cutoff from 0 to 1. Guesses: 5 ms to 20 s, and 20 Hz to 20 kHz, in even ratios.
+priv fn analog_time(d: ableton.Device, name: str) -> f64 { 0.005 * std.f64.exp2((setting_of(d, name) ?? 0.0) * std.f64.log2(4000.0)) }
+
+priv fn analog_hz(x: f64) -> f64 { 20.0 * std.f64.exp2(x * std.f64.log2(1000.0)) }
+
+priv fn analog_times(d: ableton.Device, envelope: str) -> (f64, f64, f64) {
+    (analog_time(d, "$envelope.AttackTime"), analog_time(d, "$envelope.DecayTime"), analog_time(d, "$envelope.ReleaseTime"))
+}
+
+// Of the detune, a guess: from a whole tone below to one above.
+priv fn analog_cents(d: ableton.Device, side: str) -> f64 {
+    (setting_of(d, "$side.OscillatorOct") ?? 0.0) * 1200.0 + (setting_of(d, "$side.OscillatorSemi") ?? 0.0) * 100.0 + ((setting_of(d, "$side.OscillatorDetune") ?? 0.5) - 0.5) * 400.0
+}
+
+priv fn analog_from(d: ableton.Device) -> Option<Voice> {
+    if param_of(d, "SignalChain1.OscillatorLevel").is_none() || param_of(d, "SignalChain1.Envelope.1.AttackTime").is_none() { return .None }
+    let (upper, lower) = (is_on(d, "SignalChain1.AmplifierToggle"), is_on(d, "SignalChain2.AmplifierToggle"))
+    let levels: [f64; 2] = [0.0; 2]
+    let waves: [f64; 2] = [0.0; 2]
+    let sounds: [bool; 2] = [false; 2]
+    // The balance sends an oscillator to the first filter at 1, to the second at 0. The waves are sine, saw, pulse and noise.
+    for n in 0..2u64 {
+        let side = "SignalChain${n + 1}"
+        let balance = setting_of(d, "$side.OscillatorBalance") ?? (1.0 - n.to_f64())
+        let part = (if upper { balance } else { 0.0 }) + (if lower { 1.0 - balance } else { 0.0 })
+        if is_on(d, "$side.OscillatorToggle") { levels[n] = std.f64.clamp((setting_of(d, "$side.OscillatorLevel") ?? 0.0) * part, 0.0, 1.0) }
+        waves[n] = setting_of(d, "$side.OscillatorWaveShape") ?? 1.0
+        sounds[n] = levels[n] > 0.0
+    }
+    if !sounds[0] && !sounds[1] { return .None }
+    let side = if upper { "SignalChain1" } else { "SignalChain2" }
+    let v = Voice { draft: Draft { device: new_device(catalog.SYNTH) } }
+    let all = (setting_of(d, "Octave") ?? 0.0) * 1200.0 + (setting_of(d, "Transpose") ?? 0.0) * 100.0
+    let shape: [f64; 4] = [3.0, 0.0, 1.0, 0.0]
+    let wave = [shape[std.f64.clamp(w, 0.0, 3.0).to_u64()] for w in waves]
+    let one = if sounds[0] { 0u64 } else { 1 }
+    if sounds[0] && sounds[1] {
+        v.put(catalog.SYNTH_WAVE_1, wave[0])
+        v.put(catalog.SYNTH_WAVE_2, wave[1])
+        v.put(catalog.SYNTH_MIX, levels[1] / (levels[0] + levels[1]))
+        v.tune(all + analog_cents(d, "SignalChain1"), all + analog_cents(d, "SignalChain2"))
+    } else { v.solo(wave[one], all + analog_cents(d, "SignalChain${one + 1}")) }
+    // The pulse width counts from the middle in our Synth too; both oscillators have one here.
+    v.put(catalog.SYNTH_WIDTH, setting_of(d, "SignalChain${one + 1}.OscillatorPulseWidth") ?? 0.5)
+    let noise = if is_on(d, "NoiseToggle") { setting_of(d, "NoiseLevel") ?? 0.0 } else { 0.0 }
+    for n in 0..2u64 { if waves[n] == 3.0 { noise = std.f64.max(noise, levels[n]) } }
+    v.put(catalog.SYNTH_NOISE, noise)
+    v.shape(catalog.SYNTH_ATTACK, analog_times(d, "$side.Envelope.1"), setting_of(d, "$side.Envelope.1.SustainLevel") ?? 1.0)
+    v.put(catalog.SYNTH_VELOCITY, setting_of(d, "$side.Envelope.1.AmpMod") ?? 0.0)
+    let loud = std.f64.min(levels[0] + levels[1], 1.0) * (setting_of(d, "$side.AmplifierLevel") ?? 0.8)
+    v.take(d, catalog.SYNTH_LEVEL, "Volume") { x => x * loud }
+    v.put(catalog.SYNTH_CUTOFF, 20000.0)
+    v.put(catalog.SYNTH_RESONANCE, 0.0)
+    v.put(catalog.SYNTH_FILTER_AMOUNT, 0.0)
+    if is_on(d, "$side.FilterToggle") {
+        // 0 and 1 are the low passes: a guess.
+        if (setting_of(d, "$side.FilterType") ?? 0.0) <= 1.0 {
+            v.take(d, catalog.SYNTH_CUTOFF, "$side.FilterCutoffFrequency") { x => analog_hz(x) }
+            v.take(d, catalog.SYNTH_RESONANCE, "$side.FilterQFactor") { x => x }
+            v.put(catalog.SYNTH_FILTER_AMOUNT, (setting_of(d, "$side.FilterEnvCutoffMod") ?? 0.0) * FILTER_SWEEP)
+            v.shape(catalog.SYNTH_FILTER_ATTACK, analog_times(d, "$side.Envelope.0"), setting_of(d, "$side.Envelope.0.SustainLevel") ?? 0.0)
+        } else { v.lose(true, "the filter") }
+    }
+    if is_on(d, "PortamentoToggle") { v.put(catalog.SYNTH_GLIDE, analog_time(d, "PortamentoTime")) }
+    let sways = false
+    for name in ["OscillatorLFOModPitch", "OscillatorLFOModPW", "FilterLFOCutoffMod", "FilterLFOQMod", "AmplifierLFOAmpMod", "AmplifierLFOPanMod"] {
+        if is_on(d, "$side.LFOToggle") && is_on(d, "$side.$name") { sways = true }
+    }
+    v.lose(sways, "the LFO")
+    v.lose(is_on(d, "VibratoToggle") && is_on(d, "VibratoAmount"), "the vibrato")
+    v.lose(is_on(d, "KeyboardUnisonToggle"), "Unison")
+    v.lose(is_on(d, "SignalChain1.OscillatorSubAmount") || is_on(d, "SignalChain2.OscillatorSubAmount"), "the sub oscillators")
+    v.lose(is_on(d, "SignalChain1.OscillatorEnvAmount") || is_on(d, "SignalChain2.OscillatorEnvAmount"), "the pitch envelope")
+    v.lose(upper && lower, "the second filter")
+    .Some(v)
+}
+
+// Wavetable
+
+priv fn wavetable_from(d: ableton.Device) -> Option<Voice> {
+    if param_of(d, "Voice_Oscillator1_Gain").is_none() || param_of(d, "Voice_Modulators_AmpEnvelope_Times_Attack").is_none() { return .None }
+    let v = Voice { draft: Draft { device: new_device(catalog.WAVETABLE) } }
+    let levels: [f64; 2] = [0.0; 2]
+    for n in 0..2u64 {
+        let side = "Voice_Oscillator${n + 1}"
+        if is_on(d, "${side}_On") { levels[n] = setting_of(d, "${side}_Gain") ?? 0.0 }
+        let at = if n == 0 { catalog.WT_TABLE_A } else { catalog.WT_TABLE_B }
+        // The set names its tables only by their names in Live, which ours do not match.
+        v.put(at, 0.0)
+        v.take(d, at + catalog.WT_POSITION_A - catalog.WT_TABLE_A, "${side}_Wavetables_WavePosition") { x => x }
+        let cents = ((setting_of(d, "Voice_Global_Transpose") ?? 0.0) + (setting_of(d, "${side}_Pitch_Transpose") ?? 0.0) + (setting_of(d, "${side}_Pitch_Detune") ?? 0.0)) * 100.0
+        v.put(at + catalog.WT_TUNE_A - catalog.WT_TABLE_A, cents)
+    }
+    let loud = levels[0] + levels[1]
+    if !(loud > 0.0) { return .None }
+    v.put(catalog.WT_MIX, levels[1] / loud)
+    v.put(catalog.WT_SUB, if is_on(d, "Voice_SubOscillator_On") { setting_of(d, "Voice_SubOscillator_Gain") ?? 0.0 } else { 0.0 })
+    v.take(d, catalog.WT_LEVEL, "Volume") { x => x * std.f64.min(loud, 2.0) }
+    let times = "Voice_Modulators_AmpEnvelope_Times"
+    v.shape(catalog.WT_ATTACK, (setting_of(d, "${times}_Attack") ?? 0.0, setting_of(d, "${times}_Decay") ?? 0.0, setting_of(d, "${times}_Release") ?? 0.0), setting_of(d, "Voice_Modulators_AmpEnvelope_Sustain") ?? 1.0)
+    v.put(catalog.WT_CUTOFF, 20000.0)
+    v.put(catalog.WT_RESONANCE, 0.0)
+    if is_on(d, "Voice_Filter1_On") && !is_on(d, "Voice_Filter1_Type") {
+        v.take(d, catalog.WT_CUTOFF, "Voice_Filter1_Frequency") { x => x }
+        v.take(d, catalog.WT_RESONANCE, "Voice_Filter1_Resonance") { x => x / 1.25 }
+    } else { v.lose(is_on(d, "Voice_Filter1_On"), "the first filter") }
+    v.lose(true, "its tables, for which ours stands in")
+    v.lose(true, "what its matrix moves")
+    v.lose(is_on(d, "Voice_Filter2_On"), "the second filter")
+    .Some(v)
+}

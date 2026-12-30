@@ -64,6 +64,8 @@ test "a place in the grid is assigned from its menu, and a right click on Play o
         assert r.m.controllers.learn_key == key
     }
     r.key(0, 27.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None
     // A right click on a button of the transport.
     let (px, py, pw, ph) = r.control("Loop (Ctrl+L)")
     r.press(65536, px + pw / 2.0, py + ph / 2.0)

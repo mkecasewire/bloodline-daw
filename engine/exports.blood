@@ -131,21 +131,20 @@ pub fn bl_shed(handle: u64, level: u32) -> u32 {
     e.shed(level)
 }
 
-/// Sends the input of `bl_input` through a track, by its id, or nowhere for 0. Off at first.
+/// Sends an input of `bl_input`, numbered from 0, through a track, by its id, or nowhere for 0. Off at first; see `Engine.hear_on`.
 @export("bl_hear")
-pub fn bl_hear(handle: u64, track: u32) -> bool {
+pub fn bl_hear(handle: u64, input: u32, track: u32) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
-    e.hear_on(track)
-    true
+    e.hear_on(input.to_u64(), track)
 }
 
-/// Gives the next render the sound of the input; see `Engine.give_input`.
+/// Gives the next render the sound of an input; see `Engine.give_input`.
 @export("bl_input")
-pub fn bl_input(handle: u64, left: [f32], right: [f32]) -> bool {
+pub fn bl_input(handle: u64, input: u32, left: [f32], right: [f32]) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
-    e.give_input(left, right)
+    e.give_input(input.to_u64(), left, right)
 }
 
 /// Gives the next render the sound of an instrument outside the engine that is played by hand; see `Engine.give_played`.
