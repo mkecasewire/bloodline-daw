@@ -188,7 +188,7 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
     x.instrument == y.instrument && x.effects == y.effects && device_lanes(x) == device_lanes(y)
-        && [c.clone() for c in a.clips if c.track == id] == [c.clone() for c in b.clips if c.track == id]
+        && [Clip { link: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -464,7 +464,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     }
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None; c.link = .None }
     song.video = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.

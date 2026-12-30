@@ -13,7 +13,7 @@ Each column is a track. Each row is a set of loops that belong together, such as
 - Drag a file from **Project audio** onto a cell, or drop one from your computer. Beside the
   cells, it gets a new track or row.
 - In the arrangement, right-click a clip and choose **Edit › Copy to launcher**. The copy goes to the
-  first free row of its track.
+  first free row of its track. **Edit › Copy linked to launcher** makes one that [changes together](arrangement.md) with the clip.
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
