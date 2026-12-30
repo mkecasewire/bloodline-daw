@@ -295,6 +295,7 @@ const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
+  onPlayed: (track) => pluginTracks.played(track),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -416,7 +417,7 @@ const liveTake = createLiveTake({
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
-  play: audio.live,
+  play: (...note) => pluginTracks.play(...note) || audio.live(...note),
   wheels: audio.wheels,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
@@ -1018,7 +1019,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
-  pluginTracks.play([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
+  pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)
   ui.wake()

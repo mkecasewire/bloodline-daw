@@ -117,9 +117,9 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store.
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `play` has ended.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {} }) {
   let context = null
   let opening = null
   let port = null
@@ -128,6 +128,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = 0
   let skipping = false
+  // The stream of `play`, and how many blocks after a key its sound came last time.
+  let played = null
+  let streams = 0
+  let lead = 0
   let failed = false
   let sender = null
   let changed = false
@@ -214,7 +218,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(node, message) {
-    if (message.type === 'answer') waiting.shift()?.(message)
+    if (message.type === 'played') {
+      lead = message.lead - 1
+      if (message.id === played?.id) endPlayed()
+    } else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
@@ -255,6 +262,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     failed = true
     sent.clear()
     gave.clear()
+    endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
@@ -263,6 +271,24 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     onEngineError(error)
     silence()
     onSound()
+  }
+
+  function endPlayed() {
+    const { track } = played ?? {}
+    played = null
+    if (track) onPlayed(track)
+  }
+
+  // Send keys and wheels in order, including those played while the worklet starts.
+  function sendLive(message, transfer) {
+    if (failed) return endPlayed()
+    if (port) return port.postMessage(message, transfer)
+    open()
+      .then(() => failed || port.postMessage(message, transfer))
+      .catch((error) => {
+        endPlayed()
+        report(error.message)
+      })
   }
 
   function silence() {
@@ -339,15 +365,6 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
 
-  // Send keys and wheels in order, including those played while the worklet starts.
-  function sendLive(message) {
-    if (failed) return
-    if (port) return port.postMessage(message)
-    open()
-      .then(() => failed || port.postMessage(message))
-      .catch((error) => report(error.message))
-  }
-
   return {
     preview,
     /** Call on every user gesture: browsers allow sound only after one. */
@@ -403,8 +420,22 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     live(track, pitch, velocity, on) {
       sendLive({ type: 'live', track, pitch, velocity, on })
     },
+
     wheels(track, bend, modulation) {
       sendLive({ type: 'wheels', track, bend, modulation })
+    },
+
+    /**
+     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
+     * `PlayedStream`. There is one at a time.
+     */
+    play(stream) {
+      endPlayed()
+      played = { id: ++streams, track: stream.track }
+      // The browser asks for as many blocks at once as its buffer holds, and none of those can wait for the companion.
+      const { baseLatency = 0, sampleRate } = ensureContext()
+      lead = Math.max(lead, 2, Math.ceil((baseLatency * sampleRate) / 128))
+      sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
     },
 
     /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */

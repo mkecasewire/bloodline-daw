@@ -104,7 +104,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   // After a crash only the user starts a plugin again.
-  const blocked = (track) => track.gone || track.stages.some((stage) => stage.crashed)
+  // One that is played by hand has its plugins to itself.
+  const blocked = (track) => track.gone || track.live || track.stages.some((stage) => stage.crashed)
   const usable = (stage) => stage.number !== undefined
   const framesOf = (track) => Math.ceil((track.end + TAIL_S) * audio.sampleRate())
   /** Whether a track needs a sound of its own first, rather than changes in the one it has. */
@@ -120,6 +121,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   /** A track has to be processed again. What is under way starts again if it is about the same sound, or can be heard. */
   function wake(track) {
     track.dirty = true
+    if (track.live) return
     if (batch.includes(track) || (track.sound && audio.playhead().playing)) again = true
     start()
   }
@@ -647,6 +649,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       Object.assign(part, { begin, fed: begin, done: begin, from, to, live, joined: !follow, wrote: false })
       await blame(track, async () => {
         for (const [place, stage] of chain.entries()) {
+          if (track.live) return
           // A plugin that is drawing its knob is slow to do this. What still rings is put right at the end.
           if (usable(stage) && !follow) await companion.reset(stage.number)
           if (stage.instrument) {
@@ -658,6 +661,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       })
       part.late = chain.reduce((sum, stage) => sum + stage.late + (usable(stage) ? stage.latency : 0), 0)
     }
+    if (parts.some(({ track }) => track.live)) return
     // A plugin that looks ahead needs what goes into it earlier.
     for (const part of [...parts].reverse()) {
       part.ahead = Math.max(0, ...parts.filter((other) => before(other.track).includes(part.track)).map((other) => other.ahead + other.late))
@@ -685,6 +689,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       // None may go on by itself after an error.
       const failed = (await Promise.allSettled(running.values())).find(({ status }) => status === 'rejected')
       if (failed) throw failed.reason
+      if (parts.some(({ track }) => track.live)) return
       step = Math.min(LAST_STEP, step * 2)
       if (follow) settled = Math.max(...parts.map((part) => part.done))
       if (again && (follow || parts.some((part) => part.wrote))) return
@@ -720,6 +725,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         const [first, second] = stage.instrument ? sides.map((side) => new Float32Array(side.length)) : sides
         const notes = stage.instrument ? presses(stage, at, first.length) : []
         const { left, right } = await companion.process(stage.number, { left: first, right: second, at, bpm, beatsPerBar, notes })
+        // Its plugins now belong to the hand.
+        if (track.live) return
         sides = stage.instrument ? mixDry(stage, sides, [left, right]) : [left, right]
         shift(stage.latency)
       }
@@ -753,6 +760,17 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     audio.patch(sound.id, first, sides).then((position) => {
       if ((position + SPARE_S) * sound.rate > first) lead = Math.min(MOST_LEAD_S, lead + LEAD_STEP_S)
     })
+  }
+
+  /** Gives a track that is played by hand to a stream. What it was doing starts again after that. */
+  function hand(id, track) {
+    const [stage] = track.stages
+    track.live = true
+    if (batch.includes(track)) again = track.dirty = true
+    const [bpm, beatsPerBar] = stage.words.subarray(1, 3)
+    const held = [...(stage.held ?? [])]
+    stage.held = undefined
+    audio.play({ track: id, port: companion.stream(track.stages.filter(usable).map((one) => one.number)), bpm, beatsPerBar, held })
   }
 
   function forget(track) {
@@ -875,6 +893,23 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       }
     },
 
+    /** Plays a key by hand. False if the track has no instrument in the companion. */
+    play(id, pitch, velocity, on) {
+      const track = tracks.get(id)
+      if (!track?.stages[0]?.instrument) return false
+      if (on && !track.live && companion && usable(track.stages[0])) hand(id, track)
+      if (track.live) audio.live(id, pitch, velocity, on)
+      return true
+    },
+
+    /** The sound that was played by hand on a track has ended. */
+    played(id) {
+      const track = tracks.get(id)
+      if (!track?.live) return
+      track.live = false
+      if (track.dirty) wake(track)
+    },
+
     /** Handles an event of the companion. */
     onEvent({ event, plugin, latency }) {
       const stage = [...stages.values()].find((one) => usable(one) && one.number === plugin)
@@ -916,7 +951,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     },
 
     /** Takes the ids of the launcher cells that play or come next. They are prepared before the others. */
-    play(ids) {
+    playCells(ids) {
       live = ids
       if (ids.some((id) => cells.get(id)?.left)) start()
     },

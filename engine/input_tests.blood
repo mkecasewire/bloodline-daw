@@ -151,3 +151,50 @@ test "a compressor that follows another track works on without the effects that 
     let (l, _) = render(mut e, 4000, 128)
     assert near(l[999], 0.5) && l[2500] < 0.2
 }
+
+test "the sound of an instrument outside the engine goes through the effects and fader of its track, beside the input" {
+    let words = with_devices(plan([1.0], []), [(10.0, 0.0, catalog.EQUALISER)])
+    words[21] = 0.5
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK
+    e.hear_on(1)
+    let as_input = sing(mut e, 0, 1000, 128)
+    let f = open()
+    assert f.set_plan(words) == PLAN_OK
+    let left = Vec.filled<f32>(1000, 9.0)
+    let right = Vec.filled<f32>(1000, 9.0)
+    let at = 0u64
+    while at < 1000 {
+        let n = std.num.min(128u64, 1000 - at)
+        let (l, r) = voice(at, n)
+        assert f.give_played(1, l, r) && f.is_ringing()
+        let _ = f.render(mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    assert left[..] == as_input[..]
+    let (l, r) = voice(0, 128)
+    assert !f.give_played(9, l, r) && !f.give_played(1, l, r[1..]) && !f.give_played(1, [], [])
+    words[23] = 0.0
+    assert f.set_plan(words) == PLAN_OK
+    assert !sounds_after(mut f, 1000) && !f.give_played(1, l, r)
+}
+
+test "what is played by hand is heard although a sound stands in for the main track, until playback starts again" {
+    // A silent clip stands in for all that reaches the main track. Track 4 is two groups below it.
+    let e = routed_engine(covered_plan(6.0, 0.0))
+    assert e.play(0.0) && !sounds_for(mut e, 1000)
+    let id = 4u32
+    let ones = Vec.filled<f32>(1000, 0.5)
+    let left = Vec.filled<f32>(1000, 0.0)
+    let right = Vec.filled<f32>(1000, 0.0)
+    assert e.give_played(id, ones, ones) && e.render(mut left, mut right) == 1000
+    assert loudest(left[500..]) > 0.05
+    // The rest of the song is mixed live as well.
+    assert sounds_for(mut e, 1000)
+    assert e.play(0.0) && !sounds_after(mut e, 1000)
+    // Nor does it get lost in a stopped song.
+    e.stop()
+    assert !sounds_after(mut e, 4000)
+    assert e.give_played(id, ones, ones) && e.render(mut left, mut right) == 1000
+    assert loudest(left[500..]) > 0.05
+}
