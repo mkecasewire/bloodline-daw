@@ -55,6 +55,8 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == CHOIR { return one_singer(48_000.0) }
+    if kind == WINDS { return wind(48_000.0, 0, [(catalog.WINDS_NOISE, 0.0), (catalog.WINDS_BRIGHTNESS, 0.0)]) }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
         (SAMPLER_ROOT, 45.0), (SAMPLER_LOOP, 1.0), (SAMPLER_ATTACK, 0.001), (SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 1.0),
@@ -74,6 +76,8 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == GRANULAR { return 21 }
+    if kind == CHOIR { return catalog.VOICES_LEVEL }
+    if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
 
