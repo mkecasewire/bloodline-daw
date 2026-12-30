@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBridge } from './companion-worker.js'
-import { PlayedStream } from './played-stream.js'
+import { BEND, MODULATION, PlayedStream } from './played-stream.js'
 
 const BLOCK = 128
 const RATE = 48000
@@ -88,6 +88,39 @@ test('the plugin is told the place in the song where its sound will be', () => {
   const r = rig(3)
   for (const at of [undefined, undefined, 10000, 10128]) r.pull(at), r.answer()
   assert.deepEqual(r.seen, [128, 256, 10000 + 3 * BLOCK, 10128 + 3 * BLOCK])
+})
+
+test('the wheels move in straight lines, start where the hand has them and rest at the end', () => {
+  const asked = []
+  const port = { postMessage: ({ data }) => asked.push(data), close() {} }
+  const movesOf = () => {
+    const data = asked.pop()
+    const view = new DataView(data)
+    const [frames, notes] = [view.getUint32(12, true), view.getUint32(44, true)]
+    const place = (i) => 48 + frames * 8 + notes * 16 + i * 16
+    assert.equal(data.byteLength, place(view.getUint32(40, true)))
+    return Array.from({ length: view.getUint32(40, true) }, (_, i) => [view.getUint32(place(i), true), view.getUint32(place(i) + 4, true), view.getFloat64(place(i) + 8, true)])
+  }
+  const sides = [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+  const start = (wheels) => new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, held: [], wheels })
+  // The song has left the modulation wheel somewhere.
+  const stream = start([MODULATION])
+  stream.turn(1, 0)
+  stream.note(60, 1, true)
+  stream.pull(...sides)
+  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [127, BEND, 1], [0, MODULATION, 0]])
+  stream.pull(...sides)
+  assert.deepEqual(movesOf(), [])
+  stream.turn(1, 0.5)
+  stream.pull(...sides)
+  assert.deepEqual(movesOf(), [[0, MODULATION, 0], [127, MODULATION, 0.5]])
+  stream.end()
+  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [0, MODULATION, 0]])
+  // An older companion refuses them.
+  const plain = start(undefined)
+  plain.turn(1, 1)
+  plain.pull(...sides)
+  assert.deepEqual(movesOf(), [])
 })
 
 test('the worker sends streamed sound through each plugin and leaves the page its own answers', () => {

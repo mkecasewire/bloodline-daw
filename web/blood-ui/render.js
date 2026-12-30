@@ -691,7 +691,7 @@ function fillSector(ctx, x, y, r, a0, a1, ccw) {
 // - CAP_ROUND | CAP_DASH strokes the dashed body with butt caps and fills outward endpoint
 //   semicircles separately, which can leave a sub-pixel AA seam on translucent ink or overlap on
 //   degenerate, tight-curvature (e.g. hw > r), or self-overlapping curves.
-function createStrokePainter(ctx, frame, data, fbClipCount) {
+function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
   return function drawOne(p) {
     const clipIx = data.getUint32(p + STROKE.meta, true)
     if (!strokeClipOk(clipIx, fbClipCount)) return
@@ -780,6 +780,22 @@ function createStrokePainter(ctx, frame, data, fbClipCount) {
     const cap1 = wantEndCaps && dashOn(hi)
     if (!disc && !sector && !drawBody && !cap0 && !cap1) return
 
+    // Bloodline: fades are hundreds of plain lines, and most lie wholly in their clip.
+    if (kind === STROKE_KIND.line && drawBody && !activeDash && !roundCap && lo === 0 && hi === 1) {
+      const c = clipIx === NO_CLIP ? null : readClipSlot(frame.clips, fbClipCount, clipIx)
+      const [x, y, w, h] = c ? c.rect : [0, 0, 0, 0], room = hw + 1 / scale
+      const within = Math.min(x0, x1) - room >= x && Math.max(x0, x1) + room <= x + w && Math.min(y0, y1) - room >= y && Math.max(y0, y1) + room <= y + h
+      if (within && !c?.radii || w === 0 && h === 0 && x === 0 && y === 0) {
+        ctx.strokeStyle = col
+        ctx.lineWidth = hw * 2
+        ctx.lineCap = 'butt'
+        ctx.beginPath()
+        ctx.moveTo(x0, y0)
+        ctx.lineTo(x1, y1)
+        ctx.stroke()
+        return
+      }
+    }
     ctx.save()
     try {
       reset2dPaintState(ctx)
@@ -1149,7 +1165,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const qBase = wantOverlay ? part.baseCount : 0
       const sBase = wantOverlay ? strokePart.baseCount : 0
       const drawQuad = qTotal ? createQuadPainter(target, frame, data, fbClipCount, field, pointerFocus, scale) : null
-      const drawStroke = sTotal ? createStrokePainter(target, frame, strokeData, fbClipCount) : null
+      const drawStroke = sTotal ? createStrokePainter(target, frame, strokeData, fbClipCount, scale) : null
       const emitQuads = (qOrder, start, n) => {
         for (let k = 0; k < n; k++) {
           const p = qOrder ? qOrder[start + k] : (start + k) * STRIDE.quad
@@ -1214,6 +1230,8 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         baseDirty = whole.hasBase
         if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
       }
+      // What floats above the page has canvases of its own, which cost time even when only cleared.
+      if (whole.still) return baseInterleave || ovInterleave
       if (showShapes && showLabels && ovInterleave) {
         if (overlayDirty) {
           ovCtx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -1287,7 +1305,13 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       // A canvas that the browser had to restore is empty.
       canvas.addEventListener?.('contextrestored', changes.forget)
     }
-    const key = JSON.stringify([w, h, scale, inks.length, targets?.showShapes, targets?.showLabels, whole, field, pointerFocus])
+    // The browser copies every canvas for each frame, also an empty one, so those are taken off the page.
+    const used = new Map([
+      [ctx, !targets?.baseInk || !whole.baseInterleave], [targets?.baseInk, true],
+      [ovCtx, hasOv && !whole.ovInterleave], [targets?.overlayInk, whole.ovInterleave || scanRuns(frame.runs, true).count > 0],
+    ])
+    if (ovCtx) for (const ink of inks) if (ink.canvas.style) ink.canvas.style.display = used.get(ink) ? '' : 'none'
+    const key = JSON.stringify([w, h, scale, ...used.values(), targets?.showShapes, targets?.showLabels, whole, field, pointerFocus])
     const rects = ovCtx && changes.next(frame, key, Math.round(w * scale), Math.round(h * scale), scale)
     if (!rects) return paintFrame(frame, w, h, scale, targets, whole)
     for (const rect of rects) {
@@ -1301,7 +1325,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         ink.clip()
       }
       try {
-        paintFrame(part, w, h, scale, targets, whole)
+        paintFrame(part, w, h, scale, targets, { ...whole, still: !changes.overlay })
       } finally {
         for (const ink of inks) ink.restore()
       }
@@ -1313,21 +1337,46 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
 
 // Bloodline: the baseline below the middle of a line as CSS places it. Canvas's own 'middle' sits higher in some fonts.
 const baselines = new Map()
-function baseline(ink) {
-  let drop = baselines.get(ink.font)
+function baseline(ink, font) {
+  let drop = baselines.get(font)
   if (drop === undefined) {
     const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = ink.measureText('x')
-    baselines.set(ink.font, drop = (Math.round(up) - Math.round(down)) / 2)
+    baselines.set(font, drop = (Math.round(up) - Math.round(down)) / 2)
   }
   return drop
 }
 
+// Bloodline: whether all of a text lies in its box and in its clip. Its size is remembered.
+const sizes = new Map()
+function fitsIn(ink, font, text, tx, ty, room, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
+  const key = `${font}|${align}|${text}`
+  let size = sizes.get(key)
+  if (!size) {
+    const m = ink.measureText(text)
+    size = [m.actualBoundingBoxLeft, m.actualBoundingBoxAscent, m.actualBoundingBoxRight, m.actualBoundingBoxDescent]
+    if (sizes.size > 4000) sizes.clear()
+    sizes.set(key, size)
+  }
+  const left = tx - size[0] - room, top = ty - size[1] - room, right = tx + size[2] + room, bottom = ty + size[3] + room
+  if (!(left >= x && top >= y && right <= x + w && bottom <= y + h)) return false
+  return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
+}
+
+// The canvas is in the state of `reset2dPaintState`.
 function paintRun(ink, r, scale) {
   if (!hasRunBox(r)) return
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
+  const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
+  ink.font = font
+  ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
+  ink.textBaseline = 'alphabetic'
+  ink.fillStyle = fill
+  const tx = x + (align & 3) * w / 2
+  const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
+  // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
+  if (scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, r)) return ink.fillText(text, tx, cy)
   ink.save()
   try {
-    reset2dPaintState(ink)
     const clipState = clip(ink, bounds, radii)
     if (clipState === 'empty') return
     // Intersect with the shifted screen-space run box (before scaleY) instead of passing `w`
@@ -1341,12 +1390,6 @@ function paintRun(ink, r, scale) {
       ink.rect(x, y, w, h)
       ink.clip()
     }
-    ink.font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
-    ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
-    ink.fillStyle = fill
-    const tx = x + (align & 3) * w / 2
-    ink.textBaseline = 'alphabetic'
-    const cy = Math.floor((y + h / 2 + baseline(ink)) * scale + 0.01) / scale
     if (scaleY !== 1) {
       ink.translate(0, cy)
       ink.scale(1, scaleY)
@@ -1362,7 +1405,7 @@ function paintRun(ink, r, scale) {
 function paintRunBand(ink, list, scale) {
   if (!list || !list.length) return
   ink.setTransform(scale, 0, 0, scale, 0, 0)
-  ink.textBaseline = 'middle'
+  reset2dPaintState(ink)
   for (const r of list) paintRun(ink, r, scale)
 }
 
@@ -1376,7 +1419,7 @@ export function labels(ink, runs, width, height, scale, layer = 'all', clear = t
   if (clear) ink.clearRect(0, 0, width, height)
   const wantBand = parseBandFilter(band)
   if (wantBand === -2 || !runs || !runs.length) return
-  ink.textBaseline = 'middle'
+  reset2dPaintState(ink)
   const passes = layer === 'base' ? [false] : layer === 'overlay' ? [true] : [false, true]
   const paint = r => paintRun(ink, r, scale)
   for (const wantOverlay of passes) {
