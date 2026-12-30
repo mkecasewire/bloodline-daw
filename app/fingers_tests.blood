@@ -46,6 +46,24 @@ test "a finger takes hold of the end of a clip from further away than the mouse"
     assert !(r.m.grab_lane(end - 12.0, LANES_Y + 45.0) is .Edge { .. })
 }
 
+test "a finger takes hold of a fade wherever its handle shows" {
+    let r = Rig.new()
+    r.finger(1440.0, 900.0)
+    for zoom in [9.0f64, 14.0, 19.0, 24.0] {
+        r.m.zoom = zoom
+        let from = r.m.timeline_x()
+        let end = from + 4.0 * zoom
+        let y = LANES_Y + CLIP_HEAD_H + 4.0
+        assert r.m.grab_lane(from + 4.0, y) is .Fade { right: false, .. }
+        assert r.m.grab_lane(end - 4.0, y) is .Fade { right: true, .. }
+        // The bars in the name strip still trim.
+        assert r.m.grab_lane(from + 4.0, LANES_Y + 7.0) is .Edge { right: false, .. }
+    }
+    // Without a handle there is no fade.
+    r.m.zoom = 8.0
+    assert !(r.m.grab_lane(r.m.timeline_x() + 4.0, LANES_Y + CLIP_HEAD_H + 4.0) is .Fade { .. })
+}
+
 test "the place of a clip shows beside the finger that drags it, and not beside the mouse" {
     let r = Rig.new()
     r.finger(1440.0, 900.0)

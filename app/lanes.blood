@@ -102,7 +102,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 if c.fade_in > 0.0 { fades.push((x0, y + tall - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
                 if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + tall - 1.0, false)) }
                 if m.shows_level(c) { paint_level(mut v, m, c, y, mut levels) }
-                if active && x1 - x0 >= 36.0 && !m.is_folded(t.id) && !m.has_notes(c) {
+                if active && x1 - x0 >= FADES_W && !m.is_folded(t.id) && !m.has_notes(c) {
                     handle(mut v, a, y)
                     handle(mut v, b - HANDLE, y)
                     // Where a finger can trim it, a bar in each edge.

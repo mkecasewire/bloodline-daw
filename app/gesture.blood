@@ -11,6 +11,8 @@ pub const EDGE_PX: f64 = 5.0
 /// The same in the lower part of a clip, where a drag selects time.
 priv const BODY_EDGE_PX: f64 = 2.0
 priv const CORNER_PX: f64 = 9.0
+/// From this width on a clip has its fade handles.
+pub const FADES_W: f64 = 4.0 * CORNER_PX
 pub const MAGNET_PX: f64 = 8.0
 priv const SLIDES: str = "A clip that follows the tempo cannot lie where the tempo slides. Switch off Follow tempo for it first."
 priv const NO_ROOM: str = "There is no more sound to slide in from that side."
@@ -51,8 +53,8 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
     // A finger reaches further than the name strip and the handles, which stay as small as they are.
-    let corner = m.reach(CORNER_PX, 20.0)
-    if !folded && !m.has_notes(c) && wide >= 4.0 * corner && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
+    let corner = std.f64.min(m.reach(CORNER_PX, 20.0), wide / 4.0)
+    if !folded && !m.has_notes(c) && wide >= FADES_W && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
         let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
         let (a, b) = fade_ends(m, c, blends)
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: false } }
