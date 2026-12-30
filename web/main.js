@@ -1098,6 +1098,7 @@ try {
   startOffline(offerUpdate, updateNotice)
   tellNews(!!saved)
   settle(resumeMidi())
+  settle(controls.resume())
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(tellBackup(true))
@@ -1489,6 +1490,11 @@ function perform(effect, argument) {
       if (argument === 1) return controls.disconnect()
       if (argument === 2) return controls.refresh()
       if (argument === 3) return controls.cancelLearn()
+      if (argument === 4) return settle(controls.learnKnobs())
+      if (argument === 5) return controls.endKnobs()
+      if (argument === 6) return controls.forgetKnobs()
+      if (argument === 7 || argument === 8) return controls.chooseKnobs({ here: argument === 8 })
+      if (argument === 9 || argument === 10) return controls.chooseKnobs({ macros: argument === 10 })
       if (argument >= 100) return settle(Promise.resolve(controls.remove(Math.floor(argument - 100))))
       return
     case EFFECT.controllerLearn: {

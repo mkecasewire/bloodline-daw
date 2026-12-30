@@ -6,7 +6,7 @@ priv fn fade_place(r: Rig) -> f64 { r.m.song.project().fader().place }
 
 priv fn side_of(r: Rig, ix: u64) -> str { if r.m.song.project().tracks[ix].side is .Some(x) { side_name(x) } else { "" } }
 
-priv fn fade(mut r: Rig, msg: FadeMsg) {
+priv fn fade(mut r: Rig, msg: CrossfaderMsg) {
     let _ = on(mut r.m, .Crossfader { msg }, ui.Cmds.new<Msg>())
     r.redraw()
 }

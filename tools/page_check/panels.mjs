@@ -8,7 +8,7 @@ import { textFaults, watchText } from './text.mjs'
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
  * `{ maybe }` for one that only a narrow window has,
- * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, or `{ recordings }` with names to drop. Escape closes the panel;
+ * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, `{ recordings }` with names to drop, or `{ run }` for a script in the page. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
 const audio = { name: 'Drums', about: 'Clip at' }
@@ -22,6 +22,21 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
+
+// A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
+const midiBox = `(() => {
+  const ports = []
+  navigator.requestMIDIAccess = async () => {
+    const port = { id: 'box', name: 'Eight knobs', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }
+    ports.push(port)
+    return { inputs: new Map([['box', port]]), outputs: new Map(), onstatechange: null }
+  }
+  window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
+})()`
+// The other panels see the computer as it is.
+const unplugged = { run: 'delete navigator.requestMIDIAccess' }
+const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
+const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
 
 export const PANELS = [
   panel('arrangement'),
@@ -67,6 +82,9 @@ export const PANELS = [
   panel('new instrument', 'New instrument from recordings…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
+  { name: 'knobs that follow', open: turned, after: forgotten },
+  { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
@@ -196,7 +214,8 @@ function dropTones(names) {
 }
 
 async function step(page, what) {
-  if (what.press) await page.press(what.press, what.modifiers)
+  if (what.run) await page.run(what.run)
+  else if (what.press) await page.press(what.press, what.modifiers)
   else if (what.type) {
     await page.press('a', 2)
     await page.type(what.type)

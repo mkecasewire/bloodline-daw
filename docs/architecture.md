@@ -1272,6 +1272,17 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
 `app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` paired indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
 
+Knobs that follow the open panel are in `web/follow-knobs.js` (which knobs, how each counts, taking over) and
+`app/follow_knobs.blood` (what they move). `92` with `4` learns them, `5` ends that early, `6` forgets them, `7` or `8` has a knob
+wait for the present value or move it from where it is, and `9` or `10` puts settings or macros first. The report has a line `F`:
+how many knobs there are, then those two choices as 0 or 1. The snapshot has a line `F` for each knob that moves something now, in
+their order: the control as `track.target.param`, its place from 0 to 1, and for a switch or choice the steps from the first to the
+last, else 0. `app_control_gesture` with `5` turns knob `kind` to `value`, `6` ends the undo step of that, `7` says that the knob,
+which stands at `value`, has not reached its control yet, and `8` goes to the settings before (`kind` 0) or after (1). A turn goes
+the way of a slider: **Write** writes it, and a control with a lane or a macro refuses it. An assignment by hand takes its knob
+first. In settings the two buttons are `pad.knobsBack` and `pad.knobsOn`. After a reload the host connects again only if knobs were
+learned and the browser needs no question.
+
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
 

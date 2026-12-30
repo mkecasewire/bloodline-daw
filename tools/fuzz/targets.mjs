@@ -500,7 +500,7 @@ const CALLS = {
     app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],
     app_control_snapshot: ['h', 'out8'],
-    app_control_gesture: ['h', 'channel', 'channel', 'id', 'time'],
+    app_control_gesture: ['h', 'command', 'channel', 'id', 'time'],
     app_controller_learn: ['h', 'out8'],
     app_sync: ['h', 'channel', 'json'],
     app_sync_config: ['h', 'out8'],

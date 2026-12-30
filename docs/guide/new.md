@@ -45,6 +45,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
   fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a
   knob. [Mixer or arrangement](app) Read more in [Launching loops](launcher.md).
+- **Turn what is open with the knobs of your controller.** Turn eight knobs once, and from then on they move the main settings of the
+  instrument or effect in front of you. Numbers in the panel show which knob does what.
+  [Knobs of a controller follow the open panel…](app) Read more in [Play an instrument](playing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

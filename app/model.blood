@@ -459,7 +459,7 @@ pub enum Msg {
     Launcher { act: LauncherAct }
     Capture { act: CaptureAct }
     CopySound { msg: CopySoundMsg }
-    Crossfader { msg: FadeMsg }
+    Crossfader { msg: CrossfaderMsg }
     KeepPlayed { act: KeepAct }
     UndoSteps { msg: StepMsg }
     /// For the panel with the mixes of the song; see `on_mixes`.
@@ -643,6 +643,7 @@ pub struct Model {
     pub cell_take: CellTake = CellTake {}
     pub prefs: Prefs
     pub controllers: Controllers = Controllers {}
+    pub knobs: FollowKnobs = FollowKnobs {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub midi_out: MidiOut = MidiOut {}

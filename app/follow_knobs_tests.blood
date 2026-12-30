@@ -1,0 +1,227 @@
+/// Knobs that follow the open panel: what they move, and what turning them does to the song.
+namespace app;
+
+// Eight knobs, as the host reports them once they were learned.
+fn Rig.with_knobs(mut r: Rig, line: str) { assert r.m.set_controllers(1, "IKnobs\n$line") }
+
+fn Rig.knob_names(r: Rig) -> str { std.text.join([control_name(r.m, of).1.clone() for of in r.m.followed()], ", ") }
+
+// A new synth track, chosen.
+fn Rig.synth(mut r: Rig) -> (u32, u32) {
+    r.m.on_live(.AddSynth)
+    let track = r.m.track ?? 0
+    (track, if r.m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.id } else { 0 })
+}
+
+test "eight knobs are the main settings of what is open, and two buttons go on to the others" {
+    let r = Rig.new()
+    assert r.m.knob_lines().is_empty()
+    r.with_knobs("F8 0 0")
+    let (track, synth) = r.synth()
+    // The instrument of the chosen track counts, open or not.
+    assert r.knob_names() == "Detune, Cutoff, Resonance, Filter envelope, Attack, Release, Level, Osc 1 wave"
+    open_instrument(mut r.m, track)
+    assert r.knob_names().starts_with("Detune, Cutoff")
+    assert r.m.control_snapshot().contains("\nF\t$track.$synth.6\t")
+    assert r.m.follow_gesture(8, 1, 0.0)
+    assert r.knob_names().starts_with("Osc 2 wave, Unison, Mix") && r.m.notice.starts_with("Knobs 2 of 6: Osc 2 wave")
+    for _ in 0..9 { assert r.m.follow_gesture(8, 1, 0.0) }
+    // The last ones, and not more.
+    assert r.m.followed().len() == 7
+    for _ in 0..9 { assert r.m.follow_gesture(8, 0, 0.0) }
+    assert r.knob_names().starts_with("Detune")
+    // Every setting is on one page.
+    let seen: Vec<u32> = []
+    for _ in 0..6 {
+        for of in r.m.followed() { assert !seen.contains(of.param); seen.push(of.param) }
+        let _ = r.m.follow_gesture(8, 1, 0.0)
+    }
+    assert seen.len() == catalog.param_count(catalog.SYNTH).to_u64()
+    r.m.target_effects(track)
+    r.redraw()
+    // Without any effect it is still the instrument, where it was.
+    assert r.m.followed().len() == 7
+    // Another device begins with its first page.
+    add_named(mut r, "Compressor")
+    assert r.knob_names() == "Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, Key low cut"
+    // With four knobs, four at a time.
+    r.with_knobs("F4 0 0")
+    assert r.knob_names() == "Threshold, Ratio, Attack, Release"
+}
+
+test "every instrument and effect has something for the knobs, and only what its panel has" {
+    let r = effects_rig()
+    r.with_knobs("F8 0 0")
+    for kind in catalog.EFFECTS {
+        r.m.song.begin()
+        if r.m.dock is .Some(d) && r.m.song.add_effect(d.track, kind, 0) is .Some(id) { r.m.pick_device(id) } else { assert false }
+        let all = r.m.knob_controls()
+        assert !all.is_empty()
+        for of in all { assert r.m.setting(of.target, of.param).is_some() }
+        r.redraw()
+        r.m.song.cancel()
+        r.m.check_dock()
+    }
+    let (track, _) = r.synth()
+    for kind in catalog.INSTRUMENTS {
+        assert r.m.song.set_instrument(track, kind).is_some()
+        open_instrument(mut r.m, track)
+        let all = r.m.knob_controls()
+        assert !all.is_empty()
+        for of in all { assert r.m.setting(of.target, of.param).is_some() }
+        r.redraw()
+    }
+}
+
+test "the panel shows the number of each knob, and the status line what is turned" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    r.with_knobs("F8 0 0")
+    r.redraw()
+    let feedback = r.m.setting_control(edited(r), catalog.DELAY_FEEDBACK.to_u32())
+    assert r.m.knob_of(feedback) == .Some(2) && r.m.with_knob("35%", feedback) == "35%, knob 2"
+    assert r.m.follow_gesture(5, 1, 0.5)
+    assert status_text(r.m) == "Delay / Feedback: 47.5%"
+    // Not there yet: the value and the knob.
+    assert r.m.follow_gesture(7, 1, 0.0)
+    assert status_text(r.m).starts_with("Delay / Feedback is at 47.5% and the knob at 0%.")
+    assert r.m.song.control_value(feedback) == .Some(47.5)
+    // A switch says its choice.
+    assert r.m.follow_gesture(5, 5, 1.0) && status_text(r.m) == "Delay / Ping-pong: On"
+    // Without a controller there are no numbers.
+    assert r.m.set_controllers(0, "F8 0 0") && r.m.knob_of(feedback).is_none()
+}
+
+test "a movement is one undo step, also after an undo in the middle of it" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    r.with_knobs("F8 0 0")
+    let before = r.m.song.save()
+    for i in 0..50 { assert r.m.follow_gesture(5, 1, i.to_f64() / 100.0) }
+    // Two knobs at once stay together.
+    assert r.m.follow_gesture(5, 0, 0.9)
+    assert r.m.follow_gesture(6, 0, 0.0)
+    let after = r.m.song.save()
+    assert after != before
+    assert r.m.song.undo() && r.m.song.save() == before
+    assert r.m.song.redo() && r.m.song.save() == after
+    assert r.m.follow_gesture(5, 1, 0.1) && r.m.follow_gesture(5, 1, 0.2)
+    assert r.m.song.undo() && r.m.song.save() == after
+    for i in 0..5 { assert r.m.follow_gesture(5, 1, 0.3 + 0.1 * i.to_f64()) }
+    assert r.m.follow_gesture(6, 0, 0.0)
+    assert r.m.song.undo() && r.m.song.save() == after
+}
+
+test "a drag with the pointer keeps its own step, and knobs wait for its end" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    r.with_knobs("F8 0 0")
+    r.redraw()
+    let before = r.m.song.save()
+    assert r.m.follow_gesture(5, 1, 0.9)
+    let turned = r.m.song.save()
+    let (x, y, w, h) = r.control("Mix")
+    r.press(0, x + w * 0.3, y + h - 4.0)
+    r.move_to(0, x + w * 0.5, y + h - 4.0)
+    assert !r.m.follow_gesture(5, 1, 0.1)
+    // The end of the movement before the drag comes only now.
+    assert r.m.follow_gesture(6, 0, 0.0)
+    r.move_to(0, x + w * 0.7, y + h - 4.0)
+    r.lift(0, x + w * 0.7, y + h - 4.0)
+    assert r.m.song.undo() && r.m.song.save() == turned
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "macros come first if chosen so, and a setting that one moves says so" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let mix = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    let by = r.m.song.move_by(mix, .None, .None) ?? mix
+    r.with_knobs("F8 0 0")
+    assert r.knob_names().starts_with("Time, Feedback")
+    assert !r.m.follow_gesture(5, 4, 0.9) && r.m.notice.contains("is moved by the macro")
+    r.with_knobs("F8 0 1")
+    assert r.knob_names().starts_with("Macro 1, Time") && r.m.followed()[0] == by
+    assert r.m.follow_gesture(5, 0, 1.0) && r.m.notice == "Macro / Macro 1: 100 %"
+    assert r.m.song.control_value(by) == .Some(1.0) && (r.m.song.control_value(mix) ?? 0.0) > 99.0
+}
+
+test "with Write a turned knob is written into the lane, and without it a lane keeps the say" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.m.target_effects(a)
+    r.redraw()
+    add_named(mut r, "Delay")
+    r.with_knobs("F8 0 0")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_FEEDBACK.to_u32())
+    r.write_from(1.0)
+    let before = r.m.song.save()
+    for i in 0..60 {
+        assert r.m.follow_gesture(5, 1, 0.2 + i.to_f64() / 100.0)
+        r.send(0, 0, 0.0, 0.0)
+    }
+    assert r.m.song.lane(of).is_none() && r.m.control_snapshot().contains("\nF\t${of.track}.${of.target}.1\t0.79")
+    let _ = r.m.follow_gesture(6, 0, 0.0)
+    // Half a second later the hand counts as gone.
+    for _ in 0..80 { r.send(0, 0, 0.0, 0.0) }
+    r.halt()
+    assert r.m.song.lane(of) is .Some(l) && l.points.len() >= 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.lane(of).is_none() && r.m.song.save() == before
+    r.key(CTRL + SHIFT, 122.0)
+    assert !r.m.follow_gesture(5, 1, 0.1) && r.m.notice.contains("automation lane")
+}
+
+test "a drum pad, a band of the equaliser and a scale of one's own" {
+    let r = Rig.new()
+    r.with_knobs("F8 0 0")
+    let (track, _) = r.synth()
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    open_instrument(mut r.m, track)
+    select_pad(mut r.m, 3)
+    for of in r.m.followed() { assert of.param / catalog.PAD_PARAMS == 3 }
+    r.m.target_effects(track)
+    r.redraw()
+    add_named(mut r, "Equaliser")
+    assert r.knob_names().starts_with("Band 1 frequency, Band 1 gain, Band 2 frequency")
+}
+
+test "gestures and reports that make no sense change nothing" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    r.with_knobs("F8 1 0")
+    assert r.m.knobs.from_here
+    let before = r.m.song.save()
+    for (op, kind, place) in [(5u32, 8u32, 0.5f64), (5, 4000000000, 0.5), (5, 0, -0.1), (5, 0, 1.1), (7, 9, 0.5), (8, 2, 0.0), (9, 0, 0.0)] {
+        assert !r.m.control_gesture(op, kind, 0, place)
+    }
+    assert !r.m.control_gesture(5, 0, 0, std.f64.NAN)
+    for line in ["F", "F8", "F9 0 0", "F-1 0 0", "Fx 0 0", "F99999999999 0 0"] { assert !r.m.set_controllers(1, line) }
+    assert r.m.knobs.count == 8 && r.m.song.save() == before
+    // The device went away while it was turned.
+    assert r.m.follow_gesture(5, 0, 0.5)
+    r.m.song.delete_track(r.m.followed()[0].track)
+    let _ = r.m.follow_gesture(5, 0, 0.6)
+    assert r.m.follow_gesture(6, 0, 0.0)
+}
+
+test "the preferences learn the knobs and keep the choices with the host" {
+    let r = Rig.new()
+    r.m.on_knobs(.Turn { on: true })
+    assert r.m.notice.starts_with("No knobs follow")
+    r.m.on_knobs(.Learn)
+    assert r.m.menu == (Menu.Preferences { page: .Controllers }) && r.m.effects.view_of().any({ e => e.0 == 92 && e.1 == 4.0 })
+    assert r.m.set_controllers(3, "Lknob 3 of 8\nIKnobs\nF0 0 0")
+    r.redraw()
+    r.press_button("That is all")
+    assert r.m.set_controllers(1, "IKnobs\nF2 0 0")
+    r.redraw()
+    r.press_button("From where it is")
+    r.press_button("Macros of the track")
+    r.press_button("Button for next…")
+    assert r.m.controllers.learn_key == "pad.knobsOn"
+    r.m.on_controllers(.CancelLearn)
+    r.redraw()
+    r.press_button("Forget them")
+    for arg in [5.0f64, 8.0, 10.0, 6.0] { assert r.m.effects.view_of().any({ e => e.0 == 92 && e.1 == arg }) }
+}

@@ -12,7 +12,7 @@ pub const FADE_KIND: u32 = 32
 
 /// What the buttons and commands of the crossfader ask for.
 @derive(Copy, Eq)
-pub enum FadeMsg {
+pub enum CrossfaderMsg {
     /// Goes to a place from 0 for A to 1 for B, within the chosen beats.
     Go { to: f64 }
     Beats { beats: f64 }
@@ -41,7 +41,7 @@ pub fn Model.fade_bar_h(m: Model) -> f64 { if m.song.project().has_sides() { FAD
 pub fn Model.writes_to(m: Model, of: session.Control) -> bool { m.writes() || (of.is_crossfader() && m.capture.on && m.clock.playing) }
 
 /// Handles a message of the crossfader.
-pub fn Model.on_crossfader(mut m: Model, msg: FadeMsg) {
+pub fn Model.on_crossfader(mut m: Model, msg: CrossfaderMsg) {
     match msg {
         .Go { to } => m.fade_to(to)
         .Beats { beats } => m.fade.beats = beats
