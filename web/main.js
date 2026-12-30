@@ -1868,6 +1868,9 @@ async function saveNow(force = false) {
 
 // Whether the song played at the last report.
 let heardPlaying = false
+let lastStateQuiet = false
+let lastStatePlaying = false
+let lastStatePosition = NaN
 
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
@@ -1902,7 +1905,20 @@ function onState(state) {
   views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
-  ui.wake()
+  const cutsActive = cuts.some((value, i) => i % 2 === 1 && value !== 0)
+  const quiet = !playing
+    && peaks.every((peak) => peak <= 1e-3)
+    && !measured
+    && !effect?.values?.length
+    && views.length === 0
+    && !cutsActive
+    && launches.length === 0
+    && !switches
+  const unchangedQuiet = quiet && lastStateQuiet && playing === lastStatePlaying && position === lastStatePosition
+  lastStateQuiet = quiet
+  lastStatePlaying = playing
+  lastStatePosition = position
+  if (!unchangedQuiet && !document.hidden) ui.wake()
 }
 
 /** `kind` is 0 for what plays and 1 for the exported file. */
