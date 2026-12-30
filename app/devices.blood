@@ -64,7 +64,7 @@ pub fn Model.editor_h(m: Model) -> f64 {
 
 priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
-fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
+fn Model.dock_top(m: Model) -> f64 { m.h - m.status_h() - m.dock_h() }
 
 priv fn Model.chain_rows(m: Model) -> u64 {
     std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H - CHAIN_FOOT_H) / DEVICE_H).to_u64()
