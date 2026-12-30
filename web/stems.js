@@ -95,7 +95,7 @@ export async function exportStems(
   const first = toFrame(from, rate)
   /** What goes on either side of the audio of a stem. It is as large for all. */
   const chunksOf = (name) => place
-    ? { before: broadcast(`${saved.project.name} - ${name}`, first), after: wavPlace({ rate, start: first, frames, beats: plan[2], ...place }) } : {}
+    ? { before: broadcast(`${saved.project.name} - ${name}`, first), after: wavPlace({ rate, start: first, frames, signature: plan[2], ...place }) } : {}
   const fileSize = () => {
     const { before, after } = chunksOf('')
     const size = frames * 2 * (bits / 8)

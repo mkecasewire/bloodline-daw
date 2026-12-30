@@ -89,6 +89,11 @@ test('a loop has its ends and its key, at any rate, and a changing tempo is left
   assert.equal(chunksOf(whole((await run({ bpm: 0 }))[0])).has('acid'), false)
 })
 
+test('bars of eighths stay so', () => {
+  const chunks = Buffer.from(wavPlace({ rate: RATE, start: 0, frames: RATE, bpm: 120, signature: 7 + 256 * 8 + 8192 * 21 }))
+  assert.deepEqual([chunks.readUInt16LE(24), chunks.readUInt16LE(26)], [8, 7])
+})
+
 test('each part begins where the one before ends', async () => {
   const parts = [{ name: 'A', start_s: 0, end_s: 2, bpm: 90 }, { name: 'B', start_s: 2, end_s: 5, bpm: 0 }]
   for (const rings of [false, true]) {
@@ -176,7 +181,7 @@ test('names that are long, empty or strange keep the files whole', async () => {
 /** The files that `wave/place_tests.blood` reads: the two must stay the same, so that writer and reader fit together. */
 async function shared() {
   const mix = { blocks: [[Float32Array.of(0, 0.5, -0.5, 0.25, 1), Float32Array.of(1, 0, -1, 0.5, 0)]], frames: 5, peak: 1 }
-  const place = { rate: RATE, start: 2 ** 33 + 5, frames: 5, markers: [{ name: 'Straße', s: (2 ** 33 + 6) / RATE }, { name: 'Ü', s: (2 ** 33 + 9) / RATE }], bpm: 120.5, beats: 4, key: 'Bb', loop: true }
+  const place = { rate: RATE, start: 2 ** 33 + 5, frames: 5, markers: [{ name: 'Straße', s: (2 ** 33 + 6) / RATE }, { name: 'Ü', s: (2 ** 33 + 9) / RATE }], bpm: 120.5, key: 'Bb', loop: true }
   const wav = await encodeWav(mix, RATE, { bits: 24, before: broadcast('Nächte', place.start), after: wavPlace(place) })
   const aiff = toAiff(await encodeWav(mix, RATE, { bits: 24 }), { rate: RATE, bits: 24, frames: 5, extra: aiffPlace(place) })
   return [wav, aiff].map((parts) => Buffer.concat(parts))

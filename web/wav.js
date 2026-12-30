@@ -925,7 +925,7 @@ export async function exportFiles({
         // Where in the song the file begins, and what it says about its place.
         const start = toFrame(rings ? spans[i][0] : piece ? piece.start_s : startSec, rate)
         const place = settings.place && {
-          rate, start, frames: mix.frames, markers: settings.markers, bpm: tags[i].bpm, beats: plan[2], key: settings.key, loop: range === 'loop',
+          rate, start, frames: mix.frames, markers: settings.markers, bpm: tags[i].bpm, signature: plan[2], key: settings.key, loop: range === 'loop',
         }
         if (format === 'wav') {
           const before = place ? broadcast(tags[i].title, start) : undefined

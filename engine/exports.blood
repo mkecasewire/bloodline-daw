@@ -54,7 +54,7 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
 
 /// Click before playback and return the number of frames to wait, or zero on failure.
 @export("bl_count_in")
-pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+pub fn bl_count_in(handle: u64, at_s: f64, beats: f64) -> u32 {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.count_in(at_s, beats)
@@ -286,6 +286,15 @@ pub fn bl_watched(handle: u64, mut out: [f32]) -> u32 {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.read_watch(mut out).to_u32()
+}
+
+/// Writes how much the effects turned down since the last call, as pairs of an id and dB, if `out` holds them; returns the
+/// values needed.
+@export("bl_cuts")
+pub fn bl_cuts(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_cuts(mut out).to_u32()
 }
 
 /// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.

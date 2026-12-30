@@ -1,6 +1,7 @@
 // The frame of WAV and AIFF files, and what lets them find their place in a song: the time where the sound begins, the tempo,
 // the named parts as markers and, for a loop, its ends and its root note. A field is left out if it is not known.
 import { join } from './file-tags.js'
+import { signatureOf } from './plugin-clock.js'
 
 const BEXT_BYTES = 602
 // Sizes in WAV and AIFF files have 32 bits.
@@ -149,9 +150,9 @@ export function broadcast(title, start) {
 
 /**
  * The chunks behind the audio of a WAV file that begins at frame `start` of the song: `markers` { name, s } in seconds of the
- * song, the tempo with the beats in a bar, and for a `loop` its ends and the root of its `key`.
+ * song, the tempo with the first signature of the plan, and for a `loop` its ends and the root of its `key`.
  */
-export function wavPlace({ rate, start, frames, markers = [], bpm = 0, beats = 4, key = '', loop = false }) {
+export function wavPlace({ rate, start, frames, markers = [], bpm = 0, signature = 4, key = '', loop = false }) {
   const parts = within(markers, { rate, start, frames })
   const root = loop ? rootOf(key) : null
   const chunks = []
@@ -187,8 +188,9 @@ export function wavPlace({ rate, start, frames, markers = [], bpm = 0, beats = 4
       view.setUint32(0, loop ? STRETCHES | (root === null ? 0 : HAS_ROOT) : ONE_SHOT, true)
       view.setUint16(4, root ?? MIDDLE_C, true)
       view.setUint32(12, Math.round((frames / rate) * (bpm / 60)), true)
-      view.setUint16(16, 4, true)
-      view.setUint16(18, beats, true)
+      const { count, value } = signatureOf(signature)
+      view.setUint16(16, value, true)
+      view.setUint16(18, count, true)
       view.setFloat32(20, bpm, true)
     })))
   }
