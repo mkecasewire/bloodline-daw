@@ -91,11 +91,11 @@ send   (4)   id, from, to, gain                                            × se
 ------------ only when whole > 0 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
-note   (4)   start_s, end_s, pitch, velocity                               × note_count
+note   (4)   start_s, end_s, pitch*, velocity                              × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
-cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
+cell note (4)  start_beat, end_beat, pitch*, velocity                      × notes of all cells
 cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
 ------------ whole - 1 words, only if the tempo or signature changes; never with cells ------------
 counts (2)   tempo_count, signature_count
@@ -318,7 +318,16 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 - A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
-- A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
+- A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute. `odds`
+  adds four for each note that varies: its place in the list, chance, range and group.
+- `notes/odds.blood` decides what plays by chance. `odds_words` packs all of it into the word that holds the pitch in the
+  plan: the key, the throws that play the note, its range in hundredths and a seed of 18 bits; a plain note is only its key.
+  The seed comes from the project's `throws`, the id of the clip, and the start and key of the note, or its group. The engine
+  asks `plays` and `strength_in` with the round, which counts how often the loop went round since playback started, or the
+  cycles of a cell since its launch. So the same song always sounds the same, and an export is its first round. The notes of
+  a group in one clip share a seed and divide the throws among them. `new_throw` raises `throws`. Tracks with effects on
+  notes or a VST3 instrument are thrown in `session/notes.blood` instead, once for all rounds. MIDI files and sheet music
+  take `likely`.
 - A list also holds how the bend and modulation wheels move (`Wheels`), as points in its own beats, so a cut, a move or a copy
   of the clip needs nothing more. `set_clip_wheels` replaces them, `placed_wheels` gives them in beats of the song and
   `wheel_curve` makes a thin curve of the positions a wheel sent. New notes leave them alone. A project holds up to 100,000

@@ -66,7 +66,7 @@ test "looped note clips are written out and share their notes" {
     assert [(c.start, c.offset, c.dur) for c in p.clips] == [(8.0, 1.0, 3.0), (11.0, 0.0, 4.0), (15.0, 0.0, 3.0)]
     assert p.clips[0].sample == p.clips[2].sample && p.tracks[0].instrument is .Some(d) && d.kind == catalog.SYNTH
     assert [n.start for n in s.placed_notes(p.clips[0])] == [10.0] && [n.start for n in s.placed_notes(p.clips[1])] == [11.0, 14.0]
-    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.changed, "1 note that Live plays only sometimes")
+    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.came, "1 note with a chance")
     assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
 }
 

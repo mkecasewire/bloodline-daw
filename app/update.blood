@@ -218,6 +218,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
         .LoopSelection => loop_selection(mut m)
+        .NewThrow => {
+            let done = m.song.new_throw()
+            m.notice = if done { "Thrown anew: other notes play now. Undo brings the old throw back." } else { "No note in this song plays by chance. Choose Chance under the notes to change that." }
+        }
         .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
         .Tap => {
             let now = m.clock.now
