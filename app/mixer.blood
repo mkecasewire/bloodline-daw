@@ -65,8 +65,8 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
     [(t.id, t.name.clone()) for t in m.song.project().tracks if t.kind == session.RETURN]
 }
 
-// Where the strips end: at the status bar, or at the effects panel.
-priv fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
+/// Where the strips end: at the status bar, or at the effects panel.
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
@@ -376,7 +376,7 @@ priv fn bar_slider(mut v: ui.View<Msg>, m: Model, label: str, text: str, knob: K
     v.stack("slider", ui.Box { w: px(w), h: px(18.0) }) { mut v =>
         block(mut v, 0.0, 6.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 7.0, w - 2.0, 4.0, rgb(TROUGH))
-        if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(FILL)) }
+        if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(if m.is_led(knob) { ON } else { FILL })) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - 1.0, 0.0, w - 3.0), 4.0, 3.0, 10.0, rgb(TEXT))
         knob_input(mut v, m, knob, label, text, .Knob { knob })
     }
@@ -395,7 +395,7 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             let y = FADER_PAD + std.f64.round(long * (1.0 - fader_at(m.knob(knob))))
             block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
             block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
-            block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(TEXT))
+            block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(if m.is_led(knob) { ON } else { TEXT }))
             // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
             for i in 0..9 {
@@ -504,10 +504,11 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
     let knob = Knob.Send { track, to }
     let row = (m.returns().find_index({ x => x.0 == to }) ?? 0).to_f64() - m.sends_first.to_f64()
     let w: f64 = 130.0
-    panel(mut v, m, m.strip_x(row_of(m, track)) + 5.0, TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0, w, 3.0 * ITEM_H) { mut v =>
+    panel(mut v, m, m.strip_x(row_of(m, track)) + 5.0, TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0, w, (if m.control_of(knob).is_some() { 4.0 } else { 3.0 }) * ITEM_H) { mut v =>
         item(mut v, "type", "Type its level", w, false, Msg.Edit { what: .Level { knob } })
         item(mut v, "reset", "Reset to 0 dB", w, false, Msg.ResetKnob { knob })
         item(mut v, "remove", "Remove", w, false, Msg.RemoveSend { track, to })
+        if m.control_of(knob) is .Some(of) { item(mut v, "lane", "Show automation", w, false, Msg.ShowLane { of }) }
     }
 }
 

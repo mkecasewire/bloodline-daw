@@ -1,0 +1,157 @@
+namespace app;
+
+// The lane of a control and the top of its curve in the window.
+priv fn Rig.lane_top(r: Rig, of: session.Control) -> f64 {
+    let row = r.m.song.project().tracks.find_index({ t => t.id == of.track }) ?? 0
+    let y = LANES_Y + r.m.row_y(row) + r.m.height(of.track)
+    for i in r.m.autos_of(of.track) {
+        if r.m.autos.open[i].of == of { return y }
+        y += r.m.autos.open[i].auto.h
+    }
+    assert false
+    0.0
+}
+
+priv fn volume_of(track: u32) -> session.Control { session.Control { track, target: 0, param: session.VOLUME } }
+
+priv fn points_of(r: Rig, of: session.Control) -> str {
+    let .Some(l) = r.m.song.lane(of) else { return "" }
+    std.text.join(["${short_number(p.beat, 2)}:${short_number(p.value, 2)}" for p in l.points], " ")
+}
+
+test "the button opens a lane, a click adds a point, and undo takes each gesture back" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let below = r.m.row_y(1)
+    r.press_button("Automation")
+    let y = r.lane_top(volume_of(a))
+    assert r.m.row_y(1) == below + AUTO_H
+    r.click(0, at(2.0), y + 50.0)
+    let one = points_of(r, volume_of(a))
+    assert one.starts_with("2:")
+    // Drags the point two beats on.
+    r.drag(0, (at(2.0), y + 50.0), (at(4.0), y + 50.0))
+    assert points_of(r, volume_of(a)).starts_with("4:")
+    r.key(CTRL, 122.0)
+    assert points_of(r, volume_of(a)) == one
+    r.key(CTRL, 122.0)
+    assert r.m.song.lane(volume_of(a)).is_none()
+    assert r.m.autos_of(a).len() == 1
+    // Delete removes the chosen point and no clip.
+    r.click(0, at(2.0), y + 50.0)
+    r.key(0, DELETE)
+    assert r.m.song.lane(volume_of(a)).is_none() && r.m.song.project().clips.len() == 3
+    r.press_button("Automation")
+    assert r.m.autos_of(a).is_empty() && r.m.row_y(1) == below
+    // The clips of the row below are hit where they are drawn.
+    r.press_button("Automation")
+    r.click(0, at(5.0), LANES_Y + r.m.row_y(1) + 7.0)
+    assert r.m.picked.len() == 1 && r.m.track == .Some(r.m.song.project().tracks[1].id)
+}
+
+test "a control follows its lane while the song plays, and does not move by hand" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 1.0 }, session.Point { beat: 8.0, value: 0.0 }])
+    r.redraw()
+    assert r.m.knob(.Volume { id: a }) == 1.0
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), false)
+    r.redraw()
+    assert std.f64.abs(r.m.knob(.Volume { id: a }) - 0.5) < 0.001
+    r.m.set_knob(.Volume { id: a }, 0.9)
+    assert r.m.notice.contains("follows its automation lane") && std.f64.abs(r.m.knob(.Volume { id: a }) - 0.5) < 0.001
+    let .Some(t) = r.m.song.track(a) else { assert false; return }
+    assert t.gain == 1.0
+    // The track beside it is free.
+    let b = r.m.song.project().tracks[1].id
+    r.m.set_knob(.Volume { id: b }, 0.25)
+    assert r.m.knob(.Volume { id: b }) == 0.25
+}
+
+test "a right-click on an effect setting shows its lane, which leaves with the effect and returns with undo" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let id = r.m.song.add_effect(a, catalog.EQUALISER, 0) ?? 0
+    let of = session.Control { track: a, target: id, param: 2 }
+    r.click_on(0, "Effects of A")
+    r.click_on(RIGHT_BUTTON, "Band 1 frequency")
+    r.press_button("Show automation lane")
+    let y = r.lane_top(of)
+    r.click(0, at(3.0), y + 30.0)
+    assert points_of(r, of).starts_with("3:")
+    assert r.m.song.remove_device(id)
+    r.redraw()
+    assert r.m.autos_of(a).is_empty() && r.m.song.lane(of).is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.autos_of(a).len() == 1 && points_of(r, of).starts_with("3:")
+}
+
+test "a switch of an effect has the menu too" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    // The first switch among the effects without a drawing of their own.
+    let found: Vec<(u32, u32)> = []
+    for k in catalog.EFFECTS {
+        for i in 0..catalog.param_count(k) {
+            if k != catalog.EQUALISER && k != catalog.DYNAMIC_EQ && catalog.param(k, i) is .Some(p) && p.whole && p.max == 1.0 { found.push((k, i)) }
+        }
+    }
+    let (kind, i) = found[0]
+    let id = r.m.song.add_effect(a, kind, 0) ?? 0
+    r.click_on(0, "Effects of A")
+    let on = if r.m.song.device(id) is .Some(x) { x.params[i.to_u64()] != 0.0 } else { false }
+    // The switch of the whole effect comes first.
+    let all = r.controls(if on { "On" } else { "Off" })
+    let (x, y, w, h) = all[all.len() - 1]
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    r.press_button("Show automation lane")
+    assert r.m.autos.open.view_of().any({ o => o.of == session.Control { track: a, target: id, param: i } })
+}
+
+test "lanes are saved and opened with the song" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    r.press_button("Automation")
+    r.click(0, at(2.0), r.lane_top(volume_of(a)) + 40.0)
+    let saved = r.m.song.save()
+    let had = points_of(r, volume_of(a))
+    let r = Rig.empty()
+    assert r.m.load(saved)
+    r.m.zoom = 24.0
+    r.redraw()
+    assert r.m.autos.open.is_empty()
+    r.press_button("Automation")
+    assert r.m.autos_of(a).len() == 1 && had != "" && points_of(r, volume_of(a)) == had
+}
+
+test "the main track's lane lies above its row and leaves the tracks room" {
+    let r = Rig.new()
+    let lanes = r.m.lanes_h()
+    r.m.toggle_track_autos(0)
+    r.redraw()
+    assert r.m.main_autos_h() == AUTO_H && r.m.lanes_h() == lanes - AUTO_H
+    r.click(0, at(2.0), LANES_Y + r.m.lanes_h() + 40.0)
+    assert points_of(r, volume_of(0)).starts_with("2:")
+    // Shown from the clip launcher, a lane brings the arrangement back.
+    r.m.show_launcher(true)
+    r.redraw()
+    let cmds = ui.Cmds.new<Msg>()
+    r.m.show_lane(volume_of(0), mut cmds)
+    assert !r.m.launch.open && r.m.autos_of(0).len() == 1
+}
+
+test "a hundred lanes open, scroll and take points" {
+    let r = Rig.empty()
+    let last: u32 = 0
+    for i in 0..100 {
+        last = r.m.song.add_track("T$i") ?? 0
+        assert r.m.song.set_lane_points(volume_of(last), [session.Point { beat: 0.0, value: 1.0 }, session.Point { beat: 8.0, value: 0.0 }])
+    }
+    r.redraw()
+    r.press_button("Automation")
+    assert r.m.autos.open.len() == 100
+    r.m.top = r.m.lowest()
+    r.redraw()
+    r.click(0, TIMELINE_X + 16.0 * r.m.zoom, r.lane_top(volume_of(last)) + 40.0)
+    assert points_of(r, volume_of(last)).starts_with("0:1 8:0 16:")
+}

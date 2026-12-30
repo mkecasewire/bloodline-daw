@@ -1,6 +1,7 @@
-/// Prepares a finished mix for release: tone, width and loudness.
+/// Prepares a finished mix for release: tone, width and loudness. Builds `master.wasm`.
 Package {
     name: "master"
     caps: [.Fs]
     deps: [Dep { name: "fx", caps: [.Fs] }, Dep { name: "multiband", caps: [.Fs] }, Dep { name: "meter", caps: [.Fs] }]
+    ffi: Ffi { symbols: ["master_*"] }
 }

@@ -9,14 +9,16 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 
 | Keys | What happens |
 | --- | --- |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Space | Play from the start marker. Press again to pause. |
 | Shift+Space | Resume where you paused, or pause if playing. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
-| Alt+T | Add an empty track. |
+| Alt+T | Add an audio track. |
+| Alt+Shift+T | Add an instrument track. |
 | Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
 | Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
-| Enter | Open the notes of the selected note clip. |
+| Enter | Open the notes of the selected note clips. |
 | Delete or Backspace | Remove the selected clips, audio in the selected time range or the selected track. |
 | Ctrl+Z | Undo. |
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
@@ -26,6 +28,19 @@ Click a track name on the right to select the track. Click a clip's name strip t
 the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
+
+## Play an instrument
+
+While the piano button in the top bar is on, these keys are notes and not shortcuts. See
+[Play an instrument](playing.md).
+
+| Keys | What happens |
+| --- | --- |
+| A to ' (the middle row) | White keys, from C. |
+| W, E, T, Y, U, O and P | Black keys. |
+| Z and X | An octave down or up. |
+| C and V | Softer or louder. |
+| Esc | Turn the keys into shortcuts again. |
 
 ## Write notes
 
@@ -38,6 +53,8 @@ These work after you click in the note grid. See [Writing notes](notes.md).
 | Arrows | Move the selected notes by a grid step or a semitone. |
 | Shift+Left or Shift+Right | Make the selected notes shorter or longer. |
 | Ctrl+D | Copy the selected notes to right after them. |
+| Ctrl+C or Ctrl+X | Copy or cut the selected notes. |
+| Ctrl+V | Paste them at the start marker, or at the playhead during playback. |
 | Ctrl+A | Select all notes of the clip. |
 | Delete or Backspace | Remove the selected notes. |
 
@@ -60,6 +77,21 @@ Open **Follow the playhead** to turn pages, keep the playhead in the centre or t
 off. Zooming or scrolling sideways pauses following until you start playback again.
 This browser remembers the zoom and scroll position when you reload the page. They stay out
 of the saved project.
+
+## Launch loops
+
+These work in the [clip launcher](launcher.md).
+
+| Keys | What happens |
+| --- | --- |
+| G | Open the launcher, or go back to the arrangement. |
+| Arrows, Home, End | Choose a cell. |
+| L, Shift+L | Launch the cell, or its whole row. |
+| Esc | Cancel the cell that is waiting to start. |
+| X | Stop the track. |
+| B, Shift+B | Return the track, or all tracks, to the song. |
+| Enter | Open the details of the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
 
 ## Work with controls
 

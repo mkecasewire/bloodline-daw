@@ -18,6 +18,9 @@ pub struct Device {
     pub samples: Vec<u32> = []
     /// Which plugin it is, for the kind `PLUGIN` only.
     pub plugin: Option<Plugin> = .None
+    /// The track it follows instead of its own sound, or 0, and whether it takes that before the effects there.
+    pub key: u32 = 0
+    pub key_before: bool = false
 }
 
 // A new device with the default settings.
@@ -49,15 +52,28 @@ priv fn device_count(p: Project) -> u64 {
     n
 }
 
-// Whether the plan would hold the same devices in the same order. Settings may differ.
+// Whether the plan would hold the same devices in the same order, with the same keys. Settings may differ.
 priv fn same_chain(a: [Device], b: [Device]) -> bool {
-    [(d.id, d.kind) for d in a if d.on] == [(d.id, d.kind) for d in b if d.on]
+    [(d.id, d.kind, d.key, d.key_before) for d in a if d.on] == [(d.id, d.kind, d.key, d.key_before) for d in b if d.on]
 }
 
-// Gives copied devices ids of their own.
-priv fn renew_devices(mut p: Project, mut t: Track) {
-    if t.instrument is .Some(d) { t.instrument = .Some(Device { id: new_id(mut p), ..d.clone() }) }
-    for d in mut t.effects { d.id = new_id(mut p) }
+// Gives the sends and devices of a copied track ids of their own, which its lanes follow.
+priv fn renew_parts(mut p: Project, mut t: Track) {
+    let ids: Vec<(u32, u32)> = []
+    for x in mut t.sends {
+        ids.push((x.id, new_id(mut p)))
+        x.id = ids[ids.len() - 1].1
+    }
+    if t.instrument is .Some(d) {
+        let id = new_id(mut p)
+        ids.push((d.id, id))
+        t.instrument = .Some(Device { id, ..d.clone() })
+    }
+    for d in mut t.effects {
+        ids.push((d.id, new_id(mut p)))
+        d.id = ids[ids.len() - 1].1
+    }
+    for l in mut t.lanes { l.target = renamed(ids, l.target) }
 }
 
 /// The device with this id, on any track or the main track.
@@ -90,8 +106,6 @@ priv fn find_effect(p: Project, id: u32) -> Option<(u32, u64)> {
 priv fn insert_effect(mut s: Session, track: u32, at: u64, move d: Device, move before: Project) -> Option<u32> {
     let id = d.id
     let fits = false
-    // Only ordinary tracks can be processed ahead of playback.
-    if d.kind == PLUGIN && kind_of(before, track) != .Some(TRACK) { s.p = before; return .None }
     edit_chain(mut s.p, track) { mut chain =>
         if chain.len() < MAX_EFFECTS {
             fits = true
@@ -115,13 +129,14 @@ pub fn Session.add_effect(mut s: Session, track: u32, kind: u32, at: u64) -> Opt
     insert_effect(mut s, track, at, move d, move before)
 }
 
-/// Copies an effect with its settings to place `at` in the chain of a track, or of the main track for 0.
+/// Copies an effect with its settings and automation to place `at` in the chain of a track, or of the main track for 0.
 /// `.None` if it is not an effect, for an unknown track, or when there is no room.
 pub fn Session.copy_effect(mut s: Session, id: u32, track: u32, at: u64) -> Option<u32> {
     if find_effect(s.p, id).is_none() { return .None }
     let before = s.p.clone()
     let new = new_id(mut s.p)
     let d = if s.device(id) is .Some(x) { Device { id: new, ..x.to_owned() } } else { return .None }
+    copy_lanes(mut s.p, id, new, track)
     insert_effect(mut s, track, at, move d, move before)
 }
 
@@ -210,15 +225,19 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     let settings = catalog.params(d.kind)
     for i in 0..settings.len() { check(settings[i].accepts(d.params[i]), "a device setting is out of range")? }
     check(d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
+    check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
-priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>, plugins: bool) fails { LoadError } {
+// `known` says that the catalog has this kind.
+priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
+    if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
+}
+
+priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadError } {
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
     for d in chain {
-        if d.plugin is .Some(x) {
-            check(d.kind == PLUGIN && plugins && valid_plugin(x), "invalid plugin")?
-        } else { check(catalog.is_effect(d.kind), "unknown effect")? }
+        check_kind(d, catalog.is_effect(d.kind), "unknown effect")?
         check_device(d, samples)?
     }
 }
