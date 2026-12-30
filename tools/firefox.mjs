@@ -25,8 +25,8 @@ const PREFS = {
   'browser.download.always_ask_before_handling_new_types': false,
 }
 
-/** Opens a page in a fresh profile, 1440 by 900. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Opens a page in a fresh profile, 1440 by 900, with more preferences if needed. Always await page.close() in a finally block. */
+export async function open(url, _switches = [], more = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const folder = join(profile, 'downloads')
   await mkdir(folder)
@@ -116,7 +116,7 @@ export async function open(url) {
       await delay(50)
     }
     const made = await call('POST', '', { capabilities: { alwaysMatch: {
-      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, 'browser.download.dir': folder } },
+      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, ...more, 'browser.download.dir': folder } },
     } } })
     session = made.sessionId
     log.push(`Firefox ${made.capabilities.browserVersion}`)

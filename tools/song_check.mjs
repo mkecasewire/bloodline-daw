@@ -36,9 +36,10 @@ async function until(expected, probe) {
   do {
     try {
       const notice = await page.run('document.querySelector("#error")?.textContent')
-      // The test microphone is silent between its beeps, and the app rightly mentions it.
+      // The test microphone is silent between its beeps, and the app rightly mentions it. So it does if the computer that
+      // runs this has no sound output, which Chrome plays on without.
       // The plugins of the imported set do not exist, and it says so too.
-      if (notice && !/completely silent|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
+      if (notice && !/completely silent|has no sound output|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
       if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
       const value = await probe()
       if (value) return value

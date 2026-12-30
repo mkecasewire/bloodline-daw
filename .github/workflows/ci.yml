@@ -328,6 +328,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pulseaudio
+          # Before there is an output, and when one comes.
+          node tools/no_sound_check.mjs
           pulseaudio --start --exit-idle-time=-1
           node tools/song_check.mjs
       - name: Save pictures and diagnostics

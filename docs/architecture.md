@@ -1552,6 +1552,26 @@ browsers do not always say that the sound has gone. It acts only while the song 
 a new engine that gets the plan, the samples and the position again. `onRenew` tells `web/main.js`, which makes a new recorder
 and opens the input again. A recording always ends through `recorder.interrupt`, the same way as with Stop.
 
+### When there is no sound
+
+`createAdvice` in `web/no-sound.js` gets every check of `watchSound` and says one sentence at a time, which it takes back
+when the clock moves. What browsers tell, measured in Firefox on Linux:
+
+| Case | How it is known |
+|---|---|
+| the page needs a click | `navigator.getAutoplayPolicy(context)` in Firefox, else `navigator.userActivation` |
+| no output | `destination.maxChannelCount` is 0 in Firefox, whose AudioContext then stays suspended; Chrome lists no outputs and its clock runs on |
+| the chosen output is gone | `web/output.js` |
+| the device does not start | none of these, and the clock never moved for five seconds; browsers do not say that another program holds it |
+| the sound stopped | the same after it had run |
+
+After an output was plugged in, Firefox starts by itself within two seconds. If it had begun to wait before the first click,
+because the person allows sound without one, it never does, and neither does another AudioContext at the same sample rate.
+So after four seconds `audio.renew()` opens one at another rate, and the song goes on. In Chrome a new one replaces the one
+that played into nothing. `tools/no_sound_check.mjs` tries this in Firefox with an output that comes later.
+
+`Model.silent_song` in `app/silent_song.blood` gives the reasons that lie in the song, in the status bar when Play is pressed.
+
 An input that goes away by itself is opened again when `devicechange` says that it is back. `trouble(part, text)` in
 `web/main.js` keeps one sentence for each kind of device and takes it back when that device works again.
 

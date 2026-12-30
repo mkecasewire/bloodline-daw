@@ -1,4 +1,5 @@
 // Recording from a microphone or line input. Uses the app's AudioContext, whose clock numbers every recorded frame.
+import { whyPaused } from './no-sound.js'
 import { outputDelay } from './output-time.js'
 import { breathe } from './wasm.js'
 
@@ -616,7 +617,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (!input) throw Error('Choose an input before you record.')
     if (measuring) throw Error('Wait until the delay is measured.')
     if (take) throw Error('Stop the last recording first.')
-    if (context.state !== 'running') throw Error('The browser has paused the sound. Click the page, then try again.')
+    if (context.state !== 'running') throw Error(whyPaused(context) || 'The browser has paused the sound. Click the page, then try again.')
   }
 
   function setMonitor(on) {
