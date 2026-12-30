@@ -13,7 +13,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { createFreezer } from './freeze.js'
-import { createGuide } from './help.js'
+import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
@@ -116,6 +116,7 @@ const EFFECT = {
   checkMix: 130,
   stopCheck: 131,
   guide: 136,
+  news: 206,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -165,7 +166,8 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
-const openGuide = createGuide(document.getElementById('guide'), surface)
+const guide = document.getElementById('guide')
+const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
@@ -270,6 +272,22 @@ function status(text) {
   if (appFailed) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
+  ui.wake()
+}
+/** Tells what an update added. On the first visit everything is new, so nothing is told. */
+function tellNews(returning) {
+  const entries = listNews(guide)
+  const seen = settings.get('news')
+  // Versions before this one stored nothing, so a stored song tells who was here before.
+  if (!Array.isArray(seen) && !returning) return settings.set('news', entries)
+  const line = newsLine(entries, Array.isArray(seen) ? seen : [])
+  lend(ui.exports, [new TextEncoder().encode(line)], (ptr, length) => ui.exports.app_news(ui.handle, ptr, length))
+  ui.wake()
+}
+/** Runs a command of the app that the guide names. */
+function runCommand(name) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
 
@@ -629,6 +647,7 @@ try {
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
+  tellNews(!!saved)
   settle(resumeMidi())
   settle(syncPanel.resume())
   settle(mySounds.start())
@@ -839,6 +858,9 @@ function perform(effect, argument) {
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
+    case EFFECT.news:
+      settings.set('news', listNews(guide))
+      return argument ? openGuide('new') : undefined
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:

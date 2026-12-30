@@ -134,6 +134,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
+        Command { name: "What is new", msg: .News { read: true } },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
         Command { name: "Zoom to the selection", keys: "Z", msg: .View { action: .FitSelection }, lanes: true },
@@ -353,14 +354,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
     m.find.used = used
     match target {
-        .Command { name } => for c in move commands(m) {
-            if c.name != name { continue }
-            let why = missing(m, c.needs)
-            if !why.is_empty() { m.notice = why; return cmds }
-            if c.lanes { m.show_lanes() }
-            if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
-            return on(mut m, move c.msg, move cmds)
-        }
+        .Command { name } => { let (_, after) = run_command(mut m, name, move cmds); return after }
         .Track { id } => if m.song.track(id).is_some() {
             choose_track(mut m, id)
             m.show_track(id)
@@ -394,6 +388,19 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     }
     m.clamp_view()
     cmds
+}
+
+/// Runs the command of this name, or says what it needs first. False if there is none.
+pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, ui.Cmds<Msg>) {
+    for c in move commands(m) {
+        if c.name != name { continue }
+        let why = missing(m, c.needs)
+        if !why.is_empty() { m.notice = why; return (true, cmds) }
+        if c.lanes { m.show_lanes() }
+        if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
+        return (true, on(mut m, move c.msg, move cmds))
+    }
+    (false, cmds)
 }
 
 // Closes the views that cover the arrangement.
