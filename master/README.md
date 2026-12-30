@@ -54,6 +54,8 @@ full peak ceiling.
   accommodates peaks between samples. Up to five trials recover loudness
   lost to limiting, each starting from the same shaped audio.
 - Show `goal_lufs` alongside `after.lufs`. When `reached` is false the
-  result missed by more than half a LU or had no gated reading. Silence
+  result missed by more than half a LU or had no gated reading.
+  `shortfall_lu()` gives the LU below target, zero when at or above target,
+  or `.None` when a gated comparison is unavailable. Silence
   stays silent. Recordings shorter than 400 ms have no loudness window.
   An isolated transient can reach its peak ceiling well below the goal.

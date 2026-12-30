@@ -15,6 +15,8 @@ test "an isolated impulse prioritises the ceiling without moving or stretching t
     let .Some(out) = render(l, [], 48000.0, LOUD, 1.0, 1) else { assert false; return }
     let (loud, peak) = verify_levels(out.left, out.right, 48000.0)
     assert out.report.limited && !out.report.reached
+    let .Some(shortfall) = out.report.shortfall_lu() else { assert false; return }
+    assert (shortfall - (LOUD.lufs - loud)).abs() < 0.01
     assert loud < LOUD.lufs - 0.5 && peak <= LOUD.ceiling_dbtp
     assert out.left.len() == l.len() && out.left[23099] > 0.5
     for x in out.left { assert x.abs() <= out.left[23099] }

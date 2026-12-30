@@ -49,6 +49,13 @@ pub struct Report {
     pub reached: bool = false
 }
 
+/// LU below the requested level, or .None when a gated comparison is unavailable.
+pub fn Report.shortfall_lu(report: Report) -> Option<f64> {
+    let floor = meter.FLOOR_DB.to_f64()
+    if report.after.lufs == floor || report.goal_lufs == floor { return .None }
+    .Some(std.num.max(0.0, report.goal_lufs - report.after.lufs))
+}
+
 /// The original channel layout and frame count, plus the decisions behind the sound.
 pub struct Output {
     pub left: Vec<f32>
