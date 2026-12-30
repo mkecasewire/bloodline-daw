@@ -98,11 +98,6 @@ whole settings rounded after interpolation. A lane overrides the stored control 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
 
-A lane automates one control: `what` is 0 for a track (`param` 0 volume, 1 pan), 1 for a device (`param` as in `catalog/`)
-and 2 for a send (`param` 0 level). `index` is its row in that table, or `track_count` for the volume of the main track.
-Points follow in the order of the lanes, at least one for each, by time within a lane. Two at one time are a jump. A device
-that is switched off has no lanes.
-
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
 other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
 An export leaves the cells out (`mixPlan`).
@@ -124,7 +119,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
+- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -216,6 +211,7 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
+bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_latency(h) -> u32                             frames from timeline to output, 0 for now
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
@@ -241,6 +237,23 @@ change it.
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
+
+### Playing by hand
+
+`bl_live` starts a note on a track, by its id, in the next block, or ends it. It is false for bad values and for a track
+that is unknown, silent (muted, or another is soloed) or without an instrument. The note goes through the effects and the
+fader of its track, playing or stopped. In a stopped song it starts the same tail as a stop does, whose time limit counts from
+the last key that was let go.
+
+- A key has a hand and a written note as holders. It sounds until both have let go; a new start on it sounds again.
+- Held keys go on through a start, a seek, a loop and a stop. A second stop, a mute, another recording or another
+  instrument ends them.
+- Exports use an engine of their own, so they never hold a live note.
+
+`web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
+shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
+passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there; the instruments
+have no pitch bend yet. The worklet gets `{ type: 'live', track, pitch, velocity, on }` and hands it on at once.
 
 ### Launching cells
 
@@ -330,6 +343,10 @@ app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
+app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
+app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
+app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
+app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
@@ -360,7 +377,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
@@ -432,13 +449,17 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 - `draw_roll` draws it inside the element `Roll.home`. Its messages are `Msg.Roll`, and go to `on_roll`.
 - `Roll.take()` gives the new list once after each gesture, key or typed value that changed it: one undo step. A drag
   shows its result before that. To take it back, the caller shows the older list.
+- After the first `show`, the zoom stays and the view moves along with the notes, until `forget_view`.
+- `Roll.clips` holds the clips shown over each other, with the one being edited. The others are only drawn.
+- `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
+- `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
 - `Roll.wheel`, `Roll.hint` and `Roll.cursor` answer `app_wheel`, the status bar and `app_cursor`.
 
 `Model.notes` is the open panel; it takes the place of the detail, the effects and the recording panel, and the mixer hides
 it. `on_notes` hands what `take` returns to `Session.set_clip_notes`. `sync_notes` runs after every message and before
 every frame: it shows the clip again when the project changed in any other way, follows the selection to another note clip,
-and closes the panel when its clip is gone or another panel has opened. `new_notes` makes a clip, and a synth if the track
-has no instrument, as one undo step.
+shows the other selected note clips behind it, and closes the panel when its clip is gone or another panel has opened.
+`new_notes` makes a clip, and a synth if the track has no instrument, as one undo step.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
@@ -572,6 +593,32 @@ twice, at 23 MB a minute each at 48 kHz.
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
 changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
 cleared when the browser runs out of space.
+
+## Freezing and bouncing
+
+A frozen track plays a render of itself, named in `Track.frozen` with its first second and the tempo it was made at. The
+track keeps its clips, instrument, devices and lanes, so unfreezing brings back exactly what was there.
+
+1. `freeze`, `flatten` and `bounce` in `session/freeze.blood` share one input: `render_input` is a plan of the track alone,
+   with its devices and their automation, but without its own level, pan, sends, group, solo or mute. Those stay live. A part
+   is the whole track, chosen clips or a range of time.
+2. The app checks the request, keeps a copy of the track and asks the host with effect `181`. `app_render_request` returns a
+   JSON list of the parts (`name`, `start` in seconds) and `app_render_input(handle, place, …)` the plan of each.
+3. `web/freeze.js` gives them to `web/render-worker.js`, which plays the plan with an engine of its own, as an export does.
+   The tail goes on until it is quieter than -100 dB, and at most 30 s. The results become samples of the project.
+4. `app_render_done` takes the sample ids and changes the song in one undo step. It returns 1 when done, 2 while a drag must
+   end first, and 0 when the track has changed since the request, after which the host removes the samples.
+
+- `write_plan` plans one clip of the render in place of the track's clips, notes and devices. Freezing a group freezes each
+  ordinary track in it; the effects of the group stay live.
+- A render belongs to a tempo. At another one the track plays live and stays locked, and the render is used again when the
+  tempo comes back. The menu offers to freeze it again.
+- `finish` refuses an edit of what is in a render: clips, instrument, devices and their lanes. `take_refusal` tells the app
+  to say so. `ripple` unfreezes the tracks it changes instead. A track with cells of the clip launcher cannot be frozen.
+- A track with VST3 plugins is rendered with the sound the companion made or the browser kept, and is refused without it.
+  Frozen, it needs neither. Only the whole of such a track can be bounced.
+- After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
+  still once the song stops.
 
 ## MIDI files
 

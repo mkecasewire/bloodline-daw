@@ -37,6 +37,13 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     assert r.m.notice.is_empty()
     r.m.arm(id)
     assert r.m.rec.armed.is_none()
+    r.m.picked.clear()
+    r.m.track = .Some(id)
+    r.click_on(0, "Keyboard: play an instrument")
+    r.redraw()
+    assert r.m.live_track() == 0 && r.controls("Unfreeze").len() == 1
+    r.m.use_keys(false)
+    r.redraw()
 
     let _ = r.m.song.take_refusal()
     r.m.start_edit(.Tempo)

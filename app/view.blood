@@ -37,6 +37,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         }
         draw_lines(mut v, m)
         if !m.mixer { draw_loudness(mut v, m); draw_ideas(mut v, m) }
+        draw_live(mut v, m)
         draw_menu(mut v, m)
     }
 }
@@ -87,7 +88,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Char { ch: 'a' }, ctrl, Msg.SelectAll)
     v.key(.Char { ch: 'j' }, ctrl, Msg.Join)
     v.key(.F { n: 2 }, ui.Mods {}, Msg.Rename)
-    if m.picked.len() == 1 && m.song.clip_notes(m.picked[0]).is_some() { v.key(.Enter, ui.Mods {}, Msg.EditNotes { clip: 0 }) }
+    if m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() }) { v.key(.Enter, ui.Mods {}, Msg.EditNotes { clip: 0 }) }
     v.key(.F { n: 10 }, ui.Mods { shift: true }, Msg.MenuKey)
     v.key(.Char { ch: 63285 }, ui.Mods {}, Msg.MenuKey)
     for direction in [ui.KeyIn.Left, .Right, .Up, .Down] {
