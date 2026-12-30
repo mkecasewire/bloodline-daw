@@ -14,11 +14,11 @@ import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, rando
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -308,6 +308,7 @@ const CALLS = {
     bl_count_in: ['h', 'time', 'beats'],
     bl_launch: ['h', 'id', 'channel', 'id', 'id', 'channel', 'time', 'out64'],
     bl_launches: ['h', 'out64'],
+    bl_live: ['h', 'id', 'id', 'time', 'channel'],
     bl_latency: ['h'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],
@@ -330,6 +331,7 @@ const CALLS = {
     app_import_end: ['h', 'id', 'px', 'px'],
     app_import_cancel: ['h', 'id'],
     app_clip_source: ['h', 'id', 'out64'],
+    app_spectrum: ['h', 'out64'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
     app_job: ['h', 'time'],
@@ -340,6 +342,10 @@ const CALLS = {
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
+    app_reaper_open: ['h', 'text', 'text'],
+    app_reaper_needs: ['h', 'out8'],
+    app_reaper_found: ['h', 'out8'],
+    app_reaper_build: ['h', 'ids'],
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
@@ -354,6 +360,8 @@ const CALLS = {
     app_tracks_add: ['h', 'json', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_versions: ['h', 'json'],
+    app_version_name: ['h', 'out8'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_plugin_names: ['h', 'json'],
     app_plugin_list: ['h', 'out8'],
@@ -362,12 +370,21 @@ const CALLS = {
     app_plugin_keep: ['h', 'id', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_status: ['h', 'id', 'channel'],
+    app_live_track: ['h'],
+    app_live_keys: ['h', 'channel', 'time'],
+    app_live_note: ['h', 'id', 'channel'],
+    app_live_midi: ['h', 'text'],
     app_input: ['h', 'channel'],
     app_finish: ['h', 'channel', 'out64', 'text'],
     app_inputs: ['h', 'text', 'channel'],
     app_input_level: ['h', 'px'],
+    app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take: ['h', 'id', 'time', 'time', 'channels'],
     app_cursor: ['h'],
+    app_launch: ['h', 'out64'],
+    app_launched: ['h', 'channel'],
+    app_launches: ['h', 'map'],
+    app_touch: ['h', 'channel'],
     app_view: ['h', 'channel'],
     app_restore_view: ['h', 'px', 'time', 'px'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
@@ -523,7 +540,7 @@ function reader(name, modules, extension, random, units = letters) {
     extension,
     units,
     make(r) {
-      const file = r.chance(0.7) ? random(r) : bytes
+      const file = random && r.chance(0.7) ? random(r) : bytes
       return r.chance(file === bytes ? 0.98 : 0.3) ? damageBytes(r, file, bytes) : file
     },
     run(data, beat) {
@@ -542,6 +559,7 @@ export function open(target, files = {}) {
   const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
+  if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }

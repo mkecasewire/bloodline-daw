@@ -131,6 +131,33 @@ test('bad messages are answered, not fatal', () => {
   assert.equal(p.render(4)[0][0], 0.5)
 })
 
+test('audio that arrives during playback is taken in one chunk per block, in order', () => {
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  posted = []
+  const answers = () => posted.filter(({ type }) => type === 'answer').map(({ ok }) => ok)
+  p.send({ type: 'begin', id: 6, channels: 1, frames: 32000 })
+  for (const at of [0, 16000]) p.send({ type: 'write', id: 6, at, parts: [new Float32Array(16000)] })
+  p.send({ type: 'write', id: 99, at: 0, parts: [new Float32Array(4)] })
+  assert.deepEqual(answers(), [])
+  p.render(1)
+  assert.deepEqual(answers(), [true])
+  p.render(3)
+  assert.deepEqual(answers(), [true, true, true, false])
+})
+
+test('a sample dropped before it was taken in is gone', () => {
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.send({ type: 'begin', id: 6, channels: 1, frames: 4 })
+  p.send({ type: 'drop', id: 6 })
+  p.render(2)
+  posted = []
+  p.send({ type: 'write', id: 6, at: 0, parts: [new Float32Array(4)] })
+  p.render(1)
+  assert.deepEqual(posted.map(({ type, ok }) => [type, ok]), [['answer', false]])
+})
+
 test('a trap gives silence and one error', () => {
   const p = loaded()
   p.send({ type: 'play', at: 0, seq: 1 })
@@ -278,4 +305,30 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0 })
   p.render(20)
   assert.equal(posted.at(-1).launches, undefined)
+})
+
+test('a key played by hand sounds in the next block of a stopped song and moves its meter', () => {
+  const p = player()
+  // One track with the synth at its defaults, and no clips.
+  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
+  const words = [...PLAN.slice(0, 26), 9, 0, 1, 101, params.length, 0, ...params, 0]
+  words[9] = 1
+  words[10] = params.length
+  words[15] = 0
+  p.send({ type: 'plan', words: Float64Array.from(words) })
+  p.render(20)
+  assert.deepEqual(posted, [])
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0.8, on: true })
+  assert.ok(p.render(1)[0].some((x) => x !== 0))
+  p.render(40)
+  const { peaks, playing } = posted.at(-1)
+  assert.ok(peaks[2] > 0.01 && !playing)
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0, on: false })
+  p.render(4000)
+  posted = []
+  p.render(400)
+  assert.deepEqual(posted, [])
+  // Nonsense is ignored.
+  p.send({ type: 'live', track: 7, pitch: NaN, velocity: 'x', on: true })
+  assert.equal(p.render(1)[0][0], 0)
 })

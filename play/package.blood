@@ -2,5 +2,10 @@
 Package {
     name: "play"
     caps: [.Fs]
-    deps: [Dep { name: "synth", caps: [.Fs] }, Dep { name: "notefx" }]
+    deps: [
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "synth", caps: [.Fs] },
+        Dep { name: "notefx", caps: [] },
+    ]
+    ffi: Ffi { symbols: ["play_*"] }
 }

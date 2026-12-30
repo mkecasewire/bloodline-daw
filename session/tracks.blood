@@ -13,7 +13,7 @@ priv fn add(mut s: Session, name: str, kind: u32) -> Option<u32> {
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Copies a track with its clips, cells, sends and devices to just below it. The copy of a group holds copies of its members.
+/// Copies a track with its clips, cells, sends, devices and automation to just below it. The copy of a group holds copies of its members.
 /// The copy of a return has no sends to it.
 pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let .Some(top) = track_index(s.p, id) else { return .None }
@@ -28,8 +28,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         let t = s.p.tracks[i].clone()
         t.id = new[k]
         if old.find_index({ x => x == t.group }) is .Some(g) { t.group = new[g] }
-        for x in mut t.sends { x.id = new_id(mut s.p) }
-        renew_devices(mut s.p, mut t)
+        renew_parts(mut s.p, mut t)
         copies.push(move t)
     }
     for t in move copies {
@@ -51,7 +50,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
 pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
     if track_index(s.p, id).is_none() { return false }
     let gone = family(s.p, id)
-    if s.recording() is .Some(armed) && has(gone, armed) { return false }
+    if s.take is .Some(t) && gone.view_of().any({ x => t.covers(x) }) { return false }
     let before = s.p.clone()
     s.p.tracks.retain { t => !has(gone, t.id) }
     s.p.clips.retain { c => !has(gone, c.track) }

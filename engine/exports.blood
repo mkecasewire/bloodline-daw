@@ -60,9 +60,13 @@ pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
     e.count_in(at_s, beats)
 }
 
-/// Frames from the timeline to output. The delay of a limiter is not made up for yet.
+/// Frames from the timeline to the output, which effects such as a limiter need.
 @export("bl_latency")
-pub fn bl_latency(_handle: u64) -> u32 { 0 }
+pub fn bl_latency(handle: u64) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.latency().to_u32()
+}
 
 /// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
@@ -99,6 +103,14 @@ pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.read_launches(mut out).to_u32()
+}
+
+/// Starts or ends a note played by hand; see `Engine.play_live`.
+@export("bl_live")
+pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.play_live(track, key, velocity, on)
 }
 
 /// Renders the next block; returns the frames written.
