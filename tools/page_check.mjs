@@ -52,12 +52,16 @@ async function startup(page) {
   assert.equal(await page.run('document.querySelector("#error")?.textContent'), '', 'Expected an empty #error on startup')
 }
 
+export function hasDemoTracks(controls) {
+  const tracks = controls.filter(b => /^Track \d+\./.test(b.description)).map(b => b.name)
+  return tracks.length === 4 && ['Drums', 'Bass', 'Chords', 'Lead'].every(name => tracks.includes(name))
+}
+
 async function fourTracks(page) {
-  await until(page, 'four demo tracks', () => page.run(`(() => {
-    const tracks = [...document.querySelectorAll('button[aria-label$=" volume"]')]
-      .map(b => b.ariaLabel).filter(name => name !== 'Main volume')
-    return tracks.length === 4 && ['Drums', 'Bass', 'Chords', 'Lead'].every(name => tracks.includes(name + ' volume'))
-  })()`))
+  await until(page, 'four demo tracks', async () => hasDemoTracks(await page.run(`
+    [...document.querySelectorAll('button')].map(b => ({
+      name: b.ariaLabel || '', description: b.getAttribute('aria-description') || ''
+    }))`)))
 }
 
 async function loadDemo(page) {

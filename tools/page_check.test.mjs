@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
-import { accessibilityFaults, checkFaults, comparePng, encodePng, readPng } from './page_check.mjs'
+import { accessibilityFaults, checkFaults, comparePng, encodePng, hasDemoTracks, readPng } from './page_check.mjs'
 
 test('PNG comparison ignores identical pixels and highlights a single change', () => {
   const pixels = Buffer.from([50, 60, 70, 255, 2, 2, 2, 255, 70, 80, 90, 255, 255, 255, 255, 255])
@@ -88,4 +88,14 @@ test('a known fault needs a reason and must still occur, with no new faults', ()
   assert.throws(() => checkFaults([], known), /No longer reproduced/)
   assert.throws(() => checkFaults([...Object.keys(known), 'Missing name: slider'], known), /New fault/)
   assert.throws(() => checkFaults(['a'], { a: '' }), /Explain/)
+})
+
+test('the demo has four track headers even when the file player adds a volume control', () => {
+  const names = ['Drums', 'Bass', 'Chords', 'Lead']
+  const headers = names.map((name, i) => ({ name, description: `Track ${i + 1}. Enter renames it.` }))
+  const sliders = [...names, 'Main', 'Preview'].map(name => ({ name: name + ' volume', description: '' }))
+  assert.equal(hasDemoTracks([...headers, ...sliders]), true)
+  assert.equal(hasDemoTracks([...headers.slice(1), ...sliders]), false)
+  assert.equal(hasDemoTracks([...headers, { name: 'More', description: 'Track 5. Enter renames it.' }]), false)
+  assert.equal(hasDemoTracks([...headers.slice(1), headers[1]]), false)
 })
