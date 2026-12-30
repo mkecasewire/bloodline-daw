@@ -201,6 +201,27 @@ what you play, before any instrument. The clips keep all their notes.
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a loop, or of a clip in the launcher, plays the same notes.
 
+## Strum chords and play like a person
+
+Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes
+small differences in time, strength and length. The notes in your clips stay as they are.
+
+1. Open **FX** on the track, press **+ Add** and choose **Notes: Human touch**.
+2. Set **Strum**, the time from the first to the last note of a chord. At 0 the notes start together.
+3. Choose a **Stroke**: **Upwards** from the lowest note, **Downwards** from the highest, or **In turn**.
+4. **Getting faster** brings the later notes closer together. **Getting louder** lets a strum begin softer, or end softer below 0.
+
+These settings make the small differences:
+
+- **Later by chance**, **Strength by chance** and **Length by chance** say how much a note may differ. Notes only come later, never
+  earlier, because a key that you play live cannot sound before you press it.
+- **Softer left hand** makes every second hit on the same key softer, as with drums and shakers. After a rest of more than a beat
+  the right hand begins again.
+- **Seed** picks other differences. With the same one, a song sounds the same each time you play or export it.
+
+Keys that you play live are spread in the order you press them, as fast as a chord of four. If the next chord begins before a strum has
+ended, the notes that still wait play at once, so two chords never mix. All settings [can be automated](automation.md).
+
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
