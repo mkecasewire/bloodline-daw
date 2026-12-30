@@ -219,7 +219,7 @@ test "the output does not depend on the block size" {
     }
 }
 
-test "a loop wraps on the exact frame, also several times in one block" {
+test "a loop wraps on the exact frame and fades what it cuts" {
     // (loop start, loop end, block)
     let cases = [(100u64, 400u64, 128u64), (100, 400, 4096), (0, 40, 1000), (60, 101, 7)]
     for c in cases {
@@ -234,12 +234,42 @@ test "a loop wraps on the exact frame, also several times in one block" {
         assert e.play(0.0)
         let (l, _) = render(mut e, 4000, block)
         let pos: u64 = 0
+        let wrapped = false
         for i in 0..4000u64 {
-            assert l[i] == (pos + 1).to_f32() / 1024.0
+            let want = (pos + 1).to_f32() / 1024.0
+            // 1 ms is 8 frames here. The clip runs past the loop end, and starts before every loop but the third.
+            if to - pos < 8 { want *= (to - pos).to_f32() / 8.0 }
+            if wrapped && from > 0 && pos - from < 8 { want *= (pos - from).to_f32() / 8.0 }
+            assert near(l[i], want)
             pos += 1
-            if pos == to { pos = from }
+            if pos == to {
+                pos = from
+                wrapped = true
+            }
         }
         assert e.position() == pos.to_f64() / RATE
+    }
+}
+
+test "material cut to the loop is untouched by the wrap" {
+    for block in [7u64, 128, 4096] {
+        let e = open()
+        add_steps(mut e, 1, 1000)
+        // Split at both ends of the loop, so only the middle part sounds inside it.
+        let parts = [
+            clip(0.0, 1.0, 0.0, 0.0, 100.0), clip(0.0, 1.0, 100.0, 100.0, 300.0), clip(0.0, 1.0, 400.0, 400.0, 600.0),
+        ]
+        let words = plan([1.0], parts)
+        words[4] = 1.0
+        words[5] = 100.0 / RATE
+        words[6] = 400.0 / RATE
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 4000, block)
+        for i in 0..4000u64 {
+            let pos = if i < 100 { i } else { 100 + (i - 100) % 300 }
+            assert l[i] == (pos + 1).to_f32() / 1024.0
+        }
     }
 }
 
