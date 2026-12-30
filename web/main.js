@@ -237,6 +237,8 @@ let working = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+// How much audio the tracks that are exported at once may hold. Only Chrome tells how much memory there is.
+const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
@@ -3159,12 +3161,14 @@ async function startExport(settings) {
     }
     controller.signal.addEventListener('abort', onAbort, { once: true })
 
+    let room = workersFor(songPlaying)
     const answer = await new Promise((resolve, reject) => {
       const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
       controller.signal.addEventListener('abort', stop, { once: true })
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
           sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
+          if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
         } else if (data.type === 'need') {
           copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
         } else if (data.type === 'done' || data.type === 'stems') {
@@ -3179,7 +3183,7 @@ async function startExport(settings) {
         if (controller.signal.aborted) stop()
         else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
       }
-      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture }, samples.flatMap(buffers))
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
     })
 
     worker.terminate()

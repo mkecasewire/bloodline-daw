@@ -867,16 +867,25 @@ sample for sample. With `rings` each part is played alone until it has died away
 picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
 A new format needs its writer there and its reader in `web/tags.js`.
 
-With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for one recording at a
-time (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes the plan
-apart and writes one in which only that track has clips and notes. Everything else stays in it without a sound, so that delays
-and automation are the same in every file. A track is heard through its groups while all returns are silent. For a return, the
+With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
+track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
+the plan apart and writes one in which only that track has clips and notes. Silent strips stay in it if something depends on
+them: what the track runs through or follows, and all that others wait for, because their effects are late or they are moved in
+time (`lateTracks`, `only`). So delays and automation are the same in every file. The engine works on every strip of a plan,
+silent or not, and leaving the others out saves most of the time. A track is heard through its groups while all returns are silent. For a return, the
 tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
 track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
 differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
 A track that an effect follows plays in the file too, unheard. A clip on a group or return stands in for what reaches it,
 so it is used in the file of that group or return, and tracks are heard without it. The clip on the main track is left out.
 Any new way for one track to steer another must also be added to `readSong` and `followed`.
+
+Several files are made at once, each in a worker of its own (`web/stem-worker.js`, `web/stem-pool.js`). The export worker hands
+out the plans and recordings and writes what comes back to its place in the ZIP, so the bytes do not depend on how many work.
+`room` is how many: `workersFor` leaves one core free, or half of them while the song plays, and the page says so again when
+that changes. Together they hold at most `budget` bytes of recordings, a quarter of what Chrome gives as the memory and 1 GB
+elsewhere; a track that needs more runs alone. With one core, or where a worker cannot start, the export worker does it all. It
+also makes a file again whose worker failed. Every file is rendered twice: the first time finds the peak and where the sound ends.
 
 ## `app.wasm`
 
