@@ -17,7 +17,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `ableton/`, `reaper/` | pure Blood packages | reading an Ableton Live set or REAPER project into plain data |
-| `stretch/` | pure Blood package | tempo of a recording, time and pitch |
+| `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
 | `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
@@ -537,6 +537,7 @@ app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inacti
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -826,6 +827,24 @@ clip to `web/listen.js` and answers with `app_clip_pitch`; on a failure with no 
 `app/clip_instrument.blood` then sets a sampler to the part of the recording that the clip uses, on a new track or on the one
 the clip was dropped on, as one undo step. An answer waits for the end of a drag, and is dropped if the clip has changed.
 A clear pitch sets the root and tune settings. Without one, key 60 plays the clip as recorded. Drum pads need no pitch and are filled at once.
+
+## Cutting at hits
+
+`app/slices.blood` holds the "Cut at hits…" panel. Effect `133` asks for the hits of the clip id in its argument and `134`
+says that they are no longer wanted. `web/slice-worker.js` sends the part that the clip plays to a worker with
+`stretch.wasm`:
+
+```
+stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+```
+
+It writes three numbers for each slice: its first frame, the lowest sensitivity from 0 to 1 that finds the hit (2 for a
+start without one) and a fade in as frames. It returns the numbers needed, 0 if refused, and writes only if `out` holds
+them. So a recording is analysed once, and the panel picks the hits for each sensitivity itself. `app_hits` takes the rows
+in seconds; none means that the recording could not be read. An edit of the clip closes the panel.
+
+`Session.slice_clip` makes the slices as one undo step. The first keeps the id. A cut at a hit gets a fade out of 2 ms and
+at most 1 ms in, other cuts a crossfade of 4 ms, so slices left in place add up to the recording outside those.
 
 ## Project files
 

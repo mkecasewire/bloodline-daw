@@ -143,6 +143,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     place_clip_sound(mut m)
+    check_slices(mut m)
     check_idea(mut m)
     m.check_capture()
     check_builtin(mut m)
@@ -284,6 +285,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
+        .Slices { msg: asked } => m.on_slices(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
