@@ -3,6 +3,7 @@ import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
+import { connectListening } from './clip-listen.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -226,6 +227,7 @@ const store = await openStore((text, error) => {
   }
 })
 const binary = await loading
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
@@ -491,6 +493,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {

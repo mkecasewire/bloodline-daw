@@ -29,7 +29,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `convert/`, `multisample/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
-| `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
+| `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
+| `lab/`, `granular/`, `vocoder/` | Blood packages | notes turned into audio, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -739,6 +740,24 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 `app/templates.blood` holds the four templates. Each is a function that fills an empty song through `session`, in one undo step
 after a reset, so the host treats it as a new project (effect 7) and needs no part of its own. They hold no audio. Levels are
 set so that the mix stays below full scale, which `tools/templates.test.mjs` checks with the built engine.
+
+### Key, chords and parts
+
+The context menu of one audio clip sends its clip id with effect `60` for key and chords, `61` for hits, tones
+and remainder, `62` for centre and sides (stereo only), or `63` for repeating and changing sounds. Effect `64`
+stops the job. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
+
+`web/clip-listen.js` reads the clip through `app_clip_source`. For harmony it sends the played window to
+`web/listen.js`. The harmony result of `listen_finish` starts with 0, then primary and runner-up keys, each
+a triple of tonic (C is 0, −1 for none), mode (0 major, 1 minor) and confidence from 0 to 1. Chords follow
+as start and end in seconds from the clip start, root (−1 for none) and kind.
+
+`app_listen(h, clip: u32, progress: f64, data: [f64]) -> bool` refuses a stale result. Negative progress
+closes a failed job. Below 1 the panel shows progress. At 1, data holds the harmony result without its leading
+0 or the new sample ids in part order. A split processes the entire recording so each part can keep the original
+offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
+The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
+Failed and stopped jobs discard their imports. Only successful placements reach storage.
 
 ## Ideas
 
