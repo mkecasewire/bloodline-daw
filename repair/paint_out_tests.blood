@@ -142,6 +142,11 @@ test "bad shapes and numbers are refused and change nothing" {
     assert s.paint_out(Patch { points: [(0.0, 100.0), (900.0, 100.0)], partials: [0] }) == .Refused
     assert s.find_tone(nan, 100.0).is_none() && s.find_tone(100.0, 1.0e9).is_none() && s.find_tone(24000.0, 9000.0).is_none()
     assert s.left == plain.left
+    // Hiss has chance peaks everywhere, but no tone.
+    let hiss = Sample { rate, left: Vec.filled(2 * rate, 0.0) }
+    let seed = 5u64
+    for x in mut hiss.left { seed = (seed * 48271) % 2147483647; x = (0.1 * (seed.to_f64() / 1073741824.0 - 1.0)).to_f32() }
+    for i in 1..20 { assert hiss.find_tone(i.to_f64() * 4000.0, 900.0 * i.to_f64()).is_none() }
     let long = Sample { rate, left: Vec.filled(200 * rate, 0.0) }
     assert long.paint_out(area(rate, 0.0, 200.0, 0.0, 24000.0, .None)) == .TooLarge
 }

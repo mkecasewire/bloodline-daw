@@ -393,6 +393,8 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
         if near.is_none() { near = peak_near(p, hz / bin, std.f64.max(least, hz / bin * part)) }
     }
     let .Some((middle, strong)) = near else { return .None }
+    // Peaks of the rounding, 110 dB below full scale, are no tones.
+    if strong < 1.0e-11 * (n / 4).to_f64() * (n / 4).to_f64() { return .None }
 
     let earlier: Vec<(f64, f64)> = []
     let later: Vec<(f64, f64)> = [(at, middle * bin)]
@@ -403,7 +405,7 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
             t += if back { -hop } else { hop }
             if t < 0.0 || t > s.left.len().to_f64() { break }
             strengths_at(mut bins, s, window, t.to_i64(), mut p)
-            let found = peak_near(p, place, std.f64.max(1.5, place * 0.02))
+            let found = peak_near(p, place, std.f64.clamp(place * 0.02, 1.5, 4.0))
             if found is .Some((k, level)) && level > strong * 0.001 {
                 missed = 0
                 place = k
@@ -414,6 +416,8 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
     let points: Vec<(f64, f64)> = []
     for i in 0..earlier.len() { points.push(earlier[earlier.len() - 1 - i]) }
     for x in later { points.push(x) }
+    // Chance peaks of hiss last for as long as one window or two.
+    if points.len() < 6 { return .None }
 
     // An overtone must stand out over the whole tone, or a chance peak of the music would go too.
     let seen = Vec.filled<f64>(MOST_PARTIALS.to_u64() + 1, 0.0)
@@ -422,13 +426,15 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
     for i in 0..points.len() {
         if i % stride != 0 { continue }
         strengths_at(mut bins, s, window, points[i].0.to_i64(), mut p)
-        for k in 2..seen.len() {
+        for k in 1..seen.len() {
             let q = std.f64.round(points[i].1 * k.to_f64() / bin).to_u64()
             if q + 11 >= p.len() { break }
             seen[k] += std.f64.max(p[q], std.f64.max(p[q - 1], p[q + 1]))
             around[k] += floor_at(p, q)
         }
     }
+    // Chance peaks of hiss follow each other too, but do not stand out as far.
+    if seen[1] < 14.0 * around[1] { return .None }
     let partials: Vec<u32> = [1]
     for k in 2..seen.len() { if seen[k] > 6.0 * around[k] && seen[k] > 1.0e-13 { partials.push(k.to_u32()) } }
 
@@ -436,7 +442,6 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
     let end = points.len() - 1
     points[0].0 = std.f64.max(0.0, points[0].0 - hop)
     points[end].0 = std.f64.min(s.left.len().to_f64(), points[end].0 + hop)
-    if end == 0 { points.push((std.f64.min(s.left.len().to_f64(), at + hop), points[0].1)) }
     .Some(Tone { points: thinned(points), partials })
 }
 
