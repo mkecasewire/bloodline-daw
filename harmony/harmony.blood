@@ -1,0 +1,228 @@
+/// Finds the key, tuning offset, and chord progression of a recording.
+///
+/// Streaming front-end: 23-tap Blackman half-band FIR decimation to 8..16 kHz, Hann STFT via `audio`'s
+/// radix-2 FFT, 2D median harmonic/percussive masking (Fitzgerald 2010), log-magnitude parabolic peak
+/// refinement (Smith & Serra 1987), circular 1-cent tuning estimation (Dressler & Streich 2007),
+/// support-gated NNLS Chroma transcription (Mauch & Dixon 2010), Krumhansl-Kessler (1990) and Temperley
+/// (2007) key estimation with cadential reinforcement, and 85-state Viterbi HMM chord decoding
+/// (Fujishima 1999; Sheh & Ellis 2003; Oudre, Grenier & Févotte 2009).
+namespace harmony
+
+/// Lowest supported audio sample rate in Hz.
+pub const MIN_SAMPLE_RATE: f32 = 8000.0
+/// Highest supported audio sample rate in Hz.
+pub const MAX_SAMPLE_RATE: f32 = 192_000.0
+
+// Maximum stream length accepted by one analyzer (2 hours) to keep frame memory bounded.
+priv const MAX_DURATION_S: f64 = 7200.0
+
+// Viterbi switch penalties for free (frame-level) and beat-grid decoding.
+priv const FREE_SWITCH_PENALTY: f64 = 0.55
+priv const BEAT_SWITCH_PENALTY: f64 = 0.05
+
+/// Major or minor key mode.
+@derive(Copy, Eq, Show)
+pub enum Mode { Major, Minor }
+
+/// One candidate key: tonic pitch class (C = 0 through B = 11), mode, and confidence in 0..=1.
+@derive(Copy, Eq, Show)
+pub struct Key {
+    pub tonic: u8
+    pub mode: Mode
+    pub confidence: f64
+}
+
+/// Primary key estimate and its runner-up (frequently the relative or parallel key).
+@derive(Copy, Eq, Show)
+pub struct KeyEstimate {
+    pub primary: Key
+    pub runner_up: Key
+}
+
+/// Supported chord qualities.
+@derive(Copy, Eq, Show)
+pub enum ChordKind {
+    Major,
+    Minor,
+    Dominant7,
+    Minor7,
+    Sus2,
+    Sus4,
+    Power,
+}
+
+/// One chord: root pitch class (C = 0 through B = 11) and quality.
+@derive(Copy, Eq, Show)
+pub struct Chord {
+    pub root: u8
+    pub kind: ChordKind
+}
+
+/// One timed chord interval in seconds; `.None` means "no chord".
+@derive(Copy, Eq, Show)
+pub struct ChordSpan {
+    pub start: f64
+    pub end: f64
+    pub chord: Option<Chord>
+}
+
+/// Result of analyzing a recording's tuning, key, and chords over time.
+@derive(Eq)
+pub struct Analysis {
+    pub duration: f64
+    pub tuning_cents: Option<f64>
+    pub key: Option<KeyEstimate>
+    pub chords: Vec<ChordSpan>
+}
+
+/// Pitch-class name using sharps ("C" through "B"), or "?" if out of range.
+pub fn pitch_name(pc: u8) -> str {
+    match pc {
+        0 => "C"
+        1 => "C#"
+        2 => "D"
+        3 => "D#"
+        4 => "E"
+        5 => "F"
+        6 => "F#"
+        7 => "G"
+        8 => "G#"
+        9 => "A"
+        10 => "A#"
+        11 => "B"
+        _ => "?"
+    }
+}
+
+/// Human-readable key label such as "C major" or "A minor".
+pub fn Key.text(key: Key) -> str {
+    let name = pitch_name(key.tonic)
+    match key.mode {
+        .Major => "$name major"
+        .Minor => "$name minor"
+    }
+}
+
+/// Short chord symbol such as "C", "Am", "G7", "Dm7", "Csus2", "Gsus4", or "E5".
+pub fn Chord.text(chord: Chord) -> str {
+    let root = pitch_name(chord.root)
+    let suffix = match chord.kind {
+        .Major => ""
+        .Minor => "m"
+        .Dominant7 => "7"
+        .Minor7 => "m7"
+        .Sus2 => "sus2"
+        .Sus4 => "sus4"
+        .Power => "5"
+    }
+    "$root$suffix"
+}
+
+/// Streaming analyzer that accepts mono or stereo audio in arbitrary chunks.
+pub struct Analyzer {
+    priv dsp: DspState
+    priv total_samples: u64
+    priv max_samples: u64
+}
+
+/// Creates a streaming analyzer for a sample rate in 8000..=192000 Hz, or `.None` if invalid.
+pub fn Analyzer.new(sample_rate: f32) -> Option<Analyzer> {
+    if !(sample_rate >= MIN_SAMPLE_RATE && sample_rate <= MAX_SAMPLE_RATE) {
+        return .None
+    }
+    let max_samples = clamp_u64(std.f64.floor(sample_rate.to_f64() * MAX_DURATION_S), 1, 2_000_000_000)
+    .Some(Analyzer {
+        dsp: new_dsp(sample_rate)
+        total_samples: 0
+        max_samples
+    })
+}
+
+/// Clears accumulated audio and frames while retaining sample rate and scratch buffers.
+pub fn Analyzer.reset(mut a: Analyzer) {
+    dsp_reset(mut a.dsp)
+    a.total_samples = 0
+}
+
+/// Total duration of audio fed so far, in seconds.
+pub fn Analyzer.duration(a: Analyzer) -> f64 {
+    a.total_samples.to_f64() / a.dsp.sample_rate
+}
+
+/// Feeds a mono chunk; returns false without modifying state on non-finite samples or length limit.
+pub fn Analyzer.feed_mono(mut a: Analyzer, samples: [f32]) -> bool {
+    let n = samples.len()
+    if n == 0 { return true }
+    if n > a.max_samples || a.total_samples > a.max_samples - n { return false }
+    for x in samples {
+        if !x.is_finite() { return false }
+    }
+    for x in samples {
+        dsp_push_sample(mut a.dsp, x)
+    }
+    a.total_samples += n
+    true
+}
+
+/// Feeds a stereo chunk; returns false without modifying state on mismatched lengths, non-finite samples, or limit.
+pub fn Analyzer.feed_stereo(mut a: Analyzer, left: [f32], right: [f32]) -> bool {
+    let n = left.len()
+    if right.len() != n { return false }
+    if n == 0 { return true }
+    if n > a.max_samples || a.total_samples > a.max_samples - n { return false }
+    for i in 0..n {
+        if !left[i].is_finite() || !right[i].is_finite() { return false }
+    }
+    for i in 0..n {
+        let mono = (0.5 * (left[i].to_f64() + right[i].to_f64())).to_f32()
+        dsp_push_sample(mut a.dsp, mono)
+    }
+    a.total_samples += n
+    true
+}
+
+priv fn analyze_internal(a: Analyzer, beats: Option<[f64]>) -> Analysis {
+    let duration = a.duration()
+    if a.total_samples == 0 || duration <= 0.0 {
+        return Analysis { duration: 0.0, tuning_cents: .None, key: .None, chords: [] }
+    }
+
+    let tail = flush_dsp_tail(a.dsp, a.total_samples)
+    let tuning = estimate_tuning(tail.tuning)
+    let tuning_cents: Option<f64> = if tuning.valid { .Some(tuning.cents) } else { .None }
+
+    let chroma_frames = extract_all_chroma(
+        a.dsp.frames,
+        tail.extra_frames,
+        a.dsp.spec_pool,
+        tail.extra_specs,
+        if tuning.valid { tuning.cents } else { 0.0 },
+        tuning.valid,
+    )
+
+    let chords = match beats {
+        .Some(grid) => {
+            let slots = build_beat_slots(chroma_frames, grid, duration)
+            decode_chords_viterbi(slots, BEAT_SWITCH_PENALTY)
+        }
+        .None => {
+            let slots = build_free_slots(chroma_frames, duration)
+            decode_chords_viterbi(slots, FREE_SWITCH_PENALTY)
+        }
+    }
+
+    let key = estimate_key(chroma_frames, chords, tuning)
+    Analysis { duration, tuning_cents, key, chords: move chords }
+}
+
+/// Computes tuning, key, and change-segmented chords from all audio fed so far.
+pub fn Analyzer.finish(a: Analyzer) -> Analysis {
+    analyze_internal(a, .None)
+}
+
+/// Computes tuning, key, and beat-grid chords from strictly increasing beat times in seconds.
+/// Returns `.None` if `beats` is empty or contains non-finite, negative, or non-increasing values.
+pub fn Analyzer.finish_on_beats(a: Analyzer, beats: [f64]) -> Option<Analysis> {
+    if !valid_beats(beats) { return .None }
+    .Some(analyze_internal(a, .Some(beats)))
+}

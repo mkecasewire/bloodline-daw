@@ -1,0 +1,76 @@
+namespace listen
+
+test "parts reject bad settings, incomplete requests and dead handles" {
+    assert parts_open(3, 8000, 2, 1) == 0
+    assert parts_open(1, 8000, 1, 1) == 0
+    assert parts_open(0, 7999, 1, 1) == 0
+    assert parts_open(0, 192001, 2, 1) == 0
+    assert parts_open(0, 8000, 0, 1) == 0
+    assert parts_open(0, 8000, 3, 1) == 0
+    assert parts_open(0, 8000, 2, 0) == 0
+    assert parts_open(0, 8000, 2, 100_000_001) == 0
+
+    let h = parts_open(2, 8000, 1, 1)
+    let out = [9.0f32; 2]
+    assert !parts_read(h, 0, 0, mut out)
+    assert parts_feed(h, [], []) == 0
+    assert parts_feed(h, [1.0], [0.0]) == 0
+    assert parts_feed(h, [std.f32.NAN], []) == 0
+    assert parts_length(h) == 1
+    assert parts_feed(h, [0.75], []) == 1
+    assert parts_length(h) == 0
+    assert parts_feed(h, [0.0], []) == 0
+    assert !parts_read(h, 2, 0, mut out)
+    assert !parts_read(h, 1, 1, mut out)
+    assert !parts_read(h, 1, 0, mut out[0..0])
+    assert parts_read(h, 1, 0, mut out)
+    assert out[0] == 0.75 && out[1] == 9.0
+    assert parts_close(h)
+    for dead in [0u64, h, std.u64.MAX] {
+        assert parts_start(dead) == 0 && parts_length(dead) == 0
+        assert parts_feed(dead, [0.5], []) == 0
+        assert !parts_read(dead, 0, 0, mut out)
+        assert !parts_close(dead)
+    }
+}
+
+test "opposite channels go to the sides and stay distinct" {
+    let h = parts_open(1, 48000, 2, 64)
+    let left = [0.5f32; 64]
+    let right = [-0.5f32; 64]
+    let out = [9.0f32; 64]
+    assert parts_feed(h, left, []) == 0
+    assert parts_feed(h, left, [std.f32.INFINITY; 64]) == 0
+    assert parts_feed(h, left, right) == 64
+    assert !parts_read(h, 0, 0, mut out[0..63]) && out[0] == 9.0
+    assert !parts_read(h, 1, 2, mut out)
+    assert !parts_read(h, 3, 0, mut out)
+    assert parts_read(h, 0, 0, mut out) && out == [0.0f32; 64]
+    assert parts_read(h, 1, 0, mut out) && out == left
+    assert parts_read(h, 1, 1, mut out) && out == right
+    assert parts_close(h)
+}
+
+test "overlapping Hits requests yield consecutive mono output through the final partial window" {
+    let source = Vec.from_fn(20003) { i => std.f32.sin(i.to_f32() * 0.21) }
+    let h = parts_open(0, 8000, 1, source.len().to_u32())
+    assert parts_start(h) == 0 && parts_length(h).to_u64() < source.len()
+    let done = 0u64
+    while parts_length(h) > 0 {
+        let start = parts_start(h).to_u64()
+        let end = start + parts_length(h).to_u64()
+        assert done == 0 || start < done
+        let count = parts_feed(h, source[start..end], []).to_u64()
+        assert count > 0 && done + count <= source.len()
+        let sum = Vec.filled(count, 0.0f32)
+        let out = Vec.filled(count, 0.0f32)
+        for part in 0u32..3 {
+            assert parts_read(h, part, 0, mut out)
+            for i in 0..count { sum[i] += out[i] }
+        }
+        for i in 0..count { assert (sum[i] - source[done + i]).abs() < 0.000001 }
+        done += count
+    }
+    assert done == source.len()
+    assert parts_close(h)
+}

@@ -1,0 +1,55 @@
+# The arrangement
+
+[First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
+
+Time runs from left to right. Each row is a **track**. A **clip** plays part or all of a file
+on that track. You can use the same file in several clips and trim each one differently.
+
+## Grab the right part
+
+| Grab here | What happens |
+| --- | --- |
+| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
+| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
+| Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
+| Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
+
+**Watch where you drop.** Moving a clip over another on the same track replaces the covered
+part. Use **Undo** if you lose a phrase. To hear both at once, put them on separate tracks.
+
+## Make a cut
+
+Select a name strip, then click the numbered ruler above the tracks where you want the cut.
+Choose **Split** at the bottom. Both pieces stay selected. Click just one name strip before
+moving or deleting that piece.
+
+For a break in the middle, drag across the waveform and press **Delete**. The music after
+the gap stays in time. To repeat a section instead, select it and use the
+[duplicate shortcut](shortcuts.md).
+
+## Repeat a clip
+
+Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.
+Drag back to remove copies before you let go. The edge snaps like a trim. Turn off
+**Snap** to stop between grid lines. The last copy is cut where you stop.
+
+For a set number of copies, right-click a selected clip or time range and choose **Repeat…**.
+Type the number of **extra copies** and press **Enter**, or choose **To the end of the song**
+or **To the end of the loop**. The song ends at the last clip. A group of clips repeats as a
+pattern, keeping the gaps between clips.
+
+If the pattern length is within a hundredth of a beat of a whole number of beats, each
+copy starts on that spacing so the timing stays steady. Copies replace audio in their way,
+just like pasting. One **Undo** restores everything.
+
+## Fine adjustments
+
+Select a clip to see its details at the bottom. If they're missing, make the browser window
+taller. Click a value, type and press **Enter**. **Start** moves the clip. **End** and
+**Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
+`2.0.0` means two whole bars. Enter fades in seconds.
+
+On the right, drag a track name up or down to change the order. Double-click it to
+open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
+or else its first one. To rename the track, click its name and press **F2**, or right-click it.
+Its triangle opens a menu with colours, **Duplicate** and **Delete**.

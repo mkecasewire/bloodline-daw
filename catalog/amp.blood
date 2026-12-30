@@ -1,0 +1,87 @@
+/// Amplifier controls and sounds shared with the standalone device.
+namespace catalog
+
+/// Which amplifier: one of the characters below. A change crossfades.
+pub const AMP_CHARACTER: u64 = 0
+/// Level into the amplifier.
+pub const AMP_INPUT: u64 = 1
+/// Switches the noise gate on.
+pub const AMP_GATE: u64 = 2
+/// Peak level after `AMP_INPUT` under which the gate closes.
+pub const AMP_GATE_LEVEL: u64 = 3
+/// How far the stages are driven, with the loudness held about equal.
+pub const AMP_GAIN: u64 = 4
+/// Low tone control.
+pub const AMP_BASS: u64 = 5
+/// Middle tone control.
+pub const AMP_MIDDLE: u64 = 6
+/// High tone control.
+pub const AMP_TREBLE: u64 = 7
+/// How far the output stage gives way under load.
+pub const AMP_SAG: u64 = 8
+/// Speaker cabinet: `AMP_NO_CABINET` or one of three sizes. A change crossfades.
+pub const AMP_CABINET: u64 = 9
+/// Microphone position, from the middle of the speaker to its edge.
+pub const AMP_MICROPHONE: u64 = 10
+/// Level out of the amplifier.
+pub const AMP_OUTPUT: u64 = 11
+/// Number of parameters.
+pub const AMP_PARAMS: u64 = 12
+
+/// Two gentle stages and scooped tone controls.
+pub const AMP_CLEAN: u32 = 0
+/// Two stages that bend softly and early.
+pub const AMP_WARM: u32 = 1
+/// Three stages with tight lows.
+pub const AMP_CRUNCH: u32 = 2
+/// Four stages, the last with a hard bend.
+pub const AMP_HIGH_GAIN: u32 = 3
+/// Two stages that keep the lowest notes.
+pub const AMP_BASS_AMP: u32 = 4
+/// The characters by number.
+pub const AMP_CHARACTERS: [str; 5] = ["Clean", "Warm", "Crunch", "High gain", "Bass"]
+
+/// No cabinet, for use with a recorded response.
+pub const AMP_NO_CABINET: u32 = 0
+/// The cabinets by number.
+pub const AMP_CABINETS: [str; 4] = ["Off", "Small", "Medium", "Large"]
+
+/// One amplifier setting in saved order.
+pub fn amp_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        AMP_CHARACTER => .Some(choice("Character", 4.0, 1.0))
+        AMP_INPUT => .Some(knob("Input", "dB", -24.0, 24.0, 0.0))
+        AMP_GATE => .Some(choice("Gate", 1.0, 0.0))
+        AMP_GATE_LEVEL => .Some(knob("Gate level", "dB", -90.0, -20.0, -60.0))
+        AMP_GAIN => .Some(knob("Gain", "%", 0.0, 100.0, 50.0))
+        AMP_BASS => .Some(knob("Bass", "%", 0.0, 100.0, 50.0))
+        AMP_MIDDLE => .Some(knob("Middle", "%", 0.0, 100.0, 50.0))
+        AMP_TREBLE => .Some(knob("Treble", "%", 0.0, 100.0, 50.0))
+        AMP_SAG => .Some(knob("Sag", "%", 0.0, 100.0, 50.0))
+        AMP_CABINET => .Some(choice("Cabinet", 3.0, 2.0))
+        AMP_MICROPHONE => .Some(knob("Microphone", "%", 0.0, 100.0, 30.0))
+        AMP_OUTPUT => .Some(knob("Output", "dB", -24.0, 24.0, 0.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct AmpSound {
+    pub name: str
+    pub values: [f64; 12]
+}
+
+/// Ten sounds, from clean to heavy, then two for bass.
+pub const AMP_SOUNDS: [AmpSound; 10] = [
+    //                                  character, input, gate, level, gain, bass, middle, treble, sag, cabinet, mic, output
+    AmpSound { name: "Clear chords", values: [0.0, 0.0, 0.0, -60.0, 45.0, 45.0, 50.0, 60.0, 20.0, 2.0, 25.0, 0.0] }
+    AmpSound { name: "Bright picking", values: [0.0, 0.0, 0.0, -60.0, 60.0, 30.0, 35.0, 75.0, 30.0, 3.0, 10.0, 0.0] }
+    AmpSound { name: "Soft and round", values: [1.0, 0.0, 0.0, -60.0, 15.0, 55.0, 70.0, 30.0, 40.0, 1.0, 70.0, 0.0] }
+    AmpSound { name: "Edge of breaking up", values: [1.0, 0.0, 0.0, -60.0, 35.0, 45.0, 60.0, 55.0, 65.0, 2.0, 30.0, 0.0] }
+    AmpSound { name: "Small and loud", values: [1.0, 3.0, 0.0, -60.0, 80.0, 40.0, 65.0, 60.0, 90.0, 1.0, 20.0, 0.0] }
+    AmpSound { name: "Rhythm crunch", values: [2.0, 0.0, 1.0, -62.0, 40.0, 50.0, 60.0, 60.0, 35.0, 3.0, 25.0, 0.0] }
+    AmpSound { name: "Singing lead", values: [2.0, 4.0, 1.0, -62.0, 85.0, 45.0, 80.0, 50.0, 60.0, 2.0, 45.0, 0.0] }
+    AmpSound { name: "Tight and heavy", values: [3.0, 0.0, 1.0, -52.0, 55.0, 60.0, 40.0, 65.0, 10.0, 3.0, 35.0, 0.0] }
+    AmpSound { name: "Round bass", values: [4.0, 0.0, 0.0, -60.0, 30.0, 60.0, 50.0, 35.0, 25.0, 3.0, 50.0, 0.0] }
+    AmpSound { name: "Growling bass", values: [4.0, 3.0, 0.0, -60.0, 85.0, 50.0, 70.0, 60.0, 40.0, 3.0, 20.0, 0.0] }
+]

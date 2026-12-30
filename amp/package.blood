@@ -1,0 +1,10 @@
+/// A guitar and bass amplifier with a speaker cabinet.
+Package {
+    name: "amp"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
+    ]
+}

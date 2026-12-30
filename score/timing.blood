@@ -1,0 +1,207 @@
+/// Finds the simplest rhythm close to what was played.
+namespace score
+
+// Limits in ticks. Notes this close together are one chord.
+priv const NEAR: f64 = TOLERANCE * 24.0
+priv const TOGETHER: f64 = 2.9
+
+// A played note in ticks.
+@derive(Copy)
+priv struct Raw { start: f64, end: f64, pitch: u8, velocity: u8 }
+
+// A note on the grid.
+@derive(Copy)
+priv struct Placed { start: u64, end: u64, pitch: u8, velocity: u8 }
+
+@derive(Copy)
+priv struct Grid { step: u64, swing: bool = false }
+
+priv fn Grid.triplet(g: Grid) -> bool { g.step % 3 != 0 }
+
+@derive(Copy)
+priv struct Moves { largest: f64 = 0.0, sum: f64 = 0.0, count: u64 = 0 }
+
+// The beat that holds a time. Beats here count from the start of the song.
+priv fn beat_near(beats: [Beat], t: f64) -> u64 {
+    beat_at(beats, std.f64.floor(std.num.max(t, 0.0)).to_u64())
+}
+
+// Moves the long, short pattern of a swung beat onto two even halves.
+priv fn straighten(x: f64) -> f64 { if x < 16.0 { x * 0.75 } else { 12.0 + (x - 16.0) * 1.5 } }
+
+priv fn close(x: f64, to: f64) -> bool { std.f64.abs(x - to) <= NEAR }
+
+priv fn swung(xs: [f64]) -> bool {
+    for x in xs { if !close(x, 0.0) && !close(x, 16.0) && !close(x, 24.0) { return false } }
+    true
+}
+
+// Lower is simpler. None if a note would move too far or two would fall together.
+priv fn strain(xs: [f64], step: u64, simplicity: f64) -> Option<f64> {
+    let cost = simplicity
+    let last = -1.0
+    let first = 0.0
+    let s = step.to_f64()
+    for x in xs {
+        let to = std.f64.round(x / s) * s
+        if !close(x, to) { return .None }
+        if to == last && x - first > TOGETHER { return .None }
+        if to != last {
+            last = to
+            first = x
+        }
+        cost += (x - to) * (x - to)
+    }
+    .Some(cost)
+}
+
+// `lean` is above zero in a part that is mostly triplets and below zero in one that is mostly not.
+priv fn grid_for(xs: [f64], length: u64, swing: bool, lean: f64) -> Grid {
+    if swing && length == TICKS && swung(xs) { return Grid { step: 12, swing: true } }
+    let best = Grid { step: 3 }
+    let least = std.f64.INFINITY
+    for (step, simplicity) in [(length, 0.0f64), (12u64, 1.0), (6, 3.0), (8, 3.0), (4, 7.0), (3, 8.0), (2, 14.0)] {
+        let triplet = step % 3 != 0
+        if length % step != 0 || (triplet && length != TICKS) { continue }
+        let bias = if triplet { -lean } else if step == 6 || step == 3 { lean } else { 0.0 }
+        if strain(xs, step, simplicity + 2.0 * bias) is .Some(cost) {
+            if cost < least {
+                least = cost
+                best = Grid { step }
+            }
+        }
+    }
+    best
+}
+
+// Calls for each beat with a note in it: the beat, and where its notes lie from there.
+priv fn by_beats(raws: [Raw], beats: [Beat], f: (u64, [f64]) -> ()) {
+    let i: u64 = 0
+    let xs: Vec<f64> = []
+    while i < raws.len() {
+        let b = beat_near(beats, raws[i].start)
+        let start = beats[b].at.to_f64()
+        let end = start + beats[b].length.to_f64()
+        xs.clear()
+        while i < raws.len() && raws[i].start < end {
+            xs.push(raws[i].start - start)
+            i += 1
+        }
+        f(b, xs)
+    }
+}
+
+// True if most divided beats of the song are long, short.
+priv fn is_swung(raws: [Raw], beats: [Beat]) -> bool {
+    let yes: u64 = 0
+    let no: u64 = 0
+    by_beats(raws, beats) { b, xs =>
+        if beats[b].length == TICKS {
+            let long = false
+            let other = false
+            for x in xs {
+                if close(x, 16.0) { long = true }
+                if close(x, 12.0) || close(x, 8.0) { other = true }
+            }
+            if other { no += 1 } else if long && swung(xs) { yes += 1 }
+        }
+    }
+    yes >= 4 && yes >= 4 * no
+}
+
+priv fn grids_for(raws: [Raw], beats: [Beat], swing: bool) -> Vec<Grid> {
+    let grids: Vec<Grid> = Vec.filled(beats.len(), Grid { step: 12, swing })
+    for i in 0..beats.len() { if beats[i].length != TICKS { grids[i].swing = false } }
+    let lean: f64 = 0.0
+    // The first pass learns whether the part uses triplets, the second one decides.
+    for _ in 0..2u64 {
+        let triplets: f64 = 0.0
+        let straight: f64 = 0.0
+        by_beats(raws, beats) { b, xs =>
+            let g = grid_for(xs, beats[b].length, swing, lean)
+            if g.triplet() { triplets += 1.0 } else if g.step < 12 { straight += 1.0 }
+            grids[b] = g
+        }
+        if triplets + straight > 0.0 { lean = (triplets - straight) / (triplets + straight) }
+    }
+    grids
+}
+
+priv fn first_at_least(xs: [u64], t: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].to_f64() < t { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// Chooses an end near the played one: the next note, a beat, or half a beat, in that order.
+priv fn end_for(raw: Raw, start: u64, onsets: [u64], beats: [Beat], grids: [Grid]) -> u64 {
+    let b = beat_near(beats, raw.end)
+    let beat = beats[b]
+    let g = grids[b]
+    let from = beat.at.to_f64()
+    let until = beat.at + beat.length
+    let x = std.num.clamp(raw.end - from, 0.0, beat.length.to_f64())
+    let e = from + if g.swing { straighten(x) } else { x }
+    let gap = if g.triplet() { 5.0 } else { 9.0 }
+    let overlap = std.num.clamp((e - start.to_f64()) * 0.25, 3.0, gap)
+    let line = if e - from <= until.to_f64() - e { beat.at } else { until }
+    let on_line = std.f64.abs(e - line.to_f64()) <= NEAR && line > start
+    let best = if on_line { line } else { start }
+    let least = if on_line { std.f64.abs(e - line.to_f64()) } else { gap }
+    let next = first_at_least(onsets, e)
+    if next < onsets.len() && onsets[next] > start {
+        let d = onsets[next].to_f64() - e
+        if d <= least && d < gap {
+            best = onsets[next]
+            least = d
+        }
+    }
+    if next > 0 && onsets[next - 1] > start {
+        let d = e - onsets[next - 1].to_f64()
+        if d <= least && d <= overlap { best = onsets[next - 1] }
+    }
+    if best > start { return best }
+    let step = if g.triplet() { 8.0 } else { 12.0 }
+    let lattice = std.num.min(beat.at + (std.f64.floor((e - from + gap) / step) * step).to_u64(), until)
+    if lattice > start { return lattice }
+    // Shorter than anything written: a short note, up to the next one.
+    let s = beat_at(beats, start)
+    let o = start - beats[s].at
+    let short = if grids[s].triplet() { o / 8 * 8 + 8 } else { o + 6 }
+    let limit = beats[s].at + std.num.min(short, beats[s].length)
+    let after = first_at_least(onsets, start.to_f64() + 1.0)
+    if after < onsets.len() { std.num.min(limit, onsets[after]) } else { limit }
+}
+
+// Puts the notes of one staff, sorted by start, on the grid.
+priv fn place(raws: [Raw], beats: [Beat], swing: bool, mut moves: Moves) -> Vec<Placed> {
+    let grids = grids_for(raws, beats, swing)
+    let starts: Vec<u64> = []
+    for r in raws {
+        let b = beat_near(beats, r.start)
+        let g = grids[b]
+        let x = r.start - beats[b].at.to_f64()
+        let y = if g.swing { straighten(x) } else { x }
+        let o = std.f64.round(y / g.step.to_f64()).to_u64() * g.step
+        let target = if g.swing && o == 12 { 16.0 } else { o.to_f64() }
+        let moved = std.f64.abs(x - target)
+        moves.largest = std.num.max(moves.largest, moved)
+        moves.sum += moved
+        moves.count += 1
+        starts.push(beats[b].at + o)
+    }
+    let onsets = starts.clone()
+    onsets.dedup()
+    let out: Vec<Placed> = []
+    for i in 0..raws.len() {
+        let r = raws[i]
+        out.push(Placed {
+            start: starts[i], end: end_for(r, starts[i], onsets, beats, grids), pitch: r.pitch, velocity: r.velocity
+        })
+    }
+    out
+}

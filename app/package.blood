@@ -4,6 +4,12 @@ Package {
     caps: []
     deps: [
         Dep { name: "session", caps: [] },
+        Dep { name: "reaper", caps: [] },
+        Dep { name: "ableton", caps: [] },
+        Dep { name: "notes", caps: [] },
+        Dep { name: "patterns", caps: [] },
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "midi", caps: [] },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"], caps: [] },
         Dep { name: "ui.web", source: .Blood, caps: [] },
     ]

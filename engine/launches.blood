@@ -1,0 +1,405 @@
+/// The clip launcher in the engine. `launch` decides what each track plays and when; this mixes it, one source for each
+/// track, with a short fade at every switch.
+namespace engine
+
+/// The launch was accepted.
+pub const LAUNCH_OK: u32 = 0
+/// The handle is not a live engine.
+pub const LAUNCH_NO_ENGINE: u32 = 1
+/// A jump or a change of plan is under way. Try again before the next block.
+pub const LAUNCH_LATER: u32 = 2
+/// An argument is out of range, or the sequence number is not a new one.
+pub const LAUNCH_ARGUMENT: u32 = 3
+/// There is no such cell, row or track.
+pub const LAUNCH_UNKNOWN: u32 = 4
+/// The recording of a cell is not there yet.
+pub const LAUNCH_MISSING: u32 = 5
+/// Too late to cancel: that launch has happened, or a newer one replaced it.
+pub const LAUNCH_GONE: u32 = 6
+/// Only a cell or a row can start a song that is stopped.
+pub const LAUNCH_AT_REST: u32 = 7
+
+/// Values per track in `Engine.read_launches`.
+priv const LAUNCH_VALUES: u64 = 6
+
+/// What a track sounds like. The clip of a cell lies on the launcher's clock and is one cycle long.
+priv enum Turn { Song, Nothing, Cell(Clip, Option<Voice>) }
+
+/// One ordinary track: what it plays and what it still fades out.
+priv struct Deck {
+    now: Turn = .Song
+    was: Turn = .Nothing
+    /// Frames left of the fade between them, and its length.
+    left: u64 = 0
+    length: u64 = 1
+    /// `now` fades in, because it does not start at its beginning.
+    rise: bool = false
+    /// The last mixed values, and those that die away because a fade was interrupted.
+    last: [f32; 2] = [0.0; 2]
+    hold: [f32; 2] = [0.0; 2]
+    /// Switched since the instrument last looked.
+    turned: bool = false
+}
+
+/// The cells of one plan. Everything is allocated outside render.
+priv struct Grid {
+    launcher: launch.Launcher
+    material: u64
+    /// The clip of each cell, from frame 0, in the order of the plan.
+    clips: Vec<Clip>
+    ids: Vec<u32>
+    /// Whether each cell is in the grid before this one with the same window.
+    same: Vec<bool> = []
+    decks: Vec<Deck>
+}
+
+priv fn clock_of(p: Plan) -> launch.Clock {
+    launch.Clock {
+        bpm: std.f64.clamp(p.bpm, 20.0, 400.0)
+        beats_per_bar: std.num.min(p.beats_per_bar, 16).to_u32()
+        loop_start: if p.loop_end == 0 { 0 } else { p.loop_start }
+        loop_end: p.loop_end
+    }
+}
+
+/// The id of a track that can have cells.
+priv fn deck_id(t: TrackSpec) -> Option<u32> {
+    if t.kind == 0 && t.id > 0 && t.id <= std.u32.MAX.to_u64() { .Some(t.id.to_u32()) } else { .None }
+}
+
+/// Reads the cells at the end of a plan. `.None` if anything is wrong.
+priv fn new_grid(plan: Plan, words: [f64], rate: f64) -> Option<Grid> {
+    let tracks: Vec<u32> = []
+    for t in plan.tracks { if deck_id(t) is .Some(id) { tracks.push(id) } }
+    let rows: Vec<u32> = []
+    let cells: Vec<launch.Cell> = []
+    let clips: Vec<Clip> = []
+    let max = std.u32.MAX.to_u64()
+    for i in 0..words.len() / CELL_WORDS {
+        let c = words[i * CELL_WORDS..]
+        let .Some(at) = whole(c[0], MAX_TRACKS) else { return .None }
+        if at >= plan.tracks.len() { return .None }
+        let .Some(track) = deck_id(plan.tracks[at]) else { return .None }
+        let .Some(row) = whole(c[1], max) else { return .None }
+        let .Some(id) = whole(c[2], max) else { return .None }
+        let .Some(sample) = whole(c[3], max) else { return .None }
+        let .Some(once) = flag(c[9]) else { return .None }
+        for k in [4u64, 5, 7, 8] { if !in_range(c[k], 0.0, MAX_SECONDS) { return .None } }
+        if !in_range(c[6], 0.0, MAX_GAIN) { return .None }
+        if !rows.contains(row.to_u32()) { rows.push(row.to_u32()) }
+        let duration: launch.Duration = if id == 0 { .Stop } else { .Seconds(c[5]) }
+        cells.push(launch.Cell { track, row: row.to_u32(), id: id.to_u32(), duration, once, ready: false })
+        let end = to_frame(c[5], rate)
+        clips.push(Clip {
+            track: 0, sample: sample.to_u32(), start: 0, end, offset: to_frame(c[4], rate), gain: c[6].to_f32()
+            fade_in: std.num.min(to_frame(c[7], rate), end), fade_out: std.num.min(to_frame(c[8], rate), end)
+        })
+    }
+    let material = std.num.max(1, plan.material)
+    let .Some(launcher) = launch.Launcher.with_clock(rate.to_u32(), material, tracks, rows, cells, clock_of(plan)) else {
+        return .None
+    }
+    let decks = Vec.filled(tracks.len(), Deck {})
+    .Some(Grid { launcher: move launcher, material, clips: move clips, ids: [c.id for c in cells], decks: move decks })
+}
+
+/// Puts the grid of a whole plan into the next mix and compares it with the one that plays.
+fn Engine.prepare_grid(mut e: Engine, move grid: Grid) {
+    for i in 0..grid.ids.len() {
+        let was = e.grid.launcher.cell_index(grid.ids[i])
+        grid.same.push(if was is .Some(j) {
+            let a = e.grid.clips[j]
+            let b = grid.clips[i]
+            a.sample == b.sample && a.offset == b.offset && a.end == b.end
+        } else { false })
+    }
+    // The mix that plays can be an older one again, if a newer was replaced before it was heard.
+    find_decks(mut e.current, e.grid)
+    let _ = e.grid.launcher.set_clock(clock_of(e.current.plan))
+    find_decks(mut e.next, grid)
+    // A removed track dips while its cell plays, as one with effects does.
+    for j in 0..e.current.strips.len() {
+        let k = e.current.strips[j].deck
+        if k == NO_UNIT || (e.grid.decks[k].now is .Song && e.grid.decks[k].left == 0) || e.next.dips.contains(j) { continue }
+        if !e.next.strips.any({ s => s.previous == .Some(j) }) { e.next.dips.push(j) }
+    }
+    e.next.grid = [move grid]
+    e.mark_ready()
+}
+
+priv fn find_decks(mut m: Mix, g: Grid) {
+    for i in 0..m.strips.len() {
+        let id = deck_id(m.plan.tracks[i])
+        m.strips[i].deck = if id is .Some(x) { g.launcher.column(x) ?? NO_UNIT } else { NO_UNIT }
+    }
+}
+
+/// Tells the launchers which recordings are complete.
+fn Engine.mark_ready(mut e: Engine) {
+    if e.grid.ids.is_empty() && e.next.grid.is_empty() { return }
+    let done = Set.new<u32>()
+    for s in e.samples { if s.channels[..].all({ c => c.len() > s.frames }) { done.insert(s.id) } }
+    let ready = [done.contains(c.sample) for c in e.grid.clips]
+    e.grid.launcher.set_ready(ready)
+    for g in mut e.next.grid {
+        let waiting = [done.contains(c.sample) for c in g.clips]
+        g.launcher.set_ready(waiting)
+    }
+}
+
+/// Finds the recordings again after the pool changed.
+fn Engine.link_grid(mut e: Engine) {
+    e.mark_ready()
+    let declick = to_frame(DECLICK_S, e.rate)
+    for d in mut e.grid.decks {
+        if d.now is .Cell(c, _) { d.now = .Cell(c, voice_of(c, e.samples, declick)) }
+        if d.was is .Cell(c, _) { d.was = .Cell(c, voice_of(c, e.samples, declick)) }
+    }
+}
+
+/// The tempo, the bar and the loop of the plan that plays now.
+fn Engine.time_grid(mut e: Engine) { let _ = e.grid.launcher.set_clock(clock_of(e.current.plan)) }
+
+/// Lets the grid of the mix that plays now take over. What a cell plays goes on, unless its window changed.
+fn Engine.install_grid(mut e: Engine) {
+    // The mix keeps the retired grid, because render may not free it.
+    if e.current.grid.is_empty() { return }
+    std.mem.swap(mut e.grid, mut e.current.grid[0])
+    let old: view Grid = e.current.grid[0]
+    e.grid.launcher.adopt(old.launcher, e.grid.same)
+    e.time_grid()
+    let swap = e.swap_frames()
+    let declick = to_frame(DECLICK_S, e.rate)
+    for i in 0..e.current.strips.len() {
+        let k = e.current.strips[i].deck
+        if k == NO_UNIT { continue }
+        let id = e.current.strips[i].id.to_u32()
+        let .Some(j) = old.launcher.column(id) else { continue }
+        let d = old.decks[j].clone()
+        let source = e.grid.launcher.source(id) ?? launch.Source.Song
+        if source is .Cell(cell) {
+            let place = e.grid.launcher.cell_index(cell) ?? NO_UNIT
+            let start = e.grid.launcher.frame()
+            let goes_on = false
+            let changed = true
+            if old.launcher.source(id) == .Some(source) && e.grid.same[place] && d.now is .Cell(c, _) {
+                let new = e.grid.clips[place]
+                goes_on = true
+                start = c.start
+                changed = c.gain != new.gain || c.fade_in != new.fade_in || c.fade_out != new.fade_out
+            }
+            if changed { turn(mut d, e.grid.cell_turn(id, cell, start, e.samples, declick), swap, goes_on) }
+        } else if old.launcher.source(id) != .Some(source) {
+            turn(mut d, .Song, swap, true)
+        }
+        e.grid.decks[k] = move d
+    }
+}
+
+/// Changes what a deck plays. A switch in the middle of a fade lets the last value die away instead of both sources.
+priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
+    if d.left > 0 {
+        d.hold = d.last
+        d.was = .Nothing
+    } else {
+        d.hold = [0.0; 2]
+        d.was = std.mem.replace(mut d.now, .Nothing)
+    }
+    d.now = move next
+    d.left = frames
+    d.length = frames
+    d.rise = rise
+    d.turned = true
+}
+
+/// The cycle of a cell that began at `start` on the launcher's clock.
+priv fn Grid.cell_turn(g: Grid, track: u32, cell: u32, start: u64, samples: [Sample], declick: u64) -> Turn {
+    let .Some(k) = g.launcher.cell_index(cell) else { return .Nothing }
+    let c = Clip { start, end: g.launcher.end(track) ?? start, ..g.clips[k] }
+    .Cell(c, voice_of(c, samples, declick))
+}
+
+/// Makes the switches on this frame. Returns the frames until the next one, or until a fade ends.
+fn Engine.switch_decks(mut e: Engine) -> u64 {
+    let declick = to_frame(DECLICK_S, e.rate)
+    while e.grid.launcher.due() is .Some(event) {
+        let .Some(k) = e.grid.launcher.column(event.track) else { continue }
+        let next: Turn = match event.after {
+            .Song => .Song
+            .Stopped => .Nothing
+            .Cell(id) => e.grid.cell_turn(event.track, id, event.frame, e.samples, declick)
+        }
+        if event.seq == 0 {
+            // The end of a cycle has its own fades.
+            e.grid.decks[k].now = move next
+        } else if event.before != event.after || next is .Cell(_, _) {
+            let frames = if next is .Nothing { e.jump_frames() } else { e.swap_frames() }
+            let rise = next is .Song
+            turn(mut e.grid.decks[k], move next, frames, rise)
+        }
+    }
+    let most = e.grid.launcher.next() - e.grid.launcher.frame()
+    for d in e.grid.decks { if d.left > 0 { most = std.num.min(most, d.left) } }
+    most
+}
+
+/// Moves on by frames without a switch in them.
+fn Engine.advance_grid(mut e: Engine, frames: u64) {
+    let _ = e.grid.launcher.process(frames.to_u32()) { _ => }
+    for d in mut e.grid.decks { d.left = std.u64.saturating_sub(d.left, frames) }
+}
+
+/// Playback stopped or jumped: every track follows the song again.
+fn Engine.reset_grid(mut e: Engine, to: Jump) {
+    e.grid.launcher.stop()
+    e.grid.launcher.seek(to.frame)
+    if to.play { e.grid.launcher.start() }
+    for d in mut e.grid.decks { d = Deck {} }
+}
+
+/// Whether a strip follows the song from here on.
+fn Engine.on_song(e: Engine, i: u64) -> bool {
+    let k = e.current.strips[i].deck
+    k == NO_UNIT || e.grid.decks[k].now is .Song
+}
+
+/// Whether the clips of the song are heard on a strip, perhaps only fading out.
+fn Engine.hears_song(e: Engine, i: u64) -> bool {
+    let k = e.current.strips[i].deck
+    e.on_song(i) || (e.grid.decks[k].was is .Song && e.grid.decks[k].left > 0)
+}
+
+/// Whether a strip switched since the last call.
+fn Engine.take_turned(mut e: Engine, i: u64) -> bool {
+    let k = e.current.strips[i].deck
+    k != NO_UNIT && std.mem.replace(mut e.grid.decks[k].turned, false)
+}
+
+/// Adds the cell of a strip to the scratch buffers, which hold its song if that is heard, and fades between them.
+fn Engine.play_deck(mut e: Engine, i: u64, n: u64) {
+    let k = e.current.strips[i].deck
+    if k == NO_UNIT { return }
+    let d = e.grid.decks[k].clone()
+    if d.left == 0 && d.now is .Song { return }
+    if d.left > 0 && e.hears_song(i) {
+        let coming = d.now is .Song
+        for f in 0..n {
+            let old = (d.left - f).to_f32() / d.length.to_f32()
+            let weight = if coming { 1.0 - old } else { old }
+            e.mix_l[f] *= weight
+            e.mix_r[f] *= weight
+        }
+    }
+    let edge = Edge {
+        pos: e.grid.launcher.frame(), origin: 0, since: 0, jump: 0, swap: d.length, swap_left: if d.rise { d.left } else { 0 }
+        leaving: false, loop_start: 0, loop_end: 0, fade: 0
+    }
+    if d.now is .Cell(_, .Some(v)) { mix_voice(v, e.samples, edge, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+    if d.left > 0 {
+        edge.swap_left = d.left
+        edge.leaving = true
+        if d.was is .Cell(_, .Some(v)) { mix_voice(v, e.samples, edge, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+        for f in 0..n {
+            let old = (d.left - f).to_f32() / d.length.to_f32()
+            e.mix_l[f] += d.hold[0] * old
+            e.mix_r[f] += d.hold[1] * old
+        }
+    }
+    e.grid.decks[k].last = [e.mix_l[n - 1], e.mix_r[n - 1]]
+}
+
+priv fn mix_voice(v: Voice, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
+    if v.start >= edge.pos + left.len() || v.stop <= edge.pos { return }
+    let channels = samples[v.slot].channels.len()
+    mix_channel(v, samples[v.slot].channels[0], edge, mut left)
+    mix_channel(v, samples[v.slot].channels[channels - 1], edge, mut right)
+}
+
+/// Accepts or refuses one action of the clip launcher as a whole; see `bl_launch` in docs/architecture.md.
+pub fn Engine.launch(
+    mut e: Engine, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at: f64, mut out: [f64],
+) -> u32 {
+    if seq == 0 || grid > 2 || out.len() < 2 { return LAUNCH_ARGUMENT }
+    let act: launch.Action = match action {
+        0 => .Go(id)
+        1 => .Row(id)
+        2 => .Stop(id)
+        3 => .Back(id)
+        4 => .StopAll
+        5 => .BackAll
+        6 => .Cancel { track: id, expected: expected.to_u64() }
+        _ => return LAUNCH_ARGUMENT
+    }
+    if e.pending || e.jump is .Some(_) { return LAUNCH_LATER }
+    let counting = e.count_left > 0
+    let step: launch.Grid = if counting || grid == 0 { .Now } else if grid == 1 { .Beat } else { .Bar }
+    if !e.playing && !counting {
+        if action > 1 { return LAUNCH_AT_REST }
+        if !in_range(at, 0.0, MAX_SECONDS) { return LAUNCH_ARGUMENT }
+        let code = e.command(seq, act, .Now, mut out)
+        if code != LAUNCH_OK { return code }
+        // It can play, so the song starts, which clears the launcher, and it is the first thing heard.
+        e.land(Jump { frame: to_frame(at, e.rate), play: true })
+        step = .Now
+    }
+    e.command(seq, act, step, mut out)
+}
+
+priv fn Engine.command(mut e: Engine, seq: u32, action: launch.Action, grid: launch.Grid, mut out: [f64]) -> u32 {
+    let command = launch.Command {
+        generation: e.grid.launcher.generation(), material: e.grid.material, seq: seq.to_u64(), action, grid
+    }
+    let target = e.grid.launcher.command(command) catch {
+        launch.Refused.Unknown => return LAUNCH_UNKNOWN
+        launch.Refused.Missing(_) => return LAUNCH_MISSING
+        launch.Refused.StaleCancel => return LAUNCH_GONE
+        launch.Refused.AtRest => return LAUNCH_AT_REST
+        launch.Refused.Generation | launch.Refused.Material | launch.Refused.Sequence => return LAUNCH_ARGUMENT
+    }
+    out[0] = (target - e.grid.launcher.frame() + e.count_left).to_f64()
+    out[1] = e.beat_at(e.grid.launcher.song_at(target))
+    LAUNCH_OK
+}
+
+/// The beat of a frame of the song, whole if the frame is the nearest one to it.
+priv fn Engine.beat_at(e: Engine, frame: u64) -> f64 {
+    let per_beat = 60.0 * e.rate / e.current.plan.bpm
+    let beat = frame.to_f64() / per_beat
+    let near = std.f64.round(beat)
+    if (beat - near).abs() * per_beat <= 1.0 { near } else { beat }
+}
+
+/// Writes six values for each ordinary track, if `out` is long enough: its id, what it plays (0 the song, -1 nothing,
+/// otherwise a cell), how far that is from 0 to 1, the number of the launch it waits for or 0, what that will play, and the
+/// beat it comes on. Returns the values needed, 0 while every track follows the song and none waits.
+pub fn Engine.read_launches(e: Engine, mut out: [f64]) -> u64 {
+    let need = e.grid.decks.len() * LAUNCH_VALUES
+    let busy = false
+    let at = 0u64
+    for t in e.current.plan.tracks {
+        let .Some(id) = deck_id(t) else { continue }
+        let now = e.grid.launcher.source(id) ?? launch.Source.Song
+        let wait = e.grid.launcher.queued(id)
+        if now != .Song || wait is .Some(_) { busy = true }
+        if out.len() < need { continue }
+        let row = [id.to_f64(), source_value(now), 0.0, 0.0, 0.0, 0.0]
+        if now is .Cell(_) && e.grid.decks[e.grid.launcher.column(id) ?? 0].now is .Cell(c, _) {
+            let done = (e.grid.launcher.frame() - c.start).to_f64() / std.num.max(1, c.end - c.start).to_f64()
+            row[2] = std.f64.min(1.0, done)
+        }
+        if wait is .Some((next, seq, frame)) {
+            row[3] = seq.to_f64()
+            row[4] = source_value(next)
+            row[5] = e.beat_at(frame)
+        }
+        for x in row {
+            out[at] = x
+            at += 1
+        }
+    }
+    if busy { need } else { 0 }
+}
+
+priv fn source_value(s: launch.Source) -> f64 {
+    match s { .Song => 0.0, .Stopped => -1.0, .Cell(id) => id.to_f64() }
+}

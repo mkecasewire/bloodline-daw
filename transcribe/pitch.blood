@@ -1,0 +1,149 @@
+/// Monophonic pitch tracking after Mauch and Dixon, "pYIN: A Fundamental Frequency
+/// Estimator Using Probabilistic Threshold Distributions" (ICASSP 2014).
+namespace transcribe
+
+// A path through the candidate periods, with one unvoiced state per frame.
+@derive(Copy)
+priv struct Candidate {
+    hz: f64
+    note: f64
+    probability: f64
+    score: f64
+    previous: u64
+}
+
+priv fn midi_pitch(hz: f64) -> f64 { 69.0 + 12.0 * std.f64.log2(hz / 440.0) }
+
+// The transition cost grows with pitch distance. Voicing changes have a fixed
+// cost, so a single noisy window need not interrupt a held note.
+priv fn candidate(mut path: Vec<Candidate>, last: u64, first: u64, hz: f64, probability: f64) {
+    let note = if hz == 0.0 { 0.0 } else { midi_pitch(hz) }
+    let score: f64 = if first == 0 { 0.0 } else { -std.f64.INFINITY }
+    let previous = last
+    for i in last..first {
+        let old = path[i]
+        let cost = if hz == 0.0 || old.hz == 0.0 {
+            if hz == old.hz { 0.0 } else { 1.5 }
+        } else {
+            std.num.min(4.0, (note - old.note).abs() * 0.7)
+        }
+        if old.score - cost > score {
+            score = old.score - cost
+            previous = i
+        }
+    }
+    score += std.f64.ln(std.num.max(0.000001, probability))
+    path.push(Candidate { hz, note, probability, score, previous })
+}
+
+// Probability that a Beta(2,10) YIN threshold lies above this trough.
+// The closed form avoids drawing or iterating over thresholds in every frame.
+priv fn above(x: f64) -> f64 {
+    let y = 1.0 - x
+    let square = y * y
+    let fourth = square * square
+    std.num.min(1.0, fourth * fourth * square * (1.0 + 10.0 * x))
+}
+
+priv fn valley(d: [f64], i: u64) -> (f64, f64) {
+    let curve = d[i - 1] + d[i + 1] - 2.0 * d[i]
+    let delta = if curve > 0.0 { (d[i - 1] - d[i + 1]) / (2.0 * curve) } else { 0.0 }
+    (i.to_f64() + delta, std.num.max(0.0, d[i] - 0.5 * delta * delta * curve))
+}
+
+// YIN's cumulative mean normalized squared difference. Centre the two windows
+// about the same instant at every lag, including for low bass notes.
+priv fn differences(xs: [f32], width: u64, mut d: [f64]) {
+    let sum: f64 = 0.0
+    d[0] = 1.0
+    for lag in 1..d.len() {
+        let offset = (xs.len() - width - lag) / 2
+        let a = xs[offset..offset + width]
+        let b = xs[offset + lag..offset + lag + width]
+        let diff: f64 = 0.0
+        for j in 0..width {
+            let x = a[j] - b[j]
+            diff += (x * x).to_f64()
+        }
+        sum += diff
+        d[lag] = if sum > 1.0e-10 { diff * lag.to_f64() / sum } else { 1.0 }
+    }
+}
+
+// Short periods have few samples. Measure across several cycles to reduce
+// interpolation bias, without mistaking an octave for the fundamental.
+priv fn refine(d: [f64], lag: f64) -> f64 {
+    let cycles = std.num.min(5.0, std.f64.floor(60.0 / lag))
+    if cycles < 2.0 { return lag }
+    let i = std.f64.round(cycles * lag).to_u64()
+    if d[i] > d[i - 1] || d[i] > d[i + 1] { return lag }
+    let (long, _) = valley(d, i)
+    long / cycles
+}
+
+priv fn choices(mut path: Vec<Candidate>, last: u64, d: [f64], rate: f64) {
+    let first = path.len()
+    let total: f64 = 0.0
+    for i in (rate / 2300.0).to_u64()..d.len() - 1 {
+        if d[i] > 0.5 || d[i] > d[i - 1] || d[i] >= d[i + 1] { continue }
+        let (lag, depth) = valley(d, i)
+        // Only thresholds not already taken by an earlier trough belong to this one.
+        let weight = above(depth) - total
+        if weight > 0.005 {
+            candidate(mut path, last, first, rate / refine(d, lag), weight)
+            total += weight
+            if total > 0.995 || path.len() - first == 5 { break }
+        }
+    }
+    candidate(mut path, last, first, 0.0, 1.0 - total)
+}
+
+/// One estimate per 10 ms, in seconds regardless of tempo. Confidence is the
+/// selected period's probability. An entirely unvoiced recording returns no curve.
+pub fn pitch_curve(r: Recording) -> Vec<Point> {
+    if r.samples.is_empty() { return [] }
+    // Low-pass before decimation. Keep the analysis rate near 12 kHz.
+    let step = std.num.max(1, std.f64.round(r.rate / 12_000.0).to_u64())
+    let rate = r.rate / step.to_f64()
+    let width = std.f64.round(0.026 * rate).to_u64()
+    let lags = (rate / 37.0).to_u64() + 2
+    let span = width + lags
+    let xs: Vec<f32> = Vec.filled(span + r.samples.len() / step + 1, 0.0)
+    let low = audio.CytomicSvf.new_at_sr(3300.0, 0.7071, r.rate.to_f32())
+    for i in 0..r.samples.len() {
+        let sample = low.step(.LowPass, r.samples[i])
+        if i % step == 0 { xs[span / 2 + i / step] = sample }
+    }
+    let count = std.f64.ceil(r.samples.len().to_f64() * 100.0 / r.rate).to_u64()
+    let path: Vec<Candidate> = Vec.with_capacity(count * 2)
+    let d: Vec<f64> = Vec.filled(lags, 0.0)
+    let last: u64 = 0
+    for frame in 0..count {
+        let at = (frame.to_f64() * rate / 100.0).to_u64()
+        let first = path.len()
+        let frame_samples = xs[at..at + span]
+        if frame_samples.any({ x => x.abs() >= 1.0e-5 }) {
+            differences(frame_samples, width, mut d)
+            choices(mut path, last, d, rate)
+        } else {
+            candidate(mut path, last, first, 0.0, 1.0)
+        }
+        last = first
+    }
+    // Viterbi traceback through actual candidate frequencies, without pitch bins.
+    let best = last
+    for i in last..path.len() { if path[i].score > path[best].score { best = i } }
+    let out: Vec<Point> = Vec.filled(count, Point { time: 0.0, hz: 0.0, confidence: 0.0 })
+    let voiced = false
+    let i = count
+    while i > 0 {
+        i -= 1
+        let c = path[best]
+        if c.hz != 0.0 { voiced = true }
+        out[i] = Point {
+            time: i.to_f64() / 100.0, hz: c.hz, confidence: if c.hz > 0.0 { c.probability } else { 0.0 }
+        }
+        best = c.previous
+    }
+    if voiced { out } else { [] }
+}

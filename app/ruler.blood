@@ -1,0 +1,88 @@
+/// The bar ruler with the loop bar, and the time scale of the Main row.
+namespace app;
+
+/// Beats between labels and between ticks. Labels need about 40 pixels, longer ones 70.
+pub fn ruler_steps(beats_per_bar: u32, zoom: f64) -> (f64, f64) {
+    if zoom >= 280.0 { return (0.25, 0.25) }
+    if zoom >= 70.0 { return (1.0, 0.25) }
+    let bar = beats_per_bar.to_f64()
+    let label = bar
+    while label * zoom < 40.0 { label *= 2.0 }
+    (label, if label > bar { label / 2.0 } else if zoom >= 8.0 { 1.0 } else { bar })
+}
+
+/// A beat as a bar, or as bar.beat or bar.beat.sixteenth where it lies inside one.
+pub fn ruler_label(beat: f64, beats_per_bar: u32) -> str {
+    let text = session.position_text(beat, beats_per_bar)
+    for _ in 0..2 { text = try { std.text.strip_suffix(text, ".1")? } catch { NotFound { .. } => break } }
+    text
+}
+
+/// Draws the ruler.
+pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
+    let w = m.timeline_w()
+    v.stack("ruler", ui.Box { h: px(RULER_H), style: bg }) { mut v =>
+        let p = m.song.project()
+        let bar = p.beats_per_bar.to_f64()
+        let (label, tick) = ruler_steps(p.beats_per_bar, m.zoom)
+        block(mut v, 0.0, 13.0, w, 1.0, rgb(SOFT_RULE))
+        let first = std.f64.floor(m.left / tick)
+        let count = std.f64.ceil(w / (tick * m.zoom)).to_u64() + 1
+        for i in 0..count {
+            let beat = (first + i.to_f64()) * tick
+            let named = std.f64.rem_euclid(beat, label) == 0.0
+            let y = if named { 14.0 } else { 24.0 }
+            block(mut v, std.f64.floor(m.x_of(beat)), y, 1.0, 29.0 - y, rgb(RULE))
+        }
+        let from = std.f64.floor(m.x_of(p.loop_start))
+        let to = std.f64.floor(m.x_of(p.loop_end))
+        let ink = rgb(if p.loop_on { DARK } else { RULE })
+        block(mut v, from, 0.0, to - from, 13.0, ink)
+        block(mut v, from, 0.0, 4.0, 18.0, ink)
+        block(mut v, to - 4.0, 0.0, 4.0, 18.0, ink)
+        block(mut v, 0.0, RULER_H - 1.0, w, 1.0, rgb(RULE))
+        // The start marker points right.
+        let at = std.f64.floor(m.x_of(m.marker))
+        for i in 0..9 {
+            let half = 5.5 * (1.0 - i.to_f64() / 9.0)
+            block(mut v, at + i.to_f64(), 6.5 - half, 1.0, half * 2.0, rgb(TEXT))
+        }
+        for i in 0..count {
+            let beat = (first + i.to_f64()) * tick
+            if std.f64.rem_euclid(beat, label) != 0.0 { continue }
+            write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor(m.x_of(beat)) + 3.0, 15.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+        }
+        let bars = (p.loop_end - p.loop_start) / bar
+        let text = "Loop ${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}"
+        if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
+    }
+    v.on_input(|move e| { pointer(m, e, .Ruler) })
+}
+
+/// Draws the time scale under the lanes.
+pub fn draw_seconds(mut v: ui.View<Msg>, m: Model) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(MAIN)), clip_children: true })
+    let w = m.timeline_w()
+    v.stack("seconds", ui.Box { h: px(MAIN_H), style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, w, 1.0, rgb(RULE))
+        let bpm = m.bpm()
+        let wide = session.seconds_to_beats(1.0, bpm) * m.zoom
+        let each: f64 = 3600.0
+        for s in [1.0f64, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0] {
+            if s * wide >= 70.0 {
+                each = s
+                break
+            }
+        }
+        let first = std.f64.floor(session.beats_to_seconds(m.left, bpm) / each)
+        let count = std.f64.ceil(w / (each * wide)).to_u64() + 1
+        for i in 0..count { block(mut v, second_x(m, (first + i.to_f64()) * each), 28.0, 1.0, 15.0, rgb(RULE)) }
+        for i in 0..count {
+            let s = (first + i.to_f64()) * each
+            write(mut v, clock_text(s, 0), second_x(m, s) + 4.0, 26.0, 56.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+        }
+    }
+}
+
+priv fn second_x(m: Model, s: f64) -> f64 { std.f64.floor(m.x_of(session.seconds_to_beats(s, m.bpm()))) }

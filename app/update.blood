@@ -1,0 +1,654 @@
+/// What each message does.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const PLAY: u32 = 1
+priv const STOP: u32 = 2
+priv const SEEK: u32 = 3
+priv const CHOOSE_FILES: u32 = 4
+priv const EXPORT_WAV: u32 = 5
+priv const LOAD_DEMO: u32 = 6
+priv const NEW_PROJECT: u32 = 7
+priv const CHOOSE_LIVE_SET: u32 = 11
+priv const CHOOSE_AUDIO_FOLDER: u32 = 12
+priv const BUILD_LIVE_SET: u32 = 13
+pub const MEASURE: u32 = 14
+pub const MEASURE_FILE: u32 = 15
+priv const SAVE_FILE: u32 = 24
+priv const CHOOSE_FILE: u32 = 25
+priv const OPEN_FILE: u32 = 26
+priv const CHOOSE_MIDI: u32 = 138
+priv const SAVE_MIDI: u32 = 139
+priv const PREFERENCES: u32 = 40
+priv const ALLOW_OUTPUTS: u32 = 41
+priv const USE_OUTPUT: u32 = 42
+priv const KEEP_STORAGE: u32 = 43
+priv const FIND_COMPANION: u32 = 44
+priv const SHOW_CODE: u32 = 45
+priv const ENTER_CODE: u32 = 46
+priv const SCAN_PLUGINS: u32 = 47
+priv const PLUGIN_WINDOW: u32 = 48
+
+/// Handles one message.
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m.menu is .Versions && m.versions.busy { return cmds }
+    let detail = m.detail_h()
+    let outdated = m.song.outdated()
+    let _ = m.song.take_refusal()
+    match move msg {
+        .Hover { grab } => m.hover = grab
+        .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .Version { action } => m.version(move action)
+        .Filter { change } => {
+            let _ = m.filter.apply_change(change)
+            m.files_of = .None
+            m.files_top = 0
+        }
+        .TypeCode { change } => {
+            let _ = m.prefs.code.apply_change(change)
+        }
+        .Touch { area, t } => {
+            if t.phase is .Down {
+                m.notice = ""
+                m.finish_edit()
+            }
+            if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
+        }
+        .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
+        .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
+        .EditDone => m.finish_edit()
+        .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
+        .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
+        .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
+        .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
+        .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
+        .Escape => {
+            m.notice = ""
+            // The grid gets its keys back from a menu or a name.
+            m.launch.focus = m.launch.open && m.drag.is_none()
+            if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
+            if m.drag.is_some() { m.cancel_drag() }
+            else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
+            else if m.rec.stage is .CountIn { m.finish_take() }
+            else if m.live_play.on { m.use_keys(false) }
+            else if m.notes_h() > 0.0 { m.notes = .None }
+            else if m.dock.is_some() { m.dock = .None }
+            else if m.rec.open { m.rec.open = false }
+            else if m.ideas.open { close_ideas(mut m) }
+            else { m.mixer = false }
+        }
+        .Device { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_device(asked, mut cmds)
+            m.prune()
+        }
+        .Grid { msg: asked } => if m.drag.is_none() { m.on_launcher(move asked) }
+        .Plugin { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_plugin(move asked, mut cmds)
+            m.prune()
+        }
+        .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .ShowLane { of } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.show_lane(of, mut cmds)
+        }
+        .MySound { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_my_sound(move asked, mut cmds)
+            m.prune()
+        }
+        .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
+        .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
+        // Everything else waits for a drag to end.
+        other => if m.drag.is_none() {
+            m.notice = ""
+            m.finish_edit()
+            // The list of sends stays open while they change.
+            let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
+                || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+            if !stays { m.menu = .None }
+            let track = m.track
+            command(mut m, move other)
+            m.prune()
+            m.clamp_view()
+            if m.track != track { m.reveal_strip() }
+        }
+    }
+    m.explain_frozen(outdated)
+    check_tool(mut m)
+    check_hearing(mut m)
+    check_idea(mut m)
+    m.check_capture()
+    m.hush_finish()
+    m.check_tracks()
+    m.list_files()
+    m.list_grid()
+    if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
+    m.sync_notes()
+    m.sync_autos()
+    m.focus_notes(mut cmds)
+    if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
+    if m.edit is .Some(e) && !e.focused {
+        cmds.focus(edit_id(m, e.what))
+        m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
+    }
+    cmds
+}
+
+priv fn command(mut m: Model, move msg: Msg) {
+    if m.taking() {
+        if msg is .PlayStop | .Continue | .Stop { m.finish_take(); return }
+        if refusal(msg) is .Some(why) { m.notice = why; return }
+    }
+    match move msg {
+        .Spectrum { on } => m.spectrum = on
+        .Edit { what } => m.start_edit(what)
+        .Open { menu } => {
+            if menu is .Track { id } { choose_track(mut m, id) }
+            m.menu = menu
+        }
+        .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+        .Continue => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, m.position()) }
+        .Stop => {
+            let at = session.beats_to_seconds(m.marker, m.bpm())
+            stop(mut m, at)
+            m.ask(SEEK, at)
+        }
+        .MarkerHome => {
+            m.marker = 0.0
+            m.left = 0.0
+            if m.clock.playing {
+                m.end_capture()
+                m.place(0.0, true)
+                m.ask(SEEK, 0.0)
+            }
+        }
+        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+        .LoopSelection => loop_selection(mut m)
+        .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
+        .Tap => {
+            let now = m.clock.now
+            m.tap(now)
+        }
+        .View { action } => m.view_command(action)
+        .FitSong => m.fit()
+        .ToggleSnap => m.snapping = !m.snapping
+        .SetGrid { grid } => m.grid = grid
+        .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
+        .Undo => { let _ = m.song.undo() }
+        .Redo => { let _ = m.song.redo() }
+        .Split => split(mut m)
+        .Copy { cut } => copy_selection(mut m, cut)
+        .Paste => paste(mut m)
+        .SelectAll => {
+            if m.song.project().clips.is_empty() { m.notice = "There are no clips to select."; return }
+            m.picked = [c.id for c in m.song.project().clips]
+            m.on_track = false
+        }
+        .MoveSelection { direction, fine } => move_selection(mut m, direction, fine)
+        .Join => {
+            if m.picked.len() == 2 && m.song.join_clips(m.picked[0], m.picked[1]) is .Some(id) {
+                m.picked = [id]
+            } else {
+                m.notice = "Select two continuous pieces of one file on the same track, with matching gain and no fades at the join."
+            }
+        }
+        .Rename => {
+            if m.picked.len() == 1 {
+                m.start_edit(.ClipName { id: m.picked[0] })
+            } else if m.picked.is_empty() && m.range.is_none() && m.track is .Some(id) {
+                m.start_edit(.Track { id })
+            } else { m.notice = "Select one clip or a track to rename." }
+        }
+        .Context { area, x, y } => context(mut m, area, x, y)
+        .MenuKey => menu_key(mut m)
+        .ToggleAutos => m.toggle_autos()
+        .ToggleTrackAutos { id } => m.toggle_track_autos(id)
+        .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
+        .UseTempo { bpm } => m.use_tempo(bpm)
+        .Follow { clip } => m.toggle_follow(clip)
+        .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
+        .Ripple { edit } => ripple_time(mut m, edit)
+        .Repeat { how } => apply_repeat(mut m, how)
+        .Duplicate => {
+            if m.range is .Some(r) {
+                let made = m.song.duplicate_range(r.tracks, r.from, r.to)
+                // The copy becomes the range, so repeated presses build a loop.
+                if !made.is_empty() { m.range = .Some(Range { from: r.to, to: r.to + r.to - r.from, tracks: r.tracks.clone() }) }
+            } else if !m.picked.is_empty() {
+                let made = m.song.duplicate_clips(m.picked)
+                if !made.is_empty() { m.picked = made }
+            } else if m.on_track && m.track is .Some(id) {
+                duplicate_track(mut m, id)
+            }
+        }
+        .Delete => {
+            if m.range is .Some(r) {
+                m.song.begin()
+                let _ = m.song.delete_clips(m.song.split_range(r.tracks, r.from, r.to))
+                m.song.commit()
+            } else if !m.picked.is_empty() {
+                let _ = m.song.delete_clips(m.picked)
+            } else if m.on_track && m.track is .Some(id) {
+                delete_track(mut m, id)
+            }
+        }
+        .AddTrack => m.new_track(false)
+        .AddInstrument => m.new_track(true)
+        .Fold { id } => m.fold(id, false)
+        .AddFile { sample } => m.add_file(sample)
+        .TogglePreview => m.preview_play(!m.preview.playing)
+        .ToggleAuto => m.preview.auto = !m.preview.auto
+        .RemoveUnused => m.remove_unused()
+        .DuplicateTrack { id } => duplicate_track(mut m, id)
+        .DeleteTrack { id } => delete_track(mut m, id)
+        .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .Instrument { msg: choice } => instrument_command(mut m, choice)
+        .ShowEffects { track } => m.show_effects(track)
+        .NewNotes { track } => m.new_notes(track)
+        .EditNotes { clip } => m.open_notes(clip)
+        .CloseNotes => m.notes = .None
+        .CloseEffects => m.dock = .None
+        .ShowClip => {
+            m.notes = .None
+            m.dock = .None
+            m.mixer = false
+            m.launch.open = false
+            if m.picked.is_empty() { m.pick_track_clip() }
+            if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
+        }
+        .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
+        .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
+        .ClearSolo => {
+            m.song.begin()
+            for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
+            m.song.commit()
+        }
+        .Nudge { knob, up } => m.nudge(knob, up)
+        .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
+        .Import => m.ask(CHOOSE_FILES, 0.0)
+        .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .ToggleLoudness => m.toggle_loudness()
+        .RestartLoudness => m.restart_loudness()
+        .MeasureFile => m.measure_file()
+        .Finish { action } => m.on_finish(action)
+        .NewProject => replace(mut m, false)
+        .Demo => replace(mut m, true)
+        .ReplaceNow { demo } => replace_now(mut m, demo)
+        .Reaper { msg: action } => reaper_command(mut m, action)
+        .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ExportMidi { scope } => m.export_midi(scope)
+        .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
+        .SaveFile => m.ask(SAVE_FILE, 0.0)
+        .OpenFile => m.ask(CHOOSE_FILE, 0.0)
+        .OpenFileNow => m.ask(OPEN_FILE, 0.0)
+        .Guide => m.ask(136, 0.0)
+        .Idea { action } => on_idea(mut m, action)
+        .Live { msg: asked } => m.on_live(asked)
+        .Tracks { msg: asked } => m.on_tracks(asked)
+        .Render { msg: asked } => m.on_render(asked)
+        .FindAudio => {
+            m.menu = .LiveSet
+            m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
+        }
+        .BuildLiveSet => {
+            stop(mut m, 0.0)
+            // The project stays until the audio is ready; see `app_live_build`.
+            m.ask(BUILD_LIVE_SET, 0.0)
+        }
+        .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .Arm { id } => m.arm(id)
+        .Record => m.record()
+        .CloseRecorder => m.rec.open = false
+        .OpenInput => m.open_input()
+        .ChooseInput { device } => m.choose_input(device)
+        .ChooseChannel { channel } => {
+            m.rec.channel = channel
+            m.open_input()
+        }
+        .CountIn { bars } => m.rec.bars = bars
+        .MeasureDelay => m.measure_delay()
+        .ToggleMixer => {
+            m.mixer = !m.mixer
+            m.launch.open = false
+            m.hover = .None
+            m.reveal_strip()
+        }
+        .OpenEffect { track, id } => {
+            m.target_effects(track)
+            m.pick_device(id)
+        }
+        .AddEffectTo { track } => {
+            m.target_effects(track)
+            m.menu = .AddEffect
+        }
+        .Group { id } => group_track(mut m, id)
+        .Launcher { act } => m.launcher_act(act)
+        .Capture { act } => m.on_capture(act)
+        .AddGroup => m.add_group()
+        .AddReturn => {
+            let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
+            if m.song.add_return("Return $n") is .Some(id) {
+                m.heights.remove(id)
+                choose_track(mut m, id)
+            } else { m.notice = "The project is full." }
+        }
+        .Ungroup { id } => { let _ = m.song.ungroup(id) }
+        .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
+        .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
+        .DeleteGroup { id } => if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
+        .ClearOver { id } => m.overs.retain { x => x != id }
+        .Preferences { page } => {
+            m.menu = .Preferences { page }
+            m.ask(PREFERENCES, 0.0)
+            if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
+        }
+        // These leave the panel open.
+        .UseOutput { place } => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(USE_OUTPUT, place.to_f64())
+        }
+        .AllowOutputs => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(ALLOW_OUTPUTS, 0.0)
+        }
+        .KeepStorage => {
+            m.menu = .Preferences { page: .Files }
+            m.ask(KEEP_STORAGE, 0.0)
+        }
+        .ShowCode => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(SHOW_CODE, 0.0)
+        }
+        .EnterCode => {
+            m.menu = .Preferences { page: .Plugins }
+            if code_number(m.prefs.code.value) is .Some(code) { m.ask(ENTER_CODE, code) } else { m.prefs.refused = "The code has six digits." }
+        }
+        .ScanPlugins => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(SCAN_PLUGINS, 0.0)
+        }
+        _ => ()
+    }
+}
+
+/// The host has a project file to open. Asks first unless nothing would be lost.
+@export("app_file_ready")
+pub fn app_file_ready(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() { s.model.cancel_drag() }
+    s.model.finish_edit()
+    if s.model.taking() {
+        s.model.notice = stop_first("open another project")
+        s.model.stale = true
+        return
+    }
+    let empty = s.model.song.project().tracks.is_empty() && s.model.song.samples().is_empty()
+    s.model.menu = .None
+    if empty || s.model.filed == .Some(s.model.song.revision()) { s.model.ask(OPEN_FILE, 0.0) } else { s.model.menu = .OpenFile }
+    s.model.stale = true
+}
+
+/// Notes that a project file holds the project as it was at this revision.
+@export("app_file_saved")
+pub fn app_file_saved(handle: u64, revision: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.filed = .Some(revision)
+}
+
+priv fn play(mut m: Model, at: f64) {
+    if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
+    m.place(at, true)
+    m.follow_paused = false
+    m.ask(PLAY, at)
+}
+
+priv fn stop(mut m: Model, at: f64) {
+    if m.clock.playing { m.ask(STOP, 0.0) }
+    m.place(at, false)
+}
+
+// Replacement clears the undo stack. Earlier versions are kept separately.
+priv fn replace(mut m: Model, demo: bool) {
+    if m.song.project().tracks.is_empty() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
+}
+
+priv fn replace_now(mut m: Model, demo: bool) {
+    stop(mut m, 0.0)
+    if demo {
+        // The project stays until the demo's loops are ready; see `app_demo`.
+        m.ask(LOAD_DEMO, 0.0)
+        return
+    }
+    m.song.reset([])
+    m.reset_view()
+    m.ask(NEW_PROJECT, 0.0)
+}
+
+/// Selects a track by its header or strip.
+pub fn choose_track(mut m: Model, id: u32) {
+    m.picked.clear()
+    m.range = .None
+    m.track = .Some(id)
+    m.on_track = true
+}
+
+priv fn duplicate_track(mut m: Model, id: u32) {
+    if m.song.duplicate_track(id) is .Some(copy) {
+        m.set_height(copy, m.height(id))
+        choose_track(mut m, copy)
+    }
+}
+
+// Asks before a group takes its members along, and says which sends a return takes along.
+priv fn delete_track(mut m: Model, id: u32) {
+    let tracks = m.song.project().tracks.view_of()
+    if tracks.any({ t => t.group == id }) { m.menu = .DeleteGroup { id }; return }
+    let from = [t.name.clone() for t in tracks if t.sends.view_of().any({ x => x.to == id })]
+    if !m.song.delete_track(id) {
+        if m.taking() { m.notice = stop_first("delete this track") }
+    } else if !from.is_empty() { m.notice = "Its sends went with it, from ${std.text.join(from, ", ")}." }
+}
+
+priv fn loop_selection(mut m: Model) {
+    if m.range is .Some(r) {
+        loop_over(mut m, r.from, r.to)
+        return
+    }
+    if m.picked.is_empty() {
+        m.song.set_loop_on(!m.song.project().loop_on)
+        return
+    }
+    let from = std.f64.INFINITY
+    let to: f64 = 0.0
+    let bpm = m.bpm()
+    for id in m.picked {
+        if m.song.clip(id) is .Some(c) {
+            from = std.f64.min(from, c.start)
+            to = std.f64.max(to, c.end(bpm))
+        }
+    }
+    loop_over(mut m, from, to)
+}
+
+priv fn loop_over(mut m: Model, from: f64, to: f64) {
+    m.song.begin()
+    m.song.set_loop(from, std.f64.max(to, from + session.MIN_LOOP))
+    m.song.set_loop_on(true)
+    m.song.commit()
+}
+
+priv fn split(mut m: Model) {
+    if m.range is .Some(r) {
+        if m.song.split_range(r.tracks, r.from, r.to).is_empty() { m.notice = "There are no clips to split in this range." }
+        return
+    }
+    let made: Vec<u32> = []
+    m.song.begin()
+    for id in m.picked { if m.song.split(id, m.marker) is .Some(right) { made.push(right) } }
+    m.song.commit()
+    if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
+    m.picked.append_move(move made)
+}
+
+// Typing
+
+priv fn typed(e: Edit, change: ui.FieldChange) -> Edit {
+    let field = e.field.clone()
+    let _ = field.apply_change(change)
+    Edit { what: e.what, field, focused: e.focused }
+}
+
+/// Opens a text field over a name or the tempo, with its text selected.
+pub fn Model.start_edit(mut m: Model, what: Editing) {
+    let text = match what {
+        .Name => m.song.project().name.clone()
+        .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
+        .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
+        .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Level { knob } => gain_text(m.knob(knob))
+        .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+    }
+    let field = ui.TextField {}
+    field.set(text)
+    field.select_all()
+    m.edit = .Some(Edit { what, field, focused: false })
+}
+
+/// Applies what was typed and closes the field.
+pub fn Model.finish_edit(mut m: Model) {
+    let held = std.mem.replace(mut m.edit, .None)
+    let .Some(e) = move held else { return }
+    let text = e.field.value
+    match e.what {
+        .Name => { let _ = m.song.set_name(text) }
+        .Row { id } => if !m.song.rename_row(id, text) { m.notice = "Enter a row name." }
+        .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
+        .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
+        .Setting { id, index } => m.set_setting_text(id, index, text)
+        .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
+        .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
+            if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
+        }
+        .Tempo => {
+            let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
+                m.notice = "The tempo is a number of beats per minute, such as 120."
+                return
+            } }
+            let _ = m.change_bpm(bpm)
+        }
+    }
+}
+
+priv fn copy_selection(mut m: Model, cut: bool) {
+    let copy = if m.range is .Some(r) {
+        m.song.copy_range(r.tracks, r.from, r.to)
+    } else { m.song.copy_selection(m.picked) }
+    if copy.is_none() {
+        m.notice = "Select clips or drag across audio to copy or cut it."
+        return
+    }
+    if cut {
+        let rev = m.song.revision()
+        command(mut m, .Delete)
+        if rev == m.song.revision() { m.notice = "There is no room to cut this range."; return }
+    }
+    m.clipboard = move copy
+}
+
+priv fn paste(mut m: Model) {
+    let .Some(copy) = m.clipboard else { m.notice = "Copy or cut some clips first."; return }
+    let (made, end) = m.song.paste(copy, m.track, m.marker)
+    if made.is_empty() {
+        m.notice = "Cannot paste here. Check that the files are still in this project and there is room."
+        return
+    }
+    m.marker = std.f64.min(end, session.MAX_BEATS)
+    m.picked = made
+    m.on_track = false
+    m.reveal_picked()
+}
+
+priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
+    if m.picked.is_empty() { m.notice = "Select clips to move them."; return }
+    let step = if m.step() > 0.0 { m.step() } else { 0.25 }
+    if fine { step /= 10.0 }
+    let beats = match direction { .Left => -step, .Right => step, _ => 0.0 }
+    let rows: i64 = match direction { .Up => -1, .Down => 1, _ => 0 }
+    let rev = m.song.revision()
+    if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
+        m.notice = "There is no room to move the selection that way."
+        return
+    }
+    if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
+        m.track = .Some(c.track)
+        let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
+        m.top = std.f64.max(0.0, m.top + std.f64.min(0.0, m.row_y(row)))
+        m.reveal_picked()
+    }
+}
+
+// A right click inside a selection keeps it. On an empty lane it sets a paste destination.
+priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
+    if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
+        m.menu = .Send { track, to }
+        return
+    }
+    let of: Option<session.Control> = match area {
+        .Knob { knob } | .Fader { knob } => m.control_of(knob)
+        .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        _ => .None
+    }
+    if of is .Some(c) && m.song.control_range(c).is_some() {
+        m.menu = .Control { of: c, x, y }
+        return
+    }
+    if area is .Head { id } | .Strip { id } {
+        choose_track(mut m, id)
+        m.menu = .Track { id }
+        return
+    }
+    if !(area is .Lanes) { return }
+    m.menu = .Lane { x, y }
+    let track = m.track_at(y)
+    if m.range is .Some(r) && track is .Some(id) && r.tracks.contains(id)
+        && m.beat_at(x) >= r.from && m.beat_at(x) < r.to { return }
+    m.track = track
+    m.on_track = false
+    m.range = .None
+    if m.grab_lane(x, y).clip() is .Some(id) {
+        if !m.is_picked(id) { m.picked = [id] }
+    } else {
+        m.picked.clear()
+        m.marker = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(x), false))
+    }
+}
+
+priv fn menu_key(mut m: Model) {
+    if m.on_track && m.track is .Some(id) { m.menu = .Track { id }; return }
+    let beat = m.marker
+    let track = m.track
+    if !m.picked.is_empty() && m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
+        beat = c.start
+        track = .Some(c.track)
+    } else if m.range is .Some(r) {
+        beat = r.from
+        track = .Some(r.tracks[0])
+    }
+    let row = m.song.project().tracks.find_index({ t => track == .Some(t.id) }) ?? 0
+    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
+}

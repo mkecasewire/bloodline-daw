@@ -1,0 +1,5 @@
+/// Sounds to start from.
+namespace amp
+
+/// Ten sounds, from clean to heavy, then two for bass.
+pub const SOUNDS: [catalog.AmpSound; 10] = catalog.AMP_SOUNDS
