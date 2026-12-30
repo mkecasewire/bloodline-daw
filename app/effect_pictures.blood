@@ -189,7 +189,7 @@ priv fn Plot.level_at(g: Plot, kind: u32, before: f64, after: f64) -> (f64, f64)
 priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
 
 /// Draws the picture of an effect, if it has one and there is room.
-priv fn draw_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
+priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
     let .Some(c) = m.picture_plot(stored) else { return }
     let x = m.moved(stored)
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
@@ -210,7 +210,7 @@ priv fn draw_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
 }
 
 // A line through points of the box.
-priv fn picture_line(mut v: ui.View<Msg>, key: str, g: Plot, points: [(f64, f64)], colour: u32, width: f32) {
+priv fn effect_line(mut v: ui.View<Msg>, key: str, g: Plot, points: [(f64, f64)], colour: u32, width: f32) {
     let line = [(x.to_f32(), y.to_f32()) for (x, y) in points]
     v.canvas_static(key, ui.Size { w: g.w.to_f32(), h: g.h.to_f32() }, |mut ctx| { trace(mut ctx, line, width, rgb(colour)) })
 }
@@ -262,7 +262,7 @@ priv fn draw_levels(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device, s
         let out = db - steady_cut(x.kind, x.params, db)
         if out >= low { points.push(g.level_at(x.kind, db, out)) }
     }
-    picture_line(mut v, "line", g, points, g.ink(ON), 2.0)
+    effect_line(mut v, "line", g, points, g.ink(ON), 2.0)
     if strength_of(x.kind).is_some() {
         let (before, after) = strength_spot(x.kind, stored.params)
         let (a, b) = g.level_at(x.kind, before, after)
@@ -385,7 +385,7 @@ priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
     for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
     let n = wave.len()
     let last = n - 1
-    picture_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
+    effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
     if steps {
         // Steps stay sharp as columns, and any number of them fits.
         let columns = g.wide.to_u64()
@@ -401,7 +401,7 @@ priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
                 from = c
             }
         }
-    } else { picture_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(ON), 2.0) }
+    } else { effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(ON), 2.0) }
     legend(mut v, g, "Before", "After")
 }
 
@@ -419,8 +419,8 @@ priv fn draw_hit(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
     let frames = (HIT_S * fx.HIT_RATE).to_u64()
     let after = fx.picture_shaped_hit(p, HIT_BEFORE, frames)
     let at = [i * (frames - 1) / STROKES for i in 0..STROKES + 1]
-    picture_line(mut v, "before", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(fx.picture_hit(i.to_f64() / fx.HIT_RATE - HIT_BEFORE)))) for i in at], FILL, 1.5)
-    picture_line(mut v, "after", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(after[i]))) for i in at], g.ink(ON), 2.0)
+    effect_line(mut v, "before", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(fx.picture_hit(i.to_f64() / fx.HIT_RATE - HIT_BEFORE)))) for i in at], FILL, 1.5)
+    effect_line(mut v, "after", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(after[i]))) for i in at], g.ink(ON), 2.0)
     legend(mut v, g, "Before", "After")
 }
 
@@ -443,8 +443,8 @@ priv fn draw_width(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
     let turned = [std.f64.TAU * i.to_f64() / 72.0 for i in 0..73u64]
     let after = fx.picture_width(p, 72)
     let around = [side_spot(x, y, radius, after[i % 72].0, after[i % 72].1) for i in 0..73u64]
-    picture_line(mut v, "before", g, [side_spot(x, y, radius, std.f64.cos(a), std.f64.sin(a)) for a in turned], FILL, 1.0)
-    picture_line(mut v, "after", g, around, g.ink(ON), 2.0)
+    effect_line(mut v, "before", g, [side_spot(x, y, radius, std.f64.cos(a), std.f64.sin(a)) for a in turned], FILL, 1.0)
+    effect_line(mut v, "after", g, around, g.ink(ON), 2.0)
 }
 
 // Even steps from 0, or even octaves from anything else.
@@ -486,7 +486,7 @@ priv fn draw_rounds(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
                 lines[k].push((g.across(part), g.down(scale_part(values[k], low, high))))
             }
         }
-        for k in 0..lines.len() { picture_line(mut v, "${if right { "right" } else { "left" }}$k", g, lines[k], if right { FILL } else { g.ink(ON) }, if right { 1.0 } else { 2.0 }) }
+        for k in 0..lines.len() { effect_line(mut v, "${if right { "right" } else { "left" }}$k", g, lines[k], if right { FILL } else { g.ink(ON) }, if right { 1.0 } else { 2.0 }) }
     }
     if ahead > 0.0 { legend(mut v, g, "Right", "Left") }
 }

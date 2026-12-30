@@ -403,7 +403,7 @@ test "settings are clamped and bad input changes nothing" {
     assert s.set_bpm(5.0) && s.project().bpm.start() == MIN_BPM
     assert s.set_bpm(5000.0) && s.project().bpm.start() == MAX_BPM
     assert s.set_loop(9.0, -4.0) && (s.project().loop_start, s.project().loop_end) == (0.0, 9.0)
-    assert s.set_beats_per_bar(0) && s.project().beats_per_bar.at(0.0) == 1
+    assert s.set_beats_per_bar(0) && s.project().beats_per_bar.at(0.0) == 1.0
     assert s.set_name("é") && s.project().name == "é"
     let long = ""
     for _ in 0..150 { long.push("é") }
@@ -550,7 +550,7 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         37 | 38 | 39 | 40 => random_automation(mut s, mut t, chain, beat)
         41 => { let _ = if t.bool() { s.set_clip_tempo(clip, if t.pick(3) == 0 { 0.0 } else { 40.0 + beat * 4.0 }) } else { s.set_clip_pitch(clip, by) } }
         42 => { if next_of(mut s, beat) is .Some(x) { let _ = s.end_stretch(x.id, if t.pick(4) == 0 { 0 } else { 5000 }) } }
-        43 => { let _ = s.add_marker(beat, "Part") }
+        43 => { let _ = if by < 0.0 { s.add_marker(beat, "Part").is_some() } else { s.put_chord(SongChord { beat, length: by, root: 2, kind: 7, bass: 0 }) } }
         44 => {
             let marker = pick_id([x.id for x in s.project().markers], mut t)
             match t.pick(4) {
@@ -627,13 +627,15 @@ test "random edits keep the rules and undo exactly" (seed: u64) {
 
 test "positions and lengths read back what they show" {
     for bar in [1u32, 3, 4, 16] {
+        let sign = Signature { bar: 0, beats: bar }
         for n in 0..200 {
             let beat = n.to_f64() * 0.25
             assert parse_position(position_text(beat, Meter.steady(bar)), Meter.steady(bar)) == .Some(beat)
-            assert parse_length(length_text(beat, bar), bar) == .Some(beat)
+            assert parse_length(length_text(beat, sign), sign) == .Some(beat)
         }
     }
-    assert length_text(33.75, 4) == "8.1.3" && parse_position(" 17 ", Meter.steady(4)) == .Some(64.0) && parse_length("8.1", 4) == .Some(33.0)
+    let four = Signature { bar: 0, beats: 4 }
+    assert length_text(33.75, four) == "8.1.3" && parse_position(" 17 ", Meter.steady(4)) == .Some(64.0) && parse_length("8.1", four) == .Some(33.0)
     for text in ["", ".", "0", "1.0", "1.5", "1.1.5", "1.1.1.1", "1.5.1", "-1", "1,2", "x", "nan", "inf", "99999999999999999999"] {
         assert parse_position(text, Meter.steady(4)).is_none()
     }
