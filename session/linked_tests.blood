@@ -1,0 +1,221 @@
+/// Tests for copies of a clip that change together.
+namespace session
+
+priv fn riff() -> Vec<notes.Note> { [notes.Note { start: x, length: 0.5, pitch: 60, velocity: 0.8 } for x in [0.0f64, 1.0, 3.0]] }
+
+// Three linked note clips on track 1, at beats 0, 4 and 8.
+priv fn three() -> (Session, Vec<u32>) {
+    let s = fixture()
+    let a = s.add_note_clip(1, "Riff", 0.0, 4.0, riff()) ?? 0
+    let b = s.duplicate_linked([a])[0]
+    let c = s.duplicate_linked([b])[0]
+    (s, [a, b, c])
+}
+
+// Three linked audio clips on track 1, at beats 0, 4 and 8.
+priv fn three_sounds() -> (Session, Vec<u32>) {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 4.0)
+    let b = s.duplicate_linked([a])[0]
+    let c = s.duplicate_linked([b])[0]
+    (s, [a, b, c])
+}
+
+priv fn keys_at(s: Session, id: u32) -> str { std.text.join(["${n.pitch}@${n.start}" for n in s.clip_notes(id) ?? []], " ") }
+
+priv fn is_linked(s: Session, id: u32) -> bool { s.link_of(id) is .Some(x) && x is .Some(k) && s.project().links().contains(k) }
+
+test "duplicate linked is one step, and an ordinary copy stays independent" {
+    let s = fixture()
+    let a = s.add_note_clip(1, "Riff", 0.0, 4.0, riff()) ?? 0
+    let old = s.project().to_owned()
+    let b = s.duplicate_linked([a])[0]
+    assert layout(s, 1) == "$a:0.0-4.0@0.0 $b:4.0-8.0@0.0" && is_linked(s, a) && is_linked(s, b)
+    assert s.next_step(true) is .Some(x) && x.name == "Copy linked clip “Riff”"
+    assert s.undo() && s.project() == old && s.redo()
+    let copy = s.copy_clips([b], 8.0, 0)[0]
+    let row = s.repeat_clips([b], .Copies { count: 1 })[0]
+    let next = s.duplicate_range([1], 0.0, 4.0)
+    for id in [copy, row, next[0]] { assert !is_linked(s, id) }
+    assert s.duplicate_linked([99]).is_empty() && s.duplicate_linked([]).is_empty()
+}
+
+test "a time selection is copied with links to the clips it touches" {
+    let (s, ids) = three()
+    let made = s.duplicate_range_linked([1], 2.0, 4.0)
+    assert made.len() == 1 && is_linked(s, made[0]) && s.clip(made[0]) is .Some(c) && c.offset == 2.0 && c.start == 4.0
+    assert s.set_clip_notes(ids[2], []) && keys_at(s, made[0]) == ""
+    assert s.duplicate_range_linked([1], 4.0, 4.0).is_empty()
+}
+
+test "each way to edit notes on one of three copies shows in all, as one step" {
+    let up: Vec<notes.Note> = [notes.Note { pitch: n.pitch + 5, ..n } for n in riff()]
+    let louder: Vec<notes.Note> = [notes.Note { velocity: 1.0, chance: 0.5, mute: true, ..n } for n in riff()]
+    let more = riff()
+    more.push(notes.Note { start: 3.5, length: 0.25, pitch: 72 })
+    for xs in [up, louder, more, riff()[1..].to_vec()] {
+        for k in 0..3u64 {
+            let (s, ids) = three()
+            let old = s.project().to_owned()
+            assert s.set_clip_notes(ids[k], xs)
+            for id in ids { assert s.clip_notes(id) is .Some(ys) && ys == xs.view_of() }
+            assert s.undo() && s.project() == old && s.redo()
+            for id in ids { assert s.clip_notes(id) is .Some(ys) && ys == xs.view_of() }
+        }
+    }
+    let (s, ids) = three()
+    assert s.set_clip_wheels(ids[1], Wheels { bend: [Point { beat: 1.0, value: 0.5 }] })
+    for id in ids { assert s.has_wheels(id) }
+}
+
+test "a gesture that is taken back and tried again leaves all copies alike" {
+    let (s, ids) = three()
+    let old = s.project().to_owned()
+    s.begin()
+    assert s.set_clip_notes(ids[0], [riff()[0]]) && s.restart() && s.set_clip_notes(ids[0], [riff()[1]])
+    for id in ids { assert keys_at(s, id) == "60@1.0" }
+    s.commit()
+    assert s.undo() && s.project() == old
+}
+
+test "place, length, name and colour stay each copy's own" {
+    let (s, ids) = three()
+    assert s.trim_end(ids[1], 6.0) && s.trim_start(ids[2], 9.0) && s.rename_clip(ids[0], "Mine") && s.set_clip_colour([ids[1]], .Some(3))
+    assert s.move_clips([ids[2]], 8.0, 1)
+    assert layout(s, 1) == "${ids[0]}:0.0-4.0@0.0 ${ids[1]}:4.0-6.0@0.0" && layout(s, 2) == "${ids[2]}:17.0-20.0@1.0"
+    assert s.clip(ids[1]) is .Some(b) && b.name == "Riff" && s.clip(ids[0]) is .Some(a) && a.colour.is_none()
+    assert s.set_clip_notes(ids[1], [riff()[2]])
+    for id in ids { assert is_linked(s, id) && keys_at(s, id) == "60@3.0" }
+}
+
+test "both pieces of a split stay linked, and deleting one leaves the others" {
+    let (s, ids) = three()
+    let right = s.split(ids[1], 6.0) ?? 0
+    assert is_linked(s, right) && s.set_clip_notes(right, [riff()[1]])
+    for id in ids { assert keys_at(s, id) == "60@1.0" }
+    assert s.delete_clips([ids[0], right]) && s.set_clip_notes(ids[2], []) && keys_at(s, ids[1]) == "" && is_linked(s, ids[1])
+    assert s.delete_clips([ids[1]]) && !is_linked(s, ids[2])
+    // A clip dropped on another cuts it into two pieces, which also stay linked.
+    let (t, all) = three()
+    let _ = t.add_note_clip(1, "Over", 5.0, 1.0, [])
+    assert t.project().clips.len() == 5 && t.set_clip_notes(all[0], [riff()[0]])
+    for c in t.project().clips { if c.name == "Riff" { assert keys_at(t, c.id) == "60@0.0" } }
+}
+
+test "independent copies change alone and the others go on together" {
+    let (s, ids) = three()
+    assert s.unlink_clips([ids[1]]) && !s.unlink_clips([ids[1], 99]) && s.set_clip_notes(ids[1], [])
+    assert s.next_step(true).is_some() && keys_at(s, ids[0]) == "60@0.0 60@1.0 60@3.0"
+    assert s.set_clip_notes(ids[0], [riff()[0]]) && keys_at(s, ids[2]) == "60@0.0" && keys_at(s, ids[1]) == ""
+    // Linked anew, it gets a group of its own.
+    let own = s.duplicate_linked([ids[1]])[0]
+    assert s.link_of(own) != s.link_of(ids[0]) && s.link_of(own) == s.link_of(ids[1])
+}
+
+priv fn heard_at(s: Session, id: u32) -> str { if s.clip(id) is .Some(c) { std.text.join(["${n.start}" for n in s.placed_notes(c)], " ") } else { "" } }
+
+test "sliding notes in one copy leaves what the others show" {
+    let (s, ids) = three()
+    assert s.trim_start(ids[2], 9.0)
+    let (a, c) = (heard_at(s, ids[0]), heard_at(s, ids[2]))
+    assert s.slip_clips([ids[1]], 1.5)
+    assert heard_at(s, ids[0]) == a && heard_at(s, ids[2]) == c && heard_at(s, ids[1]) == "5.5 6.5"
+    // Copies that slide together, from different places in the list.
+    assert s.slip_clips([ids[0], ids[2]], 2.0) && heard_at(s, ids[0]) == "2.0 3.0" && heard_at(s, ids[2]) == "10.0 11.0" && heard_at(s, ids[1]) == "5.5 6.5"
+    for id in ids { assert is_linked(s, id) }
+}
+
+test "gain, fades, level line, pitch and tempo of a sound show in all copies" {
+    let (s, ids) = three_sounds()
+    assert s.set_clip_gain(ids[1], 0.5) && s.set_fade_in(ids[2], 0.25) && s.set_clip_pitch(ids[0], 3.0) && s.set_clip_tempo(ids[0], 60.0)
+    assert s.add_level_point(ids[1], 2.0, 0.5) == .Some(0)
+    for id in ids { assert s.clip(id) is .Some(c) && c.gain == 0.5 && c.fade_in == 0.25 && c.pitch == 3.0 && c.tempo == 60.0 && c.line.len() == 1 }
+    // A piece keeps the fades at its own edges, and those of the whole clips stay.
+    let right = s.split(ids[1], 6.0) ?? 0
+    assert s.clip(right) is .Some(c) && c.fade_in == 0.0 && s.clip(ids[0]) is .Some(a) && a.fade_in == 0.25
+    assert s.set_fade_out(right, 0.5) && s.clip(ids[0]) is .Some(b) && b.fade_out == 0.0
+    assert s.set_clip_gain(right, 0.75) && s.clip(ids[2]) is .Some(d) && d.gain == 0.75
+}
+
+test "a new sound goes to the copies that show the same part, and the others become independent" {
+    let (s, ids) = three_sounds()
+    let piece = s.split(ids[2], 10.0) ?? 0
+    let made = add_sample(mut s, 40000)
+    assert s.replace_audio(ids[0], made, 0.5, 4.0)
+    assert s.clip(ids[1]) is .Some(b) && b.sample == made && b.offset == 0.5 && b.dur == 4.0 && is_linked(s, ids[1])
+    for id in [ids[2], piece] { assert s.clip(id) is .Some(c) && c.sample == 1 && c.link.is_none() }
+    assert s.undo() && is_linked(s, piece)
+}
+
+test "a cell of the launcher changes together with clips of the song" {
+    let (s, ids) = three()
+    let row = s.add_row("One") ?? 0
+    let cell = s.set_cell_clip(row, 1, ids[0]) ?? 0
+    assert !is_linked(s, cell) && s.link_copies([(ids[0], cell)]) && is_linked(s, cell)
+    assert s.set_clip_notes(ids[1], [riff()[0]]) && keys_at(s, cell) == "60@0.0"
+    assert s.set_clip_notes(cell, [riff()[1]])
+    for id in ids { assert keys_at(s, id) == "60@1.0" }
+    // Copies made the ordinary way are independent.
+    assert s.copy_cell(row, 1, row, 2) && s.cell(row, 2) is .Some(c) && c.clip is .Some(x) && x.link.is_none()
+    assert s.add_cell_clip(row, 1, 3, 0.0) is .Some(id) && !is_linked(s, id)
+    assert s.unlink_clips([cell]) && s.set_clip_notes(cell, []) && keys_at(s, ids[0]) == "60@1.0"
+    let (t, all) = three_sounds()
+    let line = t.add_row("One") ?? 0
+    let round = t.set_cell_clip(line, 1, all[0]) ?? 0
+    assert t.link_copies([(all[0], round)]) && t.add_level_point(all[1], 2.0, 0.5).is_some() && t.set_cell_gain(line, 1, 0.5)
+    for id in all { assert t.clip(id) is .Some(c) && c.gain == 0.5 && c.line.len() == 1 }
+    assert !t.link_copies([(99, round)]) && !t.link_copies([(all[0], 99)]) && !t.link_copies([])
+}
+
+test "what is copied or sent into another song is independent there" {
+    let (s, ids) = three()
+    let .Some(copy) = s.copy_selection(ids) else { assert false; return }
+    let other = fixture()
+    let (made, _) = other.paste(copy, .Some(1), 0.0)
+    assert made.len() == 3 && other.project().links().len() == 0 && other.set_clip_notes(made[0], []) && keys_at(other, made[1]) != ""
+    let _ = s.duplicate_track(1)
+    assert [c.clone() for c in s.project().clips if c.link.is_some()].len() == 3
+}
+
+test "a copy on a frozen track refuses the edit, and the song stays as it was" {
+    let (s, ids) = three()
+    assert s.set_instrument(1, catalog.SYNTH).is_some() && s.move_clips([ids[2]], 0.0, 1)
+    let sound = tone(mut s, 12.0)
+    assert s.freeze([(1, sound)])
+    let old = s.project().to_owned()
+    assert !s.set_clip_notes(ids[2], []) && s.take_refusal() && s.project() == old
+    assert s.unfreeze([1]) && s.set_clip_notes(ids[2], []) && keys_at(s, ids[0]) == ""
+}
+
+test "links are saved and opened, and damaged ones leave independent clips" {
+    let (s, ids) = three()
+    let text = s.save()
+    let link = if s.link_of(ids[0]) is .Some(x) { x ?? 0 } else { 0 }
+    let t = Session.new()
+    t.load(std.bytes.of_str(text))?
+    assert t.project() == s.project() && t.save() == text && t.set_clip_notes(ids[1], []) && keys_at(t, ids[2]) == ""
+    for wrong in ["0", "4000000000", "1000000"] {
+        let u = Session.new()
+        u.load(std.bytes.of_str(text.replace("\"link\":$link", "\"link\":$wrong")))?
+        assert u.project().clips.len() == 3 && u.project().links().len() == 0
+    }
+    // Two clips say they are linked, but hold different notes.
+    let v = fixture()
+    let a = v.add_note_clip(1, "A", 0.0, 4.0, riff()) ?? 0
+    let b = v.duplicate_linked([a])[0]
+    let c = v.add_note_clip(1, "C", 8.0, 4.0, [riff()[0]]) ?? 0
+    let _ = v.duplicate_linked([c])
+    let (x, y) = (v.link_of(a) ?? .None, v.link_of(c) ?? .None)
+    let w = Session.new()
+    w.load(std.bytes.of_str(v.save().replace("\"link\":${y ?? 0}", "\"link\":${x ?? 0}")))?
+    assert is_linked(w, a) && is_linked(w, b) && !is_linked(w, c) && keys_at(w, c) == "60@0.0"
+}
+
+test "the plan does not depend on links" {
+    let (s, ids) = three()
+    let linked = planned(s)
+    assert s.unlink_clips(ids)
+    let free = planned(s)
+    // Only the number that says the material is new differs.
+    assert linked.len() == free.len() && [i for i in 0..free.len() if free[i] != linked[i]] == [13]
+}
