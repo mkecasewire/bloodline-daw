@@ -12,7 +12,15 @@ cmake -S companion -B out/companion                      # on Windows, with Visu
 cmake --build out/companion --config Release
 ```
 
-On Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command.
+To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
+that, Linux and macOS build a program of their own, which only says that it is not ready yet.
+
+## Where things are
+
+`src/` holds what is the same everywhere, and includes no header of any system. What it needs from one is in `src/platform.h`. Each of
+`src/windows/`, `src/linux/` and `src/mac/` implements that and `src/files.h`, and has `main` and a `sources.cmake` with its files, its parts of the
+VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it is. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
+and `test/mac.mjs`.
 
 ## Try it
 
@@ -23,7 +31,7 @@ and open <http://localhost:4173/tools/pages/plugins.html>.
 
 Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, leave `Answer.exe` beside it, and run
 `node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
-side alone.
+side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
 
 ## The search for Live sets
 

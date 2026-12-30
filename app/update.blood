@@ -25,6 +25,7 @@ priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
 priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
+priv const USE_LANGUAGE: u32 = 231
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -541,6 +542,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Appearance }
             m.ask(USE_SIZE, percent.to_f64())
         }
+        .UseLanguage { lang } => {
+            m.menu = .Preferences { page: .Appearance }
+            if m.set_language(lang) { m.ask(USE_LANGUAGE, lang.to_f64()) }
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())
@@ -557,11 +562,11 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
             m.ask(FIND_COMPANION, 0.0)
-            m.ask(FIND_COMPANION, 1.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 1.0) }
         }
         .GetCompanion => {
             m.menu = .Preferences { page: .Plugins }
-            m.ask(FIND_COMPANION, 2.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 2.0) }
         }
         .ShowCode => {
             m.menu = .Preferences { page: .Plugins }
