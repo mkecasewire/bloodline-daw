@@ -437,6 +437,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             m.ask(SCAN_PLUGINS, 0.0)
         }
+        .Sync { msg: sync_msg } => {
+            m.menu = .Preferences { page: .Sync }
+            on_sync(mut m, sync_msg)
+        }
         _ => ()
     }
 }

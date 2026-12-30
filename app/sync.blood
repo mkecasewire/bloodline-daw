@@ -1,0 +1,324 @@
+/// MIDI clock sync: sends clock to chosen outputs with an offset in ms, or follows one input.
+namespace app;
+
+/// Turns MIDI sync off and stops sending or following.
+pub const SYNC_OFF: u32 = 95
+/// Turns MIDI sync on and asks the browser for MIDI devices.
+pub const SYNC_ON: u32 = 96
+/// Tells the host to read `app_sync_config` and apply the chosen input, outputs and offsets.
+pub const SYNC_APPLY: u32 = 97
+
+/// Bounds on the per-output offset in milliseconds.
+pub const MIN_SYNC_OFFSET: f64 = -100.0
+pub const MAX_SYNC_OFFSET: f64 = 100.0
+priv const MAX_SYNC_PORTS: u64 = 16
+priv const MAX_SYNC_JSON: u64 = 100000
+
+/// Whether MIDI sync is off, unavailable in this browser, or on.
+@derive(Copy, Eq)
+pub enum SyncState { Off, Unavailable, On }
+
+/// One MIDI input or output reported by the host.
+@derive(std.Json)
+pub struct SyncPort {
+    pub id: str = ""
+    pub name: str = ""
+    pub on: bool = false
+    pub offset: f64 = 0.0
+}
+
+/// What the host last said about MIDI sync, and the user's choices.
+pub struct Sync {
+    pub state: SyncState = .Off
+    pub on: bool = false
+    /// Name of the device being followed while locked or listening, or empty.
+    pub following: str = ""
+    pub problem: str = ""
+    pub inputs: Vec<SyncPort> = []
+    pub outputs: Vec<SyncPort> = []
+}
+
+/// Actions from the Sync page in Preferences.
+@derive(Copy, Eq)
+pub enum SyncMsg {
+    ToggleOn
+    Follow { index: u32 }
+    StopFollow
+    ToggleOutput { index: u32 }
+    StepOffset { index: u32, by: f64 }
+}
+
+@derive(std.Json)
+priv struct SyncReport {
+    on: bool = false
+    following: str = ""
+    problem: str = ""
+    inputs: Vec<SyncPort> = []
+    outputs: Vec<SyncPort> = []
+}
+
+@derive(std.Json)
+priv struct SyncOutputChoice {
+    id: str = ""
+    offset: f64 = 0.0
+}
+
+@derive(std.Json)
+priv struct SyncConfig {
+    on: bool = false
+    input: str = ""
+    outputs: Vec<SyncOutputChoice> = []
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+/// True when an input and an output refer to the same MIDI device (by id or case-insensitive name).
+pub fn same_device(a: SyncPort, b: SyncPort) -> bool {
+    if !a.id.is_empty() && a.id == b.id { return true }
+    let ab = std.bytes.of_str(a.name.trim())
+    let bb = std.bytes.of_str(b.name.trim())
+    if ab.is_empty() || ab.len() != bb.len() { return false }
+    for i in 0..ab.len() {
+        if ascii_lower_byte(ab[i]) != ascii_lower_byte(bb[i]) { return false }
+    }
+    true
+}
+
+/// Draws the Sync page inside Preferences.
+pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
+    heading(mut v, "MIDI clock sync")
+    let toggle_label = if s.on { "Turn off" } else { "Turn on" }
+    let toggle_look: Look = if s.on { .On } else { .Plain }
+    if s.state is .Unavailable {
+        note(mut v, "MIDI is not available or permission was not given in this browser.", 38.0)
+        if !s.problem.is_empty() { note(mut v, s.problem, 56.0) }
+        placed(mut v, "sync-on", TEXT_X, 82.0) { mut v =>
+            button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Sync { msg: .ToggleOn })
+        }
+        return
+    }
+    if !s.on {
+        note(mut v, "Play in time with drum machines and other programs.", 38.0)
+        note(mut v, "MIDI is asked for only when sync is turned on.", 56.0)
+        placed(mut v, "sync-on", TEXT_X, 82.0) { mut v =>
+            button(mut v, "press", toggle_label, toggle_look, 90.0, 26.0, false, Msg.Sync { msg: .ToggleOn })
+        }
+        return
+    }
+    let y = 38.0
+    if !s.problem.is_empty() {
+        note(mut v, s.problem, y)
+        y += 18.0
+    } else if !s.following.is_empty() {
+        note(mut v, "Following ${s.following}.", y)
+        y += 18.0
+    } else {
+        note(mut v, "Send clock to outputs, or follow one input. Never both on the same device.", y)
+        y += 18.0
+    }
+    let rows_y = y + 34.0
+    placed(mut v, "sync-toggle", TEXT_X, y) { mut v =>
+        button(mut v, "press", toggle_label, toggle_look, 90.0, 24.0, false, Msg.Sync { msg: .ToggleOn })
+    }
+    let out_y = rows_y + 18.0 + ITEM_H * (s.inputs.len() + 1).to_f64() + 14.0
+    write(mut v, "Follow input", TEXT_X, rows_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    placed(mut v, "sync-inputs", PAGES_W + 4.0, rows_y + 16.0) { mut v =>
+        let w = W - PAGES_W - 20.0
+        let none_on = !s.inputs.view_of().any({ p => p.on })
+        choice(mut v, "none", "None", w, none_on, FIELD, Msg.Sync { msg: .StopFollow })
+        for i in 0..s.inputs.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+            let p = s.inputs[i]
+            choice(mut v, "in", p.name, w, p.on, FIELD, Msg.Sync { msg: .Follow { index: i.to_u32() } })
+        } }
+    }
+    write(mut v, "Send clock to outputs (offset in ms)", TEXT_X, out_y, W - TEXT_X - 16.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if s.outputs.is_empty() {
+        note(mut v, "No MIDI outputs found.", out_y + 20.0)
+    } else {
+        placed(mut v, "sync-outputs", PAGES_W + 4.0, out_y + 16.0) { mut v =>
+            let w = W - PAGES_W - 20.0
+            for i in 0..s.outputs.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+                let p = s.outputs[i]
+                let idx = i.to_u32()
+                let ms = p.offset.round().to_i64()
+                let sign = if ms > 0 { "+" } else { "" }
+                v.row("row", ui.Box { w: px(w), h: px(ITEM_H), gap: 4.0 }) { mut v =>
+                    let btn_w = w - 134.0
+                    choice(mut v, "out", p.name, btn_w, p.on, FIELD, Msg.Sync { msg: .ToggleOutput { index: idx } })
+                    button(mut v, "m5", "-5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -5.0 } })
+                    button(mut v, "m1", "-", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: -1.0 } })
+                    write(mut v, "${sign}${ms}", 0.0, 0.0, 28.0, ITEM_H - 2.0, TEXT, ui.Font.sized(10.0, ui.FACE_MONO))
+                    button(mut v, "p1", "+", .Plain, 22.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 1.0 } })
+                    button(mut v, "p5", "+5", .Plain, 26.0, ITEM_H - 2.0, false, Msg.Sync { msg: .StepOffset { index: idx, by: 5.0 } })
+                }
+            } }
+        }
+    }
+}
+
+/// Height needed for the Sync page inside Preferences.
+pub fn sync_h(s: Sync) -> f64 {
+    if !s.on || s.state is .Unavailable { return 180.0 }
+    let in_rows = (s.inputs.len() + 1).to_f64()
+    let out_rows = std.f64.max(1.0, s.outputs.len().to_f64())
+    160.0 + ITEM_H * (in_rows + out_rows)
+}
+
+/// Handles actions on the Sync page. Enforces never both sending to and following the same device.
+pub fn on_sync(mut m: Model, msg: SyncMsg) {
+    match msg {
+        .ToggleOn => {
+            if m.sync.on {
+                m.sync.on = false
+                m.sync.state = .Off
+                m.sync.following = ""
+                m.sync.problem = ""
+                m.ask(SYNC_OFF, 0.0)
+            } else {
+                m.sync.on = true
+                m.ask(SYNC_ON, 0.0)
+            }
+        }
+        .StopFollow => {
+            for i in 0..m.sync.inputs.len() { m.sync.inputs[i].on = false }
+            m.sync.following = ""
+            m.ask(SYNC_APPLY, 0.0)
+        }
+        .Follow { index } => {
+            let idx = index.to_u64()
+            if idx >= m.sync.inputs.len() { return }
+            let target = m.sync.inputs[idx].clone()
+            for i in 0..m.sync.inputs.len() { m.sync.inputs[i].on = i == idx }
+            // Never both follow and send clock to the same device.
+            for i in 0..m.sync.outputs.len() {
+                if same_device(m.sync.outputs[i], target) { m.sync.outputs[i].on = false }
+            }
+            m.sync.following = target.name
+            m.sync.problem = ""
+            m.ask(SYNC_APPLY, 0.0)
+        }
+        .ToggleOutput { index } => {
+            let idx = index.to_u64()
+            if idx >= m.sync.outputs.len() { return }
+            let next = !m.sync.outputs[idx].on
+            m.sync.outputs[idx].on = next
+            if next {
+                let target = m.sync.outputs[idx].clone()
+                // Never both send clock to and follow the same device.
+                for i in 0..m.sync.inputs.len() {
+                    if m.sync.inputs[i].on && same_device(m.sync.inputs[i], target) {
+                        m.sync.inputs[i].on = false
+                        m.sync.following = ""
+                    }
+                }
+            }
+            m.ask(SYNC_APPLY, 0.0)
+        }
+        .StepOffset { index, by } => {
+            let idx = index.to_u64()
+            if idx >= m.sync.outputs.len() || !by.is_finite() { return }
+            let next = std.f64.clamp(m.sync.outputs[idx].offset + by, MIN_SYNC_OFFSET, MAX_SYNC_OFFSET)
+            m.sync.outputs[idx].offset = next
+            m.ask(SYNC_APPLY, 0.0)
+        }
+    }
+    m.stale = true
+}
+
+/// Takes what the host knows about MIDI sync. False, and no change, for invalid state or bad JSON.
+pub fn Model.set_sync(mut m: Model, state: u32, json: [u8]) -> bool {
+    let parsed_state: SyncState = match state { 0 => .Off, 1 => .Unavailable, 2 => .On, _ => return false }
+    if json.len() > MAX_SYNC_JSON { return false }
+    let report = std.json.decode_bytes<SyncReport>(json) catch { std.json.Bad { .. } => return false }
+    if report.inputs.len() > MAX_SYNC_PORTS || report.outputs.len() > MAX_SYNC_PORTS { return false }
+    let inputs = report.inputs
+    let outputs = report.outputs
+    for i in 0..outputs.len() {
+        if !outputs[i].offset.is_finite() { return false }
+        outputs[i].offset = std.f64.clamp(outputs[i].offset, MIN_SYNC_OFFSET, MAX_SYNC_OFFSET)
+    }
+    // Enforce never both on the same device even on untrusted input from the host.
+    let active_in: Option<SyncPort> = .None
+    for i in 0..inputs.len() {
+        if inputs[i].on {
+            if active_in.is_none() { active_in = .Some(inputs[i].clone()) } else { inputs[i].on = false }
+        }
+    }
+    if active_in is .Some(chosen) {
+        for i in 0..outputs.len() {
+            if same_device(outputs[i], chosen) { outputs[i].on = false }
+        }
+    }
+    m.sync.state = parsed_state
+    m.sync.on = report.on
+    m.sync.following = report.following
+    m.sync.problem = report.problem
+    m.sync.inputs = inputs
+    m.sync.outputs = outputs
+    m.stale = true
+    true
+}
+
+/// JSON of the current sync choices for the host to apply and remember.
+pub fn sync_config_json(s: Sync) -> str {
+    let input = ""
+    for p in s.inputs {
+        if p.on { input = p.id.clone(); break }
+    }
+    let outputs: Vec<SyncOutputChoice> = []
+    for p in s.outputs {
+        if p.on {
+            outputs.push(SyncOutputChoice { id: p.id.clone(), offset: std.f64.clamp(p.offset, MIN_SYNC_OFFSET, MAX_SYNC_OFFSET) })
+        }
+    }
+    std.json.encode(SyncConfig { on: s.on, input, outputs })
+}
+
+/// Reports MIDI sync state (0 off, 1 unavailable, 2 on) and JSON with ports, following name and problem.
+@export("app_sync")
+pub fn app_sync(handle: u64, state: u32, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_sync(state, json)
+}
+
+/// Writes the current MIDI sync choices as JSON if `out` is long enough; returns the bytes needed.
+@export("app_sync_config")
+pub fn app_sync_config(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = sync_config_json(s.model.sync)
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Sets the song tempo from an external MIDI clock without adding an undo step.
+@export("app_follow_tempo")
+pub fn app_follow_tempo(handle: u64, bpm: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.song.follow_bpm(bpm) { return false }
+    s.model.stale = true
+    true
+}
+
+/// Writes `[playing, bpm, loop_on, loop_start_beats, loop_end_beats]` for MIDI clock sync; returns 5.
+@export("app_transport_state")
+pub fn app_transport_state(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let p = s.model.song.project()
+    if out.len() >= 5 {
+        out[0] = if s.model.clock.playing { 1.0 } else { 0.0 }
+        out[1] = p.bpm
+        out[2] = if p.loop_on { 1.0 } else { 0.0 }
+        out[3] = p.loop_start
+        out[4] = p.loop_end
+    }
+    5
+}

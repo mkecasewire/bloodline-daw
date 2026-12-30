@@ -38,6 +38,7 @@ import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
+import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
@@ -84,6 +85,9 @@ const EFFECT = {
   findBeats: 112,
   pluginSettings: 195,
   pluginTexts: 196,
+  syncOff: 95,
+  syncOn: 96,
+  syncApply: 97,
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
@@ -469,8 +473,15 @@ const output = createOutput({
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
+const syncPanel = createSyncPanel({
+  settings,
+  audio,
+  getUi: () => ui,
+  report: show,
+})
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  syncPanel.dispose()
   problems.playing(false)
   saveBeforeLeaving()
   if (event.persisted) return
@@ -525,6 +536,7 @@ try {
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
   settle(resumeMidi())
+  settle(syncPanel.resume())
   settle(mySounds.start())
   available()
     .then((formats) => {
@@ -773,6 +785,12 @@ function perform(effect, argument) {
     case EFFECT.pluginTexts:
       // The device, and above it the place of the setting in the list.
       return pluginTracks.word(argument % 2 ** 31, Math.floor(argument / 2 ** 31))
+    case EFFECT.syncOff:
+      return syncPanel.disable()
+    case EFFECT.syncOn:
+      return settle(syncPanel.enable())
+    case EFFECT.syncApply:
+      return syncPanel.applyConfig()
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
