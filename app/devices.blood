@@ -148,11 +148,16 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
                 let params = catalog.params(kind)
                 for i in 0..params.len() { if params[i].name == "Mix" { m.song.set_device_param(id, i.to_u32(), params[i].max) } }
+                if kind == catalog.ROOM {
+                    m.song.set_device_param(id, catalog.ROOM_DRY, 0.0)
+                    m.song.set_device_param(id, catalog.ROOM_WET, 100.0)
+                }
             }
             m.song.commit()
             if made is .Some(id) {
                 m.pick_device(id)
                 focus_row(m, mut cmds)
+                if kind == catalog.ROOM { m.notice = room_warning(m) }
             } else {
                 m.notice = "A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}. Remove one first."
             }
@@ -173,6 +178,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .Switch { id } => {
             let on = if m.song.device(id) is .Some(x) { x.on } else { return }
             let _ = m.song.set_device_on(id, !on)
+            if !on && m.song.device(id) is .Some(x) && x.kind == catalog.ROOM { m.notice = room_warning(m) }
         }
         .Remove => {
             let _ = m.song.remove_device(d.device)
@@ -307,6 +313,7 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
+    if kind == catalog.ROOM && index == catalog.ROOM_SOURCE { return catalog.room_name(value.to_u32()) ?? "" }
     if kind == catalog.AMP {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }
@@ -559,6 +566,47 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     }
 }
 
+// The same recording picker serves the sampler and the Room effect. Assigning a file
+// and switching away from a generated response make a single undo step. A recording of a room adds up to many times
+// the level of the sound, so its level is matched from the start.
+priv fn assign_room(mut m: Model, id: u32, sample: u32) {
+    if !(m.song.device(id) is .Some(x) && x.kind == catalog.ROOM) { return }
+    if m.song.sample(sample) is .Some(s) && s.seconds() > 10.0 {
+        m.notice = "${s.name} is longer than 10 seconds. Choose a shorter recording."
+        return
+    }
+    let first = m.song.device(id) is .Some(x) && x.params[catalog.ROOM_SOURCE.to_u64()] != catalog.ROOM_RECORDING.to_f64()
+    m.song.begin()
+    if first { let _ = m.song.set_device_param(id, catalog.ROOM_MATCH, 1.0) }
+    if m.song.set_device_sample(id, 0, sample)
+        && m.song.set_device_param(id, catalog.ROOM_SOURCE, catalog.ROOM_RECORDING.to_f64()) {
+        m.song.commit()
+    } else {
+        m.song.cancel()
+        m.notice = "That recording is unavailable. Choose another file."
+    }
+}
+
+priv fn room_warning(m: Model) -> str {
+    let n = m.song.project().active_rooms()
+    if n > catalog.ROOM_LIMIT { "$n active Room effects may cause dropouts." } else { "" }
+}
+
+priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let sample = x.samples[0]
+    let detail = if x.params[catalog.ROOM_SOURCE.to_u64()] != catalog.ROOM_RECORDING.to_f64() {
+        "Choose a recording up to 10 seconds long to use your own room."
+    } else if sample == 0 { "No recording selected. Sound passes through." }
+    else if m.song.sample(sample) is .Some(s) {
+        if s.seconds() > 10.0 { "${s.name} exceeds 10 seconds. Sound passes through." }
+        else { "${s.name} · Sound passes through if this recording is missing." }
+    } else { "Recording $sample is missing. Sound passes through." }
+    let left = if x.on { 84.0 } else { 230.0 }
+    write(mut v, detail, left, 10.0, m.w - FILES_W - left - 156.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    button(mut v, "recording", "Choose recording", .Plain, 132.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
+    v.describe(0, detail)
+}
+
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let curve = x.kind == catalog.EQUALISER
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -570,9 +618,11 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
-            line(mut v, "ask", "Choose the track with the voice.", 11.0, 0, TEXT)
+            line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
+        if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
+        if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
             group(mut v, "bands") { mut v =>
                 for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
@@ -590,6 +640,12 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     draw_fields(mut v, m, d, x)
+    if x.kind == catalog.ROOM && x.on {
+        let warning = room_warning(m)
+        if !warning.is_empty() { v.stack("warning", ui.Box { h: px(24.0) }) { mut v =>
+            write(mut v, warning, 12.0, 3.0, m.w - FILES_W - 24.0, 16.0, RED, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        } }
+    }
 }
 
 priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
@@ -681,6 +737,7 @@ priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 
 // Visible settings in display order. The saved order never changes.
 priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
+    if x.kind == catalog.ROOM { return [catalog.ROOM_SOURCE, 0, 1, 2, 3, 4, 5, 6, 7] }
     if x.kind == catalog.AMP {
         // Character and cabinet first, then drive, tone and levels.
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]

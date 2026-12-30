@@ -23,6 +23,8 @@ pub struct Device {
     pub key_before: bool = false
     /// Settings that move by themselves, sorted by setting, at most one each.
     pub motions: Vec<Motion> = []
+    /// The missing plugin that this device stands in for.
+    pub original: Option<Original> = .None
 }
 
 // A new device with the default settings.
@@ -56,9 +58,24 @@ priv fn device_count(p: Project) -> u64 {
     n
 }
 
-// Whether the plan would hold the same devices in the same order, with the same keys. Settings may differ.
+/// Enabled Room effects across all tracks and the main output.
+pub fn Project.active_rooms(p: Project) -> u64 {
+    let n = 0u64
+    for d in p.main_effects { if d.on && d.kind == catalog.ROOM { n += 1 } }
+    for t in p.tracks {
+        for d in t.effects { if d.on && d.kind == catalog.ROOM { n += 1 } }
+    }
+    n
+}
+
+// Whether the plan would hold the same devices in the same order, with the same keys. Settings may differ, but the host uploads
+// recordings only with whole plans, so another recording of a room counts as another device.
 priv fn same_chain(a: [Device], b: [Device]) -> bool {
-    [(d.id, d.kind, d.key, d.key_before) for d in a if d.on] == [(d.id, d.kind, d.key, d.key_before) for d in b if d.on]
+    [device_key(d) for d in a if d.on] == [device_key(d) for d in b if d.on]
+}
+
+priv fn device_key(d: Device) -> ((u32, u32), (u32, bool), u32) {
+    ((d.id, d.kind), (d.key, d.key_before), if d.kind == catalog.ROOM { d.samples[0] } else { 0u32 })
 }
 
 // Gives the sends and devices of a copied track ids of their own, which its lanes follow.
@@ -277,6 +294,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
 // `known` says that the catalog has this kind.
 priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
     if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
+    check(d.original.is_none() || d.original is .Some(x) && valid_original(x), "invalid plugin")?
 }
 
 // `with_notes` says that effects on notes may come first.

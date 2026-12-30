@@ -41,6 +41,22 @@ instruments, get the newest one.
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
+## Replace plugins that you do not have
+
+Search for **Missing plugins…** with Ctrl+K, or open the list from **Preferences**, **Plugins**, or after an Ableton import.
+Each missing plugin stands there once, with the number of its places in the song.
+
+1. Click **Choose…** and pick a plugin or one of our own effects. Likely ones come first: newer versions, plugins of the same
+   maker, and our effect that does the same.
+2. To replace only one place, click **Replace…** in the panel of that plugin, then **In all … places**.
+
+A stand-in starts with its usual settings, because plugins do not understand each other’s. It is switched off where the plugin was
+switched off. The missing plugin stays in the song with its settings and automation. **Use the original again** brings it back, also
+after you have installed it. Undo takes back each choice in one step.
+
+Bloodline remembers your choices on this computer and offers them in the next song, but uses them only when you click.
+**Earlier choices…** lists and removes them. Plugins on frozen tracks are not in the list. Unfreeze the track first.
+
 ## Check the sound before exporting
 
 The companion processes the track ahead of playback. While it works you may hear
