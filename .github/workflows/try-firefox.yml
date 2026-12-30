@@ -24,14 +24,16 @@ jobs:
         env: { BLOODLINE_BROWSER: firefox }
         run: |
           date; timeout 120 sudo apt-get update; echo "update: $?"; date
-          timeout 120 sudo apt-get install -y --no-install-recommends pulseaudio > /tmp/apt.txt; echo "install: $?"; date
+          timeout 120 sudo apt-get install -y --no-install-recommends pulseaudio gdb > /tmp/apt.txt; echo "install: $?"; date
           timeout 30 pulseaudio --start --exit-idle-time=-1; echo "pulse: $?"; date
           mkdir -p /tmp/rep
           for i in 1 2 3 4 5; do
             node --report-on-signal --report-directory=/tmp/rep tools/song_check.mjs > /tmp/out$i.txt 2>&1 & pid=$!
-            for s in $(seq 240); do sleep 1; kill -0 $pid 2>/dev/null || break; done
+            for s in $(seq 88); do sleep 1; kill -0 $pid 2>/dev/null || break; done
             if kill -0 $pid 2>/dev/null; then
-              echo "== HANG in try $i"; date; tail -20 /tmp/out$i.txt; ps -eo pid,ppid,etimes,stat,wchan:20,args --forest | grep -v '\]$' | tail -12 | cut -c1-120
-              kill -USR2 $pid; sleep 3; cat /tmp/rep/*.json | node -e 'const r=JSON.parse(require("fs").readFileSync(0));console.log(JSON.stringify(r.javascriptStack),JSON.stringify(r.libuv.filter(h=>h.is_active||h.is_referenced),null,0))' ; pactl info | head -5; break
-            else wait $pid; echo "try $i: exit $? after $s s"; grep -A40 'See ' /tmp/out$i.txt; fi
+              echo "== HANG in try $i"; date; tail -3 /tmp/out$i.txt | cut -c1-300
+              for p in $(pgrep -f 'firefox.*-isForBrowser'); do echo "$p $(cat /proc/$p/comm) $(sudo cat /proc/$p/wchan)"; done
+              for p in $(pgrep -f 'firefox.*-isForBrowser'); do if [ "$(cat /proc/$p/comm)" = "Isolated Web Co" ]; then sudo cat /proc/$p/maps > /tmp/maps; python3 .github/try/stack.py $p; fi; done
+              break
+            else wait $pid; echo "try $i: exit $? after $s s"; grep -A40 'See ' /tmp/out$i.txt || true; fi
           done

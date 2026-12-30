@@ -56,7 +56,7 @@ export async function open(url) {
   async function call(method, path, body) {
     // Not AbortSignal.timeout: Node may forget such a signal before its time has come, and then waits for ever.
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(Error(`${method} ${path}: Firefox did not answer.`)), 30_000)
+    const timer = setTimeout(() => controller.abort(Error(`${method} ${path}: Firefox did not answer.`)), 60_000)
     try {
       const answer = await fetch(`http://${base}/session${path}`, {
         method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
