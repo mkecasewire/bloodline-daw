@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const PACKAGES = ['engine', 'app', 'lab']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -39,6 +39,13 @@ export function collectSite(folder) {
     if (!statSync(join(web, path)).isFile()) continue
     cpSync(join(web, path), join(dist, path))
     paths.push(file)
+  }
+
+  if (existsSync(join(folder, 'player'))) {
+    for (const name of ['index.html', 'style.css', 'player.js', 'sound.js', 'source.js']) {
+      cpSync(join(folder, 'player', name), join(dist, 'player', name))
+      paths.push('player/' + name)
+    }
   }
 
   // A clean, single-package build cannot be installed as a complete app.
