@@ -79,7 +79,7 @@ cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, clip, note, lane, point and cell counts are zero. The tables after sends are omitted.
+It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
@@ -206,13 +206,13 @@ bl_play(h, at_s: f64) -> bool
 bl_stop(h) -> bool
 bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
 bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
-bl_position(h) -> f64                            seconds
+bl_position(h) -> f64                            seconds; what is heard, so bl_latency behind the timeline
 bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
-bl_latency(h) -> u32                             frames from timeline to output, 0 for now
+bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
@@ -233,6 +233,8 @@ hold exactly those. It needs no handle, allocates, and takes seconds for a long 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
 last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
 change it.
+Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
+put tracks out of time.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
