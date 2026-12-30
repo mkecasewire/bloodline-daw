@@ -35,6 +35,7 @@ server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 const address = `http://127.0.0.1:${server.address().port}/`
 let robot
+let opened = false
 // What the app told the user, for a person to judge.
 const messages = new Map()
 
@@ -42,6 +43,7 @@ const messages = new Map()
 async function fresh() {
   await robot?.close().catch(() => {})
   robot = await hands(address)
+  opened = true
 }
 
 /** Runs `work` and returns the fault it meets, if any. */
@@ -49,6 +51,8 @@ async function meet(work) {
   try {
     await work()
   } catch (error) {
+    // Without a browser no seed can find anything.
+    if (!opened) throw error
     if (error instanceof Fault) return error
     // The browser itself is at a loss: a call without an answer means that the page hangs.
     if (/Timed out waiting for Chrome|Browser exited|closed the debugging pipe/.test(error.message)) return new Fault('The page does not answer any more', error.message)

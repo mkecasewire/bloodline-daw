@@ -10,6 +10,7 @@ priv struct Job {
     voice: Option<stretch.Voice> = .None
     targets: Vec<f64> = []
     frames: u64 = 0
+    rate: f64
 }
 
 /// Begins a recording. 0 for a rate outside 8000 to 192,000 frames a second.
@@ -18,7 +19,7 @@ pub fn tune_open(rate: f64) -> u64 {
     if !rate.is_finite() { return 0 }
     let made = stretch.Listener.new(rate)
     if made.is_none() { return 0 }
-    std.hot.box_new<Job>(Job { listener: move made })
+    std.hot.box_new<Job>(Job { listener: move made, rate })
 }
 
 /// Takes the next frames. False, taking nothing, once `tune_find` was called or beyond ten minutes at 48 kHz.
@@ -35,6 +36,12 @@ pub fn tune_feed(h: u64, left: [f32], right: [f32]) -> bool {
     ok
 }
 
+priv fn scale_of(root: u32, steps: u32) -> stretch.Scale {
+    let scale = stretch.Scale { root: (root % 12).to_u64(), steps: [false; 12] }
+    for i in 0u32..12 { scale.steps[i.to_u64()] = (steps >> i) & 1 == 1 }
+    scale
+}
+
 /// Ends the listening and chooses the targets. Bit `i` of `steps` stands for the note `i` semitones above `root`, 0 for C.
 /// `own` has a number for each note, or none at all: 0 for the nearest note of the scale, -1 to leave it as sung, or else
 /// the MIDI pitch to go to, at most an octave away. Writes start, end, pitch sung and target of each note if all of them fit.
@@ -48,8 +55,7 @@ pub fn tune_find(h: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u
     let .Some(voice) = j.voice else { return 0 }
     let notes = voice.notes()
     if !voice.is_suitable() || notes.is_empty() { return 0 }
-    let scale = stretch.Scale { root: (root % 12).to_u64(), steps: [false; 12] }
-    for i in 0u32..12 { scale.steps[i.to_u64()] = (steps >> i) & 1 == 1 }
+    let scale = scale_of(root, steps)
     let targets = scale.targets(notes)
     if own.len() == notes.len() {
         for i in 0..notes.len() {

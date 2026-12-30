@@ -58,7 +58,7 @@ let arrangement
 const audio = createAudio({
   store,
   // Like the app: only the mixer settings while the clips are the ones the engine already has.
-  readPlan: (material) => (material === arrangement[MATERIAL] ? withoutClips(arrangement) : arrangement),
+  readPlan: (material) => (material === arrangement[MATERIAL] ? withoutClips(arrangement) : arrangement.slice()),
   report,
   onSound: changed,
   onEngineError: (error) => report(`engine: ${error.message}`),
