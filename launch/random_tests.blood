@@ -65,7 +65,7 @@ test "100000 random commands agree with a frame by frame player" {
         Cell { id: 4, track: 30, row: 200, duration: .Seconds(0.25) },
     ]
     let l = Launcher.new(8000, 1, [10, 20, 30], [100, 200], cells).get()?
-    assert l.set_clock(Clock { bpm: 240.0, beats_per_bar: 3 })
+    assert l.set_clock(Clock { bpm: 240.0, beats_per_bar: 3.0 })
     l.start()
     let tracks = [Player { id: 10 }, Player { id: 20 }, Player { id: 30 }]
     let expected: Vec<Event> = []
