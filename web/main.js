@@ -181,6 +181,7 @@ let companionTried = false
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
+  wheels: audio.wheels,
   onNote({ type, pitch }) {
     ui.exports.app_live_note(ui.handle, pitch, type === 'on')
     ui.wake()

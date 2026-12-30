@@ -134,7 +134,23 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
 /// quietest released note fades out in 5 ms, or the oldest held one if none is released. A note is dropped
 /// only when a whole set of voices was already stolen in the last 5 ms, because making room would click.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
-    for k in mut i.keys { return k.note_on(pitch, velocity) }
+    i.start_note(pitch, velocity, false)
+}
+
+/// Starts a note that follows this instrument's live pitch controls.
+pub fn Instrument.live_note(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    i.start_note(pitch, velocity, true)
+}
+
+/// Sets the two wheels for live voices. The pitch wheel is bipolar and modulation is unipolar.
+pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
+    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
+    i.values.wheels.set(bend, modulation, i.active())
+    true
+}
+
+priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
+    for k in mut i.keys { return k.press(pitch, velocity, live) }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
@@ -142,6 +158,7 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
+    n.live = live
     n.gain = n.target_gain(sensitivity, level)
     i.notes.slots[slot] = n
     for a in mut i.analogs { a.start(slot, n, i.values) }
@@ -150,6 +167,12 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     for w in mut i.tables { wavetable_start(mut w, slot, n, i.values) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values) }
     true
+}
+
+/// When one holder lets go, the remaining holder determines whether the key follows the wheels.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for k in mut i.keys { k.hold_as(pitch, live) }
+    for n in mut i.notes.slots { if n.held && n.pitch == pitch { n.live = live } }
 }
 
 /// Releases this key, including earlier overlapping hits on a drum pad.
@@ -204,7 +227,23 @@ priv fn Instrument.loudness(i: Instrument) -> (f64, f64) {
 /// for a mono one. Drums use this recording for every sample layer unless you call `render_bank` instead.
 /// The synths ignore both. Call `silence` and let it end before passing another recording.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
-    for k in mut i.keys { return k.render(mut left, mut right, sample_l, sample_r) }
+    // Keyboards normally render the whole block. Split only while a wheel is moving.
+    for k in mut i.keys {
+        if left.len() != right.len() || left.len() > MAX_BLOCK || (sample_r.len() != 0 && sample_r.len() != sample_l.len()) { return false }
+        let done = 0u64
+        while done < left.len() {
+            if i.at == TICK {
+                i.at = 0
+                if i.values.wheels.moving() { i.values.wheels.advance() }
+            }
+            k.tune_live(i.values.wheels.offset)
+            let end = if i.values.wheels.moving() { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+            let _ = k.render(mut left[done..end], mut right[done..end], [], [])
+            i.at = if i.values.wheels.moving() { i.at + (end - done) } else { 0 }
+            done = end
+        }
+        return true
+    }
     render_block(mut i, mut left, mut right, sample_l, sample_r, [])
 }
 
@@ -246,6 +285,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
 priv fn Instrument.tick(mut i: Instrument) {
     i.at = 0
     i.values.tick()
+    if i.values.wheels.moving() { i.values.wheels.advance() }
     for w in mut i.tables { wavetable_tick(mut w, i.notes, i.values) }
     let (sensitivity, level) = i.loudness()
     for f in mut i.fm {
