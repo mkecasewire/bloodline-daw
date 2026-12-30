@@ -31,7 +31,7 @@ first clip, dragging from the list gives you the whole file again.
 
 ## Import a REAPER project
 
-**Save a copy of the current song first.** Import replaces it and clears the old undo history.
+Import makes a new song. The one you have open stays in **Songs…** in the project menu.
 
 1. Open the project menu and choose **Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
@@ -39,7 +39,7 @@ first clip, dragging from the list gives you the whole file again.
 2. Check the list of recordings and import notes. Use **Add recordings** or
    **Choose folder…** to supply missing files. Bloodline only looks among files you
    provide. When two files match equally well, choose the right one separately.
-3. Click **Import** to replace your song or **Cancel** to keep it. Missing recordings
+3. Click **Import**, or **Cancel** to go back. Missing recordings
    leave their clips out. If a file cannot be read, the preview returns so you can
    replace it or choose to skip it.
 

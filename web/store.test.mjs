@@ -109,16 +109,13 @@ test('open and ten minutes of edits keep versions, and naming one does not dupli
   assert.deepEqual(await s.project(), song('fourth'))
 })
 
-test('reusing an id after clearing and reloading cannot overwrite old audio, even for identical JSON', async () => {
+test('reusing an id cannot overwrite old audio, even for identical JSON', async () => {
   const env = browser()
   let s = await env.open()
   const bytes = song('same', [{ id: 1 }])
   await s.putSample(1, audio(1))
   await s.saveProject(bytes)
-  await s.clear()
-  s = await env.open()
-  assert.equal(await s.project(), undefined)
-  const [first] = await s.versions()
+  const first = { id: await s.keepVersion('first') }
   await s.putSample(1, audio(2))
   await s.saveProject(bytes)
   assert.deepEqual(await s.sample(1, first.id), audio(1))
@@ -162,12 +159,16 @@ test('random saves, restores and deletions retain exactly the recordings still i
   const files = (json) => JSON.parse(new TextDecoder().decode(json)).samples
   let current = song('start')
   await s.saveProject(current)
-  for (let step = 1; step <= 80; step++) {
+  // The audio each song needs, by its number.
+  const needs = new Map()
+  for (let step = 1; step <= 200; step++) {
     env.now += 1000
     const versions = await s.versions()
     const id = versions[pick(versions.length)]?.id
     const samples = files(current)
-    const action = pick(6)
+    const others = (await s.songs()).filter((x) => x.id !== s.song())
+    const other = others[pick(others.length)]?.id
+    const action = pick(10)
     if (action === 0 && id != null) {
       current = await s.readVersion(id)
       assert.equal(await s.restoreVersion(id), true)
@@ -175,9 +176,19 @@ test('random saves, restores and deletions retain exactly the recordings still i
       assert.equal(await s.deleteVersion(id), true)
     } else if (action === 2) {
       await s.keepVersion('take ' + step)
+    } else if (action === 6 && other) {
+      await s.openSong(other)
+      current = await s.project()
+    } else if (action === 7 && other) {
+      assert.equal(await s.deleteSong(other), true)
+      needs.delete(other)
+    } else if (action === 8) {
+      await s.copySong(s.song())
+      const copy = (await s.songs()).find((x) => x.changed === env.now && x.id !== s.song())
+      needs.set(copy.id, new Set(files(await s.readSong(copy.id)).map(({ name }) => name)))
     } else {
       if (action === 3) {
-        await s.clear()
+        await s.newSong()
         samples.length = 0
       }
       if (action === 4 && samples.length) {
@@ -199,7 +210,8 @@ test('random saves, restores and deletions retain exactly the recordings still i
     for (const { id } of await s.versions()) {
       for (const sample of files(await s.readVersion(id))) live.add(sample.name)
     }
-    assert.equal(env.audioCount(), live.size, `step ${step}`)
+    needs.set(s.song(), live)
+    assert.equal(env.audioCount(), new Set([...needs.values()].flatMap((names) => [...names])).size, `step ${step}`)
   }
   assert.deepEqual(env.messages, [])
 })
@@ -238,7 +250,7 @@ test('close after each request while restoring, deleting and starting over, then
     env.crash = step
     await s.restoreVersion(id)
     if (env.crash > 0) await s.deleteVersion(id)
-    if (env.crash > 0) await s.clear()
+    if (env.crash > 0) await s.newSong().catch(() => {})
     if (env.crash > 0) await s.putSample(1, audio(3))
     if (env.crash > 0) await s.saveProject(c)
     const crashed = env.crash <= 0
@@ -248,6 +260,7 @@ test('close after each request while restoring, deleting and starting over, then
       assert.deepEqual(await reopened.project(), c)
       assert.deepEqual(await reopened.sample(1), audio(3))
     }
+    await reopened.openSong(1)
     const versions = new Map()
     for (const { id } of await reopened.versions()) {
       versions.set(new TextDecoder().decode(await reopened.readVersion(id)), id)
@@ -275,13 +288,13 @@ test('the tab without the lock cannot create, erase or restore a version', async
   assert.equal(await other.keepVersion('blocked'), false)
   assert.equal(await other.deleteVersion(id), false)
   assert.equal(await other.restoreVersion(id), false)
-  await other.clear()
+  await other.newSong()
   assert.deepEqual(await s.project(), song('current'))
   assert.deepEqual(await s.readVersion(id), song('saved'))
   assert.equal((await s.versions()).length, 1)
 })
 
-test('an unreadable legacy save keeps its audio until the user starts over', async () => {
+test('an unreadable legacy save keeps its audio until the user deletes it', async () => {
   for (const text of ['{', '{"project":{"bpm":100,"clips":[],"tracks":[]}}']) {
     const bytes = new TextEncoder().encode(text)
     const env = browser({ project: new Map([['current', bytes]]), samples: new Map([[1, audio(1)]]) })
@@ -290,25 +303,58 @@ test('an unreadable legacy save keeps its audio until the user starts over', asy
     assert.equal(env.audioCount(), 1)
     s.protect()
     assert.equal(await s.saveProject(song('unwanted')), false)
-    await s.clear()
+    await s.newSong()
     assert.equal(await s.saveProject(song('new')), true)
+    assert.equal(env.audioCount(), 1)
+    assert.equal(await s.deleteSong(1), true)
     assert.equal(env.audioCount(), 0)
   }
 })
 
-test('a failed clear cannot let the next autosave overwrite a project without a backup', async () => {
+test('no room for a new song leaves the old one open', async () => {
   const env = browser()
   const s = await env.open()
   await s.saveProject(song('current'))
   env.quota = Infinity
-  await s.clear()
+  await assert.rejects(s.newSong(), { name: 'QuotaExceededError' })
   env.quota = 0
-  assert.equal(await s.saveProject(song('new')), false)
+  assert.equal(s.song(), 1)
   assert.deepEqual(await s.project(), song('current'))
-  await s.clear()
+  await s.newSong()
   assert.equal(await s.saveProject(song('new')), true)
-  const [v] = await s.versions()
-  assert.deepEqual(await s.readVersion(v.id), song('current'))
+  assert.deepEqual(await s.readSong(1), song('current'))
+})
+
+test('songs keep their own versions, names and sizes, and the last one opens by itself', async () => {
+  const env = browser()
+  let s = await env.open()
+  const sample = { id: 1, frames: 1, channels: 1 }
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('one', [sample]))
+  await s.keepVersion('kept')
+  await s.newSong()
+  env.now += 1000
+  assert.equal(await s.sample(1), undefined)
+  assert.deepEqual(await s.versions(), [])
+  await s.putSample(1, audio(2))
+  const two = song('two', [sample])
+  await s.saveProject(two)
+  assert.deepEqual(await s.songs(), [
+    { id: 2, name: 'two', changed: env.now, seconds: 5, bytes: two.length + 4 },
+    { id: 1, name: 'one', changed: env.now - 1000, seconds: 5, bytes: two.length + 4 },
+  ])
+  assert.equal(await s.renameSong(1, 'first'), true)
+  s = await env.open()
+  assert.equal(s.song(), 2)
+  assert.deepEqual(await s.sample(1), audio(2))
+  await s.openSong(1)
+  assert.deepEqual(await s.project(), song('first', [sample]))
+  assert.deepEqual(await s.sample(1), audio(1))
+  assert.deepEqual((await s.versions()).map(({ name }) => name), ['kept'])
+  // The open song stays.
+  assert.equal(await s.deleteSong(1), false)
+  assert.equal((await env.open()).song(), 1)
+  assert.deepEqual(env.messages, [])
 })
 
 test('without Web Locks, opening a tab leaves imports alone and stale writes fail', async () => {
@@ -368,7 +414,7 @@ test('undoing every edit before the next checkpoint leaves one version', async (
   assert.equal((await s.versions()).length, 1)
 })
 
-test('a project file replaces the project and audio with the same ids, whole or not at all', async () => {
+test('a project file becomes a song of its own with the same ids, whole or not at all', async () => {
   const mine = song('mine', [{ id: 1 }, { id: 2 }])
   const bytes = song('file', [{ id: 1 }, { id: 3 }])
   const { json, samples } = await unpackProject(await packProject(bytes, new Map([[1, audio(5)], [3, audio(6)]])))
@@ -389,8 +435,9 @@ test('a project file replaces the project and audio with the same ids, whole or 
     assert.deepEqual(await s.sample(2), opened ? undefined : audio(2))
     assert.deepEqual(await s.sample(3), opened ? audio(6) : undefined)
     if (opened) {
-      const old = (await s.versions()).at(-1)
-      assert.deepEqual(await s.sample(1, old.id), audio(1))
+      await s.openSong(1)
+      assert.deepEqual(await s.project(), mine)
+      assert.deepEqual(await s.sample(1), audio(1))
     } else assert.equal(env.audioCount(), 2)
     outcomes += opened ? 'new' : 'old '
   }
@@ -412,13 +459,12 @@ test('a recording too long for one stored value survives a reload, a project fil
   assert.ok(same(await s.sample(1)))
 
   const { json, samples } = await unpackProject(await packProject(await s.project(), new Map([[1, await s.sample(1)]])))
-  await s.clear()
   assert.equal(await s.openProject(json, samples), true)
   s = await env.open()
+  assert.equal(s.song(), 2)
   assert.ok(same(await s.sample(1)))
   assert.equal(env.audioCount(), 8)
-  // The first copy goes with the last version that used it, in all its pieces.
-  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(await s.deleteSong(1), true)
   assert.equal(env.audioCount(), 4)
   assert.ok(same(await s.sample(1)))
   await s.saveProject(song('empty'))

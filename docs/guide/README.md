@@ -21,13 +21,11 @@ on its own for a bar. You'll have a 12-second WAV to share.
 
 ## Before you start
 
-**Bloodline saves one project in this browser.** Clearing site data, starting a new project
-or loading the demo can erase it. If you already have a song open, [keep a copy](storage.md)
-before replacing it. To practise without disturbing that song, open Bloodline in a separate
-browser profile.
+**Bloodline saves your songs in this browser.** Clearing site data can erase them, so
+[keep a copy](storage.md) of a song that matters.
 
-Start with an empty song. If you're ready to replace an existing song, click its name at
-the top left and choose **New project**. Make the window large enough to see the controls
+Start with an empty song. If you already have one open, click its name at the top left and
+choose **New project**; the old one stays under **Songs…**. Make the window large enough to see the controls
 at the bottom when you select a clip.
 
 Use two WAV loops at **120 BPM** (beats per minute) in **4/4** (four beats per bar).

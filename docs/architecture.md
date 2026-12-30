@@ -336,6 +336,10 @@ app_demo(h, ids: [u32]) -> bool                  replaces the project with the d
 app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
+app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
+app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
+app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
+app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
@@ -374,7 +378,7 @@ app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effe
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
 app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
-app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
+app_file_ready(h)                                the host has a project file; asks first if the open one is not saved, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 ```
 
@@ -472,6 +476,36 @@ arrangement, by its button or the G key, and closes the mixer.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
+
+## Several songs
+
+`web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
+versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
+nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was
+used last. The database has version 3 only to shut out older pages, which would delete the audio of the other songs.
+
+- One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
+  over a reload in `sessionStorage`.
+- A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio.
+- A new project, the demo, a project file, a Live set and a REAPER project each get a song of their own, unless the open
+  one is empty. `switchSong` in `web/main.js` saves the open song, and stays with it if that or the next one fails.
+- Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
+  each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
+  bytes }] }`, the last changed first; opening a song closes the panel instead.
+- The app asks before it leaves a project only when the host says it is not saved.
+
+## Earlier versions
+
+Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
+a version and `53` deletes one after confirmation. Restore and delete take the version id. The host answers
+`app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
+The host formats the local date and time. A read-only tab shows the list without controls for changing it.
+
+In a writable tab, save pending edits before naming a version. If saving fails, stop.
+Refuse restoration during a take. Otherwise, validate the saved bytes on a temporary surface, save the current
+project, stop playback, cancel the clip tool and drop cached samples. The store keeps the outgoing version while switching the project and its audio links together.
+Only load the new project after the transaction succeeds. Send a whole plan even on failure so the engine fetches
+the right recordings again, including any whose sample ids were reused.
 
 ## The note editor
 

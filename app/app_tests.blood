@@ -723,12 +723,18 @@ test "menus open, act and close with Escape or a click elsewhere" {
     assert r.m.menu is .None && r.m.grid is .Bar
 }
 
-test "a project with tracks is only replaced after a question" {
+test "only a project the browser could not save is left after a question" {
     let r = Rig.new()
+    r.m.host.save = 2
     on(mut r.m, .Demo, ui.Cmds.new())
     assert r.m.menu == (Menu.Replace { demo: true }) && r.m.effects.is_empty()
     on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
-    assert r.m.song.project().tracks.is_empty() && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    // The host starts the new song once it has saved this one.
+    assert clips(r) == START
+    r.m.host.save = 0
+    on(mut r.m, .Demo, ui.Cmds.new())
+    assert r.m.effects.len() == 2 && r.m.effects[1].0 == 6
 }
 
 test "a project file opens at once only when nothing would be lost" {
@@ -738,6 +744,9 @@ test "a project file opens at once only when nothing would be lost" {
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
+    app_file_ready(h)
+    assert app_effect(h) == 26
+    app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
     assert app_effect(h) == 0
     app_file_saved(h, app_revision(h))
@@ -1538,7 +1547,7 @@ test "heights stay with their tracks, and undo leaves them alone" {
     r.key(CTRL, 122.0)
     r.key(ALT, 116.0)
     assert heights(r) == "A27 B150 Track 366 "
-    on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
+    r.m.reset_view()
     assert r.m.heights.is_empty()
 }
 
@@ -1995,6 +2004,173 @@ test "removing unused files asks first and protects the song and its history" {
     assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
     assert r.m.notice.contains("Kept 1")
     assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
+
+test "the project menu asks for earlier versions and Escape returns to the song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    assert r.controls("Earlier versions…").len() == 1
+    r.press_button("Earlier versions…")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+}
+
+priv fn Rig.versions(mut r: Rig, writable: bool) {
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..7 {
+        rows.push("{\"id\":${40-i},\"name\":\"Mix ${i}\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":${writable},\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "versions page by date and ask before deleting the displayed version" {
+    let r = Rig.new()
+    r.versions(true)
+    assert r.controls("Restore").len() == 6
+    let (_, y, _, h) = r.control("Close")
+    assert y + h <= (r.m.h + 390.0) / 2.0
+    r.press_button("Older")
+    assert r.controls("Restore").len() == 1
+    r.press_button("Delete…")
+    assert r.m.effects.len() == 1
+    r.press_button("Cancel")
+    assert r.controls("Delete version").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete version")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (53, 34.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .Versions && clips(r) == START
+}
+
+test "restore uses the version id and the newest version comes first" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Restore")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (52, 40.0)
+    assert r.m.versions.busy && clips(r) == START
+}
+
+test "keeping a version needs a name and Enter submits it" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Keep this version")
+    assert r.m.effects.len() == 1
+    r.press_button("Version name")
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (51, 0.0)
+    assert r.m.versions.field.value == "Bridge"
+}
+
+test "a read-only tab can page through versions but cannot change history" {
+    let r = Rig.new()
+    r.versions(false)
+    assert r.controls("Restore").is_empty() && r.controls("Delete…").is_empty()
+    assert r.controls("Keep this version").is_empty()
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Close")
+    assert r.m.menu is .None && r.m.effects.len() == 1
+}
+
+test "malformed version lists and ids that cannot round trip are refused" {
+    let r = Rig.new()
+    r.versions(false)
+    assert !r.m.show_versions([255])
+    assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
+    r.redraw()
+    assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+priv fn Rig.songs(mut r: Rig) {
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    let rows: Vec<str> = []
+    for i in 0..7 { rows.push("{\"id\":${20-i},\"name\":\"Song ${i}\",\"changed\":\"09:41\",\"seconds\":90,\"bytes\":2500000}") }
+    assert r.m.show_songs(std.bytes.of_str("{\"open\":20,\"rows\":[${std.text.join(rows, ",")}]}"))
+    r.redraw()
+}
+
+test "songs are listed by page, and the open one cannot be opened or deleted" {
+    let r = Rig.new()
+    r.songs()
+    assert asked(mut r) == "158:0"
+    assert r.controls("Copy").len() == 6 && r.controls("Open").len() == 5 && r.controls("Delete…").len() == 5
+    r.press_button("Older")
+    r.press_button("Open")
+    assert asked(mut r) == "159:14" && r.m.songs.busy && clips(r) == START
+    r.key(0, 27.0)
+    assert r.m.menu is .Songs
+}
+
+test "deleting a song asks first" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Delete…")
+    r.press_button("Cancel")
+    assert asked(mut r) == "" && r.controls("Delete song").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete song")
+    assert asked(mut r) == "162:14"
+}
+
+test "another song is renamed in the list, and the open one in the bar" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Rename…")
+    assert r.m.songs.field.value == "Song 6"
+    r.m.songs.field.set(" ")
+    r.press_button("Save name")
+    assert asked(mut r) == ""
+    r.m.songs.field.set("Night")
+    r.press_button("Save name")
+    assert asked(mut r) == "161:14" && r.m.songs.field.value == "Night"
+    let q = Rig.new()
+    q.songs()
+    on(mut q.m, .Song { action: .Rename { id: 20 } }, ui.Cmds.new())
+    assert q.m.menu is .None && q.m.edit.is_some()
+}
+
+test "a damaged list of songs is refused, and a take keeps its song open" {
+    let r = ready()
+    r.songs()
+    assert !r.m.show_songs([255])
+    assert !r.m.show_songs(std.bytes.of_str("{\"open\":1,\"rows\":[{\"id\":0,\"name\":\"\",\"changed\":\"\",\"seconds\":0,\"bytes\":0}]}"))
+    r.key(0, 27.0)
+    r.push("Record")
+    r.m.transport(1.5, true)
+    let _ = asked(mut r)
+    r.songs()
+    on(mut r.m, .Song { action: .Load { id: 14 } }, ui.Cmds.new())
+    assert asked(mut r) == "158:0" && r.m.notice == "Stop recording before you open another project."
+}
+
+test "restoring an earlier version is refused while a take is in progress" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    r.m.transport(1.5, true)
+    r.redraw()
+    r.versions(true)
+    assert asked(mut r) == "50:0"
+    r.press_button("Restore")
+    assert asked(mut r) == "" && r.m.taking() && !r.m.versions.busy
+    assert r.m.notice == "Stop recording before you open another project."
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0"
 }
 
 // Recording, with the test in the place of the host.

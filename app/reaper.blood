@@ -119,7 +119,7 @@ priv fn draw_reaper(mut v: ui.View<Msg>, m: Model, x: ReaperImport) {
             }
             if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
             let warning = if x.importing { "Reading the recordings. Press Escape to cancel." }
-                else { "Import replaces the open project. Undo cannot restore it. Missing recordings are skipped." }
+                else { "Import makes a new song. The open one stays in Songs. Missing recordings are skipped." }
             write(mut v, warning, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
             if pages > 1 {
                 let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }

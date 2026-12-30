@@ -81,6 +81,8 @@ const EFFECT = {
   useKeys: 169,
   useMidi: 170,
 }
+const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -116,8 +118,12 @@ let planFrame = 0
 let saveTimer = 0
 // The project file to open once the app agrees, and a token while its contents replace the stored project.
 let projectFile = null
-let opening = null
 let jobs = Promise.resolve()
+// While another song or version takes the place of the open one.
+let restoring = false
+// Audio that waits in the app for the song it will belong to, which is not the open one.
+const strays = new Set()
+let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
 let updateText = ''
@@ -203,13 +209,31 @@ let appFailed = false
 let exporting = false
 let openingError
 const loading = editor().catch(error => ({ error }))
+// This tab goes back to its own song after a reload, whatever other tabs opened since.
+const tab = {
+  get song() {
+    try {
+      return Number(sessionStorage.getItem('song')) || undefined
+    } catch {
+      return undefined
+    }
+  },
+  set song(id) {
+    try {
+      sessionStorage.setItem('song', id)
+    } catch (error) {
+      console.warn('This tab does not remember its song.', error)
+    }
+  },
+}
 const store = await openStore((text, error) => {
   show(text)
   if (error) {
     if (ui) storageProblem(error)
     else openingError = error
   }
-})
+}, Date.now, tab.song)
+tab.song = store.song()
 const binary = await loading
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
@@ -229,7 +253,7 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -412,6 +436,7 @@ function selectPreview() {
 }
 
 function update() {
+  if (restoring) return
   selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   livePlay.setTrack(ui.exports.app_live_track(ui.handle))
@@ -432,6 +457,8 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
+  if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
     case EFFECT.trimClip: {
@@ -510,9 +537,7 @@ function perform(effect, argument) {
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.newProject:
-      opening = null
-      audio.dropSamples()
-      return store.clear()
+      return enqueue(newSong)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
@@ -701,6 +726,17 @@ function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
 }
 
+/** The open song as JSON, without the audio that waits for another one. */
+function songJson() {
+  const json = projectJson(ui.handle)
+  if (!strays.size || !json.length) return json
+  return withHiddenApp((app) => {
+    loadInto(app, json)
+    for (const id of strays) ui.exports.app_import_cancel(app, id)
+    return projectJson(app)
+  })
+}
+
 function validView(view) {
   return [view?.zoom, view?.left, view?.top].every(Number.isFinite) && view.zoom > 0 && view.left >= 0 && view.top >= 0
 }
@@ -708,33 +744,33 @@ function validView(view) {
 function saveBeforeLeaving() {
   saveNow()
   // Moving the view alone doesn't change the project revision or start the save timer.
-  if (!ui || appFailed || opening || !store.writable()) return
+  if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }
 
-function saveNow() {
-  // While a file is being opened, the old project must not be written over it.
-  if (!saveTimer || opening || appFailed) return
+async function saveNow(force = false) {
+  // While another song is being opened, only the switch itself saves: the app and the store may be at different songs.
+  if ((force !== true && (!saveTimer || restoring)) || appFailed) return false
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
   let json
   try {
-    json = projectJson(ui.handle)
+    json = songJson()
   } catch (error) {
     onAppError(error)
-    return
+    return false
   }
   // Empty when the app is already closed.
-  if (!json.length) return
+  if (!json.length) return false
   pendingSaves++
-  store.saveProject(json).then((ok) => {
-    // A newer save can be queued in the store even after its timer fired.
-    pendingSaves--
-    if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
-  })
+  const ok = await store.saveProject(json)
+  // A newer save can be queued in the store even after its timer fired.
+  pendingSaves--
+  if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  return ok
 }
 
 function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
@@ -978,23 +1014,23 @@ async function loadDemo() {
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
-  const ids = []
+  const samples = new Map()
   try {
     const rate = audio.sampleRate()
     const loops = await synthesise(rate)
-    for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
-    if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
+    for (const [i, channels] of loops.entries()) await importStray(samples, DEMO_LOOPS[i], { rate, channels })
+    const ids = Uint32Array.from(samples.keys())
+    if (!(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => exports.app_demo(handle, ptr, length))))) {
       throw Error('the app refused it')
     }
-    loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-    for (const id of ids) exports.app_import_cancel(handle, id)
     throw Error(`The demo song did not load: ${error.message}.`)
   } finally {
+    cancelStrays(samples)
     status('')
   }
 }
@@ -1114,7 +1150,7 @@ async function findAudio(search) {
   ui.wake()
 }
 
-/** Decodes and converts the audio that was found, then replaces the project with the set. */
+/** Decodes and converts the audio that was found, then opens the set as a new song. */
 function buildLiveSet() {
   return buildSet(liveSet, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
@@ -1142,8 +1178,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
           const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
-          ids[i] = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, played)
-          samples.set(ids[i], played)
+          ids[i] = await importStray(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
         }
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error
@@ -1154,16 +1189,14 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
-    if (cancelled() || handle !== ui.handle || !lend(exports, [ids], (ptr, length) => build(handle, ptr, length))) {
+    if (cancelled() || !(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))))) {
       throw Error(problem)
     }
-    for (const [id, sample] of samples) store.putSample(id, sample)
-    ui.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-    for (const id of samples.keys()) exports.app_import_cancel(handle, id)
     if (!cancelled()) throw error
   } finally {
+    cancelStrays(samples)
     status('')
   }
 }
@@ -1300,22 +1333,14 @@ async function openProjectFile(file) {
     if (!json) throw Error(`${file.name} was not opened. It is damaged, or made by a different version of Bloodline.`)
     const ids = [...savedSampleIds(json)]
     const samples = new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)]))
-    saveNow()
-    const mine = (opening = {})
-    const stored = await store.openProject(json, samples, (count, total) => {
-      status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
+    const stored = await switchSong(async () => {
+      const stored = await store.openProject(json, samples, (count, total) => {
+        status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
+      })
+      if (stored) replaceSong(json)
+      return stored
     })
-    // The user started a new project in the meantime.
-    if (opening !== mine) return
-    opening = null
-    if (!stored) return saveNow()
-    audio.stop()
-    audio.seek(0)
-    audio.dropSamples()
-    // Without the empty project in between, opening the same arrangement again would look like no change, and the
-    // engine would not get its audio back.
-    loadInto(ui.handle, withHiddenApp(projectJson))
-    loadInto(ui.handle, json)
+    if (!stored) return
     ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     const missing = ids.length - samples.size
     if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
@@ -1553,3 +1578,174 @@ addEventListener(
   },
   { capture: true, passive: false },
 )
+
+// Project versions. Flush an edit even when its autosave timer has not fired yet.
+async function saveCurrent() {
+  if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
+}
+
+async function keepCurrent(name) {
+  // Demo and Live imports can still run in memory when this tab cannot save.
+  if (!store.writable()) return
+  await saveCurrent()
+  if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
+}
+
+async function versions(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === VERSIONS.restore) {
+      await restore(id)
+      return
+    }
+    if (effect === VERSIONS.keep) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
+      await keepCurrent(new TextDecoder().decode(name))
+    }
+    if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
+  ui.wake()
+}
+
+// A pending engine update must not start uploading the old recordings while their IDs change.
+function enginePlan(material) {
+  if (restoring) return new Float64Array()
+  const plan = readPlan(forceWhole ? 0 : material)
+  forceWhole = false
+  return plan
+}
+
+/**
+ * Lets `enter` open something else in the store and in the app, with the sound off and the open song saved. Nothing else
+ * is saved meanwhile.
+ */
+async function switchSong(enter) {
+  if (take) throw Error('Stop recording before you open another project.')
+  restoring = true
+  try {
+    if (store.writable()) await saveCurrent()
+    audio.stop()
+    audio.seek(0)
+    clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
+    audio.preview.select(0)
+    audio.dropSamples()
+    // What was wrong with the song before does not matter for the next one.
+    lines.clear()
+    drawNotice()
+    sendHostState(SAVE.saving)
+    const done = await enter()
+    clearTimeout(saveTimer)
+    saveTimer = 0
+    revision = ui.exports.app_revision(ui.handle)
+    // Unless `enter` saved something, which has told the app how that went.
+    if (saveState === SAVE.saving) sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
+    return done
+  } finally {
+    tab.song = store.song()
+    restoring = false
+    forceWhole = true
+    syncPlugins()
+    audio.planChanged()
+    ui.wake()
+  }
+}
+
+/** Shows another project in the app. */
+function replaceSong(json = withHiddenApp(projectJson)) {
+  // Without the empty project in between, opening the same arrangement again would look like no change.
+  return loadInto(ui.handle, withHiddenApp(projectJson)) && loadInto(ui.handle, json)
+}
+
+async function restore(id) {
+  const preview = await store.readVersion(id)
+  if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
+    throw Error('This version cannot be opened. Your project is unchanged.')
+  }
+  await switchSong(async () => {
+    if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
+    if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
+  })
+}
+
+// Several songs. The store keeps them; the app shows the list.
+
+function newSong() {
+  return switchSong(async () => {
+    await store.newSong()
+    replaceSong()
+  })
+}
+
+async function openSong(id) {
+  const json = await store.readSong(id)
+  if (!json || !withHiddenApp((app) => loadInto(app, json))) {
+    throw Error('This song cannot be opened. The one you have open is unchanged.')
+  }
+  await switchSong(async () => {
+    await store.openSong(id)
+    replaceSong(await store.project())
+  })
+}
+
+/** Imports audio for a song that is still being put together. */
+async function importStray(samples, name, sample) {
+  const id = await importSample(name, sample)
+  strays.add(id)
+  samples.set(id, sample)
+  return id
+}
+
+function cancelStrays(samples) {
+  for (const id of samples.keys()) {
+    if (strays.delete(id) && !appFailed) ui.exports.app_import_cancel(ui.handle, id)
+  }
+}
+
+/** Starts a new song and lets `build` make it in the app from these samples. False, with the old song open, if it cannot. */
+function buildSong(samples, build) {
+  return switchSong(async () => {
+    const before = store.song()
+    await store.newSong()
+    if (!build()) {
+      await store.openSong(before)
+      return false
+    }
+    for (const [id, sample] of samples) {
+      strays.delete(id)
+      store.putSample(id, sample)
+    }
+    // Reported by the store. The song stays open and is saved again after the next change.
+    await saveNow(true)
+    return true
+  })
+}
+
+async function songs(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === SONGS.open) return await openSong(id)
+    if (effect === SONGS.copy) {
+      if (id === store.song() && store.writable()) await saveCurrent()
+      await store.copySong(id)
+    }
+    const inUse = 'That song is open in another tab. Close it there first.'
+    if (effect === SONGS.rename) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_song_name(handle, ptr, n))
+      if (!(await store.renameSong(id, new TextDecoder().decode(name)))) throw Error(inUse)
+    }
+    if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
+    // The list shows the last saved name and length.
+    if (effect === SONGS.list) await saveNow()
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.songs()).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
+  ui.wake()
+}
