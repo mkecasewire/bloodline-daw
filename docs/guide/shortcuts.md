@@ -55,6 +55,7 @@ For a whole track, click its name on the right.
 | Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. |
 | Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
 | Ctrl+D | Duplicate the selected clips, time range or track. |
+| Ctrl+Shift+D | Duplicate the selected clips or time range as linked copies, which change together. |
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
 | Left or Right | Go to the previous or next clip on the track. Hold Shift to select it too. |

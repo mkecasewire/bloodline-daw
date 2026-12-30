@@ -1,0 +1,494 @@
+/// "Remove a sound…": takes one noise out of a drawn shape, or a tone with its overtones, and leaves the rest alone.
+namespace repair
+
+/// What to take out. Points are pairs of a frame, which may lie between two, and a frequency in Hz.
+pub struct Patch {
+    pub points: Vec<(f64, f64)>
+    /// The overtones of a tone that follows the points, 1 for the tone itself. Without any the points are the corners of an area.
+    pub partials: Vec<u32> = []
+    /// What is left of the sound, from 0 to 1. `.None` fills the place from what is around it.
+    pub gain: Option<f64> = .None
+}
+
+/// How a removal went.
+@derive(Copy, Eq)
+pub enum Painted { Done, Refused, TooLarge }
+
+/// A tone that was found: where it goes, and which of its overtones are there.
+pub struct Tone {
+    pub points: Vec<(f64, f64)>
+    pub partials: Vec<u32>
+}
+
+// Numbers held for one channel: about 200 MB for two.
+priv const MOST_CELLS: u64 = 12_000_000
+// Windows on either side that say what belongs into the gap.
+priv const AROUND: u64 = 8
+priv const MOST_PARTIALS: u32 = 32
+
+// The spectra of consecutive windows, `bins` numbers from the bin `low` on for each.
+priv struct Frames {
+    count: u64
+    bins: u64
+    re: Vec<f32>
+    im: Vec<f32>
+}
+
+priv fn hann(n: u64) -> Vec<f32> {
+    let w = Vec.filled<f32>(n, 0.0)
+    for i in 0..n { w[i] = (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
+    w
+}
+
+priv fn power_of_two(least: f64) -> u64 {
+    let n: u64 = 256
+    while n.to_f64() < least { n *= 2 }
+    n
+}
+
+// The window around frame `centre`, with silence beyond both ends of the audio.
+priv fn window_at(mut bins: Spectrum, x: [f32], window: [f32], centre: i64) {
+    let start = centre - (window.len() / 2).to_i64()
+    if start >= x.len().to_i64() { analyse(mut bins, x[x.len()..], window, 0) }
+    else if start < 0 { analyse(mut bins, x, window, std.num.min((-start).to_u64(), window.len())) }
+    else { analyse(mut bins, x[start.to_u64()..], window, 0) }
+}
+
+priv fn wrap(x: f64) -> f64 { x - std.f64.TAU * std.f64.round(x / std.f64.TAU) }
+
+// The frequencies that the patch covers at frame `t`, as pairs from low to high.
+priv fn covers(p: Patch, t: f64, slack: f64, mut out: Vec<(f64, f64)>) {
+    out.clear()
+    let n = p.points.len()
+    if !p.partials.is_empty() {
+        let i: u64 = 0
+        while i + 1 < n && p.points[i + 1].0 < t { i += 1 }
+        let (a, f) = p.points[i]
+        let (b, g) = p.points[std.num.min(i + 1, n - 1)]
+        let hz = if b > a { f + (g - f) * std.f64.clamp((t - a) / (b - a), 0.0, 1.0) } else { f }
+        for k in p.partials { out.push((hz * k.to_f64() - slack, hz * k.to_f64() + slack)) }
+        return
+    }
+    // Where the outline crosses this moment. Between the first and second crossing is inside, and so on.
+    let cuts: Vec<f64> = []
+    for i in 0..n {
+        let (a, f) = p.points[i]
+        let (b, g) = p.points[(i + 1) % n]
+        if (a <= t) == (b <= t) { continue }
+        let hz = f + (g - f) * (t - a) / (b - a)
+        let at = cuts.len()
+        cuts.push(hz)
+        while at > 0 && cuts[at - 1] > hz { cuts[at] = cuts[at - 1]; at -= 1 }
+        cuts[at] = hz
+    }
+    let i: u64 = 0
+    while i + 1 < cuts.len() { out.push((cuts[i], cuts[i + 1])); i += 2 }
+}
+
+/// Takes the patch out of the audio. Frames more than 5 ms before or after it keep every bit. For filling, pass at least
+/// 0.75 s of audio on either side, as far as there is any.
+pub fn Sample.paint_out(mut s: Sample, p: Patch) -> Painted {
+    let len = s.left.len()
+    let rate = s.rate.to_f64()
+    if !valid(s) || s.left.is_empty() || p.points.len() < 2 || p.points.len() > 4096 || p.partials.len() > MOST_PARTIALS.to_u64() { return .Refused }
+    if p.partials.any({ k => k == 0 || k > MOST_PARTIALS }) || (p.partials.is_empty() && p.points.len() < 3) { return .Refused }
+    if p.gain is .Some(g) && !(g >= 0.0 && g <= 1.0) { return .Refused }
+    let (from, to, low, high) = (p.points[0].0, p.points[0].0, p.points[0].1, p.points[0].1)
+    let last = from
+    for (t, hz) in p.points {
+        if !(t >= 0.0 && t <= len.to_f64() && hz >= 0.0 && hz <= rate) || (!p.partials.is_empty() && t < last) { return .Refused }
+        last = t
+        from = std.f64.min(from, t)
+        to = std.f64.max(to, t)
+        low = std.f64.min(low, hz)
+        high = std.f64.max(high, hz)
+    }
+    if to - from < 1.0 { return .Refused }
+
+    // Longer windows tell tones apart, shorter ones keep to the moment.
+    let long = !p.partials.is_empty() || (p.gain is .None && to - from > rate * 0.06)
+    let least = if long { rate / 12.0 } else { rate / 25.0 }
+    let n = power_of_two(std.f64.clamp(if p.partials.is_empty() { rate * 6.0 / std.f64.max(1.0, high - low) } else { 0.0 }, least, rate / 6.0))
+    let bin = rate / n.to_f64()
+    let half = n / 2
+    let hop = n / 4
+    let slack = 4.0 * bin
+    if !p.partials.is_empty() {
+        let top = 1u32
+        for k in p.partials { top = std.num.max(top, k) }
+        low = std.f64.max(0.0, low - slack)
+        high = high * top.to_f64() + slack
+    }
+
+    // Window j is centred on frame (first + j) * hop. Those that touch the patch, with the ones around them.
+    let first = std.f64.floor((from - half.to_f64()) / hop.to_f64()).to_i64() - AROUND.to_i64()
+    let end = std.f64.ceil((to + half.to_f64()) / hop.to_f64()).to_i64() + AROUND.to_i64() + 1
+    let count = (end - first).to_u64()
+    // Two bins more on each side show the neighbours in pitch.
+    let base = std.num.max(2, std.num.min(half, std.f64.floor(low / bin).to_u64())) - 2
+    let bins = std.num.min(half, std.f64.ceil(high / bin).to_u64() + 2) - base + 1
+    if count * bins > MOST_CELLS { return .TooLarge }
+
+    // Every moment of the patch counts in all windows that hear it, so nothing of it is left at its edges.
+    let marked = Vec.filled<bool>(count * bins, false)
+    let spans: Vec<(f64, f64)> = []
+    let fine = std.f64.max(1.0, hop.to_f64() / 16.0)
+    let moments = std.f64.ceil((to - from) / fine).to_u64()
+    for m in 0..moments {
+        let t = from + (to - from) * (m.to_f64() + 0.5) / moments.to_f64()
+        covers(p, t, slack, mut spans)
+        let j0 = std.f64.floor((t - half.to_f64()) / hop.to_f64()).to_i64() + 1 - first
+        for (lo, hi) in spans {
+            if hi < 0.0 || lo > rate / 2.0 { continue }
+            let k0 = std.num.min(half, std.f64.ceil(std.f64.max(0.0, lo) / bin).to_u64())
+            let k1 = std.num.min(half, std.f64.floor(hi / bin).to_u64())
+            if k1 < k0 { k0 = std.num.min(half, std.f64.round((lo + hi) / 2.0 / bin).to_u64()); k1 = k0 }
+            for j in std.num.max(j0, 0).to_u64()..std.num.min(count, (j0 + 4).to_u64()) {
+                for k in std.num.max(k0, base)..std.num.min(k1 + 1, base + bins) { marked[j * bins + k - base] = true }
+            }
+        }
+    }
+
+    let window = hann(n)
+    let plan = Plan { n, hop, first, base, from, to, rate }
+    paint_channel(mut s.left, plan, window, marked, count, bins, p.gain)
+    if !s.right.is_empty() { paint_channel(mut s.right, plan, window, marked, count, bins, p.gain) }
+    .Done
+}
+
+@derive(Copy)
+priv struct Plan { n: u64, hop: u64, first: i64, base: u64, from: f64, to: f64, rate: f64 }
+
+priv fn paint_channel(mut x: [f32], plan: Plan, window: [f32], marked: [bool], count: u64, bins: u64, gain: Option<f64>) {
+    let Plan { n, hop, first, base, from, to, rate } = plan
+    let half = n / 2
+    let full = spectrum(n)
+    let old = Frames { count, bins, re: Vec.filled(count * bins, 0.0), im: Vec.filled(count * bins, 0.0) }
+    for j in 0..count {
+        window_at(mut full, x, window, (first + j.to_i64()) * hop.to_i64())
+        for k in 0..bins {
+            old.re[j * bins + k] = full.re[base + k]
+            old.im[j * bins + k] = full.im[base + k]
+        }
+    }
+    // Changes only, so that what is not in the patch does not even pass through a rounding.
+    let new = Frames { count, bins, re: Vec.filled(count * bins, 0.0), im: Vec.filled(count * bins, 0.0) }
+    match gain {
+        .Some(g) => for i in 0..marked.len() { if marked[i] {
+            new.re[i] = (old.re[i].to_f64() * (g - 1.0)).to_f32()
+            new.im[i] = (old.im[i].to_f64() * (g - 1.0)).to_f32()
+        } }
+        .None => {
+            // Windows that reach beyond the audio say nothing about the sound around the patch.
+            let whole = Vec.filled<bool>(count, false)
+            for j in 0..count {
+                let c = (first + j.to_i64()) * hop.to_i64()
+                whole[j] = c >= half.to_i64() && c + half.to_i64() <= x.len().to_i64()
+            }
+            fill_in(old, mut new, marked, whole)
+        }
+    }
+
+    let fade = std.f64.max(1.0, std.f64.round(rate * 0.005))
+    let start = std.f64.max(0.0, std.f64.floor(from - fade)).to_u64()
+    let stop = std.num.min(x.len(), std.f64.ceil(to + fade).to_u64())
+    let change = Vec.filled<f64>(stop - start, 0.0)
+    for j in 0..count {
+        if !marked[j * bins..(j + 1) * bins].any({ v => v }) { continue }
+        for v in mut full.re { v = 0.0 }
+        for v in mut full.im { v = 0.0 }
+        for k in 0..bins {
+            let (at, i) = (base + k, j * bins + k)
+            full.re[at] = new.re[i]
+            full.im[at] = if at == 0 || at == half { 0.0 } else { new.im[i] }
+            if at > 0 && at < half {
+                full.re[n - at] = new.re[i]
+                full.im[n - at] = -new.im[i]
+            }
+        }
+        audio.ifft_radix2_inplace(mut full.re, mut full.im, n)
+        let begin = (first + j.to_i64()) * hop.to_i64() - half.to_i64()
+        for i in 0..n {
+            let at = begin + i.to_i64() - start.to_i64()
+            // Squared Hann windows a quarter apart add up to 1.5.
+            if at >= 0 && at < change.len().to_i64() { change[at.to_u64()] += (full.re[i] * window[i]).to_f64() / 1.5 }
+        }
+    }
+    for i in 0..change.len() {
+        let t = (start + i).to_f64()
+        let away = std.f64.max(0.0, std.f64.max(from - t, t - to)) / fade
+        if away >= 1.0 || change[i] == 0.0 { continue }
+        let weight = 0.5 + 0.5 * std.f64.cos(std.f64.PI * away)
+        x[start + i] = (clean(x[start + i]).to_f64() + weight * change[i]).to_f32()
+    }
+}
+
+/// One bin beside a gap: how strong it is and, if it holds a steady tone, the phase of the nearest window and how far it turns
+/// from one window to the next.
+@derive(Copy)
+priv struct Side { level: f64 = 0.0, there: bool = false, tone: bool = false, phase: f64 = 0.0, turn: f64 = 0.0 }
+
+// Reads up to `AROUND` windows of bin `k` from window `at` on, away from the gap.
+priv fn side(f: Frames, marked: [bool], whole: [bool], k: u64, at: i64, back: bool) -> Side {
+    let ix: [u64; 8] = [0u64; 8]
+    let n: u64 = 0
+    let j = at
+    while n < AROUND && j >= 0 && j < f.count.to_i64() {
+        let i = j.to_u64()
+        if !whole[i] || marked[i * f.bins + k] { break }
+        ix[n] = i * f.bins + k
+        n += 1
+        j += if back { -1 } else { 1 }
+    }
+    if n == 0 { return Side {} }
+    let powers: [f64; 8] = [0.0f64; 8]
+    for i in 0..n {
+        let p = f.re[ix[i]].to_f64() * f.re[ix[i]].to_f64() + f.im[ix[i]].to_f64() * f.im[ix[i]].to_f64()
+        let q = i
+        while q > 0 && powers[q - 1] > p { powers[q] = powers[q - 1]; q -= 1 }
+        powers[q] = p
+    }
+    // The median, so that a hit just beside the gap does not ring on through it.
+    let out = Side { there: true, level: (powers[(n - 1) / 2] + powers[n / 2]) / 2.0 }
+    if n < AROUND || out.level < 1.0e-14 { return out }
+    // Overlapping windows of noise resemble each other too. A tone also does over a whole window.
+    let (re, im, size) = turning(f, ix, 1)
+    let (far_re, far_im, far) = turning(f, ix, 4)
+    if std.f64.hypot(re, im) < 0.97 * size || std.f64.hypot(far_re, far_im) < 0.9 * far { return out }
+    out.tone = true
+    out.phase = std.f64.atan2(f.im[ix[0]].to_f64(), f.re[ix[0]].to_f64())
+    out.turn = std.f64.atan2(if back { im } else { -im }, re)
+    out
+}
+
+// How bin values turn from each window to the one `lag` nearer to the gap, and the most this sum could be.
+priv fn turning(f: Frames, ix: [u64], lag: u64) -> (f64, f64, f64) {
+    let (re, im, size) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..ix.len() - lag {
+        let (a, b) = (f.re[ix[i]].to_f64(), f.im[ix[i]].to_f64())
+        let (c, d) = (f.re[ix[i + lag]].to_f64(), f.im[ix[i + lag]].to_f64())
+        re += a * c + b * d
+        im += b * c - a * d
+        size += std.f64.sqrt((a * a + b * b) * (c * c + d * d))
+    }
+    (re, im, size)
+}
+
+// Brings each gap down to the level between its two sides. Steady tones on both sides go on through it.
+priv fn fill_in(old: Frames, mut new: Frames, marked: [bool], whole: [bool]) {
+    let bins = old.bins
+    // The gaps of the bin below, with how far their phases were off and how strong they are.
+    let below: Vec<(u64, f64, f64)> = []
+    for k in 0..bins {
+        let here: Vec<(u64, f64, f64)> = []
+        let a: u64 = 0
+        while a < old.count {
+            if !marked[a * bins + k] { a += 1; continue }
+            let b = a
+            while b < old.count && marked[b * bins + k] { b += 1 }
+            let before = side(old, marked, whole, k, a.to_i64() - 1, true)
+            let after = side(old, marked, whole, k, b.to_i64(), false)
+            let steps = (b - a + 1).to_f64()
+            let apart = wrap(after.turn - before.turn)
+            let joined = before.tone && after.tone && apart.abs() < 0.3
+            let off: f64 = 0.0
+            if joined {
+                off = wrap(after.phase - before.phase - steps * (before.turn + apart / 2.0))
+                // Neighbouring bins of one tone must correct their phases the same way round.
+                for (at, other, level) in below { if at == a && level > 0.001 * before.level { off = other + wrap(off - other) } }
+                here.push((a, off, before.level))
+            }
+            for j in a..b {
+                let i = j * bins + k
+                let m = (j - a + 1).to_f64()
+                let level = if before.there && after.there {
+                    let (p, q) = (std.f64.max(before.level, 1.0e-16), std.f64.max(after.level, 1.0e-16))
+                    p * std.f64.pow(q / p, m / steps)
+                } else if before.there { before.level } else if after.there { after.level } else { beside(old, marked, j, k) }
+                let (re, im) = (old.re[i].to_f64(), old.im[i].to_f64())
+                let now = re * re + im * im
+                let early = m < steps / 2.0
+                let tone = joined || (before.tone && (early || !after.tone)) || (after.tone && (!early || !before.tone))
+                if now <= 2.0 * level && !(tone && now < 0.5 * level) { continue }
+                if tone {
+                    let phase = if joined { before.phase + m * before.turn + m * m / (2.0 * steps) * apart + off * m / steps }
+                        else if before.tone && (early || !after.tone) { before.phase + m * before.turn }
+                        else { after.phase - (steps - m) * after.turn }
+                    let size = std.f64.sqrt(level)
+                    new.re[i] = (size * std.f64.cos(phase) - re).to_f32()
+                    new.im[i] = (size * std.f64.sin(phase) - im).to_f32()
+                } else {
+                    let g = std.f64.sqrt(level / now) - 1.0
+                    new.re[i] = (re * g).to_f32()
+                    new.im[i] = (im * g).to_f32()
+                }
+            }
+            a = b
+        }
+        below = move here
+    }
+}
+
+// The level between the nearest pitches that are free, for a patch as long as the audio.
+priv fn beside(f: Frames, marked: [bool], j: u64, k: u64) -> f64 {
+    let row = j * f.bins
+    let (sum, sides) = (0.0f64, 0.0f64)
+    for up in [false, true] {
+        let i = k.to_i64()
+        while i >= 0 && i < f.bins.to_i64() && marked[row + i.to_u64()] { i += if up { 1 } else { -1 } }
+        if i < 0 || i >= f.bins.to_i64() { continue }
+        let at = row + i.to_u64()
+        sum += std.f64.ln(std.f64.max(1.0e-16, f.re[at].to_f64() * f.re[at].to_f64() + f.im[at].to_f64() * f.im[at].to_f64()))
+        sides += 1.0
+    }
+    if sides == 0.0 { 0.0 } else { std.f64.exp(sum / sides) }
+}
+
+// Strength of both channels around a frame, for each bin.
+priv fn strengths_at(mut bins: Spectrum, s: Sample, window: [f32], centre: i64, mut out: [f64]) {
+    for x in mut out { x = 0.0 }
+    window_at(mut bins, s.left, window, centre)
+    for k in 0..out.len() { out[k] += power(bins, k) }
+    if s.right.is_empty() { return }
+    window_at(mut bins, s.right, window, centre)
+    for k in 0..out.len() { out[k] += power(bins, k) }
+}
+
+// The mean around bin `k`, without the peak itself.
+priv fn floor_at(p: [f64], k: u64) -> f64 {
+    let (sum, n) = (1.0e-15f64, 0.0f64)
+    for d in 5..11u64 {
+        if k >= d { sum += p[k - d]; n += 1.0 }
+        if k + d < p.len() { sum += p[k + d]; n += 1.0 }
+    }
+    sum / std.f64.max(1.0, n)
+}
+
+// The strongest peak within `reach` bins of `at`, as a place between bins and its power.
+priv fn peak_near(p: [f64], at: f64, reach: f64) -> Option<(f64, f64)> {
+    let lo = std.num.max(2, std.f64.floor(std.f64.max(0.0, at - reach)).to_u64())
+    let hi = std.num.min(p.len() - 3, std.f64.ceil(at + reach).to_u64())
+    if lo > hi { return .None }
+    let best = lo
+    for k in lo..hi + 1 { if p[k] > p[best] { best = k } }
+    if p[best] < p[best - 1] || p[best] < p[best + 1] || p[best] < 6.0 * floor_at(p, best) { return .None }
+    let (a, b, c) = (std.f64.sqrt(p[best - 1]), std.f64.sqrt(p[best]), std.f64.sqrt(p[best + 1]))
+    .Some((best.to_f64() + 2.0 * (c - a) / (a + 2.0 * b + c), p[best]))
+}
+
+/// Follows the tone nearest to a place, both ways until it ends, and lists the overtones that sound with it.
+pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
+    let rate = s.rate.to_f64()
+    if !valid(s) || s.left.is_empty() || !(at >= 0.0 && at <= s.left.len().to_f64() && hz > 0.0 && hz < rate / 2.0) { return .None }
+    let n = power_of_two(rate / 12.0)
+    let bin = rate / n.to_f64()
+    let hop = (n / 4).to_f64()
+    let window = hann(n)
+    let bins = spectrum(n)
+    let p = Vec.filled<f64>(n / 2 + 1, 0.0)
+    strengths_at(mut bins, s, window, at.to_i64(), mut p)
+    // The nearest first. In a view of all pitches, 8% is hardly more than the width of a line.
+    let near: Option<(f64, f64)> = .None
+    for (least, part) in [(1.5f64, 0.02f64), (2.0, 0.04), (3.0, 0.08)] {
+        if near.is_none() { near = peak_near(p, hz / bin, std.f64.max(least, hz / bin * part)) }
+    }
+    let .Some((middle, strong)) = near else { return .None }
+    // Peaks of the rounding, 110 dB below full scale, are no tones.
+    if strong < 1.0e-11 * (n / 4).to_f64() * (n / 4).to_f64() { return .None }
+
+    let earlier: Vec<(f64, f64)> = []
+    let later: Vec<(f64, f64)> = [(at, middle * bin)]
+    for back in [true, false] {
+        let (place, t, missed) = (middle, at, 0u32)
+        // A gap of 60 ms, as in a ringing phone, does not end the tone.
+        while missed < 3 {
+            t += if back { -hop } else { hop }
+            if t < 0.0 || t > s.left.len().to_f64() { break }
+            strengths_at(mut bins, s, window, t.to_i64(), mut p)
+            let found = peak_near(p, place, std.f64.clamp(place * 0.02, 1.5, 4.0))
+            if found is .Some((k, level)) && level > strong * 0.001 {
+                missed = 0
+                place = k
+                if back { earlier.push((t, k * bin)) } else { later.push((t, k * bin)) }
+            } else { missed += 1 }
+        }
+    }
+    let points: Vec<(f64, f64)> = []
+    for i in 0..earlier.len() { points.push(earlier[earlier.len() - 1 - i]) }
+    for x in later { points.push(x) }
+    // Chance peaks of hiss last for as long as one window or two.
+    if points.len() < 6 { return .None }
+
+    // An overtone must stand out over the whole tone, or a chance peak of the music would go too.
+    let seen = Vec.filled<f64>(MOST_PARTIALS.to_u64() + 1, 0.0)
+    let around = seen.clone()
+    let stride = points.len() / 64 + 1
+    for i in 0..points.len() {
+        if i % stride != 0 { continue }
+        strengths_at(mut bins, s, window, points[i].0.to_i64(), mut p)
+        for k in 1..seen.len() {
+            let q = std.f64.round(points[i].1 * k.to_f64() / bin).to_u64()
+            if q + 11 >= p.len() { break }
+            seen[k] += std.f64.max(p[q], std.f64.max(p[q - 1], p[q + 1]))
+            around[k] += floor_at(p, q)
+        }
+    }
+    // Chance peaks of hiss follow each other too, but do not stand out as far.
+    if seen[1] < 14.0 * around[1] { return .None }
+    let partials: Vec<u32> = [1]
+    for k in 2..seen.len() { if seen[k] > 6.0 * around[k] && seen[k] > 1.0e-13 { partials.push(k.to_u32()) } }
+
+    // The tone sounds up to the middle of the window before the one that misses it.
+    let end = points.len() - 1
+    points[0].0 = std.f64.max(0.0, points[0].0 - hop)
+    points[end].0 = std.f64.min(s.left.len().to_f64(), points[end].0 + hop)
+    .Some(Tone { points: thinned(points), partials })
+}
+
+// At most 500 points, with both ends.
+priv fn thinned(points: [(f64, f64)]) -> Vec<(f64, f64)> {
+    let stride = points.len() / 500 + 1
+    [points[i] for i in 0..points.len() if i % stride == 0 || i + 1 == points.len()]
+}
+
+/// Finds the tone at a frame and frequency. Writes its overtones as a sum of 2^(number - 1), then frame and Hz of each point.
+/// Returns how many numbers it wrote, or 0 without a tone or without room for 1003 numbers.
+@export("repair_tone")
+pub fn repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut out: [f64]) -> u32 {
+    if out.len() < 1003 || rate < 8000 || rate > 192000 || !(right.is_empty() || right.len() == left.len()) { return 0 }
+    let s = Sample { rate: rate.to_u64(), left: left.to_vec(), right: right.to_vec() }
+    let .Some(tone) = s.find_tone(at, hz) else { return 0 }
+    if tone.points.len() > 501 { return 0 }
+    let sum: f64 = 0.0
+    for k in tone.partials { sum += std.f64.pow(2.0, (k - 1).to_f64()) }
+    out[0] = sum
+    for i in 0..tone.points.len() {
+        out[1 + 2 * i] = tone.points[i].0
+        out[2 + 2 * i] = tone.points[i].1
+    }
+    (1 + 2 * tone.points.len()).to_u32()
+}
+
+/// Takes a shape out of the audio, in place. `points` are frame and Hz of each corner, or of the way of a tone if `partials`
+/// is not 0, as `repair_tone` writes them. `gain` is what stays, or negative to fill the place from what is around it.
+/// Returns 0 when done, 1 for bad input and 2 for a shape that is too large.
+@export("repair_paint")
+pub fn repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32 {
+    if rate < 8000 || rate > 192000 || !(right.is_empty() || right.len() == left.len()) || points.len() % 2 != 0 || points.len() > 8192 { return 1 }
+    if !(partials >= 0.0 && partials < 4294967296.0) || !(gain <= 1.0) { return 1 }
+    let bits = partials.to_u32()
+    let patch = Patch {
+        points: [(points[2 * i], points[2 * i + 1]) for i in 0..points.len() / 2]
+        partials: [k + 1 for k in 0..MOST_PARTIALS if (bits >> k) & 1 == 1]
+        gain: if gain < 0.0 { .None } else { .Some(gain) }
+    }
+    let s = Sample { rate: rate.to_u64(), left: left.to_vec(), right: right.to_vec() }
+    match s.paint_out(patch) {
+        .Done => ()
+        .Refused => return 1
+        .TooLarge => return 2
+    }
+    for i in 0..left.len() { left[i] = s.left[i] }
+    for i in 0..right.len() { right[i] = s.right[i] }
+    0
+}
