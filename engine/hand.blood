@@ -98,8 +98,8 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let bpm = (end - beat) * 60.0 * e.rate / n.to_f64()
     let time = notefx.Time { beat, bpm, playing: e.playing }
     for i in 0..e.hand.chain.len() {
-        // Only a pattern follows the song. Without that, the keys of the others stay down through a start and a stop.
-        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR { time } else { notefx.Time { beat, bpm } }
+        // Only patterns, counts and held notes follow the song. Without that, the keys of the others stay down through a start and a stop.
+        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR || e.hand.kinds[i] == catalog.NOTE_PASS { time } else { notefx.Time { beat, bpm } }
         e.hand.chain[i].process(e.hand.waiting.view_of(), at, n)
         e.hand.waiting.clear()
         for y in e.hand.chain[i].events() { e.hand.waiting.push(y) }

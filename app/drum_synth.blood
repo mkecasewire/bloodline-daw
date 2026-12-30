@@ -1,0 +1,21 @@
+/// Short names for the pads of the drum synth.
+namespace app;
+
+/// The drum of each pad by its model, numbered where one comes again. A pad without any level is silent.
+priv fn synth_pad_names(x: session.Device) -> Vec<str> {
+    let drums = ["Kick", "Kick", "Snare", "Snare", "Clap", "Hat", "Tom", "Block", "Bell", "Shaker", "Synth"]
+    let seen: Vec<str> = []
+    let out: Vec<str> = []
+    for pad in 0..catalog.DRUM_PADS {
+        let at = (pad * catalog.SYNTH_PAD_PARAMS).to_u64()
+        let name = drums[x.params[at + catalog.PAD_MODEL.to_u64()].to_u64()].clone()
+        let decay = x.params[at + catalog.PAD_DECAY.to_u64()]
+        // The metal model is a closed hat, an open one or a cymbal by how long it rings.
+        if name == "Hat" && decay >= 0.6 { name = "Cym" } else if name == "Hat" && decay >= 0.2 { name = "Open" }
+        if x.params[at + catalog.PAD_LEVEL.to_u64()] == 0.0 { out.push("Silent"); continue }
+        seen.push(name.clone())
+        let count = [0u32 for s in seen if s == name].len()
+        out.push(if count > 1 { "$name $count" } else { name })
+    }
+    out
+}

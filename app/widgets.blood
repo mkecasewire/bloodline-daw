@@ -224,12 +224,17 @@ priv fn is_share(knob: Knob) -> bool { knob is .Macro { .. } | .Way { .. } }
 /// Where a value lies on a slider, from 0 to 1.
 pub fn slider_at(knob: Knob, value: f64) -> f64 { if is_share(knob) { value } else if knob is .Pan { .. } { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) } }
 
+/// What a slider says for a value.
+pub fn knob_text(knob: Knob, value: f64) -> str {
+    if knob is .Pan { .. } { pan_text(value) } else if is_share(knob) { "${short_number(value * 100.0, 0)} %" } else { gain_text(value) }
+}
+
 /// A slider with its value written above it. Dragging, double-clicking and the arrow keys change it.
 pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w: f64) {
     let value = m.knob(knob)
     let pan = knob is .Pan { .. }
     let at = slider_at(knob, value)
-    let text = if pan { pan_text(value) } else if is_share(knob) { "${short_number(value * 100.0, 0)} %" } else { gain_text(value) }
+    let text = knob_text(knob, value)
     v.stack(key, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 16.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 17.0, w - 2.0, 4.0, rgb(TROUGH))
@@ -323,12 +328,15 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo
                 .Strip { id } => .Strip { id }
+                .StripEffect { track, id } => .StripEffect { track, id }
                 .Fader { knob } => .Fader { knob }
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
+                .Pattern { id, ways } => .Pattern { id, ways }
                 .Steps => .Steps
                 .NotesEdge => .NotesEdge
+                .Chords => m.grab_chords(t.x)
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }
