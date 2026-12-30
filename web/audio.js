@@ -166,7 +166,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(message) {
-    if (message.type === 'answer') waiting.shift()?.(message.ok)
+    if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(message.message)
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
@@ -190,7 +190,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function fail(reason) {
     if (failed) return
     failed = true
-    for (const resolve of waiting.splice(0)) resolve(false)
+    for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
     for (const resolve of launches.values()) resolve(NO_ENGINE)
@@ -220,7 +220,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function request(message, transfer = []) {
-    if (failed) return Promise.resolve(false)
+    if (failed) return Promise.resolve({ ok: false })
     return new Promise((resolve) => {
       waiting.push(resolve)
       port.postMessage(message, transfer)
@@ -246,8 +246,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const accepted = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    if (!accepted && current()) throw Error('the project holds too much audio')
+    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
       if (!current()) return
@@ -347,13 +347,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (context.state === 'running') await uploads
     },
 
-    /** Replaces a part of a sample that the engine has or is getting. */
-    patch(id, at, channels) {
+    /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
+    async patch(id, at, channels) {
       if (!port || failed || !sent.has(id)) return
+      let last
       for (const { at: into, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
-        request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+        last = request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
       }
+      return (await last)?.position
     },
 
     load: (id) => load(id, ensureContext().sampleRate),

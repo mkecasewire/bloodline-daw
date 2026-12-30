@@ -18,19 +18,20 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
-| `fx/` | pure Blood package | effects |
-| `synth/` | pure Blood package | instruments |
+| `fx/`, `glitch/`, `dyneq/` | pure Blood packages | effects, including beat-based processing and dynamic EQ |
+| `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
+| `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, REAPER files, tunings |
+| `play/`, `process/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, REAPER files, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -116,6 +117,22 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
+
+The saved kind numbers and parameter order are permanent. These devices use the existing device records
+and need no sample slots, new project fields or plan version.
+
+| Kind | Device | Parameters in saved order |
+|---|---|---|
+| 15 | Glitch | Mode, division, stop, tape time, gate pattern, swing, sweep period, start and end cutoff, mix |
+| 16 | Dynamic EQ | Six bands of nine settings each. On, shape, frequency, gain limit, Q, threshold, ratio, attack, release |
+| 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
+| 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
+
+The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
+compact saved indices to the controls of the shared keyboard model. The engine prepares device memory
+when loading a plan. Each effect chain receives the actual frame of its first sample, including any
+leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
+A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
 
 ## Note clips in `session`
 
@@ -290,6 +307,11 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
+app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
+app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
+app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
+app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
 app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 ```
@@ -304,7 +326,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips). `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
@@ -316,6 +338,9 @@ Clip tool effects use **67** with argument **0** to start a job or **1** to appl
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
 
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
+
+Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
+the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -329,8 +354,25 @@ main track, and the settings of one effect in it. Which track and effect it show
 ranges come from `catalog`, so a new kind of effect appears without new code; only the equaliser has a drawing of its
 own, which repeats the formula of `fx/equaliser.blood`.
 
+The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting
+controls and edit gestures in `app/devices.blood`. Only the tab, settings page, pad and layer selection belong
+to the view. The session owns the instrument, its sample slots and parameter values. Matching those values
+to a preset restores its displayed name after load or undo. A preset, a file assignment with its pad source,
+or a change to the sampler window and its dependent points is one session edit.
+
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
+
+The arrangement keeps the session order and track indices when a group folds. Each hidden row has zero
+height and points to the folded ancestor that displays its clip outlines. This keeps hit testing, scrolling
+and the stereo meter pairs aligned. Indentation shows membership even when a group is nested.
+
+The track menu's Group action adds a group immediately above the selected track and routes it there in
+one session gesture. Ungroup keeps the members. Delete asks whether to remove the group with its contents.
+Drag a header onto a group or a member to join it, or onto an ungrouped track or below the last row
+to leave. On release the session resolves the destination against the order at the start of the drag.
+Add a return creates a destination for Send to… in the track menu. Both views use the mixer’s send controls.
+Membership, order and post-fader sends all use the session's existing commands and undo history.
 
 File preview effects use `20` to play, `21` to stop (both take the file id) and `22` for linear preview volume.
 The host reads `app_preview_sample` before handling effects. On a selection change, `web/preview.js` stops
@@ -393,6 +435,17 @@ the worker and discards pending replies. Closing the panel leaves the check runn
 view with the song revision it represents, so edits mark it out of date. Visiting a finding uses its time in
 seconds and stable track id. Ignore only removes a row from this report.
 
+## Swapping tracks
+
+`web/exchange.js` reads and writes `.bloodtracks` files and `app/exchange.blood` shows them. The preview keeps a second
+`Session`: the song with all the tracks of the file. While the panel is open `app_plan` gives that one's plan, so the engine
+plays the friend's tracks in place, without a change to the song, its revision or what is saved. Tracks that should not be
+heard are muted in it. Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
+
+After effect `145` the host asks `app_tracks_audio` which audio the new sample ids in the plan stand for, and hands it to the
+engine from memory. These ids are free in the song, which may use them later, so the engine drops them when the preview ends.
+Effect `146` comes before that end: `addTracks` then imports the recordings the song lacks and calls `app_tracks_add`.
+
 ## Clip tools
 
 A tool adds a single-clip menu command and its own menu variant. Call
@@ -442,6 +495,25 @@ clip plays is edited, and the new recording holds nothing else. Normalise has a 
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
 
+## Finishing a mix
+
+"Finish for release" (`app/finish.blood`) works on what an export would hold, and leaves the project alone.
+`web/master-worker.js` renders the plan with its own `engine.wasm` and hands the mix to `master.wasm`; ending the worker stops
+the work at any point. `master_run` is one long call, so the second step cannot tell its progress.
+
+```
+master_open(rate: f32, frames: u32) -> u64       stereo, up to 130,000,000 frames; 0 if refused
+master_feed(h, left: [f32], right: [f32]) -> bool    in order, until every declared frame is there
+master_run(h, target: u32, amount: f64) -> bool  once, targets as in effect 148; allocates, takes seconds
+master_report(h, mut out: [f64]) -> u32          10 numbers: LUFS, dBTP and reference LUFS before, the same after, goal LUFS, ceiling dBTP, LU missing or -1, 1 if reached
+master_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
+master_close(h) -> bool
+```
+
+`web/master.js` first compares the song's length with the computer's memory (48 bytes a frame, at most half of it) and refuses
+before starting. It keeps both versions in memory, not in storage, until the settings are changed, another project is
+opened or the page closes. For comparing, it turns down the louder one and plays both in step from the song's position.
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
@@ -467,8 +539,11 @@ processes the track ahead of playback with the [companion app](design/companion.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
    `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
-3. After a change it starts again 10 ms after the playhead, writes over the same sample, and does the part before the
-   playhead last. Half a second after the last turn of a knob the plugin's settings go into the project.
+3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
+   the playhead, and 10 s more in case an earlier sound rings on.
+4. While the user turns a knob and the song plays, processing goes on without a new start, 30 ms ahead of the playhead, or
+   up to 100 ms if sound arrives too late. So every step of the turn is heard. A second after the last step it runs ahead
+   again. Half a second after the last turn of a knob the plugin's settings go into the project.
 
 A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
 twice, at 23 MB a minute each at 48 kHz.
@@ -497,8 +572,8 @@ Settings belong to the person and this browser, not to the project: they are not
 `web/settings.js` keeps them in `localStorage`, and the app only shows them. The preferences panel is
 `app/preferences.blood`. `web/output.js` sends the sound to the chosen device, found by its id or else by its name; while
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
-[companion app](design/companion.md) and its key. It connects only when the Plugins page is opened, because a browser may
-ask the user for permission then.
+[companion app](design/companion.md) and its key. It first connects when the Plugins page is opened, because a browser may
+ask the user for permission then. While the companion is not running it looks again every three seconds.
 
 ### Tuner
 
