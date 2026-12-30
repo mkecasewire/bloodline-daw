@@ -136,3 +136,21 @@ test('an isolated track keeps its own volume and device automation without the m
   assert.ok(rows.some((r) => r.id === 2 && r.title === 'Clipping'))
   assert.ok(!rows.some((r) => r.id === 0 && r.title === 'Clipping'))
 })
+
+test('a compressor can listen to a muted sidechain without reporting the key track', async () => {
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 8, 1, 2, 1, 10, 0, 0, 1, 1, 2, 0, 0, 0, 0,
+    1, 1, 0, 1, 0, 2, 2, 1, 0, 0, 0, 2,
+    3, 0, 4, 2, 10, 0, // key before the effects on row 1
+    -18, 4, 10, 150, 6, 0, 100, 20, 20000, 1, // listen to key
+    0, 5, 0, 0, 2, 1, 0, 0, 1,
+    1, 6, 0, 0, 2, 1, 0, 0, 1,
+    0, 0,
+  ])
+  const key = Float32Array.from({ length: rate * 2 }, (_, i) => 0.2 * Math.sin(2 * Math.PI * 50 * i / rate))
+  const sample = (id) => ({ rate, channels: [id === 6 ? key : new Float32Array(key.length)] })
+  const bytes = await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })
+  const rows = JSON.parse(new TextDecoder().decode(bytes))
+  for (const id of [0, 1]) assert.ok(rows.some((r) => r.id === id && r.title === 'Mains hum'))
+  assert.ok(rows.every((r) => r.id !== 2))
+})

@@ -8,7 +8,7 @@ const BLOCK = 4096
 // Keep their instruments, effects, sample assignments and notes from the whole v2 plan.
 function streams(plan) {
   const tracks = Array.from({ length: plan[8] }, (_, i) => ({
-    row: plan.subarray(20 + 6 * i, 26 + 6 * i),
+    index: i, row: plan.subarray(20 + 6 * i, 26 + 6 * i),
     devices: [], params: [], slots: [], clips: [], lanes: [], points: [],
   }))
   const devices = 20 + tracks.length * 6
@@ -19,6 +19,7 @@ function streams(plan) {
     const device = plan.slice(devices + i * 6, devices + i * 6 + 6)
     const track = tracks[device[1]]
     if (track) {
+      if (device[2] > 1) track.keyed = true
       owners[i] = { track, index: track.devices.length / 6 }
       device[1] = 0
       track.devices.push(...device)
@@ -60,32 +61,84 @@ function stem(plan, { row, devices, params, slots, clips, notes, lanes, points }
   header[17] = lanes.length / 4
   header[18] = points.reduce((n, data) => n + data.length / 2, 0)
   const parts = [header, row, devices, params, slots, clips, [header[16]], notes, lanes, ...points]
+  const words = join(parts)
+  words[25] = 1 // route the sole track directly to main
+  return words
+}
+
+function join(parts) {
   const words = new Float64Array(parts.reduce((n, part) => n + part.length, 0))
   let at = 0
   for (const part of parts) {
     words.set(part, at)
     at += part.length
   }
-  words[25] = 1 // route the sole track directly to main
   return words
 }
 
+// A sidechain can run through groups and other devices. Keep their original row numbers and
+// routing, but send only this track to the output. Remove Main's devices and automation.
+function keyedStem(plan, index) {
+  const devices = 20 + plan[8] * 6
+  const params = devices + plan[9] * 6
+  const slots = params + plan[10]
+  const sends = slots + plan[11]
+  const lanes = sends + plan[12] * 4 + plan[15] * 9 + plan[8] + plan[16] * 4
+  const rows = plan.slice(0, devices)
+  rows[7] = 1
+  for (let i = 0; i < plan[8]; i++) {
+    const at = 20 + 6 * i
+    if (i === index) rows[at + 5] = plan[8]
+    else if (rows[at + 5] === plan[8]) rows[at + 3] = 0
+  }
+  // Devices are ordered by owner, so Main's are last.
+  for (let i = devices; i < params; i += 6) {
+    if (plan[i + 1] !== plan[8]) continue
+    rows[9]--
+    rows[10] -= plan[i + 4]
+    rows[11] -= plan[i + 5]
+  }
+  const kept = []
+  const points = []
+  let point = lanes + 4 * plan[17]
+  for (let i = lanes; i < lanes + 4 * plan[17]; i += 4) {
+    const [what, target, , count] = plan.subarray(i, i + 4)
+    if ((what === 0 && target === plan[8]) || (what === 1 && target >= rows[9])) {
+      rows[17]--
+      rows[18] -= count
+    } else {
+      kept.push(plan.subarray(i, i + 4))
+      points.push(plan.subarray(point, point + count * 2))
+    }
+    point += count * 2
+  }
+  return join([rows, plan.subarray(devices, devices + rows[9] * 6), plan.subarray(params, params + rows[10]),
+    plan.subarray(slots, slots + rows[11]), plan.subarray(sends, lanes), ...kept, ...points])
+}
+
 // Keep sampler slots available throughout, and clip sources only from first to last use.
-function schedule(plan, rate, frames) {
+function schedule(plan, rate, frames, source) {
   const uses = new Map()
   const edges = new Set()
-  const slots = 20 + plan[8] * 6 + plan[9] * 6 + plan[10]
+  const keys = new Set()
+  const devices = 20 + plan[8] * 6
+  for (let i = 0; i < plan[9]; i++) {
+    const role = plan[devices + i * 6 + 2]
+    if (role > 1) keys.add(Math.floor((role - 2) / 2))
+  }
+  const slots = devices + plan[9] * 6 + plan[10]
   for (const id of plan.subarray(slots, slots + plan[11])) {
     if (id) uses.set(id, { id, start: 0, end: Infinity })
   }
   const clips = slots + plan[11] + plan[12] * 4
   for (let i = 0; i < plan[15]; i++) {
     const at = clips + 9 * i
-    if (!plan[20 + plan[at] * 6 + 3]) continue
+    const row = 20 + plan[at] * 6
+    if (!plan[row + 3] && !keys.has(plan[at])) continue
     const id = plan[at + 1]
     const start = Math.round(plan[at + 2] * rate + 0.0001)
     const end = Math.min(frames, Math.round((plan[at + 2] + plan[at + 4]) * rate + 0.0001))
-    edges.add(start).add(end)
+    if (plan[row + 3] && (!source || plan[row] === source)) edges.add(start).add(end)
     const use = uses.get(id)
     if (use) {
       use.start = Math.min(start, use.start)
@@ -124,8 +177,8 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
   try {
     for (let i = 0; i <= tracks.length; i++) {
       const track = tracks[i - 1]
-      const words = track ? stem(mix, track) : mix
-      const { begin, drop, edges } = schedule(words, rate, frames)
+      const words = !track ? mix : track.keyed ? keyedStem(mix, track.index) : stem(mix, track)
+      const { begin, drop, edges } = schedule(words, rate, frames, track?.row[0])
       if (!lend(x, [edges], (p, n) => x.advice_begin(h, track ? track.row[0] : 0, p, n))) {
         throw Error('Could not start the mix check')
       }
