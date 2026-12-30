@@ -74,6 +74,12 @@ pub enum RollMsg {
     Nudge { later: bool }
     Shift { up: bool }
     Stretch { longer: bool }
+    /// Adds a note without the pointer: after the selected one and like it, or at the start marker.
+    Place
+    /// Selects the next or the previous note.
+    Pick { later: bool }
+    /// Moves what the strip under the notes shows: the velocity, the chance or the range.
+    Louder { up: bool }
     Delete
     Duplicate
     SelectAll
@@ -144,6 +150,8 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
     pub drums: Vec<str> = []
+    // The keys that the tuning of the song leaves out, or empty.
+    priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.
     pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.
@@ -311,7 +319,7 @@ pub fn Roll.hint(r: Roll) -> str {
         }
         .Ramp => if r.drawing { "Drag across the columns to draw them. With several notes selected, only those change. Press V to select." }
             else { "Drag to put the columns on a line. With several notes selected, only those change. Press D to draw them." }
-        _ => if r.drawing { "Click to add a note, or drag to draw its length. Press V to select." } else { "Drag to select notes, double-click to add one. Press D to draw." }
+        _ => if r.drawing { "Click to add a note, or drag to draw its length. Press V to select, or N to add a note by key." } else { "Drag to select notes, double-click to add one. Press D to draw, or N to add a note by key." }
     }
 }
 
@@ -360,6 +368,11 @@ pub fn Roll.resize(mut r: Roll, w: f64, h: f64) {
     if r.zoom > 0.0 { r.clamp() }
     r.revision += 1
 }
+
+/// Shows which keys the tuning of the song leaves out, one entry for each key, or none. It needs `settle`.
+fn Roll.leave_out(mut r: Roll, move silent: Vec<bool>) { r.silent = silent }
+
+fn Roll.is_silent(r: Roll, pitch: i32) -> bool { pitch >= 0 && pitch.to_u64() < r.silent.len() && r.silent[pitch.to_u64()] }
 
 /// Keeps the view on the shown clips after `clips` has changed, and draws everything again.
 pub fn Roll.settle(mut r: Roll) {
@@ -1040,6 +1053,9 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
             let made = [if longer { r.stretched([n], unit)[0] } else if n.length - unit < notes.MIN_LENGTH { n } else { r.stretched([n], -unit)[0] } for n in mine]
             r.change(made, false)
         }
+        .Place => place_note(mut r)
+        .Pick { later } => pick_note(mut r, later)
+        .Louder { up } => if !mine.is_empty() { r.change([r.levelled(n, r.level(n) + if up { 0.05 } else { -0.05 }) for n in mine], false) }
         .Delete => r.change([], false)
         .Duplicate => duplicate_notes(mut r, mine)
         .SelectAll => for x in mut r.picked { x = true }
@@ -1056,6 +1072,52 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         .Group => group_notes(mut r)
         _ => ()
     }
+}
+
+priv fn place_note(mut r: Roll) {
+    let last: Option<notes.Note> = .None
+    for n in r.chosen() { if !(last is .Some(x) && x.start + x.length >= n.start + n.length) { last = .Some(n) } }
+    let made = if last is .Some(x) { notes.Note { start: x.start + x.length, ..x } } else {
+        let at = if r.marker >= r.from && r.marker < r.to { r.marker } else { r.from }
+        let first = if r.drums.is_empty() { 60 } else { catalog.DRUM_FIRST.to_i32() }
+        notes.Note { start: at - r.origin, length: r.some_unit(), pitch: if r.lock { r.locked(first) } else { first }, velocity: NEW_VELOCITY }
+    }
+    let room = r.to - r.origin - made.start
+    if room < notes.MIN_LENGTH { r.notice = "The clip ends here. Make it longer to add more notes."; return }
+    let picked = r.picked.clone()
+    r.pick_none()
+    r.change([notes.Note { length: std.f64.min(made.length, room), ..made }], true)
+    if r.notice == TAKEN { r.picked = picked }
+    r.reveal()
+}
+
+priv fn pick_note(mut r: Roll, later: bool) {
+    let n = r.list.len()
+    if n == 0 { r.notice = "There are no notes yet. Press N to add one."; return }
+    let first = r.picked.find_index({ on => on }) ?? n
+    let next = if first == n { if later { 0 } else { n - 1 } } else if later { std.num.min(first + 1, n - 1) } else { std.u64.saturating_sub(first, 1) }
+    r.pick_none()
+    r.picked[next] = true
+    r.reveal()
+}
+
+// Scrolls to the first selected note when it is out of view.
+priv fn Roll.reveal(mut r: Roll) {
+    let .Some(n) = r.lead() else { return }
+    let (x, y) = (r.x_of(n.start + r.origin), r.y_of(n.pitch))
+    if x < 0.0 || x > r.grid_w() - 20.0 { r.left = n.start + r.origin - r.grid_w() * 0.25 / r.zoom }
+    if y < 0.0 || y > r.grid_h() - PITCH_H { r.top += y - r.grid_h() / 2.0 }
+    r.clamp()
+}
+
+/// What an announcement says about the selected notes.
+pub fn Roll.spoken_notes(r: Roll) -> str {
+    if !r.notice.is_empty() { return r.notice.clone() }
+    let mine = r.chosen()
+    if mine.len() > 1 { return "${mine.len()} notes selected" }
+    let .Some(n) = r.lead() else { return "No note selected" }
+    let chance = if n.chance < 1.0 { ", chance ${short_number(n.chance * 100.0, 0)} percent" } else { "" }
+    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance"
 }
 
 // Puts a copy after the selection, on the next grid line after its end.

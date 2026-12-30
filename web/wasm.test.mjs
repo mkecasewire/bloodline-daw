@@ -85,6 +85,14 @@ test('the recordings of cells are loaded for playing, but an export leaves the c
   rules[14] = 1 + 3 + 14 + 6 + 6
   assert.deepEqual(planSamples(rules), [7, 9, 12])
   assert.deepEqual(mixPlan(rules), mixPlan(song))
+  // The tuning after them stays, and is not taken for cells.
+  const table = Array.from({ length: 128 }, (_, key) => key / 2)
+  const tuned = (words) => Float64Array.from([3, ...words.slice(1), ...table])
+  for (const list of [words, notes, rules]) {
+    assert.deepEqual(planSamples(tuned(list)), planSamples(list))
+    assert.deepEqual(mixPlan(tuned(list)), mixPlan(tuned(song)))
+  }
+  assert.deepEqual(mixPlan(tuned(words)).slice(-128), Float64Array.from(table))
 })
 
 test('effects are drained in order with their arguments', () => {

@@ -13,6 +13,7 @@ grid, [record what you play](recording.md), or import a MIDI file.
    that bar or just after a clip in the way. It lasts one bar or stops at the next clip.
 3. With **Draw** on, click in the grid to add a note. Drag to the right for a longer
    note. Higher notes are further up. Later notes are further right.
+   Without a mouse, press **N** to add a note and the arrow keys to move it.
 4. Press **Space** to listen. You can keep drawing during playback.
 
 To start on a particular beat, right-click an empty spot and choose **New note clip**.

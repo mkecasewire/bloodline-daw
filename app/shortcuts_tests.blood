@@ -1,0 +1,102 @@
+/// Keys that a person changes, pressed as in the browser.
+namespace app;
+
+priv fn keyboard_page() -> Rig {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Keyboard }
+    r.redraw()
+    r
+}
+
+priv fn change(mut r: Rig, name: str, keys: str) {
+    r.m.menu = .Preferences { page: .Keyboard }
+    r.m.on_shortcuts(.Change { name: name.clone() })
+    assert r.m.waits_for_keys()
+    r.m.press_keys(keys)
+}
+
+test "every shortcut of the table can be read, is the only one with its keys and belongs to the app" {
+    let r = Rig.new()
+    let seen: Vec<str> = []
+    for c in commands(r.m) { for keys in [c.keys.clone(), c.also.clone()] {
+        if keys.is_empty() { continue }
+        assert parse_keys(keys).is_some() && !seen.contains(keys)
+        seen.push(keys.clone())
+    } }
+    assert r.m.shortcuts.bound.len() == seen.len()
+}
+
+test "a command listens to its new keys and no longer to the old ones" {
+    let r = keyboard_page()
+    change(mut r, "Mixer or arrangement", "Ctrl+Shift+B")
+    assert r.m.effects.view_of().any({ x => x.0 == KEEP_KEYS }) && r.m.spoken() == "Ctrl+Shift+B now does: Mixer or arrangement."
+    r.m.menu = .None
+    r.redraw()
+    r.key(0, 109.0)
+    assert !r.m.mixer
+    r.key(CTRL | 2, 98.0)
+    assert r.m.mixer
+    // The help, the search and the tips write the new ones.
+    assert r.m.key_or("M", "") == "Ctrl+Shift+B"
+    r.m.menu = .Preferences { page: .Keyboard }
+    r.m.on_shortcuts(.ResetAll)
+    assert r.m.key_or("M", "") == "M"
+}
+
+test "keys that another command has are shown and move only when asked" {
+    let r = keyboard_page()
+    change(mut r, "Zoom in", "G")
+    assert r.m.shortcuts.note == "G already does: Clip launcher or arrangement." && r.m.key_or("+", "") == "+"
+    r.redraw()
+    r.click_on(0, "Use G here instead")
+    assert r.m.key_or("+", "") == "G" && r.m.key_or("G", "none") == "none"
+    r.m.menu = .None
+    r.redraw()
+    r.key(0, 103.0)
+    assert !r.m.launch.open
+}
+
+test "keys of the browser are refused with the reason, and Escape changes nothing" {
+    let r = keyboard_page()
+    for keys in ["Ctrl+T", "Ctrl+Shift+N", "Ctrl+W", "Ctrl+1", "F5", "Ctrl+R", "F12", "Tab", "Enter", "Nonsense"] {
+        change(mut r, "Zoom in", keys)
+        assert !refused_keys(keys).is_empty() && r.m.waits_for_keys() && r.m.shortcuts.note.ends_with("Press other keys, or Escape.")
+    }
+    r.m.press_keys("Escape")
+    assert !r.m.waits_for_keys() && r.m.key_or("+", "") == "+" && r.m.shortcuts.changed.is_empty()
+}
+
+test "a command can have no keys, and gets its own back" {
+    let r = keyboard_page()
+    r.m.on_shortcuts(.Change { name: "Undo" })
+    r.m.on_shortcuts(.Remove)
+    assert r.m.key_or("Ctrl+Z", "none") == "none"
+    r.m.on_shortcuts(.Reset { name: "Undo" })
+    assert r.m.key_or("Ctrl+Z", "none") == "Ctrl+Z" && r.m.shortcuts.changed.is_empty()
+}
+
+test "what was changed is kept by the host, and nonsense from it is left out" {
+    let h = open_surface(1440.0, 900.0, false)
+    let sent = "Undo\tCtrl+U\nRedo\t\nNo such command\tCtrl+B\nPaste\tCtrl+W\nCopy\n!playing"
+    assert app_set_key_changes(h, std.bytes.of_str(sent))
+    let out = Vec.filled<u8>(200, 0)
+    let n = app_key_changes(h, mut out).to_u64()
+    assert (std.text.from_utf8_slice(out[0..n]) ?? "") == "Undo\tCtrl+U\nRedo\t\n!playing"
+    let keys = Vec.filled<u8>(4000, 0)
+    let all = std.text.from_utf8_slice(keys[0..app_shortcuts(h, mut keys).to_u64()]) ?? ""
+    assert all.contains("0 49 0") && all.contains("1 117 0") && !all.contains("1 122 0") && !all.contains("1 121 0") && all.contains("1 107 1") && all.contains("1 115 2")
+    assert !app_press_keys(h, std.bytes.of_str("Ctrl+B")) && !app_press_keys(0, std.bytes.of_str("A")) && app_shortcuts(0, mut out) == 0
+    assert close_surface(h)
+}
+
+test "the page lists commands by words and keys, and scrolls to the last" {
+    let r = keyboard_page()
+    let all = key_lines(r.m).len()
+    for _ in 0..all { r.m.on_shortcuts(.Turn { down: true }) }
+    assert r.m.shortcuts.top == all - KEY_ROWS
+    r.redraw()
+    r.m.shortcuts.filter.set("fade out")
+    r.m.shortcuts.top = 0
+    r.redraw()
+    assert key_lines(r.m).len() == 2 && r.controls("Change the keys of Longer fade out, now Alt+Up").len() == 1
+}

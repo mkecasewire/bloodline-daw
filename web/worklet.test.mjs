@@ -283,8 +283,8 @@ test('a launch is answered with the frame and the beat of the bar, and heard fro
   p.render(1)
   const beat = RATE / 2
   assert.deepEqual(posted.slice(0, 2), [
-    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000 },
-    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000 },
+    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000, latency: 0 },
+    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000, latency: 0 },
   ])
   assert.deepEqual([...posted[2].launches], [1, 0, 0, 1, 20, 1])
   // The switch falls inside the last of these blocks.
@@ -313,7 +313,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   posted = []
   p.send({ type: 'launch', seq: 2, action: 5, id: 0, expected: 0, grid: 0, at: 0 })
   p.send({ type: 'stop', seq: 3 })
-  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000 })
+  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000, latency: 0 })
   p.render(20)
   assert.equal(posted.at(-1).launches, undefined)
 })
@@ -572,8 +572,8 @@ test('while a cell plays the main track goes through its plugins outside, and th
 })
 
 test('keys played by hand go through the effects on notes, and end when those go', () => {
-  // Scale: C major, all keys. 18 settings.
-  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1)])
+  // Scale: C major, all keys. 18 settings, and no lanes.
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
   const press = (p, pitch, on = true) => p.send({ type: 'live', track: 1, pitch, velocity: on ? 0.8 : 0, on })
   const turned = withSynth()
   const plain = withSynth()

@@ -49,7 +49,7 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
     const { rest, at, countIn, grid, keys, adds, joined, sounds, tracks } = mine
     if (joined && !sounds) {
       const { frame, latency } = await new Promise((resolve) => (mine.join = resolve))
-      return { frame, latency: latency ?? 0, beat: 0 }
+      return { frame, latency, beat: 0 }
     }
     const stopping = tracks.concat(keys && !adds ? [keys] : [])
     if (rest && !adds) {
@@ -230,13 +230,14 @@ export function createCellTake({ audio, recorder, delay, liveTake, app, importSa
       else if (take.sounds) recorder()?.stop().catch(() => {})
     },
 
-    /** Hears each report of the engine, `{ frame, latency }`, after the app has got it. */
+    /** Hears each report of the engine after the app has got it. */
     heard(state) {
       if (!take?.join || take.begun) return
       const { join } = take
       take.join = null
       take.begun = app.began(true)
-      join(state)
+      // The cell is as far as the engine makes sound, which is heard later by the delay of the effects.
+      join({ frame: state.time * take.rate, latency: (state.made - state.position) * take.rate })
     },
 
     active: () => !!take,

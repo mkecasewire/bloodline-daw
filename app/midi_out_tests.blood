@@ -1,0 +1,68 @@
+/// The panel of a hardware synth, the export that leaves it out and the freeze that refuses it, with real events.
+namespace app;
+
+priv fn outside_rig() -> Rig {
+    let r = instrument_rig(catalog.HARDWARE)
+    // Choosing it asks the host for the outputs.
+    assert r.m.effects.view_of().any({ e => e.0 == 213 })
+    r
+}
+
+priv fn outlet_of(r: Rig) -> session.Outlet {
+    if r.m.song.project().tracks[0].instrument is .Some(d) && d.outlet is .Some(o) { o.clone() } else { session.Outlet { port: "none" } }
+}
+
+test "an output is chosen from the list of the host and named again when it is missing" {
+    let r = outside_rig()
+    assert r.controls("Allow MIDI").len() == 1
+    assert r.m.set_midi_outputs(2, std.bytes.of_str("[\"Box\",\"Drums\",\"Box\"]")) && !r.m.set_midi_outputs(3, std.bytes.of_str("[]")) && !r.m.set_midi_outputs(2, std.bytes.of_str("{"))
+    r.redraw()
+    assert r.controls("Allow MIDI").is_empty()
+    r.press_button("MIDI output")
+    r.press_button("Drums")
+    assert outlet_of(r).port == "Drums" && r.m.menu is .None
+    let d = if r.m.song.project().tracks[0].instrument is .Some(x) { x.clone() } else { session.Device { id: 0, kind: 0, on: false, params: [] } }
+    assert r.m.outlet_problem(d).is_empty()
+    assert r.m.set_midi_outputs(2, std.bytes.of_str("[]")) && r.m.outlet_problem(d) == "The MIDI output is not connected."
+    r.press_button("End all notes")
+    assert r.m.effects[r.m.effects.len() - 1].0 == 214
+    r.key(CTRL, 122.0)
+    assert outlet_of(r).port.is_empty()
+}
+
+test "controllers get names, which their settings and lanes show" {
+    let r = outside_rig()
+    r.press_button("Name controllers…")
+    r.m.midi_out.names[0].set("Cutoff")
+    r.m.midi_out.names[2].set("Decay")
+    r.redraw()
+    r.press_button("Keep names")
+    assert outlet_of(r).names == ["Cutoff", "", "Decay"]
+    let id = if r.m.dock is .Some(d) { d.device } else { 0 }
+    assert r.m.song.set_device_param(id, catalog.HARDWARE_NUMBERS, 74.0) && r.m.song.set_device_param(id, catalog.HARDWARE_NUMBERS + 1, 71.0)
+    r.redraw()
+    assert r.controls("Controller 1").len() == 1
+    let d = if r.m.song.device(id) is .Some(x) { x.to_owned() } else { session.Device { id: 0, kind: 0, on: false, params: [] } }
+    assert [hardware_name(d, catalog.HARDWARE_VALUES + i) for i in 0..4u32] == ["Cutoff", "CC 71", "Decay", "Controller 4"]
+    assert knob_name(r.m, session.Control { track: r.m.song.project().tracks[0].id, target: id, param: catalog.HARDWARE_VALUES }).contains("Cutoff")
+}
+
+test "an export names the tracks it leaves silent, and a freeze says why it is refused" {
+    let r = outside_rig()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.silence_note().is_empty()
+    assert r.m.song.add_note_clip(track, "Bass", 40.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]).is_some()
+    assert r.m.silence_note() == "Silent until you record it: A"
+    r.m.on_render(.Freeze { id: track })
+    assert r.m.render.is_none() && r.m.notice.starts_with("A plays a synth outside the computer.")
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.track == track]
+    r.m.range = .None
+    r.m.on_render(.Bounce)
+    assert r.m.render.is_none() && r.m.notice.starts_with("A plays a synth outside the computer.")
+    r.m.open_export()
+    r.redraw()
+    let (_, y, _, h) = r.control("Export")
+    assert y + h < r.m.h
+    let _ = r.m.song.set_track_mute(track, true)
+    assert r.m.silence_note().is_empty()
+}

@@ -269,8 +269,8 @@ pub fn Session.new_throw(mut s: Session) -> bool {
     finish(mut s, move before)
 }
 
-// Whether its notes are thrown here, once for all rounds, because effects on notes or a plugin take them from the plan.
-priv fn throws_once(t: Track) -> bool { changes_notes(t.effects) || (t.instrument is .Some(d) && d.plugin.is_some()) }
+// Whether its notes are thrown here, once for all rounds, because effects on notes, a plugin or a hardware synth take them from the plan.
+priv fn throws_once(t: Track) -> bool { changes_notes(t.effects) || (t.instrument is .Some(d) && (d.plugin.is_some() || d.kind == catalog.HARDWARE)) }
 
 // The words that stand for the pitches of a clip's notes in the plan, or nothing if they are the pitches themselves. Copies
 // of a clip throw apart, because they have ids of their own.
@@ -321,7 +321,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if !turned[t] { continue }
         let end = 0.0
         for r in rows[t] { end = std.f64.max(end, r[1]) }
-        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, rows[t], end, true)]
+        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)]
     }
     // Effects can add notes, and the engine refuses a plan with too many.
     let room = MAX_NOTES
@@ -333,7 +333,8 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
 }
 
 // The notes of each cell in the plan, through the effects of its track, as `[start, end, pitch, velocity]` in beats from its beginning, cut at its end and
-// without muted ones. None for audio and a Stop.
+// without muted ones. None for audio and a Stop. A cell plays at any time, so its effects have their set values and not
+// those of the lanes.
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = []
     let room = MAX_NOTES
@@ -359,7 +360,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
                 }
                 row.push([start, end, key, velocity])
             }
-            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, row, x.dur, false) }
+            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, [], row, x.dur, false) }
         }
         row.truncate(std.num.min(row.len(), room))
         room -= row.len()
