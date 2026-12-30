@@ -21,7 +21,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `fx/` | pure Blood package | effects |
 | `synth/` | pure Blood package, not connected to the engine yet | instruments |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
-| `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
+| `flac/`, `midi/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
@@ -37,8 +38,10 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
   the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
-- **Time:** clip and loop positions are **beats** (`f64`). A clip's source offset and duration are **seconds**, because
-  clips are not time-stretched yet. The plan is all seconds, so the engine never converts beats, except for the metronome.
+- **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
+  **seconds** for audio, because clips are not time-stretched yet, and **beats** for notes. `Clip.beat_at` and
+  `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
+  never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
@@ -48,7 +51,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
-returns, sends and devices. Note, lane and point counts must be zero.
+returns, sends, devices and notes. Lane and point counts must be zero. `session` writes notes, but the engine still
+refuses a plan that has any (code 9), so nothing in `app/` may place a note clip before the engine plays them.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
@@ -61,17 +65,21 @@ device sample (1)  sample_id, 0 for an empty slot                          × de
 send   (4)   id, from, to, gain                                            × send_count
 ------------ only when whole = 1 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
-note count (1)  0                                                          × track_count
+note count (1)  notes of each track, in track order                        × track_count
+note   (4)   start_s, end_s, pitch, velocity                               × note_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
+It is never saved. With `whole = 0`, the clip and note counts are zero and neither clips, per-track note counts nor notes follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
+
+The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
+by start within a track.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
@@ -90,7 +98,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 3, and versions 1 and 2 still open. The number must rise with every new stored field, because
+- Saved files have version 4, and versions 1 to 3 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -101,6 +109,21 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
+
+## Note clips in `session`
+
+- A note clip is a window on a list of notes, as an audio clip is one on a sample: `Clip.sample` names either, and both
+  share one id sequence. Its `tempo` is always 60, so one unit of its source is one beat. Every clip edit works on both kinds,
+  and an audio and a note clip on one track cut each other. A note clip may be empty or longer than its notes, up to beat
+  100,000 of its list. It has no level and no fades.
+- `add_note_clip` places one, `clip_notes` reads its list and `set_clip_notes` replaces it. Notes are those of `notes/`, in
+  beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
+- A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
+  the earlier, also a muted one.
+- A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
+  steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
+  placed in clips.
+- A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
 
 ## `engine.wasm`
 
@@ -124,6 +147,9 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_latency(h) -> u32                             frames from timeline to output, 0 for now
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
+bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
+bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
+bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
@@ -144,6 +170,12 @@ change it.
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
+
+`bl_measured` writes 43 numbers of the `meter` package: loudness now and its highest, over three seconds and its highest, and
+of the whole song, all in LUFS; range in LU; true peak left, right and of both in dBTP; correlation; level left and right in
+dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. Only a playing song and the effects ringing
+after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
+continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
@@ -166,6 +198,7 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
@@ -173,6 +206,10 @@ app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; u
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
+app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
+app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
+app_job(h, progress: f64)                                 0 to 1, negative when idle
+app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
@@ -186,6 +223,8 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
+app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -193,13 +232,26 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
-choose the folder with its audio, `13` convert that audio and build the project, `40` the preferences were
-opened, `41` ask to see the output devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage. `8` to `10` are kept for the
+choose the folder with its audio, `13` convert that audio and build the project,
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
+choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
+devices, `42` play through device arg (0 is the default), `43` ask the browser to keep storage. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
+**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
+
+The mixer (`app/mixer.blood`) takes the place of the arrangement, by its button or the M key. It keeps no values of its
+own: it shows and changes the same tracks, selection and peaks. What it is scrolled to is part of the view, and so are the
+held overload marks. The arrangement's view waits unchanged. The effects panel opens below its strips.
+
+The effects panel (`app/devices.blood`) takes the place of the clip detail. It shows the chain of one track, or of the
+main track, and the settings of one effect in it. Which track and effect it shows is part of the view. Names, units and
+ranges come from `catalog`, so a new kind of effect appears without new code; only the equaliser has a drawing of its
+own, which repeats the formula of `fx/equaliser.blood`.
 
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
@@ -233,6 +285,41 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
 and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
+
+## Project files
+
+`web/bundle.js` reads and writes `.bloodline` files. The host handles Ctrl+S and Ctrl+O itself, so they also work while
+typing. A copy holds only audio that a clip uses. To drop the rest from the JSON, and to check a file before anything
+changes, the host loads the project into a second, hidden surface.
+
+`app_file_ready` answers with effect `26`, at once if the project is empty or `app_file_saved` named its current revision,
+otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
+project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
+samples and loads them again. Autosave waits meanwhile.
+
+## Clip tools
+
+A tool adds a single-clip menu command and its own menu variant. Call
+`start_tool(mut m, .MyMenu, "my-tool", std.json.encode(settings))` to open or restart it.
+Draw the controls inside `tool_panel(mut v, m, title, body_height) { mut v => ... }` in the tool's file.
+The frame provides the clip name, status, progress, Before, After, Stop, Cancel and Apply.
+Changing the selected source range, deleting the clip or closing the panel invalidates the result.
+
+Register a module worker in `web/main.js` with `clipJobs.register('my-tool', new URL('./my-worker.js', import.meta.url))`.
+The host reads `{ tool, clip, settings }` from `app_job_request` and reads the sample id, offset, duration,
+fade in, fade out and linear gain from `app_clip_source`. Times are seconds. Both exports write only if
+the entire result fits.
+
+The worker gets `{ settings, rate, channels, offset, dur }` with a private copy of the source recording
+(one or two Float32Arrays). Return `{ channels, offset, dur }` at the same rate, optionally posting
+`{ progress }` along the way, or send `{ error }`. Progress 1 in the panel means the result is ready.
+The example `invert` runs in `web/clip-job.js` itself and preserves the source range.
+
+Before and After use the file preview player with the clip's range, fades and gain. Neither writes to
+the project. Only Apply imports the new audio using `app_import_begin` and `app_import_feed`, then
+`app_clip_replace` instead of `app_import_end`. The host stages the recording in storage on success
+and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
+is longer, it clears space like `trim_end`. Other clips can still play the original recording.
 
 ## Importing an Ableton Live set
 
@@ -272,5 +359,7 @@ For the first plan on a new port, export or recovery after code 11 it passes 0 t
 After each whole plan it waits 1 ms per 2,000 words, keeping only the newest change. A repeated refusal of the
 same stale material triggers just one whole plan. A rejected whole plan is reported to the user.
 `web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
-times a second. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+times a second. While the loudness panel is
+open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
+the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.

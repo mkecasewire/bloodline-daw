@@ -7,7 +7,7 @@ priv struct Desk { roll: Roll, now: Vec<notes.Note>, past: Vec<Vec<notes.Note>> 
 priv struct RollRig { d: Desk, s: ui.web.Surface<Msg>, t: u64 }
 
 priv const GRID_X: f64 = FILES_W + KEYS_W
-priv const GRID_Y: f64 = TOOLS_H + ROLL_RULER_H
+priv const GRID_Y: f64 = ROLL_TOOLS_H + ROLL_RULER_H
 priv const BEAT: f64 = 64.0
 
 priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {

@@ -30,7 +30,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
         v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_side(mut v, r)
             v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                draw_tools(mut v, r)
+                draw_roll_tools(mut v, r)
                 draw_roll_ruler(mut v, r)
                 v.row("middle", ui.Box { h: px(r.grid_h()) }) { mut v =>
                     draw_keys(mut v, r)
@@ -47,7 +47,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
 priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, FIELD)
     v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, gap: 3.0, pad: ui.Insets { left: 10.0, top: 66.0, right: 10.0, bottom: 0.0 } }) { mut v =>
-        block(mut v, 0.0, 0.0, FILES_W, TOOLS_H, track_colour(r.colour))
+        block(mut v, 0.0, 0.0, FILES_W, ROLL_TOOLS_H, track_colour(r.colour))
         block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
         write(mut v, r.name, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         let mine = r.chosen()
@@ -79,9 +79,9 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
     }
 }
 
-priv fn draw_tools(mut v: ui.View<Msg>, r: Roll) {
+priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, BASE)
-    v.row("tools", ui.Box { h: px(TOOLS_H), style: bg, align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+    v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
         button(mut v, "select", "Select", if r.drawing { .Plain } else { .On }, 60.0, 23.0, false, ask(.Tool { drawing: false }))
         button(mut v, "draw", "Draw", if r.drawing { .On } else { .Plain }, 57.0, 23.0, false, ask(.Tool { drawing: true }))
         button(mut v, "step", ROLL_STEPS[r.step].0, .Plain, 78.0, 23.0, false, ask(.Open { menu: .Grid }))
@@ -324,7 +324,7 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, w: f64, rows: u64, body: |mut ui.
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(ask(.Escape))
         v.decorative()
-        let pad = ui.Insets { left: (FILES_W + x).to_f32(), top: (TOOLS_H - 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+        let pad = ui.Insets { left: (FILES_W + x).to_f32(), top: (ROLL_TOOLS_H - 4.0).to_f32(), right: 0.0, bottom: 0.0 }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
             v.col("box", ui.Box { w: px(w + 4.0), h: px(rows.to_f64() * MENU_ITEM_H + 6.0), style: frame }, body)
@@ -342,7 +342,7 @@ priv fn roll_pointer(r: Roll, e: ui.InputEvent, part: RollPart) -> ui.Reply<Msg>
         .Down { button: .Left, clicks } => .Send(ask(.Touch { part, t: Touch { phase: .Down, clicks, ..t } }))
         .Move => {
             if r.drag.is_some() { return .Send(ask(.Touch { part, t })) }
-            let grab = hit(r, part, t.x, t.y)
+            let grab = roll_hit(r, part, t.x, t.y)
             if grab == r.hover { .Pass } else { .Send(ask(.Hover { grab })) }
         }
         .Up { .. } => .Send(ask(.Touch { part, t: Touch { phase: .Up, ..t } }))

@@ -100,12 +100,19 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
+        .Strip { id } => .Strip { id }
+        .Fader { knob } => .Fader { knob }
+        .Device { id } => .Device { id }
+        .Setting { id, index, strip } => .Setting { id, index, strip }
+        .Curve => m.grab_band(t.x, t.y)
     }
     if t.clicks == 2 {
-        if grab is .Head { id } { m.start_edit(.Track { id }); return }
+        if grab is .Head { id } | .Strip { id } { m.start_edit(.Track { id }); return }
+        if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
+        if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
         if grab is .File { sample } { m.add_file(sample); return }
-        if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
+        if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
     if grab is .MapBox { m.jump_map(t.x) }
     if grab.clip().is_some() { m.preview.clip = 0 }
@@ -121,13 +128,14 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Header { clip } => pick_clip(mut m, clip, t.shift, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Head { id } => {
+        .Head { id } | .Strip { id } => {
             m.picked.clear()
             m.range = .None
             m.track = .Some(id)
             m.on_track = true
         }
-        .Knob { .. } => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } => drag_to(mut m, t)
+        .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
 }
@@ -148,7 +156,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.at = t
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. }) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. }) {
         m.drag = .Some(move d)
         return
     }
@@ -231,6 +239,19 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             })
         }
+        .Fader { knob } => {
+            let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
+            let y = t.top + FADER_PAD + long * (1.0 - fader_at(m.knob(knob)))
+            // The handle keeps its place under the pointer; a press on the rail brings it there.
+            let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
+            if held && t.y == d.y { return }
+            let to = if held { y + t.y - d.y } else { t.y }
+            let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
+            m.set_knob(knob, if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain })
+        }
+        .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
+        .Band { id, band } => m.drag_band(id, band, d, t)
+        .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
@@ -381,6 +402,7 @@ priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.moved {
+        if d.grab is .Device { id } { m.drop_device(id) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -407,6 +429,9 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
         .Fold { id } => m.fold(id, t.alt)
+        // An open panel follows the track that is clicked.
+        .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+        .Device { id } => m.pick_device(id)
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -436,6 +461,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     m.song.cancel()
     m.picked = d.picked
     m.heights = d.heights
+    if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
     if d.grab is .Lane | .Body { .. } { m.range = .None }
     m.prune()
     m.clamp_view()
@@ -452,6 +478,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
+        .Send { track, to } => m.song.set_send(track, to, value)
     }
 }
 
@@ -464,6 +491,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Master => m.song.project().master_gain
         .Volume { id } => if m.song.track(id) is .Some(t) { t.gain } else { 1.0 }
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
+        .Send { track, to } => m.send(track, to) ?? 0.0
     }
 }
 
