@@ -1,0 +1,158 @@
+/// Names of pitches, keys, clefs, drums and instruments that sound in another key.
+namespace score
+
+// Semitones above C for the steps C D E F G A B.
+priv const SEMITONES: [i64; 7] = [0, 2, 4, 5, 7, 9, 11]
+
+// Places on the circle of fifths count from C: F is -1, G is 1, F sharp is 6, B flat is -2.
+// Each key gets the twelve names from three before its tonic to eight after.
+priv fn spell(pitch: i64, sharps: i8) -> (u8, i8, i8) {
+    let first = sharps.to_i64() - 3
+    // Seven fifths up are one semitone, and seven is its own inverse.
+    let place = first + ((pitch - first * 7) * 7 % 12 + 12) % 12
+    let f = place + 1 + 21
+    let step = [3u8, 0, 4, 1, 5, 2, 6][(f % 7).to_u64()]
+    let alter = f / 7 - 3
+    let octave = (pitch - alter - SEMITONES[step.to_u64()]) / 12 - 1
+    (step, alter.to_i8(), octave.to_i8())
+}
+
+// What the key signature does to a step.
+priv fn key_alter(step: u8, sharps: i8) -> i8 {
+    let order = [1i8, 3, 5, 0, 2, 4, 6][step.to_u64()]
+    if sharps > order { 1 } else if -sharps > 6 - order { -1 } else { 0 }
+}
+
+// The key with the fewest notes outside its scale, and the fewest signs among equals.
+priv fn guess_key(song: midi.Song) -> i8 {
+    let counts: Vec<u64> = Vec.filled(12, 0u64)
+    for t in song.tracks {
+        if t.channel == 9 { continue }
+        for n in t.notes { counts[n.pitch.to_u64() % 12] += 1 }
+    }
+    let best: i8 = 0
+    let least = std.u64.MAX
+    for sharps in [0i8, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6] {
+        let outside: u64 = 0
+        for i in 0..12u64 {
+            let (step, alter, _) = spell(60 + i.to_i64(), sharps)
+            if alter != key_alter(step, sharps) { outside += counts[i] }
+        }
+        if outside < least {
+            least = outside
+            best = sharps
+        }
+    }
+    best
+}
+
+// Written above sounding, in semitones and steps, and the change to the key.
+@derive(Copy)
+priv struct Shift { semitones: i64 = 0, steps: i64 = 0, sharps: i64 = 0 }
+
+priv fn shift_for(program: u8) -> Shift {
+    match program {
+        9 => Shift { semitones: -24, steps: -14 } // glockenspiel
+        8 | 13 | 72 => Shift { semitones: -12, steps: -7 } // celesta, xylophone, piccolo
+        24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 => Shift { semitones: 12, steps: 7 } // guitars
+        32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 | 43 => Shift { semitones: 12, steps: 7 } // basses
+        56 | 59 | 64 | 71 => Shift { semitones: 2, steps: 1, sharps: 2 } // trumpet, soprano sax, clarinet
+        60 | 69 => Shift { semitones: 7, steps: 4, sharps: 1 } // horn, English horn
+        65 => Shift { semitones: 9, steps: 5, sharps: 3 } // alto sax
+        66 => Shift { semitones: 14, steps: 8, sharps: 2 } // tenor sax
+        67 => Shift { semitones: 21, steps: 12, sharps: 3 } // baritone sax
+        _ => Shift {}
+    }
+}
+
+/// The key that a part reads in a bar. It differs from the sounding key for instruments such as a trumpet.
+pub fn Part.sharps(part: Part, bar: Bar) -> i8 {
+    // Each semitone is seven fifths, and twelve fifths are the same key again.
+    let k = (bar.sharps.to_i64() - part.transpose.chromatic.to_i64() * 7 + 480) % 12
+    let near = bar.sharps.to_i64() + if part.transpose.chromatic == 0 { 0 } else { 2 }
+    let best = k
+    for option in [k - 12, k + 12] {
+        if option >= -7 && option <= 7 && std.i64.abs(option - near) < std.i64.abs(best - near) { best = option }
+    }
+    if best > 7 { best -= 12 }
+    if best < -7 { best += 12 }
+    best.to_i8()
+}
+
+priv fn is_keyboard(program: u8) -> bool { program < 9 || (program >= 16 && program <= 21) || program == 46 }
+
+priv fn clef_for(program: Option<u8>, mean: f64) -> Clef {
+    if program is .Some(p) {
+        if p == 41 { return .Alto }
+        if p >= 24 && p <= 31 { return .Treble }
+    }
+    if mean >= 59.0 { .Treble } else { .Bass }
+}
+
+// Lowest and highest line of a clef, in steps from C of octave 0.
+priv fn Clef.lines(clef: Clef) -> (i64, i64) {
+    match clef { .Treble => (30, 38), .Alto => (24, 32), .Bass => (18, 26), .Percussion => (30, 38) }
+}
+
+priv fn height(h: Head) -> i64 { h.octave.to_i64() * 7 + h.step.to_i64() }
+
+// Octave signs for one bar: none until a note needs six ledger lines, then the fewest that help most.
+priv fn octave_sign(voices: [Vec<Event>], clef: Clef) -> i8 {
+    if clef == .Percussion { return 0 }
+    let (bottom, top) = clef.lines()
+    let low = std.i64.MAX
+    let high = std.i64.MIN
+    for events in voices {
+        for e in events {
+            for h in e.heads {
+                low = std.num.min(low, height(h))
+                high = std.num.max(high, height(h))
+            }
+        }
+    }
+    if low > high { return 0 }
+    let best: i64 = 0
+    let least = std.num.max(high - top, bottom - low)
+    if least < 12 { return 0 }
+    for size in [1i64, -1, 2, -2, 3, -3] {
+        let worst = std.num.max(high - 7 * size - top, bottom - (low - 7 * size))
+        if worst < least && least >= 12 {
+            least = worst
+            best = size
+        }
+    }
+    best.to_i8()
+}
+
+@derive(Copy)
+priv struct Drum { name: view str, step: u8, octave: i8, shape: Shape = .Normal, foot: bool = false }
+
+priv fn drum(pitch: u8) -> Drum {
+    match pitch {
+        35 => Drum { name: "Acoustic bass drum", step: 3, octave: 4, foot: true }
+        36 => Drum { name: "Bass drum", step: 3, octave: 4, foot: true }
+        37 => Drum { name: "Side stick", step: 0, octave: 5, shape: .Cross }
+        38 => Drum { name: "Snare drum", step: 0, octave: 5 }
+        39 => Drum { name: "Hand clap", step: 0, octave: 5, shape: .Diamond }
+        40 => Drum { name: "Electric snare", step: 0, octave: 5 }
+        41 => Drum { name: "Low floor tom", step: 4, octave: 4 }
+        42 => Drum { name: "Closed hi-hat", step: 4, octave: 5, shape: .Cross }
+        43 => Drum { name: "High floor tom", step: 5, octave: 4 }
+        44 => Drum { name: "Pedal hi-hat", step: 1, octave: 4, shape: .Cross, foot: true }
+        45 => Drum { name: "Low tom", step: 6, octave: 4 }
+        46 => Drum { name: "Open hi-hat", step: 4, octave: 5, shape: .CircleCross }
+        47 => Drum { name: "Low-mid tom", step: 1, octave: 5 }
+        48 => Drum { name: "High-mid tom", step: 2, octave: 5 }
+        49 => Drum { name: "Crash cymbal", step: 5, octave: 5, shape: .Cross }
+        50 => Drum { name: "High tom", step: 3, octave: 5 }
+        51 => Drum { name: "Ride cymbal", step: 3, octave: 5, shape: .Cross }
+        52 => Drum { name: "Chinese cymbal", step: 0, octave: 6, shape: .Cross }
+        53 => Drum { name: "Ride bell", step: 3, octave: 5, shape: .Diamond }
+        54 => Drum { name: "Tambourine", step: 6, octave: 4, shape: .Triangle }
+        55 => Drum { name: "Splash cymbal", step: 6, octave: 5, shape: .Diamond }
+        56 => Drum { name: "Cowbell", step: 2, octave: 5, shape: .Triangle }
+        57 => Drum { name: "Second crash cymbal", step: 6, octave: 5, shape: .Cross }
+        59 => Drum { name: "Second ride cymbal", step: 3, octave: 5, shape: .Cross }
+        _ => Drum { name: "Percussion", step: 2, octave: 4, shape: .Diamond }
+    }
+}

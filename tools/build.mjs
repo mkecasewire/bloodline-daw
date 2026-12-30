@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const PACKAGES = ['engine', 'app']
+export const PACKAGES = ['engine', 'app', 'lab']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
