@@ -348,10 +348,12 @@ test('switches that come by themselves are reported once, with their frame on th
   assert.equal(posted.find((x) => x.switches)?.switches[0], 60)
 })
 
+// Unison, one voice, the sub, the pitch envelope and the LFOs of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
-  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
+  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2, ...REST]
   const words = [...PLAN.slice(0, 26), 9, 0, 1, 101, params.length, 0, ...params, 0]
   words[9] = 1
   words[10] = params.length

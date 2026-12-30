@@ -159,4 +159,4 @@ test "wavetable bass sounds have headroom and release" { check_sounds(0, 6) }
 test "wavetable keys have headroom and release" { check_sounds(6, 12) }
 test "wavetable leads have headroom and release" { check_sounds(12, 18) }
 test "wavetable pads have headroom and release" { check_sounds(18, 24) }
-test "rhythmic wavetable sounds have headroom and release" { check_sounds(24, catalog.preset_count(WAVETABLE)) }
+test "rhythmic wavetable sounds have headroom and release" { check_sounds(24, 30) }

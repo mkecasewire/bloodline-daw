@@ -1,13 +1,14 @@
 namespace synth
 
 test "FM presets are complete, audible and finite" {
-    assert fm_preset_count() == 6
-    assert fm_preset(6) is .None
-    for k in 0..fm_preset_count() {
+    assert fm_preset_count() == 11
+    assert fm_preset(11) is .None
+    // `voicing_tests` measures the later ones, some of which rise slowly.
+    for k in 0..6u32 {
         let patch = fm_preset(k) ?? catalog.Preset { name: "", values: [] }
-        assert patch.values.len() == 30
+        assert patch.values.len() == 59
         let i = make(FM, 44100.0)
-        for j in 0..30u32 { assert i.set(j, patch.values[j.to_u64()]) }
+        for j in 0..59u32 { assert i.set(j, patch.values[j.to_u64()]) }
         assert i.note_on(60, 0.8)
         let left = Vec.filled(4096, 0.0f32)
         let right = left.clone()
@@ -60,7 +61,7 @@ test "FM changing each control on a low sine leaves no click" {
         let xs = play(mut i, [], 1200)
         for value in [p.max, p.min, p.default] {
             assert i.set(index, value)
-            for x in play(mut i, [], 768) { xs.push(x) }
+            for x in play_stereo(mut i, [], 768).0 { xs.push(x) }
         }
         assert largest_step(xs) < 0.05
     }

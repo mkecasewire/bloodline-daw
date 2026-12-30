@@ -64,6 +64,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
   and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Make synths wide and moving.** The three synths play up to seven copies of a note, slide with one voice, and have two LFOs, and
+  there are twenty new sounds to start from. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Choose any folder for the audio of an Ableton set.** A renamed project, only its `Samples` folder, or a large one that is searched to the bottom.
 - **Play a song in another tuning.** Choose quarter tones, just intonation, an old temperament or a Scala file, and every instrument
   but the drums follows it. [Tuning of the song…](app) Read more in [Other tunings](tunings.md).
