@@ -279,6 +279,8 @@ pub enum Msg {
     ToggleAutos
     /// Writes moved controls into their lanes; see `write_moves.blood`.
     ToggleWrite
+    /// Lets automation go along with clips, or keeps it in place.
+    ToggleCarry
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }

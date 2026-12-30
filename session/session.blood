@@ -154,6 +154,9 @@ pub struct Session {
     priv held: Vec<(Control, f64)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
     priv wrote: u64 = 0
+    // See `carries` and `take_left_behind`.
+    priv lanes_stay: bool = false
+    priv left_behind: bool = false
 }
 
 priv fn empty_project() -> Project {

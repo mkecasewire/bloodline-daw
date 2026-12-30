@@ -96,6 +96,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
         Command { name: "Write slider moves while playing on or off", msg: .ToggleWrite },
+        Command { name: "Move automation with clips on or off", msg: .ToggleCarry },
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
