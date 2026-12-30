@@ -155,6 +155,24 @@ selected, only those change.
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
 
+## Choose which notes play, or hold them
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
+what you play, before any instrument. The clips keep all their notes.
+
+- **Lowest key** and **Highest key** let a part of the keyboard through. With two tracks, a bass can have the left hand and a
+  piano the right. **Softest** and **Loudest** do the same for how hard notes are played.
+- **Only** lets one note sound at a time: the highest, the lowest or the newest. The one before it ends and does not come back.
+- **Every** counts the notes that are left. **Every 2nd** plays the first, the third and so on, which thins out a hi-hat. In a chord
+  it counts from the lowest note up.
+- **At once** is the most notes that sound together. Further ones are left out.
+- **Hold notes** keeps notes after you let go. **To next chord** ends them when you play the next chord. **To new keys** lets you add
+  notes while a key is down, and ends them with the first key after you let go of all. **Stop** ends them too.
+- **Other notes** plays what does not pass softly, at a part of its strength. At 0% it is silent.
+
+In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
+Each round of a loop, or of a clip in the launcher, plays the same notes.
+
 ## Swing, or the feel of another clip
 
 1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
