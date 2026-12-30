@@ -4,7 +4,14 @@
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
 // a third has a second input, and a fourth says where the song is.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -19,6 +26,7 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+#ifdef _WIN32
 /** Dragging across it turns the knob from 0 to 1. It says where the knob is. */
 struct Window : CPluginView {
 	HWND inside {nullptr};
@@ -51,6 +59,23 @@ struct Window : CPluginView {
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
+#endif
+
+static void pause_ms (int ms) {
+#ifdef _WIN32
+	Sleep (static_cast<DWORD> (ms));
+#else
+	std::this_thread::sleep_for (std::chrono::milliseconds (ms));
+#endif
+}
+
+[[noreturn]] static void hang_forever () {
+#ifdef _WIN32
+	Sleep (INFINITE);
+#else
+	for (;;) ::pause ();
+#endif
+}
 
 /** A setting that runs straight between the points the host sends, as VST3 asks. */
 class Course {
@@ -102,7 +127,7 @@ public:
 	}
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
-		if (!strcmp (word, "hang")) Sleep (INFINITE);
+		if (!strcmp (word, "hang")) hang_forever ();
 		if (!strcmp (word, "meters") && data.outputParameterChanges) {
 			int32 index;
 			if (auto* queue = data.outputParameterChanges->addParameterData (2, index)) queue->addPoint (0, ++count % 100 / 100.0, index);
@@ -117,7 +142,7 @@ public:
 	}
 	tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override {
 		if (id == 1 && !strcmp (word, "shared")) knob.value = value;
-		if (id == 2 && !strcmp (word, "meters")) Sleep (8);
+		if (id == 2 && !strcmp (word, "meters")) pause_ms (8);
 		return SingleComponentEffect::setParamNormalized (id, value);
 	}
 	tresult PLUGIN_API setActive (TBool on) override {
@@ -129,6 +154,7 @@ public:
 		from->read (word, sizeof word - 1, nullptr);
 		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
+#ifdef _WIN32
 		if (!strcmp (word, "meters")) {
 			hand = this;
 			SetTimer (nullptr, 0, 30, [] (HWND, UINT, UINT_PTR timer, DWORD) {
@@ -146,15 +172,48 @@ public:
 			hand = nullptr;
 			endEdit (1);
 		}
+#else
+		auto run = ++timer_run;
+		if (!strcmp (word, "meters")) {
+			std::thread ([this, run] {
+				while (timer_run.load () == run) {
+					pause_ms (30);
+					if (timer_run.load () != run) break;
+					performEdit (3, ++ticks % 100 / 100.0);
+				}
+			}).detach ();
+		} else if (!strcmp (word, "touch")) {
+			hand = this;
+			std::thread ([this, run] {
+				pause_ms (300);
+				if (timer_run.load () != run) return;
+				beginEdit (1);
+				setParamNormalized (1, 0.9);
+				performEdit (1, 0.9);
+			}).detach ();
+		} else if (hand == this) {
+			hand = nullptr;
+			endEdit (1);
+		}
+#endif
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
-	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
+	IPlugView* PLUGIN_API createView (FIDString) override {
+#ifdef _WIN32
+		return new Window (*this);
+#else
+		return nullptr;
+#endif
+	}
 
 private:
 	char word[8] {"polite"};
 	int count {0}, ticks {0};
 	static inline Rude* hand {nullptr};
+#ifndef _WIN32
+	std::atomic<uint64_t> timer_run {0};
+#endif
 	Course knob {1, 0.5};
 };
 
