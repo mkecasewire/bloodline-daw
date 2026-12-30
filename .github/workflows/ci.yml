@@ -1,7 +1,8 @@
 name: CI
 
-# Finished pull requests are joined and go into main together. The one that carries them has the label "round" before the
-# push and gets every check. The others get the build with the Node tests and the old songs, so that the queue stays short.
+# The public copy gets every check, where they are free. In the private repository checks run in the session that does the
+# work. GitHub adds only what cannot run there: Firefox, for the pull request that joins finished ones and has the label
+# "round" before the push.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   sound-check:
-    if: needs.build.outputs.compare == 'true'
+    if: github.event.repository.private == false && needs.build.outputs.compare == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -48,6 +49,7 @@ jobs:
         run: node tools/sound_check.mjs --compare baseline | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -78,7 +80,7 @@ jobs:
       # The comparisons with main run only when a change can alter what they check. A skipped job counts as passed.
       - name: Decide whether to compare with main
         id: scope
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'round')
+        if: github.event.repository.private == false && github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'round')
         run: node tools/affected.mjs compare
 
       - &llvm
@@ -128,10 +130,12 @@ jobs:
           fi
 
       - name: Run Node tests
+        if: github.event.repository.private == false
         run: |
           node --test web/*.test.mjs tools/*.test.mjs
 
       - name: Open a song of every saved version
+        if: github.event.repository.private == false
         run: node tools/old_songs.mjs
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -177,7 +181,7 @@ jobs:
 
   # Runs beside the build, which does not wait for it.
   package-tests:
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'round')
+    if: github.event.repository.private == false && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'round'))
     # The large packages have a machine each, so that all tests take a third of the time.
     strategy:
       fail-fast: false
@@ -223,7 +227,7 @@ jobs:
           fi
 
   benchmark:
-    if: needs.build.outputs.compare == 'true'
+    if: github.event.repository.private == false && needs.build.outputs.compare == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -248,16 +252,16 @@ jobs:
 
   # The tests in e2e/, in each browser on a machine of its own.
   browser-tests:
-    if: github.event_name == 'push' || needs.build.outputs.browser == 'true'
+    if: github.event.repository.private || github.event_name == 'push' || needs.build.outputs.browser == 'true'
     needs: build
     strategy:
       fail-fast: false
       matrix:
         # Firefox takes twice as long, so two machines share its tests.
-        include:
-          - { browser: firefox, part: 1/2 }
-          - { browser: firefox, part: 2/2 }
-          - { browser: chromium, part: 1/1 }
+        include: >-
+          ${{ fromJSON(github.event.repository.private
+          && '[{"browser":"firefox","part":"1/2"},{"browser":"firefox","part":"2/2"}]'
+          || '[{"browser":"firefox","part":"1/2"},{"browser":"firefox","part":"2/2"},{"browser":"chromium","part":"1/1"}]') }}
     name: browser-tests (${{ matrix.browser }} ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -286,7 +290,7 @@ jobs:
           retention-days: 7
 
   browser:
-    if: github.event_name == 'push' || needs.build.outputs.browser == 'true'
+    if: github.event.repository.private == false && (github.event_name == 'push' || needs.build.outputs.browser == 'true')
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
