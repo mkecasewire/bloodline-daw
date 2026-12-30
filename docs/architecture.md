@@ -270,6 +270,10 @@ app_inputs(h, names: [u8], device: u32)          names of the inputs, one per li
 app_input_level(h, peak: f32)                    the input's peak since the last call
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32) -> bool    ends a take; id 0 when nothing was recorded; takes must be 1
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
+app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
+app_launched(h, code: u32)                       the engine's answer to it
+app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
+app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
@@ -294,6 +298,9 @@ storage, `44` find the companion app, `45` ask it to show a code, `46` pair with
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it. `2` also ends a recording.
+
+Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
+`app_launched`. 155 to 157 are kept for the launcher.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
@@ -326,6 +333,19 @@ successful autosave removes unreferenced files from IndexedDB.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## The clip launcher
+
+`app/launcher.blood` connects the grid of `app/grid.blood` to the project and the engine. It takes the place of the
+arrangement, by its button or the G key, and closes the mixer.
+
+- `Grid` holds copies for drawing. `list_grid` fills it from the project when its revision or the window changes, and with
+  what plays before every frame.
+- What plays is only what `app_launches` reported last. A press changes nothing until the engine has accepted it. The engine
+  does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
+- The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
+  through `ask_fill`, which asks before it replaces one.
+- Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
 ## The note editor
 

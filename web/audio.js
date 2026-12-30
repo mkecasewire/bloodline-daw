@@ -8,8 +8,8 @@ import { encodeWav, renderMix } from './wav.js'
 const CHUNKS_IN_FLIGHT = 8
 
 // The numbers of `bl_launch`.
-const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
-const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes

@@ -7,7 +7,7 @@ pub const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 11.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 12.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -17,6 +17,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
+            item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
@@ -46,6 +47,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Invert => invert_panel(mut v, m)
+        .Cell => draw_cell_menu(mut v, m)
+        .CellDetails => draw_cell_details(mut v, m)
+        .ReplaceCell => ask_replace_cell(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
         .Inputs => {
@@ -166,6 +170,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let count: f64 = if selected { 7.0 } else { 1.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
+    if !m.picked.is_empty() { count += 1.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
@@ -184,6 +189,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
+            if !m.picked.is_empty() { item(mut v, "to-launcher", "Copy to launcher", w, false, Msg.Launcher { act: .CopyClips }) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
         } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
         if m.range.is_some() {
@@ -276,7 +282,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 35] = [
+    let rows: [(str, str); 36] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
@@ -307,6 +313,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Ctrl+wheel", "Zoom around the pointer"),
         ("W", "Show the whole song"),
         ("M", "Show the mixer, or go back to the arrangement"),
+        ("G", "Show the clip launcher, or go back to the arrangement"),
         ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
         ("Double-click a slider", "Reset it"),
         ("Drag a track's edge", "Change its height, by the lower edge of its header"),

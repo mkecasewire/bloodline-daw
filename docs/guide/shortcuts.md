@@ -36,6 +36,21 @@ a clip to ignore snapping.
 | Ctrl+wheel over the timeline | Zoom around the pointer. |
 | Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
 
+## Launch loops
+
+These work in the [clip launcher](launcher.md).
+
+| Keys | What happens |
+| --- | --- |
+| G | Open the launcher, or go back to the arrangement. |
+| Arrows, Home, End | Choose a cell. |
+| L, Shift+L | Launch the cell, or its whole row. |
+| Esc | Cancel the cell that is waiting to start. |
+| X | Stop the track. |
+| B, Shift+B | Return the track, or all tracks, to the song. |
+| Enter | Open the details of the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
+
 ## Work with controls
 
 Use **Tab** and **Shift+Tab** to move forward and back through controls. Press **Enter**
