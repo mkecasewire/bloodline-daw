@@ -32,6 +32,20 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         FILTER => pick(FILTER_TEXTS, i)
         TREMOLO => pick(TREMOLO_TEXTS, i)
         ROTARY => pick(ROTARY_TEXTS, i)
+        SPACE => pick(SPACE_TEXTS, i)
+        PITCHER => pick(PITCHER_TEXTS, i)
+        SHIFTER => pick(SHIFTER_TEXTS, i)
+        RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
+        WORN => pick(WORN_TEXTS, i)
+        STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
+        WARMTH => pick(WARMTH_TEXTS, i)
+        DRUM_BUS => pick(DRUM_BUS_TEXTS, i)
+        GRAINS => pick(GRAINS_TEXTS, i)
+        DISTORTION => explain_distortion(index)
+        CLIPPER => pick(CLIPPER_TEXTS, i)
+        SPECTRAL => pick(SPECTRAL_TEXTS, i)
+        CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
+        WINDS => pick(WINDS_TEXTS, i)
         NOTE_ARPEGGIATOR => pick(ARPEGGIATOR_TEXTS, i)
         NOTE_CHORD => pick(CHORD_TEXTS, if i < 6 { 0 } else if i < 9 { i - 5 } else { 4 })
         NOTE_SCALE => pick(SCALE_TEXTS, if index < SCALE_MAP { i } else { SCALE_MAP.to_u64() })
@@ -671,3 +685,272 @@ priv const HARDWARE_TEXTS: [str; 7] = [
     "Turns a knob of the device from here. What you hear depends on the number chosen for it.",
     "Which knob of the device this moves. Its manual lists the numbers; 74 often makes the sound darker or brighter.",
 ]
+
+priv const SPACE_TEXTS: [str; 18] = [
+    "How long the space rings after the sound. 2 s is a hall, 20 s a cathedral, and a minute hardly ends; start at 8 s.",
+    "How big the space seems. Small is tight and boxy, big is wide with echoes further apart; start at 150 %.",
+    "The gap before the space is heard. A little keeps words and drums clear in front of it; start at 20 ms.",
+    "How much of the space comes back higher or lower each time round. Up gives a glow that climbs; start near 40 %.",
+    "Where the glow goes: an octave or a fifth, up or down. Octave up sounds like angels, octave down like a cave.",
+    "Holds what the space sounds like now, for as long as it is on. Press it on a chord and play over it.",
+    "How the space ends: it fades out, is cut off at once for big drums, or swells up and stops. Start with fading out.",
+    "How long the space lasts when it is cut off or swells. Set it so that it ends before the next hit; start at 350 ms.",
+    "How much sooner the treble dies away. Up is warmer and softer, down is bright and icy; start at 40 %.",
+    MIX_TEXT,
+    "How much sooner the bass dies away. Up keeps a long space from getting muddy; start at 20 %.",
+    "Keeps the bass out of the space. Up is thinner and leaves room for kick and bass; start at 120 Hz.",
+    "How loud the first single echoes from the walls are. Up puts the sound clearly in a room; start at 30 %.",
+    "How closely the echoes lie together. Up is a smooth cloud, down lets you hear single echoes; start at 85 %.",
+    "How much the space stirs by itself. Up sounds alive, too much makes a piano waver; start at 30 %.",
+    "Sets the gap before the space in parts of a beat, so that it follows the song. With ms you set the time yourself.",
+    "Turns the space down while the sound plays, and up again in the gaps. Raise it to keep a voice clear.",
+    "On, new sound joins the space while you hold it, and piles up. Off, it stays as it was.",
+]
+
+priv const PITCHER_TEXTS: [str; 19] = [
+    "How far the first added voice is from the sound, in piano keys. \u{2212}12 is an octave below, 7 a fifth above.",
+    "How loud the first added voice is. Turn it down until it only supports the sound.",
+    "How far the second added voice is from the sound, in piano keys. Try 7 or 12 beside a first one at \u{2212}12.",
+    "How loud the second added voice is. At 0 % you hear only the first; start near 60 %.",
+    "On, the added voices sing only notes that suit the song. Use it for one voice or one melody, not for chords.",
+    "How many notes of the scale the first voice is away while In key is on. 2 is the usual second voice above.",
+    "How many notes of the scale the second voice is away while In key is on. 4 with a first voice at 2 makes a chord.",
+    TONIC_TEXT,
+    SCALE_TEXT,
+    "Keeps a moved voice from sounding like a cartoon or a giant. Turn it on for singing, and off for a strange colour.",
+    "Adds more copies that are never quite the same, as if several people sang. Up is a small crowd; try 50 %.",
+    "On, chords and deep notes sound cleaner, but the sound comes later. Leave it off while you play or sing.",
+    "Moves the first voice a little out of tune, so that it stands apart from the sound. Try 5 cents.",
+    "Moves the second voice a little out of tune. Go the other way than the first, for example to \u{2212}5 cents.",
+    "Where the first voice sits between the left and right speaker. Try \u{2212}40 %, and the second at 40 %.",
+    "Where the second voice sits between the left and right speaker. Put it opposite to the first for a wide sound.",
+    "How much later the first voice comes. 10 to 20 ms sound like another person, more is an echo.",
+    "How much later the second voice comes. Set it differently from the first, for example to 20 ms.",
+    MIX_TEXT,
+]
+
+priv const SHIFTER_TEXTS: [str; 15] = [
+    "On, the sound is mixed with a steady tone and rings like a bell or a robot. Off, all its tones move up or down.",
+    "How far all tones move. A few Hz swirl, 100 Hz sounds metallic; at 0 nothing moves.",
+    "Moves the tones a tiny bit more. Below 1 Hz you hear a slow swirl if some of the sound stays as it is.",
+    "How high the steady tone is that makes the sound ring. Near 70 Hz a voice becomes a robot, near 800 Hz drums become bells.",
+    "How rough the ringing is. A sine is clear, a triangle a little sharper, and a pulse buzzes; start with the sine.",
+    "Whether the tones go up, down or both at once. Up rises, down falls, and both sounds hollow and wavering.",
+    "How differently left and right move. Up swirls around you on headphones; start at 0.",
+    "How much of the result goes round again. Up repeats it, each time higher or lower, like a tunnel without end; try 50 %.",
+    "How long each round takes. Short rings like a pipe, long gives separate echoes; start at 20 ms.",
+    MIX_TEXT,
+    "What moves the tones by itself: nothing, a slow wave (LFO), or how loud the sound is. Start with nothing.",
+    "How far that movement goes. Below 0 it goes the other way; start at 50 %.",
+    "How fast the slow wave goes round when it is not tied to the beat. Start at 0.5 Hz, which is two seconds.",
+    WAVE_SYNC_TEXT,
+    FEEL_TEXT,
+]
+
+priv const RESONATORS_TEXTS: [str; 8] = [
+    "What rings along with the sound: a string, a tube, a metal plate or wooden bars. Start with the string.",
+    "Which notes ring together. Minor is sad, major bright; Own notes lets you set each of the six by itself.",
+    "The lowest note that rings. Set it to the key of the song, so that the ringing fits the rest.",
+    "How far apart the notes lie. Close is thick, wide is open and airy.",
+    "How long the notes ring on after each sound. Short is like knocking on wood, long becomes a drone; start at 1.5 s.",
+    "How much treble the ringing has. Up is like metal, down like a soft hum; start at 50 %.",
+    "Where the string or bar is hit. Close to the end is thin and sharp, the middle is round and hollow; start at 20 %.",
+    MIX_TEXT,
+]
+
+priv const RESONATOR_TEXTS: [str; 4] = [
+    "The note that this one rings at. It counts only while the chord is set to Own notes.",
+    "Moves this one a little out of tune, also in a chord. A few cents make the ringing shimmer.",
+    "How loud this one rings. At 0 % it is silent, which leaves its note out of the chord.",
+    "Where this one sits between the left and right speaker. Spread them out for a wide sound.",
+]
+
+priv const WORN_TEXTS: [str; 15] = [
+    "What the sound seems to be played from, from a good studio tape to a cheap sampler. Start with the cassette.",
+    "How old it is: it turns all the faults up or down together. 100 % is as you set them, 0 % is like new.",
+    "How far the pitch drifts slowly, like a tape that runs unevenly. 8 cents is gentle, 30 sounds broken.",
+    "How far the pitch trembles quickly. A little is lively, a lot sounds like a voice under water; start at 4 cents.",
+    "How much loud moments get rough and thick, as on a tape that is recorded too hot. Start at 40 %.",
+    "How much treble is lost. Up is darker and softer, as after many plays; start at 40 %.",
+    "How many clicks and pops you hear, as from a dusty record. Try 30 % for a sample from vinyl.",
+    "How loud the steady noise is, like air from a tape. A little makes a clean song warmer; start at 30 %.",
+    "Slows the sound down until it stands still, like a record that is switched off. Press it again to start.",
+    "How long it takes to come to a standstill and to start again. Try 1 s, or as long as one bar.",
+    "How loud the deep tone of bad wiring is, as in an old radio. Start at 0 %.",
+    "How often the sound fades away for a moment, as on a damaged tape. Start at 0 %, and try 20 %.",
+    "How close left and right come together. At 100 % both speakers play the same, as in an old radio.",
+    "On, the noises are silent when nothing plays. Off, they go on through the gaps until the song stops.",
+    MIX_TEXT,
+]
+
+priv const STEP_FX_TEXTS: [str; 17] = [
+    "How many steps there are before the pattern begins again. 16 sixteenths are one bar; try 12 to shift against the beat.",
+    "How long each step is. Sixteenths are lively, quarters follow the beat; start with 1/16.",
+    "How much later every second step comes. Up gives a rolling, relaxed feel; start at 0 %.",
+    "How far steps without a level turn the sound down. At 100 % they are silent, at 50 % you still hear the sound.",
+    "How gently each step comes in. Near 0 % it is sharp and may click, up it swells; start at 5 %.",
+    "How long each step stays at its level. Short is choppy, long joins the steps; start at 60 %.",
+    "How gently each step fades out. Up flows into the next one; start at 30 %.",
+    "What the steps move besides the loudness: a filter, the place between left and right, the pitch or an echo.",
+    "How far the moves of the steps go. Up is wilder, and at 0 % nothing moves; start at 100 %.",
+    MIX_TEXT,
+    "How bright the sound is on steps that do not move the filter. Down is darker; start at 1 kHz.",
+    "Makes the filter whistle where it begins to work. A little gives a talking sound; start at 30 %.",
+    "How many steps lie between two echoes. 3 steps of a sixteenth give a bouncing rhythm.",
+    "How much of each echo comes back as another one. Up gives a longer trail; start at 40 %.",
+    "How loud the sound is on this step. At 0 % the step is a gap.",
+    "How far this step moves the filter, place, pitch or echo that you chose. At 0 % it moves nothing.",
+    "Joins this step to the one before, so that both sound as one long step.",
+]
+
+priv const WARMTH_TEXTS: [str; 9] = [
+    "Adds higher tones to the bass, so that you can follow it on a phone. Up is fuller, too much growls; start at 40 %.",
+    "Adds a new tone one octave under the bass. Up is deeper; listen on big speakers or headphones, and try 30 %.",
+    "What counts as bass here. Up also takes in low guitars and voices; start at 120 Hz.",
+    "Adds new sparkle at the very top. Up is fresher and more open, too much is tiring; start at 30 %.",
+    "Where the sparkle begins. Down reaches into voices and cymbals, up is only a fine shine; start at 6 kHz.",
+    "How sharp the sparkle is. Down is silky, up is harsh and glittering; start at 30 %.",
+    "How much sparkle is held back on S and T, which hiss easily. Raise it for voices; start at 70 %.",
+    "Plays only what the effect adds. Turn it on to check, then off again.",
+    MIX_TEXT,
+]
+
+priv const DRUM_BUS_TEXTS: [str; 11] = [
+    "How the drums get rougher when you push them: soft is gentle, warm is thick, and hard is sharp. Start with soft.",
+    "How hard the drums are pushed. Up is thicker and rougher at about the same loudness; start at 20 %.",
+    "Roughens only the middle and the top, so that the kick stays clean. Up brings out snare and hats; start at 10 %.",
+    "How sharply each hit begins. Up snaps, below 0 is softer and further away; start at 20 %.",
+    "Adds a deep ring under the kick. Up is heavier; try 30 %, and set the note below to suit the song.",
+    "The note of the deep ring. Set it to the key of the song, so that kick and bass agree.",
+    "How long the deep ring lasts. Short is a thump, long becomes a bass note; start at 0.5 s.",
+    "Takes the treble away above this. Down is darker and dustier; at the top nothing is taken away.",
+    "Evens out loud and quiet hits, so that the drums sound like one. Up is denser; start at 25 %.",
+    MIX_TEXT,
+    "How loud the result is. Set it so that the drums are as loud as without the effect, and then compare.",
+]
+
+priv const GRAINS_TEXTS: [str; 14] = [
+    "How long each little piece of sound lasts. Short crackles and sparkles, long flows like a pad; start at 120 ms.",
+    "How many pieces start in a second. A few are like drops, many melt into a cloud; start at 25.",
+    "Starts the pieces on the beat of the song, for example on sixteenths. Off scatters them freely.",
+    "How far back in the last seconds the pieces are taken from. At 0 they follow the sound closely; start at 0.1 s.",
+    "How far pieces may be taken from other moments by chance. Up smears the sound out; start at 0.2 s.",
+    "Moves all pieces up or down in piano keys. 12 is an octave above, \u{2212}12 an octave below.",
+    "How far each piece may stray from that pitch by chance. Choose a scale as well, so that it stays in tune; start at 0.",
+    "Which pitches the pieces may take when they stray. Octaves and fifths always fit; five notes suit most songs.",
+    "How many pieces are played backwards. Up sounds dreamy, as each piece swells; start at 0 %.",
+    "How far the pieces spread to the left and right by chance. Up is wide around you; start at 60 %.",
+    "How much of the cloud goes into it again. Up gets thicker and longer; start at 0 %, and try 40 %.",
+    "Stops listening to new sound, so that the cloud stays at the moment you caught. Press it on a nice chord.",
+    "How unevenly the pieces follow each other. At 0 % they tick like a machine; start at 50 %.",
+    MIX_TEXT,
+]
+
+priv const DISTORTION_TEXTS: [str; 13] = [
+    "Splits the sound into low, middle and high, so that each gets its own roughness. Start with one.",
+    "Makes the sound brighter or darker before it gets rough. Down keeps it thick, up makes it scream; start at 0 dB.",
+    "Makes the result brighter or darker. Turn it down if it is harsh; start at 0 dB.",
+    "Takes fizz off the top of the result. Down is darker; try 9 kHz for a guitar or a bass.",
+    "Silences the hiss between the notes: what is quieter than this is shut out. At the bottom it is off; try \u{2212}60 dB.",
+    "Keeps the result about as loud as before, so that you judge the colour and not the loudness. Leave it on.",
+    "How loud the result is. Turn it down if the meters of the track reach the top; start at 0 dB.",
+    MIX_TEXT,
+    "Takes away the deepest bass before the sound gets rough. Up is tighter and less muddy; start at 20 Hz.",
+    "Lets the result go in again, until it howls. Raise it slowly with your speakers turned down; start at 0 %.",
+    "How high the howling is. Set it to a note of the song; 220 Hz is an A.",
+    "Where the low part ends and the next begins. Put it above the bass to keep that clean; start at 150 Hz.",
+    "Where the high part begins. Down puts more of a voice or guitar into it; start at 2.5 kHz.",
+]
+
+priv const DISTORTION_BAND_TEXTS: [str; 4] = [
+    "How this part gets rough, from a warm glow at the top of the list to noise and ruin at its end. Start with Tube.",
+    "How hard this part is pushed. A little is warm, a lot is a wall of noise; start at 12 dB.",
+    "How loud this part is against the others. Turn the high one down if the sound is harsh; start at 0 dB.",
+    "Off leaves this part clean. Turn it off for the low part to keep a bass deep and clear.",
+]
+
+priv const CLIPPER_TEXTS: [str; 8] = [
+    "The loudest that the sound may get. Peaks above it are cut off; lower it until you hear a change, and go back a little.",
+    "How gently peaks are rounded before they reach the top. 0 % cuts them flat, up is softer; start at 20 %.",
+    "Pushes the sound against the top. Up is louder and denser, too much crackles; start at 0 dB.",
+    "How carefully peaks are cut. 8x sounds cleaner on bright sounds and is more work for the computer; start with 4x.",
+    "Also catches peaks that only appear when the music is turned back into sound. Turn it on for the finished song.",
+    "Together, a peak on one side turns both down and the middle stays in place. Apart is louder and a little wider.",
+    "Plays only what is cut off. If you hear more than short clicks, cut less; then turn it off again.",
+    MIX_TEXT,
+]
+
+priv const SPECTRAL_TEXTS: [str; 11] = [
+    "Holds the sound of this moment for as long as it is on. Press it on a chord; off and on again catches another one.",
+    "How long the change to the held moment and back takes. Short is sudden, long melts; start at 0.3 s.",
+    "How long every tone lingers. Up washes notes into each other like colours that run, without an echo; try 1 s.",
+    "Spreads each tone to those beside it. Up turns clear notes into breath and wind; start at 0 %.",
+    "Which tones you hear: all, only the strongest, which is the tune, or the rest, which is breath and noise.",
+    "How many tones count as strong. A few leave a bare whistle, many keep the sound whole; start at 20.",
+    "Silences tones that are quieter than this. Raise it to remove hiss, but too far it bubbles; at the bottom it is off.",
+    "Moves all tones up or down by the same amount. A little sounds metallic; at 0 nothing moves.",
+    "Pulls the tones apart or together. 200 % is an octave higher, and values between sound like bells; start at 100 %.",
+    "How long a piece of sound is looked at. Long is smooth and suits chords, short keeps drums sharp.",
+    MIX_TEXT,
+]
+
+priv const VOWEL_STEP_TEXT: str = "The vowel sung on this step: 0 is A, 1 E, 2 I, 3 O and 4 U. Values between two are a mix of both."
+
+priv const CHOIR_TEXTS: [str; 29] = [
+    "What the singers sing: 0 is A, 1 E, 2 I, 3 O and 4 U, with every shade between. Move it to make them talk.",
+    "Who sings: 0 is a very deep man, 1 a man, 2 a woman and 3 a child. Start at 1.6.",
+    "How many people sing each note. 1 is a soloist, 8 a choir and more work for the computer; start at 4.",
+    "Makes the singers more like a machine. At 1 the pitch stands still and the voice buzzes; start at 0.",
+    "How much air is in the voice. Up is softer, and at 1 it is only a whisper; start at 0.15.",
+    "How strongly they sing. Down is a soft hum, up is bright and pressed; start at 0.5.",
+    "How far the pitch trembles, as with trained singers. Down is plain and calm, up like an opera; start at 22 cents.",
+    ATTACK_TEXT, RELEASE_TEXT, LEVEL_TEXT,
+    "How far the singers are out of tune with each other. A little sounds like a real choir; start at 12 cents.",
+    "How unevenly the singers begin. Up sounds like a big, loose choir, 0 like one machine; start at 30 ms.",
+    "How different the singers sound from each other. Up is a mixed choir, 0 the same person many times; start at 0.4.",
+    "How far the singers stand apart between the left and right speaker. At 0 all are in the middle; start at 0.7.",
+    "How fast the pitch trembles. About 5 Hz is natural, slower is dreamy, faster nervous.",
+    "How long a note is held before the pitch begins to tremble. Singers wait a little; start at 0.4 s.",
+    "How much the pitch wanders by itself, because nobody holds a note perfectly. Start at 7 cents.",
+    "How a note begins: below 0 with breath, above 0 with a hard edge. Go down for slow songs, up for quick ones.",
+    ONE_VOICE_TEXT, GLIDE_TEXT, DECAY_TEXT, SUSTAIN_TEXT, VELOCITY_TEXT,
+    "How far harder playing changes the vowel. At 4 a soft A becomes a loud U; start at 0.",
+    "How far the wheel of your keyboard changes the vowel. Try 4, and let the choir talk with your hand.",
+    "How long the mouth takes from one vowel to the next. Up is lazy, 0 jumps; start at 0.08 s.",
+    "Changes the vowel in time with the song, once in each length you choose. Off holds one vowel; try an eighth.",
+    "How many of the vowels below are sung before they begin again. 4 fits most songs; try 3 for a surprise.",
+    VOWEL_STEP_TEXT,
+]
+
+priv const WINDS_TEXTS: [str; 17] = [
+    "What is blown: a flute, a reed as in a clarinet or saxophone, or lips as in a trumpet. It counts for the next note.",
+    "How hard the player blows. Up is louder and brighter, too low hardly speaks; start at 0.7.",
+    "How firmly the lips hold the instrument. Up is thin and tight, down is loose and round; start at 0.5.",
+    "The shape of the pipe. Up turns a flute into a bottle, a clarinet into a saxophone and a trumpet into a horn; try both ends.",
+    "How much treble you hear. Down is mellow and further away, up is sharp; start at 0.5.",
+    "How much of the player's air you hear. Up is close and intimate, down is clean; start at 0.2.",
+    "How far the pitch trembles on held notes. Up is more passionate; start at 12 cents.",
+    "How long a note is held before the pitch begins to tremble. Players wait a little; start at 0.4 s.",
+    "How many notes can sound together. 1 is a soloist who ties the notes, 8 is a section that plays chords.",
+    LEVEL_TEXT,
+    "How long a note takes to reach full breath. Near 0 it is tongued sharply; try 0.1 s for a soft start.",
+    RELEASE_TEXT,
+    "How long the pitch takes from one note to the next when you play them tied, with one voice. Up is like a trombone.",
+    VELOCITY_TEXT,
+    "What the wheel of your keyboard does: it makes the pitch tremble, or blows harder. Choose breath to let a held note swell.",
+    "How fast the pitch trembles. About 5 Hz is natural, slower is dreamy, faster nervous.",
+    "How far the players sit apart between the left and right speaker. At 0 all are in the middle; try 0.6 for a section.",
+]
+
+priv fn explain_distortion(index: u32) -> Option<str> {
+    for band in DIST_BAND {
+        for j in 0..4u64 { if band[j] == index { return pick(DISTORTION_BAND_TEXTS, j) } }
+    }
+    pick(DISTORTION_TEXTS, match index {
+        DIST_BANDS => 0
+        DIST_LOW_BORDER => 11
+        DIST_HIGH_BORDER => 12
+        DIST_LOW_CUT | DIST_FEEDBACK | DIST_PITCH => (index - DIST_LOW_CUT + 8).to_u64()
+        _ => if index >= DIST_BEFORE && index <= DIST_MIX { (index - DIST_BEFORE + 1).to_u64() } else { return .None }
+    })
+}

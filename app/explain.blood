@@ -4,9 +4,9 @@ namespace app;
 
 /// The height of the status bar while it has room for an explanation, which is two lines.
 priv const EXPLAIN_H: f64 = 40.0
-priv const SWITCH_W: f64 = 58.0
+priv const EXPLAIN_W: f64 = 58.0
 /// The place of the switch, with a gap on its left.
-priv const SWITCH_ROOM: f64 = SWITCH_W + 12.0
+priv const SWITCH_ROOM: f64 = EXPLAIN_W + 12.0
 
 /// What can be explained.
 @derive(Copy, Eq)
@@ -15,6 +15,7 @@ pub enum Topic {
     Field { field: ClipField }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
+    ShowStrips, Narrow, Mixes
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
 }
 
@@ -44,7 +45,12 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
             m.clamp_view()
             m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Open effects, an instrument, the mixer or a clip, and point at a control." }
         }
-        .Over { topic } => { m.explain.over = topic; m.explain.keyed = false }
+        .Over { topic } => {
+            m.explain.over = topic
+            m.explain.keyed = false
+            // A step of a pattern has a pointer of its own as well.
+            if topic.is_none() { m.hover = .None }
+        }
         .Focus { topic } => { m.explain.focus = topic; m.explain.keyed = topic.is_some() }
     }
 }
@@ -108,12 +114,12 @@ pub fn Model.explaining(m: Model) -> Option<str> {
 pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
         .Setting { id, index } => if m.song.device(id) is .Some(d) { catalog.explain(d.kind, index) } else { .None }
-        .Field { field } => .Some(field_text(field))
+        .Field { field } => .Some(clip_field_text(field))
         _ => .Some(control_text(topic))
     }
 }
 
-priv fn field_text(field: ClipField) -> str {
+priv fn clip_field_text(field: ClipField) -> str {
     match field {
         .Start => "Where the clip begins in the song, as bar, beat and sixteenth. A later number moves the whole clip to the right."
         .End => "Where the clip stops. Earlier hides the rest of the sound without losing it; later shows it again."
@@ -144,6 +150,9 @@ priv fn control_text(topic: Topic) -> str {
         .AddGroup => "Puts the selected tracks together, so that one fader and one list of effects work on all of them. Good for drums."
         .AddReturn => "Makes a track that others send some of their sound to, so that they share one effect. Try it with a reverb."
         .ClearSolo => "Lets you hear all tracks again, after you listened to some of them alone."
+        .ShowStrips => "Chooses what the strips show, such as the curves or the sends. Hide what you do not need, so that the faders get more room."
+        .Narrow => "Makes all strips narrow, so that you see many tracks at once. Press it again for the wide ones."
+        .Mixes => "Keeps the mix as it is now under a name, so that you can try another one, compare the two and go back."
         .LevelLine => "Shows a line across the clip for its loudness. Click on the line to add points, and drag them to make parts louder or softer."
         .FollowTempo => "On, the recording is stretched so that it stays in time when the song gets faster or slower. The pitch stays the same."
         .FileTempo => "Sets the speed of the song to that of this recording, so that the two fit without stretching."
@@ -171,7 +180,10 @@ pub fn teach(mut v: ui.View<Msg>, m: Model, topic: Topic, flags: u8, value: str)
     v.on_input(|move e| { heed(m, e, topic) })
 }
 
-priv fn heed(m: Model, e: ui.InputEvent, topic: Topic) -> ui.Reply<Msg> {
+/// What a control that is no slider answers to the pointer and the keyboard, so that it is explained while explanations are on.
+/// The right button opens the menu of a setting.
+pub fn heed(m: Model, e: ui.InputEvent, topic: Topic) -> ui.Reply<Msg> {
+    if !m.explain.on && !(e.kind is .Down { .. }) { return .Pass }
     match e.kind {
         .Down { button: .Right, .. } => if topic is .Setting { id, index } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
         .Move => if m.drag.is_some() || m.explain.over == .Some(topic) && !m.explain.keyed { .Pass } else { .Send(.Explain { msg: .Over { topic: .Some(topic) } }) }
@@ -199,9 +211,9 @@ pub fn write_explanation(mut v: ui.View<Msg>, text: str, x: f64, w: f64) {
 /// The switch at the right of the status bar, `right` from the edge of the window.
 pub fn draw_explain_switch(mut v: ui.View<Msg>, m: Model, right: f64) {
     if !m.has_explained() { return }
-    let pad = ui.Insets { left: std.f64.max(0.0, m.w - right - SWITCH_W).to_f32(), top: ((m.status_h() - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - right - EXPLAIN_W).to_f32(), top: ((m.status_h() - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.row("explain", ui.Box { w: .Fill, h: px(m.status_h()), pad }) { mut v =>
-        button(mut v, "press", "Explain", if m.explain.on { .On } else { .Plain }, SWITCH_W, 20.0, false, Msg.Explain { msg: .Toggle })
+        button(mut v, "press", "Explain", if m.explain.on { .On } else { .Plain }, EXPLAIN_W, 20.0, false, Msg.Explain { msg: .Toggle })
         v.describe(if m.explain.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Says in the line at the bottom what a control does")
     }
 }

@@ -1,7 +1,7 @@
 namespace catalog
 
-// Effects that others are adding now: 27 resonators, 29 worn tape and vinyl, 31 bass and air. Take a kind out once it has its texts.
-priv const MAY_LACK_TEXTS: [u32; 3] = [27, 29, 31]
+// Kinds whose texts somebody still has to write. Take a kind out once it has them.
+priv const MAY_LACK_TEXTS: [u32; 0] = []
 
 // Words that a beginner does not know. A text may use one only if another setting of the same kind has it in its name.
 priv const HARD_WORDS: [str; 38] = [

@@ -1,0 +1,111 @@
+/// Drives the steps of the step effect with real events.
+namespace app;
+
+priv fn steps_rig() -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, "Step effect")
+    let id = edited(r)
+    (r, id)
+}
+
+priv fn step_value_of(r: Rig, id: u32, index: u32) -> f64 { if r.m.song.device(id) is .Some(d) { d.params[index.to_u64()] } else { -1.0 } }
+
+test "a drag across the steps draws them in one undo step" {
+    let (r, id) = steps_rig()
+    let (x, y, _, _) = r.control("Step 1 level")
+    let (left, top, w, h) = r.control("Step 9 level")
+    let rev = r.m.song.revision()
+    r.press(0, x + 2.0, y + h - 1.0)
+    r.move_to(0, left + w - 2.0, top)
+    r.lift(0, left + w - 2.0, top)
+    let drawn = [step_value_of(r, id, catalog.STEP_LEVELS + i) for i in 0..9u32]
+    assert drawn[0] < 5.0 && drawn[4] == 50.0 && drawn[8] > 95.0
+    for i in 1..9u64 { assert drawn[i] > drawn[i - 1] }
+    // What was not reached stays.
+    assert step_value_of(r, id, catalog.STEP_LEVELS + 10) == 100.0 && step_value_of(r, id, catalog.STEP_LEVELS + 11) == 0.0
+    r.key(CTRL, 122.0)
+    assert [step_value_of(r, id, catalog.STEP_LEVELS + i) for i in 0..4u32] == [100.0, 0.0, 100.0, 0.0]
+    assert r.m.song.revision() != rev
+}
+
+test "moves are drawn from the middle, and stay on whole semitones for the pitch" {
+    let (r, id) = steps_rig()
+    assert r.m.song.set_device_param(id, catalog.STEP_MOVES, catalog.STEP_PITCH.to_f64())
+    r.redraw()
+    let (x, y, w, h) = r.control("Step 3 move")
+    r.click(0, x + w / 2.0, y + h * 0.2)
+    let way = step_value_of(r, id, catalog.STEP_WAYS + 2)
+    assert way == 58.33 && catalog.step_semitones(way, 100.0) == 7.0
+    assert r.m.song.device(id) is .Some(d) && way_text(d.params, way) == "+7 st" && way_text(d.params, -100.0) == "\u{2212}12 st"
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert step_value_of(r, id, catalog.STEP_WAYS + 2) == 0.0
+}
+
+test "the keyboard goes from step to step, changes them and ties them" {
+    let (r, id) = steps_rig()
+    r.tab_to("Step 2 level")
+    r.key(0, UP)
+    assert step_value_of(r, id, catalog.STEP_LEVELS + 1) == 10.0
+    r.key(SHIFT, UP)
+    assert step_value_of(r, id, catalog.STEP_LEVELS + 1) == 11.0
+    r.key(0, 63235.0)
+    r.key(0, DOWN)
+    assert step_value_of(r, id, catalog.STEP_LEVELS + 2) == 90.0
+    r.key(0, LEFT)
+    r.key(0, LEFT)
+    r.key(0, LEFT)
+    r.key(0, DOWN)
+    assert step_value_of(r, id, catalog.STEP_LEVELS) == 90.0
+    r.press_button("Step 4 tied")
+    assert step_value_of(r, id, catalog.STEP_TIES + 3) == 1.0
+    r.press_button("Step 4 tied")
+    assert step_value_of(r, id, catalog.STEP_TIES + 3) == 0.0
+}
+
+test "a step takes a typed value and has the menu for automation" {
+    let (r, id) = steps_rig()
+    let (x, y, w, h) = r.control("Step 5 level")
+    r.press(0, x + w / 2.0, y + 2.0)
+    r.send(5, 0, x + w / 2.0, y + 2.0)
+    r.press(0, x + w / 2.0, y + 2.0)
+    r.lift(0, x + w / 2.0, y + 2.0)
+    assert r.m.edit is .Some(e) && e.focused && e.what == .Setting { id, index: catalog.STEP_LEVELS + 4 }
+    r.key(0, 27.0)
+    r.m.set_setting_text(id, catalog.STEP_LEVELS + 4, "35")
+    assert step_value_of(r, id, catalog.STEP_LEVELS + 4) == 35.0
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    r.press_button("Show automation lane")
+    assert r.m.autos.open.view_of().any({ o => o.of.target == id && o.of.param == catalog.STEP_LEVELS + 4 })
+}
+
+test "the longest pattern fits a window of 1,024 pixels, also a low one" {
+    for height in [640.0f64, 900.0] {
+        let r = effects_rig()
+        r.m.w = 1024.0
+        r.m.h = height
+        r.s = ui.web.Surface.open<Msg>(1024.0, height.to_f32(), false)
+        r.redraw()
+        add_named(mut r, "Step effect")
+        assert r.m.song.set_device_param(edited(r), catalog.STEP_COUNT, 32.0)
+        r.redraw()
+        for name in ["level", "move", "tied"] {
+            let last = 0.0f64
+            for i in 1..=32u32 {
+                let (x, y, w, h) = r.controls("Step $i $name")[0]
+                assert w >= 20.0 && h >= 18.0 && x >= last && x + w <= 1024.0 && y + h <= height - STATUS_H
+                last = x + w - 0.5
+            }
+        }
+    }
+}
+
+test "a song keeps the steps when it is saved and opened" {
+    let (r, id) = steps_rig()
+    for (index, value) in [(catalog.STEP_COUNT, 7.0f64), (catalog.STEP_LEVELS + 6, 35.0), (catalog.STEP_WAYS + 31, -41.67), (catalog.STEP_TIES + 2, 1.0)] {
+        assert r.m.song.set_device_param(id, index, value)
+    }
+    let want = if r.m.song.device(id) is .Some(d) { d.params.clone() } else { [] }
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(r.m.song.save()))?
+    assert want.len() == catalog.STEP_PARAMS.to_u64() && copy.device(id) is .Some(d) && d.params == want
+}

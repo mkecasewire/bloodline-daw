@@ -90,12 +90,27 @@ test "a switch keeps its menu for the right button while it is explained" {
     assert r.m.setting(r.m.song.project().tracks[0].effects[0].id, 9) is .Some((_, value)) && value == 1.0
 }
 
+test "the steps of a pattern are explained and can still be drawn" {
+    let (r, id) = steps_rig()
+    r.m.explain.on = true
+    r.redraw()
+    for (name, index) in [("Step 2 level", catalog.STEP_LEVELS), ("Step 3 move", catalog.STEP_WAYS), ("Step 4 tied", catalog.STEP_TIES)] {
+        rest_on(mut r, name)
+        assert shown_text(r) == (catalog.explain(catalog.STEP_FX, index) ?? "?")
+    }
+    r.move_to(0, 700.0, 10.0)
+    assert shown_text(r).is_empty()
+    let (x, y, w, h) = r.controls("Step 2 level")[0]
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 1.0))
+    assert r.m.setting(id, catalog.STEP_LEVELS + 1) is .Some((_, value)) && value > 90.0
+}
+
 test "the controls of the mixer and of a clip are explained" {
     let r = taught(1440.0, 900.0)
     r.m.dock = .None
     r.m.mixer = true
     r.redraw()
-    for (name, topic) in [("A level", Topic.Volume), ("A pan", .Pan), ("Main level", .MainVolume), ("Mute A", .Mute), ("Solo A", .Solo), ("Arm A for recording", .Arm), ("A goes to", .Route)] {
+    for (name, topic) in [("A level", Topic.Volume), ("A pan", .Pan), ("Main level", .MainVolume), ("Mute A", .Mute), ("Solo A", .Solo), ("Arm A for recording", .Arm), ("A goes to", .Route), ("Narrow", .Narrow), ("Mixes", .Mixes)] {
         rest_on(mut r, name)
         assert shown_text(r) == (r.m.explanation(topic) ?? "?")
         r.move_to(0, 700.0, 10.0)
@@ -120,7 +135,7 @@ test "every explanation fits into two lines of a window of 1,024" {
     for k in catalog.INSTRUMENTS { kinds.push(k) }
     let texts: Vec<str> = []
     for k in kinds { for i in 0..catalog.param_count(k) { if catalog.explain(k, i) is .Some(t) { texts.push(t) } } }
-    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes] {
+    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes] {
         texts.push(r.m.explanation(t) ?? "")
     }
     for f in [ClipField.Start, .End, .Length, .Gain, .FadeIn, .FadeOut, .Tempo, .Pitch] { texts.push(r.m.explanation(.Field { field: f }) ?? "") }
