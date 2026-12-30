@@ -152,8 +152,6 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
-    // The keys that the tuning of the song leaves out, or empty.
-    priv silent: Vec<bool> = []
     pub first_key: i32 = 0
     /// Which keys have a row, and their pitches from the lowest on.
     pub fold: Fold = .Off
@@ -163,6 +161,8 @@ pub struct Roll {
     // The rows that go away after the press under way, and whether they are to be chosen anew.
     priv spare: Vec<i32> = []
     priv fresh: bool = false
+    // The keys that the tuning of the song leaves out, or empty.
+    priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.
     pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.
@@ -1135,6 +1135,8 @@ priv fn pick_note(mut r: Roll, later: bool) {
 // Scrolls to the first selected note when it is out of view.
 priv fn Roll.reveal(mut r: Roll) {
     let .Some(n) = r.lead() else { return }
+    // A new note may need a row first.
+    r.refit()
     let (x, y) = (r.x_of(n.start + r.origin), r.y_of(n.pitch))
     if x < 0.0 || x > r.grid_w() - 20.0 { r.left = n.start + r.origin - r.grid_w() * 0.25 / r.zoom }
     if y < 0.0 || y > r.grid_h() - PITCH_H { r.top += y - r.grid_h() / 2.0 }

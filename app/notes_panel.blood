@@ -215,7 +215,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
     m.hear_written = n.roll.hear
     if folding { m.keep_fold(n.roll, n.clip) }
-
+    if tell { m.say(n.roll.spoken_notes()) }
     m.keep_notes(mut n)
     m.notes = .Some(move n)
     out

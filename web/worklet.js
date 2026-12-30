@@ -109,6 +109,7 @@ class Player extends AudioWorkletProcessor {
         return
       case 'clicks':
         x.bl_click(handle, message.level, message.sound, message.parts, message.song)
+        return
       case 'outlets':
         message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
         for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)

@@ -159,8 +159,6 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
-    },
-
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
