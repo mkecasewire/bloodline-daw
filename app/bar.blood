@@ -4,8 +4,12 @@ namespace app;
 /// Below these widths the bar leaves out, in turn: the program's name, the buttons for import and export (both are in
 /// the project menu too), and "Saved" with the Follow button.
 pub const BAR_FULL: f64 = 1270.0
-priv const BAR_FILES: f64 = 1150.0
+priv const BAR_FILES: f64 = 1200.0
 priv const BAR_EXTRAS: f64 = 960.0
+/// Below this width the mixer is only in the project menu and on the M key.
+priv const BAR_MIXER: f64 = 1015.0
+// Below this width a long project name is cut sooner.
+priv const BAR_NAME: f64 = 1330.0
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -102,6 +106,10 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
             button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
         }
+        if m.w >= BAR_MIXER {
+            button(mut v, "mixer", "Mixer", if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
+            v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
         button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
     }
 }
@@ -110,12 +118,12 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
 priv fn shows_saved(m: Model) -> bool { m.w >= BAR_EXTRAS || m.host.save > 1 }
 
 priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let most = if m.w >= BAR_FULL { 180.0 } else if m.w >= BAR_EXTRAS { 120.0 } else { 90.0 }
+    let most = if m.w >= BAR_NAME { 180.0 } else if m.w >= BAR_EXTRAS { 120.0 } else { 90.0 }
     std.f64.clamp(v.measure_text(m.song.project().name, ui.Font.sized(11.0, 0)).to_f64() * 0.9 + 32.0, 80.0, most)
 }
 
 /// The width of the group on the right.
-pub fn tools_w(m: Model) -> f64 { if m.w >= BAR_FILES { 366.0 } else { 181.0 } }
+pub fn tools_w(m: Model) -> f64 { (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } }
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {

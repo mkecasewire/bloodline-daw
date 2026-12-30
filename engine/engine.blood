@@ -155,6 +155,8 @@ pub struct Engine {
     priv click_hz: f32 = 0.0
     priv mix_l: Vec<f32>
     priv mix_r: Vec<f32>
+    /// One while the loudness panel is open, otherwise none.
+    priv measured: Vec<meter.Meter> = []
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -473,6 +475,7 @@ priv fn Engine.land(mut e: Engine, to: Jump) {
     e.jump = .None
     e.count_left = 0
     e.playing = to.play
+    if to.play && to.frame == 0 { e.restart_measuring() }
     e.pos = to.frame
     e.origin = to.frame
     e.since = 0
@@ -507,6 +510,11 @@ priv fn Engine.settle(mut e: Engine) {
         s.left = ramp_at(s.left.target)
         s.right = ramp_at(s.right.target)
     }
+}
+
+// Playing from the beginning measures the song anew. A loop or a seek elsewhere does not.
+priv fn Engine.restart_measuring(mut e: Engine) {
+    for m in mut e.measured { m.reset() }
 }
 
 /// Whether any effect still sounds.
@@ -593,7 +601,11 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         }
         let looping = e.playing && e.pos < e.current.plan.loop_end
         if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
-        if e.live() { e.render_run(mut left[done..done + take], mut right[done..done + take]) }
+        if e.live() {
+            e.render_run(mut left[done..done + take], mut right[done..done + take])
+            // Before the metronome, which is not part of the song.
+            if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
+        }
         if counting || (e.playing && (e.current.plan.metronome || e.click_left > 0)) {
             e.render_clicks(mut left[done..done + take], mut right[done..done + take])
         }
@@ -623,6 +635,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
                 e.click_left = 0
                 e.playing = true
                 e.end_tail()
+                if e.pos == 0 { e.restart_measuring() }
             }
         }
         if e.pending && e.swap_left == 0 && e.dip_left == 0 {

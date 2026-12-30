@@ -53,15 +53,21 @@ pub struct Recorder {
 /// Whether a take is under way or being saved.
 pub fn Model.taking(m: Model) -> bool { !(m.rec.stage is .Idle) }
 
+// The panel takes the place of the effects.
+priv fn Model.show_recorder(mut m: Model) {
+    m.dock = .None
+    m.rec.open = true
+}
+
 /// Arms a track, or disarms it. On an armed track whose panel is closed, it brings the panel back.
 pub fn Model.arm(mut m: Model, id: u32) {
     if m.rec.armed == .Some(id) {
-        if m.rec.open { m.disarm() } else { m.rec.open = true }
+        if m.rec.open { m.disarm() } else { m.show_recorder() }
         return
     }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
     m.rec.armed = .Some(id)
-    m.rec.open = true
+    m.show_recorder()
     m.track = .Some(id)
     if m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
     m.reveal_row(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
@@ -104,12 +110,12 @@ pub fn Model.measure_delay(mut m: Model) {
 pub fn Model.record(mut m: Model) {
     if m.taking() { m.finish_take(); return }
     let .Some(track) = m.rec.armed else {
-        m.rec.open = true
+        m.show_recorder()
         m.notice = "Press R on a track to choose where to record."
         return
     }
     if m.rec.input != INPUT_OPEN {
-        m.rec.open = true
+        m.show_recorder()
         m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
         return
     }
@@ -200,8 +206,9 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection => "change the loop"
         .MarkerHome => "move the playhead"
-        .NewProject | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet => "open another project"
-        .Export => "export"
+        .NewProject | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .Export | .MeasureFile => "export"
+        .UseOutput { .. } => "change the output"
         .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
         _ => return .None
     }

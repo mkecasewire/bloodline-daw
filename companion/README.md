@@ -1,0 +1,32 @@
+# Companion app
+
+A small Windows program that runs VST3 plugins for Bloodline. How it works, and why it is safe to run next to a browser, is
+in [docs/design/companion.md](../docs/design/companion.md).
+
+## Build
+
+You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, at a fixed version.
+
+```sh
+cmake -S companion -B out/companion                      # on Windows, with Visual Studio
+cmake --build out/companion --config Release
+```
+
+On Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command.
+
+## Try it
+
+Start `BloodlineCompanion.exe`. Serve the repository's folder, for example with `python -m http.server 4173 --bind 127.0.0.1`,
+and open <http://localhost:4173/tools/pages/plugins.html>.
+
+## Test
+
+Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the program, and run
+`node companion/check.mjs <path to BloodlineCompanion.exe>` with Node 22. `node --test web/companion.test.mjs` tests the page's
+side alone.
+
+## Files
+
+The list of plugins and the paired pages are in `%LOCALAPPDATA%\Bloodline Companion`. Nothing else is written, and nothing is
+installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt). VST is a registered trademark of Steinberg
+Media Technologies GmbH.
