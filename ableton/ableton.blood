@@ -1,0 +1,432 @@
+/// Reads the arrangement of an Ableton Live set. `read` takes the unpacked XML; the caller finds and converts the audio.
+namespace ableton
+
+/// Largest set accepted, in bytes of XML.
+pub const MAX_BYTES: u64 = 134217728
+priv const MAX_TRACKS: u64 = 256
+priv const MAX_CLIPS: u64 = 10000
+priv const MAX_SOURCES: u64 = 1000
+priv const MIN_CLIP_S: f64 = 0.001
+// Live's lowest send level: nothing is sent.
+priv const SEND_OFF: f64 = 0.00032
+
+/// What a set holds, as far as Bloodline can use it.
+pub struct Set {
+    pub bpm: f64 = 120.0
+    pub beats_per_bar: u32 = 4
+    pub loop_on: bool = false
+    pub loop_start: f64 = 0.0
+    pub loop_end: f64 = 16.0
+    pub master_gain: f64 = 1.0
+    pub files: Vec<File> = []
+    pub sources: Vec<Source> = []
+    pub tracks: Vec<Track> = []
+    /// What did not come across, one sentence each.
+    pub left_out: Vec<str> = []
+}
+
+/// An audio file the set names. `size` is in bytes, 0 when the set does not say.
+@derive(Eq, std.Json)
+pub struct File { pub path: str, pub size: u64, pub seconds: f64 }
+
+/// A file as clips play it. `map` holds pairs of seconds, in the file and in the result, both rising; between them time
+/// runs evenly. An empty map means the file as it is. `semitones` is the change of pitch.
+@derive(Eq, std.Json)
+pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
+
+/// A track with its clips. `colour` is Live's palette index.
+pub struct Track {
+    pub name: str
+    pub colour: u32
+    pub gain: f64
+    pub pan: f64
+    pub mute: bool
+    pub solo: bool
+    pub clips: Vec<Clip>
+}
+
+/// A piece of a source. `start` is in beats; the rest is in seconds of the source's result.
+@derive(Eq)
+pub struct Clip {
+    pub source: u64
+    pub name: str
+    pub start: f64
+    pub offset: f64
+    pub dur: f64
+    pub gain: f64
+    pub fade_in: f64
+    pub fade_out: f64
+}
+
+struct Reader {
+    doc: Doc
+    set: Set
+    clips: u64 = 0
+    // Clips that could not be used, by reason.
+    broken: u64 = 0
+    too_many: u64 = 0
+    session: u64 = 0
+    automated: u64 = 0
+}
+
+// A group's own state together with that of the groups around it.
+@derive(Copy)
+struct Group { id: f64, gain: f64, mute: bool }
+
+/// Reads the XML of a Live set.
+pub fn read(xml: [u8]) -> Set fails { Refused } {
+    if xml.len() > MAX_BYTES { fail refuse("the set is too large") }
+    let doc = parse(xml)?
+    let live = doc.find(0, "Ableton/LiveSet")
+    if live == 0 || doc.find(live, "Tracks") == 0 { fail refuse("it is not an Ableton Live set") }
+    let r = Reader { doc: move doc, set: Set {} }
+    r.song(live)
+    r.tracks(live)
+    r.report()
+    move r.set
+}
+
+pub fn Reader.leave(mut r: Reader, move text: str) { r.set.left_out.push(move text) }
+
+pub fn Reader.song(mut r: Reader, live: u32) {
+    // Live 12 calls the master track the main track.
+    let main = r.doc.child(live, "MasterTrack")
+    if main == 0 { main = r.doc.child(live, "MainTrack") }
+    let mixer = r.doc.find(main, "DeviceChain/Mixer")
+    r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, 20.0, 400.0)
+    r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
+    if r.changes(main, r.doc.find(mixer, "Tempo/AutomationTarget")) {
+        r.leave("The tempo changes during the song. It now stays at ${r.set.bpm}.")
+    }
+    // One number for both parts of the signature: 99 per power of two of the lower one, plus the upper one less 1.
+    let code = std.f64.clamp(r.doc.num(mixer, "TimeSignature/Manual") ?? 201.0, 0.0, 494.0).to_u64()
+    let upper = code % 99 + 1
+    let lower: u64 = 1
+    for _ in 0..code / 99 { lower *= 2 }
+    if upper * 4 % lower == 0 && upper * 4 / lower >= 1 && upper * 4 / lower <= 16 {
+        r.set.beats_per_bar = (upper * 4 / lower).to_u32()
+    } else {
+        r.leave("The time signature $upper/$lower. Bars are counted in 4/4 instead.")
+    }
+    if r.changes(main, r.doc.find(mixer, "TimeSignature/AutomationTarget")) { r.leave("Changes of the time signature.") }
+    let effects = r.devices(main)
+    if !effects.is_empty() { r.leave("On the main track: ${std.text.join(effects, ", ")}.") }
+
+    let transport = r.doc.child(live, "Transport")
+    let start = std.f64.max(0.0, r.doc.num(transport, "LoopStart") ?? 0.0)
+    let length = r.doc.num(transport, "LoopLength") ?? 0.0
+    if length >= 0.25 {
+        r.set.loop_on = r.doc.on(transport, "LoopOn")
+        r.set.loop_start = start
+        r.set.loop_end = start + length
+    }
+    let markers = r.doc.all(r.doc.find(live, "Locators/Locators"), "Locator").len()
+    if markers > 0 { r.leave("$markers ${if markers == 1 { "marker" } else { "markers" }} on the timeline.") }
+}
+
+// Whether an automation target of a track has more than its one starting value.
+pub fn Reader.changes(r: Reader, track: u32, target: u32) -> bool {
+    let id = r.doc.attr(target, "Id")
+    if id.is_empty() { return false }
+    for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        if r.doc.text(e, "EnvelopeTarget/PointeeId") != id { continue }
+        let events = r.doc.find(e, "Automation/Events")
+        return events != 0 && r.doc.first(events) != 0 && r.doc.next(r.doc.first(events)) != 0
+    }
+    false
+}
+
+// The names of a track's devices that are switched on.
+pub fn Reader.devices(r: Reader, track: u32) -> Vec<str> {
+    let names: Vec<str> = []
+    let d = r.doc.find(track, "DeviceChain/DeviceChain/Devices")
+    if d == 0 { return names }
+    d = r.doc.first(d)
+    while d != 0 {
+        if r.doc.text(d, "On/Manual") != "false" { names.push(r.device_name(d)) }
+        d = r.doc.next(d)
+    }
+    names
+}
+
+pub fn Reader.device_name(r: Reader, d: u32) -> str {
+    let desc = r.doc.child(d, "PluginDesc")
+    if desc == 0 || r.doc.first(desc) == 0 { return r.doc.name(d) }
+    let info = r.doc.first(desc)
+    let name = r.doc.text(info, "PlugName")
+    if name.is_empty() { name = r.doc.text(info, "Name") }
+    if name.is_empty() { "a plugin" } else { "$name (plugin)" }
+}
+
+pub fn Reader.tracks(mut r: Reader, live: u32) {
+    let groups: Vec<Group> = []
+    let sends = false
+    let t = r.doc.first(r.doc.child(live, "Tracks"))
+    while t != 0 {
+        let node = t
+        t = r.doc.next(t)
+        let mixer = r.doc.find(node, "DeviceChain/Mixer")
+        let gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
+        let mute = r.doc.text(mixer, "Speaker/Manual") == "false"
+        let parent = r.doc.num(node, "TrackGroupId") ?? -1.0
+        // A group comes before its members.
+        for g in groups {
+            if g.id == parent {
+                gain *= g.gain
+                mute = mute || g.mute
+            }
+        }
+        let name = r.track_name(node)
+        if r.doc.is(node, "GroupTrack") {
+            groups.push(Group { id: number(r.doc.attr(node, "Id")) ?? -2.0, gain, mute })
+            let effects = r.devices(node)
+            if !effects.is_empty() { r.leave("On the group “$name”: ${std.text.join(effects, ", ")}.") }
+            continue
+        }
+        let notes = r.doc.is(node, "MidiTrack")
+        if !notes && !r.doc.is(node, "AudioTrack") { continue }
+        if r.set.tracks.len() == MAX_TRACKS {
+            r.leave("Tracks after the first $MAX_TRACKS.")
+            break
+        }
+        for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
+            if (r.doc.num(s, "Send/Manual") ?? 0.0) > SEND_OFF { sends = true }
+        }
+        // Every envelope with more than one point, whatever it controls.
+        let moving = false
+        for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+            let events = r.doc.find(e, "Automation/Events")
+            if events != 0 && r.doc.first(events) != 0 && r.doc.next(r.doc.first(events)) != 0 { moving = true }
+        }
+        if moving { r.automated += 1 }
+        for slot in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipSlotList"), "ClipSlot") {
+            let held = r.doc.find(slot, "ClipSlot/Value")
+            if held != 0 && r.doc.first(held) != 0 { r.session += 1 }
+        }
+        let track = Track {
+            name: name.clone()
+            colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+            gain, mute
+            pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
+            solo: r.doc.on(mixer, "SoloSink")
+            clips: []
+        }
+        let effects = r.devices(node)
+        if notes {
+            let events = r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
+            if r.note_track(mut track, node, events) { effects.drop_front(1) }
+        } else {
+            for c in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
+                r.audio_clip(mut track, c)
+            }
+        }
+        if !effects.is_empty() { r.leave("On “$name”: ${std.text.join(effects, ", ")}.") }
+        r.set.tracks.push(move track)
+    }
+    if sends { r.leave("Return tracks, and what is sent to them.") }
+}
+
+pub fn Reader.track_name(r: Reader, track: u32) -> str {
+    let own = r.doc.text(track, "Name/UserName")
+    if !own.is_empty() { return own }
+    // Live puts the track's number before a name it made up, as in "3-Audio".
+    let name = r.doc.text(track, "Name/EffectiveName")
+    let i: u64 = 0
+    while i < name.len() && name.byte(i) >= '0' && name.byte(i) <= '9' { i += 1 }
+    if i > 0 && i + 1 < name.len() && name.byte(i) == '-' { name[i + 1..name.len()].clone() } else { name }
+}
+
+pub fn Reader.report(mut r: Reader) {
+    if r.automated > 0 { r.leave("Automation on ${r.automated} ${if r.automated == 1 { "track" } else { "tracks" }}.") }
+    if r.session > 0 { r.leave("${r.session} clips in the Session View. Only the arrangement is imported.") }
+    if r.broken > 0 { r.leave("${r.broken} clips whose audio or timing could not be read.") }
+    if r.too_many > 0 { r.leave("${r.too_many} clips, because the project is full.") }
+}
+
+// The part of a file a `FileRef` names. `.None` without a path.
+pub fn Reader.path(r: Reader, sample: u32) -> str {
+    let f = r.doc.child(sample, "FileRef")
+    let path = r.doc.text(f, "Path")
+    if !path.is_empty() { return path.replace("\\", "/") }
+    // Up to Live 10 there is no whole path, only folders relative to the project.
+    let parts: Vec<str> = []
+    for e in r.doc.all(r.doc.child(f, "RelativePath"), "RelativePathElement") {
+        let dir = r.doc.attr(e, "Dir")
+        if !dir.is_empty() { parts.push(move dir) }
+    }
+    let name = r.doc.text(f, "Name")
+    if name.is_empty() { return "" }
+    parts.push(move name)
+    std.text.join(parts, "/")
+}
+
+// The number of the file a `SampleRef` names. `.None` when it has no path or length.
+pub fn Reader.file(mut r: Reader, sample: u32) -> Option<u64> {
+    let path = r.path(sample)
+    let rate = r.doc.num(sample, "DefaultSampleRate") ?? 0.0
+    let frames = r.doc.num(sample, "DefaultDuration") ?? 0.0
+    if path.is_empty() || !(rate >= 1.0) || !(frames >= 1.0) { return .None }
+    if r.set.files.find_index({ f => f.path == path }) is .Some(i) { return .Some(i) }
+    let size = std.f64.clamp(r.doc.num(sample, "FileRef/OriginalFileSize") ?? 0.0, 0.0, 1000000000000.0).to_u64()
+    r.set.files.push(File { path, size, seconds: std.f64.min(frames / rate, 1000000.0) })
+    .Some(r.set.files.len() - 1)
+}
+
+pub fn Reader.source(mut r: Reader, move s: Source) -> Option<u64> {
+    if r.set.sources.find_index({ x => x == s }) is .Some(i) { return .Some(i) }
+    if r.set.sources.len() == MAX_SOURCES { return .None }
+    r.set.sources.push(move s)
+    .Some(r.set.sources.len() - 1)
+}
+
+// Adds a clip, cut to its source, which lasts `length` seconds.
+pub fn Reader.push(mut r: Reader, mut track: Track, move c: Clip, length: f64) {
+    if c.offset < 0.0 {
+        c.start -= c.offset * r.set.bpm / 60.0
+        c.dur += c.offset
+        c.offset = 0.0
+    }
+    c.dur = std.f64.min(c.dur, length - c.offset)
+    // Silence before or after the audio of a clip is no loss.
+    if !(c.dur >= MIN_CLIP_S) || c.start < 0.0 { return }
+    if r.clips == MAX_CLIPS {
+        r.too_many += 1
+        return
+    }
+    r.clips += 1
+    track.clips.push(move c)
+}
+
+/// A stretch of a clip on the timeline, and where its content begins, in beats.
+@derive(Copy)
+struct Window { start: f64, from: f64, length: f64 }
+
+// The stretches a clip plays one after another: one, or one for each time round its loop.
+pub fn Reader.windows(r: Reader, clip: u32) -> Vec<Window> {
+    let made: Vec<Window> = []
+    let start = r.doc.num(clip, "CurrentStart") ?? 0.0
+    let end = r.doc.num(clip, "CurrentEnd") ?? 0.0
+    let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
+    let to = r.doc.num(clip, "Loop/LoopEnd") ?? 0.0
+    let at = from + (r.doc.num(clip, "Loop/StartRelative") ?? 0.0)
+    if !(end > start) || start.abs() > 1000000.0 || end > 1000000.0 { return made }
+    if !r.doc.on(clip, "Loop/LoopOn") { return [Window { start, from: at, length: end - start }] }
+    // Rounding must not leave a sliver at the end.
+    while end - start > 0.000001 && made.len() <= MAX_CLIPS {
+        if !(to - at > 0.000001) { at = from }
+        let length = std.f64.min(end - start, to - at)
+        if !(length > 0.000001) { break }
+        made.push(Window { start, from: at, length })
+        start += length
+        at = from
+    }
+    made
+}
+
+pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
+    if r.doc.on(clip, "Disabled") { return }
+    let .Some(file) = r.file(r.doc.child(clip, "SampleRef")) else {
+        r.broken += 1
+        return
+    }
+    let seconds = r.set.files[file].seconds
+    let beat = 60.0 / r.set.bpm
+    let pitch = (r.doc.num(clip, "PitchCoarse") ?? 0.0) + (r.doc.num(clip, "PitchFine") ?? 0.0) / 100.0
+    pitch = std.f64.clamp(pitch, -48.0, 48.0)
+    let warped = r.doc.on(clip, "IsWarped")
+    let windows = r.windows(clip)
+    // Seconds in the result for a position in the clip's content, as `scale * x + shift`.
+    let scale = 1.0
+    let shift = 0.0
+    let played = Source { file, map: [], semitones: 0.0 }
+    let length = seconds
+    if warped {
+        let .Some(w) = warp_map(r.markers(clip), seconds, beat) else {
+            r.broken += 1
+            return
+        }
+        scale = beat
+        shift = -w.first * beat
+        length = w.map[w.map.len() - 1]
+        // Mode 3 changes speed like a record: the pitch follows.
+        if r.doc.num(clip, "WarpMode") == .Some(3.0) { pitch = 12.0 * std.f64.log2(seconds / length) }
+        if w.map.len() > 4 || (length - seconds).abs() > 0.0005 || pitch.abs() > 0.001 {
+            played = Source { file, map: w.map.clone(), semitones: pitch }
+        }
+    } else {
+        // Without warping, content is counted in seconds of the file, and a change of pitch changes the speed too.
+        let speed = std.f64.exp2(pitch / 12.0)
+        scale = 1.0 / speed
+        length = seconds / speed
+        if pitch.abs() > 0.001 { played = Source { file, map: [0.0, 0.0, seconds, length], semitones: pitch } }
+    }
+    if windows.is_empty() {
+        r.broken += 1
+        return
+    }
+    let .Some(source) = r.source(move played) else {
+        r.too_many += 1
+        return
+    }
+    let gain = r.doc.num(clip, "SampleVolume") ?? 1.0
+    let last = windows.len() - 1
+    for i in 0..windows.len() {
+        let w = windows[i]
+        r.push(mut track, Clip {
+            source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * scale + shift, dur: w.length * beat
+            fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * beat } else { 0.0 }
+            fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * beat } else { 0.0 }
+        }, length)
+    }
+}
+
+// Pairs of beat and second.
+pub fn Reader.markers(r: Reader, clip: u32) -> Vec<(f64, f64)> {
+    let found: Vec<(f64, f64)> = []
+    for m in r.doc.all(r.doc.child(clip, "WarpMarkers"), "WarpMarker") {
+        if number(r.doc.attr(m, "BeatTime")) is .Some(b) && number(r.doc.attr(m, "SecTime")) is .Some(s) { found.push((b, s)) }
+    }
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    found
+}
+
+// The beat the file starts on, and the map from its seconds to seconds in the song.
+struct Warp { first: f64, map: Vec<f64> }
+
+// `.None` unless there are two markers or more, rising in both beats and seconds.
+priv fn warp_map(markers: Vec<(f64, f64)>, seconds: f64, beat: f64) -> Option<Warp> {
+    if markers.len() < 2 { return .None }
+    for i in 1..markers.len() {
+        if !(markers[i].0 - markers[i - 1].0 > 0.0000001) || !(markers[i].1 - markers[i - 1].1 > 0.0000001) { return .None }
+    }
+    let first = beat_at(markers, 0.0)
+    let points: Vec<(f64, f64)> = [(0.0, 0.0)]
+    let inner: Vec<f64> = [s for (_, s) in markers if s > 0.0 && s < seconds]
+    inner.push(seconds)
+    for i in 0..inner.len() {
+        let here = (inner[i], (beat_at(markers, inner[i]) - first) * beat)
+        // A marker on the line between its neighbours changes nothing.
+        if i + 1 < inner.len() {
+            let before = points[points.len() - 1]
+            let after = (beat_at(markers, inner[i + 1]) - first) * beat
+            let line = before.1 + (after - before.1) * (here.0 - before.0) / (inner[i + 1] - before.0)
+            if (line - here.1).abs() < 0.0002 { continue }
+        }
+        points.push(here)
+    }
+    let map: Vec<f64> = []
+    for (s, t) in points {
+        map.push(s)
+        map.push(t)
+    }
+    if map[map.len() - 1] < 1000000.0 { .Some(Warp { first, map }) } else { .None }
+}
+
+// Outside the markers, the tempo of the nearest two goes on.
+priv fn beat_at(markers: Vec<(f64, f64)>, second: f64) -> f64 {
+    let i: u64 = 1
+    while i + 1 < markers.len() && markers[i].1 < second { i += 1 }
+    let (b0, s0) = markers[i - 1]
+    let (b1, s1) = markers[i]
+    b0 + (second - s0) * (b1 - b0) / (s1 - s0)
+}

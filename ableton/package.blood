@@ -1,0 +1,5 @@
+/// Reads Ableton Live sets into plain data the project can be built from. No UI, no host access.
+Package {
+    name: "ableton"
+    caps: []
+}
