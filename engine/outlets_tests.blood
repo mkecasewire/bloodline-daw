@@ -125,3 +125,12 @@ test "a launched row is handed out as heard, and a recording of them plays back 
     // -120 dBFS.
     assert furthest(played, heard) < 0.000001
 }
+
+test "a track with a track delay, in a group with one, is handed out in the frame in which it is heard" {
+    for (own, around) in [(0.0f64, 0.0f64), (80.0, 0.0), (-80.0, 0.0), (-8.0, 40.0)] {
+        let e = start(routes([Row { kind: 1.0, delay: around }, Row { delay: own, out: .Some(0) }], [], [(1, catalog.LIMITER)], [1]))
+        assert e.set_outlet(0, 2, AFTER_LEVEL, 0) && e.play(0.0)
+        let (heard, taken) = listen(mut e, 0, 2000, 128)
+        assert heard.view_of().any({ x => x != 0.0 }) && furthest(heard, taken) < 0.0000001
+    }
+}

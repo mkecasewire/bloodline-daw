@@ -64,7 +64,7 @@ test('Main and an input that hears it are the same to the frame, in one take', a
   await press(page, 'Record')
   for (let i = 0; i < 2; i++) {
     await press(page, 'Audio track')
-    await page.getByRole('button', { name: /^Arm Track/ }).first().click({ force: true })
+    await press(page, `Arm Track ${5 + i} for recording`)
   }
   const inputs = page.getByRole('button', { name: /^Input of Track/ })
   await expect(inputs).toHaveCount(2)

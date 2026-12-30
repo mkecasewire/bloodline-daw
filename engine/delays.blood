@@ -152,7 +152,6 @@ priv fn prepare_delays(mut m: Mix, old: Mix) {
     m.clicks = new_line(clicks)
     if m.plan.tracks.any({ t => t.delay != 0 }) { wait_first(mut m, ready, mut done) }
     for i in 0..n {
-        m.strips[i].done = done[i]
         let delay = way(m, i, ready[m.strips[i].out], done[i])
         let longest = delay
         m.strips[i].delay = delay

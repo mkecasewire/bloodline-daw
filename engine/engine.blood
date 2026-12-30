@@ -87,8 +87,6 @@ priv struct Strip {
     is_split: bool = false
     open: Ramp = Ramp { now: 1.0, target: 1.0 }
     early: Line = Line {}
-    /// Frames from the timeline to the end of its effects.
-    done: u64 = 0
     /// How long a track holds back its clips and instrument, so that the keys of its effects come in time, and where.
     start: u64 = 0
     intake: Line = Line {}
