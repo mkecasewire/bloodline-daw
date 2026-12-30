@@ -113,6 +113,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
         Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },
         Command { name: "Drum steps", msg: .DrumSteps },
+        Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },

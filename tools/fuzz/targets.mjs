@@ -346,6 +346,7 @@ const CALLS = {
     app_listen: ['h', 'id', 'time', 'plan'],
     app_clip_trim: ['h', 'id', 'time', 'time'],
     app_job: ['h', 'time'],
+    app_mix_check: ['h', 'time', 'text'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
     app_idea_request: ['h', 'out8'],

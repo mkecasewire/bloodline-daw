@@ -309,6 +309,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Live { msg: asked } => m.on_live(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
+        .CheckMix { action } => check_mix(mut m, action)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
