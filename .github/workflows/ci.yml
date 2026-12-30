@@ -319,8 +319,8 @@ jobs:
         shell: bash
         env:
           BLOODLINE_BROWSER: firefox
-        run: bash tools/try.sh
+        run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure in Chrome
-        if: false
+        if: always()
         shell: bash
         run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"

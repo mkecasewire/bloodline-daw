@@ -16,7 +16,7 @@ import { serve } from './serve.mjs'
 const RATE = 48000
 // Of the measured sound. Shorter ones cannot be a lost block of 128 frames at 44.1 kHz.
 const SHORTEST_GAP = 120
-const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist' }, minutes: { type: 'string', default: '10' }, only: { type: 'string' } } })
+const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist' }, minutes: { type: 'string', default: '10' } } })
 const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
 const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
 const quantile = (list, q) => [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) * q)]
@@ -104,7 +104,6 @@ const press = (label) => page.run(`(() => {
 const rows = []
 /** Runs one action while the song plays, and notes the time between frames and the gaps in the sound. */
 async function during(name, work) {
-  if (values.only && !values.only.toLowerCase().split(',').some((part) => name.toLowerCase().includes(part))) return
   await delay(500)
   const from = sound.at
   const { times, took } = await work()
@@ -160,14 +159,8 @@ try {
   for (const ms of [100, 300, 1000, 3000]) {
     await during(`Page busy for ${ms} ms`, smooth(30, `(i) => { if (i === 10) for (const end = performance.now() + ${ms}; performance.now() < end;); }`))
   }
-  if (values.only === 'latency') for (let i = 0; i < 20; i++) {
-    const began = Date.now()
-    console.log('LATENCY', i, await page.run('[C.baseLatency, C.sampleRate, "x"].join()'), Date.now() - began, await page.run('C.outputLatency'), Date.now() - began)
-    await delay(300)
-  }
-  const stopAt = Date.now() + 50000
   await during('Exporting the song', waiting(async () => { assert(await press('Export…')); await delay(500); assert(await press('Export')) },
-    () => page.downloads.length > 0 || (process.env.TRY && Date.now() > stopAt), 400))
+    () => page.downloads.length > 0, 400))
 
   const number = (v) => (v === undefined || v === null || Number.isNaN(v) ? '' : v >= 100 ? v.toFixed(0) : v.toFixed(1))
   console.log(`### ${firefox ? 'Firefox' : 'Chrome'}, ${values.dist}\n`)
@@ -179,8 +172,7 @@ try {
   process.exitCode = 1
 } finally {
   sound.stop()
-  await Promise.race([page.close(), delay(5000)])
-  if (process.env.TRY) process.exit()
+  await page.close()
   server.close()
   server.closeAllConnections()
 }

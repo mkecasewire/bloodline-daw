@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -16,6 +16,24 @@ const clip = (sample, start, seconds, gain = 1) => [0, sample, start, 0, seconds
 /** One track, with the metronome and a one-second loop on. */
 const plan = (...clips) =>
   Float64Array.from([2, 120, 4, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, clips.length, 0, 0, 0, 0, ...track(1), ...clips.flat(), 0])
+
+test('work rests for as long as it took while something plays', async () => {
+  const work = () => { for (const end = performance.now() + 40; performance.now() < end;); }
+  const pause = async () => {
+    work()
+    const from = performance.now()
+    await breathe()
+    return performance.now() - from
+  }
+  try {
+    rest(true)
+    assert.ok((await pause()) >= 35)
+    assert.ok((await pause()) >= 35)
+  } finally {
+    rest(false)
+  }
+  assert.ok((await pause()) < 35)
+})
 
 test('chunks cover every frame once, in order', () => {
   for (const [frames, sizes] of [
