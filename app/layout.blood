@@ -152,7 +152,7 @@ pub fn Model.step(m: Model) -> f64 { m.grid.step(m.song.project().beats_per_bar,
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
-    !m.mixer && x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+    !m.mixer && !m.launch.open && x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
 }
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
@@ -200,6 +200,12 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
             m.scroll_chain(rows)
             m.stale = true
         }
+        return true
+    }
+    if m.on_grid_area(x, y) {
+        // Ctrl+wheel must not zoom the page.
+        if mods & 9 == 0 { if mods & 2 != 0 && dx == 0.0 { m.launch.grid.scroll(dy, 0.0) } else { m.launch.grid.scroll(dx, dy) } }
+        m.stale = true
         return true
     }
     if m.mixer && y >= RULER_Y && y < m.h - STATUS_H { return m.wheel_desk(y, if dx == 0.0 { dy } else { dx }, mods) }

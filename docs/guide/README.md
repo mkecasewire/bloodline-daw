@@ -8,6 +8,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Bring in a recording or use it again | [Files and formats](files.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
+| Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play an instrument by hand | [Play an instrument](playing.md) |
 | Balance the tracks | [Mixing](mixing.md) |

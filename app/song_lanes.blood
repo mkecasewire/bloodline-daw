@@ -51,7 +51,7 @@ pub fn Model.main_autos_h(m: Model) -> f64 {
 /// The control that a slider or fader sets, if it can be automated.
 pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
     match knob {
-        .Preview => .None
+        .Preview | .Cell => .None
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
@@ -187,6 +187,7 @@ priv fn open_lane(mut m: Model, of: session.Control, after: Option<u64>) {
 pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>) {
     if m.song.control_range(of).is_none() { return }
     m.mixer = false
+    m.launch.open = false
     m.autos.on = true
     let after: Option<u64> = .None
     open_lane(mut m, of, after)
@@ -243,6 +244,7 @@ pub fn Model.toggle_track_autos(mut m: Model, track: u32) {
         return
     }
     m.mixer = false
+    m.launch.open = false
     m.autos.on = true
     if m.is_folded(track) { m.fold(track, false) }
     if !mine.is_empty() { return }
@@ -334,7 +336,7 @@ pub fn Model.sync_autos(mut m: Model) {
 
 /// The lane that the pointer is on or that is being dragged, for the status bar and the mouse cursor.
 pub fn Model.auto_touched(m: Model) -> Option<u64> {
-    if m.drag.is_some() || m.mixer { return .None }
+    if m.drag.is_some() || m.mixer || m.launch.open { return .None }
     m.autos.open.find_index { o => m.autos.visible(o) && o.auto.touched() }
 }
 
