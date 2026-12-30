@@ -38,6 +38,9 @@ afterEach(() => {
   assert.equal(count, 0, 'The worker must be released after each job')
 })
 
+// Node 20 has no navigator.
+Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true })
+
 const RATE = 48000
 const SECONDS = 3
 const STREAMING = 0
@@ -160,7 +163,7 @@ test('a song that does not fit in memory is refused before anything starts', asy
   assert.equal(Math.floor(longest(48000, 8) / 60), 31)
   assert.ok(longest(48000, 2) < longest(48000, 4) && longest(8000, 64) <= 130_000_000 / 8000)
   const { finish, sent, ended } = panel(1)
-  Object.defineProperty(navigator, 'deviceMemory', { value: 1e-6, configurable: true })
+  navigator.deviceMemory = 1e-6
   try {
     const end = ended()
     finish.perform(148, 100)
