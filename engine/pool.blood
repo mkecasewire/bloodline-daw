@@ -222,7 +222,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind == catalog.DUCKER || units[slot].kind == catalog.FILTER || units[slot].kind == catalog.GRAINS {
+            } else if units[slot].kind == catalog.DUCKER || units[slot].kind == catalog.FILTER || units[slot].kind == catalog.TREMOLO || units[slot].kind == catalog.GRAINS {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
