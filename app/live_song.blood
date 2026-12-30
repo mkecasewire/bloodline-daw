@@ -36,6 +36,8 @@ priv struct Builder {
     turns: u64 = 0
     wide: u64 = 0
     still: u64 = 0
+    // Note clips shorter than a clip can be.
+    tiny: u64 = 0
     // Clips in the rows of the launcher.
     cells: u64 = 0
     short: u64 = 0
@@ -437,6 +439,10 @@ fn Builder.note_clip(mut b: Builder, track: u32, colour: Option<u32>, c: ableton
         return
     }
     let p = c.place
+    if p.length <= session.MIN_CLIP_S {
+        b.tiny += 1
+        return
+    }
     // The list begins with the first beat that the clip can play.
     let first = if p.loop_on { std.f64.min(p.offset, p.loop_start) } else { p.offset }
     let list = b.list(c, first, session.MAX_BEATS, devices)
@@ -706,6 +712,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     for (n, what) in [(b.muted_clips, "note clip"), (b.muted_notes, "note")] {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
     }
+    if b.tiny > 0 { b.report.left_out.push("${ableton.count(b.tiny, "clip")} of notes, too short to play.") }
     if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
     if b.wide > 0 { b.report.left_out.push("Bends of more than two semitones, inside ${ableton.count(b.wide, "clip")}. They stop there.") }
     if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
