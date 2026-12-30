@@ -30,7 +30,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `tuning/`, `launch/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, tunings, clip launcher timing |
+| `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, tunings |
+| `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -58,7 +59,7 @@ returns, sends, devices and notes. Lane and point counts must be zero.
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
              track_count, device_count, param_count, device_sample_count, send_count,
-             material, whole, clip_count, note_count, lane_count, point_count, 0
+             material, whole, clip_count, note_count, lane_count, point_count, cell_count
 track  (6)   id, gain, pan (-1..1), audible, kind, out                      × track_count
 device (6)   id, owner, role, kind, param_count, sample_count              × device_count
 param  (1)   value                                                         × param_count
@@ -68,19 +69,24 @@ send   (4)   id, from, to, gain                                            × se
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
+cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
+`material` is a positive integer local to a session. The session compares tempo, clips, cells, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, the clip and note counts are zero and neither clips, per-track note counts nor notes follow.
+It is never saved. With `whole = 0`, the clip, note and cell counts are zero and neither clips, per-track note counts, notes nor cells follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
-only when its number, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
+only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
+
+Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
+other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
+An export leaves the cells out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
@@ -135,7 +141,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - A window lasts at least 20 ms and a sixteenth of a beat, as in `launch/`. A tempo at which a cell would be shorter is refused.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
-- What is playing is not part of the project. The plan does not contain the cells yet.
+- What is playing is not part of the project. The plan holds the cells, without those of a track being recorded.
 
 ## `engine.wasm`
 
@@ -157,6 +163,8 @@ bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames writt
 bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
+bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
+bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_latency(h) -> u32                             frames from timeline to output, 0 for now
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
@@ -183,6 +191,35 @@ During a count-in `bl_playing` is true, `bl_position` stays at the requested tim
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
 
+### Launching cells
+
+`launch/` decides what each track plays and when, and `engine/launches.blood` mixes it: the song, one cell or nothing for
+each ordinary track, before its instrument's effects and fader.
+
+`bl_launch` takes `seq`, a number that rises with every launch, and `action`: 0 launch cell `id`, 1 row `id`, 2 stop track `id`,
+3 back to the song on track `id`, 4 stop all, 5 all back, 6 take back what track `id` waits for if that is launch `expected`.
+`grid` is 0 now, 1 next beat, 2 next bar; the start of the next block counts, and so does the wrap of a loop. A cell or a row
+also starts a song at rest, at `at_s` and at once. A count-in starts them on the first frame after it. `out` gets the
+frames until the switch and the beat of the song there. The codes: 1 bad handle, 2 ask again before the next block, because a
+jump or a change of plan is under way, 3 bad argument, 4 unknown id, 5 a recording is not complete, 6 too late to take back,
+7 only a cell or a row can start a song at rest. A refused launch changes nothing; a row is accepted or refused as a whole.
+
+`bl_launches` writes six numbers for each ordinary track: its id, what it plays (0 the song, −1 nothing, otherwise the id of a
+cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then, and the beat it comes on.
+
+- A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
+  window gets a 1 ms fade, as for a clip; a whole recording repeats without one. Back fades the song in in 3 ms, and Stop
+  fades out in 5 ms. A switch in the middle of a fade lets the last value die away, so there is never a third source.
+- The notes of a track are silent while a cell plays there. Back starts long ones late, as a seek does.
+- A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
+- A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, one that is gone
+  gives way to the song, and one that waits and is gone is dropped.
+
+The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
+`{ type: 'launch', seq, code, frame, beat }` with the context's `frame`, or −1. A later play, stop, seek or count-in
+drops launches that still wait to be asked, with code 2. Its `state` reports have `launches` when `bl_launches` writes any.
+`launch` in `web/audio.js` sends one and returns the answer.
+
 `bl_measured` writes 43 numbers of the `meter` package: loudness now and its highest, over three seconds and its highest, and
 of the whole song, all in LUFS; range in LU; true peak left, right and of both in dBTP; correlation; level left and right in
 dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. Only a playing song and the effects ringing
@@ -190,7 +227,7 @@ after it are measured, after the main fader and without the metronome. Playing f
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
-7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
+7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
