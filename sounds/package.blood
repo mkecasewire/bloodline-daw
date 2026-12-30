@@ -3,5 +3,7 @@ Package {
     name: "sounds"
     // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
     caps: [.Fs]
+    // Tests read SOUNDS_FULL.
+    test_caps: [.Env]
     deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
 }
