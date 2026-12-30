@@ -22,7 +22,7 @@ pub const PLAN_DEVICE: u32 = 7
 pub const PLAN_ROUTING: u32 = 8
 /// A note is invalid, out of order or on a group or return.
 pub const PLAN_NOTE: u32 = 9
-/// A lane, target or point is invalid.
+/// A lane, target, point or motion is invalid.
 pub const PLAN_AUTOMATION: u32 = 10
 /// The engine needs a whole plan.
 pub const PLAN_MATERIAL: u32 = 11
@@ -57,6 +57,9 @@ priv struct TrackSpec {
     /// Stored controls before mute and panning.
     gain: f32 = 1.0
     pan: f32 = 0.0
+    /// Those that a lane or a motion gives it now.
+    gain_now: f32 = 1.0
+    pan_now: f32 = 0.0
     left: f32
     right: f32
     audible: bool
@@ -131,9 +134,11 @@ priv struct Plan {
     tracks: Vec<TrackSpec>
     /// Sorted by owner, then chain order.
     devices: Vec<DeviceSpec> = []
-    /// The settings as they are now. Those of a device are followed by the words of its motions.
+    /// The settings as they are now.
     params: Vec<f64> = []
     motions: Vec<Motion> = []
+    /// The values of the motions in steps.
+    steps: Vec<f64> = []
     device_samples: Vec<u32> = []
     sends: Vec<Send> = []
     /// Every track after those it gets sound or a key from.
@@ -203,10 +208,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let notes_at = counts_at + if full { track_count } else { 0 }
     let lanes_at = notes_at + note_count * NOTE_WORDS
     let points_at = lanes_at + lane_count * LANE_WORDS
-    let cells_at = points_at + point_count * POINT_WORDS
-    if words.len() != cells_at + cell_count * CELL_WORDS {
-        return .Err(PLAN_LENGTH)
-    }
+    // Motions have no count of their own: they fill the space before the cells.
+    let motions_at = points_at + point_count * POINT_WORDS
+    if words.len() < motions_at + cell_count * CELL_WORDS { return .Err(PLAN_LENGTH) }
+    let cells_at = words.len() - cell_count * CELL_WORDS
+    if !fills_motions(words[motions_at..cells_at]) { return .Err(PLAN_LENGTH) }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
     let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
     let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
@@ -240,7 +246,6 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
 
     let params = words[params_at..device_samples_at]
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
-    let motions: Vec<Motion> = []
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
     let param_at = 0u64
     let sample_at = 0u64
@@ -269,20 +274,19 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         }
         let count = catalog.param_count(kind).to_u64()
         let slots = catalog.sample_count(kind).to_u64()
-        let .Some(stored) = whole(d[4], param_count - param_at) else { return .Err(PLAN_DEVICE) }
-        if stored < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
+        if d[4] != count.to_f64() || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
+        if count > param_count - param_at { return .Err(PLAN_DEVICE) }
         if slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
         for k in 0..count {
             let .Some(p) = catalog.param(kind, k.to_u32()) else { return .Err(PLAN_DEVICE) }
             if !p.accepts(params[param_at + k]) { return .Err(PLAN_DEVICE) }
         }
-        if !read_motions(params[param_at + count..param_at + stored], i, kind, param_at, mut motions, params) { return .Err(PLAN_DEVICE) }
         for k in 0..slots {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
         }
         devices.push(DeviceSpec { id, owner, instrument, kind, first: param_at, count, first_slot: sample_at, slots, key, key_after: role > 1 && role % 2 == 1 })
-        param_at += stored
+        param_at += count
         sample_at += slots
     }
     if param_at != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
@@ -338,12 +342,12 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_NOTE)
     }
 
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..cells_at], track_count, devices, sends)
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends)
         else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
-    .Ok(Plan {
+    let made = Plan {
         material
         whole: full
         bpm: words[1]
@@ -355,7 +359,6 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         tracks: move tracks
         devices: move devices
         params: params.to_vec()
-        motions: move motions
         device_samples: move device_samples
         sends: move sends
         order: move order
@@ -364,7 +367,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         note_rows: move note_rows
         lanes: move lanes
         points: move points
-    })
+    }
+    let code = read_motions(mut made, words[motions_at..cells_at])
+    if code == PLAN_OK { .Ok(made) } else { .Err(code) }
 }
 
 // Frames of the sample in `frames` of the song.

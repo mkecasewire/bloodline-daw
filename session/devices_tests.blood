@@ -156,7 +156,7 @@ test "devices survive saving, and damaged ones are refused" {
 test "amp and multiband settings round trip alongside older devices" {
     let old = rack()
     let s = Session.new()
-    let v6 = old.save().replace("\"version\":13", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v6 = old.save().replace("\"version\":16", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
     assert v6.contains("\"version\":6") && !v6.contains("lanes")
     assert v5.contains("\"version\":5") && !v5.contains("plugin")

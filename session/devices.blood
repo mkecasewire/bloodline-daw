@@ -228,7 +228,6 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     for i in 0..settings.len() { check(settings[i].accepts(d.params[i]), "a device setting is out of range")? }
     check(d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
     check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
-    check_motions(d)?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 

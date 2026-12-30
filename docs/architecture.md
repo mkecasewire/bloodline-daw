@@ -77,6 +77,7 @@ note count (1)  notes of each track, in track order                        × tr
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
+motion (8+n) what, index, param, shape, beats, depth, seed, n, n steps      until the cells
 cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
 ```
 
@@ -119,11 +120,12 @@ main track (`track_index` = `track_count`) stands in for all that reaches it, be
 plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
-The settings of a device are followed by its motions, four numbers each: `param, shape, beats, depth`, sorted by `param`, one
-for each setting at most. `param_count` includes them. A motion moves the setting along its slider by `depth` times its
-shape, around the setting's value or that of its lane, in every step that reads lanes. Its place in a round is that of the
-song, and in a stopped song it runs on from the playhead. The formulas are in `catalog/motion.blood`, for the app too. A plan
-without material may have other motions than the one before. [The design](design/modulators.md) has the reasons.
+A motion moves one control along its slider by `depth` times its shape, around the stored value or that of the control's lane,
+in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `steps` are
+values from -1 to 1. The motions have no count in the header: they fill the space between the points and the cells. Their
+place in a round is that of the song, and in a stopped song it runs on from the playhead. A level or pan turns a jump into a
+slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for the app too. A plan without material may have
+other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
 to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
@@ -158,8 +160,9 @@ Groups, sends and keys together may not go round in a circle (code 8).
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again.
 
-- `Device.motions` are settings that move by themselves, sorted by setting. `set_motion` starts or changes one and
-  `clear_motion` ends it. They go with their device when it is copied, moved, frozen or deleted. A project holds up to 512.
+- Motions are controls that move by themselves. `Device.motions`, `Send.motions`, `Track.motions` (volume and pan) and
+  `Project.main_motions` hold them, sorted by `param`. `set_motion` starts or changes one and `clear_motion` ends it. They go
+  with what they move when it is copied, moved or deleted. A project holds up to 512.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
@@ -712,8 +715,8 @@ undone. `Model.sync_autos` runs before each frame and after each message. It sho
 changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
 a track by its place. The lanes of the main track lie above its row and take room from the others.
 
-`app/motions.blood` has the panel of a setting that moves by itself, opened from the same menu as its lane. The slider keeps the
-setting's own value, and `Model.swung` is where it is at the playhead.
+`app/motions.blood` has the panel of a control that moves by itself, opened from the same menu as its lane. The slider keeps the
+setting's own value, and `Model.swing` has the ends of the swing and where it is at the playhead.
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.

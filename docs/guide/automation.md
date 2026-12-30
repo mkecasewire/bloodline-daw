@@ -47,11 +47,15 @@ A blue control follows its lane. Change the lane, or right-click the control and
 
 ## Make a setting move by itself
 
-Right-click a setting of an effect or instrument and choose **Move by itself**. It swings up and
-down in time with the song, without a lane. In the panel you choose:
+Right-click a setting of an effect or instrument, a volume, a pan or a send and choose **Move by
+itself**. It swings up and down in time with the song, without a lane. In the panel you choose:
 
 - **Shape:** how it moves, for example smoothly (**Sine**) or in jumps (**Square**).
-- **Length:** how long one round takes, from a sixteenth note to eight bars.
+  **Steps** goes through a row of up to 32 values: drag across the bars to draw them. **Random**
+  jumps to a new value each time. **Other random values** draws again. The same place in the song
+  always gets the same value, in an export too.
+- **Length:** how long one round takes, from a sixteenth note to eight bars. For **Random**, how
+  long each value stays.
 - **Amount:** how far it goes to either side.
 
 The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the

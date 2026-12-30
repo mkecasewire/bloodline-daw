@@ -29,6 +29,8 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// The steps in the panel of a motion.
+    Steps
 }
 
 /// A value set by a slider.
@@ -63,6 +65,7 @@ pub enum Grab {
     Device { id: u32 }
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
+    Steps
 }
 
 @derive(Copy, Eq)
@@ -110,10 +113,12 @@ pub struct Drag {
     pub picked: Vec<u32>
     pub heights: Map<u32, Height>
     pub end: f64
+    /// The steps of a motion as drawn so far.
+    pub steps: Vec<f64> = []
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Motion { of: session.Control, x: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Motion { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -272,7 +277,7 @@ pub enum Msg {
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
-    OpenMotion { of: session.Control, x: f64 }
+    OpenMotion { of: session.Control, x: f64, y: f64 }
     SetMotion { of: session.Control, to: session.Motion }
     StopMotion { of: session.Control }
     ToggleMixer

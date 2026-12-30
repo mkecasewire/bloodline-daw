@@ -708,7 +708,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
-    let motion = m.song.motion(id, index)
+    let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some()
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
@@ -747,11 +747,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
         if motion is .Some(way) {
-            // How far it swings, and where it is now.
-            let from = std.f64.round(w * std.f64.max(0.0, travel_of(p, value) - way.depth))
-            let to = std.f64.round(w * std.f64.min(1.0, travel_of(p, value) + way.depth))
-            block(mut v, from, 20.0, to - from, 6.0, rgb(ON))
-            block(mut v, std.f64.clamp(std.f64.round(w * m.swung(way, p, value)) - 1.0, 0.0, w - 3.0), 16.0, 3.0, 14.0, rgb(RED))
+            draw_swing(mut v, travel_of(p, way.low), travel_of(p, way.now), travel_of(p, way.high), w, 20.0)
         } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(if led { ON } else { FILL })) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)

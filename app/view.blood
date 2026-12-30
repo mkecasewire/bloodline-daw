@@ -216,6 +216,7 @@ pub fn status_text(m: Model) -> str {
         .Device { .. } => "Drag a name to reorder. Delete removes the effect."
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
+        .Steps => "Drag across the steps to draw them."
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press G, then All back, to return." } else if m.mixer { "Click a strip to select its track. M goes back to the arrangement." } else { "Space plays from the start marker. Ctrl+K finds any command. Press ? for all shortcuts." }
     }
 }

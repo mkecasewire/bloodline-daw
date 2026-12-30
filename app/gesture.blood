@@ -11,7 +11,7 @@ pub const EDGE_PX: f64 = 5.0
 priv const CORNER_PX: f64 = 9.0
 priv const MAGNET_PX: f64 = 8.0
 /// Slider position of 0 dB. The scale is the square root of the gain, which ends at +6 dB.
-pub const UNITY: f64 = 0.71
+pub const UNITY: f64 = catalog.UNITY
 
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
@@ -145,6 +145,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Device { id } => .Device { id }
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
+        .Steps => .Steps
     }
     if t.clicks == 2 {
         if grab is .Head { id } {
@@ -175,6 +176,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
+        steps: if grab is .Steps { m.open_steps() } else { [] }
     })
     m.song.begin()
     match grab {
@@ -187,7 +189,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
             m.track = .Some(id)
             m.on_track = true
         }
-        .Knob { .. } | .Fader { .. } | .Setting { .. } => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
@@ -206,10 +208,11 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
 priv fn drag_to(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    if d.grab is .Steps { draw_across(mut d.steps, d.at, t) }
     d.at = t
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. }) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps) {
         m.drag = .Some(move d)
         return
     }
@@ -312,6 +315,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .Device { .. } => m.drag_device(t.y)
+        .Steps => m.drag_steps(d.steps)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => if m.change_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }

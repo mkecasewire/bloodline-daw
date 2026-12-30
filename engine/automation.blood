@@ -135,6 +135,8 @@ priv fn read_lanes(mut p: Plan, time: f64) {
                 }
             } else { pan = x.to_f32() }
             let (left, right) = stereo_levels(gain, pan, t.audible)
+            p.tracks[i].gain_now = gain
+            p.tracks[i].pan_now = pan
             p.tracks[i].left = left
             p.tracks[i].right = right
         }
@@ -179,20 +181,28 @@ priv fn automate(mut e: Engine, frames: u32) {
     read_controls(mut e.current.plan, end, clock, e.rate)
     let last_track = NO_UNIT
     for row in e.current.plan.lanes {
-        let i = row.index
-        if row.what == 1 {
-            automate_device(mut e, i, row.param)
-        } else if row.what == 2 {
-            aim_lane(mut e.current.taps[i].gain, e.current.plan.sends[i].gain, frames)
-        } else if i == e.current.strips.len() {
-            aim_lane(mut e.gain, e.current.plan.gain, frames)
-        } else if i != last_track {
-            last_track = i
-            let t = e.current.plan.tracks[i]
-            if !t.audible { continue }
-            aim_lane(mut e.current.strips[i].left, t.left, frames)
-            aim_lane(mut e.current.strips[i].right, t.right, frames)
-        }
+        if row.what == 0 && row.index == last_track { continue }
+        last_track = if row.what == 0 { row.index } else { NO_UNIT }
+        aim_control(mut e, row.what, row.index, row.param, frames)
     }
-    for m in e.current.plan.motions { automate_device(mut e, m.device.to_u64(), m.at - e.current.plan.devices[m.device.to_u64()].first) }
+    for k in 0..e.current.plan.motions.len() {
+        let (what, index, param) = (e.current.plan.motions[k].what, e.current.plan.motions[k].index, e.current.plan.motions[k].param)
+        aim_control(mut e, what, index, param, frames)
+    }
+}
+
+// Sends a control to the value the plan has for it now.
+priv fn aim_control(mut e: Engine, what: u64, i: u64, param: u64, frames: u32) {
+    if what == 1 {
+        automate_device(mut e, i, param)
+    } else if what == 2 {
+        aim_lane(mut e.current.taps[i].gain, e.current.plan.sends[i].gain, frames)
+    } else if i == e.current.strips.len() {
+        aim_lane(mut e.gain, e.current.plan.gain, frames)
+    } else {
+        let t = e.current.plan.tracks[i]
+        if !t.audible { return }
+        aim_lane(mut e.current.strips[i].left, t.left, frames)
+        aim_lane(mut e.current.strips[i].right, t.right, frames)
+    }
 }
