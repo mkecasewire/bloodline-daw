@@ -6,6 +6,7 @@ import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -24,6 +25,8 @@ let revision = 0n
 let planFrame = 0
 let saveTimer = 0
 let jobs = Promise.resolve()
+let restoring = false
+let forceWhole = false
 
 const lines = new Set()
 function show(text) {
@@ -57,7 +60,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store, readPlan: enginePlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -98,6 +101,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function update() {
+  if (restoring) return
   audio.preview.select(ui.exports.app_preview_sample(ui.handle))
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
@@ -114,6 +118,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   switch (effect) {
     case EFFECT.preview:
       return audio.preview.play()
@@ -159,18 +164,17 @@ function readPlan(material = 0) {
   return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
 }
 
-function saveNow() {
-  if (!saveTimer) return
+async function saveNow(force = false) {
+  if (!saveTimer && force !== true) return false
   clearTimeout(saveTimer)
   saveTimer = 0
   const { exports, handle } = ui
   const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save(handle, ptr, length))
   // Empty when the app is already closed.
-  if (!json.length) return
-  store.saveProject(json).then((ok) => {
-    // A newer change is still waiting to be saved.
-    if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
-  })
+  if (!json.length) return false
+  const ok = await store.saveProject(json)
+  if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  return ok
 }
 
 function onState({ position, playing, peaks }) {
@@ -232,6 +236,7 @@ async function importFiles(files, x, y) {
 }
 
 async function loadDemo() {
+  await keepCurrent()
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
@@ -310,6 +315,7 @@ async function findAudio(search) {
 
 /** Decodes and converts the audio that was found, then replaces the project with the set. */
 async function buildLiveSet() {
+  await keepCurrent()
   const { exports, handle } = ui
   const { needs, found } = liveSet
   const ids = new Uint32Array(needs.sources.length)
@@ -469,3 +475,69 @@ addEventListener(
   },
   { capture: true, passive: false },
 )
+
+// Project versions. Flush an edit even when its autosave timer has not fired yet.
+async function saveCurrent() {
+  if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
+}
+
+async function keepCurrent(name) {
+  await saveCurrent()
+  if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
+}
+
+async function versions(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === VERSIONS.restore) {
+      await restore(id)
+      return
+    }
+    if (effect === VERSIONS.keep) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
+      await keepCurrent(new TextDecoder().decode(name))
+    }
+    if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
+  ui.wake()
+}
+
+// A pending engine update must not start uploading the old recordings while their IDs change.
+function enginePlan(material) {
+  if (restoring) return new Float64Array()
+  const plan = readPlan(forceWhole ? 0 : material)
+  forceWhole = false
+  return plan
+}
+
+async function restore(id) {
+  const { exports, handle } = ui
+  const load = (h, json) => json && lend(exports, [json], (ptr, n) => exports.app_load(h, ptr, n))
+  const preview = await store.readVersion(id)
+  const check = exports.open_surface(1, 1, true)
+  try {
+    if (!load(check, preview)) throw Error('This version cannot be opened. Your project is unchanged.')
+  } finally {
+    exports.close_surface(check)
+  }
+  await saveCurrent()
+  restoring = true
+  try {
+    audio.stop()
+    audio.preview.select(0)
+    audio.dropSamples()
+    if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
+    if (!load(handle, await store.project())) throw Error('Could not open the restored project.')
+    revision = exports.app_revision(handle)
+  } finally {
+    restoring = false
+    forceWhole = true
+    audio.planChanged()
+    ui.wake()
+  }
+}

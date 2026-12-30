@@ -7,14 +7,16 @@ priv const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 6.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
+            item(mut v, "versions", "Earlier versions…", 170.0, false, Msg.Version { action: .Open })
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
         }
+        .Versions => draw_versions(mut v, m)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
                 item(mut v, "beats", "${n}/4", 90.0, m.song.project().beats_per_bar.to_u64() == n, Msg.SetBeats { n: n.to_u32() })
@@ -51,7 +53,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
                     line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-                    line(mut v, "more", "This project is deleted from this browser. You cannot undo it.", 11.0, 0, DIM_TEXT)
+                    line(mut v, "more", "You can go back to the saved project in Earlier versions.", 11.0, 0, DIM_TEXT)
                     v.space()
                     v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                         v.space()
