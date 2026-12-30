@@ -12,7 +12,7 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
     const options = { loop: [0, 20], tracks: 2 }
     const source = bl.noise(rate * 20)
     await bl.store.putSample(1, { rate, channels: [source] })
-    bl.audio.setPlan(bl.plan(clips, options))
+    bl.setPlan(bl.plan(clips, options))
     await bl.loaded(1)
     const file = new File([bl.wav([bl.sine(rate * seconds, rate), bl.sine(rate * seconds, rate, 660)], rate, 16)], 'long.wav')
 
@@ -25,7 +25,7 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
     // The steps of `importFiles` in web/main.js.
     const sample = await bl.audio.decode(file)
     const saving = bl.store.putSample(2, sample)
-    bl.audio.setPlan(bl.plan([...clips, bl.clip(2, 30, seconds, { track: 1 })], options))
+    bl.setPlan(bl.plan([...clips, bl.clip(2, 30, seconds, { track: 1 })], options))
     await bl.loaded(2)
     await saving
     const { left, stall } = await bl.heard()

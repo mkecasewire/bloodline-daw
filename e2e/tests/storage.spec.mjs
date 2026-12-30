@@ -15,7 +15,7 @@ test('a project and its samples come back after a reload, and play', async ({ pa
     const rate = bl.audio.sampleRate()
     const { rate: was, channels } = await bl.store.sample(3)
     const exact = [1, 2].map((seed, k) => bl.same(bl.noise(rate, seed), 0, channels[k], 0))
-    bl.audio.setPlan(bl.plan([bl.clip(3, 0, 1)]))
+    bl.setPlan(bl.plan([bl.clip(3, 0, 1)]))
     await bl.loaded(3)
     await bl.listen()
     bl.audio.play(0)

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
+import { planSender } from './audio.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -23,7 +24,12 @@ beforeEach(() => {
   posted = []
 })
 
-const PLAN = Float64Array.from([1, 120, 4, 0, 0, 0, 0, 1, 1, 1, 0, 0, ...[1, 1, 0, 1, 0, 0], ...[0, 5, 0, 0, 1, 1, 0, 0, 0]])
+const PLAN = Float64Array.from([
+  2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+  1, 1, 0, 1, 0, 1,
+  0, 5, 0, 0, 1, 1, 0, 0, 1,
+  0,
+])
 
 function player(bytes = wasm) {
   const made = new Player({ processorOptions: { wasm: bytes } })
@@ -148,4 +154,35 @@ test('an unusable module is reported', () => {
   const p = player(new Uint8Array([1, 2, 3]))
   p.send({ type: 'play', at: 0, seq: 1 })
   assert.deepEqual(posted.map(({ type }) => type), ['failed'])
+})
+
+test('a fresh worklet rejects stale material and the host recovers with one whole plan', () => {
+  let p = player()
+  let now = 0
+  const reads = []
+  const sender = planSender(
+    (material) => {
+      reads.push(material)
+      if (!material) return PLAN
+      const small = PLAN.slice(0, 26)
+      small[14] = small[15] = 0
+      return small
+    },
+    (words, serial) => p.send({ type: 'plan', words, serial }),
+    () => now,
+  )
+  sender.update()
+  p = player()
+  now = 5
+  sender.update()
+  sender.update()
+  assert.deepEqual(posted, [{ type: 'refused', code: 11, serial: 2 }, { type: 'refused', code: 11, serial: 3 }])
+  for (const message of posted.splice(0)) assert.ok(sender.recover(message.serial))
+  assert.deepEqual(reads, [0, 1, 1, 0])
+  assert.deepEqual(posted, [])
+  assert.equal(sender.recover(4), false, 'a refused whole plan is reported, never retried')
+  now = 10
+  sender.update()
+  assert.deepEqual(reads, [0, 1, 1, 0, 1])
+  assert.deepEqual(posted, [])
 })

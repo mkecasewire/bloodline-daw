@@ -38,7 +38,8 @@ class Player extends AudioWorkletProcessor {
     switch (message.type) {
       case 'plan': {
         const code = this.engine.plan(message.words)
-        if (code) this.port.postMessage({ type: 'refused', code })
+        if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
+        else if (code) this.port.postMessage({ type: 'refused', code })
         return
       }
       case 'begin':

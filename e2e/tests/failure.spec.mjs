@@ -10,7 +10,7 @@ test('after a trap the user is told, and playing again brings the sound back', a
     const rate = bl.audio.sampleRate()
     const source = bl.noise(rate * 3)
     bl.store.putSample(1, { rate, channels: [source] })
-    bl.audio.setPlan(bl.plan([bl.clip(1, 0, 3)]))
+    bl.setPlan(bl.plan([bl.clip(1, 0, 3)]))
     await bl.loaded(1)
     await bl.context().audioWorklet.addModule('./trap.js')
     bl.audio.play(0)
@@ -46,11 +46,11 @@ test('a refused plan is reported, the old one plays on, and the next good one is
     const [first, second] = [bl.noise(rate * 9, 1), bl.noise(rate * 9, 2)]
     bl.store.putSample(1, { rate, channels: [first] })
     bl.store.putSample(2, { rate, channels: [second] })
-    bl.audio.setPlan(bl.plan([bl.clip(1, 0, 9)]))
+    bl.setPlan(bl.plan([bl.clip(1, 0, 9)]))
     await bl.loaded(1)
     bl.audio.play(0)
     await bl.until(() => bl.states.at(-1)?.position > 0.1)
-    bl.audio.setPlan(bl.plan([bl.clip(2, -1, 9)]))
+    bl.setPlan(bl.plan([bl.clip(2, -1, 9)]))
     await bl.until(() => bl.reports.length)
     const last = async (source) => {
       await bl.listen()
@@ -60,7 +60,7 @@ test('a refused plan is reported, the old one plays on, and the next good one is
       return bl.locate(source, left, left.length - 256) > 0
     }
     const old = await last(first)
-    bl.audio.setPlan(bl.plan([bl.clip(2, 0, 9)]))
+    bl.setPlan(bl.plan([bl.clip(2, 0, 9)]))
     await bl.loaded(2)
     return { old, next: await last(second), playing: bl.states.at(-1).playing, reports: bl.reports }
   })
@@ -74,7 +74,7 @@ test('a missing sample is reported and the rest plays', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const rate = bl.audio.sampleRate()
     bl.store.putSample(2, { rate, channels: [bl.noise(rate)] })
-    bl.audio.setPlan(bl.plan([bl.clip(1, 0, 1), bl.clip(2, 0, 1)]))
+    bl.setPlan(bl.plan([bl.clip(1, 0, 1), bl.clip(2, 0, 1)]))
     await bl.loaded(2)
     bl.audio.play(0)
     await bl.until(() => bl.states.at(-1)?.peaks[0] > 0.4)

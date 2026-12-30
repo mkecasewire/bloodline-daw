@@ -1,0 +1,241 @@
+/// Optional sampler and timeline information from WAV and AIFF chunks.
+namespace wave
+
+/// A cue or marker at a frame boundary, with its label if present.
+@derive(Eq)
+pub struct Cue { pub id: u32, pub frame: u64, pub name: str = "" }
+
+/// The order in which a sampler traverses a loop.
+@derive(Copy, Eq, Show)
+pub enum Direction { Forward, Alternating, Backward }
+
+/// Frame range [start, end). A count of zero repeats indefinitely.
+@derive(Copy, Eq, Show)
+pub struct Loop {
+    pub start: u64
+    pub end: u64
+    pub direction: Direction = .Forward
+    pub count: u32 = 0
+    pub release: bool = false
+}
+
+/// Tempo in BPM, root as a MIDI key and broadcast time reference in samples since midnight.
+pub struct Metadata {
+    pub tempo: Option<f32> = .None
+    pub beats: Option<u32> = .None
+    pub root_key: Option<u8> = .None
+    pub time_reference: Option<u64> = .None
+    pub origination_date: str = ""
+    pub origination_time: str = ""
+    pub cues: Vec<Cue> = []
+    pub loops: Vec<Loop> = []
+}
+
+// Bound the amount retained even if the file is all metadata.
+priv const MAX_POINTS: u64 = 16_384
+priv const MAX_NAMES: u64 = 1_048_576
+
+@derive(Copy)
+priv struct MarkerLoop { first: u32, last: u32, direction: Direction, release: bool }
+
+priv struct Tags {
+    meta: Metadata = Metadata {}
+    labels: Map<u32, str> = Map.new()
+    name_bytes: u64 = 0
+    marker_loops: Vec<MarkerLoop> = []
+    aiff: bool = false
+    sampler_key: Option<u8> = .None
+}
+
+// False means that at least part of the chunk was ignored. Keep useful fields.
+priv fn tag_chunk(mut tags: Tags, id: u32, bytes: [u8], aiff: bool) -> bool {
+    tags.aiff = aiff
+    if aiff {
+        return match id {
+            0x4d41524b => tags.markers(bytes) // MARK
+            0x494e5354 => tags.instrument(bytes) // INST
+            _ => false
+        }
+    }
+    match id {
+        0x61636964 => tags.acid(bytes)
+        0x736d706c => tags.sampler(bytes) // smpl
+        0x696e7374 if bytes.len() >= 7 && bytes[0] < 128 => { // inst
+            tags.meta.root_key = .Some(bytes[0])
+            true
+        }
+        0x63756520 => tags.cues(bytes) // cue
+        0x4c495354 => tags.list(bytes) // LIST
+        0x62657874 if bytes.len() >= 346 => { // bext
+            tags.meta.origination_date = tag_text(bytes[320..330])
+            tags.meta.origination_time = tag_text(bytes[330..338])
+            tags.meta.time_reference = .Some(std.bytes.load_u64_le(bytes, 338))
+            true
+        }
+        _ => false
+    }
+}
+
+priv fn tag_text(bytes: [u8]) -> str {
+    let end = 0u64
+    while end < bytes.len() && bytes[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(bytes[0..end])
+}
+
+priv fn Tags.acid(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 24 { return false }
+    let valid = true
+    if (b[0] & 2) != 0 && t.meta.root_key is .None {
+        let key = std.bytes.load_u16_le(b, 4)
+        if key < 128 { t.meta.root_key = .Some(key.to_u8()) } else { valid = false }
+    }
+    t.meta.beats = .Some(std.bytes.load_u32_le(b, 12))
+    let tempo = std.f32.from_bits(std.bytes.load_u32_le(b, 20))
+    if !std.f32.is_finite(tempo) || tempo <= 0.0 { return false }
+    t.meta.tempo = .Some(tempo)
+    valid
+}
+
+priv fn Tags.sampler(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 36 { return false }
+    let key = std.bytes.load_u32_le(b, 12)
+    let valid = key < 128
+    if valid { t.sampler_key = .Some(key.to_u8()) }
+    let n = std.bytes.load_u32_le(b, 28).to_u64()
+    let at = 36u64
+    for _ in 0..n {
+        if b.len() - at < 24 || t.meta.loops.len() == MAX_POINTS { return false }
+        let mode = std.bytes.load_u32_le(b, at + 4)
+        let start = std.bytes.load_u32_le(b, at + 8).to_u64()
+        // WAV includes the last frame. Widen before adding one.
+        let end = std.bytes.load_u32_le(b, at + 12).to_u64() + 1
+        let count = std.bytes.load_u32_le(b, at + 20)
+        if mode <= 2 && start < end {
+            let direction: Direction = match mode { 0 => .Forward, 1 => .Alternating, _ => .Backward }
+            t.meta.loops.push(Loop { start, end, direction, count })
+        } else {
+            valid = false
+        }
+        at += 24
+    }
+    valid
+}
+
+priv fn Tags.cues(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 4 { return false }
+    let n = std.bytes.load_u32_le(b, 0).to_u64()
+    let at = 4u64
+    let valid = true
+    for _ in 0..n {
+        if b.len() - at < 24 || t.meta.cues.len() == MAX_POINTS { return false }
+        // Offsets into a wavl list do not address our single data chunk.
+        if std.bytes.load_u32_be(b, at + 8) == DATA && std.bytes.load_u64_le(b, at + 12) == 0 {
+            let id = std.bytes.load_u32_le(b, at)
+            let frame = std.bytes.load_u32_le(b, at + 20).to_u64()
+            t.meta.cues.push(Cue { id, frame })
+        } else {
+            valid = false
+        }
+        at += 24
+    }
+    valid
+}
+
+priv fn Tags.list(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 4 || std.bytes.load_u32_be(b, 0) != 0x6164746c { return false } // adtl
+    let at = 4u64
+    let valid = true
+    while at < b.len() {
+        if b.len() - at < 8 { return false }
+        let kind = std.bytes.load_u32_be(b, at)
+        let n = std.bytes.load_u32_le(b, at + 4).to_u64()
+        at += 8
+        if n > b.len() - at { return false }
+        if kind == 0x6c61626c && n >= 4 { // labl
+            if t.labels.len() == MAX_POINTS || n - 4 > MAX_NAMES - t.name_bytes { return false }
+            t.name_bytes += n - 4
+            t.labels.insert(std.bytes.load_u32_le(b, at), tag_text(b[at + 4..at + n]))
+        } else {
+            valid = false
+        }
+        at += n
+        if n % 2 != 0 {
+            if at == b.len() { return false }
+            at += 1
+        }
+    }
+    valid
+}
+
+priv fn Tags.markers(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 2 { return false }
+    let n = std.bytes.load_u16_be(b, 0)
+    let at = 2u64
+    for _ in 0..n {
+        if b.len() - at < 7 || t.meta.cues.len() == MAX_POINTS { return false }
+        let id = std.bytes.load_u16_be(b, at).to_u32()
+        let frame = std.bytes.load_u32_be(b, at + 2).to_u64()
+        let size = b[at + 6].to_u64()
+        at += 7
+        // The length byte is part of the Pascal string for padding purposes.
+        let padded = size + (size + 1) % 2
+        if padded > b.len() - at || size > MAX_NAMES - t.name_bytes { return false }
+        t.name_bytes += size
+        let name = std.text.from_utf8_lossy(b[at..at + size])
+        t.meta.cues.push(Cue { id, frame, name: move name })
+        at += padded
+    }
+    true
+}
+
+priv fn Tags.instrument(mut t: Tags, b: [u8]) -> bool {
+    if b.len() < 20 || !t.marker_loops.is_empty() { return false }
+    let valid = b[0] < 128
+    if valid { t.meta.root_key = .Some(b[0]) }
+    for i in 0..2u64 {
+        let at = 8 + 6 * i
+        let mode = std.bytes.load_u16_be(b, at)
+        if mode == 0 { continue }
+        if mode > 2 { valid = false; continue }
+        let first = std.bytes.load_u16_be(b, at + 2).to_u32()
+        let last = std.bytes.load_u16_be(b, at + 4).to_u32()
+        let direction = if mode == 1 { Direction.Forward } else { Direction.Alternating }
+        t.marker_loops.push(MarkerLoop { first, last, direction, release: i == 1 })
+    }
+    valid
+}
+
+// INST can precede MARK and LIST can precede cue. Resolve IDs after the last chunk.
+priv fn finish_tags(move tags: Tags, frames: u64, mut ignored: Vec<u32>) -> Metadata {
+    let m = move tags.meta
+    let points = m.cues.len()
+    m.cues.retain { c => c.frame <= frames }
+    if points != m.cues.len() && ignored.len() < MAX_IGNORED {
+        ignored.push(if tags.aiff { 0x4d41524b } else { 0x63756520 })
+    }
+    if tags.aiff {
+        for l in tags.marker_loops {
+            let start = frames
+            let end = 0u64
+            for cue in m.cues {
+                if cue.id == l.first { start = cue.frame }
+                if cue.id == l.last { end = cue.frame }
+            }
+            if start < end {
+                m.loops.push(Loop { start, end, direction: l.direction, release: l.release })
+            } else if ignored.len() < MAX_IGNORED {
+                ignored.push(0x494e5354)
+            }
+        }
+    } else {
+        if tags.sampler_key is .Some(key) { m.root_key = .Some(key) }
+        for cue in mut m.cues {
+            if tags.labels.remove(cue.id) is .Some(name) { cue.name = move name }
+        }
+        if !tags.labels.is_empty() && ignored.len() < MAX_IGNORED { ignored.push(0x4c495354) }
+        let count = m.loops.len()
+        m.loops.retain { l => l.end <= frames }
+        if count != m.loops.len() && ignored.len() < MAX_IGNORED { ignored.push(0x736d706c) }
+    }
+    m
+}

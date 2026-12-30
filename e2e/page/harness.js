@@ -52,8 +52,11 @@ const report = (text) => {
   changed()
 }
 const store = await openStore(report)
+let arrangement
 const audio = createAudio({
   store,
+  // Like the app: only the mixer settings while the clips are the ones the engine already has.
+  readPlan: (material) => (material === arrangement[MATERIAL] ? withoutClips(arrangement) : arrangement),
   report,
   onSound: changed,
   onState(state) {
@@ -112,14 +115,29 @@ function level(data, rate, hz) {
 
 const peak = (data) => data.reduce((most, value) => Math.max(most, Math.abs(value)), 0)
 
+const [TRACKS, MATERIAL, WHOLE, CLIPS] = [8, 13, 14, 15]
+let material = 0
+
 /** One clip of a plan, in seconds. */
-const clip = (sample, start, dur, { offset = 0, track = 0 } = {}) => [track, sample, start, offset, dur, 1, 0, 0, 0]
+const clip = (sample, start, dur, { offset = 0, track = 0 } = {}) => [track, sample, start, offset, dur, 1, 0, 0, 1]
 
 /** Clips on `tracks` plain tracks. `loop` is `[start, end]` in seconds. */
 function plan(clips, { loop, tracks = 1 } = {}) {
-  const header = [1, 120, 4, 0, loop ? 1 : 0, ...(loop ?? [0, 0]), 1, tracks, clips.length, 0, 0]
-  const rows = Array.from({ length: tracks }, (_, i) => [i + 1, 1, 0, 1, 0, 0])
-  return Float64Array.from([header, ...rows, ...clips].flat())
+  const transport = [2, 120, 4, 0, loop ? 1 : 0, ...(loop ?? [0, 0]), 1]
+  const counts = [tracks, 0, 0, 0, 0, ++material, 1, clips.length, 0, 0, 0, 0]
+  const rows = Array.from({ length: tracks }, (_, i) => [i + 1, 1, 0, 1, 0, tracks])
+  return Float64Array.from([...transport, ...counts, ...rows.flat(), ...clips.flat(), ...Array(tracks).fill(0)])
+}
+
+function withoutClips(words) {
+  const short = words.slice(0, 20 + words[TRACKS] * 6)
+  short[WHOLE] = short[CLIPS] = 0
+  return short
+}
+
+function setPlan(words) {
+  arrangement = words
+  audio.planChanged()
 }
 
 /**
@@ -186,6 +204,7 @@ const bl = {
   peak,
   clip,
   plan,
+  setPlan,
   json,
 
   context: () => contexts[0],
@@ -251,7 +270,7 @@ globalThis.bl = bl
 if (query.has('play')) {
   const rate = audio.sampleRate()
   store.putSample(1, { rate, channels: [noise(rate)] })
-  audio.setPlan(plan([clip(1, 0, 1)]))
+  setPlan(plan([clip(1, 0, 1)]))
   audio.play(0)
   audio.resume()
   // Half a second is far longer than an allowed context needs to start.

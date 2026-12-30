@@ -2,7 +2,7 @@
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { openStore } from './store.js'
-import { breathe, chunks, drainEffects, lend, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -54,7 +54,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, onState, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store, readPlan, onState, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -97,7 +97,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
-    audio.setPlan(readPlan())
+    audio.planChanged()
   })
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
@@ -131,9 +131,9 @@ function enqueue(job) {
   jobs = jobs.then(job).catch((error) => show(error.message))
 }
 
-function readPlan() {
+function readPlan(material = 0) {
   const { exports, handle } = ui
-  return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, ptr, length))
+  return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
 }
 
 function saveNow() {
@@ -221,7 +221,7 @@ async function loadDemo() {
       throw Error('the app refused it')
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
-    const bpm = readPlan()[1]
+    const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {

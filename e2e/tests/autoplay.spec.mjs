@@ -28,7 +28,7 @@ test('playback goes on where it was after the browser suspends the sound', async
     const rate = bl.audio.sampleRate()
     const source = bl.noise(rate * 9)
     bl.store.putSample(1, { rate, channels: [source] })
-    bl.audio.setPlan(bl.plan([bl.clip(1, 0, 9)]))
+    bl.setPlan(bl.plan([bl.clip(1, 0, 9)]))
     await bl.loaded(1)
     await bl.listen()
     bl.audio.play(0)
@@ -85,7 +85,7 @@ test('a project made at one sample rate sounds the same at another on the next v
   await click(page)
   const result = await page.evaluate(async () => {
     const rate = bl.audio.sampleRate()
-    bl.audio.setPlan(bl.plan([bl.clip(1, 0, 2)]))
+    bl.setPlan(bl.plan([bl.clip(1, 0, 2)]))
     await bl.loaded(1)
     await bl.listen()
     bl.audio.play(0)

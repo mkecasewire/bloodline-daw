@@ -1,6 +1,6 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
-import { breathe, chunks, planSamples } from './wasm.js'
+import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
@@ -60,16 +60,60 @@ function fromBuffer(buffer) {
   }
 }
 
+/** Read only when posting, so a burst of edits costs one plan and the newest always wins. */
+export function planSender(read, post, now = () => performance.now(), later = setTimeout) {
+  let material = 0
+  let earliest = 0
+  let waiting = false
+  let serial = 0
+  let lastWhole = 0
+
+  function update() {
+    if (waiting) return
+    const delay = earliest - now()
+    if (delay > 0) {
+      waiting = true
+      later(() => {
+        waiting = false
+        update()
+      }, Math.ceil(delay))
+      return
+    }
+    const words = read(material)
+    if (!words.length) return // The page has closed.
+    post(words, ++serial)
+    material = planMaterial(words)
+    if (wholePlan(words)) {
+      lastWhole = serial
+      earliest = now() + words.length / 2000
+    }
+  }
+
+  return {
+    update,
+    // The worklet echoes the serial. Several stale refusals require just one whole plan.
+    recover(refused) {
+      if (refused === lastWhole) return false
+      if (refused > lastWhole) {
+        material = 0
+        update()
+      }
+      return true
+    },
+  }
+}
+
 /**
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
  * starts or stops and `report(text)` tells the user about problems.
  */
-export function createAudio({ store, onState, onSound, report }) {
+export function createAudio({ store, readPlan, onState, onSound, report }) {
   let context = null
   let opening = null
   let port = null
   let failed = false
-  let plan = null
+  let sender = null
+  let changed = false
   let seq = 0
   let position = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
@@ -125,13 +169,18 @@ export function createAudio({ store, onState, onSound, report }) {
       failed = false
       onSound()
     }
-    if (plan) sendPlan()
+    // It may still be waiting to send a plan when its engine fails, and must not send that to the next one.
+    sender = planSender(readPlan, (words, serial) => {
+      if (node.port === port) sendPlan(words, serial)
+    })
+    if (changed) sender.update()
   }
 
   function receive(node, message) {
     if (message.type === 'answer') waiting.shift()?.(message.ok)
     else if (message.type === 'failed') fail(node, message.message)
     else if (message.type === 'refused') {
+      if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
@@ -178,8 +227,9 @@ export function createAudio({ store, onState, onSound, report }) {
     })
   }
 
-  function sendPlan() {
-    port.postMessage({ type: 'plan', words: plan })
+  function sendPlan(plan, serial) {
+    port.postMessage({ type: 'plan', words: plan, serial })
+    if (!wholePlan(plan)) return
     for (const id of planSamples(plan)) {
       if (sent.has(id)) continue
       const token = {}
@@ -225,9 +275,9 @@ export function createAudio({ store, onState, onSound, report }) {
     seek: (at) => command('seek', at),
 
     /** Replaces the arrangement and loads the samples it is the first to use. */
-    setPlan(words) {
-      plan = words
-      if (port) sendPlan()
+    planChanged() {
+      changed = true
+      if (port) sender.update()
     },
 
     /** Forgets every sample, for a new project. */

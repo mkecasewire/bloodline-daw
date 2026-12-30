@@ -9,7 +9,7 @@ test('an export is a valid WAV file with exactly what playback played', async ({
     // At another rate, so it is converted on both ways.
     bl.store.putSample(2, { rate: 32000, channels: [bl.sine(32000, 32000, 440, 0.3)] })
     const words = bl.plan([bl.clip(1, 0, 1), bl.clip(2, 0.5, 0.8, { track: 1, offset: 0.1 })], { tracks: 2 })
-    bl.audio.setPlan(words)
+    bl.setPlan(words)
     await bl.loaded(1)
     await bl.loaded(2)
     await bl.listen()
@@ -66,7 +66,7 @@ test('a ten-minute export keeps the page responsive and playback going', { tag: 
     bl.store.putSample(1, { rate, channels: [bl.noise(rate * 60, 1), bl.noise(rate * 60, 2)] })
     const clips = Array.from({ length: 80 }, (_, i) => bl.clip(1, (i % 10) * 60, 60, { track: i % 8 }))
     const words = bl.plan(clips, { tracks: 8 })
-    bl.audio.setPlan(words)
+    bl.setPlan(words)
     await bl.loaded(1)
     bl.audio.play(0)
     await bl.until(() => bl.states.at(-1)?.position > 0.3)
