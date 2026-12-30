@@ -29,6 +29,9 @@ If you see **Show my devices**, click it and allow the browser to use the microp
 to list devices. Bloodline releases that microphone access straight away. If the
 browser can't switch outputs, use your computer's sound settings instead.
 
+Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
+chosen in your computer's sound settings.
+
 ## Save your own sounds
 
 Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in

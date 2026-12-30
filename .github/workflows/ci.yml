@@ -316,9 +316,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
           pulseaudio --start --exit-idle-time=-1
       - name: Measure in Firefox
+        shell: bash
         env:
           BLOODLINE_BROWSER: firefox
         run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Measure in Chrome
         if: always()
+        shell: bash
         run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"

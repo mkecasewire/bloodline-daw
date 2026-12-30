@@ -111,7 +111,7 @@ async function during(name, work) {
   const gaps = sound.gaps(from, sound.at)
   rows.push([name, took, quantile(times, 0.5), quantile(times, 0.95), Math.max(...times), sound.at > from ? gaps.length : null, Math.max(0, ...gaps)])
 }
-const smooth = (count, event) => async () => ({ times: await long(`frames(${count}, ${event})`) })
+const smooth = (count, event) => () => long(`frames(${count}, ${event})`)
 /** The time between frames until `done` is true, after `start`. */
 const waiting = (start, done, seconds) => async () => {
   await page.run(`(window.idle = { times: [], on: true }, (() => { let last = performance.now(); const next = (now) => { now = performance.now(); idle.times.push(now - last); last = now; if (idle.on) requestAnimationFrame(next) }; requestAnimationFrame(next) })(), 0)`)
@@ -149,9 +149,9 @@ try {
   await during('Zooming', smooth(120, `(i) => point('wheel', 900, 400, { deltaY: i % 40 < 20 ? 30 : -30, ctrlKey: true })`))
   await during('Dragging a clip', async () => {
     await page.run(`(point('pointermove', 400, 172), point('pointerdown', 400, 172), 0)`)
-    const times = await long(`frames(120, (i) => point('pointermove', 400 + 4 * Math.min(i % 60, 59 - i % 60), 172 + i % 60))`)
+    const measured = await long(`frames(120, (i) => point('pointermove', 400 + 4 * Math.min(i % 60, 59 - i % 60), 172 + i % 60))`)
     await page.run(`(point('pointerup', 400, 172), 0)`)
-    return { times }
+    return measured
   })
   await during('Saving after it', waiting(() => {}, () => delay(3000).then(() => true)))
   await during(`Importing ${values.minutes} minutes`, waiting(() => page.run(drop('/long-tone', 'Long tone.wav')),
