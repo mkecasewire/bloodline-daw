@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Make one voice or guitar sound like several.** The new effect **Doubler** adds two to eight copies that come a little late, a little
+  out of tune, each in its own way, from a second take to a small choir. Find it under **Movement** in **Effects**.
+  Read more in [Mixing](mixing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

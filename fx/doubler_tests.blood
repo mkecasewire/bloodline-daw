@@ -1,0 +1,215 @@
+namespace fx
+
+priv const SECOND: u64 = 48_000
+
+/// Settings that leave one thing at a time to look at: no wandering, all copies alike and in tune, both cuts out of the way, no original.
+priv fn plain_copies() -> Vec<(u64, f64)> {
+    [
+        (catalog.DBL_COPIES, 8.0), (catalog.DBL_SPREAD, 0.0), (catalog.DBL_DETUNE, 0.0), (catalog.DBL_WIDTH, 0.0), (catalog.DBL_WANDER, 0.0)
+        (catalog.DBL_HIGH_CUT, 20_000.0), (catalog.DBL_MIX, 100.0), (catalog.DBL_LOW_CUT, 20.0), (catalog.DBL_UNEVEN, 0.0),
+    ]
+}
+
+/// The same with some settings changed.
+priv fn doubler(rate: f64, changes: [(u64, f64)]) -> Device {
+    let d = device(DOUBLER, rate.to_f32(), plain_copies())
+    for c in changes { assert d.set(c.0.to_u32(), c.1) }
+    d
+}
+
+/// A sung vowel: overtones of a tone that is never quite steady, under three humps where a mouth has them.
+priv fn voice(frames: u64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    let turn: f64 = 0.0
+    for i in 0..frames {
+        let t = i.to_f64() / 48_000.0
+        let hz = 180.0 + 4.0 * std.f64.sin(TAU * 5.2 * t) + 25.0 * std.f64.sin(TAU * 0.4 * t)
+        turn += hz / 48_000.0
+        let sum: f64 = 0.0
+        for k in 1..=20u64 {
+            let at = k.to_f64() * hz
+            let hump = 0.05 + std.f64.exp(-std.f64.pow((at - 650.0) / 200.0, 2.0)) + 0.5 * std.f64.exp(-std.f64.pow((at - 1100.0) / 250.0, 2.0))
+                + 0.2 * std.f64.exp(-std.f64.pow((at - 2600.0) / 400.0, 2.0))
+            sum += hump * std.f64.sin(TAU * k.to_f64() * turn)
+        }
+        xs.push((0.15 * sum).to_f32())
+    }
+    xs
+}
+
+test "every copy stays between the delay and the longest that spread, detune and wander allow" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let cases: Vec<(Vec<(u64, f64)>, f64, f64)> = [
+            ([(catalog.DBL_DELAY, 20.0)], 20.0, 20.0), ([(catalog.DBL_DELAY, 5.0), (catalog.DBL_SPREAD, 60.0)], 5.0, 65.0)
+            ([(catalog.DBL_DELAY, 80.0), (catalog.DBL_SPREAD, 60.0), (catalog.DBL_DETUNE, 50.0), (catalog.DBL_WANDER, 100.0), (catalog.DBL_SPEED, 0.05)], 80.0, 162.0)
+        ]
+        for (changes, from_ms, to_ms) in cases {
+            let d = doubler(rate, changes)
+            let input = silence(rate.to_u64())
+            input[1000] = 1.0
+            let (l, _) = both(mut d, input)
+            let first: u64 = 0
+            let last: u64 = 0
+            for i in 0..l.len() { if l[i].abs() > 0.02 { if first == 0 { first = i }; last = i } }
+            let ms = 1000.0 / rate
+            assert (first - 1000).to_f64() * ms >= from_ms - 0.1 && (last - 1000).to_f64() * ms <= to_ms + 0.6
+            if to_ms - from_ms == 60.0 { assert (first - 1000).to_f64() * ms < 5.3 && (last - 1000).to_f64() * ms > 64.9 }
+        }
+    }
+}
+
+test "the copies are out of tune by what the setting says, and never by more than wandering adds" {
+    // Two copies, one on each side: up on the left, down on the right.
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for cents in [10.0f64, 50.0] {
+            let d = doubler(rate, [(catalog.DBL_COPIES, 2.0), (catalog.DBL_DETUNE, cents), (catalog.DBL_WIDTH, 100.0)])
+            let (l, r) = both(mut d, sine(rate.to_u64(), 1000.0, 0.5, rate))
+            // Between two fades each side holds one pure tone.
+            let quarter = rate.to_u64() / 4
+            for (side, way) in [(l, 1.0f64), (r, -1.0)] {
+                let want = 1000.0 * std.f64.pow(2.0, way * cents / 1200.0)
+                let best = 1.0e9f64
+                for k in 1..12u64 { best = std.num.min(best, std.f64.abs(1200.0 * std.f64.log2(crossings(side[k * quarter / 3..k * quarter / 3 + quarter / 4], rate) / want))) }
+                assert best < 0.5
+            }
+        }
+    }
+    for speed in [0.05f64, 0.3, 3.0] {
+        let d = doubler(48_000.0, [(catalog.DBL_COPIES, 2.0), (catalog.DBL_WANDER, 100.0), (catalog.DBL_SPEED, speed), (catalog.DBL_WIDTH, 100.0)])
+        let (l, _) = both(mut d, sine(10 * SECOND, 1000.0, 0.5, 48_000.0))
+        let most: f64 = 0.0
+        for k in 5..480u64 { most = std.num.max(most, std.f64.abs(1200.0 * std.f64.log2(crossings(l[k * 1000..(k + 1) * 1000], 48_000.0) / 1000.0))) }
+        assert most < 20.5 && most > 2.0
+    }
+}
+
+/// The frequency of a tone, from the times it crosses zero upwards, between two frames.
+priv fn crossings(xs: [f32], rate: f64) -> f64 {
+    let (count, first, last) = (0u64, 0.0f64, 0.0f64)
+    for i in 1..xs.len() {
+        if xs[i - 1] < 0.0 && xs[i] >= 0.0 {
+            let at = i.to_f64() - (xs[i] / (xs[i] - xs[i - 1])).to_f64()
+            if count == 0 { first = at }
+            last = at
+            count += 1
+        }
+    }
+    if count < 2 { 0.0 } else { (count - 1).to_f64() * rate / (last - first) }
+}
+
+test "in mono nothing vanishes, at any width, for noise and for a voice" {
+    let hiss = noise(6 * SECOND, 0.3, 77)
+    let sung = voice(6 * SECOND)
+    for input in [hiss, sung] {
+        for copies in [2.0f64, 4.0, 8.0] {
+            let sums: Vec<Vec<f32>> = []
+            for width in [0.0f64, 100.0] {
+                let d = device(DOUBLER, RATE, [(catalog.DBL_COPIES, copies), (catalog.DBL_WIDTH, width)])
+                let (l, r) = both(mut d, input)
+                let mono: Vec<f32> = Vec.with_capacity(l.len())
+                for i in 0..l.len() { mono.push((l[i] + r[i]) / 2.0) }
+                // Mono loses what the copies on the two sides do not share: measured 0.5 to 1.6 dB.
+                let lost = 10.0 * std.f64.log10((power(l) + power(r)) / 2.0 / power(mono))
+                assert if width == 0.0 { lost.abs() < 0.001 } else { lost > 0.2 && lost < 2.0 }
+                // The mix leaves half of the original. In no quarter of a second do the copies take anything from that.
+                for k in 0..24u64 {
+                    let (from, to) = (12_000 * k, 12_000 * (k + 1))
+                    assert 10.0 * std.f64.log10(power(mono[from..to]) / power(input[from..to])) > -6.021
+                }
+                sums.push(move mono)
+            }
+            // The width changes nothing about the sum.
+            let off: f32 = 0.0
+            for i in 0..sums[0].len() { off = std.num.max(off, (sums[0][i] - sums[1][i]).abs()) }
+            assert off < 1.0e-5
+        }
+    }
+}
+
+test "the original stays in the middle and as it is" {
+    let d = device(DOUBLER, RATE, [(catalog.DBL_WIDTH, 100.0), (catalog.DBL_MIX, 50.0)])
+    let (l, r) = both(mut d, impulse(2000))
+    // The first copy comes after 15 ms.
+    assert l[0] == 0.5 && r[0] == 0.5 && peak(l[1..700]) == 0.0 && peak(r[1..700]) == 0.0
+    // A sound on one side alone still has its copies.
+    let e = device(DOUBLER, RATE, [(catalog.DBL_WIDTH, 100.0), (catalog.DBL_MIX, 100.0)])
+    let left = noise(SECOND, 0.5, 3)
+    let right = silence(SECOND)
+    play(mut e, mut left, mut right, 512)
+    assert power(left) + power(right) > 0.2 * power(noise(SECOND, 0.5, 3))
+}
+
+/// Two seconds of noise from this beat on at 120 bpm, after something else has played.
+priv fn passage(beat: f64, block: u64, before: u64) -> Vec<f32> {
+    let d = device(DOUBLER, RATE, lively(DOUBLER))
+    let (a, b) = (silence(before), silence(before))
+    if before > 0 { d.process_at(mut a, mut b, beat - before.to_f64() / 24_000.0, 120.0) }
+    let left = noise(2 * SECOND, 0.5, 5)
+    let right = left.clone()
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], beat + at.to_f64() / 24_000.0, 120.0)
+        at += n
+    }
+    left
+}
+
+test "the same place in the song sounds the same in every export" {
+    let once = passage(7.25, 4096, 0)
+    for block in [1u64, 100, 128] { assert passage(7.25, block, 0) == once }
+    // An export that begins earlier has the copies at the same places, but for the last digits.
+    let longer = passage(7.25, 4096, 3200)
+    let off: Vec<f32> = [longer[i] - once[i] for i in 0..once.len()]
+    assert db(std.f64.sqrt(power(off[9600..]) / power(once[9600..]))) < -60.0
+    // Another place sounds different.
+    assert passage(9.25, 4096, 0) != once
+}
+
+test "a tempo that moves and a loop that goes round do not click" {
+    let tone = sine(4 * SECOND, 110.0, 0.5, 48_000.0)
+    let d = device(DOUBLER, RATE, lively(DOUBLER))
+    let left = tone.clone()
+    let right = tone.clone()
+    let beat: f64 = 0.0
+    for k in 0..1500u64 {
+        let bpm = 100.0 + k.to_f64() / 10.0
+        // Round a loop of two beats.
+        if beat > 2.0 { beat -= 2.0 }
+        d.process_at(mut left[k * 128..(k + 1) * 128], mut right[k * 128..(k + 1) * 128], beat, bpm)
+        beat += 128.0 * bpm / (60.0 * 48_000.0)
+    }
+    assert sharpest(left[..1500 * 128]) < 0.003 && sharpest(right[..1500 * 128]) < 0.003
+}
+
+test "the delay and the detuning can be turned while a tone plays" {
+    let left = sine(3 * SECOND, 110.0, 0.5, 48_000.0)
+    let right = left.clone()
+    let d = device(DOUBLER, RATE, [(catalog.DBL_MIX, 100.0), (catalog.DBL_LOW_CUT, 20.0)])
+    for k in 0..1125u64 {
+        let up = k.to_f64() / 1125.0
+        assert d.set(catalog.DBL_DELAY.to_u32(), 5.0 + 75.0 * up)
+        assert d.set(catalog.DBL_DETUNE.to_u32(), 50.0 * up)
+        assert d.set(catalog.DBL_SPEED.to_u32(), 0.05 + 2.95 * up)
+        play(mut d, mut left[k * 128..(k + 1) * 128], mut right[k * 128..(k + 1) * 128], 128)
+    }
+    assert sharpest(left) < 0.004 && sharpest(right) < 0.004
+}
+
+test "ten seconds of full noise with every setting at both ends stay finite and within the limit" {
+    let list = params(DOUBLER)
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let left = noise(rate.to_u64(), 1.0, 41)
+        let right = noise(rate.to_u64(), 1.0, 42)
+        let d = device(DOUBLER, rate.to_f32(), [])
+        for round in 0..10u64 {
+            for i in 0..list.len() {
+                let up = (round * 7 + i * 3) % 4 < 2
+                assert d.set(i.to_u32(), if up { list[i].max } else { list[i].min })
+            }
+            let (l, r) = (left.clone(), right.clone())
+            play(mut d, mut l, mut r, 4096)
+            assert peak(l) < 12.0 && peak(r) < 12.0
+        }
+    }
+}

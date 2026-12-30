@@ -53,8 +53,10 @@ pub const VOCODER: u32 = catalog.VOCODER
 pub const FILTER: u32 = catalog.FILTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Makes one voice or guitar sound like several.
+pub const DOUBLER: u32 = catalog.DOUBLER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 23] = catalog.EFFECTS
+pub const KINDS: [u32; 24] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -95,6 +97,7 @@ priv enum Unit {
     Vocoder(vocoder.Device)
     Filter(Filter)
     Tremolo(Tremolo)
+    Doubler(Doubler)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -151,6 +154,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         }
         catalog.FILTER => .Filter(new_filter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.DOUBLER => .Doubler(new_doubler(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -278,6 +282,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
         }
+        .Doubler(u) => {
+            doubler_set(mut u, i, value, snap)
+            d.unit = .Doubler(move u)
+        }
     }
     true
 }
@@ -312,6 +320,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             tremolo_set_tempo(mut u, bpm, snap)
             d.unit = .Tremolo(move u)
         }
+        .Doubler(u) => {
+            u.bpm = bpm
+            d.unit = .Doubler(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -327,6 +339,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Ducker(u) => ducker_place(u)
         .Filter(u) => filter_place(u)
         .Tremolo(u) => tremolo_place(u)
+        .Doubler(u) => doubler_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
@@ -431,6 +444,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Tremolo(u) => {
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
+        }
+        .Doubler(u) => {
+            doubler_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Doubler(move u)
         }
     }
 }
@@ -557,6 +574,10 @@ pub fn Device.reset(mut d: Device) {
         .Tremolo(u) => {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
+        }
+        .Doubler(u) => {
+            doubler_reset(mut u)
+            d.unit = .Doubler(move u)
         }
     }
 }
