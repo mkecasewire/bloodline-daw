@@ -5,6 +5,7 @@ import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { openSettings } from './settings.js'
 import { openStore } from './store.js'
+import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = {
@@ -26,6 +27,7 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  tuner: 90,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -79,10 +81,11 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const settings = openSettings()
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
-  settings: openSettings(),
+  settings,
   onChange: sendOutputs,
   report: show,
 })
@@ -175,6 +178,7 @@ function perform(effect, argument) {
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
+    case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())

@@ -204,6 +204,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Preferences { page } => {
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)

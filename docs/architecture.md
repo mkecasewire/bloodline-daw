@@ -195,7 +195,7 @@ Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choos
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio, `13` convert that audio and build the project, `40` the preferences were
 opened, `41` ask to see the output devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage. `8` to `10` are kept for the
+storage, `90` open the tuner. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
@@ -243,6 +243,14 @@ Settings belong to the person and this browser, not to the project: they are not
 `web/settings.js` keeps them in `localStorage`, and the app only shows them. The preferences panel is
 `app/preferences.blood`. `web/output.js` sends the sound to the chosen device, found by its id or else by its name; while
 it is missing, the default output is used and the choice is kept.
+
+### Tuner
+
+The project menu asks `web/tuner-panel.js` to open a browser dialog. Only the open dialog requests
+the microphone. Its source feeds the analyser in `web/tuner.js` on the existing audio context, with no
+connection to the speakers, recorder, sample store or offline mix. Closing the dialog stops its tracks,
+including any granted after closure. The instrument and A4 reference use the same browser settings
+store as the output device. Pitch readings never enter the project.
 
 ## Host glue
 
