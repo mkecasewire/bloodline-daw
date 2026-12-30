@@ -1,16 +1,16 @@
 namespace fx
 
-priv const FOLLOW: u64 = catalog.CLEAN_FOLLOW.to_u64()
-priv const AMOUNT: u64 = catalog.CLEAN_AMOUNT.to_u64()
-priv const CARE: u64 = catalog.CLEAN_CARE.to_u64()
-priv const FLOOR: u64 = catalog.CLEAN_FLOOR.to_u64()
-priv const HUM: u64 = catalog.CLEAN_HUM.to_u64()
-priv const OVERTONES: u64 = catalog.CLEAN_OVERTONES.to_u64()
-priv const QUICK: u64 = catalog.CLEAN_QUICK.to_u64()
+priv const CLEAN_FOLLOW: u64 = catalog.CLEAN_FOLLOW.to_u64()
+priv const CLEAN_AMOUNT: u64 = catalog.CLEAN_AMOUNT.to_u64()
+priv const CLEAN_CARE: u64 = catalog.CLEAN_CARE.to_u64()
+priv const CLEAN_FLOOR: u64 = catalog.CLEAN_FLOOR.to_u64()
+priv const CLEAN_HUM: u64 = catalog.CLEAN_HUM.to_u64()
+priv const CLEAN_OVERTONES: u64 = catalog.CLEAN_OVERTONES.to_u64()
+priv const CLEAN_QUICK: u64 = catalog.CLEAN_QUICK.to_u64()
 priv const CLEAN_MIX: u64 = catalog.CLEAN_MIX.to_u64()
 
 /// A made-up voice: overtones of a gliding tone through three formants, four syllables in a second and then 0.6 seconds of pause.
-priv fn made_up_voice(frames: u64, rate: f64) -> Vec<f32> {
+priv fn clean_made_up_voice(frames: u64, rate: f64) -> Vec<f32> {
     let xs: Vec<f32> = Vec.with_capacity(frames)
     let phase: f64 = 0.0
     for i in 0..frames {
@@ -34,7 +34,7 @@ priv fn made_up_voice(frames: u64, rate: f64) -> Vec<f32> {
     xs
 }
 
-priv fn hum_of(frames: u64, hz: f64, rate: f64) -> Vec<f32> {
+priv fn clean_hum_of(frames: u64, hz: f64, rate: f64) -> Vec<f32> {
     let xs: Vec<f32> = Vec.with_capacity(frames)
     for i in 0..frames {
         let sum: f64 = 0.0
@@ -44,12 +44,12 @@ priv fn hum_of(frames: u64, hz: f64, rate: f64) -> Vec<f32> {
     xs
 }
 
-priv fn mean_db(xs: [f32]) -> f64 { 10.0 * std.f64.log10(std.f64.max(1.0e-20, power(xs) / xs.len().to_f64())) }
+priv fn clean_mean_db(xs: [f32]) -> f64 { 10.0 * std.f64.log10(std.f64.max(1.0e-20, power(xs) / xs.len().to_f64())) }
 
-priv fn sum_of(a: [f32], b: [f32]) -> Vec<f32> { [a[i] + b[i] for i in 0..a.len()] }
+priv fn clean_sum_of(a: [f32], b: [f32]) -> Vec<f32> { [a[i] + b[i] for i in 0..a.len()] }
 
 /// The levels that a second of white noise teaches.
-priv fn white_levels(mut d: Device, level_db: f64, rate: f64) {
+priv fn clean_white_levels(mut d: Device, level_db: f64, rate: f64) {
     for b in 0..catalog.CLEAN_BANDS {
         let level = level_db + 3.01 + 10.0 * std.f64.log10(CLEAN_THIRD * catalog.clean_band_hz(b) / (rate / 2.0))
         assert d.set(catalog.CLEAN_NOISE + b, std.f64.clamp(level, catalog.CLEAN_NONE, 0.0))
@@ -59,16 +59,16 @@ priv fn white_levels(mut d: Device, level_db: f64, rate: f64) {
 
 /// How unsteady the bins of noise are: the mean square of their powers over the square of their mean, 2 for plain noise.
 /// Lone tones that come and go, which are heard as warbling, make it rise.
-priv fn warbling(xs: [f32]) -> f64 {
+priv fn clean_warbling(xs: [f32]) -> f64 {
     let n: u64 = 1024
-    let roots = new_roots(n)
+    let roots = clean_new_roots(n)
     let sums = Vec.filled(n / 2, 0.0f64)
     let squares = Vec.filled(n / 2, 0.0f64)
     let count = xs.len() / n
     for w in 0..count {
         let re = [xs[w * n + i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() for i in 0..n]
         let im = silence(n)
-        transform(roots, mut re, mut im)
+        clean_transform(roots, mut re, mut im)
         for k in 0..n / 2 {
             let p = re[k].to_f64() * re[k].to_f64() + im[k].to_f64() * im[k].to_f64()
             sums[k] += p
@@ -81,35 +81,35 @@ priv fn warbling(xs: [f32]) -> f64 {
 }
 
 @timeout(ms: 120000)
-test "noise alone falls by the amount, evenly and without warbling, whether followed or taught" {
+test "noise remover: noise alone falls by the amount, evenly and without warbling, whether followed or taught" {
     for rate in [44_100.0f64, 48_000.0, 96_000.0] {
         let n = frames_in(4.0, rate)
         let hiss = noise(n, 0.02, 5)
         for (follow, quick, care) in [(true, 0.0f64, 60.0f64), (true, 1.0, 100.0), (true, 0.0, 100.0), (false, 0.0, 60.0), (false, 1.0, 0.0)] {
             // At the other rates the two ways are enough.
             if rate != 48_000.0 && care != 60.0 { continue }
-            let d = device(LIVE_CLEAN, rate.to_f32(), [(QUICK, quick), (CARE, care), (AMOUNT, 18.0)])
-            if !follow { white_levels(mut d, mean_db(hiss), rate) }
+            let d = device(LIVE_CLEAN, rate.to_f32(), [(CLEAN_QUICK, quick), (CLEAN_CARE, care), (CLEAN_AMOUNT, 18.0)])
+            if !follow { clean_white_levels(mut d, clean_mean_db(hiss), rate) }
             let (l, _) = both(mut d, hiss)
             let rest = l[n / 2..]
-            assert (mean_db(hiss) - mean_db(rest) - 18.0).abs() < 0.5
-            assert warbling(rest) < 2.2
+            assert (clean_mean_db(hiss) - clean_mean_db(rest) - 18.0).abs() < 0.5
+            assert clean_warbling(rest) < 2.2
             // Taught, it is right from the first moment.
-            if !follow { assert mean_db(hiss) - mean_db(l[2000..6000]) > 17.0 }
+            if !follow { assert clean_mean_db(hiss) - clean_mean_db(l[2000..6000]) > 17.0 }
         }
     }
 }
 
 @timeout(ms: 120000)
-test "a voice in noise stays, and the noise falls between its words" {
+test "noise remover: a voice in noise stays, and the noise falls between its words" {
     let n: u64 = 48_000 * 6
-    let voice = made_up_voice(n, 48_000.0)
+    let voice = clean_made_up_voice(n, 48_000.0)
     // The noise is 11 dB below the voice.
     let hiss = noise(n, 0.06, 7)
     for quick in [0.0f64, 1.0] {
-        let d = device(LIVE_CLEAN, RATE, [(QUICK, quick)])
+        let d = device(LIVE_CLEAN, RATE, [(CLEAN_QUICK, quick)])
         let late = d.latency().to_u64()
-        let (l, _) = both(mut d, sum_of(voice, hiss))
+        let (l, _) = both(mut d, clean_sum_of(voice, hiss))
         let kept: f64 = 0.0
         let whole: f64 = 0.0
         let wrong: f64 = 0.0
@@ -138,7 +138,7 @@ test "a voice in noise stays, and the noise falls between its words" {
 }
 
 @timeout(ms: 180000)
-test "a minute of silence or of noise alone changes nothing about what it knows" {
+test "noise remover: a minute of silence or of noise alone changes nothing about what it knows" {
     for pause in [0.0f32, 0.02] {
         let d = device(LIVE_CLEAN, RATE, [])
         let hiss = noise(48_000 * 4, 0.02, 5)
@@ -148,18 +148,18 @@ test "a minute of silence or of noise alone changes nothing about what it knows"
             if pause == 0.0 && i > 0 { assert peak(l) == 0.0 }
         }
         let (l, _) = both(mut d, hiss)
-        assert mean_db(hiss) - mean_db(l[1000..9000]) > 17.0
+        assert clean_mean_db(hiss) - clean_mean_db(l[1000..9000]) > 17.0
     }
 }
 
-test "the floor stops the noise from getting too quiet, and a level of 0 dB leaves all of it" {
+test "noise remover: the floor stops the noise from getting too quiet, and a level of 0 dB leaves all of it" {
     let hiss = noise(48_000 * 4, 0.02, 5)
-    let level = mean_db(hiss)
-    let d = device(LIVE_CLEAN, RATE, [(AMOUNT, 40.0), (FLOOR, level - 9.0)])
+    let level = clean_mean_db(hiss)
+    let d = device(LIVE_CLEAN, RATE, [(CLEAN_AMOUNT, 40.0), (CLEAN_FLOOR, level - 9.0)])
     let (l, _) = both(mut d, hiss)
-    assert (level - mean_db(l[96_000..]) - 9.0).abs() < 1.0
+    assert (level - clean_mean_db(l[96_000..]) - 9.0).abs() < 1.0
     for quick in [0.0f64, 1.0] {
-        let none = device(LIVE_CLEAN, RATE, [(AMOUNT, 0.0), (QUICK, quick)])
+        let none = device(LIVE_CLEAN, RATE, [(CLEAN_AMOUNT, 0.0), (CLEAN_QUICK, quick)])
         let late = none.latency().to_u64()
         let (r, _) = both(mut none, hiss)
         for i in 0..96_000u64 { assert (r[i + late] - hiss[i]).abs() < 1.0e-5 }
@@ -167,15 +167,15 @@ test "the floor stops the noise from getting too quiet, and a level of 0 dB leav
 }
 
 @timeout(ms: 120000)
-test "hum goes with its overtones, also a little beside its frequency, and other sound stays" {
+test "noise remover: hum goes with its overtones, also a little beside its frequency, and other sound stays" {
     for (rate, choice, hz) in [(44_100.0f64, 1.0f64, 50.0f64), (48_000.0, 1.0, 49.9), (96_000.0, 2.0, 60.1)] {
         let n = frames_in(4.0, rate)
-        let hum = hum_of(n, hz, rate)
+        let hum = clean_hum_of(n, hz, rate)
         for quick in [0.0f64, 1.0] {
             // The noise stays, so that only the hum counts.
-            let d = device(LIVE_CLEAN, rate.to_f32(), [(HUM, choice), (AMOUNT, 0.0), (QUICK, quick)])
+            let d = device(LIVE_CLEAN, rate.to_f32(), [(CLEAN_HUM, choice), (CLEAN_AMOUNT, 0.0), (CLEAN_QUICK, quick)])
             let (l, _) = both(mut d, hum)
-            assert mean_db(hum) - mean_db(l[n / 4..]) > 18.0
+            assert clean_mean_db(hum) - clean_mean_db(l[n / 4..]) > 18.0
             // Without overtones only the lowest goes.
             assert d.set(catalog.CLEAN_OVERTONES, 0.0)
             let (m, _) = both(mut d, hum)
@@ -184,34 +184,34 @@ test "hum goes with its overtones, also a little beside its frequency, and other
             assert spectrum_at(rest, 3.0 * hz, rate) > 0.9 * spectrum_at(hum[n / 2..], 3.0 * hz, rate)
         }
     }
-    let d = device(LIVE_CLEAN, RATE, [(HUM, 1.0), (AMOUNT, 0.0), (QUICK, 1.0)])
+    let d = device(LIVE_CLEAN, RATE, [(CLEAN_HUM, 1.0), (CLEAN_AMOUNT, 0.0), (CLEAN_QUICK, 1.0)])
     let tone = sine(96_000, 330.0, 0.3, 48_000.0)
     let (l, _) = both(mut d, tone)
-    assert (mean_db(l[48_000..]) - mean_db(tone[48_000..])).abs() < 0.3
+    assert (clean_mean_db(l[48_000..]) - clean_mean_db(tone[48_000..])).abs() < 0.3
 }
 
-test "a note on a frequency of the hum stays, and after a hard end no hum is made" {
+test "noise remover: a note on a frequency of the hum stays, and after a hard end no hum is made" {
     let n: u64 = 48_000 * 5
     let quiet = sine(n, 100.0, 0.01, 48_000.0)
     let xs = quiet.clone()
     let note = sine(48_000, 100.0, 0.2, 48_000.0)
     for i in 0..48_000u64 { xs[192_000 + i] += note[i] }
-    let d = device(LIVE_CLEAN, RATE, [(HUM, 1.0), (AMOUNT, 0.0), (QUICK, 1.0)])
+    let d = device(LIVE_CLEAN, RATE, [(CLEAN_HUM, 1.0), (CLEAN_AMOUNT, 0.0), (CLEAN_QUICK, 1.0)])
     let (l, _) = both(mut d, xs)
-    assert mean_db(quiet) - mean_db(l[144_000..190_000]) > 25.0
-    assert (mean_db(l[200_000..235_000]) - mean_db(xs[200_000..235_000])).abs() < 2.0
+    assert clean_mean_db(quiet) - clean_mean_db(l[144_000..190_000]) > 25.0
+    assert (clean_mean_db(l[200_000..235_000]) - clean_mean_db(xs[200_000..235_000])).abs() < 2.0
     let (end, _) = both(mut d, silence(48_000))
     assert peak(end[4800..]) == 0.0
 }
 
-test "without mix the sound comes back exactly, late by the delay or not at all in the quick way" {
+test "noise remover: without mix the sound comes back exactly, late by the delay or not at all in the quick way" {
     let input = noise(9000, 0.9, 21)
     input[100] = std.f32.MAX
     input[101] = -std.f32.MAX
     input[200] = 1.0e-30
     for quick in [0.0f64, 1.0] {
         for rate in [44_100.0f32, 48_000.0, 96_000.0] {
-            let d = device(LIVE_CLEAN, rate, [(CLEAN_MIX, 0.0), (HUM, 1.0), (QUICK, quick)])
+            let d = device(LIVE_CLEAN, rate, [(CLEAN_MIX, 0.0), (CLEAN_HUM, 1.0), (CLEAN_QUICK, quick)])
             let late = d.latency().to_u64()
             assert if quick == 1.0 { late == 0 } else { late > 0 && late.to_f32() < 0.025 * rate }
             let (l, r) = both(mut d, input)
@@ -227,17 +227,17 @@ test "without mix the sound comes back exactly, late by the delay or not at all 
 }
 
 // The levels of the noise are alike, so one stands for all.
-priv fn different_settings() -> Vec<u32> { [i.to_u32() for i in 0..CLEAN_MIX + 2] }
+priv fn clean_different_settings() -> Vec<u32> { [i.to_u32() for i in 0..CLEAN_MIX + 2] }
 
 @timeout(ms: 120000)
-test "ten seconds of full noise with each setting at its ends stay finite and within bounds" {
+test "noise remover: ten seconds of full noise with each setting at its ends stay finite and within bounds" {
     let left = noise(480_000, 1.0, 3)
     let right = noise(480_000, 1.0, 4)
     let list = params(LIVE_CLEAN)
-    let some = different_settings()
+    let some = clean_different_settings()
     let each = 480_000 / (2 * some.len())
     for quick in [0.0f64, 1.0] {
-        let d = device(LIVE_CLEAN, RATE, [(QUICK, quick), (HUM, 1.0)])
+        let d = device(LIVE_CLEAN, RATE, [(CLEAN_QUICK, quick), (CLEAN_HUM, 1.0)])
         let (l, r) = (left.clone(), right.clone())
         for k in 0..2 * some.len() {
             let p = list[some[k / 2].to_u64()]
@@ -251,14 +251,14 @@ test "ten seconds of full noise with each setting at its ends stay finite and wi
 }
 
 @timeout(ms: 120000)
-test "no setting clicks when it jumps while a tone plays" {
+test "noise remover: no setting clicks when it jumps while a tone plays" {
     let tone = sine(30_000, 110.0, 0.5, 48_000.0)
     let list = params(LIVE_CLEAN)
     for quick in [0.0f64, 1.0] {
-        for i in different_settings() {
+        for i in clean_different_settings() {
             for up in [true, false] {
                 let p = list[i.to_u64()]
-                let d = device(LIVE_CLEAN, RATE, [(QUICK, quick), (HUM, 1.0), (FOLLOW, if i.to_u64() > CLEAN_MIX { 0.0 } else { 1.0 })])
+                let d = device(LIVE_CLEAN, RATE, [(CLEAN_QUICK, quick), (CLEAN_HUM, 1.0), (CLEAN_FOLLOW, if i.to_u64() > CLEAN_MIX { 0.0 } else { 1.0 })])
                 assert d.set(i, if up { p.min } else { p.max })
                 let left = tone.clone()
                 let right = tone.clone()
@@ -273,27 +273,27 @@ test "no setting clicks when it jumps while a tone plays" {
 }
 
 @timeout(ms: 120000)
-test "after a cut in the recording or a softer passage the hum goes on being taken away" {
-    let d = device(LIVE_CLEAN, RATE, [(HUM, 1.0), (AMOUNT, 0.0), (QUICK, 1.0)])
-    let hum = hum_of(48_000 * 4, 50.0, 48_000.0)
+test "noise remover: after a cut in the recording or a softer passage the hum goes on being taken away" {
+    let d = device(LIVE_CLEAN, RATE, [(CLEAN_HUM, 1.0), (CLEAN_AMOUNT, 0.0), (CLEAN_QUICK, 1.0)])
+    let hum = clean_hum_of(48_000 * 4, 50.0, 48_000.0)
     let _ = both(mut d, hum)
     // It goes on somewhere else in the wave.
     let (cut, _) = both(mut d, hum[333..96_000])
-    assert mean_db(hum) - mean_db(cut[30_000..]) > 18.0
+    assert clean_mean_db(hum) - clean_mean_db(cut[30_000..]) > 18.0
     let soft = [0.1 * x for x in hum]
     let _ = both(mut d, soft)
     let (l, _) = both(mut d, soft)
     let _ = both(mut d, soft)
-    assert mean_db(soft) - mean_db(l[96_000..]) > 18.0
+    assert clean_mean_db(soft) - clean_mean_db(l[96_000..]) > 18.0
 }
 
-test "both channels are turned down alike, so the voice stays where it is" {
+test "noise remover: both channels are turned down alike, so the voice stays where it is" {
     let n: u64 = 48_000 * 2
-    let voice = made_up_voice(n, 48_000.0)
-    let left = sum_of(voice, noise(n, 0.01, 1))
+    let voice = clean_made_up_voice(n, 48_000.0)
+    let left = clean_sum_of(voice, noise(n, 0.01, 1))
     let right = [0.25 * x for x in left]
     for quick in [0.0f64, 1.0] {
-        let d = device(LIVE_CLEAN, RATE, [(QUICK, quick)])
+        let d = device(LIVE_CLEAN, RATE, [(CLEAN_QUICK, quick)])
         let (l, r) = (left.clone(), right.clone())
         play(mut d, mut l, mut r, 256)
         for i in 0..n { assert (r[i] - 0.25 * l[i]).abs() < 1.0e-5 }
