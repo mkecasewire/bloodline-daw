@@ -1,0 +1,181 @@
+/// Tests for clips that follow the tempo and for the list of stretched audio.
+namespace session
+
+// Two samples of 8 s and clip 4 over beats 2 to 6 of track 1, whose audio runs at 60 bpm.
+priv fn following() -> Session {
+    let s = fixture()
+    add_sample(mut s, 64000)
+    put_clip(mut s, 1, 2.0, 6.0)
+    s.set_clip_tempo(4, 60.0)
+    s
+}
+
+priv fn waits(s: Session) -> bool { s.clip(4) is .Some(c) && s.clip_waits(c) }
+
+// The clip rows of the plan: sample, start, offset, length and speed.
+priv fn clip_rows_of(s: Session) -> Vec<str> {
+    let w = read_words(s, 0.0)
+    let at = 20 + 6 * w[8].to_u64()
+    ["${w[at + 9 * i + 1]} ${w[at + 9 * i + 2]} ${w[at + 9 * i + 3]} ${w[at + 9 * i + 4]} ${w[at + 9 * i + 8]}" for i in 0..w[15].to_u64()]
+}
+
+// Makes all that is missing, and returns how much it was.
+priv fn make_all(mut s: Session) -> u64 {
+    let n: u64 = 0
+    while s.next_stretch(0.0) is .Some(x) {
+        assert s.end_stretch(x.id, (64000.0 / x.speed).to_u64())
+        n += 1
+    }
+    n
+}
+
+test "a clip that follows keeps its beats, and plays in time before and after its audio is ready" {
+    let s = following()
+    s.set_fade_in(4, 0.5)
+    // At its own tempo it needs nothing.
+    assert s.missing_stretches(0.0).is_empty() && !waits(s)
+    s.set_bpm(120.0)
+    assert layout(s, 1) == "4:2.0-6.0@1.0"
+    // Two seconds of the song play four of the sample.
+    assert clip_rows_of(s) == ["1.0 1.0 1.0 2.0 2.0"] && waits(s)
+    let w = read_words(s, 0.0)
+    assert w[20 + 18 + 6] == 0.25
+    let x = s.next_stretch(0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
+    assert x == Stretch { id: 3, sample: 1, speed: 2.0, pitch: 0.0, frames: 0 }
+    let rev = s.revision()
+    let material = w[13]
+    assert s.end_stretch(3, 32000) && !waits(s) && s.revision() != rev
+    assert clip_rows_of(s) == ["3.0 1.0 0.5 2.0 1.0"] && read_words(s, material)[14] == 1.0
+    // A split needs nothing new. At another tempo the nearest audio stands in for what is missing.
+    assert s.split(4, 4.0) == .Some(5) && s.missing_stretches(0.0).is_empty()
+    assert clip_rows_of(s) == ["3.0 1.0 0.5 1.0 1.0", "3.0 2.0 1.5 1.0 1.0"]
+    s.set_bpm(240.0)
+    assert clip_rows_of(s) == ["3.0 0.5 0.5 0.5 2.0", "3.0 1.0 1.5 0.5 2.0"]
+    assert s.missing_stretches(0.0).len() == 1
+    // So does the sample itself, if that is nearer.
+    s.set_bpm(66.0)
+    assert clip_rows_of(s)[0].starts_with("1.0 ") && waits(s)
+}
+
+test "a pitch changes the sound and not the time" {
+    let s = fixture()
+    put_clip(mut s, 1, 2.0, 6.0)
+    assert s.set_clip_pitch(4, 3.0) && waits(s) && clip_rows_of(s) == ["1.0 2.0 1.0 4.0 1.0"]
+    assert make_all(mut s) == 1 && clip_rows_of(s) == ["2.0 2.0 1.0 4.0 1.0"]
+    // Audio of another pitch does not stand in.
+    assert s.set_clip_pitch(4, 99.0) && s.clip(4) is .Some(c) && c.pitch == 24.0
+    assert clip_rows_of(s) == ["1.0 2.0 1.0 4.0 1.0"] && s.stretches().is_empty()
+}
+
+test "50 clips through a tempo change and undo" {
+    let s = fixture()
+    add_sample(mut s, 64000)
+    // Two samples at two pitches, one clip on each beat pair of three tracks.
+    for i in 0..50u64 {
+        let id = s.add_clip((i % 3 + 1).to_u32(), (i % 2 + 1).to_u32(), i.to_f64() * 8.0) ?? 0
+        assert s.set_clip_tempo(id, 60.0) && (i % 4 < 2 || s.set_clip_pitch(id, 5.0))
+    }
+    // The first two clips play their samples as they are.
+    assert make_all(mut s) == 2
+    let at = [(c.start, c.end(60.0)) for c in s.project().clips]
+    let old = s.stretches().to_vec()
+    s.begin()
+    for bpm in [70.0f64, 80.0, 90.0] {
+        s.restart()
+        assert s.set_bpm(bpm)
+        // During the drag everything is in time and nothing is made.
+        assert s.missing_stretches(0.0).is_empty() && s.next_stretch(0.0).is_none() && s.stretches() == old.view_of()
+        assert [(c.start, c.end(bpm)) for c in s.project().clips] == at
+    }
+    let rev = s.revision()
+    s.commit()
+    assert s.revision() != rev
+    // Nearest first after the playhead: clip 13 at beat 96 is over at 104.
+    let missing = s.missing_stretches(104.0)
+    assert ["${x.sample} ${x.speed} ${x.pitch}" for x in missing] == ["2 1.5 0.0", "1 1.5 5.0", "2 1.5 5.0", "1 1.5 0.0"]
+    assert make_all(mut s) == 4 && s.stretches().len == 4 && !s.project().clips.view_of().any({ c => s.clip_waits(c) })
+    // Undo and redo ask for what is needed then.
+    assert s.undo() && s.project().bpm == 60.0
+    assert ["${x.speed} ${x.pitch}" for x in s.missing_stretches(0.0)] == ["1.0 5.0", "1.0 5.0"]
+    assert make_all(mut s) == 2 && s.stretches().len == 2
+    assert s.redo() && s.missing_stretches(0.0).len() == 4
+}
+
+test "what is being made is replaced only when nobody needs it" {
+    let s = following()
+    s.set_bpm(90.0)
+    let first = s.next_stretch(0.0) ?? return assert false
+    // The same one again, also while a clip is dragged, and while another comes before it.
+    s.add_clip(2, 2, 0.0)
+    s.set_clip_tempo(8, 60.0)
+    s.begin()
+    s.move_clips([4], 20.0, 0)
+    assert s.next_stretch(0.0) == .Some(first)
+    s.commit()
+    assert s.next_stretch(0.0) == .Some(first)
+    s.set_bpm(100.0)
+    let second = s.next_stretch(0.0) ?? return assert false
+    assert second.id != first.id && !s.end_stretch(first.id, 1000) && s.stretches().is_empty()
+    // One that cannot be made is not asked for again, until the host drops it. It is not saved.
+    assert s.end_stretch(second.id, 0) && s.missing_stretches(0.0).len() == 0 && waits(s)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
+    assert copy.stretches().is_empty() && copy.missing_stretches(0.0).len() == 1
+    assert s.drop_stretch(second.id) && !s.drop_stretch(second.id) && s.missing_stretches(0.0).len() == 1
+}
+
+test "a clip follows only where it can, and gets the room it needs" {
+    let s = fixture()
+    put_clip(mut s, 1, 2.0, 6.0)
+    put_clip(mut s, 1, 6.0, 8.0)
+    s.add_note_clip(2, "N", 0.0, 4.0, [])
+    // Twice as many beats: it clears what comes after. Back at its own speed it leaves the gap.
+    assert s.set_clip_tempo(4, 90.0) && layout(s, 1) == "4:2.0-8.0@1.0"
+    assert s.set_clip_tempo(4, 0.0) && layout(s, 1) == "4:2.0-6.0@1.0"
+    assert !s.set_clip_tempo(4, 241.0) && !s.set_clip_tempo(4, std.f64.NAN) && !s.set_clip_tempo(99, 60.0)
+    assert !s.set_clip_tempo(6, 60.0) && !s.set_clip_pitch(6, 1.0) && !s.set_clip_pitch(4, std.f64.INFINITY)
+    assert s.set_clip_tempo(4, 60.0) && s.set_clip_pitch(4, 1.0)
+    // The song's tempo stops where a clip cannot follow; notes always can.
+    assert !s.set_bpm(241.0) && s.set_bpm(240.0) && s.project().bpm == 240.0
+    s.add_row("R")
+    let row = s.project().rows[0].id
+    assert s.set_cell_clip(row, 1, 4).is_none()
+    // Parts at different pitch do not join.
+    let part = s.split(4, 4.0) ?? 0
+    s.set_clip_pitch(part, 2.0)
+    assert s.join_clips(4, part).is_none()
+    s.delete_clips([4, part])
+    assert s.set_bpm(400.0)
+}
+
+test "stretched audio is saved, and a file with impossible values is refused" {
+    let s = following()
+    s.set_bpm(120.0)
+    make_all(mut s)
+    let good = s.save()
+    let copy = Session.new()
+    assert load_reason(mut copy, good) == "" && copy.save() == good && copy.stretches() == s.stretches()
+    assert copy.begin_sample("x", 8000.0, 1, 8000) == .Some(4)
+    let before = copy.save()
+    for (old, new, reason) in [
+        ("\"tempo\":60.0", "\"tempo\":19.0", "invalid clip tempo"), ("\"tempo\":60.0", "\"tempo\":401.0", "invalid clip tempo"),
+        ("\"tempo\":60.0", "\"tempo\":-60.0", "invalid clip tempo"), ("\"tempo\":60.0", "\"tempo\":29.0", "invalid clip tempo"),
+        ("\"bpm\":120.0", "\"bpm\":241.0", "invalid clip tempo"),
+        ("\"tempo\":60.0,\"pitch\":0.0", "\"tempo\":60.0,\"pitch\":24.5", "invalid clip pitch"),
+        ("\"speed\":2.0", "\"speed\":0.2", "invalid stretched audio"), ("\"speed\":2.0", "\"speed\":4.1", "invalid stretched audio"),
+        ("\"speed\":2.0,\"pitch\":0.0", "\"speed\":2.0,\"pitch\":-25.0", "invalid stretched audio"),
+        ("\"frames\":32000", "\"frames\":0", "invalid stretched audio"), ("\"id\":3,\"sample\":1", "\"id\":3,\"sample\":9", "invalid stretched audio"),
+        ("\"id\":3,\"sample\":1", "\"id\":1,\"sample\":1", "two samples or lists of notes share an id"),
+        ("\"renders\":[", "\"renders\":[{\"id\":9,\"sample\":1,\"speed\":2.0,\"pitch\":0.0,\"frames\":9},", "invalid stretched audio"),
+    ] {
+        assert good.contains(old)
+        assert "$new ${load_reason(mut copy, good.replace(old, new))}" == "$new $reason"
+        assert copy.save() == before
+    }
+    // One that no clip needs is not kept.
+    assert load_reason(mut copy, good.replace("\"speed\":2.0", "\"speed\":3.0").replace("\"tempo\":60.0", "\"tempo\":0.0")) == ""
+    assert copy.stretches().is_empty()
+    // Files from before.
+    let old = saved_song().replace("\"version\":8", "\"version\":7").replace(",\"pitch\":0.0", "").replace("\"renders\":[],", "")
+    assert !old.contains("pitch") && load_reason(mut copy, old) == ""
+}

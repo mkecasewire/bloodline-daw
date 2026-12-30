@@ -118,6 +118,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
+        if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
@@ -272,7 +273,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
-        .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
+        .Tempo => if m.change_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
         _ => ()
     }
 }
@@ -425,7 +426,7 @@ priv fn release(mut m: Model, t: Touch) {
         m.song.commit()
         m.prune()
         m.clamp_view()
-        if d.grab is .File { .. } { m.reveal_picked() }
+        if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
         return
     }
     m.song.cancel()
@@ -464,9 +465,12 @@ priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
     if m.track_at(d.y) is .Some(id) { m.track = .Some(id) }
 }
 
-priv fn seek(mut m: Model, d: Drag, t: Touch) {
+priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))) }
+
+/// Puts the start marker at a beat, and during playback the playhead too.
+pub fn Model.mark(mut m: Model, beat: f64) {
     if m.taking() { m.notice = stop_first("move the playhead"); return }
-    m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
+    m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
         m.place(at, true)
@@ -499,6 +503,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
         .Send { track, to } => m.song.set_send(track, to, value)
+        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }
 
@@ -512,6 +517,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Volume { id } => if m.song.track(id) is .Some(t) { t.gain } else { 1.0 }
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
         .Send { track, to } => m.send(track, to) ?? 0.0
+        .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
     }
 }
 
