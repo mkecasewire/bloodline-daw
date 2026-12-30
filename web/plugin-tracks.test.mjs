@@ -799,6 +799,40 @@ test('a plugin that is no longer in the project is closed, also when another son
   assert.deepEqual([[...open.values()], log.status.get(6)], [['C'], STATUS.refused])
 })
 
+test('an open window goes on moving while other tracks are processed', async () => {
+  let began = Date.now()
+  const playhead = { playing: false, get position() { return this.playing ? 0.2 + (Date.now() - began) / 1000 : 0.2 } }
+  const rows = [{ device: 5 }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = fakeCompanion()
+  const { process } = companion
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const seen = []
+  companion.process = async function (n, block) {
+    if (n === 1) seen.push([block.at, block.at + block.left.length])
+    else await wait(100)
+    return process.call(this, n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  tracks.show(5)
+  await wait(20)
+  rows.push({ device: 6, track: 2, plugin: 'B', words: input(7, 2) })
+  tracks.sync()
+  seen.length = 0
+  playhead.playing = true
+  began = Date.now()
+  for (const until = Date.now() + 600; Date.now() < until; await wait(20)) tracks.watch()
+  assert.equal(log.status.get(6), STATUS.working)
+  assert.ok(seen.length > 5, `${seen.length} pieces`)
+  assert.ok(seen.slice(1).every(([from], i) => from === seen[i][1]))
+  playhead.playing = false
+  await tracks.settled()
+  close(heard(6)[12000], noise[12000])
+  assert.deepEqual(log.reports, [])
+})
+
 test('while a window is open, playing sound runs past its plugin in step, and the sound of the track stays', async () => {
   let began = Date.now()
   const playhead = { playing: false, get position() { return this.playing ? 0.5 + (Date.now() - began) / 1000 : 0.5 } }
