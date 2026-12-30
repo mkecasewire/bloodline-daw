@@ -133,8 +133,8 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for i in 0..n { if wide >= 22.0 || i % 4 == 0 {
             write(mut v, "${i + 1}", LANE_NAMES_W + std.f64.round(wide * i.to_f64()), ties + TIE_H + 2.0, std.f64.max(20.0, wide - 1.0), NUMBERS_H, DIM_TEXT, ui.Font.aligned(10.0, 0, if wide >= 22.0 { .Center } else { .Left }))
         } }
-        press_steps(mut v, m, x, false, n, w, LANE_GAP, high)
-        press_steps(mut v, m, x, true, n, w, ways, deep)
+        press_pattern(mut v, m, x, false, n, w, LANE_GAP, high)
+        press_pattern(mut v, m, x, true, n, w, ways, deep)
         press_ties(mut v, m, x, n, w, ties)
         if m.edit is .Some(e) && e.what is .Setting { id, index } && id == x.id && index >= catalog.STEP_LEVELS && index < catalog.STEP_TIES {
             let at = (index - catalog.STEP_LEVELS) % catalog.STEP_MOST
@@ -177,7 +177,7 @@ priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool,
     if ways { block(mut v, LANE_NAMES_W, top + h / 2.0, w, 1.0, rgb(DIM_TEXT)) }
 }
 
-priv fn press_steps(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool, n: u64, w: f64, top: f64, h: f64) {
+priv fn press_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool, n: u64, w: f64, top: f64, h: f64) {
     let first = lane_first(ways)
     let wide = w / n.to_f64()
     let id = x.id
@@ -198,7 +198,7 @@ priv fn press_steps(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool
                     v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Set { index, value: to } })
                 }
             }
-            step_keys(mut v, first, i, n)
+            pattern_keys(mut v, first, i, n)
             v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
             v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
             // A press on any step takes hold of the whole lane.
@@ -211,7 +211,7 @@ priv fn press_steps(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool
     }
 }
 
-priv fn step_keys(mut v: ui.View<Msg>, first: u32, i: u64, n: u64) {
+priv fn pattern_keys(mut v: ui.View<Msg>, first: u32, i: u64, n: u64) {
     v.on_key(.Left, ui.Mods {}, Msg.Device { msg: .GoToStep { index: first + std.u64.saturating_sub(i, 1).to_u32() } })
     v.on_key(.Right, ui.Mods {}, Msg.Device { msg: .GoToStep { index: first + std.num.min(i + 1, n - 1).to_u32() } })
 }
@@ -237,7 +237,7 @@ priv fn press_ties(mut v: ui.View<Msg>, m: Model, x: session.Device, n: u64, w: 
             let clear = invisible(mut v)
             v.button_box("press", "Step ${i + 1} tied", .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-            step_keys(mut v, catalog.STEP_TIES, i, n)
+            pattern_keys(mut v, catalog.STEP_TIES, i, n)
             v.on_input(|move e| {
                 if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
             })

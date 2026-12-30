@@ -142,7 +142,7 @@ test "with every part at 0 the sound passes unchanged" {
     assert l == input && r == input
 }
 
-test "ten seconds of noise at full level stay bounded with every setting at its ends" {
+test "ten seconds of noise at full level stay bounded with every setting of bass and air at its ends" {
     let list = params(WARMTH)
     for rate in [44_100.0f32, 48_000.0, 96_000.0] {
         let d = device(WARMTH, rate, [])
