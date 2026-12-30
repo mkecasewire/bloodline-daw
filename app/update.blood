@@ -234,7 +234,15 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 
 priv fn command(mut m: Model, move msg: Msg) {
     if m.taking() {
-        if msg is .PlayStop | .Continue | .Stop { m.finish_take(); return }
+        if msg is .PlayStop | .Continue | .Stop {
+            // The song has stopped already while a take is being saved, and the button says Play.
+            let then: Option<f64> = if !(m.rec.stage is .Saving) || msg is .Stop { .None }
+                else if msg is .Continue { .Some(m.position()) }
+                else { .Some(session.beats_to_seconds(m.marker, m.bpm())) }
+            m.finish_take()
+            m.rec.then = then
+            return
+        }
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
@@ -581,7 +589,7 @@ pub fn app_file_saved(handle: u64, revision: u64) {
     s.model.filed = .Some(revision)
 }
 
-priv fn play(mut m: Model, at: f64) {
+fn play(mut m: Model, at: f64) {
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.place(at, true)

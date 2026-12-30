@@ -2496,6 +2496,27 @@ test "a take is armed, counted in, recorded and placed as one undo step" {
     assert clips(r) == START
 }
 
+test "Play while a take is being saved starts the song as soon as the take is placed" {
+    for stops in [false, true] {
+        let r = ready()
+        r.push("Record")
+        r.m.transport(1.5, true)
+        r.key(0, 32.0)
+        r.redraw()
+        let _ = asked(mut r)
+        r.push("Play (Space)")
+        assert asked(mut r) == "2:0" && r.m.taking() && !r.m.clock.playing
+        if stops {
+            let _ = on(mut r.m, .Stop, ui.Cmds.new())
+            let _ = asked(mut r)
+        }
+        let id = sample(mut r.m, "take", 1.0)
+        assert r.m.take([id], 0.0, 0.0, 1, 0) && r.m.clock.playing != stops
+        assert asked(mut r) == if stops { "" } else { "1:1" }
+        assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    }
+}
+
 test "what a take does not allow is refused with the reason" {
     let r = ready()
     r.m.song.set_track_gain(r.m.song.project().tracks[1].id, 0.5)
