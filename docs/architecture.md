@@ -1461,6 +1461,10 @@ Compare two builds on the same quiet machine, in turns.
 The page paints only what changed. `web/blood-ui/changes.js` compares each frame with the one before, item by item, so a panel
 should leave the rest of its rectangles, texts and lines as they were when one thing in it moves.
 
+While the timeline scrolls or zooms almost everything changes, so the page is painted whole. Two costs matter then. The browser
+copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
+a clip costs more than a short text or line, so only what reaches out of its box gets one.
+
 ### Offline startup and updates
 
 After the UI opens and the stored project has been read, `web/main.js` starts `startOffline` without
