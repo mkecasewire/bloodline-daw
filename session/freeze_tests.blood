@@ -162,7 +162,7 @@ test "clips are bounced in place, or below a track whose devices would be heard 
     assert below.gain == 0.5 && below.effects.is_empty() && below.lanes.len() == 1 && below.lanes[0].param == PAN && below.name.ends_with("(bounced)")
     assert s.clip(cut[0]) is .Some(c) && c.track == below.id && c.start == 20.5 && c.offset == 0.0 && c.dur == 3.0
     // The range is gone from the track, and the rest of the clip and the effect are not.
-    assert part_plan(s, range).is_empty() && s.clip(two) is .Some(c) && c.end(120.0) == 20.5 && s.device(effect).is_some()
+    assert part_plan(s, range).is_empty() && s.clip(two) is .Some(c) && c.end(Tempo.steady(120.0)) == 20.5 && s.device(effect).is_some()
     assert s.undo() && s.project().tracks.len() == 3
     assert s.bounce([(range.clone(), 999)]).is_empty() && s.bounce([(Part.Range { track: 1, from: 50.0, to: 60.0 }, render)]).is_empty()
 }

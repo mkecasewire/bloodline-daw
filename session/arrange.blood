@@ -36,8 +36,8 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     let before = s.p.clone()
     let start = finite(a.loop_start, 0.0, MAX_BEATS - MIN_LOOP)
     s.p = Project {
-        name: clean_name(a.name) ?? "Untitled", bpm: finite(a.bpm, MIN_BPM, MAX_BPM)
-        beats_per_bar: std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR), loop_on: a.loop_on, loop_start: start
+        name: clean_name(a.name) ?? "Untitled", bpm: Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM))
+        beats_per_bar: Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)), loop_on: a.loop_on, loop_start: start
         loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
         metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }
@@ -69,7 +69,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     kept.sort_by { a, b =>
         if a.track != b.track { a.track.cmp(b.track) } else if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
     }
-    let bpm = s.p.bpm
+    let bpm = s.p.bpm.clone()
     for i in 1..kept.len() {
         let start = kept[i].start
         if kept[i - 1].track == kept[i].track && kept[i - 1].end(bpm) > start + TOUCH { keep_head(mut kept[i - 1], start, bpm) }

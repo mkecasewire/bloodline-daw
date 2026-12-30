@@ -73,7 +73,7 @@ pub fn Session.end_take(mut s: Session, sample: u32, offset: f64) -> Option<u32>
 priv fn place_take(mut s: Session, t: Take, sample: u32, offset: f64) -> Option<u32> {
     let .Some(k) = sample_index(s.samples, sample) else { return .None }
     if !s.samples[k].complete() || !offset.is_finite() { return .None }
-    let start = t.beat + seconds_to_beats(std.f64.max(0.0, -offset), s.p.bpm)
+    let start = s.p.bpm.after(t.beat, std.f64.max(0.0, -offset))
     let from = std.f64.max(0.0, offset)
     let dur = s.samples[k].seconds() - from
     if dur < MIN_CLIP_S || start > MAX_BEATS { return .None }

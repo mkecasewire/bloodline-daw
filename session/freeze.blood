@@ -3,12 +3,12 @@
 namespace session
 
 /// The sound of a whole track, from the first beat of the song to the end of what rings on, before volume and pan.
-@derive(Copy, Eq, std.Json)
+@derive(Eq, std.Json)
 pub struct Frozen {
     pub sample: u32
     pub seconds: f64
-    /// The tempo it was made at. At another one the track plays live.
-    pub bpm: f64
+    /// The tempo of the song it was made at. At another one the track plays live.
+    pub bpm: Tempo
 }
 
 /// What is turned into audio.
@@ -25,11 +25,11 @@ pub enum Part {
 pub fn Part.track(part: Part) -> u32 { match part { .Track { id } => id, .Clips { track, .. } | .Range { track, .. } => track } }
 
 /// Whether the track plays its render in place of its clips and devices.
-pub fn Track.plays_frozen(t: Track, bpm: f64) -> bool { t.frozen is .Some(f) && f.bpm == bpm }
+pub fn Track.plays_frozen(t: Track, bpm: Tempo) -> bool { t.frozen is .Some(f) && f.bpm == bpm }
 
 // What stands in for the clips of a track and its devices, and the place of the next effect: the render of a frozen track in
 // place of all of them, or else what the host made from plugins.
-priv fn stand_in(t: Track, bpm: f64, ready: Vec<Render>) -> Option<(Render, u64)> {
+priv fn stand_in(t: Track, bpm: Tempo, ready: Vec<Render>) -> Option<(Render, u64)> {
     if t.frozen is .Some(f) && f.bpm == bpm { return .Some((Render { device: 0, sample: f.sample, seconds: f.seconds }, t.effects.len())) }
     render_of(t.effects, ready)
 }
@@ -100,8 +100,8 @@ pub fn Session.stretches_first(s: Session, part: Part) -> bool {
 // A project with some clips on one track of its own at full level, for the engine to play.
 priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Device>) -> Project {
     let made = empty_project()
-    made.bpm = p.bpm
-    made.beats_per_bar = p.beats_per_bar
+    made.bpm = p.bpm.clone()
+    made.beats_per_bar = p.beats_per_bar.clone()
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
@@ -163,7 +163,7 @@ pub fn Session.freeze(mut s: Session, renders: [(u32, u32)]) -> bool {
         let ready = s.sample(sample) is .Some(x) && x.complete()
         if !ready || !has(s.can_freeze(track), track) { s.p = before; return false }
         let seconds = if s.sample(sample) is .Some(x) { x.seconds() } else { 0.0 }
-        let bpm = s.p.bpm
+        let bpm = s.p.bpm.clone()
         if track_index(s.p, track) is .Some(i) { s.p.tracks[i].frozen = .Some(Frozen { sample, seconds, bpm }) }
     }
     finish(mut s, move before)
@@ -185,7 +185,7 @@ pub fn Session.unfreeze(mut s: Session, tracks: [u32]) -> bool {
 /// the track plays its render.
 pub fn Session.flatten(mut s: Session, track: u32) -> bool {
     let .Some(i) = track_index(s.p, track) else { return false }
-    let .Some(f) = s.p.tracks[i].frozen else { return false }
+    let .Some(f) = s.p.tracks[i].frozen.clone() else { return false }
     let start = first_beat(part_clips(s.p, Part.Track { id: track }))
     let offset = beats_to_seconds(start, s.p.bpm)
     if f.bpm != s.p.bpm || f.seconds - offset < MIN_CLIP_S { return false }
@@ -214,7 +214,7 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
         if clips.is_empty() || row.is_none() || !ready { s.p = before; return [] }
         let i = row ?? 0
         let (seconds, rate): (f64, f64) = if s.sample(sample) is .Some(x) { (x.seconds(), x.rate) } else { (0.0, 1.0) }
-        let bpm = s.p.bpm
+        let bpm = s.p.bpm.clone()
         let start = first_beat(clips)
         let end: f64 = 0.0
         for c in clips { end = std.f64.max(end, c.end(bpm)) }

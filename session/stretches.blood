@@ -26,20 +26,25 @@ pub struct Stretch {
 }
 
 /// Seconds of its source that a clip plays in one second of the song.
-pub fn Clip.speed(c: Clip, bpm: f64) -> f64 { if c.tempo == 0.0 { 1.0 } else { bpm / c.tempo } }
+pub fn Clip.speed(c: Clip, bpm: Tempo) -> f64 { if c.tempo == 0.0 { 1.0 } else { bpm.change(c.start).bpm / c.tempo } }
 
 priv fn is_stretched(c: Clip, speed: f64) -> bool { speed != 1.0 || c.pitch != 0.0 }
+
+// Whether a clip can follow the tempo. It is stretched by one speed, so its tempo must not change on the way.
+priv fn follows(c: Clip, bpm: Tempo) -> bool {
+    within(c.speed(bpm), MIN_SPEED, MAX_SPEED) && bpm.holds(c.start, c.end(bpm))
+}
 
 // Whether every audio clip that follows the tempo can do so.
 priv fn speeds_fit(lists: Vec<NoteList>, p: Project) -> bool {
     !p.clips.view_of().any({ c =>
-        c.tempo != 0.0 && !within(c.speed(p.bpm), MIN_SPEED, MAX_SPEED) && list_index(lists, c.sample).is_none()
+        c.tempo != 0.0 && !follows(c, p.bpm) && list_index(lists, c.sample).is_none()
     })
 }
 
 /// Makes an audio clip follow the song's tempo. `bpm` is the tempo of its audio, clamped to 20 to 400; with 0 it keeps
-/// its own speed again. A clip that gets longer clears the space it needs. False for a note clip, and if it would have to
-/// play slower than `MIN_SPEED` or faster than `MAX_SPEED`.
+/// its own speed again. A clip that gets longer clears the space it needs. False for a note clip, if it would have to
+/// play slower than `MIN_SPEED` or faster than `MAX_SPEED`, and if the tempo changes while it plays.
 pub fn Session.set_clip_tempo(mut s: Session, id: u32, bpm: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !bpm.is_finite() || is_notes(s, s.p.clips[i]) { return false }
@@ -60,7 +65,7 @@ pub fn Session.stretches(s: Session) -> [Stretch] { s.stretches.view_of() }
 priv fn same_sound(a: Stretch, b: Stretch) -> bool { a.sample == b.sample && a.speed == b.speed && a.pitch == b.pitch }
 
 // What a clip needs, without an id. `.None` if it plays its sample as it is.
-priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: f64) -> Option<Stretch> {
+priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: Tempo) -> Option<Stretch> {
     let speed = c.speed(bpm)
     if !is_stretched(c, speed) || list_index(lists, c.sample).is_some() { return .None }
     .Some(Stretch { id: 0, sample: c.sample, speed, pitch: c.pitch, frames: 0 })
@@ -83,7 +88,7 @@ priv fn closest(ready: Vec<Stretch>, need: Stretch) -> Option<Stretch> {
 }
 
 // The sample a clip plays now, where it begins in it, and at what speed.
-priv fn source_of(ready: Vec<Stretch>, c: Clip, bpm: f64) -> (u32, f64, f64) {
+priv fn source_of(ready: Vec<Stretch>, c: Clip, bpm: Tempo) -> (u32, f64, f64) {
     let speed = c.speed(bpm)
     if is_stretched(c, speed) && closest(ready, Stretch { id: 0, sample: c.sample, speed, pitch: c.pitch, frames: 0 }) is .Some(x) {
         return (x.id, c.offset / x.speed, speed / x.speed)

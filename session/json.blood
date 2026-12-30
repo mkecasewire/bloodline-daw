@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 11
+priv const VERSION: u64 = 12
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -177,8 +177,8 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
 // NaN fails every `within`.
 priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails { LoadError } {
     check(valid_name(p.name), "invalid project name")?
-    check(within(p.bpm, MIN_BPM, MAX_BPM), "invalid tempo")?
-    check(p.beats_per_bar >= 1 && p.beats_per_bar <= MAX_BEATS_PER_BAR, "invalid beats per bar")?
+    check(p.bpm.is_valid(), "invalid tempo")?
+    check(p.beats_per_bar.is_valid(), "invalid beats per bar")?
     check(within(p.loop_start, 0.0, MAX_BEATS) && within(p.loop_end, 0.0, MAX_BEATS), "invalid loop")?
     check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
@@ -215,7 +215,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
         check_effects(t.effects, samples)?
         if t.frozen is .Some(f) {
-            check(t.kind == TRACK && within(f.bpm, MIN_BPM, MAX_BPM) && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
+            check(t.kind == TRACK && f.bpm.is_valid() && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
             check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
         }
@@ -230,7 +230,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         let .Some(most) = source_length(samples, lists, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
         let length = most + SLACK_S
         if sample_index(samples, c.sample).is_some() {
-            check(c.tempo == 0.0 || (within(c.tempo, MIN_BPM, MAX_BPM) && within(c.speed(p.bpm), MIN_SPEED, MAX_SPEED)), "invalid clip tempo")?
+            check(c.tempo == 0.0 || (within(c.tempo, MIN_BPM, MAX_BPM) && follows(c, p.bpm)), "invalid clip tempo")?
             check(within(c.pitch, -MAX_PITCH, MAX_PITCH), "invalid clip pitch")?
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?

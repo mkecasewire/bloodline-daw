@@ -57,10 +57,13 @@ priv fn cell_clips(p: Project) -> u64 {
     n
 }
 
+// Whether tempo and time signature stay the same, which the clip launcher needs.
+priv fn is_even(p: Project) -> bool { p.bpm.is_steady() && p.beats_per_bar.is_steady() }
+
 // Stop cells are bounded by the size of the grid, because no two cells share a place.
 priv fn cells_fit(p: Project) -> bool {
-    p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
-        c.clip is .Some(x) && !(x.dur >= MIN_CELL_S && x.dur * p.bpm / 60.0 >= MIN_CELL_BEATS)
+    (p.cells.is_empty() || is_even(p)) && p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
+        c.clip is .Some(x) && !(x.dur >= MIN_CELL_S && x.dur * p.bpm.start() / 60.0 >= MIN_CELL_BEATS)
     })
 }
 
@@ -261,5 +264,6 @@ priv fn check_grid(p: Project, samples: Vec<Sample>) fails { LoadError } {
             check(x.fade_in + x.fade_out <= x.dur + SLACK_S, "invalid cell fade")?
         }
     }
+    check(p.cells.is_empty() || is_even(p), "the clip launcher needs one tempo and time signature")?
     check(cells_fit(p), "a cell is too short, or there are too many clips")?
 }
