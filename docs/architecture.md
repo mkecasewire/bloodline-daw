@@ -32,7 +32,6 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
-| `reaper/` | pure Blood package | reading a REAPER project into plain data |
 | `process/`, `tuning/` | Blood packages, empty for now | effects on whole recordings, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
