@@ -13,7 +13,8 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 | Shift+Space | Resume where you paused, or pause if playing. |
 | Home | Move the start marker to the beginning. During playback, jump there too. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
-| Alt+T | Add an empty track. |
+| Alt+T | Add an audio track. |
+| Alt+Shift+T | Add an instrument track. |
 | Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
 | Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
 | Enter | Open the notes of the selected note clip. |
