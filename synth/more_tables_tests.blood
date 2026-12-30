@@ -70,7 +70,7 @@ priv fn sounding(index: u32, keys: [u32], velocity: f64, frames: u64) -> (Instru
     (i, both)
 }
 
-priv fn loudness_in(both: [f32]) -> f32 { audio.measure_lufs(both, 48_000).integrated_lufs }
+priv fn table_loudness_in(both: [f32]) -> f32 { audio.measure_lufs(both, 48_000).integrated_lufs }
 
 /// The sounds for the later tables, which begin at place 35.
 priv fn check_later_sounds(start: u32, end: u32) {
@@ -78,7 +78,7 @@ priv fn check_later_sounds(start: u32, end: u32) {
         let bass = catalog.wavetable_group(index) == "Bass"
         // Of the older sounds, half lie between -22 and -18 LUFS with four notes, and between -18 and -15 with three of a bass.
         let (i, both) = sounding(index, if bass { [36u32, 43, 48][..] } else { [48u32, 52, 55, 60][..] }, 1.0, 72_000)
-        let loud = loudness_in(both)
+        let loud = table_loudness_in(both)
         assert peak(both) < 1.0
         assert if bass { loud > -18.5 && loud < -15.0 } else { loud > -22.0 && loud < -17.5 }
         i.release_all()
