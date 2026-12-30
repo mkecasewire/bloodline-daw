@@ -14,6 +14,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Turn any instrument into a sampled one.** A heavy synth, a plugin or a synth on your desk becomes recordings that play on every
   computer. [Make a sampled copy of the instrument…](app) Read more in [Instruments](instruments.md).
+- **Play SF3 files and more of SFZ.** Compressed SoundFonts load like SF2 files. SFZ instruments now fade between soft and loud
+  recordings, play the sounds of the pedal, and have more filters and up to 32 sliders. An instrument that is already in a song sounds
+  as before until you choose its file again. Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

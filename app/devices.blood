@@ -949,7 +949,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
-    } else if x.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER {
+    } else if x.kind == catalog.SAMPLED {
         slider_name(x, index) ?? p.name.clone()
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) } else { p.name.clone() }
     // What a screen reader says.

@@ -305,10 +305,13 @@ const SFZ = `lokey hikey key lovel hivel pitch_keycenter pitch_keytrack tune tra
   pitchlfo_depth pitchlfo_delay pitchlfo_fade fillfo_freq fillfo_depth amplfo_freq amplfo_depth lfo01_freq lfo01_pitch lfo01_cutoff lfo01_volume
   lfo01_wave lfo02_freq lfo02_pitch lfo02_delay bend_up bend_down rt_decay sw_last sw_lokey sw_hikey sw_default sw_down cutoff_cc1 cutoff_oncc20
   volume_oncc20 amplitude_oncc21 pan_oncc22 pitch_oncc23 pitchlfo_depthcc1 set_cc20 xfin_locc1 xfin_hicc1 xfout_locc20 xfout_hicc20 locc1 hicc1
-  lorand hirand seq_length seq_position group off_by`.split(/\s+/)
+  lorand hirand seq_length seq_position group off_by fil_gain fil_gain_oncc20 xfin_lovel xfin_hivel xfout_lovel xfout_hivel xfin_lokey xfin_hikey
+  xfout_lokey xfout_hikey on_locc64 on_hicc64 on_locc20 on_hicc20 locc64 hicc64 volume_oncc64 cutoff_curvecc20 volume_curvecc20 amplitude_curvecc21
+  pan_oncc30 pitch_oncc31 tune_oncc40 set_cc30 set_cc64 v000 v001 v064 v127`.split(/\s+/)
 const CHOICES = ['trigger=attack', 'trigger=release', 'trigger=release_key', 'trigger=first', 'trigger=legato', 'loop_mode=loop_continuous',
   'loop_mode=loop_sustain', 'loop_mode=one_shot', 'label_cc20=Air', 'sw_label=Long', ...['lpf_1p', 'lpf_2p', 'lpf_4p', 'lpf_6p', 'hpf_1p', 'hpf_2p',
-    'hpf_4p', 'hpf_6p', 'bpf_2p', 'brf_2p'].map((x) => `fil_type=${x}`)]
+    'hpf_4p', 'hpf_6p', 'bpf_2p', 'brf_2p', 'bpf_1p', 'brf_1p', 'apf_1p', 'comb', 'comb', 'lsh', 'hsh'].map((x) => `fil_type=${x}`), 'xf_velcurve=gain', 'xf_keycurve=gain',
+  'xf_cccurve=power', 'cutoff_curvecc20=7', 'volume_curvecc20=5', 'amplitude_curvecc21=8', '<curve> curve_index=7 v000=1 v127=-1', 'key=-1']
 
 /** An SFZ text or an SF2 file with random settings, of which many are hostile. */
 export function randomSampled(r) {
@@ -316,7 +319,7 @@ export function randomSampled(r) {
   const value = () => (r.chance(0.7) ? r.pick([0, 1, 2, 24, 25, 60, 64, 100, 127, 0.1, -12, 1200, r.below(128)]) : r.pick([...HOSTILE_FLOATS, 1e7, -1e7, 99999, -99999]))
   const line = (most) => Array.from({ length: r.below(most) }, () => (r.chance(0.25) ? r.pick(CHOICES) : `${r.pick(SFZ)}=${value()}`)).join('\n')
   const regions = Array.from({ length: 1 + r.below(6) }, (_, i) => `<region> sample=${i}.wav\n${line(12)}`)
-  return new TextEncoder().encode(`<control>\n${line(3)}\n<global>\n${line(12)}\n${regions.join('\n')}\n`)
+  return new TextEncoder().encode(`<control>\n${line(3)}\n<global>\n${line(12)}\n<curve> curve_index=${r.pick([7, 8, 0, 255])}\n${line(4)}\n${regions.join('\n')}\n`)
 }
 
 function randomSf2(r) {
@@ -339,6 +342,8 @@ function randomSf2(r) {
     bags.push(settings.length / 4, moves.length / 10)
     return [u16(...bags), [...settings, ...u16(0, 0)], [...moves, ...Array(10).fill(0)]]
   }
+  // Compressed recordings have their places in bytes. Only the page can decode them, so here they are silent.
+  const packed = r.chance(0.3)
   const count = 1 + r.below(4)
   const [pbag, pgen, pmod] = zones(1, 41)
   const [ibag, igen, imod] = zones(count, 53)
@@ -347,10 +352,10 @@ function randomSf2(r) {
     chunk('phdr', [...name('A'), ...u16(0, 0, 0), ...Array(12).fill(0), ...name('EOP'), ...u16(0, 0, 1), ...Array(12).fill(0)]),
     chunk('pbag', pbag), chunk('pmod', pmod), chunk('pgen', pgen), chunk('inst', [...name('A'), ...u16(0), ...name('EOI'), ...u16(count)]),
     chunk('ibag', ibag), chunk('imod', imod), chunk('igen', igen),
-    chunk('shdr', [...name('s'), ...u32(0, FRAMES, 640, 2560, r.pick([24000, 48000, 400, 50000])), 60, 0, ...u16(0, 1), ...name('EOS'), ...Array(26).fill(0)]),
+    chunk('shdr', [...name('s'), ...u32(0, FRAMES, 640, 2560, r.pick([24000, 48000, 400, 50000])), 60, 0, ...u16(0, packed ? 0x11 : 1), ...name('EOS'), ...Array(26).fill(0)]),
   ].flat()
   return Uint8Array.from(chunk('RIFF', [
-    ...text('sfbk'), ...chunk('LIST', [...text('INFO'), ...chunk('ifil', u16(2, 1))]),
+    ...text('sfbk'), ...chunk('LIST', [...text('INFO'), ...chunk('ifil', u16(packed ? 3 : 2, 1))]),
     ...chunk('LIST', [...text('sdta'), ...chunk('smpl', smpl)]), ...chunk('LIST', [...text('pdta'), ...pdta]),
   ]))
 }

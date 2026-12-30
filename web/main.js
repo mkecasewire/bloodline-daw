@@ -872,6 +872,7 @@ const layerKeys = createLayerKeys()
 const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
+  pedal: (...step) => audio.pedal(...step),
   play(track, pitch, velocity, on) {
     const outside = midiOut.play(track, pitch, velocity, on)
     // The engine plays the layers of what it plays. Hardware synths are not in it.

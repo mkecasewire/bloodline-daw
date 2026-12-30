@@ -185,6 +185,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
         i.values.written.press_for(press, playing)
     }
     if i.kind == SAMPLED && param == SAMPLED_STYLE { for s in mut i.sampled { s.choose_style(value) } }
+    if i.kind == SAMPLED && param >= SAMPLED_SLIDER { i.turned() }
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
     for f in mut i.fm { f.set_times(i.values) }
@@ -212,13 +213,36 @@ pub fn Instrument.live_note(mut i: Instrument, pitch: u32, velocity: f64) -> boo
 pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
     if !turnable(bend, modulation, pressure) { return false }
     i.values.wheels.set(bend, modulation, pressure, i.active())
+    i.turned()
     true
+}
+
+/// Sets the sustain pedal of the keyboard, from 0 to 1. A sampled instrument can have sounds for it. It holds no notes: keep those
+/// down as long as the pedal is.
+pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
+    if !(value >= 0.0 && value <= 1.0) { return false }
+    for s in mut i.sampled { s.step_on(value, i.values.ticks) }
+    i.turned()
+    true
+}
+
+/// Lifts the pedal without a sound, when nobody plays any more.
+pub fn Instrument.lift_pedal(mut i: Instrument) {
+    for s in mut i.sampled { s.step_on(0.0, i.values.ticks); s.listen(mut i.values, false) }
+}
+
+/// A controller moved, which can start zones of a sampled instrument.
+priv fn Instrument.turned(mut i: Instrument) {
+    if !i.sampled.any({ s => !s.turned.is_empty() }) { return }
+    if !i.active() { i.settle() }
+    for s in mut i.sampled { s.listen(mut i.values, true) }
 }
 
 /// The same for written voices.
 pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
     if !turnable(bend, modulation, pressure) { return false }
     i.values.written.set(bend, modulation, pressure, i.active())
+    i.turned()
     true
 }
 
@@ -462,6 +486,7 @@ pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
     for s in mut i.sampled {
         if !s.set_zones(words) { return false }
         s.choose_style(i.values.target(SAMPLED_STYLE))
+        s.listen(mut i.values, false)
         return true
     }
     false

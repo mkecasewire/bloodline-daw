@@ -214,9 +214,11 @@ Groups, sends and keys together may not go round in a circle (code 8).
 
 The rows of an SF2 or SFZ instrument: a zone begins with the number of its recording. A row that begins with -1 adds up to
 18 settings to the zone before it, each as an id and a value: LFOs, the pitch envelope, playing styles, controllers. A row
-that begins with -2 belongs to the instrument: its first playing style, a slider or a style, with the name as character codes.
+that begins with -2 belongs to the instrument: its first playing style, a slider or a style with the name as character codes, or a
+quarter of a curve for controllers, 32 of its 128 points.
 Rows that a zone does not need are left out, so an instrument from before version 48 has only zones and sounds as it did.
-`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and eight sliders.
+`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and 32 sliders.
+Songs from before have 4 settings, or 13 with eight sliders; the count is what the length leaves over 38, and loading fills them up to 37.
 
 ## Groups, returns, sends and takes in `session`
 
@@ -601,6 +603,7 @@ bl_switches(h, mut out: [f64]) -> u32            tempo of a row or 0, then the s
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64, pressure: f64) -> bool     live pitch bend from −1 to 1, vibrato depth and pressure from 0 to 1
 bl_express(h, track: u32, key: u32, bend: f64, brightness: f64, pressure: f64) -> bool     the finger on one key: −48 to 48 semitones, −1 to 1, 0 to 1
+bl_pedal(h, track: u32, value: f64) -> bool     the sustain pedal from 0 to 1, for the sounds an SFZ instrument has for it; it holds no notes
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
@@ -747,7 +750,8 @@ setting, the number of points and a beat and a value for each. It keeps held key
 Other tracks that play the notes of that track come as `{ type: 'layers', track, words }`, from `app_layers`: for each its id, lowest and highest
 key, softest and loudest strength from 1 to 127, and the semitones to add. The worklet starts them in the same block, and `web/layers.js` remembers
 what each held key started. The page itself plays layers on hardware synths, and all layers of a hardware synth.
-The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation, pressure }`
+The worklet forwards `{ type: 'live', track, pitch, velocity, on }`, `{ type: 'wheels', track, bend, modulation, pressure }` and
+`{ type: 'pedal', track, value }`
 in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation.
 CC2, a breath controller, counts as pressure. Pressure is that of the whole keyboard, or of the hardest key where a keyboard sends one for each (`web/note-input.js`). The most recent
 keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
@@ -1163,7 +1167,7 @@ app_held(h) -> u32                               the keys that the buttons for f
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
 app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to a Scala file, with an empty `kbm` if it has no keyboard map
-app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON; bytes needed, 0 once cancelled
+app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON, with `bytes` for one of an SF3 file (Ogg Vorbis); bytes needed, 0 once cancelled
 app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
 app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`
 app_recordings_wanted(h) -> bool                 files dropped now are for a new instrument

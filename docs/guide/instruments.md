@@ -204,7 +204,7 @@ If you delete the source, the line at the bottom names the tracks that lose its 
 
 ## Load an SF2 or SFZ instrument
 
-Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
+Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 ## Use a VST3 instrument

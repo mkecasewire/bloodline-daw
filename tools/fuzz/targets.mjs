@@ -318,6 +318,7 @@ const CALLS = {
     bl_live: ['h', 'id', 'id', 'time', 'channel'],
     bl_wheels: ['h', 'id', 'time', 'time', 'time'],
     bl_express: ['h', 'id', 'channel', 'time', 'time', 'time'],
+    bl_pedal: ['h', 'id', 'time'],
     bl_note_effects: ['h', 'words', 'out64'],
     bl_note_key: ['h', 'id', 'time', 'channel'],
     bl_note_keys: ['h', 'id', 'out64'],
