@@ -71,16 +71,16 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
     let words: Vec<f64> = [kind.to_f64()]
     match source {
         .Harmony(a) => {
-            // Tonic, mode, confidence, then rows of start, end, root and chord kind.
+            // Primary and runner-up (tonic, mode, confidence), then rows of start, end, root and chord kind.
             let result = a.finish()
             if result.key is .Some(k) {
-                words.push(k.primary.tonic.to_f64())
-                words.push(if k.primary.mode is .Major { 0.0 } else { 1.0 })
-                words.push(k.primary.confidence)
+                for key in [k.primary, k.runner_up] {
+                    words.push(key.tonic.to_f64())
+                    words.push(if key.mode is .Major { 0.0 } else { 1.0 })
+                    words.push(key.confidence)
+                }
             } else {
-                words.push(-1.0)
-                words.push(0.0)
-                words.push(0.0)
+                words.append_copy([-1.0, 0.0, 0.0, -1.0, 0.0, 0.0])
             }
             for span in result.chords {
                 words.push(span.start)
