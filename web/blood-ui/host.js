@@ -2,6 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { isClip, settling } from './settle.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -680,6 +681,9 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           clearBlurDrop(b)
           unparkNode(b)
         }
+        // Bloodline: a clip as it was (see settle.js).
+        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
+        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -715,15 +719,15 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
         // Bloodline: sliders with a value, and clips. Tab stops only at a clip that is selected or has the focus; the arrow keys
         // reach the others.
         const special = isPlainButton ? controlRole(c.value) : { value: c.value }
-        const isSlider = special.kind === 'slider', isClip = special.kind === 'clip'
+        const isSlider = special.kind === 'slider', aClip = special.kind === 'clip'
         if (isSlider) b.role = 'slider'
         if (isPlainButton) {
           setAttr(b, 'aria-valuemin', isSlider ? '0' : undefined)
           setAttr(b, 'aria-valuemax', isSlider ? '100' : undefined)
           setAttr(b, 'aria-valuenow', isSlider ? special.now : undefined)
           setAttr(b, 'aria-valuetext', isSlider ? special.value : undefined)
-          setAttr(b, 'aria-roledescription', isClip ? 'clip' : undefined)
-          setAttr(b, 'tabindex', isClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
+          setAttr(b, 'aria-roledescription', aClip ? 'clip' : undefined)
+          setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
         }
         const value = special.kind ? '' : c.value
         const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
@@ -1099,7 +1103,7 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync(frame, type === ev.down)
+      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
     } catch (err) {
       failRuntime(err, serial === 0)
       return null
@@ -1129,6 +1133,12 @@ export async function start(opts = {}) {
     return frame
   }
 
+  // Bloodline: asks for a frame once the clips have stopped.
+  let settleTimer = 0
+  const settled = settling(ms => {
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(nextFrame, ms)
+  })
   // Bloodline: steps and draws on the next animation frame.
   function nextFrame() {
     if (tornDown || ui.dead || raf) return
