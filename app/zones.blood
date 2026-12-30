@@ -50,6 +50,7 @@ pub enum ZonesMsg {
     Save, Undo, Redo
 }
 
+@derive(Copy)
 priv enum HeldPart { Zones, Edges { left: bool, right: bool, top: bool, bottom: bool }, Frame, Field { field: ZoneField, mark: bool }, Keys }
 
 /// What the pointer holds, with the zones as they were before.
