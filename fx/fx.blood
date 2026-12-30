@@ -56,7 +56,7 @@ pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
 /// Every kind, in menu order.
-pub const KINDS: [u32; <<<OURS:23|||THEIRS:22>>>] = catalog.EFFECTS
+pub const KINDS: [u32; 24] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {

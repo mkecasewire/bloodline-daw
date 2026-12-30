@@ -51,7 +51,7 @@ pub const TREMOLO: u32 = 28
 /// Rotating speaker cabinet with horn, drum and tube drive.
 pub const ROTARY: u32 = 36
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; <<<OURS:23|||THEIRS:22>>>] = [
+pub const EFFECTS: [u32; 24] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,

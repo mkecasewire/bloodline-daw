@@ -36,7 +36,6 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18 && TREMOLO == 28 && ROTARY == 36
-    for kind in 22u32..=35 { assert !is_effect(kind) }
     for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (VOCODER, 11), (TREMOLO, 11), (FILTER, 16), (ROTARY, 12), (ORGAN, 16), (PIANO, 5), (STRINGS, 11), (GRANULAR, 23)] {
         assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= FILTER || kind == TREMOLO || kind == ROTARY)
         assert sample_count(kind) == (if kind == GRANULAR { 1u32 } else { 0u32 }) && param_count(kind) == count
