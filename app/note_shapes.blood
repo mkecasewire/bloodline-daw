@@ -18,9 +18,10 @@ priv const MOST_PARTS: f64 = 32.0
 /// The softest velocity.
 priv const SHAPE_SOFTEST: f64 = 1.0 / 127.0
 
-/// The beats of a list between which its notes were stretched, and by how much, for the wheels to go along.
+/// The beats of a list between which its notes were stretched, and by how much, for the wheels to go along. With `keep` they kept their
+/// lengths.
 @derive(Copy)
-pub struct Stretched { pub from: f64, pub to: f64, pub factor: f64 }
+pub struct Stretched { pub from: f64, pub to: f64, pub factor: f64, pub keep: bool }
 
 pub fn ShapeTool.name(t: ShapeTool) -> str {
     match t {
@@ -133,7 +134,7 @@ priv fn notes_joined(xs: [notes.Note]) -> Vec<notes.Note> {
 /// Where the frame around the chosen notes is, from the left and the top of the grid: its left, top, right and bottom. It shows
 /// with Select on and two notes or more.
 fn Roll.frame(r: Roll) -> Option<(f64, f64, f64, f64)> {
-    if r.drawing || r.quantising.is_some() || r.changing.is_some() { return .None }
+    if r.drawing || r.bending || r.quantising.is_some() || r.changing.is_some() { return .None }
     let count: u64 = 0
     let (left, right, low, high) = (std.f64.INFINITY, 0.0f64, 127i32, 0i32)
     for i in 0..r.list.len() {
@@ -200,7 +201,7 @@ fn Roll.shape(mut r: Roll, tool: ShapeTool, d: RollDrag, t: Touch) -> bool {
         .Join => []
     }
     let made = tool.run(mine, values) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return false }
-    r.stretched = if tool is .Stretch { .Some(Stretched { from: first, to: last, factor: values[0] / 100.0 }) } else { .None }
+    r.stretched = if tool is .Stretch { .Some(Stretched { from: first, to: last, factor: values[0] / 100.0, keep: values[1] == 1.0 }) } else { .None }
     r.shape_text = tool.told(values)
     let end = r.to - r.origin
     let xs = [(d.list[i], false) for i in 0..d.list.len() if !d.picked[i]]
@@ -259,6 +260,23 @@ fn Roll.wheels_along(r: Roll, s: Stretched) -> session.Wheels {
         bend: stretch_curve(r.wheels.bend, s), modulation: stretch_curve(r.wheels.modulation, s), pressure: stretch_curve(r.wheels.pressure, s)
     }
 }
+
+/// Stretches the lines over single notes, their brightness and their pressure with the notes that were just stretched.
+fn Roll.stretch_lines(mut r: Roll, mut s: session.Session) {
+    let held = std.mem.replace(mut r.made_factor, .None)
+    let .Some(by) = held else { return }
+    let some = r.picked.any({ on => on })
+    for i in 0..r.list.len() {
+        if some && !r.picked[i] { continue }
+        let c = session.NoteCurves {}
+        if s.curves_of(r.list[i]) is .Some(x) { c.bend = longer_line(x.bend, by); c.brightness = longer_line(x.brightness, by); c.pressure = longer_line(x.pressure, by) } else { continue }
+        r.list[i].curve = s.keep_curves(c) ?? r.list[i].curve
+    }
+    r.made = .Some(r.list.clone())
+    r.show_lines(s)
+}
+
+priv fn longer_line(xs: [session.Point], by: f64) -> Vec<session.Point> { [session.Point { beat: p.beat * by, ..p } for p in xs] }
 
 // What comes after the notes stays where it is, with what it was there.
 priv fn stretch_curve(xs: [session.Point], s: Stretched) -> Vec<session.Point> {

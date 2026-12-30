@@ -126,3 +126,35 @@ test "bends and pressure stretch with the notes in one undo step, with the point
     r.key(CTRL, 122.0)
     assert notes_of(r, first) == "C4:1+1 E4:2+1" && r.m.song.clip_wheels(first) is .Some(w) && w == wheels
 }
+
+test "a stretch that is refused leaves the wheels alone, also at the next change" {
+    let (r, first, _) = two_clips()
+    let wheels = session.Wheels { bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.5, value: 1.0 }, session.Point { beat: 3.0, value: 0.0 }] }
+    // All on one pitch, so that they cannot all go to one place.
+    assert r.m.song.set_clip_notes(first, [roll_note(1.0, 0.5, 60), roll_note(2.0, 0.5, 60)]) && r.m.song.set_clip_wheels(first, wheels)
+    r.redraw()
+    let empty = r.spot(4.1, 70)
+    r.click(0, empty.0, empty.1)
+    r.key(CTRL, 97.0)
+    let end = r.spot(6.5, 60)
+    r.drag(SHIFT, (end.0 + 3.0, end.1), (end.0 - 400.0, end.1))
+    assert notes_of(r, first) == "C4:1+0.5 C4:2+0.5" && r.m.status_note().starts_with("Another note starts")
+    r.key(0, 63232.0)
+    assert notes_of(r, first) == "C#4:1+0.5 C#4:2+0.5" && r.m.song.clip_wheels(first) is .Some(w) && w == wheels
+}
+
+test "the line over a note stretches with it" {
+    let (r, first, _) = two_clips()
+    let curve = r.m.song.keep_curves(session.NoteCurves { bend: [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 1.0, value: 2.0 }] }) ?? 0
+    assert r.m.song.set_clip_notes(first, [notes.Note { curve, ..roll_note(1.0, 1.0, 60) }, roll_note(2.0, 1.0, 64)])
+    r.redraw()
+    let empty = r.spot(4.1, 70)
+    r.click(0, empty.0, empty.1)
+    r.run("Stretch notes…")
+    r.key(0, ENTER)
+    assert notes_of(r, first) == "C4:1+0.5 E4:1.5+0.5"
+    let n = (r.m.song.clip_notes(first) ?? [])[0]
+    assert r.m.song.curves_of(n) is .Some(c) && c.bend[c.bend.len() - 1] == session.Point { beat: 0.5, value: 2.0 }
+    r.key(CTRL, 122.0)
+    assert (r.m.song.clip_notes(first) ?? [])[0].curve == curve
+}

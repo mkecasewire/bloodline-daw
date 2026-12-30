@@ -68,7 +68,7 @@ Esc during a drag puts everything back, and each drag is one step to undo.
 
 | To do this | Try this |
 | --- | --- |
-| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure under the notes stretch along. |
+| Play a phrase in half or twice the time | Drag the bar at the right edge. Hold Shift to keep the notes as long as they are, or Alt to ignore the grid. Bends, the modulation wheel and pressure stretch along. |
 | Draw a crescendo | Drag the first button up, or down for softer and softer. |
 | Swell in the middle, or come and go | Drag the second button, a curve, or the third, a wave. Drag the wave sideways for more waves. |
 | Bring soft and loud notes together | Drag the fourth button down. Drag it up to push them further apart. |
@@ -76,7 +76,7 @@ Esc during a drag puts everything back, and each drag is one step to undo.
 | Let each note last until the next | Click the sixth button. Drag it sideways for an overlap or a gap. |
 | Make one note of several | Click the last button. It joins notes of one pitch that touch. |
 
-The same tools are in the last column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
+The same tools are in the third column of **Change notes…**, with numbers to type. That is also the way with the keyboard,
 or for a single note. [Stretch notes…](app) [Split notes…](app)
 
 ## See only the keys you use
@@ -181,7 +181,7 @@ another one in each of them. That changes only that place, until the song gets a
 
 No note moves when you change the key. To take the notes along, press **Move the notes too…** before you close the window.
 It says how many notes will change, and moves them by the shortest way. From major to minor, the third, sixth and seventh
-become those of minor. Drums and recordings stay as they are. A track counts as drums if it has the drum machine, or if its
+become those of minor. Loops whose key is known, and that were in the old key, go along. Drums and other recordings stay as they are. A track counts as drums if it has the drum machine, or if its
 name or that of its group says so, such as **Kick** or **Percussion**.
 
 **No key** takes the key away. Undo brings back the one before.
@@ -201,6 +201,24 @@ selected, only those change.
 
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+## Choose which notes play, or hold them
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Which notes**. It works for clips, the launcher and
+what you play, before any instrument. The clips keep all their notes.
+
+- **Lowest key** and **Highest key** let a part of the keyboard through. With two tracks, a bass can have the left hand and a
+  piano the right. **Softest** and **Loudest** do the same for how hard notes are played.
+- **Only** lets one note sound at a time: the highest, the lowest or the newest. The one before it ends and does not come back.
+- **Every** counts the notes that are left. **Every 2nd** plays the first, the third and so on, which thins out a hi-hat. In a chord
+  it counts from the lowest note up.
+- **At once** is the most notes that sound together. Further ones are left out.
+- **Hold notes** keeps notes after you let go. **To next chord** ends them when you play the next chord. **To new keys** lets you add
+  notes while a key is down, and ends them with the first key after you let go of all. **Stop** ends them too.
+- **Other notes** plays what does not pass softly, at a part of its strength. At 0% it is silent.
+
+In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
+Each round of a loop, or of a clip in the launcher, plays the same notes.
 
 ## Swing, or the feel of another clip
 
@@ -263,6 +281,21 @@ that would start past the end stay out. Editing a copied clip leaves the origina
 Press **D** to draw freely and **V** to go back to points. **Shift+drag** selects time, and **Alt** ignores the
 grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
 move, cut or copy it, and clips in the launcher play theirs as well.
+
+## Bend one note on its own
+
+A slide of one note in a chord, or a bass note that glides into the next:
+
+1. Click in the note grid and press **P**, or choose **Change notes…**, then **Draw pitch**.
+2. Drag from a note to draw its pitch. The line goes up and down with the rows of the grid, up to 48 semitones either way.
+   **Shift+drag** draws a straight line. Lines hold on to the semitones; **Alt** lets go of them.
+3. Press **P** or **V** when you are done.
+
+To let a note glide into the next one, select it and choose **Change notes…**, then **Slide to next note**. With several notes selected, each slides
+to the next of them. **Straighten pitch** takes the lines away. The lines stay with their notes when you move or copy them.
+
+The Synth, FM synth, Wavetable and Sampler play these lines. Other instruments bend all their notes together and leave the
+lines silent, and so do tracks with effects on notes. The line at the bottom says so.
 
 ## See the other parts
 

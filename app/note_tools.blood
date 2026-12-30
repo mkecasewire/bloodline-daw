@@ -87,6 +87,10 @@ pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
         "Restart" => ["New chord", "New key", "In the song"]
         "Restart every" => ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
         "Groove" => ["Straight", "Swing 1/8", "Swing 1/16", "Swing 1/32"]
+        "Only" => ["All notes", "Highest", "Lowest", "Newest"]
+        "Every" => ["", "Every note", "Every 2nd", "Every 3rd", "Every 4th", "Every 5th", "Every 6th", "Every 7th", "Every 8th"]
+        "At once" => ["Any number"]
+        "Hold notes" => ["Off", "To next chord", "To new keys"]
         "Moves" => ["Up", "Down", "Both"]
         "Step" => ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"]
         "Feel" => ["Straight", "Triplet", "Dotted"]
@@ -210,7 +214,7 @@ priv fn show_change(mut r: Roll) {
     }
     let (made, lost) = c.tool.run(mine, c.values, r.origin, r.from, r.to)
     c.before = mine.len()
-    r.stretched = if c.tool is .Shape { tool: .Stretch } && !mine.is_empty() { .Some(Stretched { from: first_start(mine), to: last_end(mine), factor: c.values[0] / 100.0 }) } else { .None }
+    r.stretched = if c.tool is .Shape { tool: .Stretch } && !mine.is_empty() { .Some(Stretched { from: first_start(mine), to: last_end(mine), factor: c.values[0] / 100.0, keep: c.values[1] == 1.0 }) } else { .None }
     let rest = xs.len()
     for n in made { xs.push((n, !all)) }
     if settled(move xs) is .Some((list, picked, dropped)) {
@@ -227,19 +231,24 @@ pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
     button(mut v, "change", "Change notes…", if r.changing.is_some() { .On } else { .Plain }, 84.0, 23.0, false, Msg.Roll { msg: .Open { menu: .Change } })
 }
 
-/// The menu of changes, the plain ones on the left.
+/// The menu of changes: the plain ones, the effects, those that the frame has too, and the pitch of single notes.
 pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
-    let w = 414.0
+    let w = 552.0
     roll_menu(mut v, std.f64.max(4.0, std.f64.min(720.0, r.w - FILES_W - w - 8.0)), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, FIRST_SHAPE), ("shapes", FIRST_SHAPE, NOTE_TOOLS.len())] {
-                v.col(key, ui.Box { w: px(w / 3.0) }) { mut v =>
+                v.col(key, ui.Box { w: px(w / 4.0) }) { mut v =>
                     for i in from..to {
                         let on = r.changing is .Some(c) && c.tool == NOTE_TOOLS[i]
-                        roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 3.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
+                        roll_choice(mut v, i, NOTE_TOOLS[i].name(), w / 4.0, on, Msg.Roll { msg: .Change { msg: .Pick { ix: i } } })
                     }
-                    if to == FIRST_SHAPE { roll_choice(mut v, to, "Groove…", w / 3.0, false, Msg.Groove { msg: .Open }) }
+                    if to == FIRST_SHAPE { roll_choice(mut v, to, "Groove…", w / 4.0, false, Msg.Groove { msg: .Open }) }
                 }
+            }
+            v.col("pitch", ui.Box { w: px(w / 4.0) }) { mut v =>
+                roll_choice(mut v, 0, "Draw pitch", w / 4.0, r.bending, Msg.Roll { msg: .Line })
+                roll_choice(mut v, 1, "Slide to next note", w / 4.0, false, Msg.Roll { msg: .SlideOn })
+                roll_choice(mut v, 2, "Straighten pitch", w / 4.0, false, Msg.Roll { msg: .Straighten })
             }
         }
     }
