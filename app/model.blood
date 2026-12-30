@@ -114,6 +114,7 @@ pub enum Msg {
     ToggleLoop
     LoopSelection
     ToggleMetronome
+    Tap
     ToggleFollow
     FitSong
     ToggleSnap
@@ -185,6 +186,7 @@ pub struct Model {
     /// The track was chosen by its header, so Delete and Duplicate act on it.
     pub on_track: bool
     pub clock: Clock
+    pub taps: Taps
     pub follow: bool
     /// Following waits for the next start once the user has scrolled or edited.
     pub follow_paused: bool
@@ -207,7 +209,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0, wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
-        clock: Clock {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
+        clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, notice: "", dropped: .None, stale: true, effects: []
     }
 }

@@ -125,7 +125,7 @@ pub fn status_text(m: Model) -> str {
         .File { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Double-click to rename."
         .Knob { .. } => "Drag to change. Double-click to reset."
-        .Tempo => "Drag up or down to change the tempo, or click to type it."
+        .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
         .None => "Space plays from the start marker. Press ? for all shortcuts."
     }
 }

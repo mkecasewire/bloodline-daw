@@ -1,0 +1,113 @@
+namespace fx
+
+priv fn ceiling_of(decibels: f64) -> f32 { std.f64.pow(10.0, decibels / 20.0).to_f32() }
+
+priv fn hostile(which: u64, frames: u64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    let state = which + 1
+    for i in 0..frames {
+        let t = i.to_f64()
+        xs.push(match which {
+            // Loud noise.
+            0 => 30.0 * audio.rng_bipolar(mut state)
+            // Lone peaks further apart than the look-ahead, then closer.
+            1 => if i % 300 == 7 || i % 91 == 0 { -50.0 } else { 0.9 }
+            // Full-range steps.
+            2 => if i / 1000 % 2 == 0 { 1.0e-3 } else { 1.0e6 }
+            // A tone that keeps growing.
+            3 => (std.f64.sin(t * 0.05) * std.f64.exp(t * 0.001)).to_f32()
+            // The largest numbers there are, changing sign on every frame.
+            4 => if i % 2 == 0 { std.f32.MAX } else { -std.f32.MAX }
+            // Peaks just over any ceiling: 0 to 0.1 dB.
+            5 => 1.0 + 0.0115 * audio.rng_u01(mut state)
+            // Mostly silence with rare peaks of any size.
+            _ => if audio.rng_u01(mut state) > 0.99 { std.f32.exp(20.0 * audio.rng_u01(mut state)) } else { 0.0 }
+        })
+    }
+    xs
+}
+
+test "nothing passes the ceiling" {
+    for rate in [8000.0f32, 44_100.0, 48_000.0, 192_000.0] {
+        for which in 0..7u64 {
+            for setting in [(0.0f64, 1.0f64), (-0.3, 100.0), (-24.0, 1000.0), (-6.0, 5.0)] {
+                let (ceiling, release) = setting
+                let d = device(LIMITER, rate, [(LIMIT_CEILING, ceiling), (LIMIT_RELEASE, release)])
+                let left = hostile(which, 6000)
+                let right = hostile((which + 3) % 7, 6000)
+                play(mut d, mut left, mut right, 128)
+                assert peak(left) <= ceiling_of(ceiling)
+                assert peak(right) <= ceiling_of(ceiling)
+                // The largest numbers are so far over that nothing is left of them.
+                assert which == 4 || which == 1 || std.num.max(peak(left), peak(right)) > 0.5 * ceiling_of(ceiling)
+            }
+        }
+    }
+}
+
+test "sound below the ceiling only arrives late, by the reported latency" {
+    for c in [(8000.0f32, 16u64), (44_100.0, 88), (48_000.0, 96), (192_000.0, 384)] {
+        let (rate, late) = c
+        let d = device(LIMITER, rate, [(LIMIT_CEILING, -1.0)])
+        assert d.latency().to_u64() == late
+        let input = noise(5000, 0.89, 8)
+        let (l, r) = both(mut d, input)
+        assert peak(l[0..late]) == 0.0
+        assert l[late..5000] == input[0..5000 - late]
+        assert r[late..5000] == input[0..5000 - late]
+        assert d.reduction() == 0.0
+    }
+    for kind in [EQUALISER, COMPRESSOR, DELAY, REVERB] { assert device(kind, RATE, []).latency() == 0 }
+}
+
+test "a peak is met by a ramp, not a step, and lets go in the release time" {
+    let d = device(LIMITER, RATE, [(LIMIT_CEILING, 0.0), (LIMIT_RELEASE, 50.0)])
+    let input: Vec<f32> = Vec.filled(20_000, 0.5)
+    input[5000] = 2.0
+    let (l, _) = both(mut d, input)
+    // 2.0 comes out as 1.0, 96 frames late.
+    assert (l[5096] - 1.0).abs() < 1.0e-6
+    l[5096] = 0.5 * (l[5095] + l[5097])
+    for i in 1000..20_000u64 {
+        // The gain falls by half over 96 frames.
+        assert (l[i] - l[i - 1]).abs() < 0.5 * 0.5 / 96.0 + 1.0e-4
+    }
+    assert (l[5096] - 0.25).abs() < 0.005
+    // The averaging window is centred 48 frames after the hold ends.
+    let after = l[5096 + 48 + 2400]
+    let want = 0.5 * (1.0 - 0.5 * std.f32.exp(-1.0))
+    assert (after - want).abs() < 0.002
+    assert l[4000] == 0.5
+    assert l[19_999] > 0.499
+}
+
+test "the gain itself is low enough when a peak leaves, without clipping" {
+    // The fastest release puts the most strain on the hold.
+    let d = device(LIMITER, RATE, [(LIMIT_CEILING, 0.0), (LIMIT_RELEASE, 1.0)])
+    let _ = both(mut d, [4.0])
+    let _ = both(mut d, silence(95))
+    let (l, _) = both(mut d, [0.0])
+    assert (l[0] - 1.0).abs() < 1.0e-6
+    assert d.reduction() > 12.0411
+}
+
+test "peaks get back to exactly the input once the release is over" {
+    let d = device(LIMITER, RATE, [(LIMIT_CEILING, 0.0), (LIMIT_RELEASE, 5.0)])
+    let _ = both(mut d, hostile(0, 48_000))
+    let _ = both(mut d, silence(48_000))
+    let input = noise(5000, 0.99, 8)
+    let (l, _) = both(mut d, input)
+    assert l[96..5000] == input[0..4904]
+}
+
+test "a lower ceiling holds once its glide and the look-ahead are over" {
+    let d = device(LIMITER, RATE, [(LIMIT_CEILING, 0.0)])
+    let (a, _) = both(mut d, hostile(0, 5000))
+    assert peak(a) > 0.9
+    assert d.set(LIMIT_CEILING.to_u32(), -12.0)
+    let (b, _) = both(mut d, hostile(0, 5000))
+    assert peak(b) <= 1.0
+    // 20 ms and 2 ms.
+    assert peak(b[960 + 96..]) <= ceiling_of(-12.0)
+    assert (d.reduction() - 41.0).abs() < 6.0
+}

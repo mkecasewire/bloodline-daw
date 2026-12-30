@@ -1,0 +1,313 @@
+namespace synth;
+
+priv const RATE: f64 = 48_000.0
+
+/// A sampler that adds nothing of its own to the recording.
+priv fn bare() -> Instrument {
+    let i = make(SAMPLER, RATE)
+    set_all(mut i, [(SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 1.0), (SAMPLER_RELEASE, 0.005)])
+    i
+}
+
+priv fn hiss(frames: u64) -> Vec<f32> {
+    let state: u64 = 7
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames { out.push(random(mut state, 2001).to_f32() / 1000.0 - 1.0) }
+    out
+}
+
+test "the root key plays the recording as it is, and ends with it" {
+    let sample = hiss(5000)
+    let i = bare()
+    assert i.note_on(60, 0.3)
+    let xs = play(mut i, sample, 6000)
+    // The last millisecond fades.
+    assert xs[0..4950] == sample[0..4950]
+    assert peak(xs[5000..6000]) == 0.0
+    assert !i.active()
+}
+
+test "the sampler is within 1 cent across the keyboard" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for shift in [-60i32, -24, -7, -1, 1, 7, 12, 24] {
+            let hz = 880.0
+            let to = hz * std.f64.exp2(shift.to_f64() / 12.0)
+            let frames = 2 * (std.num.max(0.05, 8.0 / to) * rate).to_u64()
+            let i = make(SAMPLER, rate)
+            assert i.note_on((60 + shift).to_u32(), 1.0)
+            let sample = sine(hz, rate, ((frames + 1000).to_f64() * to / hz).to_u64() + 200, 0.5)
+            let _ = play(mut i, sample, 500)
+            assert cents_off(play(mut i, sample, frames), to, rate).abs() < 0.1
+        }
+    }
+}
+
+test "root and tune shift the pitch" {
+    let sample = sine(440.0, RATE, 40_000, 0.5)
+    let i = bare()
+    set_all(mut i, [(SAMPLER_ROOT, 50.0), (SAMPLER_TUNE, -150.0)])
+    assert i.note_on(57, 1.0)
+    let _ = play(mut i, sample, 500)
+    assert cents_off(play(mut i, sample, 9600), 440.0 * std.f64.exp2(5.5 / 12.0), RATE).abs() < 0.1
+}
+
+test "transposing adds nothing above -70 dB" {
+    for case in [(3000.0f64, -19i32), (3000.0, 4), (3000.0, 11), (13_000.0, -19), (13_000.0, -5), (13_000.0, 4)] {
+        let (hz, shift) = case
+        let sample = sine(hz, RATE, 40_000, 0.8)
+        let i = bare()
+        assert i.note_on((60 + shift).to_u32(), 1.0)
+        let _ = play(mut i, sample, 500)
+        let to = hz * std.f64.exp2(shift.to_f64() / 12.0)
+        assert worst_stray(play(mut i, sample, 16_384), to, RATE, 20_000.0) < -70.0
+    }
+}
+
+test "played up two octaves, treble above hearing goes instead of folding down" {
+    // At four times the speed these tones would lie above 26 kHz.
+    for hz in [6500.0f64, 8000.0, 11_300.0, 15_000.0, 19_000.0, 23_000.0] {
+        let sample = sine(hz, RATE, 40_000, 1.0)
+        let i = bare()
+        assert i.note_on(84, 1.0)
+        let _ = play(mut i, sample, 200)
+        assert decibels(peak(play(mut i, sample, 8000)).to_f64()) < -65.0
+    }
+    // What stays audible keeps its level.
+    for hz in [500.0f64, 2000.0, 4000.0] {
+        let sample = sine(hz, RATE, 40_000, 1.0)
+        let i = bare()
+        assert i.note_on(84, 1.0)
+        let _ = play(mut i, sample, 200)
+        assert decibels(level_at(play(mut i, sample, 8000), hz * 4.0, RATE)).abs() < 0.5
+    }
+}
+
+test "envelope times are exact" {
+    // On a constant recording the output is the envelope.
+    let sample: Vec<f32> = Vec.filled(100, 1.0)
+    let i = bare()
+    set_all(mut i, [
+        (SAMPLER_LOOP, 1.0), (SAMPLER_CROSSFADE, 0.0), (SAMPLER_ATTACK, 0.1), (SAMPLER_DECAY, 0.2), (SAMPLER_SUSTAIN, 0.4),
+        (SAMPLER_RELEASE, 0.3),
+    ])
+    assert i.note_on(60, 1.0)
+    let xs = play(mut i, sample, 24_000)
+    assert (xs[2399] - 0.5).abs() < 0.0001
+    assert (xs[4799] - 1.0).abs() < 0.0001
+    assert (xs[4799 + 3200] - (0.4 + 0.6 * 0.1)).abs() < 0.0001
+    assert (xs[4799 + 9600] - (0.4 + 0.6 * 0.001)).abs() < 0.00001
+    assert (xs[23_999] - 0.4).abs() < 0.0001
+    i.note_off(60)
+    let tail = play(mut i, sample, 24_000)
+    assert (tail[4799] - 0.04).abs() < 0.0001
+    assert (tail[14_399] - 0.0004).abs() < 0.000001
+    assert !i.active()
+}
+
+test "a note released during its attack falls from where it is" {
+    let sample: Vec<f32> = Vec.filled(100, 1.0)
+    let i = bare()
+    set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_CROSSFADE, 0.0), (SAMPLER_ATTACK, 0.1), (SAMPLER_RELEASE, 0.3)])
+    assert i.note_on(60, 1.0)
+    let _ = play(mut i, sample, 2400)
+    i.note_off(60)
+    let tail = play(mut i, sample, 4800)
+    assert largest_step(tail) < 0.001
+    assert (tail[0] - 0.5).abs() < 0.001
+    assert (tail[4799] - 0.05).abs() < 0.0001
+}
+
+test "a loop repeats its exact length" {
+    let sample = hiss(4000)
+    let i = bare()
+    set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_END, 0.75), (SAMPLER_LOOP_START, 0.25), (SAMPLER_CROSSFADE, 0.005)])
+    assert i.note_on(60, 1.0)
+    let xs = play(mut i, sample, 20_000)
+    // Frames 1000 to 3000 repeat; the 240 frames before 3000 cross over to those before 1000.
+    for k in 0..20_000u64 {
+        let at = if k < 1000 { k } else { 1000 + (k - 1000) % 2000 }
+        let into = if at < 2760 { 0.0f32 } else { (at - 2760).to_f32() / 240.0 }
+        let other = if at < 2760 { 0.0f32 } else { sample[at - 2000] }
+        assert (xs[k] - (sample[at] * (1.0 - into) + other * into)).abs() < 0.00001
+    }
+}
+
+test "a note that starts inside the loop plays all of it from the second round" {
+    let sample = hiss(4000)
+    let i = bare()
+    set_all(mut i, [
+        (SAMPLER_LOOP, 1.0), (SAMPLER_LOOP_START, 0.25), (SAMPLER_START, 0.5), (SAMPLER_END, 0.75), (SAMPLER_CROSSFADE, 0.0),
+    ])
+    assert i.note_on(60, 1.0)
+    let xs = play(mut i, sample, 8000)
+    // The first millisecond fades in. The loop goes back to frame 1000, before the start at 2000.
+    assert xs[48..1000] == sample[2048..3000]
+    for round in [1000u64, 3000, 5000] { assert xs[round..round + 2000] == sample[1000..3000] }
+}
+
+test "a note that starts just before the end of its loop does not click" {
+    for case in [(64u64, 64u64, 0.5f64), (100, 100, 0.8), (200, 200, 0.99), (2000, 200, 0.99)] {
+        let (frames, cycle, start) = case
+        // Whole cycles of a cosine: the loop joins exactly, at a peak.
+        let sample = sine(RATE / cycle.to_f64(), RATE, frames + cycle, 0.8)[cycle / 4..cycle / 4 + frames].to_vec()
+        for key in [60u32, 72, 84] {
+            let i = bare()
+            set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_CROSSFADE, 0.0), (SAMPLER_START, start)])
+            assert i.note_on(key, 1.0)
+            let xs = play(mut i, sample, 6000)
+            assert xs[0] == 0.0
+            // The fade itself adds 0.8 / 48 per frame.
+            assert largest_step(xs[0..3000]) < largest_step(xs[3000..6000]) + 0.018
+        }
+    }
+}
+
+test "the crossfade hides a seam that does not fit" {
+    // 7.4 cycles of 220 Hz: the loop jumps by almost half a cycle.
+    let frames = (7.4 * RATE / 220.0).to_u64()
+    let sample = sine(220.0, RATE, frames + 2000, 0.8)
+    let total = (frames + 2000).to_f64()
+    let steps: [f32; 2] = [0.0, 0.0]
+    for k in 0..2u64 {
+        let i = bare()
+        set_all(mut i, [
+            (SAMPLER_LOOP, 1.0), (SAMPLER_LOOP_START, 1000.0 / total), (SAMPLER_END, (frames + 1000).to_f64() / total),
+            (SAMPLER_CROSSFADE, 0.01 * k.to_f64()),
+        ])
+        assert i.note_on(60, 1.0)
+        steps[k] = largest_step(play(mut i, sample, 20_000))
+    }
+    // The sine's own largest step is 0.023.
+    assert steps[0] > 0.2
+    assert steps[1] < 0.03
+}
+
+test "a loop over the whole recording has no click with a crossfade" {
+    // Starts at zero and stops at its peak.
+    let sample = sine(220.0, RATE, 5509, 0.8)
+    assert sample[5508] > 0.7
+    let i = bare()
+    assert i.set(SAMPLER_LOOP, 1.0)
+    for key in [60u32, 65] {
+        assert i.note_on(key, 1.0)
+        assert largest_step(play(mut i, sample, 30_000)) < 0.04
+        i.silence()
+        let _ = play(mut i, sample, 300)
+    }
+}
+
+test "a single cycle loops into a clean tone at any pitch" {
+    // 100 frames are 480 Hz.
+    let sample = sine(480.0, RATE, 100, 0.8)
+    for key in [48u32, 60, 65, 84] {
+        let i = bare()
+        set_all(mut i, [(SAMPLER_LOOP, 1.0), (SAMPLER_CROSSFADE, 0.0)])
+        assert i.note_on(key, 1.0)
+        let _ = play(mut i, sample, 500)
+        let to = 480.0 * std.f64.exp2((key.to_f64() - 60.0) / 12.0)
+        let xs = play(mut i, sample, 16_384)
+        assert cents_off(xs, to, RATE).abs() < 0.1
+        assert worst_stray(xs, to, RATE, 20_000.0) < -70.0
+        // A flaw at the seam would repeat with the loop, and so show as harmonics.
+        assert (level_at(xs, to, RATE) - 0.8).abs() < 0.001
+        for h in 2..6u32 { assert level_at(xs, to * h.to_f64(), RATE) < 0.0002 }
+    }
+}
+
+test "start and end cut without a click" {
+    let sample = sine(220.0, RATE, 9600, 0.8)
+    let i = bare()
+    // From one peak of the sine to another.
+    set_all(mut i, [(SAMPLER_START, 2454.5 / 9600.0), (SAMPLER_END, 4636.4 / 9600.0)])
+    for key in [60u32, 72] {
+        assert i.note_on(key, 1.0)
+        let xs = play(mut i, sample, 3000)
+        let length: u64 = if key == 60 { 2182 } else { 1091 }
+        assert peak(xs[length - 40..length]) > 0.01
+        assert peak(xs[length + 2..3000]) == 0.0
+        assert xs[0].abs() < 0.05
+        assert largest_step(xs) < 0.05
+        assert !i.active()
+    }
+    // Nothing between start and end: no sound, and no stuck note.
+    assert i.set(SAMPLER_END, 0.1)
+    assert i.note_on(60, 1.0)
+    assert peak(play(mut i, sample, 128)) == 0.0
+    assert !i.active()
+}
+
+test "velocity sets the level by the velocity amount" {
+    let sample: Vec<f32> = Vec.filled(4000, 0.8)
+    for case in [(0.0f64, 0.25f64, 0.8f32), (1.0, 0.25, 0.2), (0.5, 0.5, 0.6), (1.0, 0.0, 0.0)] {
+        let (amount, velocity, wanted) = case
+        let i = bare()
+        assert i.set(SAMPLER_VELOCITY, amount)
+        assert i.note_on(60, velocity)
+        assert (play(mut i, sample, 1000)[500] - wanted).abs() < 0.00001
+    }
+}
+
+test "a stereo recording keeps its sides" {
+    let l = sine(500.0, RATE, 9600, 0.5)
+    let r = sine(900.0, RATE, 9600, 0.25)
+    let i = bare()
+    let left: Vec<f32> = Vec.filled(4000, 0.0)
+    let right: Vec<f32> = Vec.filled(4000, 0.0)
+    assert i.note_on(72, 1.0)
+    assert i.render(mut left, mut right, l, r)
+    assert (level_at(left[400..4000], 1000.0, RATE) - 0.5).abs() < 0.002
+    assert (level_at(right[400..4000], 1800.0, RATE) - 0.25).abs() < 0.002
+    assert level_at(left[400..4000], 1800.0, RATE) < 0.001
+    assert level_at(right[400..4000], 1000.0, RATE) < 0.001
+}
+
+test "a recording that is empty or holds bad values is harmless" {
+    let i = bare()
+    assert i.note_on(60, 1.0)
+    assert peak(play(mut i, [], 128)) == 0.0
+    assert !i.active()
+    let bad: Vec<f32> = Vec.filled(2000, 0.1)
+    bad[100] = std.f32.NAN
+    bad[200] = std.f32.INFINITY
+    bad[300] = std.f32.MAX
+    bad[400] = -std.f32.MAX
+    for key in [0u32, 55, 60, 67, 127] {
+        assert i.set(SAMPLER_LOOP, 1.0)
+        assert i.note_on(key, 1.0)
+        for x in play(mut i, bad, 6000) { assert x.abs() <= 8.0 * 32.0 }
+    }
+}
+
+test "a longer recording under a note does not blow up" {
+    let short: Vec<f32> = Vec.filled(4800, 0.5)
+    let long: Vec<f32> = Vec.filled(48_000, 0.5)
+    for key in [24u32, 48, 60] {
+        let i = bare()
+        assert i.set(SAMPLER_START, 0.5)
+        assert i.note_on(key, 1.0)
+        // Before the start fade ends, and after.
+        for wait in [20u64, 128] { assert peak(play(mut i, short, wait)) < 0.51 }
+        // The start is a fraction, so it is now far ahead of the note.
+        let after = play(mut i, long, 128)
+        assert peak(after) < 0.51
+        assert after[127] > 0.49
+    }
+}
+
+test "a recording that changes its length under a note is harmless" {
+    let long = hiss(5000)
+    for looping in [0.0f64, 1.0] {
+        let i = bare()
+        assert i.set(SAMPLER_LOOP, looping)
+        let state: u64 = 5
+        for _ in 0..200 {
+            assert i.set(SAMPLER_START, random(mut state, 101).to_f64() / 100.0)
+            assert i.set(SAMPLER_END, random(mut state, 101).to_f64() / 100.0)
+            assert i.note_on(random(mut state, 128).to_u32(), 1.0)
+            for x in play(mut i, long[0..random(mut state, 5001)], 100) { assert x.abs() <= 64.0 }
+        }
+        i.silence()
+        let _ = play(mut i, long, 480)
+        assert !i.active()
+    }
+}
