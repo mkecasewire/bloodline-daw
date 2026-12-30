@@ -11,7 +11,9 @@ test "a plugin is found by its name, added after the chosen effect and opened" {
     assert r.m.menu is .Plugins && r.m.effects[r.m.effects.len() - 1].0 == 44
     assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
     // Instruments are left out, and the rest is in order of name.
-    assert [x.name.clone() for x in r.m.vst.known] == ["Compressor", "Pro-Q 3"]
+    r.redraw()
+    assert r.controls("Diva, u-he").is_empty() && r.controls("Compressor, Other").len() == 1
+    assert [x.name.clone() for x in r.m.vst.known] == ["Compressor", "Diva", "Pro-Q 3"]
     r.m.vst.filter.set("fab q")
     r.redraw()
     assert r.controls("Compressor, Other").is_empty()
@@ -27,7 +29,7 @@ test "a plugin is found by its name, added after the chosen effect and opened" {
     assert kinds(r) == [catalog.EQUALISER]
 }
 
-test "a long list of plugins has pages, and other tracks than ordinary ones take none" {
+test "a long list of plugins has pages, and the main track takes one too" {
     let r = effects_rig()
     let json = "[{\"id\":\"0\",\"name\":\"Plugin 10\",\"vendor\":\"\",\"instrument\":false}"
     for i in 11..36 { json = "${json},{\"id\":\"$i\",\"name\":\"Plugin $i\",\"vendor\":\"\",\"instrument\":false}" }
@@ -41,5 +43,28 @@ test "a long list of plugins has pages, and other tracks than ordinary ones take
     r.m.target_effects(0)
     r.redraw()
     r.click_on(0, "+ Add")
-    assert r.controls("VST3 plugin…").is_empty()
+    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin 12")
+    assert r.m.song.project().main_effects.len() == 1
+}
+
+test "a VST3 instrument is chosen for a track, shown and removed" {
+    let r = effects_rig()
+    let track = if r.m.dock is .Some(d) { d.track } else { 0 }
+    r.press_button("Instrument")
+    r.redraw()
+    r.click_on(0, "VST3 instrument…")
+    assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.redraw()
+    assert r.controls("Pro-Q 3, FabFilter").is_empty()
+    r.click_on(0, "Diva, u-he")
+    assert r.m.song.track(track) is .Some(t) && t.instrument is .Some(d) && d.kind == session.PLUGIN
+    let id = edited(r)
+    assert r.m.menu is .None && r.m.effects[r.m.effects.len() - 1] == (48, id.to_f64())
+    assert r.m.live_track() == 0
+    r.m.vst.status.insert(id, 2)
+    r.redraw()
+    r.click_on(0, "Open its window")
+    r.click_on(0, "Remove instrument")
+    assert r.m.song.track(track) is .Some(t) && t.instrument.is_none()
 }

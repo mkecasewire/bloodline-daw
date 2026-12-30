@@ -9,14 +9,15 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 22.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 23.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
+            item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose })
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
             shortcut_item(mut v, "Save a copy", "Ctrl+S", 170.0, Msg.SaveFile)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
-            item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
+            item(mut v, "export", "Export\u{2026}", 170.0, false, Msg.Export)
             item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
             item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open })
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
@@ -48,33 +49,40 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
+        .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
-        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + if m.takes_plugins() { 1 } else { 0 }).to_f64() * ITEM_H) { mut v =>
-            if m.takes_plugins() { item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose }) }
+        .MySounds { view } => draw_my_sounds(mut v, m, view)
+        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + 1).to_f64() * ITEM_H) { mut v =>
+            item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose })
             draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
         }
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
         }
+        .Key => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
+        .Listen => listen_panel(mut v, m)
         .Invert => invert_panel(mut v, m)
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
+        .Capture => ask_capture(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
+        .HearNotes => hear_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
+        .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
-        .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .LeftOut => if m.live is .Some(x) { draw_live_report(mut v, m, x) }
         .Inputs => {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H
@@ -89,6 +97,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             let w = preferences_w()
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
         }
+        .Export => draw_export(mut v, m)
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -106,14 +115,16 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, .Some(demo))
+            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", .None)
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", Msg.OpenFileNow)
+        .Templates => draw_templates(mut v, m)
+        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "Saved projects are kept in Earlier versions.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }
 
-// Yes starts the demo song or a new project, or opens the chosen file if `demo` is none.
-priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, demo: Option<bool>) {
+// `msg` is what the button `yes` asks for.
+priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, msg: Msg) {
     panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
@@ -123,7 +134,7 @@ priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, 
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()
                 button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", yes, .On, 110.0, 26.0, false, if demo is .Some(x) { Msg.ReplaceNow { demo: x } } else { Msg.OpenFileNow })
+                button(mut v, "yes", yes, .On, 110.0, 26.0, false, msg.clone())
             }
         }
     }
@@ -147,6 +158,7 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         // While a menu is open only its own shortcuts work.
         v.key(.Escape, ui.Mods {}, Msg.Escape)
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.Find { msg: .Toggle })
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(Msg.Escape)
         v.decorative()
@@ -181,21 +193,29 @@ priv fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, mo
 
 priv fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
+    let frozen = frozen_count(m)
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {
         m.notice = "Cannot edit time while recording or beyond the project limits."
     }
 }
 
+priv fn frozen_count(m: Model) -> u64 { [t.id for t in m.song.project().tracks if t.frozen.is_some()].len() }
+
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 7.0 } else { 2.0 }
+    let count: f64 = if selected { 8.0 } else { 2.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
+    if listenable(m) { count += 2.0 }
     let stretch = tempo_commands(m)
     count += stretch.to_f64()
+    let touching = m.touch_picked()
+    if touching { count += 1.0 }
     if !m.picked.is_empty() { count += 2.0 }
+    if one_recording(m) { count += 1.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -218,10 +238,14 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
+            if listenable(m) { listen_items(mut v, w) }
             if stretch >= 1 { item(mut v, "stretch", "Tempo and pitch…", w, false, Msg.OpenTempoPitch { fit: false }) }
             if stretch == 2 { item(mut v, "fit", "Fit to the song", w, false, Msg.OpenTempoPitch { fit: true }) }
+            if one_recording(m) { item(mut v, "hear", "Turn into notes…", w, false, Msg.Hear { action: .Open }) }
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
+            if touching { item(mut v, "crossfade", if m.blends_picked() { "Remove crossfade" } else { "Crossfade" }, w, false, Msg.Crossfade) }
+            item(mut v, "bounce", "Bounce in place", w, false, Msg.Render { msg: .Bounce })
             if !m.picked.is_empty() { item(mut v, "to-launcher", "Copy to launcher", w, false, Msg.Launcher { act: .CopyClips }) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
@@ -300,12 +324,14 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
     let group = t.kind == session.GROUP
     let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
-    let rows: f64 = 5.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
+    let renders = render_rows(m, id)
+    let rows: f64 = 6.0 + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        item(mut v, "automation", if m.autos_of(id).is_empty() || m.is_folded(id) { "Show automation" } else { "Hide automation" }, w, false, Msg.ToggleTrackAutos { id })
         item(mut v, "send", "Send as a file…", w, false, Msg.Tracks { msg: .Send })
         if t.kind == session.TRACK {
             item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })
@@ -314,6 +340,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
         if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
         if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }
+        for i in 0..renders.len() { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "render", renders[i].0, w, false, Msg.Render { msg: renders[i].1 }) } }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
                 let colour = (half * 6 + i).to_u32()
@@ -330,7 +357,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 37] = [
+    let rows: [(str, str); 38] = [
+        ("Ctrl+K", "Find any command, track, clip or audio file"),
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),

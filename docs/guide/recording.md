@@ -32,6 +32,19 @@ instead of shortcuts; **Esc** gives the shortcuts back.
 If recordings come late against the song, use the panel's button to measure the delay.
 The loop is off while sound is recorded.
 
+## Hear yourself while you play
+
+Click **Hear yourself** in the Recording panel to hear the input through the effects, level and pan of the armed track.
+
+- **Use headphones.** Through speakers, a microphone hears itself and howls. That is why this is off until you
+  switch it on, and off again whenever an input is opened. If your audio interface already plays the input to you,
+  turn that off or leave this off, or you hear yourself twice.
+- The recording stays without effects, so you can change them later.
+- The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
+- A limiter or saturator anywhere in the song adds a little to it. The panel names them, and **Leave out** plays the song
+  without them while you hear yourself. Without its limiter, the song can be louder and distort. Exports always have them.
+- You hear nothing while the track is muted or another one is soloed.
+
 ## Both at once
 
 Arm one instrument track and one audio track. **Record** then writes a clip on each of them, and one undo

@@ -5,7 +5,9 @@ on its own for a bar. You'll have a 12-second WAV to share.
 
 | I want to… | Read |
 | --- | --- |
+| Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Bring in a recording or use it again | [Files and formats](files.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
 | Try loops against the song | [Launching loops](launcher.md) |
@@ -13,6 +15,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Play an instrument by hand | [Play an instrument](playing.md) |
 | Record what you play or sing | [Record notes and sound](recording.md) |
 | Balance the tracks | [Mixing](mixing.md) |
+| Fade a track, or make an effect change over time | [Automation](automation.md) |
 | Make a WAV | [Export](export.md) |
 | Make a mix even and loud enough to publish | [Finish for release](finish.md) |
 | Keep a song safe | [Saving and backups](storage.md) |
@@ -81,11 +84,12 @@ fade away at the end. Press **Space** again to pause.
 
 ## 5. Take it with you · 1 minute
 
-Click **Export WAV** at the top right. Open **Bloodline mix.wav** in your browser's downloads.
+Click **Export…** at the top right, then **Export**. Open **Bloodline mix.wav** in your browser's downloads.
 Keep that mix and your original loops together. The WAV contains the sound of the whole song.
 You can't reopen it as separate editable clips.
 
 ## What you can do today
 
 You can arrange and mix recorded audio, record a microphone, and write, play and record notes for
-the built-in instruments. You can't use instrument or effect plugins yet.
+the built-in instruments. With the Bloodline Companion app on Windows you can also use your VST3 effects and
+instruments. VST3 instruments play note clips; you can't play them live yet.

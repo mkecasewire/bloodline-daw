@@ -158,6 +158,24 @@ if (rude) {
   step('a plugin that crashes or hangs does not disturb the others')
 }
 
+// The instrument next to it says exactly when its keys are down.
+const keys = list.plugins.find((p) => p.name === 'Keys')
+if (keys) {
+  assert.ok(companion.notes && keys.instrument)
+  const { plugin: number } = await companion.open(keys.id, 48000)
+  const silence = new Float32Array(2000)
+  const press = (notes) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes })
+  const { left } = await press([{ at: 100, key: 64, velocity: 0.5 }, { at: 700, key: 32, velocity: 1 }, { at: 1500, key: 64, velocity: 0 }])
+  assert.deepEqual([99, 100, 699, 700, 1499, 1500, 1999].map((i) => left[i]), [0, 0.25, 0.25, 0.5, 0.5, 0.25, 0.25])
+  assert.equal((await press([])).left[0], 0.25)
+  await companion.reset(number)
+  assert.equal((await press([])).left[0], 0)
+  for (const wrong of [[{ at: 2000, key: 1, velocity: 1 }], [{ at: 0, key: 128, velocity: 1 }], [{ at: 5, key: 1, velocity: 1 }, { at: 4, key: 1, velocity: 0 }], [{ at: 0, key: 1, velocity: NaN }]])
+    await assert.rejects(press(wrong), /not right/)
+  await companion.close(number)
+  step('an instrument plays notes on their exact frames')
+}
+
 await companion.close(second.plugin)
 await assert.rejects(play(second.plugin), /not open/)
 companion.end()

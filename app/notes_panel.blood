@@ -1,4 +1,5 @@
-/// The notes panel: the note editor under the arrangement, joined to one note clip.
+/// The notes panel: the note editor under the arrangement, joined to one note clip, or under the launcher, joined to a
+/// cell. The time of a cell begins at 0.
 ///
 /// The editor works on a copy of the clip's notes. Each finished gesture goes to the session as one undo step, and every
 /// other change of the project, such as undo, is shown by `sync_notes`.
@@ -12,6 +13,9 @@ priv const NOTES_LOW_H: f64 = 306.0
 pub struct NotesPanel {
     pub clip: u32
     pub roll: Roll
+    /// The clip is that of a cell, and where its notes are pasted while it does not play.
+    priv cell: bool = false
+    priv marker: f64 = 0.0
     // The revision of the project it shows; 0 for none yet.
     priv seen: u64 = 0
     // The selected note clips it shows, if its own is one of them.
@@ -21,7 +25,8 @@ pub struct NotesPanel {
 
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
 pub fn Model.notes_h(m: Model) -> f64 {
-    if m.notes.is_none() || m.mixer || m.launch.open { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
+    let shows = m.notes is .Some(n) && !m.mixer && n.cell == m.launch.open
+    if !shows { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
 }
 
 priv fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
@@ -48,12 +53,35 @@ pub fn Model.open_notes(mut m: Model, clip: u32) {
     m.on_track = false
     m.range = .None
     if !m.is_picked(id) { m.picked = [id] }
+    m.turn_notes(id, false)
+}
+
+/// Opens the notes of a cell, by the id of its clip, under the launcher.
+pub fn Model.open_cell_notes(mut m: Model, clip: u32) {
+    let track = if m.song.cell_of(clip) is .Some(c) { c.track } else { return }
+    m.dock = .None
+    m.rec.open = false
+    m.track = .Some(track)
+    m.on_track = false
+    m.picked.clear()
+    m.turn_notes(clip, true)
+    // The grid has become lower.
+    m.list_grid()
+    m.launch.grid.reveal()
+}
+
+/// Lets the next press in the editor draw a note.
+pub fn Model.draw_notes_next(mut m: Model) { m.with_notes { mut n => n.roll.drawing = true } }
+
+priv fn Model.turn_notes(mut m: Model, id: u32, cell: bool) {
     if m.notes.is_none() {
         let home = ui.Id.root().child("root").child("page").child("notes").child("body")
         m.notes = .Some(NotesPanel { clip: id, roll: Roll.new(home, m.w, 0.0) })
     }
     m.with_notes { mut n =>
         n.turn_to(id)
+        n.cell = cell
+        n.marker = 0.0
         n.focused = false
     }
     m.sync_notes()
@@ -107,7 +135,7 @@ pub fn Model.new_notes(mut m: Model, track: u32) {
     }
     m.song.commit()
     m.open_notes(clip)
-    m.with_notes { mut n => n.roll.drawing = true }
+    m.draw_notes_next()
 }
 
 priv fn add_notes(mut m: Model, on: u32, from: f64, to: f64) -> Option<u32> {
@@ -132,7 +160,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
-    if msg is .Mark { x, free } { m.mark(n.roll.marked(x, free)) }
+    if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     let out = on_roll(mut n.roll, move msg, move cmds)
@@ -151,7 +179,11 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
 pub fn Model.sync_notes(mut m: Model) {
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return }
-    if m.dock.is_some() || m.rec.open { return }
+    if m.dock.is_some() || m.rec.open || (n.cell && !m.launch.open) { return }
+    if n.cell {
+        if m.sync_cell(mut n) { m.notes = .Some(move n) }
+        return
+    }
     let shown = [id for id in m.picked if m.song.clip_notes(id).is_some()]
     if !shown.contains(n.clip) {
         if m.drag.is_none() && !shown.is_empty() { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
@@ -176,6 +208,32 @@ pub fn Model.sync_notes(mut m: Model) {
     n.roll.marker = m.marker
     n.roll.playing = m.clock.playing
     m.notes = .Some(move n)
+}
+
+// False when the cell is gone.
+priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
+    let .Some(c) = m.song.cell_of(n.clip) else { return false }
+    let .Some(x) = c.clip else { return false }
+    let .Some(xs) = m.song.clip_notes(n.clip) else { return false }
+    let h = (if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }) - 1.0 - TABS_H
+    if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
+    if n.seen != m.song.revision() {
+        n.roll.name = x.name.clone()
+        n.roll.colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
+        n.roll.beats_per_bar = m.song.project().beats_per_bar
+        n.roll.clip = n.clip
+        n.roll.clips = []
+        n.shown = []
+        if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
+        n.roll.settle()
+        n.seen = m.song.revision()
+    }
+    let p = m.playing(c.track)
+    let on = p.now == n.clip.to_f64()
+    n.roll.playhead = if on { .Some(p.progress * x.dur) } else { .None }
+    n.roll.marker = n.marker
+    n.roll.playing = on && m.clock.playing
+    true
 }
 
 priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
@@ -221,7 +279,7 @@ pub fn Model.wheel_notes(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u
 pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
     if m.notes_h() == 0.0 { return }
     let .Some(n) = m.notes else { return }
-    let track = if m.song.clip(n.clip) is .Some(c) { c.track } else { return }
+    let track = if m.song.clip(n.clip) is .Some(c) { c.track } else if m.song.cell_of(n.clip) is .Some(c) { c.track } else { return }
     let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
     let bg = fill(mut v, PANEL)
     v.col("notes", ui.Box { h: px(m.notes_h()), style: bg }) { mut v =>
@@ -233,7 +291,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             block(mut v, 0.0, 0.0, FILES_W - 1.0, TABS_H, track_colour(n.roll.colour))
             write(mut v, name, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             group(mut v, "views") { mut v =>
-                button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip)
+                if !n.cell { button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip) }
                 button(mut v, "instrument", "Instrument", .Plain, 100.0, 21.0, true, Msg.Instrument { msg: .Open { track } })
                 button(mut v, "effects", "Effects", .Plain, 90.0, 21.0, true, Msg.ShowEffects { track })
                 button(mut v, "notes", "Notes", .On, 90.0, 21.0, true, Msg.Hover { grab: .None })
@@ -241,6 +299,6 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
         }
-        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll) }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll, !n.cell) }
     }
 }

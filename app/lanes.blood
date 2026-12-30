@@ -55,6 +55,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let peaks: Vec<session.Peak> = []
     let names: Vec<(str, f64, f64, f64, bool, bool)> = []
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
+    let blends = m.song.crossfades()
     for row in rows {
         if !row_visible(row, h) { continue }
         let y = row.y
@@ -78,7 +79,16 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 let from = std.f64.max(x0, 0.0) + 5.0
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
-                let (a, b) = fade_ends(m, c)
+                let (a, b) = fade_ends(m, c, blends)
+                // Each clip of a crossfade is heard beyond the edge, so the two lines cross.
+                for x in blends {
+                    if c.cross_out == 0.0 { break }
+                    if x.left != c.id { continue }
+                    let from = b
+                    let to = m.x_of(c.end(p.bpm) + session.seconds_to_beats(x.after, p.bpm))
+                    fades.push((from, y + CLIP_HEAD_H + 1.0, to, y + tall - 1.0, false))
+                    fades.push((from, y + tall - 1.0, to, y + CLIP_HEAD_H + 1.0, false))
+                }
                 if c.fade_in > 0.0 { fades.push((x0, y + tall - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
                 if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + tall - 1.0, false)) }
                 if active && x1 - x0 >= 36.0 && !m.is_folded(t.id) && !m.has_notes(c) {
@@ -200,12 +210,19 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     block(mut v, from, y + CLIP_HEAD_H, to - from, body, inks.body.with_alpha(alpha))
     let bpm = m.bpm()
     let n = (to - from).to_u64()
-    let into = session.beats_to_seconds(m.beat_at(from + TIMELINE_X) - c.start, bpm)
-    let column = session.beats_to_seconds(1.0 / m.zoom, bpm)
+    let into = c.inside(m.beat_at(from + TIMELINE_X), bpm)
+    let column = c.inside(c.start + 1.0 / m.zoom, bpm)
     paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + std.f64.floor(body / 2.0), body / 2.0 - 2.0, inks.wave, mut peaks)
     paint_notes(mut v, m, c, (from, to), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
     block(mut v, from, y, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_HEAD_H - 1.0, to - from, 1.0, inks.edge)
+    // Dashes under the name until the stretched sound is ready.
+    if m.song.clip_waits(c) {
+        for i in 0..std.f64.ceil((to - from) / 8.0).to_u64() {
+            let x = from + 8.0 * i.to_f64()
+            block(mut v, x, y + CLIP_HEAD_H - 2.0, std.f64.min(5.0, to - x), 2.0, rgb(TEXT))
+        }
+    }
     block(mut v, from, y + tall - 1.0, to - from, 1.0, inks.edge)
     if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
     if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, tall, inks.edge) }
