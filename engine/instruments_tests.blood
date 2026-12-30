@@ -430,3 +430,15 @@ test "playing, moving and muting notes allocates nothing in render" {
     e.stop()
     assert render_without_heap(mut e, 200) == 25_600
 }
+
+test "phase synth exports the same chord in large blocks as in playback" {
+    let chord = [note(3, 3600, 52), note(3, 3600, 60), note(3, 3600, 67)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.PHASEBEND)])
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 6000, 128)
+    assert loudest(song.0) > 0.01 && silent(song.0[5400..])
+    assert song == render(mut b, 6000, 4096)
+}

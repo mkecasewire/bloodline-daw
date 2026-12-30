@@ -142,3 +142,12 @@ test "bad requests leave playback unchanged and stale handles fail" {
         assert !play_render(dead, mut a[0..128], mut b[0..128])
     }
 }
+
+test "phase synth keeps a live note while the pedal is down" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.PHASEBEND, 0) && play_sustain(h, true)
+    assert play_note(h, 60, 0.8) && play_release(h, 60)
+    assert audible(listen(h, 3000)[2400..])
+    assert play_sustain(h, false) && quiet(listen(h, 2000)[1700..])
+    assert play_close(h)
+}

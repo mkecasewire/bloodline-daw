@@ -36,6 +36,7 @@ silent until you choose an instrument again.
   or **Sine** for each oscillator. Pulse width only affects a pulse wave.
   Lower **Cutoff** for a darker sound. The filter envelope changes the tone
   over time. The amplitude envelope changes the loudness.
+- **Phase synth** makes glassy keys, whistling leads and hollow basses by bending a sine. See below.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
@@ -56,6 +57,22 @@ silent until you choose an instrument again.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+
+## Bend a wave with Phase synth
+
+Start with **Pearl keys**. Turn **Mix** left to hear A alone, or right to hear B. Choose **Wave A** and
+**Wave B** before playing. With **Bend A** or **Bend B** at zero you hear a sine. Turn it up to hear a saw,
+square, pulse, double sine or one of three whistles. The whistles squeeze several waves into a single cycle.
+They can sound like a moving filter. High notes get smoother to keep high overtones from folding back.
+
+Try **Detune B** at 7 cents to hear a slow beat or 1200 cents for an octave. **Ring** multiplies the two
+lines for metallic tones. **Noise** replaces some of B with hiss. Set **Vibrato** in cents and its rate in Hz.
+The wheel adds vibrato, and **Pressure** chooses what happens when you press a held key harder.
+
+Use **More** to shape volume, bend and pitch separately. Each has six steps. Set the time to reach each
+value in seconds. The fifth value holds until you let go, then the sixth step starts immediately. Volume
+always ends at silence. The bend values multiply the two bend controls. Pitch values are in semitones.
+For a soft start and a bright finish, try a bend of 0.1 on step one and 1 on step five.
 
 ## Play winds and brass
 

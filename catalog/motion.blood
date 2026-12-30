@@ -177,6 +177,7 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
         WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
+        PHASEBEND => (param >= PHASE_BEND_A && param <= PHASE_RATE) || param == PHASE_LEVEL
         WINDS => (param >= WINDS_BREATH && param <= WINDS_VIBRATO) || param == WINDS_LEVEL
         _ => false
     }
