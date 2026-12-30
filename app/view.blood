@@ -61,6 +61,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
     v.stack("lines", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         v.decorative()
         let end = m.h - STATUS_H - m.detail_h()
+        draw_step_place(mut v, m)
         if m.launch.open {
             block(mut v, FILES_W - 1.0, BAR_H, 1.0, m.launcher_h(), rgb(RULE))
             draw_drop(mut v, m)
@@ -119,7 +120,9 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
         let left = if m.shows_news() { NEWS_X } else { 12.0 }
-        write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, 4.0, m.w - 188.0 - left, 15.0, DARK, font)
+        let right = if m.stretching > 0 { 338.0 } else { 188.0 }
+        write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, 4.0, m.w - right - left, 15.0, DARK, font)
+        if m.stretching > 0 { write(mut v, "Stretching ${counted(m.stretching, "clip")}", m.w - 322.0, 4.0, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         write(mut v, sound_text(m.host), m.w - 172.0, 4.0, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right))
         // Text painted after a control does not show.
         if m.shows_news() { news_buttons(mut v) }
@@ -134,6 +137,7 @@ priv fn sound_text(h: Host) -> str {
 /// The left side of the status bar: a message, or what the pointer can do here.
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
+    if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }

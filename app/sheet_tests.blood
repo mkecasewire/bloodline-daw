@@ -244,7 +244,7 @@ test "project, track and selected note clips menus export sheet music and preser
     // 1. Project menu
     r.m.menu = .Project
     r.redraw()
-    assert r.controls("Export sheet music").len() == 1
+    assert r.listed("Export sheet music")
     let p_btn = r.control("Export sheet music")
     r.click(0, p_btn.0 + 20.0, p_btn.1 + 10.0)
     assert r.m.effects == [(168, 0.0)]
@@ -255,11 +255,11 @@ test "project, track and selected note clips menus export sheet music and preser
     let audio_track = r.m.song.project().tracks[0].id
     r.m.menu = .Track { id: audio_track }
     r.redraw()
-    assert r.controls("Export sheet music").is_empty()
+    assert !r.listed("Export sheet music")
 
     r.m.menu = .Track { id: lead_track }
     r.redraw()
-    assert r.controls("Export sheet music").len() == 1
+    assert r.listed("Export sheet music")
     let t_btn = r.control("Export sheet music")
     r.click(0, t_btn.0 + 20.0, t_btn.1 + 10.0)
     assert r.m.effects == [(168, 0.0), (168, 1.0)]
@@ -270,7 +270,7 @@ test "project, track and selected note clips menus export sheet music and preser
     r.m.picked = [bass_clip]
     r.m.menu = .Lane { x: 400.0, y: 200.0 }
     r.redraw()
-    assert r.controls("Export sheet music").len() == 1
+    assert r.listed("Export sheet music")
     let c_btn = r.control("Export sheet music")
     r.click(0, c_btn.0 + 20.0, c_btn.1 + 10.0)
     assert r.m.effects == [(168, 0.0), (168, 1.0), (168, 2.0)]

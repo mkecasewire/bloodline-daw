@@ -36,9 +36,10 @@ async function until(expected, probe) {
   do {
     try {
       const notice = await page.run('document.querySelector("#error")?.textContent')
-      // The test microphone is silent between its beeps, and the app rightly mentions it.
+      // The test microphone is silent between its beeps, and the app rightly mentions it. So it does if the computer that
+      // runs this has no sound output, which Chrome plays on without.
       // The plugins of the imported set do not exist, and it says so too.
-      if (notice && !/completely silent|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
+      if (notice && !/completely silent|has no sound output|Lantern Synth, Tape Room/.test(notice)) throw Error('The app reported: ' + notice)
       if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
       const value = await probe()
       if (value) return value
@@ -166,6 +167,7 @@ async function writeParts() {
 
 async function melody() {
   await click('Project menu')
+  await click('Play and write')
   await click('Ideas')
   for (const part of ['Drums', 'Chords', 'Bass']) await click(part)
   await click('Add to song')
@@ -352,6 +354,7 @@ async function drumSteps() {
   await click('Drums menu')
   await key('Escape')
   await click('Project menu')
+  await click('Play and write')
   await click('Drum steps')
   for (const step of [1, 5, 9, 13]) await click(`Kick step ${step} · 0%`)
   await click('Add to song')
@@ -393,6 +396,7 @@ async function captureCells() {
   // On the name strip of the first bass clip, in bars 5 to 8.
   await press(LANES_X + 300, lane.y + 2)
   await key('F10', SHIFT)
+  await click('Edit')
   await click('Copy to launcher')
   await key('Home')
   await key('g')
@@ -408,6 +412,7 @@ async function captureCells() {
 
 async function freeze() {
   await click('Keys menu')
+  await click('Freeze and flatten')
   await click('Freeze')
   await stored('a frozen track', p => p.tracks.find(t => t.name === 'Keys').frozen)
 }
@@ -464,6 +469,7 @@ async function changeSet() {
   await stored('another note', (p, notes) => notes === before + 1)
   await click('Close')
   await click('snare menu')
+  await click('Freeze and flatten')
   await click('Freeze')
   await stored('a frozen track', p => p.tracks.some(t => t.name === 'snare' && t.frozen))
 }
@@ -497,11 +503,13 @@ try {
   }
 } catch (error) {
   await mkdir(output, { recursive: true })
-  await writeFile(join(output, 'failure.png'), await page.picture())
-  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
   console.error(`${step?.name}: ${error.message}. See ${output}`)
   console.error(page.log.slice(-15).join('\n'))
   process.exitCode = 1
+  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
+  // A page that has frozen gives no picture.
+  const picture = await page.picture().catch(() => null)
+  if (picture) await writeFile(join(output, 'failure.png'), picture)
 } finally {
   await page.close()
   server.close()

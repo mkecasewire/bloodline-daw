@@ -99,13 +99,37 @@ test('a shortcut is changed with the keyboard and kept after a reload', async ({
   await expect(page.getByRole('button', { name: 'Change the keys of Mixer or arrangement, now Ctrl+Shift+B' })).toBeAttached()
 })
 
-test('Tab goes round the page and back, and every control has a name', async ({ page }) => {
+test('the arrow keys go through the groups of a menu', async ({ page }) => {
+  await keys(page, 'Alt+Shift+t')
+  await run(page, 'New note clip')
+  await keys(page, 'Escape', 'Shift+F10', 'ArrowUp')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Takes')
+  for (let i = 0; i < 5; i++) await keys(page, 'ArrowUp')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
+  await keys(page, 'ArrowRight')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Rename')
+  await keys(page, 'ArrowDown', 'ArrowDown')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Join')
+  await keys(page, 'Enter')
+  await heard(page, 'Select two clips first.')
+  await keys(page, 'ArrowLeft')
+  await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
+  await keys(page, 'ArrowRight', 'ArrowDown', 'Enter')
+  await expect(page.getByRole('button', { name: 'Repeat', exact: true })).toBeAttached()
+})
+
+test('Tab goes round the page and back, and every control has a name', async ({ page, browserName }) => {
   await keys(page, 'Alt+Shift+T')
   await run(page, 'New note clip')
   await keys(page, 'Escape', 'Escape')
   const seen = []
+  // From the last control people get to the browser's own buttons. Playwright's Firefox stays there, on any page.
+  let stays = false
   for (let i = 0; i < 150; i++) {
+    await page.evaluate(() => (globalThis.before = document.activeElement))
     await keys(page, 'Tab')
+    stays = browserName === 'firefox' && (await page.evaluate(() => before === document.activeElement && before !== document.body))
+    if (stays) break
     const name = await page.evaluate(() => {
       const e = document.activeElement
       return e === document.body ? 'page' : e.ariaLabel || e.textContent.trim() || `no name: ${e.outerHTML.slice(0, 200)}`
@@ -115,11 +139,11 @@ test('Tab goes round the page and back, and every control has a name', async ({ 
   }
   expect(seen.filter((name) => name.startsWith('no name'))).toEqual([])
   expect(seen.length).toBeGreaterThan(30)
-  expect(seen.length).toBeLessThan(150)
+  expect(seen.length, seen.join(' | ')).toBeLessThan(150)
   // And back the same way.
-  await keys(page, 'Tab', 'Tab', 'Shift+Tab')
+  await keys(page, ...(stays ? ['Shift+Tab'] : ['Tab', 'Tab', 'Shift+Tab']))
   const name = await page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.textContent.trim())
-  expect(name).toBe(seen[1])
+  expect(name).toBe(seen.at(stays ? -2 : 1))
 })
 
 test('a fade is drawn with the keyboard only', async ({ page }) => {

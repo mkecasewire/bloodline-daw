@@ -87,7 +87,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
    is behind the loop, it starts there and does not go round.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
-To hear another take, right-click the clip and choose **Play take 2 of 5**, or close the
+To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
 Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
 ## Record into the launcher
@@ -99,7 +99,7 @@ With the launcher open, **Record** writes into its cells instead of the song, an
 
 Pick the best part of each take and let them play as one.
 
-1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Show takes**.
+1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Takes › Show takes**.
    Each take gets a lane below the track. What plays is bright, the rest is pale.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
@@ -113,7 +113,7 @@ go back to your choice. It changes nothing in your song and is never part of an 
 Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
 A note that crosses an edge ends there, and a note that began before the part is not played.
 
-When you are happy, right-click the clip and choose **Keep only what plays**. The lanes go and the parts stay as ordinary
+When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges.
 
 ## Hear yourself while you play
@@ -174,7 +174,7 @@ Bloodline uses the browser's estimate.
 
 ## Tune before recording
 
-Choose **Tuner** from the project menu and allow microphone access. Play one
+Choose **Play and write › Tuner** from the project menu and allow microphone access. Play one
 steady note. **Chromatic** finds the nearest note. Pick Guitar, Bass, Ukulele,
 Violin or Drop D to see the nearest open string instead. If the display says
 **Flat**, tune up. For **Sharp**, tune down. Aim for **In tune**.

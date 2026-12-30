@@ -140,6 +140,9 @@ The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed
 After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.
 
+`node tools/no_sound_check.mjs` presses Play on a computer without a sound output and reads what the app says. In Firefox with
+PulseAudio installed but not running, it then adds an output and waits for the sound.
+
 ## Let a robot use the app
 
 After building, `node tools/restless.mjs --minutes 10 --seed 1` clicks, drags, types, drops files, undoes, saves and

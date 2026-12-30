@@ -46,7 +46,7 @@ mute and effects to change them together.
    below the tracks. Open the return’s effects and choose **+ Add**, then
    **Reverb**. Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
-   **Send to…** in the track menu. Start low. The send follows the track fader,
+   **Send and delay › Send to…** in the track menu. Start low. The send follows the track fader,
    so turning down the track also reduces what reaches the reverb. Click the
    send's level and choose **Before the fader** to keep it as it is, even with
    the fader all the way down. **Mute** still silences it.
@@ -62,7 +62,7 @@ its sends. In a short window, open the sends with the button showing their count
 
 ## Move a track a little earlier or later
 
-Choose **Track delay…** in the menu of a track, group or return. Type
+Choose **Send and delay › Track delay…** in the menu of a track, group or return. Type
 milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
 all other tracks wait for it. Exports, single tracks and frozen tracks have
 the same timing. The mixer shows a delay beside where the track goes.
@@ -282,7 +282,7 @@ the voice sings, without a compressor. [More about movement](automation.md)
 
 ## Bring a sung line in tune
 
-Right-click a clip with one voice and choose **Correct pitch…**. Grey bars show the notes as sung,
+Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
 blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
 old sound back.
 
@@ -296,7 +296,7 @@ Chords, drums and several voices at once cannot be corrected. Bloodline says so 
 ## Freeze a track
 
 A long chain of effects makes the computer work hard. Open the track menu and choose
-**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+**Freeze and flatten › Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
 The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
 brings all of them back. A group menu has **Freeze its tracks**.
 
@@ -304,9 +304,9 @@ After a tempo change a frozen track plays its clips and effects again and stays 
 Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
 under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 
-**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+**Freeze and flatten › Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
 audio for good. To do this with some clips only, select them, open the clip menu and choose
-**Bounce in place**. **Undo** takes back each of these.
+**Edit › Bounce in place**. **Undo** takes back each of these.
 
 ## Measure the mix
 
@@ -327,7 +327,7 @@ Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](fi
 
 ## Check the mix
 
-Choose **Check the mix** in the project menu. Bloodline listens to the whole song and to each
+Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
 track, then lists what could be a problem, such as clipping, clicks at a clip edge, hum, or bass
 that gets lost in mono. Each line says what you can try.
 
@@ -336,7 +336,7 @@ change the song, click **Check again**. These are hints. Your ears decide.
 
 ## Match a song
 
-Open the project menu and choose **Match a song…** to bring your mix closer to a built-in
+Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
 computer. The song file is only measured on your computer and is never stored or added to
 the project. Choose an **Amount** and press **Start** to see what differs in plain words

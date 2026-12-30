@@ -65,6 +65,8 @@ pub struct Recorder {
     /// The beats of the loop that notes being placed went round, when that is not the loop of the song now.
     pub round: Option<(f64, f64)> = .None
     pub since: u64 = 0
+    /// Where to play from as soon as the take is placed, in seconds, if Play was pressed while it was being saved.
+    pub then: Option<f64> = .None
     pub hear: Hearing = Hearing {}
     /// Sound of the song that the host has been told to get ready.
     pub told: Vec<SongSource> = []
@@ -209,7 +211,7 @@ pub fn Model.record(mut m: Model) {
 /// Stops the song and the recording. The host answers with `app_take`.
 pub fn Model.finish_take(mut m: Model) {
     // Asked again while saving, the host tries again if it ran out of memory.
-    if !(m.rec.stage is .Saving) { m.close_notes() }
+    if !(m.rec.stage is .Saving) { m.close_notes(); m.rec.then = .None }
     m.rec.stage = .Saving
     m.place(m.position(), false)
     m.ask(STOP, 0.0)
@@ -243,6 +245,7 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
     m.cancel_drag()
     m.rec.stage = .Idle
+    if std.mem.replace(mut m.rec.then, .None) is .Some(at) { play(mut m, at) }
     m.tell_late()
     m.tell_clicks()
     m.stale = true

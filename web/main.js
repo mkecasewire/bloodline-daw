@@ -39,8 +39,10 @@ import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems, createSession } from './problems.js'
 import { watchSound } from './devices.js'
+import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
+import { outputDelay } from './output-time.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
@@ -51,7 +53,7 @@ import { openSettings } from './settings.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
-import { createStretches } from './stretches.js'
+import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
@@ -449,7 +451,23 @@ const audio = createAudio({
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
 })
-const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
+let stretchModule
+const stretches = createStretches({
+  app: stretchCalls(), store, audio, report: show, room: () => workersFor(songPlaying),
+  wasm: () => (stretchModule ??= loadStretch()),
+})
+
+/** Compiled once, for all workers. */
+async function loadStretch() {
+  try {
+    const response = await fetch(new URL('./stretch.wasm', import.meta.url))
+    if (!response.ok) throw Error(`stretch.wasm could not be loaded (${response.status})`)
+    return await WebAssembly.compile(await response.arrayBuffer())
+  } catch (error) {
+    stretchModule = undefined
+    throw error
+  }
+}
 
 // A trap outside the frame callback (wheel, transport, etc.) can also reach the window.
 function markTrap(event) {
@@ -586,7 +604,7 @@ async function startAlign() {
       if (data.done && Array.isArray(data.results)) {
         const results = data.results
         const resIds = Uint32Array.from(results.map((r) => r.id >>> 0))
-        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : 0)))
+        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : r.several ? 2 : 0)))
         const resOff = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.offsetS) ? r.offsetS : 0)))
         const resConf = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.confidence) ? r.confidence : 0)))
         const resFlip = Uint32Array.from(results.map((r) => (r.flipped ? 1 : 0)))
@@ -826,13 +844,24 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
   audio.resume()
   if (ui) settle(reopenInput())
 })
+const advice = createAdvice({
+  outputs: output.count,
+  say: (text) => trouble('silence', text),
+  busy: () => !!take,
+  renew(rate) {
+    const going = songPlaying
+    audio.renew(rate)
+    // The person has just plugged something in or pressed Play, so nothing has to be explained.
+    trouble('sound', '')
+    if (going) playSong(songPosition)
+  },
+})
 watchSound({
   context: () => audio.opened(),
   active: () => songPlaying || !!take || cellTake.active(),
   onQuiet() {
-    // This is said here, in one sentence and without a dialog.
+    // `advice` says why, in one sentence and without a dialog.
     problems.playing(false)
-    trouble('sound', 'The sound stands still. Bloodline is waiting for the audio device. If it stays silent, click the page.')
     // The playhead waits too. A take ends only if it goes on like this.
     if (!take) ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
@@ -842,12 +871,14 @@ watchSound({
   onSlept() {
     livePlay.releaseAll()
     if (!songPlaying && !take) return
-    trouble('sound', SLEPT, true)
+    // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
+    if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
     recorder?.interrupt('Recording stopped because the computer slept.')
     audio.stop()
     ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
   },
+  onCheck: advice.check,
   onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
 })
 // The browser asks only when the page says so.
@@ -1045,14 +1076,17 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
-      songPlaying = true
-      refreshReload()
       problems.step('play')
-      return audio.play(argument)
+      advice.retry(audio.opened())
+      if (stretches.busy()) stretches.sync()
+      return playSong(argument)
     case EFFECT.stop:
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      // While the sound stands still, the engine does not say so.
+      songPlaying = false
+      refreshReload()
       if (cellTake.active()) return cellTake.halt()
       if (liveTake.active() && !take) {
         // The app has placed the notes already.
@@ -1095,6 +1129,7 @@ function perform(effect, argument) {
       forceWhole = true
       return audio.planChanged()
     case EFFECT.seek:
+      if (stretches.busy()) stretches.sync()
       return audio.seek(argument)
     case FOLDERS.importFolder: return media.choose()
     case FOLDERS.stopImport: return media.stop()
@@ -1361,6 +1396,12 @@ function renewed() {
   songSources()
 }
 
+function playSong(at) {
+  songPlaying = true
+  refreshReload()
+  audio.play(at)
+}
+
 function sendOutputs({ state, chosen, names }) {
   if (!ui || appFailed) return
   const { exports, handle } = ui
@@ -1454,10 +1495,8 @@ function stretchCalls() {
   }
   return {
     ready: () => read('app_stretches', Uint32Array),
-    next() {
-      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones, from, dur }
-    },
+    next: () => stretchRows(read('app_stretch_next', Float64Array)),
+    started: (id, frames) => woken(ui.exports.app_stretch_started(ui.handle, id, frames)),
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
   }
@@ -1485,11 +1524,13 @@ function syncPlugins() {
   settle(plugins.find())
 }
 
-/** The plan once all audio is stretched and every track with plugins is processed. */
-async function finishedPlan() {
-  if (stretches.busy()) {
+/** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
+async function finishedPlan({ silent = false } = {}) {
+  const what = silent ? 'clips' : 'heard'
+  stretches.sync()
+  if (stretches.busy(what)) {
     status('Stretching clips to the tempo…')
-    await stretches.settled()
+    await stretches.settled(what)
     status('')
   }
   syncPlugins()
@@ -1641,7 +1682,7 @@ function onState(state) {
   refreshReload()
   songPosition = position
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
+  film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
@@ -2927,7 +2968,7 @@ async function startExport(settings) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [] })
-    const plan = await finishedPlan()
+    const plan = await finishedPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()
     const wasm = await loadEngine()

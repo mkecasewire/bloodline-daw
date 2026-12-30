@@ -1,5 +1,6 @@
 /// Audio clips that follow the song's tempo or sound at another pitch. The host makes the stretched audio and keeps it
-/// like a sample. Until it is ready, a clip plays the closest audio there is at the speed that keeps it in time.
+/// like a sample. Until it is ready, a clip plays the closest audio there is at the speed that keeps it in time. Of a long
+/// recording only the parts that clips play are stretched.
 namespace session
 
 /// Slowest speed of a clip that follows the tempo.
@@ -10,8 +11,17 @@ pub const MAX_SPEED: f64 = 4.0
 pub const MAX_PITCH: f64 = 24.0
 /// Most pieces of stretched audio in a project. Further clips keep playing at another speed.
 pub const MAX_STRETCHES: u64 = 1000
+// Seconds up to which a recording is stretched as a whole.
+priv const WHOLE_S: f64 = 30.0
+// Parts of longer ones begin and end at multiples of this, so that clips cut from one place share a part.
+priv const PART_S: f64 = 8.0
+// Seconds of a recording around a clip that its part has at least, so that its edges can be dragged a little.
+priv const ROOM_S: f64 = 2.0
+// What clips that are over wait, longer than any song, and those on silent tracks.
+priv const OVER_S: f64 = 10_000_000.0
+priv const SILENT_S: f64 = 100_000_000.0
 
-/// A sample at another speed and pitch: all of it, or a window that is to repeat without a seam. It belongs to the audio,
+/// A sample at another speed and pitch: all of it, a part, or a window that is to repeat without a seam. It belongs to the audio,
 /// so undo leaves it alone.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Stretch {
@@ -24,9 +34,33 @@ pub struct Stretch {
     pub pitch: f64
     /// 0 if it could not be made.
     pub frames: u64
-    /// The window of a loop, in seconds of the sample. The whole sample if `dur` is 0.
+    /// The window of a loop or the part, in seconds of the sample. The whole sample if `dur` is 0.
     pub from: f64 = 0.0
     pub dur: f64 = 0.0
+    /// Whether the window is a part and not a loop.
+    pub part: bool = false
+}
+
+/// Stretched audio that the host has to make.
+@derive(Eq, Show)
+pub struct Wanted {
+    pub what: Stretch
+    /// Where in the sample it is needed first, in seconds.
+    pub at: f64
+    /// Seconds until then. Clips that are over come later than all others, and those on silent tracks later still.
+    pub wait: f64
+    /// Whether something else of the same pitch plays meanwhile. If not, the host may play it before it is complete.
+    pub covered: bool
+}
+
+/// What is left to stretch, the most urgent first.
+pub struct StretchWork {
+    pub list: Vec<Wanted>
+    /// How many clips and cells wait.
+    pub waiting: u64
+    /// How many of them are clips that are heard, and clips on silent tracks.
+    pub heard: u64
+    pub silent: u64
 }
 
 /// Seconds of its source that a clip plays in one second of the song.
@@ -100,7 +134,7 @@ pub fn Session.set_clip_pitch(mut s: Session, id: u32, semitones: f64) -> bool {
 /// All stretched audio there is, and what could not be made. The host keeps the audio of these ids and of no others.
 pub fn Session.stretches(s: Session) -> [Stretch] { s.stretches.view_of() }
 
-priv fn same_sound(a: Stretch, b: Stretch) -> bool { a.sample == b.sample && a.speed == b.speed && a.pitch == b.pitch && a.from == b.from && a.dur == b.dur }
+priv fn same_sound(a: Stretch, b: Stretch) -> bool { a.sample == b.sample && a.speed == b.speed && a.pitch == b.pitch && a.from == b.from && a.dur == b.dur && a.part == b.part }
 
 // What a clip needs, without an id. `.None` if it plays its sample as it is.
 priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: Tempo) -> Option<Stretch> {
@@ -112,7 +146,8 @@ priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: Tempo) -> Option<Stretch> {
 // What a cell needs. One that repeats needs its window as a loop, because audio stretched as a whole does not meet itself.
 priv fn cell_need(lists: Vec<NoteList>, x: CellClip, bpm: Tempo) -> Option<Stretch> {
     let .Some(need) = need_of(lists, clip_of(x, 0, 0.0), bpm) else { return .None }
-    .Some(if x.once { need } else { Stretch { from: x.offset, dur: x.dur, ..need } })
+    // A loop will not do for one that plays once, so it asks for a part. `part_of` finds which.
+    .Some(if x.once { Stretch { part: true, ..need } } else { Stretch { from: x.offset, dur: x.dur, ..need } })
 }
 
 // All that a cell needs, for each tempo it may play at.
@@ -123,23 +158,53 @@ priv fn cell_needs(lists: Vec<NoteList>, p: Project, c: Cell, pace: f64) -> Vec<
     out
 }
 
-// Whether stretched audio holds all that a clip plays. A crossfade reaches beyond the edges of a clip.
-priv fn holds(x: Stretch, c: Clip) -> bool {
-    x.dur == 0.0 || (c.cross_in == 0.0 && c.cross_out == 0.0 && c.offset >= x.from - SLACK_S && c.offset + c.dur <= x.from + x.dur + SLACK_S)
+// The seconds of its sample, which has `seconds`, that a clip plays, with its crossfades.
+priv fn reach_of(c: Clip, speed: f64, seconds: f64) -> (f64, f64) {
+    (std.f64.max(0.0, c.offset - c.cross_in * speed), std.f64.min(seconds, c.offset + c.dur + c.cross_out * speed))
 }
 
+priv fn length_of_sample(samples: Vec<Sample>, id: u32) -> f64 {
+    if sample_index(samples, id) is .Some(i) { samples[i].seconds() } else { 0.0 }
+}
+
+// What a clip needs of a long recording: the part it plays, with some room.
+priv fn part_of(samples: Vec<Sample>, c: Clip, need: Stretch) -> Stretch {
+    let seconds = length_of_sample(samples, c.sample)
+    if need.dur != 0.0 { return need }
+    if seconds <= WHOLE_S { return Stretch { part: false, ..need } }
+    let (low, high) = reach_of(c, need.speed, seconds)
+    let from = std.f64.floor(std.f64.max(0.0, low - ROOM_S) / PART_S) * PART_S
+    part_between(need, from, std.f64.min(seconds, std.f64.ceil((high + ROOM_S) / PART_S) * PART_S), seconds)
+}
+
+// The part between two places, or the whole sample if that is all of it.
+priv fn part_between(x: Stretch, from: f64, to: f64, seconds: f64) -> Stretch {
+    if from <= 0.0 && to >= seconds { Stretch { from: 0.0, dur: 0.0, part: false, ..x } } else { Stretch { from, dur: to - from, part: true, ..x } }
+}
+
+// Whether stretched audio holds all that a clip plays. A crossfade reaches beyond the edges of a clip, where a loop has
+// something else.
+priv fn holds(samples: Vec<Sample>, x: Stretch, c: Clip, speed: f64) -> bool {
+    if x.dur == 0.0 { return true }
+    let (low, high) = if x.part { reach_of(c, speed, length_of_sample(samples, c.sample)) } else { (c.offset, c.offset + c.dur) }
+    (x.part || (c.cross_in == 0.0 && c.cross_out == 0.0)) && low >= x.from - SLACK_S && high <= x.from + x.dur + SLACK_S
+}
+
+// Whether two are the same sound, whatever window of it they have.
+priv fn alike(a: Stretch, b: Stretch) -> bool { a.sample == b.sample && a.speed == b.speed && a.pitch == b.pitch }
+
 // Whether stretched audio is what a clip or cell needs. The loop of a cell also serves the clips it was captured to.
-priv fn serves(x: Stretch, need: Stretch, c: Clip) -> bool {
-    same_sound(x, need) || (need.dur == 0.0 && holds(x, c) && same_sound(Stretch { from: 0.0, dur: 0.0, ..x }, need))
+priv fn serves(samples: Vec<Sample>, x: Stretch, need: Stretch, c: Clip) -> bool {
+    if need.dur != 0.0 { same_sound(x, need) } else if need.part && x.dur != 0.0 && !x.part { false } else { alike(x, need) && holds(samples, x, c, need.speed) }
 }
 
 // The audio that comes closest to what a clip needs: that of the same pitch nearest in speed, and of two alike the smallest loop.
 // `.None` for the sample itself, which counts as one at its own speed and pitch.
-priv fn closest(ready: Vec<Stretch>, need: Stretch, c: Clip) -> Option<Stretch> {
+priv fn closest(samples: Vec<Sample>, ready: Vec<Stretch>, need: Stretch, c: Clip) -> Option<Stretch> {
     let best: Option<Stretch> = .None
     let least = if need.pitch == 0.0 { std.f64.max(need.speed, 1.0 / need.speed) } else { std.f64.INFINITY }
     for x in ready {
-        if x.sample != need.sample || x.pitch != need.pitch || x.frames == 0 || !holds(x, c) { continue }
+        if x.sample != need.sample || x.pitch != need.pitch || x.frames == 0 || !holds(samples, x, c, need.speed) { continue }
         let far = std.f64.max(x.speed / need.speed, need.speed / x.speed)
         let better = far == least && x.dur != 0.0 && best is .Some(b) && (b.dur == 0.0 || x.dur < b.dur)
         if far < least || better {
@@ -151,9 +216,9 @@ priv fn closest(ready: Vec<Stretch>, need: Stretch, c: Clip) -> Option<Stretch> 
 }
 
 // The sample a clip plays now, where it begins in it, and at what speed.
-priv fn source_of(ready: Vec<Stretch>, c: Clip, bpm: Tempo) -> (u32, f64, f64) {
+priv fn source_of(samples: Vec<Sample>, ready: Vec<Stretch>, c: Clip, bpm: Tempo) -> (u32, f64, f64) {
     let speed = c.speed(bpm)
-    if is_stretched(c, speed) && closest(ready, Stretch { id: 0, sample: c.sample, speed, pitch: c.pitch, frames: 0 }, c) is .Some(x) {
+    if is_stretched(c, speed) && closest(samples, ready, Stretch { id: 0, sample: c.sample, speed, pitch: c.pitch, frames: 0 }, c) is .Some(x) {
         return (x.id, std.f64.max(0.0, c.offset - x.from) / x.speed, speed / x.speed)
     }
     (c.sample, c.offset, speed)
@@ -162,80 +227,183 @@ priv fn source_of(ready: Vec<Stretch>, c: Clip, bpm: Tempo) -> (u32, f64, f64) {
 /// Whether a clip still waits for its stretched audio, or will never get it, and so sounds higher or lower than it should.
 pub fn Session.clip_waits(s: Session, c: Clip) -> bool {
     let .Some(need) = need_of(s.lists, c, s.p.bpm) else { return false }
-    !s.stretches.view_of().any({ x => x.frames > 0 && serves(x, need, c) })
+    !s.stretches.view_of().any({ x => x.frames > 0 && serves(s.samples, x, need, c) })
+}
+
+// Whether stretched audio that a clip needs still has to be made.
+fn Session.lacks_stretch(s: Session, c: Clip) -> bool {
+    need_of(s.lists, c, s.p.bpm) is .Some(need) && !s.stretches.view_of().any({ x => serves(s.samples, x, need, c) })
+}
+
+// What the plan plays from: all that is ready, and what may be played while it is made.
+fn Session.playable_stretches(s: Session) -> Vec<Stretch> {
+    let out = s.stretches.clone()
+    for w in s.making { if w.what.frames > 0 { out.push(w.what) } }
+    out
 }
 
 /// The same for a cell, by the id of its clip.
 pub fn Session.cell_stretches(s: Session, cell: u32) -> bool {
     let .Some(c) = s.cell_of(cell) else { return false }
-    cell_needs(s.lists, s.p, c, 0.0).view_of().any({ need => !s.stretches.view_of().any({ y => y.frames > 0 && same_sound(y, need) }) })
+    let .Some(x) = c.clip else { return false }
+    cell_needs(s.lists, s.p, c, 0.0).view_of().any({ need => !s.stretches.view_of().any({ y => y.frames > 0 && serves(s.samples, y, need, clip_of(x, 0, 0.0)) }) })
 }
 
-/// The stretched audio that is missing, each once and without an id: first for the clips that are heard, then for those
-/// on silent tracks, and of each the ones that sound next after `beat` first. A cell can be launched at any time, so it
-/// comes with the clips that sound now. None during a gesture.
-pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
-    if s.base.is_some() { return [] }
+// Something that waits for its stretched audio.
+priv struct Waiting {
+    silent: bool
+    cell: bool
+    // Seconds until it sounds.
+    wait: f64
+    at: f64
+    need: Stretch
+    clip: Clip
+}
+
+priv fn Waiting.seconds(w: Waiting) -> f64 { if w.silent { SILENT_S + w.wait } else { w.wait } }
+
+// All that waits: first what is heard, then what is on silent tracks, and of each what sounds next after `beat` first. A
+// cell can be launched at any time, so it comes with the clips that sound now.
+priv fn Session.waiting_stretches(s: Session, beat: f64) -> Vec<Waiting> {
     let loud = heard(s.p, targets(s.p))
     let row: u64 = 0
-    let wanted: Vec<(bool, f64, Stretch)> = []
+    let out: Vec<Waiting> = []
     for c in s.p.clips {
         let .Some(need) = need_of(s.lists, c, s.p.bpm) else { continue }
-        if s.stretches.view_of().any({ x => serves(x, need, c) }) { continue }
+        if s.stretches.view_of().any({ x => serves(s.samples, x, need, c) }) { continue }
         // The clips of a track lie together.
         if row >= loud.len() || s.p.tracks[row].id != c.track { row = track_index(s.p, c.track) ?? loud.len() }
-        let silent = row >= loud.len() || !loud[row]
+        let on = c.start <= beat && beat < c.end(s.p.bpm)
         // Clips that are over come last.
-        let wait = if c.end(s.p.bpm) > beat { std.f64.max(0.0, c.start - beat) } else { 2.0 * MAX_BEATS + c.start }
-        wanted.push((silent, wait, need))
+        let wait = if on { 0.0 } else if c.start > beat { s.p.bpm.between(beat, c.start) } else { OVER_S + c.start }
+        let at = if on { c.offset + s.p.bpm.between(c.start, beat) * need.speed } else { c.offset }
+        out.push(Waiting { silent: row >= loud.len() || !loud[row], cell: false, wait, at, need, clip: c.clone() })
     }
     for c in s.p.cells {
+        let .Some(x) = c.clip else { continue }
         for need in cell_needs(s.lists, s.p, c, s.pace) {
-            if s.stretches.view_of().any({ y => same_sound(y, need) }) { continue }
+            let clip = clip_of(x, 0, 0.0)
+            if s.stretches.view_of().any({ y => serves(s.samples, y, need, clip) }) { continue }
             let row = track_index(s.p, c.track) ?? loud.len()
-            wanted.push((row >= loud.len() || !loud[row], 0.0, need))
+            out.push(Waiting { silent: row >= loud.len() || !loud[row], cell: true, wait: 0.0, at: x.offset, need, clip: move clip })
         }
     }
-    wanted.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
-    let out: Vec<Stretch> = []
-    for (_, _, need) in wanted {
+    out.sort_by { a, b => a.seconds().cmp(b.seconds()) }
+    out
+}
+
+// What to make for all that waits, each once: something in `making` if that will do, or else something new without an id.
+// Parts of one sound that meet become one.
+priv fn Session.plan_stretches(s: Session, waiting: [Waiting], making: [Wanted]) -> Vec<Wanted> {
+    let out: Vec<Wanted> = []
+    for w in waiting {
+        if out.view_of().any({ y => serves(s.samples, y.what, w.need, w.clip) }) { continue }
+        if making.any({ y => serves(s.samples, y.what, w.need, w.clip) }) {
+            for y in making { if serves(s.samples, y.what, w.need, w.clip) {
+                out.push(Wanted { at: w.at, wait: w.seconds(), ..y })
+                break
+            } }
+            continue
+        }
+        let need = part_of(s.samples, w.clip, w.need)
+        let first = out.len()
+        if need.part {
+            let i: u64 = 0
+            while i < out.len() {
+                let y = out[i].what
+                if y.id != 0 || !y.part || !alike(y, need) || y.from > need.from + need.dur || need.from > y.from + y.dur { i += 1; continue }
+                let to = std.f64.max(y.from + y.dur, need.from + need.dur)
+                need = part_between(need, std.f64.min(y.from, need.from), to, length_of_sample(s.samples, need.sample))
+                if first == out.len() {
+                    first = i
+                    i += 1
+                } else {
+                    let _ = out.try_remove(i)
+                }
+                // It may reach another one now.
+                if need.part { i = first + 1 } else { break }
+            }
+        }
+        if first < out.len() { out[first].what = need; continue }
         if s.stretches.len() + out.len() >= MAX_STRETCHES { break }
-        if out.view_of().any({ x => same_sound(x, need) }) { continue }
-        out.push(need)
+        out.push(Wanted { what: need, at: w.at, wait: w.seconds(), covered: s.stretches.view_of().any({ y => y.sample == need.sample && y.pitch == need.pitch && y.frames > 0 }) })
     }
     out
 }
 
+/// The stretched audio that is missing, each once and without an id, the most urgent first. None during a gesture.
+pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
+    if s.base.is_some() { return [] }
+    [w.what for w in s.plan_stretches(s.waiting_stretches(beat), [])]
+}
+
 priv fn needs(s: Session, p: Project, x: Stretch) -> bool {
-    p.clips.view_of().any({ c => c.sample == x.sample && need_of(s.lists, c, p.bpm) is .Some(need) && same_sound(need, x) })
-        || p.cells.view_of().any({ c => c.clip is .Some(y) && y.sample == x.sample && cell_needs(s.lists, p, c, s.pace).view_of().any({ need => same_sound(need, x) }) })
+    p.clips.view_of().any({ c => c.sample == x.sample && need_of(s.lists, c, p.bpm) is .Some(need) && serves(s.samples, x, need, c) })
+        || p.cells.view_of().any({ c => c.clip is .Some(y) && y.sample == x.sample && cell_needs(s.lists, p, c, s.pace).view_of().any({ need => serves(s.samples, x, need, clip_of(y, 0, 0.0)) }) })
 }
 
-/// The stretched audio the host should be making. It stays the same, with its id, until `end_stretch` or until nothing
-/// needs it any more. Ask again after every change: another id, or `.None`, means that the one under way is to be stopped.
-pub fn Session.next_stretch(mut s: Session, beat: f64) -> Option<Stretch> {
-    if s.making is .Some(x) && (needs(s, s.p, x) || (s.base is .Some(b) && needs(s, b, x))) { return .Some(x) }
-    s.making = .None
-    let missing = s.missing_stretches(beat)
-    if missing.is_empty() { return .None }
-    let x = Stretch { id: s.next_sample, ..missing[0] }
-    s.next_sample += 1
-    s.making = .Some(x)
-    .Some(x)
+priv fn Session.is_needed(s: Session, x: Stretch) -> bool { needs(s, s.p, x) || (s.base is .Some(b) && needs(s, b, x)) }
+
+/// The stretched audio the host should be making, up to `most` and the most urgent first, and then whatever else it has begun
+/// that is still needed. Each keeps its id until `end_stretch` or until nothing needs it any more: once it is not listed, the
+/// host throws it away. Ask again after every change and when the playhead jumps. Nothing new comes during a gesture.
+pub fn Session.next_stretches(mut s: Session, beat: f64, most: u64) -> StretchWork {
+    let old = s.making.clone()
+    let kept = [w.clone() for w in old if s.is_needed(w.what)]
+    let work = StretchWork { list: [], waiting: 0, heard: 0, silent: 0 }
+    if s.base.is_none() {
+        let waiting = s.waiting_stretches(beat)
+        for w in waiting {
+            work.waiting += 1
+            if !w.cell { if w.silent { work.silent += 1 } else { work.heard += 1 } }
+        }
+        for w in s.plan_stretches(waiting, kept) {
+            if work.list.len() >= most { break }
+            let next = w
+            if next.what.id == 0 {
+                next.what.id = s.next_sample
+                s.next_sample += 1
+            }
+            work.list.push(next)
+        }
+    }
+    for w in kept { if !work.list.view_of().any({ x => x.what.id == w.what.id }) { work.list.push(w.clone()) } }
+    s.making = work.list.clone()
+    if old.view_of().any({ w => w.what.frames > 0 && !s.making.view_of().any({ x => x.what.id == w.what.id }) }) {
+        s.rev += 1
+        new_material(mut s)
+    }
+    work
 }
 
-/// Says that the audio `next_stretch` asked for is ready, or with 0 frames that it cannot be made. The clips that need it
+/// Says that audio from `next_stretches` can be played although not all of it is made yet; the rest sounds as if nothing had
+/// been stretched. False if nobody wants it any more.
+pub fn Session.start_stretch(mut s: Session, id: u32, frames: u64) -> bool {
+    if frames == 0 || frames > MAX_FRAMES { return false }
+    for w in mut s.making {
+        if w.what.id != id { continue }
+        w.what.frames = frames
+        s.rev += 1
+        new_material(mut s)
+        return true
+    }
+    false
+}
+
+/// Says that audio from `next_stretches` is ready, or with 0 frames that it cannot be made. The clips that need it
 /// play it from now on. False if nobody wants it any more; the host then throws it away.
 pub fn Session.end_stretch(mut s: Session, id: u32, frames: u64) -> bool {
-    let .Some(x) = s.making else { return false }
-    if x.id != id { return false }
-    s.making = .None
-    if frames > MAX_FRAMES || !(needs(s, s.p, x) || (s.base is .Some(b) && needs(s, b, x))) { return false }
-    s.stretches.push(Stretch { frames, ..x })
-    s.rev += 1
-    new_material(mut s)
-    if s.base.is_none() { sweep_stretches(mut s) }
-    true
+    let .Some(i) = s.making.find_index({ w => w.what.id == id }) else { return false }
+    let x = s.making[i].what
+    let _ = s.making.try_remove(i)
+    let wanted = frames <= MAX_FRAMES && s.is_needed(x)
+    if wanted { s.stretches.push(Stretch { frames, ..x }) }
+    if wanted || x.frames > 0 {
+        s.rev += 1
+        new_material(mut s)
+    }
+    if wanted && s.base.is_none() { sweep_stretches(mut s) }
+    wanted
 }
 
 /// Forgets stretched audio that the host has lost, or that is to be tried again. It is missing from then on if a clip
@@ -259,21 +427,21 @@ priv fn resume_stretches(mut s: Session) {
 priv fn sweep_stretches(mut s: Session) {
     if s.stretches.is_empty() { return }
     let kept: Vec<u32> = []
-    // Clips of one sample mostly need the same, unless one of them can play a loop.
+    // Clips of one sample mostly need the same, unless one of them can play a loop or a part.
     let seen: Vec<Stretch> = []
     let loops = s.stretches.view_of().any({ x => x.dur != 0.0 })
     for c in s.p.clips {
         let .Some(need) = need_of(s.lists, c, s.p.bpm) else { continue }
         if !loops && seen.view_of().any({ x => same_sound(x, need) }) { continue }
         seen.push(need)
-        for x in s.stretches { if serves(x, need, c) { kept.push(x.id) } }
-        if closest(s.stretches, need, c) is .Some(x) { kept.push(x.id) }
+        for x in s.stretches { if serves(s.samples, x, need, c) { kept.push(x.id) } }
+        if closest(s.samples, s.stretches, need, c) is .Some(x) { kept.push(x.id) }
     }
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
         for need in cell_needs(s.lists, s.p, c, s.pace) {
-            for y in s.stretches { if same_sound(y, need) { kept.push(y.id) } }
-            if closest(s.stretches, need, clip_of(x, 0, 0.0)) is .Some(y) { kept.push(y.id) }
+            for y in s.stretches { if serves(s.samples, y, need, clip_of(x, 0, 0.0)) { kept.push(y.id) } }
+            if closest(s.samples, s.stretches, need, clip_of(x, 0, 0.0)) is .Some(y) { kept.push(y.id) }
         }
     }
     let n = s.stretches.len()
@@ -294,6 +462,7 @@ priv fn check_stretches(xs: Vec<Stretch>, samples: Vec<Sample>) fails { LoadErro
         check(within(x.speed, MIN_SPEED, MAX_SPEED) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid stretched audio")?
         let .Some(k) = sample_index(samples, x.sample) else { fail LoadError { reason: "invalid stretched audio" } }
         check(x.dur >= 0.0 && within(x.from, 0.0, samples[k].seconds() + SLACK_S) && x.from + x.dur <= samples[k].seconds() + SLACK_S, "invalid stretched audio")?
+        check(!x.part || x.dur > 0.0, "invalid stretched audio")?
         check(x.frames >= 1 && x.frames <= MAX_FRAMES, "invalid stretched audio")?
         check(!xs[0..i].any({ y => same_sound(x, y) }), "invalid stretched audio")?
     }

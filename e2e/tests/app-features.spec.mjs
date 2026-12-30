@@ -1,0 +1,209 @@
+// One short way through each feature of the whole app, in every browser: what people do, and what is stored of it.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { RATE, expect, test, wav } from './page.mjs'
+
+test.use({ viewport: { width: 1440, height: 900 } })
+
+/** Runs in the page before the app: a microphone that hums, and no folder dialog of Chromium's own, which no test can answer. */
+function standIns() {
+  delete globalThis.showDirectoryPicker
+  const contexts = []
+  globalThis.AudioContext = class extends AudioContext {
+    constructor(...args) {
+      super(...args)
+      contexts.push(this)
+    }
+  }
+  const { mediaDevices } = navigator
+  mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm', label: 'Microphone' }]
+  mediaDevices.getUserMedia = async () => {
+    const tone = new OscillatorNode(contexts.at(-1))
+    const out = new MediaStreamAudioDestinationNode(contexts.at(-1), { channelCount: 1 })
+    tone.connect(out)
+    tone.start()
+    return out.stream
+  }
+}
+
+let folder
+test.beforeEach(async ({ page }) => {
+  folder = mkdtempSync(join(tmpdir(), 'bloodline-features-'))
+  await page.addInitScript(standIns)
+  await page.goto('/')
+  await control(page, 'Play (Space)').waitFor({ state: 'attached' })
+})
+test.afterEach(async ({ page }) => {
+  rmSync(folder, { recursive: true, force: true })
+  await expect(page.locator('#error')).toHaveText('')
+})
+
+const control = (page, name) => page.getByRole('button', { name, exact: true }).first()
+const press = (page, name) => control(page, name).click({ force: true })
+
+/** Finds a command by its name, as people do. */
+async function command(page, name) {
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' })
+  await expect(search).toBeFocused()
+  await search.fill(name)
+  await expect(control(page, name)).toBeAttached()
+  await page.keyboard.press('Enter')
+}
+
+/** Does something that asks for a file, and answers with `files`. */
+async function choose(page, act, files) {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), act()])
+  await chooser.setFiles(files)
+}
+
+/** Waits until `check` gives something for the project in the browser's storage, and returns it. */
+async function stored(page, check) {
+  let found
+  await expect.poll(async () => {
+    const project = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => Object.assign(indexedDB.open('bloodline'), { onsuccess: ({ target }) => resolve(target.result), onerror: reject }))
+      const bytes = await new Promise((resolve) => (db.transaction('project').objectStore('project').get('current').onsuccess = ({ target }) => resolve(target.result)))
+      db.close()
+      return bytes && JSON.parse(new TextDecoder().decode(bytes)).project
+    })
+    return !!(found = project && check(project))
+  }).toBe(true)
+  return found
+}
+
+/** Writes a folder with sounds in it and returns its path. */
+function sounds(name, files) {
+  for (const [path, seconds] of Object.entries(files)) {
+    const file = join(folder, name, path)
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, wav(seconds))
+  }
+  return join(folder, name)
+}
+
+const v = (name, value) => `<${name} Value="${value}" />`
+
+test('a Live set comes in with the audio of its folder', async ({ page }) => {
+  const project = sounds('Old Project', { 'Samples/Hum.wav': 2, 'Samples/Other.wav': 1 })
+  const hum = `<FileRef>${v('Path', 'D:/Old Project/Samples/Hum.wav')}${v('OriginalFileSize', 44 + 4 * RATE)}</FileRef>`
+  const clip = `<AudioClip>${v('CurrentStart', 4)}${v('CurrentEnd', 8)}<Loop>${v('LoopStart', 0)}${v('LoopEnd', 2)}${v('LoopOn', false)}</Loop>${v('Name', 'Hum')}${v('IsWarped', false)}<SampleRef>${hum}${v('DefaultDuration', 2 * RATE)}${v('DefaultSampleRate', RATE)}</SampleRef></AudioClip>`
+  const set = `<Ableton><LiveSet><Tracks><AudioTrack Id="9"><Name>${v('UserName', 'Humming')}</Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>${clip}</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack></Tracks></LiveSet></Ableton>`
+  await choose(page, () => command(page, 'Import from Ableton…'), { name: 'Old.als', mimeType: 'application/gzip', buffer: gzipSync(set) })
+  await choose(page, () => press(page, 'Choose folder…'), project)
+  await press(page, 'Import')
+  const [track, one] = await stored(page, (p) => p.clips.length === 1 && [p.tracks[0], p.clips[0]])
+  expect(track.name).toBe('Humming')
+  expect([one.name, one.start]).toEqual(['Hum', 4])
+})
+
+test('a dropped folder brings its sounds, also from the folders in it', async ({ page }) => {
+  // No test can drop a folder from the desktop, so the entries that the browser would give stand in for it.
+  await page.evaluate((contents) => {
+    const file = (name) => {
+      const bytes = Uint8Array.from(atob(contents[name]), (c) => c.charCodeAt(0))
+      return { isFile: true, name, file: (done) => done(new File([bytes], name)) }
+    }
+    const directory = (name, entries) => ({
+      isDirectory: true,
+      name,
+      createReader: () => {
+        const left = [...entries]
+        return { readEntries: (done) => done(left.splice(0)) }
+      },
+    })
+    const pack = directory('Pack', [file('Kick.wav'), directory('More', [file('Snare.wav')]), file('Read me.txt')])
+    const transfer = { types: ['Files'], files: [], items: [{ kind: 'file', webkitGetAsEntry: () => pack }] }
+    const event = new DragEvent('drop', { bubbles: true, cancelable: true, clientX: 700, clientY: 300 })
+    Object.defineProperty(event, 'dataTransfer', { value: transfer })
+    document.elementFromPoint(700, 300).dispatchEvent(event)
+  }, { 'Kick.wav': wav(1).toString('base64'), 'Snare.wav': wav(2).toString('base64'), 'Read me.txt': btoa('Hello') })
+  await expect(control(page, 'Kick')).toBeAttached()
+  await expect(control(page, 'Snare')).toBeAttached()
+  // It says which file is no sound, and nothing else.
+  await expect(page.locator('#error')).toHaveText('Imported 2 files.\nPack/Read me.txt was skipped: not audio or video.')
+  await press(page, 'Dismiss')
+})
+
+test('recording round a loop gives takes to choose from', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
+  await stored(page, (p) => p.clips.length === 1)
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Control+l')
+  await press(page, 'Audio track')
+  await press(page, 'Arm Track 2 for recording')
+  await expect(control(page, 'Measure delay')).toBeAttached()
+  await press(page, 'Off')
+  await press(page, 'Start recording')
+  await page.waitForTimeout(3500)
+  await press(page, 'Stop recording')
+  const { takes } = await stored(page, (p) => p.clips.find((c) => c.takes))
+  expect(takes.count).toBeGreaterThanOrEqual(3)
+  await command(page, 'Show or hide takes')
+  await press(page, 'Listen to take 1 of Track 2')
+})
+
+test('Room takes a recording of a room', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Hall.wav', mimeType: 'audio/wav', buffer: wav(1) })
+  const { id, name } = await stored(page, (p) => p.clips.length === 1 && p.tracks[0] && { id: p.clips[0].sample, name: p.tracks[0].name })
+  await press(page, `Effects of ${name}`)
+  await press(page, '+ Add')
+  await press(page, 'Room')
+  await press(page, 'Choose recording')
+  await page.getByRole('button', { name: 'Hall', exact: true }).last().click({ force: true })
+  await stored(page, (p) => p.tracks[0].effects.some((e) => e.samples?.includes(id)))
+  await press(page, 'Play (Space)')
+  await expect(control(page, 'Pause (Space)')).toBeAttached()
+})
+
+test('a cell of notes in the launcher is written and launched', async ({ page }) => {
+  await press(page, 'Instrument track')
+  await press(page, 'Synth')
+  await page.keyboard.press('Escape')
+  await command(page, 'Clip launcher or arrangement')
+  await command(page, 'Launcher: Add row')
+  await page.mouse.click(420, 135)
+  await command(page, 'Launcher: New notes in the cell')
+  await stored(page, (p) => p.cells?.length === 1)
+  await command(page, 'Launcher: Launch the cell')
+  await expect(control(page, 'Pause (Space)')).toBeAttached()
+})
+
+test('the theme and the size are there again after a reload', async ({ page }) => {
+  await command(page, 'Preferences: Appearance')
+  await press(page, 'Dark')
+  await press(page, '120%')
+  const looks = () => page.evaluate(() => [getComputedStyle(document.body).backgroundColor, document.querySelector('[aria-label="Import audio"]').getBoundingClientRect().height])
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const before = await looks()
+  await page.reload()
+  await control(page, 'Play (Space)').waitFor({ state: 'attached' })
+  await expect.poll(looks).toEqual(before)
+  await command(page, 'Preferences: Appearance')
+  await expect(control(page, 'Dark')).toHaveAttribute('aria-pressed', 'true')
+  await expect(control(page, '120%')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('a project file is saved, and opens as the same song', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), ['One', 'Two'].map((name, i) => ({ name: `${name}.wav`, mimeType: 'audio/wav', buffer: wav(1 + i) })))
+  const outline = (p) => [p.tracks.map((t) => [t.name, t.gain, t.pan]), p.clips.map((c) => [c.name, c.start, c.dur])]
+  const before = await stored(page, (p) => p.clips.length === 2 && outline(p))
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
+  expect(download.suggestedFilename()).toMatch(/\.bloodline$/)
+  const file = { name: 'Song.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
+  await command(page, 'New project')
+  await press(page, 'New project')
+  await stored(page, (p) => p.tracks.length === 0)
+  await choose(page, () => page.keyboard.press('Control+o'), file)
+  expect(await stored(page, (p) => p.clips.length === 2 && outline(p))).toEqual(before)
+})
+
+test('What is new opens the guide at its page', async ({ page }) => {
+  await command(page, 'What is new')
+  await expect(page.getByRole('heading', { name: 'What is new' })).toBeVisible()
+  await page.getByRole('button', { name: 'Preferences: Appearance' }).click()
+  await expect(control(page, 'High contrast')).toBeAttached()
+})

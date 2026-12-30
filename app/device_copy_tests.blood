@@ -12,7 +12,7 @@ priv fn chain_rig() -> Rig {
 priv fn kinds_of(r: Rig, row: u64) -> Vec<u32> { [d.kind for d in r.m.song.project().tracks[row].effects] }
 
 priv fn row_at(r: Rig, name: str) -> (f64, f64) {
-    let (x, y, _, h) = r.control(name)
+    let (x, y, _, h) = r.controls(name)[0]
     (x + 60.0, y + h / 2.0)
 }
 

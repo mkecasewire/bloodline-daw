@@ -148,6 +148,8 @@ export function planSender(read, post, now = () => performance.now(), later = se
  */
 export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
   let context = null
+  // Another sample rate than the output's own, if `renew` got one.
+  let rate
   let opening = null
   let port = null
   let engineNode = null
@@ -196,7 +198,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function ensureContext() {
     if (context) return context
-    const made = (context = new AudioContext({ latencyHint: 'interactive' }))
+    const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
@@ -207,10 +209,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     return made
   }
 
-  /** Lets go of an output that is of no use any more and opens a new one. The song stops where it was. */
-  function renew() {
+  /** Lets go of an output that is of no use any more and opens a new one, at `wanted` Hz if given. The song stops where it was. */
+  function renew(wanted) {
     const old = context
     if (!old) return
+    rate = wanted
     preview.stop()
     letGo()
     input = null

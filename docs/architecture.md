@@ -225,6 +225,9 @@ Rows that a zone does not need are left out, so an instrument from before versio
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
   `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
+- `session/steps.blood` names undo steps by comparing the song before and after, so no edit has to say what it is and nothing is
+  kept for it. Names are made when shown: `next_step` for one, `steps` for all. A new field of the project falls under a general
+  name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
 - Saved files have version 53, and versions 1 to 52 still open. The number must rise with every new stored field, because
@@ -433,18 +436,28 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
   clip outside 0.25 to 4 is refused, and so is a slide while such a clip plays, and such a file too. Every edit ends in
   `cut_at_changes`, which cuts such clips where the tempo changes at once. `set_clip_tempo` and `set_clip_pitch` set them.
-- The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
-  Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
-  there is: the host keeps the audio of those ids and may throw away the rest.
-- `next_stretch(beat)` says what to make now: clips that are heard before those on silent tracks, the next after `beat` first. The host asks after every change.
-  The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
+- The host makes the stretched audio and keeps it under an id from the sequence of the samples. Of a sample over 30 seconds it
+  makes only a part (`Stretch.part`, with `from` and `dur`): what the clips play with 2 seconds of room, in steps of 8 seconds,
+  and parts that meet become one. Clips that need the same sample, speed and pitch share one that holds them all. It is saved as
+  `renders` (parts from version 55 on) and not undone. `stretches` lists what there is: the host keeps the audio of those ids and
+  may throw away the rest.
+- `next_stretches(beat, most)` says what to make now and how many seconds from `beat` each is needed: clips that are heard before
+  those on silent tracks, the next first. The host asks after every change and when the playhead jumps. After the first `most` it
+  lists what was begun and is still needed; what is not listed is to be thrown away. During a gesture nothing new is asked for.
+  `start_stretch` lets a clip play audio that is not complete, unless other audio of its pitch stands in. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
 - Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, its sample included, or else its sample.
   `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
-- `web/stretches.js` does the host's part after every change: it asks `app_stretch_next`, has `web/stretch-worker.js` make it,
-  sends it to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the project does
-  not name. Another id ends the worker. Exports wait until nothing is missing. Project files leave stretched audio out.
+- `web/stretches.js` does the host's part. Each piece of audio has a worker (`web/stretch-worker.js`) with its own `stretch.wasm`,
+  which gets the recording in steps of 65,536 frames. The next step always goes to what would first be heard unstretched, so all
+  stems at the playhead get on together. One processor core stays free, and half of them while the song plays.
+- A result over 15 seconds goes to the engine as soon as its first piece is there, filled up with the recording at another speed,
+  and `audio.patch` replaces that piece by piece. Made without a jump of the playhead it is, bit for bit, what `bl_stretch` makes
+  at once. After a jump of more than 15 seconds the work goes on there, and the pieces meet in a blend of 30 ms.
+- The host sends audio to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the
+  project does not name. An export waits until no clip that is heard is missing, one of single tracks for all clips. Project files leave
+  stretched audio out.
 - When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
 - A cell of the launcher has `tempo` and `pitch` too. One that repeats needs its window as a loop: `Stretch.from` and `dur` name
   it, and `web/stretch-loop.js` stretches it with itself before and after and blends the last 20 ms into what comes before its
@@ -604,6 +617,9 @@ the last key that was let go.
 - Held keys go on through a start, a seek, a loop and a stop. A second stop, a mute, another recording or another
   instrument ends them.
 - Exports use an engine of their own, so they never hold a live note.
+
+When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
+`getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
 
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
@@ -867,7 +883,8 @@ app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) ->
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
-app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones, and the beginning and length of a loop in seconds, length 0 for the whole sample; 0 when nothing is missing, otherwise 6
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
+app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
 app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
 app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
@@ -1064,7 +1081,8 @@ Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks
 
 Line up: `109` starts aligning the selected audio clips to the first one in `web/align-worker.js` using `align.wasm`
 (`app_align_targets` gives `[ref_id, target_id...]`, `app_clip_source` reads each clip's slice, `app_align_progress` reports
-0..1, and `app_align_apply` moves the target clips in one undo step without stretching); `110` cancels the running worker;
+0..1, and `app_align_apply` moves the target clips in one undo step without stretching, or none if one of them does not fit
+or fits in several places); `110` cancels the running worker;
 `111` notes completion.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
@@ -1139,7 +1157,20 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
   `app/shortcuts.blood` reads them, with those a person chose in their place, and the host asks for the list with
   `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
-- What was used last comes first. That order belongs to the window and is not saved.
+- A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
+
+### Menus with groups
+
+`app/grouped_menus.blood` draws the menus of the project, clips, tracks, launcher cells and effects.
+
+- **A new entry is one line in `menu_places`**: the menu, its group (or none for the menu itself), its words and the name of its
+  command. The command gives the message, the shortcut and, through `needs`, the reason why it is grey. What only one menu knows,
+  such as a changing label, goes in `clip_entry`, `track_entry` or `cell_entry`.
+- A menu or group has at most `MOST_LINES` lines, twelve; a test fails beyond that. Keep the order: what is used most, then Edit,
+  Sound, Time, Notes, Export.
+- An entry never disappears because it does not suit the selection. It stays in its place, grey, and gives its reason.
+- A new effect goes into `effect_group`. Without that it is under "More".
+- In tests, `click_on` opens the group by itself, and `listed` tells whether an entry can be used.
 
 ## Keyboard and screen readers
 
@@ -1311,6 +1342,11 @@ says that they are no longer wanted. `web/slice-worker.js` sends the part that t
 
 ```
 stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64   begins what `bl_stretch` does at once; 0 if refused
+stretch_frames(h: u64) -> u32                                             length of the result
+stretch_feed(h: u64, left: [f32], right: [f32]) -> u32                    the next frames of the recording; how many it took
+stretch_read(h: u64, mut left: [f32], mut right: [f32]) -> u32            the next frames of the result; how many there were
+stretch_close(h: u64) -> bool
 ```
 
 It writes three numbers for each slice: its first frame, the lowest sensitivity from 0 to 1 that finds the hit (2 for a
@@ -1519,6 +1555,26 @@ browsers do not always say that the sound has gone. It acts only while the song 
 `audio.renew()` also runs when the system closes the AudioContext. It makes a new one, perhaps with another sample rate, and
 a new engine that gets the plan, the samples and the position again. `onRenew` tells `web/main.js`, which makes a new recorder
 and opens the input again. A recording always ends through `recorder.interrupt`, the same way as with Stop.
+
+### When there is no sound
+
+`createAdvice` in `web/no-sound.js` gets every check of `watchSound` and says one sentence at a time, which it takes back
+when the clock moves. What browsers tell, measured in Firefox on Linux:
+
+| Case | How it is known |
+|---|---|
+| the page needs a click | `navigator.getAutoplayPolicy(context)` in Firefox, else `navigator.userActivation` |
+| no output | `destination.maxChannelCount` is 0 in Firefox, whose AudioContext then stays suspended; Chrome lists no outputs and its clock runs on |
+| the chosen output is gone | `web/output.js` |
+| the device does not start | none of these, and the clock never moved for five seconds; browsers do not say that another program holds it |
+| the sound stopped | the same after it had run |
+
+After an output was plugged in, Firefox starts by itself within two seconds. If it had begun to wait before the first click,
+because the person allows sound without one, it never does, and neither does another AudioContext at the same sample rate.
+So after four seconds `audio.renew()` opens one at another rate, and the song goes on. In Chrome a new one replaces the one
+that played into nothing. `tools/no_sound_check.mjs` tries this in Firefox with an output that comes later.
+
+`Model.silent_song` in `app/silent_song.blood` gives the reasons that lie in the song, in the status bar when Play is pressed.
 
 An input that goes away by itself is opened again when `devicechange` says that it is back. `trouble(part, text)` in
 `web/main.js` keeps one sentence for each kind of device and takes it back when that device works again.

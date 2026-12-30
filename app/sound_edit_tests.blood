@@ -7,7 +7,6 @@ priv fn sound_rig() -> Rig {
     r.click(0, at(1.0), strip(0.0))
     r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
     r.redraw()
-    press_on(mut r, "Edit audio…", 0)
     r.m.effects.clear()
     r
 }
@@ -88,6 +87,6 @@ test "only one audio clip can be edited at a time" {
     r.click(SHIFT, at(5.0), strip(1.0))
     r.m.menu = .Lane { x: 200.0, y: 200.0 }
     r.redraw()
-    press_on(mut r, "Edit audio…", 0)
-    assert r.m.menu is .None && r.m.notice == "Select one audio clip to edit its audio."
+    press_on(mut r, "Reverse", 0)
+    assert r.m.notice == "Select one audio clip first." && r.m.menu is .Lane { .. }
 }

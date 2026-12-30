@@ -168,7 +168,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
+        .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
@@ -182,8 +184,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
-                || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                  || other is .ScrollReport { .. }
+                || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
                 || m.trying_groove()
             if !stays { m.menu = .None }
             let track = m.track
@@ -194,6 +196,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    m.check_grouped()
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
@@ -232,7 +235,15 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 
 priv fn command(mut m: Model, move msg: Msg) {
     if m.taking() {
-        if msg is .PlayStop | .Continue | .Stop { m.finish_take(); return }
+        if msg is .PlayStop | .Continue | .Stop {
+            // The song has stopped already while a take is being saved, and the button says Play.
+            let then: Option<f64> = if !(m.rec.stage is .Saving) || msg is .Stop { .None }
+                else if msg is .Continue { .Some(m.position()) }
+                else { .Some(session.beats_to_seconds(m.marker, m.bpm())) }
+            m.finish_take()
+            m.rec.then = then
+            return
+        }
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
@@ -276,8 +287,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => m.change_signature(n)
-        .Undo => if !m.undo_cell_take() { m.settle_moves(); if m.song.undo() { m.say("Undone") } }
-        .Redo => if m.song.redo() { m.say("Redone") }
+        .Undo => if !m.undo_cell_take() { m.settle_moves(); let said = m.step_text("Undone", true); if m.song.undo() { m.say(said) } }
+        .Redo => { let said = m.step_text("Redone", false); if m.song.redo() { m.say(said) } }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
         .Paste => paste(mut m)
@@ -579,11 +590,12 @@ pub fn app_file_saved(handle: u64, revision: u64) {
     s.model.filed = .Some(revision)
 }
 
-priv fn play(mut m: Model, at: f64) {
+fn play(mut m: Model, at: f64) {
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.place(at, true)
     m.follow_paused = false
+    m.notice = m.silent_song(at)
     m.ask(PLAY, at)
 }
 

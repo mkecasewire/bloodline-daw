@@ -61,7 +61,6 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
     let levels: Vec<(f64, f64, f64, f64)> = []
     let blends = m.song.crossfades()
-    let ends = p.heard_ends()
     for row in rows {
         if !row_visible(row, h) { continue }
         let y = row.y
@@ -74,12 +73,13 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         let inks = ClipInks.of(track_colour(t.colour), quiet)
         if row.lanes > m.autos_h(t.id) { paint_takes(mut v, m, t, inks, y + row.h, mut peaks) }
         // Selected clips come last, over what they cover.
+        let clips = p.heard_on(t.id, end)
         for picked in [false, true] {
-            for i in 0..p.clips.len() {
+            for (i, until) in clips {
                 let c: view session.Clip = p.clips[i]
-                if c.track != t.id || m.is_picked(c.id) != picked || c.start >= end || ends[i] <= m.left { continue }
+                if until <= m.left || m.is_picked(c.id) != picked { continue }
                 let x0 = std.f64.floor(m.x_of(c.start))
-                let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(ends[i])))
+                let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(until)))
                 let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), quiet) } else { inks }
                 let held = picked && is_dragging(m)
                 if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
@@ -241,7 +241,7 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
 }
 
 /// Whether a clip holds notes instead of audio.
-pub fn Model.has_notes(m: Model, c: session.Clip) -> bool { m.song.clip_notes(c.id).is_some() }
+pub fn Model.has_notes(m: Model, c: session.Clip) -> bool { m.song.holds_notes(c) }
 
 /// Paints the notes of a clip between two x, higher keys higher up. `left` is the beat at x 0. Nothing for audio.
 pub fn paint_notes(mut v: ui.View<Msg>, m: Model, c: session.Clip, span: (f64, f64), left: f64, zoom: f64, top: f64, tall: f64, ink: ui.Color) {

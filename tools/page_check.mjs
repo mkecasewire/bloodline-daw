@@ -13,7 +13,8 @@ const output = resolve('out/page-check')
 
 async function healthy(page) {
   const notice = await page.run('document.querySelector("#error")?.textContent')
-  if (notice) throw Error('Expected an empty #error. Found: ' + notice)
+  // Chrome plays on without a sound output, and the app then says that there is none.
+  if (notice && !/has no sound output/.test(notice)) throw Error('Expected an empty #error. Found: ' + notice)
   if (page.errors.length) throw Error('Expected no page or console errors. Found: ' + page.errors[0])
 }
 

@@ -125,7 +125,7 @@ Session View, note clips, automation, your VST3 plugins and the closest effects 
 
 **Save a copy of the current song first.** Import replaces it and clears the old undo history.
 
-1. Open the project menu and choose **Import REAPER project…**. Select one `.rpp`
+1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
    file, optionally with its recordings, or a ZIP containing the project. You can also
    drop the project and audio together or drop the folder that holds them.
 2. Check the list of recordings and import notes. Use **Add recordings** or
