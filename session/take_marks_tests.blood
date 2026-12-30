@@ -193,3 +193,32 @@ test "every change to takes has its name in the list of steps" {
         assert s.undo()
     }
 }
+
+test "tracks with take marks can come back into their own song" {
+    let (s, id) = marked_take([])
+    assert s.mark_take(1, .None, 0.0, 1.0, true)
+    let file = std.bytes.of_str(s.export_tracks([1]) ?? "")
+    assert s.name_take(id, 0, "First")
+    assert s.add_tracks(file, [(1, 1)])?.len() == 1
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.take_name(1, 0) == "First" && mark_text(t, 1) == "+6-6.5"
+
+    // Two copies from the file share a single recording in the receiving song.
+    assert s.add_tracks(file, [])?.len() == 1 && mark_text(s, 2) == "+6-6.5"
+    let (other, _) = marked_take([])
+    assert other.add_tracks(std.bytes.of_str(s.save()), [(1, 1), (2, 1)])?.len() == 3
+    t.load(std.bytes.of_str(other.save()))?
+    assert t.take_name(1, 0) == "First" && mark_text(t, 1) == "+6-6.5"
+}
+
+test "keeping a take leaves the render of a track that follows it up to date" {
+    let (s, id) = marked_take([])
+    let bass = s.add_track("Bass") ?? 0
+    assert s.add_clip(bass, 1, 0.0).is_some()
+    let compressor = s.add_effect(bass, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(compressor, 1, false)
+    let render = tone(mut s, 8.0)
+    assert s.freeze([(bass, render)]) && s.outdated() == 0
+    assert s.keep_takes([id]) && s.outdated() == 0
+}

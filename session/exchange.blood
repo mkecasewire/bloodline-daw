@@ -52,7 +52,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     for t in mut tracks { t.sends.retain { x => has(sent, x.to) } }
     let small = Session.new()
     small.p = with_texts(s, Project {
-        name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks
+        name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks, take_books: s.p.take_books.clone()
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     })
     prune_lanes(mut small.p)
@@ -186,7 +186,11 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         let id = new_id(mut s.p)
         s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() })
     }
-    for b in other.p.take_books { s.p.take_books.push(TakeBook { sample: renamed(sources, b.sample), ..b.clone() }) }
+    // Several recordings in the file may share one sample here. Keep the song's marks, or the first set brought in.
+    for b in other.p.take_books {
+        let sample = renamed(sources, b.sample)
+        if book_index(s.p, sample).is_none() { s.p.take_books.push(TakeBook { sample, ..b.clone() }) }
+    }
     // The renders are right, even if a followed track did not come along or its audio has another id.
     for row in rows {
         let .Some(i) = track_index(s.p, row.1) else { continue }

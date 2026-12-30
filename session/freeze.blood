@@ -478,7 +478,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     }
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None; c.link = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None }
     song.video = .None
     // Chords change no sound.
     song.chords.clear()
