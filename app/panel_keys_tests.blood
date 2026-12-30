@@ -135,6 +135,14 @@ test "the keys show notes held anywhere and those of the song at the playhead" {
     assert on[60] && !on[64] && !on[67]
 }
 
+test "a finger takes hold of a key at once" {
+    let r = with_keys(catalog.ORGAN)
+    let c = white(r, 0)
+    assert r.m.zone(c.0, c.1) == ZONE_PRESS && r.m.zone(c.0, c.1 - 100.0) == ZONE_HOLD
+    r.m.on_panel_keys(.Toggle)
+    assert r.m.zone(c.0, c.1) == ZONE_HOLD
+}
+
 test "the host keeps whether the keys show" {
     let h = open_surface(1280.0, 720.0, false)
     assert !app_panel_keys(h, 2) && app_panel_keys(h, 1) && app_panel_keys(h, 9) && !app_panel_keys(h, 0) && !app_panel_keys(0, 1)

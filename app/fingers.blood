@@ -1,0 +1,257 @@
+/// Fingers and pens: what one finger does where it lands, the buttons that stand in for the keys of a keyboard, and how
+/// the window is shared out when it is narrow.
+///
+/// One finger moves what is made to be moved, and scrolls everywhere else. While Edit is on it always edits.
+/// `web/blood-ui/touch.js` tells taps, drags, two fingers and a palm apart.
+namespace app;
+
+/// From this width on everything has its place.
+pub const WIDE_W: f64 = 1000.0
+/// Below this width there is only the view for listening and small changes.
+pub const REDUCED_W: f64 = 768.0
+priv const RAIL_W: f64 = 26.0
+priv const TOUCH_STATUS_H: f64 = 40.0
+priv const FINGER_KEY_W: f64 = 46.0
+priv const FINGER_KEY_H: f64 = 32.0
+
+// What a finger does where it lands, as `app_pointer` numbers it.
+/// It takes hold.
+pub const ZONE_HOLD: u32 = 0
+/// It scrolls.
+pub const ZONE_SCROLL: u32 = 1
+/// Sideways it takes hold, up and down it scrolls.
+pub const ZONE_SIDEWAYS: u32 = 2
+/// Takes hold at once, for keys that sound.
+priv const ZONE_PRESS: u32 = 4
+
+@derive(Copy)
+pub struct Fingers {
+    /// Somebody has used a finger here, so the buttons show.
+    pub on: bool = false
+    /// The pointer used last is a finger, which needs larger places to take hold of.
+    pub now: bool = false
+    /// Where it is.
+    x: f64 = 0.0
+    y: f64 = 0.0
+    edit: bool = false
+    shift: bool = false
+    ctrl: bool = false
+    alt: bool = false
+    /// The files show in a narrow window.
+    files: bool = false
+}
+
+/// The buttons at the bottom, and the one that shows the files in a narrow window.
+@derive(Copy)
+pub enum FingerKey { Edit, Shift, Ctrl, Alt, Files }
+
+/// Whether there is only room for the view for listening.
+pub fn Model.reduced(m: Model) -> bool { m.w > 0.0 && m.w < REDUCED_W }
+
+priv fn Model.folds_files(m: Model) -> bool { m.w < WIDE_W && !m.launch.open && !m.fingers.files }
+
+/// The width of the files, or of the strip that opens them.
+pub fn Model.files_w(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.folds_files() { RAIL_W } else { FILES_W } }
+
+/// The width of the track headers.
+pub fn Model.heads_w(m: Model) -> f64 { if m.reduced() { 152.0 } else if m.w < WIDE_W { 190.0 } else { HEADS_W } }
+
+/// The height of the status bar.
+pub fn Model.status_h(m: Model) -> f64 { if m.shows_finger_keys() { TOUCH_STATUS_H } else { STATUS_H } }
+
+priv fn Model.shows_finger_keys(m: Model) -> bool { m.fingers.on && !m.reduced() }
+
+/// How near a press takes hold of something: `mouse` pixels, or `finger` pixels for a finger.
+pub fn Model.reach(m: Model, mouse: f64, finger: f64) -> f64 { if m.fingers.now { finger } else { mouse } }
+
+/// Presses one of the buttons.
+pub fn Model.press_key(mut m: Model, key: FingerKey) {
+    match key {
+        .Edit => m.fingers.edit = !m.fingers.edit
+        .Shift => m.fingers.shift = !m.fingers.shift
+        .Ctrl => m.fingers.ctrl = !m.fingers.ctrl
+        .Alt => m.fingers.alt = !m.fingers.alt
+        .Files => m.fingers.files = !m.fingers.files
+    }
+    m.clamp_view()
+}
+
+/// Closes what the reduced view has no room for.
+pub fn Model.reduce(mut m: Model) {
+    if !m.reduced() { return }
+    if m.mixer || m.launch.open || m.dock.is_some() || m.notes.is_some() || m.rec.open {
+        m.mixer = false
+        if m.launch.open { m.show_launcher(false) }
+        m.dock = .None
+        m.notes = .None
+        m.rec.open = m.taking()
+        m.notice = "This needs a wider window."
+        m.clamp_view()
+    }
+}
+
+/// What a finger does at a place.
+pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
+    if m.reduced() { return if y < BAR_H + MAP_H { ZONE_HOLD } else { ZONE_SCROLL } }
+    if !(m.menu is .None) { return ZONE_SCROLL }
+    if m.key_here(x, y).is_some() { return ZONE_PRESS }
+    if m.fingers.edit && !(m.notes_h() > 0.0 && m.notes_zone(x, y) == ZONE_PRESS) { return ZONE_HOLD }
+    if y < BAR_H || y >= m.h - m.status_h() { return ZONE_HOLD }
+    if m.notes_h() > 0.0 && y >= m.h - m.status_h() - m.notes_h() { return m.notes_zone(x, y) }
+    if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() { return if x < FILES_W { ZONE_SIDEWAYS } else { ZONE_HOLD } }
+    if m.launch.open {
+        if x < FILES_W { return ZONE_SIDEWAYS }
+        return if m.launch.grid.holds(x - FILES_W, y - BAR_H) { ZONE_HOLD } else { ZONE_SCROLL }
+    }
+    if y < RULER_Y { return ZONE_HOLD }
+    if m.mixer { return if y < m.desk_end() { ZONE_SCROLL } else { ZONE_HOLD } }
+    if y >= m.h - m.status_h() - m.detail_h() { return ZONE_HOLD }
+    if x < m.timeline_x() { return ZONE_SIDEWAYS }
+    if y < LANES_Y { return ZONE_HOLD }
+    if x >= m.w - m.heads_w() {
+        let edge = y < LANES_Y + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. }
+        return if edge { ZONE_HOLD } else { ZONE_SCROLL }
+    }
+    if m.lane_at(x, y) is .Some(held) { return if held { ZONE_HOLD } else { ZONE_SCROLL } }
+    if m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. } { ZONE_SCROLL } else { ZONE_HOLD }
+}
+
+priv fn Model.notes_zone(m: Model, x: f64, y: f64) -> u32 {
+    let top = m.h - m.status_h() - m.notes_h() + 1.0 + TABS_H
+    let .Some(n) = m.notes else { return ZONE_HOLD }
+    if y < top || y >= m.h - m.status_h() || x < FILES_W { return ZONE_HOLD }
+    if n.roll.on_keys(x - FILES_W, y - top) { return ZONE_PRESS }
+    if n.roll.holds(x - FILES_W - KEYS_W, y - top) { ZONE_HOLD } else { ZONE_SCROLL }
+}
+
+// Whether a finger takes hold of something in the automation lane at a place; `.None` where there is none.
+priv fn Model.lane_at(m: Model, x: f64, y: f64) -> Option<bool> {
+    let bottom = LANES_Y + m.lanes_h()
+    let track = 0u32
+    let down = y - bottom
+    if y < bottom {
+        track = m.track_at(y) ?? return .None
+        down = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track) - m.takes_h(track)
+    } else if down >= m.main_autos_h() { return .None }
+    if down < 0.0 { return .None }
+    for i in m.autos_of(track) {
+        let l = m.autos.open[i].auto
+        if down < l.h { return .Some(l.holds(x - m.timeline_x(), down)) }
+        down -= l.h
+    }
+    .None
+}
+
+priv fn at_text(m: Model, beat: f64) -> str { place_text(beat, m.bars()) }
+
+/// What is being dragged and where it is now, to show beside the finger, which covers it.
+pub fn Model.held_text(m: Model) -> Option<str> {
+    if m.notes_h() > 0.0 && m.notes is .Some(n) && n.roll.held_text() is .Some(text) { return .Some(text) }
+    for o in m.autos.open { if o.auto.held_text() is .Some(text) { return .Some(text) } }
+    let .Some(d) = m.drag else { return .None }
+    if !d.moved { return .None }
+    let p = m.song.project()
+    match d.grab {
+        .Header { .. } => if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { .Some(at_text(m, c.start)) } else { .None }
+        .Edge { clip, right } => if m.song.clip(clip) is .Some(c) { .Some(at_text(m, if right { c.end(m.bpm()) } else { c.start })) } else { .None }
+        .Fade { clip, right } | .DetailFade { clip, right } => if m.song.clip(clip) is .Some(c) { .Some("${short_number(if right { c.fade_out } else { c.fade_in }, 2)} s") } else { .None }
+        .Level { clip, point } => if m.song.clip(clip) is .Some(c) && point < c.line.len() { .Some(gain_text(c.line[point].level)) } else { .None }
+        .Seam { left } => if m.song.clip(left) is .Some(c) { .Some(at_text(m, c.end(m.bpm()))) } else { .None }
+        .LoopBar => .Some("${at_text(m, p.loop_start)} \u{2013} ${at_text(m, p.loop_end)}")
+        .LoopEnd { right } => .Some(at_text(m, if right { p.loop_end } else { p.loop_start }))
+        .Part { id } => if m.song.marker(id) is .Some(x) { .Some(at_text(m, x.beat)) } else { .None }
+        .Knob { knob } | .Fader { knob } => .Some(knob_text(knob, m.knob(knob)))
+        .Tempo => .Some("${short_number(m.tempo_here().bpm, 2)} BPM")
+        .Lane | .Body { .. } => if m.range is .Some(r) { .Some("${at_text(m, r.from)} \u{2013} ${at_text(m, r.to)}") } else { .None }
+        _ => .None
+    }
+}
+
+/// Draws the position beside the finger that drags something.
+pub fn draw_held(mut v: ui.View<Msg>, m: Model) {
+    if !m.fingers.now { return }
+    let .Some(text) = m.held_text() else { return }
+    let font = ui.Font.aligned(13.0, ui.FACE_MONO, .Center)
+    let w = v.measure_text(text, font).to_f64() + 20.0
+    let x = std.f64.clamp(m.fingers.x - w / 2.0, 4.0, std.f64.max(4.0, m.w - w - 4.0))
+    // Above the finger, or below it at the top of the window.
+    let y = if m.fingers.y >= 76.0 { m.fingers.y - 70.0 } else { m.fingers.y + 44.0 }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("held", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        v.decorative()
+        block(mut v, x, y, w, 26.0, rgb(OUTLINE))
+        block(mut v, x + 1.0, y + 1.0, w - 2.0, 24.0, rgb(WHITE))
+        write(mut v, text, x, y + 4.0, w, 18.0, TEXT, font)
+    }
+}
+
+/// The width that the buttons take from the status bar.
+pub fn Model.finger_keys_w(m: Model) -> f64 { if m.shows_finger_keys() { 4.0 * (FINGER_KEY_W + 6.0) + 66.0 } else { 0.0 } }
+
+/// Draws the buttons for fingers, whose right end is `right` pixels from that of the status bar.
+pub fn draw_keys_for_fingers(mut v: ui.View<Msg>, m: Model, right: f64) {
+    if !m.shows_finger_keys() { return }
+    let pad = ui.Insets { left: (m.w - right - m.finger_keys_w()).to_f32(), top: 1.0, right: 0.0, bottom: 0.0 }
+    v.row("fingers", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, pad }) { mut v =>
+        let f = m.fingers
+        let keys: [(str, bool, FingerKey, str); 4] = [
+            ("Edit", f.edit, .Edit, "One finger edits instead of scrolling: it selects time, draws and moves tracks")
+            ("Shift", f.shift, .Shift, "Held for the finger until pressed again")
+            ("Ctrl", f.ctrl, .Ctrl, "Held for the finger until pressed again")
+            ("Alt", f.alt, .Alt, "Held for the finger until pressed again"),
+        ]
+        for (name, on, key, about) in keys {
+            button(mut v, name, name, if on { .On } else { .Plain }, FINGER_KEY_W, FINGER_KEY_H, false, Msg.Finger { key })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
+        }
+        button(mut v, "search", "Search", .Plain, 58.0, FINGER_KEY_H, false, Msg.Find { msg: .Toggle })
+    }
+}
+
+/// Draws the strip that stands for the files in a narrow window. False if the files themselves show.
+pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
+    if m.reduced() { return true }
+    if !m.folds_files() { return false }
+    let bg = fill(mut v, PANEL)
+    v.col("rail", ui.Box { w: px(RAIL_W), h: .Fill, style: bg, align: .Center, pad: ui.Insets { left: 0.0, top: 3.0, right: 1.0, bottom: 0.0 } }) { mut v =>
+        icon_button(mut v, "open", "Show files and sounds", .Open, .Bare, 24.0, 24.0, false, Msg.Finger { key: .Files })
+        v.describe(0, "")
+    }
+    true
+}
+
+/// Tells which pointer is used now, 0 the mouse, 1 a finger and 2 a pen, and where it is on the surface. Returns what a
+/// finger that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once.
+@export("app_pointer")
+pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !x.is_finite() || !y.is_finite() || x.abs() > 100000.0 || y.abs() > 100000.0 { return 0 }
+    let now = kind == 1
+    if now && !s.model.fingers.on {
+        s.model.fingers.on = true
+        s.model.launch.grid.touch = true
+        s.model.launch.shown = .None
+        s.model.clamp_view()
+        s.model.stale = true
+    }
+    if s.model.fingers.now != now {
+        s.model.fingers.now = now
+        if s.model.notes is .Some(_) { s.model.with_notes { mut n => { n.roll.finger = now; n.roll.curve.finger = now } } }
+        for o in mut s.model.autos.open { o.auto.finger = now }
+        s.model.stale = true
+    }
+    s.model.fingers.x = x.to_f64()
+    s.model.fingers.y = y.to_f64()
+    if now { s.model.zone(x.to_f64(), y.to_f64()) } else { 0 }
+}
+
+/// The keys that the buttons at the bottom hold down: 1 Ctrl, or Cmd on a Mac, 2 Shift, 4 Alt.
+@export("app_held")
+pub fn app_held(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let f = s.model.fingers
+    if !s.model.shows_finger_keys() { return 0 }
+    (if f.ctrl { 1 } else { 0 }) | (if f.shift { 2 } else { 0 }) | (if f.alt { 4 } else { 0 })
+}

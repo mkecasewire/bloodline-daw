@@ -3,7 +3,7 @@
 namespace app;
 
 /// Request to the host: play this key, or end it; see docs/architecture.md.
-priv const PLAY_KEY: u32 = 232
+priv const PLAY_KEY: u32 = 234
 
 /// What the keys take below an instrument, in pixels.
 pub const PANEL_KEYS_H: f64 = 56.0
@@ -38,7 +38,7 @@ pub fn Model.panel_keys_h(m: Model) -> f64 {
 }
 
 priv fn Model.panel_keys_fit(m: Model) -> bool {
-    m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H - m.macros_h() >= m.normal_dock() + PANEL_KEYS_H
+    m.h - LANES_Y - ROW_H - MAIN_H - m.status_h() - m.macros_h() >= m.normal_dock() + PANEL_KEYS_H
 }
 
 /// Handles a message of the keys.

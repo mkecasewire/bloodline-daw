@@ -84,7 +84,7 @@ pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     if !m.live_play.on { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let x = std.f64.max(0.0, (m.w - PLAY_W) / 2.0)
-    let y = std.f64.max(BAR_H, m.h - STATUS_H - m.detail_h() - PLAY_H - 8.0)
+    let y = std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - PLAY_H - 8.0)
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("live", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
