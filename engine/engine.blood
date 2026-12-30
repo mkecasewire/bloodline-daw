@@ -747,6 +747,8 @@ pub fn Engine.count_in(mut e: Engine, at: f64, beats: f64) -> u32 {
 
 /// Stops where playback is now: clips fade out, notes are released and effects ring on. A second stop silences those as well.
 pub fn Engine.stop(mut e: Engine) {
+    // Also while nothing plays, when the effects see no difference.
+    for x in mut e.hand.chain { x.let_go() }
     let stopping = if e.jump is .Some(j) { !j.play } else { e.tailing && e.count_left == 0 }
     if stopping {
         e.fade = ramp_at(e.fade.now)

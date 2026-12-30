@@ -34,6 +34,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).
+- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
+  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
+  [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
