@@ -73,11 +73,19 @@ priv struct Builder {
     fast: u64 = 0
     vst: Vst
     conversions: Vec<LiveConversion>
+    // For a set made from a project of REAPER: the devices of its strips by their places, which are ours already. Its colours are
+    // ours too.
+    ready: Option<Vec<LiveDevices>> = .None
 }
 
 /// The song for `Session.arrange`, within the limits of a project. `ids` holds the sample of each source, 0 for none. `vst` has
 /// the plugins of this computer, and `conversions` the settings of old ones that it took over.
 pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions: [LiveConversion]) -> (session.Arrangement, LiveReport) {
+    song_of(name, set, ids, vst, conversions, .None)
+}
+
+// The same for a set that another program's project was put into, with the devices of each strip by its place.
+fn song_of(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions: [LiveConversion], move ready: Option<Vec<LiveDevices>>) -> (session.Arrangement, LiveReport) {
     let strips: u64 = set.groups.len() + set.tracks.len() + set.returns.len() + 1
     let b = Builder {
         song: session.Arrangement {
@@ -85,7 +93,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
             loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain, parts: set.locators.clone()
         }
         report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
-        vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
+        vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec(), ready
     }
     b.time(set)
     let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
@@ -161,7 +169,7 @@ fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, 
     let delay = std.f64.clamp(s.delay, -session.MAX_TRACK_DELAY, session.MAX_TRACK_DELAY)
     let group = if s.group is .Some(g) { strip_id(set.groups[g]) } else { 0 }
     b.song.tracks.push(session.Track {
-        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes, delay
+        id: strip_id(s), name: s.name.clone(), colour: b.colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes, delay
     })
 }
 
@@ -212,7 +220,11 @@ fn Builder.course(mut b: Builder, xs: [ableton.Point], value: f64, target: u32, 
 
 // Gives the last track of the song, or Main, its instrument and effects. Returns what became of the devices.
 fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, notes: [ableton.NoteClip], ids: [u32]) -> LiveDevices {
-    let made = live_devices(set, s, notes, ids)
+    let made = if std.mem.replace(mut b.ready, .None) is .Some(all) {
+        let own = std.mem.replace(mut all[s.place], LiveDevices {})
+        b.ready = .Some(move all)
+        own
+    } else { live_devices(set, s, notes, ids) }
     b.at = if s.place == set.main.place { .None } else { .Some(b.song.tracks.len() - 1) }
     let lanes: Vec<session.Lane> = []
     let effects: Vec<session.Device> = []
@@ -354,7 +366,7 @@ fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: s
                 .Missing => tell_of(mut b.plugins, "$name is not $KEPT_PLUGIN", on, b.at)
                 .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version $KEPT_PLUGIN", on, b.at)
                 .Replaced => tell_of(mut b.plugins_changed, "$name became its VST3 version, with its settings", on, b.at)
-                .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with Live", on, b.at)
+                .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with ${if b.ready.is_some() { "REAPER" } else { "Live" }}", on, b.at)
             }
         }
     }
@@ -424,7 +436,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
         }
         let made = session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
-            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: own_colour(t.strip, c.colour)
+            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: b.own_colour(t.strip, c.colour)
         }
         if drawn.lines.find_index({ x => inside(x.0, c) }) is .Some(i) {
             let beats = if c.tempo != 0.0 { c.dur * c.tempo / 60.0 } else { c.dur * b.song.bpm / 60.0 }
@@ -436,7 +448,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
         }
         for i in 0..pieces.len() { if i == 0 || b.fits(pieces[i].start) { b.song.clips.push(pieces[i].clone()) } }
     }
-    for c in t.note_clips { b.note_clip(track, own_colour(t.strip, c.colour), c, devices) }
+    for c in t.note_clips { b.note_clip(track, b.own_colour(t.strip, c.colour), c, devices) }
 }
 
 // Whether there is room for one more clip that starts on this beat.
@@ -610,7 +622,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
             if moves_any(moves) { b.envelopes += 1 }
             .Some(session.CellClip {
                 id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
-                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: own_colour(strip, clip.colour)
+                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: b.own_colour(strip, clip.colour)
             })
         }
         .Notes { clip, once } => {
@@ -633,7 +645,7 @@ fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, device
             b.song.notes.push(list)
             b.song.wheels.push(move wheels)
             .Some(session.CellClip {
-                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO, colour: own_colour(strip, clip.colour)
+                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO, colour: b.own_colour(strip, clip.colour)
             })
         }
     }
@@ -697,10 +709,12 @@ pub fn live_colour(ix: u32) -> u32 {
 }
 
 // The colour of a clip that does not look like its track.
-priv fn own_colour(strip: ableton.Strip, clip: Option<u32>) -> Option<u32> {
+fn Builder.own_colour(b: Builder, strip: ableton.Strip, clip: Option<u32>) -> Option<u32> {
     let .Some(ix) = clip else { return .None }
-    if ix == strip.colour || live_colour(ix) == live_colour(strip.colour) { .None } else { .Some(live_colour(ix)) }
+    if ix == strip.colour || b.colour(ix) == b.colour(strip.colour) { .None } else { .Some(b.colour(ix)) }
 }
+
+fn Builder.colour(b: Builder, ix: u32) -> u32 { if b.ready.is_some() { ix } else { live_colour(ix) } }
 
 priv fn short_name(name: str) -> str {
     if name.len() <= NAME_LENGTH { name.clone() } else { "${name[0..name.floor_char_boundary(NAME_LENGTH)]}…" }
@@ -725,7 +739,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     let clips = b.song.note_clips.len()
     if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
     if b.cells > 0 { b.report.came.push("The Session View, as ${ableton.count(b.song.rows.len(), "row")} of the launcher with ${ableton.count(b.cells, "clip")}. Press G to see it.") }
-    if !b.song.parts.is_empty() { b.report.came.push("${ableton.count(b.song.parts.len(), "locator")} as the parts of the song, above the ruler.") }
+    if !b.song.parts.is_empty() { b.report.came.push("${ableton.count(b.song.parts.len(), if b.ready.is_some() { "marker" } else { "locator" })} as the parts of the song, above the ruler.") }
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     let delayed = [t.id for t in b.song.tracks if t.delay != 0.0].len()
     if delayed > 0 { b.report.came.push("The track delay of ${ableton.count(delayed, "track")}.") }
@@ -743,7 +757,10 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
         b.report.on.push((line.clone(), at.clone()))
         b.report.changed.push(move line)
     }
-    if b.drawn_clips > 0 { b.report.came.push("The envelopes inside ${ableton.count(b.drawn_clips, "clip")}, as part of the automation or of the clip.") }
+    if b.drawn_clips > 0 {
+        b.report.came.push(if b.ready.is_some() { "The pan and curved fades of ${ableton.count(b.drawn_clips, "item")}, as automation of the track and lines of level in the clip." }
+            else { "The envelopes inside ${ableton.count(b.drawn_clips, "clip")}, as part of the automation or of the clip." })
+    }
     for (text, on, at) in b.device_changes {
         let line = "${some_names(on)}: $text"
         b.report.on.push((line.clone(), at.clone()))
