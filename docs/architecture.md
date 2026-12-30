@@ -1777,6 +1777,28 @@ the plugins and their settings. Without the companion a track plays the stored r
 changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
 cleared when the browser runs out of space.
 
+## Hardware synths
+
+An instrument of kind `catalog.HARDWARE` (111) stands for a device outside the computer. It is not in `catalog.INSTRUMENTS` and never
+in a plan, so its track is silent in the engine and in every export. `Device.outlet` (saved-file version 45) holds the name of the MIDI output
+and the names of the controllers; channel, bank, program, delay and the controllers are ordinary settings. Only the values of the
+controllers take lanes, and nothing on it takes a motion, because motions are worked out in the engine.
+
+`app_hardware` writes all that goes out as JSON: for each such track its settings, whether it is heard, its notes, wheels and lanes in seconds of the
+song, and its launcher cells in beats. The notes have been through the effects on notes, and those that play by chance are thrown once, as
+for plugins. `web/midi-out.js` reads it after each edit, at most every 100 ms while the song plays.
+
+Every report of the engine carries the audio clock's time of its position. With `getOutputTimestamp` that becomes the time at which the
+position is heard, and every message gets such a time, less the delay of the device. Messages go out 90 ms ahead. The host works through the song by
+itself, loops and launches included, and compares each report with where it is: up to 30 ms are taken as drift between the clocks and made good
+bit by bit, and more is a jump.
+
+A jump, a stop, a mute, another output and the end of the page end every note that was sent. Messages that wait in the queue of an output cannot be taken back in every browser,
+so each such key is ended now, once more after the last message, and again 150 ms later in case the MIDI clock cleared the queue. So after a stop,
+notes already on their way still sound for up to 90 ms.
+
+Host requests: 213 finds the outputs, which may ask the user, and 214 ends all notes. `app_midi_outputs` tells the app the names.
+
 ## Freezing and bouncing
 
 A frozen track plays a render of itself, named in `Track.frozen` with its first second and the tempo it was made at. The

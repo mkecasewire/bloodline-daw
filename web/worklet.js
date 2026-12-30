@@ -288,7 +288,7 @@ class Player extends AudioWorkletProcessor {
     return x.bl_position(handle) + x.bl_latency(handle) / sampleRate
   }
 
-  /** `ahead` is how many frames were made since `currentFrame`. */
+  /** `ahead` is how many frames of this block are already in the position. */
   report(ahead = 0) {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)

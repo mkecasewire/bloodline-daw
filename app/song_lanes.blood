@@ -122,6 +122,7 @@ priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
+        if all[i].kind == catalog.HARDWARE { return (device_label(all, i), hardware_name(all[i], of.param)) }
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
     if m.song.track(of.track) is .Some(t) {
