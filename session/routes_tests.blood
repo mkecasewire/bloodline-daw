@@ -1,0 +1,119 @@
+/// Sends before the fader, sends between returns and the delay of a track.
+namespace session
+
+// Track 1 to 3 of the fixture, then the returns Echo (4), Hall (5) and Plate (6).
+priv fn returns() -> Session {
+    let s = fixture()
+    assert s.add_return("Echo") == .Some(4) && s.add_return("Hall") == .Some(5) && s.add_return("Plate") == .Some(6)
+    s
+}
+
+test "a return feeds others, but never itself through sends, groups, keys or motions" {
+    let s = returns()
+    assert !s.can_send(4, 4) && !s.set_send(4, 4, 1.0)
+    assert s.can_send(4, 5) && s.set_send(4, 5, 0.5) && s.set_send(5, 6, 0.5)
+    for (from, to) in [(5u32, 4u32), (6, 4), (6, 5), (6, 6)] { assert !s.can_send(from, to) && !s.set_send(from, to, 1.0) }
+    assert s.set_send(4, 6, 0.25) && s.project().tracks[3].sends.len() == 2
+    // The hall reaches a track that ducks under it, in a group that sends. So neither may feed the echo.
+    let g = s.add_group("Drums") ?? 0
+    assert s.set_track_group(1, g) && s.set_send(g, 5, 1.0)
+    let d = s.add_effect(1, catalog.COMPRESSOR, 0) ?? 0
+    assert !s.set_device_key(d, 6, false) && !s.set_device_key(d, 5, false) && s.set_device_key(d, 4, false)
+    assert !s.can_send(6, 4) && !s.can_send(1, 4) && !s.set_send(1, 4, 1.0) && !s.can_send(g, 4) && s.can_send(2, 4)
+    let before = s.project().to_owned()
+    assert !s.set_send(6, 4, 1.0) && s.project() == before
+    // Without the first link the second is free again.
+    assert s.remove_send(4, 5) && s.remove_send(4, 6) && s.set_send(2, 4, 1.0)
+}
+
+test "the three survive saving, a copy and undo, and damaged ones are refused" {
+    let s = returns()
+    assert s.set_send(1, 4, 0.5) && s.set_send_before(1, 4, true) && !s.set_send_before(1, 5, true) && s.set_send(4, 5, 0.75)
+    assert s.set_track_delay(1, -0.025) && s.set_track_delay(4, 9.0) && !s.set_track_delay(1, std.f64.NAN) && !s.set_track_delay(99, 0.0)
+    assert s.track(4) is .Some(t) && t.delay == MAX_TRACK_DELAY
+    let text = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project()
+    let twin = s.duplicate_track(1) ?? 0
+    assert s.track(twin) is .Some(t) && t.delay == -0.025 && t.sends[0].before
+    let hall = s.duplicate_track(4) ?? 0
+    assert s.track(hall) is .Some(t) && t.sends[0].to == 5
+    assert s.undo() && s.undo() && s.project() == copy.project()
+    for (from, to, reason) in [
+        ("\"to\":5", "\"to\":4", "a return feeds itself"), ("\"delay\":-0.025", "\"delay\":0.21", "invalid track"), ("\"delay\":-0.025", "\"delay\":-9.0", "invalid track"),
+    ] { assert text.contains(from) && load_reason(mut copy, text.replace(from, to)) == reason }
+}
+
+test "the plan says which sends come before the fader, and holds the delays only where there are any" {
+    let s = returns()
+    s.set_send(1, 4, 0.5)
+    s.set_send(4, 5, 0.75)
+    let plain = read_words(s, 0.0)
+    // Tracks 6, no devices: the sends begin at 56.
+    assert plain[56..64] == [7.0, 0.0, 3.0, 0.5, 8.0, 3.0, 4.0, 0.75] && plain[17] == 0.0
+    assert s.set_send_before(1, 4, true)
+    let first = read_words(s, plain[13])
+    assert first[14] == 1.0 && first[58] == 9.0
+    assert s.set_track_delay(2, -0.05)
+    let late = read_words(s, first[13])
+    assert late[14] == 1.0 && late[17] == 1.0 && late[18] == 1.0 && late[late.len() - 6..] == [0.0, 1.0, 2.0, 1.0, 0.0, -0.05]
+    // Levels need no whole plan.
+    s.set_send(1, 4, 0.6)
+    assert read_words(s, late[13])[14] == 0.0
+}
+
+test "what a plugin on a return hears comes through other returns too" {
+    let s = returns()
+    s.add_clip(1, 1, 0.0)
+    s.add_clip(2, 1, 0.0)
+    s.set_send(1, 4, 0.5)
+    s.set_send(4, 5, 1.0)
+    s.set_send(4, 6, 1.0)
+    let device = s.add_plugin(5, "AB12", "Verb", "", 0) ?? 0
+    let echo = s.add_plugin(4, "AB12", "Delay", "", 0) ?? 0
+    let words = Vec.filled(400, 0.0f64)
+    let n = s.plugin_input(device, mut words)
+    assert n > 0 && n <= 400
+    // A silent group, the track and the echo in it, then the hall. The other track and the plate are not needed.
+    assert [[words[20 + 6 * i], words[24 + 6 * i], words[25 + 6 * i]] for i in 0..words[8].to_u64()]
+        == [[FIRST_RENDER.to_f64(), 1.0, 4.0], [1.0, 0.0, 0.0], [4.0, 2.0, 0.0], [5.0, 2.0, 4.0]]
+    assert words[12] == 2.0 && words[15] == 1.0
+    // The echo is made first.
+    let rows = rows_of(s)
+    assert rows[0].device == echo && rows[1].device == device && rows[0].level < rows[1].level && rows[0].bus && rows[1].bus
+}
+
+test "a render keeps the distance to what it follows, and one made before track delays is still good" {
+    let s = ducked(false)
+    // As it was in the version before.
+    assert key_mark(s.p, 1) == 7990116898074160
+    assert s.set_video("Film.mp4", 1000.0, 2.0) && key_mark(s.p, 1) == 7990116898074160
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)]) && plays(s)
+    // Moving both by as much changes nothing in the render, one alone does.
+    assert s.set_track_delay(2, 0.02) && !plays(s) && s.set_track_delay(1, 0.02) && !plays(s)
+    assert s.set_track_delay(3, 0.02) && plays(s)
+    assert s.set_track_delay(1, 0.01) && !plays(s)
+    let words = part_plan(s, Part.Track { id: 1 })
+    let end = words.len()
+    assert words[17] == 2.0 && words[end - 12..end - 4] == [0.0, 2.0, 2.0, 1.0, 0.0, 3.0, 2.0, 1.0] && std.f64.abs(words[end - 3] - 0.01) < 1.0e-12
+}
+
+test "a render made before synths followed pressure is still good" {
+    let s = ducked(false)
+    assert s.set_instrument(2, catalog.SYNTH) is .Some(_)
+    let mark = key_mark(s.p, 1)
+    let old = s.p.clone()
+    for t in mut old.tracks {
+        if t.instrument is .Some(d) {
+            let before = d.clone()
+            before.params.truncate(before.params.len() - 1)
+            t.instrument = .Some(before)
+        }
+    }
+    assert key_mark(old, 1) == mark
+    let synth = if s.p.tracks[1].instrument is .Some(d) { d.id } else { 0 }
+    assert s.set_device_param(synth, catalog.SYNTH_PRESSURE, 1.0)
+    assert key_mark(s.p, 1) != mark
+}

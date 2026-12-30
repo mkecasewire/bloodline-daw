@@ -1,0 +1,90 @@
+/// Adds tracks from each place with pointer and keys.
+namespace app;
+
+priv fn small() -> Rig {
+    let r = Rig { m: Model.new(1280.0, 720.0), s: ui.web.Surface.open<Msg>(1280.0, 720.0, false), t: 0 }
+    r.redraw()
+    r
+}
+
+priv fn has_first_synth(r: Rig) -> bool {
+    let p = r.m.song.project()
+    let t = p.tracks[p.tracks.len() - 1]
+    let .Some(x) = t.instrument else { return false }
+    x.kind == catalog.SYNTH && current_sound(x) == .Some(0) && r.m.track == .Some(t.id) && r.m.dock is .Some(d) && d.instrument && d.track == t.id
+}
+
+test "each place adds an instrument track in one undo step" {
+    let r = small()
+    let empty = r.m.song.save()
+    // The first is below the tracks, the other in the middle of the empty song.
+    for name in ["Instrument track", "Add instrument track"] {
+        r.click_on(0, name)
+        assert has_first_synth(r) && r.m.song.project().tracks[0].name == "Instrument 1"
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == empty && r.m.dock.is_none()
+    }
+    r.key(6, 116.0)
+    assert has_first_synth(r)
+    r.key(4, 116.0)
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[1].instrument.is_none()
+    // A right click below the tracks.
+    r.click(1 << 16, 600.0, 300.0)
+    r.redraw()
+    r.click_on(0, "Add instrument track")
+    assert has_first_synth(r) && r.m.song.project().tracks[2].name == "Instrument 2"
+}
+
+test "a new track is in view, also after a hundred others, and a full project says so" {
+    let r = small()
+    for i in 1..=100 { assert r.m.song.add_track("T$i").is_some() }
+    r.redraw()
+    r.key(6, 116.0)
+    assert has_first_synth(r)
+    let y = r.m.row_y(100)
+    assert y >= 0.0 && y + ROW_H <= r.m.lanes_h()
+    while r.m.song.add_track("More").is_some() {}
+    let before = r.m.song.save()
+    r.key(6, 116.0)
+    assert r.m.notice == "The project is full." && r.m.song.save() == before
+}
+
+test "the mark of an instrument track opens its panel" {
+    let r = small()
+    r.key(4, 116.0)
+    assert r.controls("Instrument of Track 1").is_empty()
+    r.key(6, 116.0)
+    r.key(0, 27.0)
+    assert r.m.dock.is_none()
+    r.click_on(0, "Instrument of Instrument 1")
+    assert r.m.dock is .Some(d) && d.instrument && r.m.song.track(d.track).is_some()
+}
+
+priv fn double(mut r: Rig, beat: f64, row: f64) {
+    let x = TIMELINE_X + beat * 24.0
+    r.press(0, x, head(row))
+    r.send(5, 0, x, head(row))
+    r.press(0, x, head(row))
+    r.lift(0, x, head(row))
+}
+
+test "a double click writes notes on an instrument track only, beside the clips there" {
+    let r = small()
+    r.key(4, 116.0)
+    r.key(6, 116.0)
+    r.key(0, 27.0)
+    r.m.zoom = 24.0
+    r.redraw()
+    double(mut r, 5.0, 0.0)
+    assert r.m.song.project().clips.is_empty()
+    double(mut r, 7.8, 1.0)
+    let c = r.m.song.project().clips[0].clone()
+    assert c.start == 4.0 && c.end(session.Tempo.steady(120.0)) == 8.0 && r.m.notes is .Some(n) && n.clip == c.id
+    r.key(0, 27.0)
+    // Shorter, so that it ends inside its bar.
+    assert r.m.song.trim_end(c.id, 6.0)
+    r.redraw()
+    double(mut r, 7.0, 1.0)
+    let p = r.m.song.project()
+    assert p.clips.len() == 2 && p.clips[1].start == 6.0 && p.clips[1].end(session.Tempo.steady(120.0)) == 10.0
+}

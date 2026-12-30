@@ -29,15 +29,35 @@ priv struct Core {
     tiers: Vec<Tier>
 }
 
-priv fn make_core(ir: [Vec<f32>]) -> Core {
+priv struct Builder {
+    core: Core = Core { taps: [], past: [], tiers: [] }
+    tier: u64 = 0
+    half: u64 = 0
+}
+
+// Each tier ends at the first tap handled by the next, or at the end of the response.
+priv fn build_step(mut b: Builder, ir: [Vec<f32>]) -> bool {
     let length = ir[0].len()
-    let taps: Vec<Tap> = []
-    for i in 0..std.num.min(length, HEAD) { taps.push(tap(ir, i)) }
-    let tiers: Vec<Tier> = []
-    for (hop, limit) in [(64u64, 1024u64), (512, 8192), (4096, 32768), (16384, length)] {
-        if length > 2 * hop { tiers.push(make_tier(ir, hop, std.num.min(length, limit))) }
+    if b.core.past.is_empty() {
+        for i in 0..std.num.min(length, HEAD) { b.core.taps.push(tap(ir, i)) }
+        b.core.past = Vec.filled(2 * HEAD, Pair {})
     }
-    Core { taps: move taps, past: Vec.filled(2 * HEAD, Pair {}), tiers: move tiers }
+    let hops = [64u64, 512, 4096, 16384]
+    if b.tier == hops.len() { return true }
+    let hop = hops[b.tier]
+    let n = 2 * hop
+    if length <= n { return true }
+    if b.tier == b.core.tiers.len() {
+        let stages = 0u64
+        while (1u64 << stages) < n { stages += 1 }
+        b.core.tiers.push(Tier {
+            hop, stages, twiddles: Vec.with_capacity(n), opposite: Vec.with_capacity(n)
+            filters: [], history: [], sum: [], ready: []
+        })
+    }
+    let limit = if b.tier + 1 == hops.len() { length } else { std.num.min(length, 2 * hops[b.tier + 1]) }
+    if build_tier(mut b.core.tiers[b.tier], ir, limit, mut b.half) { b.tier += 1 }
+    false
 }
 
 priv fn reset_core(mut c: Core) {
@@ -46,9 +66,8 @@ priv fn reset_core(mut c: Core) {
     for t in mut c.tiers {
         t.pos = 0
         t.head = 0
-        for x in mut t.history { std.slice.fill(mut x, Pair {}) }
-        std.slice.fill(mut t.sum, Pair {})
-        std.slice.fill(mut t.ready, Pair {})
+        // Forget the history without clearing a long recording on the audio thread.
+        t.valid = 0
     }
 }
 

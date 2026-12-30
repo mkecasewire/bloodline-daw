@@ -1,0 +1,71 @@
+namespace engine
+
+test "refuse bad group routes and sends" {
+    let good = routed_plan()
+    let e = open()
+    assert e.set_plan(good) == PLAN_OK
+    // Track rows start at word 20, send rows at 56, clips at 76 and note counts at 94.
+    let cases = [
+        (12u64, -1.0f64), (12, 0.5), (12, 1025.0), (12, std.f64.NAN),
+        (24, 0.5), (24, 3.0), (24, std.f64.INFINITY),
+        (25, 0.0), (25, 2.0), (25, 7.0), // self, later group, out of range
+        (31, 2.0), (37, 1.0), (49, 3.0), // return in a later group, group to a return, track to a track
+        (43, -1.0), (43, 0.5), (43, std.f64.NAN), (43, 1.0),
+        (56, 0.0), (56, 1.0), (56, 8.0), (56, 0.25), (56, 1.0e30), // missing, duplicate or inexact id
+        (57, 1.0), (57, 6.0), (57, 2.5), (57, std.f64.NAN), // return, main, invalid source
+        (58, 0.0), (58, 3.0), (58, 6.0), (58, -1.0), (58, 1.25), (58, std.f64.INFINITY),
+        (58, 5.0), // another send from 3 to 5
+        (59, -0.01), (59, 101.0), (59, std.f64.NAN), (59, std.f64.INFINITY),
+    ]
+    for (at, value) in cases {
+        let bad = good.clone()
+        bad[at] = value
+        assert e.set_plan(bad) == PLAN_ROUTING
+    }
+    assert e.set_plan(good[0..75]) == PLAN_LENGTH
+    let notes = good.clone()
+    notes[94] = 1.0
+    assert e.set_plan(notes) == PLAN_NOTE
+}
+
+test "every pair of 32 sources and 32 returns fits the 1024 send limit" {
+    let ids = Vec.from_fn(64) { i => (i + 1).to_f64() }
+    let words = plan(ids, [])
+    words[12] = 1024.0
+    for i in 32..64u64 { words[20 + 6 * i + 4] = 2.0 }
+    let table = words.slice(0, 20 + 6 * 64)
+    for i in 0..1024u64 {
+        table.append_copy([(65 + i).to_f64(), (i % 32).to_f64(), (32 + i / 32).to_f64(), 1.0])
+    }
+    for _ in ids { table.push(0.0) }
+    let e = open()
+    assert e.set_plan(table) == PLAN_OK
+}
+
+test "a short plan can change gains but cannot reassign tracks or sends under the same material" {
+    let e = open()
+    let full = routed_plan()
+    assert e.set_plan(full) == PLAN_OK
+    let small = full.slice(0, 76)
+    small[14] = 0.0
+    small[15] = 0.0
+    small[59] = 0.75
+    assert e.set_plan(small) == PLAN_OK
+    // A valid new kind, output, send id, source or destination still needs a whole plan.
+    for (at, value) in [(42u64, 1.0f64), (43, 6.0), (56, 99.0), (57, 0.0), (66, 1.0)] {
+        let changed = small.clone()
+        changed[at] = value
+        assert e.set_plan(changed) == PLAN_MATERIAL
+    }
+    let fewer = small.slice(0, 72)
+    fewer[12] = 4.0
+    assert e.set_plan(fewer) == PLAN_MATERIAL
+    // Exchanging rows of different sources leaves the same order after grouping.
+    let reordered = small.clone()
+    for i in 0..4u64 {
+        reordered[64 + i] = small[68 + i]
+        reordered[68 + i] = small[64 + i]
+    }
+    assert e.set_plan(reordered) == PLAN_MATERIAL
+    assert e.set_plan(small) == PLAN_OK
+}

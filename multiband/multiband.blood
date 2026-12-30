@@ -1,2 +1,196 @@
-/// A compressor that works on several frequency bands on their own.
+/// Stereo multiband compressor. Zero latency, with the phase rotation of the crossovers.
 namespace multiband
+
+/// Maximum frames per call to process.
+pub const MAX_BLOCK: u64 = 4096
+/// Five common controls then ten controls per band in ascending frequency order.
+pub const PARAM_COUNT: u32 = catalog.MULTIBAND_PARAM_COUNT
+
+/// One control in stored order. Band indices start at zero.
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.multiband_param(index) }
+
+/// All controls in index order, for the interface.
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.MULTIBAND) }
+
+priv struct Bank {
+    count: u64 = 0
+    borders: [Border; 3]
+    bands: [Band; 4]
+}
+
+priv fn bank() -> Bank {
+    Bank { borders: [border(), border(), border()], bands: [Band {}, Band {}, Band {}, Band {}] }
+}
+
+/// Compressor and its filter histories. A second bank handles live band-count changes.
+pub struct Device {
+    priv rate: f64
+    priv values: [f64; 45]
+    /// A plan carries all borders together. Keep the requested values even when neighbours limit them.
+    priv requested: Option<[f64; 4]> = .None
+    priv active: Bank
+    priv old: Bank
+    priv fade: u64
+    priv left: u64 = 0
+    priv fresh: bool = true
+}
+
+/// Construct a neutral compressor at a sample rate from 8000 to 192000 Hz.
+pub fn Device.new(rate: f32) -> Option<Device> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let hz = rate.to_f64()
+    let d = Device { rate: hz, values: catalog.multiband_defaults(), active: bank(), old: bank(), fade: std.f64.round(hz * 0.02).to_u64() }
+    d.fit(0)
+    d.reset()
+    .Some(move d)
+}
+
+/// A device for saved settings. Fit the borders from low to high regardless of the order of edits.
+pub fn Device.for_plan(rate: f32) -> Option<Device> {
+    let .Some(d) = move Device.new(rate) else { return .None }
+    let defaults = catalog.multiband_defaults()
+    d.requested = .Some([defaults[0], defaults[1], defaults[2], defaults[3]])
+    .Some(move d)
+}
+
+// Clamp the touched border. At a change of band count, make space for all
+// higher borders before fitting the lower ones. Inactive borders are stored.
+priv fn Device.fit(mut d: Device, index: u64) {
+    let count = d.values[0].to_u64()
+    let top = std.num.min(16000.0, d.rate * 0.45)
+    for i in 1..4u64 {
+        let lo: f64 = 40.0
+        let hi = top
+        if i < count && (index == 0 || index == i) {
+            if i > 1 { lo = 1.25 * d.values[i - 1] }
+            if index == 0 {
+                for _ in i + 1..count { hi /= 1.25 }
+            } else if i + 1 < count { hi = d.values[i + 1] / 1.25 }
+        }
+        d.values[i] = std.num.clamp(d.values[i], lo, hi)
+    }
+}
+
+priv fn Device.update(mut d: Device, index: u64) {
+    let count = d.values[0].to_u64()
+    let change = count != d.active.count
+    if change {
+        // Finish an earlier exchange first. Only the newest settings wait.
+        if d.left > 0 { return }
+        if !d.fresh {
+            d.old = d.active.clone()
+            d.left = d.fade
+        }
+        d.active = bank()
+        d.active.count = count
+    }
+    let snap = d.fresh || change
+    if snap || index < 4 {
+        // Share one interpolation time so two gliding borders cannot overtake.
+        // Small edits arrive in 20 ms. Limit wide sweeps to 25 octaves per second.
+        let seconds: f64 = 0.02
+        for i in 1..count {
+            let g = std.f64.tan(std.f64.PI * d.values[i] / d.rate)
+            d.active.borders[i - 1].target = g
+            if !snap {
+                let octaves = std.f64.log2(g / d.active.borders[i - 1].g).abs()
+                seconds = std.num.max(seconds, 0.04 * octaves)
+            }
+        }
+        let frames: u64 = if snap { 0 } else { std.f64.round(d.rate * seconds).to_u64() }
+        for i in 1..count { tune(mut d.active.borders[i - 1], frames) }
+    }
+    if snap || index == 0 || index >= 4 {
+        let solo = false
+        for i in 0..count { if d.values[12 + 10 * i] == 1.0 { solo = true } }
+        for i in 0..count {
+            let start = 5 + 10 * i
+            if snap || index <= 4 || (index - 5) % 10 == 7 || index >= start && index < start + 10 {
+                configure(mut d.active.bands[i], d.values[start..start + 10], d.rate, d.values[4] / 100.0,
+                    solo, if snap { 0 } else { d.fade })
+            }
+        }
+    }
+}
+
+/// Set one control by number. Valid border requests are clamped to the available space.
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    let .Some(p) = param(index) else { return false }
+    if !p.accepts(value) { return false }
+    let i = index.to_u64()
+    if i < 4 && d.requested is .Some(saved) {
+        if saved[i] == value { return true }
+        let next = saved
+        next[i] = value
+        d.requested = .Some(next)
+        for j in 0..4u64 { d.values[j] = next[j] }
+        d.fit(0)
+        d.update(i)
+        return true
+    }
+    if d.values[i] != value {
+        d.values[i] = value
+        if i < 4 { d.fit(i) }
+        d.update(i)
+    }
+    true
+}
+
+/// Current setting, including any clamping of the requested border.
+pub fn Device.value(d: Device, index: u32) -> Option<f64> {
+    if index < PARAM_COUNT { .Some(d.values[index.to_u64()]) } else { .None }
+}
+
+/// Clear the filters and detectors and apply the latest settings immediately.
+pub fn Device.reset(mut d: Device) {
+    d.left = 0
+    d.fresh = true
+    d.active.count = 0
+    d.update(0)
+}
+
+/// No lookahead or block delay.
+pub fn Device.latency(_d: Device) -> u32 { 0 }
+
+/// Reduction in dB, negative for upwards compression. Zero for an inactive band.
+pub fn Device.reduction(d: Device, band: u32) -> f32 {
+    if band.to_u64() >= d.active.count { return 0.0 }
+    let b = d.active.bands[band.to_u64()]
+    if b.up { -b.now.to_f32() } else { b.now.to_f32() }
+}
+
+priv fn Bank.run(mut bank: Bank, input: simd<f64, 2>, fade: f64) -> simd<f64, 2> {
+    let pieces: [simd<f64, 2>; 4] = [input; 4]
+    for i in 0..bank.count - 1 { split(mut bank.borders[i], mut pieces, i) }
+    let out = pair(0.0)
+    for i in 0..bank.count { out += apply(mut bank.bands[i], pieces[i], fade) }
+    out
+}
+
+@inline
+priv fn clean(x: f32) -> f64 {
+    if x.is_finite() { std.num.clamp(x.to_f64(), -1.0e5, 1.0e5) } else { 0.0 }
+}
+
+@inline
+priv fn audible(x: f64) -> f32 { if x.abs() < 1.0e-30 { 0.0 } else { x.to_f32() } }
+
+/// Stereo in place. Mismatched, empty and oversized blocks leave audio and state unchanged.
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
+    if left.len() != right.len() || left.len() == 0 || left.len() > MAX_BLOCK { return }
+    d.fresh = false
+    let fade = d.fade.to_f64()
+    for i in 0..left.len() {
+        let input = std.simd.f64x2.from_array([clean(left[i]), clean(right[i])])
+        let out = d.active.run(input, fade)
+        if d.left > 0 {
+            d.left -= 1
+            let old = d.old.run(input, fade)
+            out += pair(d.left.to_f64() / fade) * (old - out)
+            if d.left == 0 && d.active.count != d.values[0].to_u64() { d.update(0) }
+        }
+        let y = std.simd.f64x2.to_array(out)
+        left[i] = audible(y[0])
+        right[i] = audible(y[1])
+    }
+}

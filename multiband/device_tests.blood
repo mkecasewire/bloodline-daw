@@ -1,0 +1,265 @@
+/// The same device contract as fx/fx_tests.blood, with a phase-rotated dry path.
+namespace multiband
+
+priv const RATE: f32 = 48000.0
+
+priv fn make(rate: f32) -> Device {
+    let .Some(d) = move Device.new(rate) else { assert false; return make(RATE) }
+    d
+}
+
+priv fn lively(rate: f32) -> Device {
+    let d = make(rate)
+    assert d.set(0, 4.0)
+    for i in 0..4u32 {
+        assert d.set(5 + i * 10, -25.0)
+        assert d.set(6 + i * 10, 3.0)
+        assert d.set(7 + i * 10, 1.0)
+    }
+    assert d.set(23, 1.0)
+    d
+}
+
+priv fn run(mut d: Device, mut left: [f32], mut right: [f32], block: u64) {
+    let at: u64 = 0
+    while at < left.len() {
+        let end = std.num.min(at + block, left.len())
+        d.process(mut left[at..end], mut right[at..end])
+        at = end
+    }
+}
+
+priv fn mono(mut d: Device, signal: [f32]) -> Vec<f32> {
+    let a = signal.to_vec()
+    let b = signal.to_vec()
+    run(mut d, mut a, mut b, 128)
+    assert a == b
+    a
+}
+
+priv fn noise(n: u64, seed: u64) -> Vec<f32> {
+    let state = seed
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { out.push(audio.rng_bipolar(mut state)) }
+    out
+}
+
+priv fn sine(n: u64, hz: f64, gain: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { out.push((gain * std.f64.sin(std.f64.TAU * hz * i.to_f64() / RATE.to_f64())).to_f32()) }
+    out
+}
+
+priv fn peak(samples: [f32]) -> f32 {
+    let top: f32 = 0.0
+    for x in samples {
+        assert x.is_finite()
+        top = std.num.max(top, x.abs())
+    }
+    top
+}
+
+test "sample rates, parameter numbers, ranges and defaults" {
+    for bad in [0.0f32, -48000.0, 7999.0, 192001.0, std.f32.NAN, std.f32.INFINITY] {
+        assert Device.new(bad) is .None
+    }
+    for rate in [8000.0f32, 192000.0] {
+        let d = lively(rate)
+        let level = peak(mono(mut d, noise(2000, 3)))
+        assert level > 0.01 && level < 20.0
+    }
+    let list = params()
+    assert list.len() == 45
+    let names = ["Bands", "Low border", "Mid border", "High border", "Mix"]
+    let controls = ["Threshold", "Ratio", "Attack", "Release", "Knee", "Gain", "On", "Solo", "Upwards", "Max lift"]
+    let plain = make(RATE)
+    let touched = make(RATE)
+    for i in 0..list.len() {
+        let p = list[i]
+        let expected = if i < 5 { names[i].clone() } else { "${1 + (i - 5) / 10} ${controls[(i - 5) % 10]}" }
+        assert p.name == expected
+        assert p.min < p.max && p.default >= p.min && p.default <= p.max
+        assert plain.value(i.to_u32()) == .Some(p.default)
+        let edges = make(RATE)
+        assert edges.set(i.to_u32(), p.min) && edges.set(i.to_u32(), p.max)
+        for x in [p.min - 0.001, p.max + 0.001, std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 1.0e300, -1.0e300] {
+            assert !touched.set(i.to_u32(), x)
+        }
+        if p.whole { assert !touched.set(i.to_u32(), p.min + 0.5) }
+    }
+    for i in [45u32, std.u32.MAX] {
+        assert param(i).is_none() && touched.value(i).is_none() && !touched.set(i, 1.0)
+        assert touched.reduction(i) == 0.0
+    }
+    let input = noise(3000, 5)
+    assert mono(mut plain, input) == mono(mut touched, input)
+}
+
+test "mismatched, empty and oversized blocks are left alone" {
+    let d = lively(RATE)
+    let input = noise(MAX_BLOCK + 1, 123)
+    let left = input.clone()
+    let right = input.clone()
+    d.process(mut left, mut right)
+    d.process(mut left[0..10], mut right[0..9])
+    d.process(mut left[0..0], mut right[0..0])
+    assert left == input && right == input
+    d.process(mut left[0..MAX_BLOCK], mut right[0..MAX_BLOCK])
+    assert left != input && left == right
+}
+
+priv fn journey(block: u64) -> (Vec<f32>, Vec<f32>) {
+    let left = noise(6000, 11)
+    let right = noise(6000, 12)
+    let d = lively(RATE)
+    run(mut d, mut left[0..1500], mut right[0..1500], block)
+    let list = params()
+    for i in 0..list.len() {
+        let p = list[i]
+        assert d.set(i.to_u32(), if p.whole { p.min } else { p.min * 0.7 + p.max * 0.3 })
+    }
+    run(mut d, mut left[1500..2000], mut right[1500..2000], block)
+    for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
+    run(mut d, mut left[2000..], mut right[2000..], block)
+    (left, right)
+}
+
+test "audio and parameter movement are independent of block size" {
+    let (a, b) = journey(4096)
+    for n in [1u64, 37, 128] {
+        let (x, y) = journey(n)
+        assert a == x && b == y
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn without_heap(mut d: Device, list: [catalog.Param], mut left: [f32], mut right: [f32]) {
+    for pass in 0..3 {
+        for i in 0..list.len() {
+            let p = list[i]
+            assert d.set(i.to_u32(), if pass == 0 { p.min } else if pass == 1 { p.max } else { p.default })
+            assert !d.set(i.to_u32(), std.f64.NAN)
+            d.process(mut left, mut right)
+            assert d.reduction(0).is_finite()
+        }
+        d.reset()
+        assert d.latency() == 0
+    }
+}
+
+test "set, process, metering and reset allocate nothing" {
+    let d = make(RATE)
+    let list = params()
+    let left = noise(1000, 45)
+    let right = noise(1000, 46)
+    let before = std.perf.heap_allocs()
+    without_heap(mut d, list, mut left, mut right)
+    assert std.perf.heap_allocs() == before
+}
+
+test "reset forgets history and snaps to the current settings" {
+    let d = make(RATE)
+    let input = noise(4000, 1)
+    let _ = mono(mut d, input)
+    let fresh = lively(RATE)
+    for i in 0..PARAM_COUNT { assert d.set(i, fresh.value(i) ?? -100.0) }
+    let _ = mono(mut d, input[0..100])
+    d.reset()
+    assert d.reduction(0) == 0.0
+    assert mono(mut d, input) == mono(mut fresh, input)
+}
+
+test "nonfinite input is silence and extreme finite input remains finite" {
+    let a = lively(RATE)
+    let b = lively(RATE)
+    let input = noise(4096, 10)
+    let holes = input.clone()
+    for i in 0..600u64 {
+        input[i + 100] = [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY][i % 3]
+        holes[i + 100] = 0.0
+    }
+    assert mono(mut a, input) == mono(mut b, holes)
+    for sign in [-1.0f32, 1.0] {
+        for i in 0..3000u64 { input[i] = if i % 2 == 0 { std.f32.MAX } else { sign * std.f32.MAX } }
+        assert peak(mono(mut a, input)).is_finite()
+    }
+}
+
+test "moving mix to zero ends up exactly at the phase-corrected dry signal" {
+    let d = lively(RATE)
+    let dry = lively(RATE)
+    assert dry.set(4, 0.0)
+    let input = noise(4000, 4)
+    let _ = mono(mut d, input)
+    let _ = mono(mut dry, input)
+    assert d.set(4, 0.0)
+    let a = mono(mut d, input)
+    let b = mono(mut dry, input)
+    assert a[0..500] != b[0..500]
+    assert a[1000..] == b[1000..] && b != input
+}
+
+test "random settings stay bounded, ordered and decay to exact silence" (seed: u64) {
+    let list = params()
+    for step in 0..3u64 {
+        let rate = [8000.0f32, 44100.0, 48000.0, 192000.0][(seed + step) % 4]
+        let d = lively(rate)
+        let state = 1 + seed * 7937 + step
+        let most: f32 = 0.0
+        for round in 0..1200u64 {
+            for _ in 0..3 {
+                let i = (audio.rng_u01(mut state) * list.len().to_f32()).to_u64() % list.len()
+                let p = list[i]
+                let u = std.num.clamp(audio.rng_u01(mut state).to_f64() * 2.0 - 0.5, 0.0, 1.0)
+                let x = p.min + u * (p.max - p.min)
+                assert d.set(i.to_u32(), if p.whole { std.f64.round(x) } else { x })
+            }
+            let previous: f64 = 32.0
+            for i in 1..(d.value(0) ?? 0.0).to_u32() {
+                let hz = d.value(i) ?? 0.0
+                assert hz >= 1.25 * previous - 1.0e-8 && hz <= 0.45 * rate.to_f64() && hz <= 16000.0
+                previous = hz
+            }
+            let n = 1 + (audio.rng_u01(mut state) * 200.0).to_u64()
+            let left = noise(n, state)
+            let right: Vec<f32> = Vec.filled(n, 1.0)
+            for i in 0..n {
+                if round % 5 == 4 { left[i] = 0.0 }
+                if (i / 40 + round) % 2 == 0 { right[i] = -1.0 }
+            }
+            d.process(mut left, mut right)
+            most = std.num.max(most, std.num.max(peak(left), peak(right)))
+            assert most <= 2048.0
+        }
+        assert most > 0.5
+        // Different histories ring down independently on the two sides.
+        let a = Vec.filled<f32>(rate.to_u64(), 0.0)
+        let b = a.clone()
+        run(mut d, mut a, mut b, 4096)
+        assert peak(a[a.len() - 4096..]) == 0.0 && peak(b[b.len() - 4096..]) == 0.0
+    }
+}
+
+test "cancelling a waiting count change keeps intervening gain edits" {
+    let d = make(RATE)
+    let constant = Vec.filled<f32>(4096, 0.2)
+    let _ = mono(mut d, constant)
+    assert d.set(0, 4.0)
+    let _ = mono(mut d, constant[0..10])
+    assert d.set(0, 2.0) && d.set(10, -6.0) && d.set(0, 4.0)
+    let out = mono(mut d, constant)
+    assert (out[4095] - 0.10023745).abs() < 0.0001
+}
+
+test "the touched border stops before either neighbour and below Nyquist" {
+    let d = make(8000.0)
+    assert d.set(0, 4.0)
+    assert d.value(3) == .Some(3600.0)
+    assert d.set(2, 40.0) && d.value(2) == .Some(200.0)
+    assert d.value(1) == .Some(160.0)
+    assert d.set(2, 16000.0) && d.value(2) == .Some(2880.0)
+    assert d.value(3) == .Some(3600.0)
+    assert d.set(0, 2.0) && d.set(1, 16000.0) && d.value(1) == .Some(3600.0)
+    assert d.set(0, 4.0)
+    assert d.value(1) == .Some(2304.0) && d.value(2) == .Some(2880.0)
+}

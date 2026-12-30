@@ -1,0 +1,68 @@
+/// What a window of 1280 by 720 has room for.
+namespace app;
+
+priv fn small_window() -> Rig {
+    let r = Rig.new()
+    r.m.w = 1280.0
+    r.m.h = 720.0
+    r.s = ui.web.Surface.open<Msg>(1280.0, 720.0, false)
+    r.redraw()
+    r
+}
+
+test "the bar keeps Export at 1280 and its controls never overlap" {
+    for w in [1180.0f64, 1239.0, 1240.0, 1280.0, 1334.0, 1335.0, 1440.0] {
+        let r = Rig.new()
+        r.m.w = w
+        // The longest that the left part gets.
+        r.m.host.save = 2
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false)
+        r.redraw()
+        assert !r.controls("Export\u{2026}").is_empty()
+        let bar = [c for c in r.controls("") if c.1 < BAR_H && c.2 > 0.0 && c.3 < BAR_H]
+        for i in 1..bar.len() { assert bar[i - 1].0 + bar[i - 1].2 <= bar[i].0 + 0.5 }
+        assert bar[bar.len() - 1].0 + bar[bar.len() - 1].2 <= w
+    }
+}
+
+test "the project menu fits into a small window" {
+    let r = small_window()
+    r.pick("Project menu")
+    let (_, y, _, h) = r.control("Guide")
+    assert y + h <= 720.0
+}
+
+test "a drag in the lower part of a clip selects time and in its name strip trims" {
+    let r = small_window()
+    let .Some(c) = r.m.song.clip(r.m.song.project().clips[0].id) else { assert false; return }
+    let from = TIMELINE_X + r.m.x_of(c.start)
+    let top = LANES_Y + r.m.row_y(r.m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0)
+    assert r.m.grab_lane(from + 3.0, top + 40.0) is .Body { .. }
+    assert r.m.grab_lane(from + 1.0, top + 40.0) is .Edge { .. }
+    assert r.m.grab_lane(from + 3.0, top + 5.0) is .Edge { .. }
+}
+
+test "the note editor is made taller by dragging its strip, and with a double click" {
+    let r = small_window()
+    r.m.new_notes(0)
+    r.redraw()
+    let before = r.m.notes_h()
+    let y = 720.0 - STATUS_H - before + 8.0
+    r.drag(0, (900.0, y), (900.0, y - 60.0))
+    assert r.m.notes_h() == before + 60.0
+    assert r.m.notes is .Some(n) && n.roll.h == before + 60.0 - 1.0 - TABS_H
+    // One track stays in view, however far the drag goes.
+    r.drag(0, (900.0, y - 60.0), (900.0, 5.0))
+    let tall = r.m.notes_h()
+    assert r.m.lanes_h() == ROW_H && tall > before + 60.0
+    r.twice((900.0, 720.0 - STATUS_H - tall + 8.0))
+    assert r.m.notes_h() == before
+    r.twice((900.0, y))
+    assert r.m.notes_h() == tall
+}
+
+test "the host keeps the height of the note editor" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_notes_height(h, -1.0) == 0.0 && app_notes_height(h, 340.0) == 340.0
+    assert app_notes_height(h, -1.0) == 340.0 && app_notes_height(h, 1.0e30) == 340.0 && app_notes_height(0, 1.0) < 0.0
+}

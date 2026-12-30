@@ -1,0 +1,187 @@
+/// Third-party devices in a Live set. The settings remain opaque to the reader.
+namespace ableton
+
+/// The plug-in's original identity and saved audio processor state. Device.on holds its switch.
+@derive(Eq)
+pub struct Plugin {
+    /// Node number of this plug-in in the original set, unique even for identical devices.
+    pub source: u32 = 0
+    pub vst2: bool = false
+    /// Uppercase hexadecimal VST3 class ID or VST2 unique ID. Empty if unavailable.
+    pub id: str = ""
+    pub name: str = ""
+    pub vendor: str = ""
+    /// The VST3 processor state or VST2 buffer in standard base64.
+    pub state: str = ""
+    pub instrument: bool = false
+    /// True when settings could not be read, or `large` says why they were not kept.
+    pub damaged: bool = false
+    /// Its settings that automation moves.
+    pub moved: Vec<PluginSetting> = []
+    /// True when there was no room for the settings among those of the whole set.
+    pub large: bool = false
+}
+
+/// A setting of a plug-in with its automation, whose values go from 0 to 1. `id` is the plug-in's own number for it, and `value`
+/// where it stood when the set was saved, or -1 if the set does not say.
+@derive(Eq)
+pub struct PluginSetting { pub id: u32, pub name: str, pub value: f64 = -1.0, pub points: Vec<Point> }
+
+// The session limit counts the base64 text, including its padding, across the whole project.
+priv const MAX_PLUGIN_TEXT: u64 = 41_943_040
+priv const MAX_PLUGIN_NAME: u64 = 200
+
+priv fn plugin_name(value: str) -> str {
+    let name = value.trim()
+    name[..name.floor_char_boundary(std.num.min(name.len(), MAX_PLUGIN_NAME))].clone()
+}
+
+// Live writes each word as a signed decimal integer. Accept its unsigned spelling too.
+priv fn id_word(text: str) -> str {
+    let word = std.num.parse_i64(text.trim()) ?? return ""
+    if word < -2147483648 || word > 4294967295 { return "" }
+    let x = (if word < 0 { word + 4294967296 } else { word }).to_u64()
+    let bytes: [u8; 4] = [0; 4]
+    for i in 0..4u64 { bytes[3 - i] = (x % 256).to_u8(); x /= 256 }
+    std.enc.hex_str_in(bytes, .Upper)
+}
+
+priv fn class_text(text: str) -> str {
+    if text.len() > 38 { return "" }
+    let digits = text.replace("-", "").replace("{", "").replace("}", "")
+    if digits.len() != 32 { return "" }
+    let bytes = std.enc.hex_decode_vec(digits) ?? return ""
+    std.enc.hex_str_in(bytes, .Upper)
+}
+
+priv fn class_id(d: Doc, info: u32) -> str {
+    let uid = d.child(info, "Uid")
+    if uid == 0 { return class_text(d.text(info, "ClassId")) }
+    if d.first(uid) == 0 { return class_text(d.attr(uid, "Value")) }
+    let id = ""
+    for i in 0..4 {
+        let field = id_word(d.text(uid, "Fields.$i"))
+        if field.is_empty() { return "" }
+        id.push(field)
+    }
+    id
+}
+
+priv fn descriptor_id(d: Doc, node: u32, vst2: bool) -> str {
+    if vst2 { id_word(d.text(node, "UniqueId")) } else { class_id(d, node) }
+}
+
+// Older sets sometimes only give the maker in the plug-in browser path.
+priv fn maker(d: Doc, info: u32, context: u32) -> str {
+    for key in ["Vendor", "VendorName", "Manufacturer"] {
+        let name = d.text(info, key).trim()
+        if !name.is_empty() { return plugin_name(name) }
+    }
+    let path = d.text(context, "BrowserContentPath")
+    if path.len() > 2048 { return "" }
+    let parts = path.split(":")
+    if parts.len() < 4 || parts[0] != "query" { return "" }
+    let start = if parts[1] == "Plugins#VST3" { 2u64 } else if parts[1] == "Plugins#VST" { 3u64 } else { return "" }
+    if parts.len() != start + 2 { return "" }
+    let name = ""
+    std.enc.push_percent_decode(mut name, parts[start]) catch { std.Malformed { .. } => return "" }
+    plugin_name(name)
+}
+
+// The general reader indexes tags. Decode from the source up to the closing tag
+// without copying the hex text or growing beyond the remaining budget.
+priv fn decode_chunk(mut bytes: Vec<u8>, data: [u8], limit: u64) -> bool {
+    let high: u8 = 0
+    let odd = false
+    for i in 0..data.len() {
+        let b = data[i]
+        if b == '<' { return !odd && starts(data, i, "</") }
+        if is_space(b) { continue }
+        let .Some(nibble) = std.enc.hex_nibble(b) else { return false }
+        if odd {
+            if bytes.len() == limit { return false }
+            bytes.push(high + nibble)
+        } else {
+            high = nibble * 16
+        }
+        odd = !odd
+    }
+    false
+}
+
+priv fn processor_state(d: Doc, node: u32, room: u64, mut large: bool) -> Option<str> {
+    if node == 0 { return .Some("") }
+    if d.first(node) != 0 { return .None }
+    let end = d.nodes[node.to_u64()].end.to_u64()
+    if d.data[end - 1] == '/' { return .Some("") }
+    let bytes: Vec<u8> = []
+    let limit = room / 4 * 3
+    if !decode_chunk(mut bytes, d.data[end + 1..], limit) {
+        large = bytes.len() == limit
+        return .None
+    }
+    .Some(std.enc.base64_str(bytes, .Standard))
+}
+
+priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
+    let desc = r.doc.child(device, "PluginDesc")
+    if desc == 0 { return .None }
+    let info = r.doc.first(desc)
+    let vst2 = r.doc.is(info, "VstPluginInfo")
+    if !vst2 && !r.doc.is(info, "Vst3PluginInfo") { return .None }
+    let context = r.doc.find(device, "SourceContext/Value/BranchSourceContext")
+    let branch = r.doc.text(context, "BranchDeviceId")
+    let preset = r.doc.find(info, if vst2 { "Preset/VstPreset" } else { "Preset/Vst3Preset" })
+    let id = descriptor_id(r.doc, info, vst2)
+    let saved = descriptor_id(r.doc, preset, vst2)
+    if id.is_empty() { id = saved.clone() }
+    if id.is_empty() && branch.len() <= 128 {
+        let parts = branch.split(":")
+        if parts.len() == 4 && parts[0] == "device" {
+            if vst2 && parts[1] == "vst" { id = id_word(parts[3].split("?")[0]) }
+            if !vst2 && parts[1] == "vst3" { id = class_text(parts[3]) }
+        }
+    }
+    let name = r.doc.text(info, if vst2 { "PlugName" } else { "Name" })
+    if name.is_empty() { name = r.doc.text(info, if vst2 { "Name" } else { "PlugName" }) }
+    let instrument = r.doc.text(info, "DeviceType") == "1" || r.doc.text(preset, "DeviceType") == "1"
+        || r.doc.on(info, "IsInstrument") || (vst2 && r.doc.text(info, "Category") == "2")
+        || branch.contains(":instrument:")
+    let p = Plugin { source: device, vst2, id, name: plugin_name(name), vendor: maker(r.doc, info, context), instrument }
+    let key = if vst2 { "Buffer" } else { "ProcessorState" }
+    let chunk = r.doc.child(preset, key)
+    if chunk == 0 { chunk = r.doc.child(info, key) }
+    if r.doc.next(info) != 0 || (!saved.is_empty() && saved != p.id) {
+        p.damaged = true
+    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text, mut p.large) is .Some(state) {
+        p.state = state.clone()
+        r.plugin_text += state.len()
+    } else {
+        p.damaged = true
+    }
+    p.moved = moved_settings(mut r, device)
+    .Some(move p)
+}
+
+// Live lists the settings that it shows under `ParameterList`, each with its number and its value. Empty places have the
+// number -1.
+priv fn moved_settings(mut r: Reader, device: u32) -> Vec<PluginSetting> {
+    let made: Vec<PluginSetting> = []
+    let list = r.doc.child(device, "ParameterList")
+    let x = if list == 0 { 0 } else { r.doc.first(list) }
+    while x != 0 && made.len() < MAX_PARAMS {
+        let node = x
+        x = r.doc.next(x)
+        let .Some(e) = r.curve(r.doc.child(node, "ParameterValue")) else { continue }
+        if !r.moving(e) { continue }
+        // Written with a sign, although the plug-in counts without one.
+        let word = std.num.parse_i64(r.doc.text(node, "ParameterId").trim()) ?? continue
+        if word == -1 || word < -2147483648 || word > 4294967295 { continue }
+        let id = (if word < 0 { word + 4294967296 } else { word }).to_u32()
+        if made.view_of().any({ m => m.id == id }) { continue }
+        let points = r.points(e, 0.0)
+        for p in mut points { p.value = std.f64.clamp(p.value, 0.0, 1.0) }
+        made.push(PluginSetting { id, name: plugin_name(r.doc.text(node, "ParameterName")), value: r.doc.num(node, "ParameterValue/Manual") ?? -1.0, points })
+    }
+    made
+}

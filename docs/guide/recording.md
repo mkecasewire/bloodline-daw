@@ -1,0 +1,184 @@
+# Record notes and sound
+
+[First song and guide index](README.md) · [Play an instrument](playing.md) · [Time and tempo](time.md) · [Sound problems](sound.md)
+
+Play over your song and keep what you played: sound from microphones or line inputs on audio
+tracks, notes on an instrument track, or both at once. Several audio tracks can record together,
+each from its own input.
+
+## Choose the inputs
+
+1. Click **Audio track** under the tracks on the right, or use an existing track.
+   Click **R** on the track or on its mixer strip to arm it. Allow microphone access when the browser asks.
+2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
+   see how many inputs the browser offers.
+3. Arm a track for each thing you record. Each new one takes the next free input. To change
+   it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
+   as **Inputs 1 + 2** for something in stereo.
+4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
+   input on your device. The track volume changes playback, not the recording.
+
+Click **R** again to leave a track out. Groups and returns have no **R** button. If the device won't open, check the
+browser's microphone permission, close other apps using it and click **Try again**.
+
+## If inputs are missing
+
+Your interface has eight inputs and Bloodline shows two? A web page only gets the inputs that the browser passes on.
+Click **Are inputs missing?** for the same advice in the app.
+
+- **Chrome and Edge** pass on two at most.
+- **Firefox** passes on what Windows, macOS or Linux gives it, which is often two as well. On Windows, look in the
+  device's sound settings, or in the program that came with it, for a recording format with more channels. Then
+  close the input and open it again.
+- Some interfaces appear in the list of devices once for each pair of inputs. Choose the pair you need.
+- Otherwise record two inputs at a time, one take after another, on different tracks.
+
+Only one device can be open at a time. If a track is set to an input that the browser does not offer, the
+recording does not start and a message says which one.
+
+## Record sound
+
+1. Click the numbered ruler where the take should start. Check the position after
+   **Ready to record at**. Choose a **Count-in**: **Off**, **1 bar** or **2 bars**. With **Off**, recording and
+   song start as soon as you click.
+2. Click **Start recording** or the round **Record** button at the top. Listen for
+   the count, even if the metronome is off. Press **Esc** during the count to cancel.
+3. Play when the count ends. Keep this tab in view. Press **Space** or click
+   **Stop recording** to finish. Wait for the new clips to appear, one on each armed track.
+4. Click each **R** again with the panel open to release the input. **Close panel** only
+   hides the controls. Click the **R** of an armed track to show them again.
+
+With the loop off, or the start marker behind it, the song plays straight on. Existing clips
+on the armed tracks stay quiet. The new clips replace the part they cover, and all begin at the same
+moment. **Undo** restores the previous arrangement in one step.
+
+Long takes with many inputs need memory: eight inputs for ten minutes take about 2 GB while you record and
+finish. In the browser's storage they take 1 GB, and twice that for a moment while the song is saved.
+
+If Bloodline reports gaps, listen back at the times in the warning. Close other
+busy tabs or apps and record another take if sound is missing.
+
+If the browser crashes or the page is reloaded while you record sound, the recording comes
+back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
+
+## Record the song itself
+
+A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new sample from it.
+
+1. Press **R** on an audio track. In the Recording panel click its input, for example **Input 1**.
+2. Under **From the song** choose **Main**, a group, a return or another track. No microphone is needed for it. If your browser asked for
+   one, you can refuse.
+3. Record as usual. Everything you hear of that source is in it: instruments you play, clips you launch and knobs you turn.
+
+- The recording lies exactly where you heard it, and sounds the same as the original.
+- Click the input again to choose **Before volume** or **After volume**. After volume, a muted track is silent.
+- The track that records is silent meanwhile, so nothing goes round. The metronome is not recorded.
+- To hear the recording alone afterwards, mute what it was made from. Otherwise you hear both.
+
+Turn on **Start with the first sound** to record without starting the song. Click **Start recording**, then play a key or launch a clip:
+the take begins with the first sound and goes to the start marker. This is off while you also record notes.
+
+Microphones and the song can be recorded in the same take, on different tracks.
+
+## Record several takes
+
+1. Set the **loop** around the part and turn it on.
+2. Press **Record**. The recording starts where the loop starts, and goes round until you stop it. If the start marker
+   is behind the loop, it starts there and does not go round.
+3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
+
+To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
+Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+
+## Record into the launcher
+
+With the launcher open, **Record** writes into its cells instead of the song, and each recording goes on as a loop. See
+[Launching loops](launcher.md).
+
+## Build one good take
+
+Pick the best part of each take and let them play as one.
+
+1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Takes › Show takes**.
+   Each take gets a lane below the track. What plays is bright, the rest is pale.
+2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
+   that you hear no click.
+3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
+4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
+   take in the whole part.
+
+**Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to
+go back to your choice. It changes nothing in your song and is never part of an export.
+
+Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
+A note that crosses an edge ends there, and a note that began before the part is not played.
+
+When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
+clips. The recording stays in the project, so you can still pull out their edges.
+
+## Hear yourself while you play
+
+Click **Hear yourself** in the Recording panel to hear every armed track's input through the effects, level and pan of that track.
+
+- **Use headphones.** Through speakers, a microphone hears itself and howls. That is why this is off until you
+  switch it on, and off again whenever an input is opened. If your audio interface already plays the input to you,
+  turn that off or leave this off, or you hear yourself twice.
+- The recording stays without effects, so you can change them later.
+- The panel shows how late you hear yourself. It is the browser's estimate until you use **Measure delay**.
+- A limiter or saturator anywhere in the song adds a little to it. The panel names them, and **Leave out** plays the song
+  without them while you hear yourself. Without its limiter, the song can be louder and distort. Exports always have them.
+- You don't hear a track that is muted, or while another one is soloed.
+
+## Record what you play
+
+1. Press **R** on a track with an instrument. The Recording panel opens at the bottom.
+2. Click **Play with the computer keys**, or use your [MIDI keyboard](playing.md).
+3. Click the ruler where the part should start, then press the **Record** button at the top.
+4. After the count-in, play. The notes appear on the track. Press **Record** or **Space** to stop.
+
+You get a note clip that you can [edit](notes.md). It ends on a bar line, or where the next clip begins.
+It replaces what the track had there. One undo takes the whole recording back.
+
+- Notes land where you heard them, so a slow sound output does not make them late.
+- A note played just before the start belongs to the first beat. Keys you still hold end with the recording.
+- Turn on **On the grid** before you record to move the start of each note to the nearest grid line.
+
+The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
+instead of shortcuts; **Esc** gives the shortcuts back.
+
+## Keep what you just played
+
+You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the
+Recording panel or beside the piano keys. The command search has it too. Bloodline remembers the notes of the last five minutes for each track,
+until you close or reload the page. It remembers notes only, not sound from a microphone.
+
+- If the song was playing, the notes land where you heard them. If it went round a loop, the clip plays the last round,
+  and the rounds before it are takes to choose from.
+- If the song was stopped, the clip begins at the start marker. A pause of more than ten seconds begins a new clip.
+- In a song without any clips Bloodline can offer the tempo you played at, if it hears a clear beat. Nothing changes until you choose it.
+- If a clip is in the way, Bloodline asks before it replaces that part. One undo takes the notes back out.
+- Press it again for what you played before that. Notes that are in a recording are not kept twice.
+
+## Both at once
+
+Arm one instrument track and any number of audio tracks. **Record** then writes a clip on each of them, and one undo
+takes back all of them.
+
+## If the recording lands late
+
+Stop playback and leave the input open. Click **Measure delay** with the microphone
+near a speaker so it can hear the short test sound. Bloodline uses the measured delay
+to move future recordings earlier. It remembers the measurement for that input in this
+browser. If it cannot hear the test, try again in a quiet room. Without a measurement
+Bloodline uses the browser's estimate.
+
+## Tune before recording
+
+Choose **Play and write › Tuner** from the project menu and allow microphone access. Play one
+steady note. **Chromatic** finds the nearest note. Pick Guitar, Bass, Ukulele,
+Violin or Drop D to see the nearest open string instead. If the display says
+**Flat**, tune up. For **Sharp**, tune down. Aim for **In tune**.
+
+Leave **A4 (Hz)** at 440 unless you need another reference. You can set it
+between 400 and 480. The browser remembers the tuning and reference.
+**Close** releases the tuner's microphone. Tuning does not record a clip.

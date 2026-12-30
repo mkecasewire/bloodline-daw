@@ -1,0 +1,208 @@
+/// Playing the instrument of a track by hand: the panel with the keys, and the functions the host uses.
+namespace app;
+
+priv const USE_KEYS: u32 = 169
+priv const USE_MIDI: u32 = 170
+
+priv const PLAY_W: f64 = 420.0
+priv const PLAY_H: f64 = 176.0
+priv const KEY_W: f64 = 34.0
+priv const KEY_H: f64 = 72.0
+priv const PIANO_Y: f64 = 40.0
+// The computer keys as in `KEYBOARD_KEYS` of web/note-input.js: semitones above the C of the octave.
+priv const WHITE_KEYS: [(u32, str); 11] = [(0, "A"), (2, "S"), (4, "D"), (5, "F"), (7, "G"), (9, "H"), (11, "J"), (12, "K"), (14, "L"), (16, ";"), (17, "'")]
+// With the number of white keys to the left.
+priv const BLACK_KEYS: [(u32, str, f64); 7] = [(1, "W", 1.0), (3, "E", 2.0), (6, "T", 4.0), (8, "Y", 5.0), (10, "U", 6.0), (13, "O", 8.0), (15, "P", 9.0)]
+
+@derive(Copy, Eq)
+pub enum LiveMsg {
+    /// Turns the computer keys into notes, or back into shortcuts.
+    Toggle
+    UseMidi
+    AddSynth
+    /// New recordings start their notes on the grid.
+    ToggleGrid
+}
+
+/// What is played by hand. None of it is in the project.
+pub struct LivePlay {
+    /// The computer keys are notes, and the panel is open.
+    pub on: bool = false
+    pub octave: i32 = 4
+    pub velocity: f64 = 0.8
+    /// The person has allowed MIDI keyboards, and the names of those that are connected.
+    pub midi: bool = false
+    pub names: Vec<str> = []
+    pub held: [bool; 128] = [false; 128]
+}
+
+// The track that was chosen last, by itself or by one of its clips.
+priv fn chosen_track(m: Model) -> Option<u32> {
+    if !m.picked.is_empty() && m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) { return .Some(c.track) }
+    if m.track.is_some() { return m.track }
+    if m.notes is .Some(n) && m.song.clip(n.clip) is .Some(c) { return .Some(c.track) }
+    .None
+}
+
+/// The track whose instrument is played by hand, 0 for none.
+pub fn Model.live_track(m: Model) -> u32 {
+    if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
+    match msg {
+        .Toggle => m.use_keys(!m.live_play.on)
+        .ToggleGrid => m.rec.on_grid = !m.rec.on_grid
+        .UseMidi => m.ask(USE_MIDI, 0.0)
+        .AddSynth => {
+            m.song.begin()
+            if m.song.add_track("Synth") is .Some(id) && m.song.set_instrument(id, catalog.SYNTH).is_some() {
+                m.song.commit()
+                // An undone track may have had the same id.
+                m.heights.remove(id)
+                choose_track(mut m, id)
+            } else {
+                m.song.cancel()
+                m.notice = "The project is full."
+            }
+        }
+    }
+}
+
+/// Switches the computer keys between notes and shortcuts.
+pub fn Model.use_keys(mut m: Model, on: bool) {
+    m.live_play.on = on
+    m.ask(USE_KEYS, if on { 1.0 } else { 0.0 })
+}
+
+/// Draws the panel at the bottom of the lanes. Everything around it stays in use.
+pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
+    if !m.live_play.on { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let x = std.f64.max(0.0, (m.w - PLAY_W) / 2.0)
+    let y = std.f64.max(BAR_H, m.h - STATUS_H - m.detail_h() - PLAY_H - 8.0)
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("live", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(PLAY_W), h: px(PLAY_H), style: frame }) { mut v => draw_play(mut v, m, m.live_play) }
+    }
+}
+
+priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
+    let chosen: Option<u32> = if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
+    let sounds = m.live_track()
+    let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
+        if t.frozen.is_some() { "“${t.name}” is frozen." }
+        else if sounds == 0 { "“${t.name}” has no instrument." }
+        else if t.mute { "“${t.name}” is muted." }
+        else if t.instrument is .Some(d) && d.kind == session.PLUGIN && !m.plugin_runs(d.id) { "${device_name(d)} is not connected. See its panel." }
+        else if t.instrument is .Some(d) && !m.outlet_problem(d).is_empty() { m.outlet_problem(d) }
+        else { "Playing “${t.name}”" }
+    } else { "Select a track to play its instrument." }
+    write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    draw_piano(mut v, x)
+    let small = ui.Font.sized(11.0, 0)
+    if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+    write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
+    if x.midi {
+        let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
+        write(mut v, names, 16.0, PLAY_H - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
+    }
+    if sounds == 0 {
+        let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
+        v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
+            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
+            else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
+        }
+    }
+    let pad = ui.Insets { left: 16.0, top: (PLAY_H - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
+    v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+        if !x.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
+        v.space()
+        if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
+        button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Toggle })
+    }
+}
+
+priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
+    let left = (PLAY_W - KEY_W * WHITE_KEYS.len().to_f64()) / 2.0
+    let base = (x.octave + 1) * 12
+    let label = ui.Font.aligned(11.0, 0, .Center)
+    block(mut v, left, PIANO_Y, KEY_W * WHITE_KEYS.len().to_f64() + 1.0, KEY_H, rgb(BUTTON_EDGE))
+    for i in 0..WHITE_KEYS.len() {
+        let (step, _) = WHITE_KEYS[i]
+        let held = is_held(x, base, step)
+        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { IVORY }))
+    }
+    for i in 0..WHITE_KEYS.len() {
+        let (step, name) = WHITE_KEYS[i]
+        write(mut v, name, left + i.to_f64() * KEY_W, PIANO_Y + KEY_H - 20.0, KEY_W, 14.0, if is_held(x, base, step) { WHITE } else { DIM_TEXT }, label)
+    }
+    for (step, name, after) in BLACK_KEYS {
+        let held = is_held(x, base, step)
+        let at = left + after * KEY_W - 10.0
+        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { EBONY }))
+        write(mut v, name, at, PIANO_Y + 24.0, 21.0, 14.0, WHITE, label)
+    }
+}
+
+priv fn is_held(x: LivePlay, base: i32, step: u32) -> bool {
+    let pitch = base + step.to_i32()
+    pitch >= 0 && pitch < 128 && x.held[pitch.to_u64()]
+}
+
+/// The track that notes played by hand go to, 0 for none.
+@export("app_live_track")
+pub fn app_live_track(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_track()
+}
+
+/// Writes the effects on notes of that track if `out` is long enough, as `bl_note_effects` takes them; returns the words it needs.
+@export("app_note_effects")
+pub fn app_note_effects(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.song.note_effect_words(s.model.live_track())
+    if out.len >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+/// The octave and loudness of the computer keys. False for values they cannot have.
+@export("app_live_keys")
+pub fn app_live_keys(handle: u64, octave: i32, velocity: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if octave < -1 || octave > 9 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    s.model.live_play.octave = octave
+    s.model.live_play.velocity = velocity
+    s.model.stale = true
+    true
+}
+
+/// A key went down or up, on any keyboard.
+@export("app_live_note")
+pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if pitch > 127 { return false }
+    s.model.live_play.held[pitch.to_u64()] = on
+    if s.model.live_play.on { s.model.stale = true }
+    true
+}
+
+/// MIDI keyboards may be used; `names` has those that are connected, one a line.
+@export("app_live_midi")
+pub fn app_live_midi(handle: u64, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    s.model.live_play.midi = true
+    s.model.live_play.names = [n.clone() for n in text.split("\n") if !n.is_empty()]
+    s.model.stale = true
+    true
+}

@@ -1,0 +1,52 @@
+/* Leave the canvas its own space. The Blood UI host observes the surface size. */
+body:has(#guide:not([hidden])) { --guide-width: clamp(360px, 30vw, 480px) }
+body:has(#guide:not([hidden])) #surface { width: calc((100vw - var(--guide-width)) / var(--size, 1)) }
+
+#guide {
+  position: fixed; inset: 0 0 0 auto; display: flex; flex-direction: column;
+  width: var(--guide-width); box-sizing: border-box; background: var(--white);
+  border-left: 1px solid var(--rule); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere;
+}
+#guide header {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+  padding: 12px 18px; background: var(--field); border-bottom: 1px solid var(--soft-rule);
+}
+#guide-title { font-size: 17px }
+#guide-close, #guide-search {
+  color: inherit; font: inherit; border: 1px solid var(--button-edge); border-radius: 0; background: var(--white);
+}
+#guide-close { padding: 3px 8px; font-size: 13px; background: var(--button); cursor: pointer }
+#guide-close kbd { color: var(--dim-text-ink); margin-left: 5px; font-size: 11px }
+#guide-search { grid-column: 1 / -1; padding: 6px 8px; width: 100% }
+#guide :focus-visible { outline: 2px solid var(--on-ink); outline-offset: 2px }
+#guide-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 0 18px 26px }
+#guide details[open]:has(nav:empty) + #guide-pages { display: none }
+#guide details { padding: 10px 0; border-bottom: 1px solid var(--soft-rule) }
+#guide summary { cursor: pointer; font-weight: 600; padding: 2px 0 }
+#guide-count { color: var(--dim-text-ink); font-weight: 400; font-size: 13px; margin-left: 4px }
+#guide a { color: var(--link-ink); text-underline-offset: 2px }
+#guide .command {
+  color: inherit; font: inherit; font-size: 13px; padding: 1px 7px; text-align: left; cursor: pointer;
+  background: var(--button); border: 1px solid var(--button-edge); border-radius: 0;
+}
+#guide-nav { margin: 7px 0 2px }
+#guide-nav a { display: block; padding: 5px 9px; text-decoration: none; border-left: 3px solid transparent }
+#guide-nav a[aria-current] { border-color: var(--on-ink); background: var(--row-picked); color: var(--link-ink); font-weight: 600 }
+#guide-nav span { display: block; font-size: 13px; color: var(--dim-text-ink); font-weight: 400 }
+#guide-nav a:hover, #guide-close:hover, #guide .command:hover { background: var(--row-picked); text-decoration: underline }
+#guide h1 { font-size: 22px; line-height: 1.2; margin: 20px 0 12px }
+#guide h2 { font-size: 17px; line-height: 1.3; margin: 24px 0 8px }
+#guide p { margin: 10px 0 }
+#guide :is(ol, ul) { padding-left: 22px }
+#guide li + li { margin-top: 8px }
+#guide table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left }
+#guide :is(th, td) { padding: 6px 8px; border: 1px solid var(--soft-rule); vertical-align: top }
+#guide th { background: var(--field) }
+#guide img { display: block; width: 100%; height: auto }
+#guide code { background: var(--field); padding: 1px 3px }
+
+/* The transport needs 830px and the guide needs 360px. */
+@media (max-width: 1189px) {
+  body:has(#guide:not([hidden])) #surface { width: calc(100vw / var(--size, 1)); height: calc(46dvh / var(--size, 1)) }
+  #guide { inset: 46dvh 0 0; width: auto; border: none; border-top: 1px solid var(--rule) }
+}

@@ -1,0 +1,169 @@
+/// The file readers as WebAssembly exports, for tools/fuzz.mjs only. It is compiled in a copy of the workspace.
+namespace readers;
+
+// The code for output that no caller could use, such as a time that is not finite. Errors of a reader are lower.
+priv const BAD_OUTPUT: u32 = 1000
+
+/// Decodes a FLAC file that arrives in pieces of `piece` bytes, up to `most` samples.
+/// 0 decoded, 1 longer than `most`, 2 refused, or `BAD_OUTPUT`.
+@export("read_flac")
+pub fn read_flac(data: [u8], piece: u32, most: u32) -> u32 {
+    let d = flac_stream.Decoder.new()
+    let out: Vec<i32> = []
+    let at: u64 = 0
+    let count: u64 = 0
+    let step = std.num.max(piece.to_u64(), 1)
+    loop {
+        let found = d.next(mut out) catch { _ => return if out.is_empty() { 2 } else { BAD_OUTPUT } }
+        match found {
+            .Audio => {
+                let .Some(info) = d.info() else { return BAD_OUTPUT }
+                if out.is_empty() || out.len() % info.channels.to_u64() != 0 { return BAD_OUTPUT }
+                for x in out {
+                    let v = flac_stream.to_float(x, info.bits)
+                    if !(v >= -1.0 && v < 1.0) { return BAD_OUTPUT }
+                }
+                count += out.len()
+                if count > most.to_u64() { return 1 }
+            }
+            .More => {
+                if at == data.len() { d.finish() } else {
+                    let to = std.num.min(at + step, data.len())
+                    d.push(data[at..to])
+                    at = to
+                }
+            }
+            .End => { return 0 }
+        }
+    }
+}
+
+priv fn time(x: f64) -> bool { x >= 0.0 && x.is_finite() }
+
+/// Reads a MIDI file, then writes the song again if the writer accepts it. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_midi")
+pub fn read_midi(data: [u8]) -> u32 {
+    let .Ok(got) = midi.read(data) else { return 2 }
+    let song: view midi.Song = got.song
+    for t in song.tracks {
+        if t.channel > 15 || t.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 }) {
+            return BAD_OUTPUT
+        }
+        if t.controls.any({ c => !time(c.beat) }) || t.bends.any({ b => !time(b.beat) || b.value > 16383 }) { return BAD_OUTPUT }
+        if t.changes.any({ p => !time(p.beat) }) || t.pressures.any({ p => !time(p.beat) }) { return BAD_OUTPUT }
+    }
+    if song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if song.markers.any({ t => !time(t.beat) }) || song.lyrics.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
+    let _ = midi.write(song)
+    0
+}
+
+/// Reads a WAV or AIFF file and every channel in blocks of 1000 frames. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_wave")
+pub fn read_wave(data: [u8]) -> u32 {
+    let .Ok(info) = wave.open(data) else { return 2 }
+    if !info.sample_rate.is_finite() || info.sample_rate <= 0.0 || info.channels == 0 { return BAD_OUTPUT }
+    let stride = (info.channels * (info.bits / 8)).to_u64()
+    if stride == 0 || info.offset > data.len() || info.frames > (data.len() - info.offset) / stride { return BAD_OUTPUT }
+    let out: [f32; 1000] = [0.0; 1000]
+    for channel in 0..info.channels {
+        let at: u64 = 0
+        while at < info.frames {
+            let n = wave.read(info, data, channel, at, mut out).to_u64()
+            if n == 0 || n > info.frames - at || out.any({ x => !x.is_finite() }) { return BAD_OUTPUT }
+            at += n
+        }
+    }
+    let m: view wave.Metadata = info.metadata
+    if m.tempo is .Some(tempo) && !(tempo > 0.0 && tempo.is_finite()) { return BAD_OUTPUT }
+    if m.root_key is .Some(key) && key > 127 { return BAD_OUTPUT }
+    if m.cues.any({ c => c.frame > info.frames }) { return BAD_OUTPUT }
+    if m.loops.any({ l => l.start >= l.end || l.end > info.frames }) { return BAD_OUTPUT }
+    0
+}
+
+/// Checks the track and file references the importer needs from a REAPER project.
+@export("read_reaper")
+pub fn read_reaper(data: [u8]) -> u32 {
+    let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
+    if !time(set.bpm) || set.bpm == 0.0 || set.beats_per_bar == 0 || set.beats_per_bar > 16 { return BAD_OUTPUT }
+    for i in 0..set.tracks.len() {
+        let t = set.tracks[i]
+        if t.parent is .Some(p) && (p >= i || !set.tracks[p].folder) { return BAD_OUTPUT }
+        if !t.gain.is_finite() || !t.pan.is_finite() { return BAD_OUTPUT }
+        for c in t.clips {
+            if c.file >= set.files.len() || !time(c.start) || !time(c.offset) || !time(c.dur)
+                || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() { return BAD_OUTPUT }
+        }
+    }
+    0
+}
+
+/// Reads one sound of an SF2 file, or an SFZ text, and plays it with every kind of note and controller, in two sizes of blocks.
+/// 0 played, 2 refused, 3 no such sound, or `BAD_OUTPUT`: with 1 zones that the synth refuses, 2 output that is not finite,
+/// 3 other output in other blocks.
+@export("read_sampled")
+pub fn read_sampled(data: [u8], preset: u32) -> u32 {
+    let sf2 = data.len() >= 4 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46
+    let loaded = if sf2 {
+        let .Ok(file) = multisample.open_sf2(data) else { return 2 }
+        if preset.to_u64() >= file.presets.len() { return 3 }
+        multisample.read_sf2(data, file, preset.to_u64()) catch { _ => return 2 }
+    } else { multisample.read_sfz(data, { _path => .None }) catch { _ => return 2 } }
+    let x: view multisample.Instrument = loaded.instrument
+    let words = multisample.choice_words(x.choices)
+    for z in x.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
+    if !multisample.valid_zones(words, x.recordings.len()) { return BAD_OUTPUT + 1 }
+    let sounds: Vec<Vec<f32>> = []
+    for r in x.recordings {
+        let sound: Vec<f32> = Vec.from_fn(4800) { i => (i % 97).to_f32() / 97.0 - 0.5 }
+        if r.source is .Inside { samples } {
+            sound = Vec.filled(std.num.min(samples.frames, 100_000), 0.0f32)
+            let _ = multisample.read_samples(data, samples, 0, mut sound)
+        }
+        sounds.push(sound)
+    }
+    let first = perform(words, sounds, 128)
+    if first.is_empty() { return BAD_OUTPUT + 1 }
+    if first.any({ v => !v.is_finite() }) { return BAD_OUTPUT + 2 }
+    if first != perform(words, sounds, 1000) { return BAD_OUTPUT + 3 }
+    0
+}
+
+priv fn perform(words: [f64], sounds: [Vec<f32>], block: u64) -> Vec<f32> {
+    let .Some(i) = synth.Instrument.new(synth.SAMPLED, 48_000.0) else { return [] }
+    if !i.set_zones(words) { return [] }
+    let out: Vec<f32> = []
+    let left: [f32; 1000] = [0.0; 1000]
+    let right: [f32; 1000] = [0.0; 1000]
+    for step in 0..8u32 {
+        for (key, velocity) in [(24 + step * 12, 0.9f64), (60, 0.3), (67, 1.0)] {
+            if i.is_switch(key) { i.switch_to(key) }
+            if step % 4 == 3 { i.note_off(key) } else { let _ = i.note_on(key, velocity) }
+        }
+        let _ = i.song_wheels(step.to_f64() / 4.0 - 1.0, step.to_f64() / 7.0, step.to_f64() / 14.0)
+        let _ = i.set(catalog.SAMPLED_SLIDER + step, 1.0 - step.to_f64() / 9.0)
+        let _ = i.set(catalog.SAMPLED_STYLE, step.to_f64())
+        if step == 6 { i.release_all() }
+        let done: u64 = 0
+        while done < 2000 {
+            let n = std.num.min(block, 2000 - done)
+            for k in 0..n { left[k] = 0.0; right[k] = 0.0 }
+            if !play_block(mut i, sounds, mut left[0..n], mut right[0..n]) { return [] }
+            for k in 0..n { out.push(left[k]); out.push(right[k]) }
+            done += n
+        }
+    }
+    out
+}
+
+priv fn both(sounds: [Vec<f32>], k: u64) -> synth.DrumSample { synth.DrumSample { left: sounds[k], right: sounds[k] } }
+
+priv fn play_block(mut i: synth.Instrument, sounds: [Vec<f32>], mut left: [f32], mut right: [f32]) -> bool {
+    let bank = [synth.DrumSample { left: [], right: [] }; 128]
+    for v in 0..128u64 {
+        let .Some(r) = i.recording_of(v) else { continue }
+        if r < sounds.len() { bank[v] = both(sounds, r) }
+    }
+    i.render_voices(mut left, mut right, bank)
+}

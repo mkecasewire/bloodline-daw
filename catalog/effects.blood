@@ -1,0 +1,396 @@
+/// Effect settings. The DSP uses these same limits for buffer sizes and bypass points.
+namespace catalog
+
+/// Band shapes, the values of a band's `Shape` parameter.
+pub const LOW_SHELF: u32 = 0
+/// Peak or dip around the frequency.
+pub const BELL: u32 = 1
+/// Gain above the frequency.
+pub const HIGH_SHELF: u32 = 2
+/// Removes what is below the frequency, 12 dB per octave; ignores the gain.
+pub const LOW_CUT: u32 = 3
+/// Removes what is above the frequency, 12 dB per octave; ignores the gain.
+pub const HIGH_CUT: u32 = 4
+
+/// Number of equaliser bands.
+pub const BANDS: u64 = 4
+/// Parameters of one band; band `b` starts at `b * BAND_PARAMS`.
+pub const BAND_PARAMS: u64 = 5
+/// Band on parameter.
+pub const BAND_ON: u64 = 0
+/// Band shape parameter.
+pub const BAND_SHAPE: u64 = 1
+/// Band frequency parameter.
+pub const BAND_FREQ: u64 = 2
+/// Band gain parameter.
+pub const BAND_GAIN: u64 = 3
+/// Band Q parameter.
+pub const BAND_Q: u64 = 4
+
+priv fn equaliser_param(index: u32) -> Option<Param> {
+    let names = [
+        "Band 1 on", "Band 1 shape", "Band 1 frequency", "Band 1 gain", "Band 1 Q",
+        "Band 2 on", "Band 2 shape", "Band 2 frequency", "Band 2 gain", "Band 2 Q",
+        "Band 3 on", "Band 3 shape", "Band 3 frequency", "Band 3 gain", "Band 3 Q",
+        "Band 4 on", "Band 4 shape", "Band 4 frequency", "Band 4 gain", "Band 4 Q",
+    ]
+    let shapes = [LOW_SHELF, BELL, BELL, HIGH_SHELF]
+    let freqs = [100.0f64, 400.0, 2500.0, 8000.0]
+    let i = index.to_u64()
+    if i >= BANDS * BAND_PARAMS { return .None }
+    let band = i / BAND_PARAMS
+    let name = names[i]
+    .Some(match i % BAND_PARAMS {
+        BAND_ON => choice(name, 1.0, 1.0)
+        BAND_SHAPE => choice(name, 4.0, shapes[band].to_f64())
+        BAND_FREQ => knob(name, "Hz", 20.0, 20_000.0, freqs[band])
+        BAND_GAIN => knob(name, "dB", -24.0, 24.0, 0.0)
+        _ => knob(name, "", 0.1, 18.0, 0.71)
+    })
+}
+
+/// Compressor threshold parameter.
+pub const COMP_THRESHOLD: u64 = 0
+/// Compressor ratio parameter.
+pub const COMP_RATIO: u64 = 1
+/// Compressor attack parameter.
+pub const COMP_ATTACK: u64 = 2
+/// Compressor release parameter.
+pub const COMP_RELEASE: u64 = 3
+/// Compressor knee parameter.
+pub const COMP_KNEE: u64 = 4
+/// Compressor makeup parameter.
+pub const COMP_MAKEUP: u64 = 5
+/// Compressor mix parameter.
+pub const COMP_MIX: u64 = 6
+/// Low cut on the sound that a compressor follows.
+pub const COMP_KEY_LOW_CUT: u64 = 7
+/// High cut on the sound that a compressor follows.
+pub const COMP_KEY_HIGH_CUT: u64 = 8
+/// Switch to hear the sound that a compressor follows.
+pub const COMP_KEY_LISTEN: u64 = 9
+
+priv fn compressor_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        COMP_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -18.0))
+        COMP_RATIO => .Some(knob("Ratio", "", 1.0, 20.0, 4.0))
+        COMP_ATTACK => .Some(knob("Attack", "ms", 0.1, 200.0, 10.0))
+        COMP_RELEASE => .Some(knob("Release", "ms", 5.0, 2000.0, 150.0))
+        COMP_KNEE => .Some(knob("Knee", "dB", 0.0, 24.0, 6.0))
+        COMP_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
+        COMP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        COMP_KEY_LOW_CUT => .Some(knob("Key low cut", "Hz", LOW_CUT_OFF, 10_000.0, LOW_CUT_OFF))
+        COMP_KEY_HIGH_CUT => .Some(knob("Key high cut", "Hz", 50.0, HIGH_CUT_OFF, HIGH_CUT_OFF))
+        COMP_KEY_LISTEN => .Some(choice("Listen to key", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// Delay time parameter.
+pub const DELAY_TIME: u64 = 0
+/// Delay feedback parameter.
+pub const DELAY_FEEDBACK: u64 = 1
+/// Delay low cut parameter.
+pub const DELAY_LOW_CUT: u64 = 2
+/// Delay high cut parameter.
+pub const DELAY_HIGH_CUT: u64 = 3
+/// Delay ping pong parameter.
+pub const DELAY_PING_PONG: u64 = 4
+/// Delay mix parameter.
+pub const DELAY_MIX: u64 = 5
+
+/// Longest echo time in seconds.
+pub const DELAY_MAX_S: f64 = 2.0
+/// Low cut bypass frequency in Hz.
+pub const LOW_CUT_OFF: f64 = 20.0
+/// High cut bypass frequency in Hz.
+pub const HIGH_CUT_OFF: f64 = 20_000.0
+
+priv fn delay_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DELAY_TIME => .Some(knob("Time", "s", 0.001, DELAY_MAX_S, 0.375))
+        DELAY_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 35.0))
+        DELAY_LOW_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 2000.0, 100.0))
+        DELAY_HIGH_CUT => .Some(knob("High cut", "Hz", 200.0, HIGH_CUT_OFF, 8000.0))
+        DELAY_PING_PONG => .Some(choice("Ping-pong", 1.0, 0.0))
+        DELAY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
+        _ => .None
+    }
+}
+
+/// Reverb size parameter.
+pub const REVERB_SIZE: u64 = 0
+/// Reverb decay parameter.
+pub const REVERB_DECAY: u64 = 1
+/// Reverb pre delay parameter.
+pub const REVERB_PRE_DELAY: u64 = 2
+/// Reverb damping parameter.
+pub const REVERB_DAMPING: u64 = 3
+/// Reverb low cut parameter.
+pub const REVERB_LOW_CUT: u64 = 4
+/// Reverb mix parameter.
+pub const REVERB_MIX: u64 = 5
+
+/// Largest reverb room scale.
+pub const REVERB_SIZE_MAX: f64 = 2.0
+/// Longest reverb pre-delay in milliseconds.
+pub const PRE_DELAY_MAX_MS: f64 = 250.0
+
+priv fn reverb_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        REVERB_SIZE => .Some(knob("Size", "%", 25.0, 100.0 * REVERB_SIZE_MAX, 100.0))
+        REVERB_DECAY => .Some(knob("Decay", "s", 0.1, 20.0, 1.8))
+        REVERB_PRE_DELAY => .Some(knob("Pre-delay", "ms", 0.0, PRE_DELAY_MAX_MS, 10.0))
+        REVERB_DAMPING => .Some(knob("Damping", "%", 0.0, 100.0, 50.0))
+        REVERB_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
+        REVERB_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 25.0))
+        _ => .None
+    }
+}
+
+/// Limiter ceiling parameter.
+pub const LIMIT_CEILING: u64 = 0
+/// Limiter release parameter.
+pub const LIMIT_RELEASE: u64 = 1
+
+priv fn limiter_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        LIMIT_CEILING => .Some(knob("Ceiling", "dB", -24.0, 0.0, -0.3))
+        LIMIT_RELEASE => .Some(knob("Release", "ms", 1.0, 1000.0, 100.0))
+        _ => .None
+    }
+}
+
+/// Soft clipping saturation curve.
+pub const SAT_SOFT: u32 = 0
+/// Asymmetric warm tube saturation curve.
+pub const SAT_TUBE: u32 = 1
+/// Tight hard-clipping saturation curve.
+pub const SAT_HARD: u32 = 2
+/// Sine wavefolder saturation curve.
+pub const SAT_FOLD: u32 = 3
+
+/// Saturator curve parameter.
+pub const SAT_CURVE: u64 = 0
+/// Saturator drive parameter.
+pub const SAT_DRIVE: u64 = 1
+/// Saturator tone parameter.
+pub const SAT_TONE: u64 = 2
+/// Saturator output parameter.
+pub const SAT_OUTPUT: u64 = 3
+/// Saturator mix parameter.
+pub const SAT_MIX: u64 = 4
+/// Saturator tone bypass frequency in Hz.
+pub const SAT_TONE_OFF: f64 = 20_000.0
+
+priv fn saturator_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        SAT_CURVE => .Some(choice("Curve", 3.0, 0.0))
+        SAT_DRIVE => .Some(knob("Drive", "dB", 0.0, 36.0, 12.0))
+        SAT_TONE => .Some(knob("Tone", "Hz", 500.0, SAT_TONE_OFF, SAT_TONE_OFF))
+        SAT_OUTPUT => .Some(knob("Output", "dB", -24.0, 12.0, 0.0))
+        SAT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// Chorus tempo-sync switch parameter.
+pub const CHORUS_SYNC: u64 = 0
+/// Chorus free-running rate parameter.
+pub const CHORUS_RATE: u64 = 1
+/// Chorus beat-synced period parameter.
+pub const CHORUS_BEATS: u64 = 2
+/// Chorus depth parameter.
+pub const CHORUS_DEPTH: u64 = 3
+/// Chorus feedback parameter.
+pub const CHORUS_FEEDBACK: u64 = 4
+/// Chorus stereo spread parameter.
+pub const CHORUS_SPREAD: u64 = 5
+/// Chorus mix parameter.
+pub const CHORUS_MIX: u64 = 6
+
+priv fn chorus_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        CHORUS_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        CHORUS_RATE => .Some(knob("Rate", "Hz", 0.05, 10.0, 0.8))
+        CHORUS_BEATS => .Some(knob("Beats", "beats", 0.25, 32.0, 2.0))
+        CHORUS_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 50.0))
+        CHORUS_FEEDBACK => .Some(knob("Feedback", "%", -90.0, 90.0, 15.0))
+        CHORUS_SPREAD => .Some(knob("Spread", "%", 0.0, 100.0, 75.0))
+        CHORUS_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+/// Flanger tempo-sync switch parameter.
+pub const FLANGER_SYNC: u64 = 0
+/// Flanger free-running rate parameter.
+pub const FLANGER_RATE: u64 = 1
+/// Flanger beat-synced period parameter.
+pub const FLANGER_BEATS: u64 = 2
+/// Flanger depth parameter.
+pub const FLANGER_DEPTH: u64 = 3
+/// Flanger feedback parameter.
+pub const FLANGER_FEEDBACK: u64 = 4
+/// Flanger stereo spread parameter.
+pub const FLANGER_SPREAD: u64 = 5
+/// Flanger mix parameter.
+pub const FLANGER_MIX: u64 = 6
+
+priv fn flanger_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        FLANGER_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        FLANGER_RATE => .Some(knob("Rate", "Hz", 0.05, 10.0, 0.4))
+        FLANGER_BEATS => .Some(knob("Beats", "beats", 0.25, 32.0, 4.0))
+        FLANGER_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 70.0))
+        FLANGER_FEEDBACK => .Some(knob("Feedback", "%", -95.0, 95.0, 50.0))
+        FLANGER_SPREAD => .Some(knob("Spread", "%", 0.0, 100.0, 50.0))
+        FLANGER_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+/// Four-stage phaser choice (2 notches).
+pub const PHASER_4: u32 = 0
+/// Six-stage phaser choice (3 notches).
+pub const PHASER_6: u32 = 1
+/// Eight-stage phaser choice (4 notches).
+pub const PHASER_8: u32 = 2
+/// Twelve-stage phaser choice (6 notches).
+pub const PHASER_12: u32 = 3
+
+/// Phaser tempo-sync switch parameter.
+pub const PHASER_SYNC: u64 = 0
+/// Phaser free-running rate parameter.
+pub const PHASER_RATE: u64 = 1
+/// Phaser beat-synced period parameter.
+pub const PHASER_BEATS: u64 = 2
+/// Phaser depth parameter.
+pub const PHASER_DEPTH: u64 = 3
+/// Phaser feedback parameter.
+pub const PHASER_FEEDBACK: u64 = 4
+/// Phaser stereo spread parameter.
+pub const PHASER_SPREAD: u64 = 5
+/// Phaser center frequency parameter.
+pub const PHASER_CENTER: u64 = 6
+/// Phaser stage count choice parameter.
+pub const PHASER_STAGES: u64 = 7
+/// Phaser mix parameter.
+pub const PHASER_MIX: u64 = 8
+
+priv fn phaser_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        PHASER_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        PHASER_RATE => .Some(knob("Rate", "Hz", 0.05, 10.0, 0.5))
+        PHASER_BEATS => .Some(knob("Beats", "beats", 0.25, 32.0, 4.0))
+        PHASER_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 75.0))
+        PHASER_FEEDBACK => .Some(knob("Feedback", "%", -90.0, 90.0, 40.0))
+        PHASER_SPREAD => .Some(knob("Spread", "%", 0.0, 100.0, 50.0))
+        PHASER_CENTER => .Some(knob("Center", "Hz", 100.0, 4000.0, 700.0))
+        PHASER_STAGES => .Some(choice("Stages", 3.0, 1.0))
+        PHASER_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 50.0))
+        _ => .None
+    }
+}
+
+/// Bitcrusher bit depth parameter.
+pub const CRUSH_BITS: u64 = 0
+/// Bitcrusher sample rate parameter.
+pub const CRUSH_RATE: u64 = 1
+/// Bitcrusher mix parameter.
+pub const CRUSH_MIX: u64 = 2
+/// Lowest bitcrusher sample rate in Hz.
+pub const CRUSH_MIN_RATE: f64 = 500.0
+/// Highest bitcrusher sample rate in Hz.
+pub const CRUSH_MAX_RATE: f64 = 192_000.0
+
+priv fn bitcrusher_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        CRUSH_BITS => .Some(knob("Bits", "bits", 1.0, 24.0, 12.0))
+        CRUSH_RATE => .Some(knob("Sample rate", "Hz", CRUSH_MIN_RATE, CRUSH_MAX_RATE, 12_000.0))
+        CRUSH_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// Gate threshold parameter.
+pub const GATE_THRESHOLD: u64 = 0
+/// Gate ratio parameter.
+pub const GATE_RATIO: u64 = 1
+/// Gate floor parameter.
+pub const GATE_FLOOR: u64 = 2
+/// Gate attack parameter.
+pub const GATE_ATTACK: u64 = 3
+/// Gate hold parameter.
+pub const GATE_HOLD: u64 = 4
+/// Gate release parameter.
+pub const GATE_RELEASE: u64 = 5
+/// Gate hysteresis parameter.
+pub const GATE_HYSTERESIS: u64 = 6
+
+priv fn gate_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        GATE_THRESHOLD => .Some(knob("Threshold", "dB", -80.0, 0.0, -40.0))
+        GATE_RATIO => .Some(knob("Ratio", "", 1.0, 100.0, 10.0))
+        GATE_FLOOR => .Some(knob("Floor", "dB", -80.0, 0.0, -80.0))
+        GATE_ATTACK => .Some(knob("Attack", "ms", 0.1, 200.0, 1.0))
+        GATE_HOLD => .Some(knob("Hold", "ms", 0.0, 1000.0, 50.0))
+        GATE_RELEASE => .Some(knob("Release", "ms", 5.0, 2000.0, 150.0))
+        GATE_HYSTERESIS => .Some(knob("Hysteresis", "dB", 0.0, 12.0, 3.0))
+        _ => .None
+    }
+}
+
+/// De-esser center frequency parameter.
+pub const DE_ESS_FREQ: u64 = 0
+/// De-esser threshold parameter.
+pub const DE_ESS_THRESHOLD: u64 = 1
+/// De-esser maximum attenuation range parameter.
+pub const DE_ESS_RANGE: u64 = 2
+/// De-esser listen switch parameter.
+pub const DE_ESS_LISTEN: u64 = 3
+
+priv fn de_esser_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DE_ESS_FREQ => .Some(knob("Frequency", "Hz", 2000.0, 12_000.0, 6500.0))
+        DE_ESS_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -24.0))
+        DE_ESS_RANGE => .Some(knob("Range", "dB", 0.0, 24.0, 12.0))
+        DE_ESS_LISTEN => .Some(choice("Listen", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// Stereo tool width parameter.
+pub const ST_WIDTH: u64 = 0
+/// Stereo tool balance parameter.
+pub const ST_BALANCE: u64 = 1
+/// Stereo tool mono-below crossover parameter.
+pub const ST_MONO_BELOW: u64 = 2
+/// Stereo tool left polarity invert switch parameter.
+pub const ST_INVERT_L: u64 = 3
+/// Stereo tool right polarity invert switch parameter.
+pub const ST_INVERT_R: u64 = 4
+
+priv fn stereo_tool_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        ST_WIDTH => .Some(knob("Width", "%", 0.0, 200.0, 100.0))
+        ST_BALANCE => .Some(knob("Balance", "%", -100.0, 100.0, 0.0))
+        ST_MONO_BELOW => .Some(knob("Mono below", "Hz", 0.0, 500.0, 0.0))
+        ST_INVERT_L => .Some(choice("Invert left", 1.0, 0.0))
+        ST_INVERT_R => .Some(choice("Invert right", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// Transient shaper attack parameter.
+pub const TS_ATTACK: u64 = 0
+/// Transient shaper sustain parameter.
+pub const TS_SUSTAIN: u64 = 1
+
+priv fn transient_shaper_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        TS_ATTACK => .Some(knob("Attack", "%", -100.0, 100.0, 0.0))
+        TS_SUSTAIN => .Some(knob("Sustain", "%", -100.0, 100.0, 0.0))
+        _ => .None
+    }
+}

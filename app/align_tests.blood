@@ -1,0 +1,105 @@
+/// Tests of the Line up panel and multi-clip start alignment.
+namespace app
+
+priv fn align_clip_start(r: Rig, id: u32) -> f64 {
+    let .Some(c) = r.m.song.clip(id) else { assert false; return -1.0 }
+    c.start
+}
+
+test "Line up refuses fewer than two selected audio clips" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    r.m.picked = [clips[0]]
+    on_align(mut r.m, .Start)
+    assert !r.m.aligning.running
+    assert !(r.m.menu is .Align)
+    assert r.m.notice.contains("two audio clips")
+}
+
+test "Line up aligns two clips to the frame in one undo step" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let c0 = clips[0]
+    let c1 = clips[1]
+    let before = r.m.song.project().to_owned()
+    let start0 = align_clip_start(r, c0)
+    r.m.picked = [c0, c1]
+    on_align(mut r.m, .Start)
+    assert r.m.aligning.running && r.m.menu is .Align && r.m.effects.contains((109, c0.to_f64()))
+    let targets = align_targets(r.m)
+    assert targets == [c0.to_f64(), c1.to_f64()]
+    // At 120 BPM, 0.25 s is 0.5 beats.
+    align_progress(mut r.m, 0.5)
+    assert r.m.aligning.progress == 0.5
+    assert align_apply(mut r.m, [c1], [1], [0.25], [0.95], [0])
+    assert !r.m.aligning.running
+    assert (align_clip_start(r, c0) - start0).abs() < 1e-12
+    assert (align_clip_start(r, c1) - (start0 + 0.5)).abs() < 1e-9
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "Line up aligns three clips to the first in one undo step" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let (c0, c1, c2) = (clips[0], clips[1], clips[2])
+    let before = r.m.song.project().to_owned()
+    let start0 = align_clip_start(r, c0)
+    r.m.picked = [c0, c1, c2]
+    on_align(mut r.m, .Start)
+    assert align_targets(r.m) == [c0.to_f64(), c1.to_f64(), c2.to_f64()]
+    // At 120 BPM: +1.0 s -> +2.0 beats, +0.125 s -> +0.25 beats.
+    assert align_apply(mut r.m, [c1, c2], [1, 1], [1.0, 0.125], [0.92, 0.88], [0, 0])
+    assert !r.m.aligning.running
+    assert (align_clip_start(r, c0) - start0).abs() < 1e-12
+    assert (align_clip_start(r, c1) - (start0 + 2.0)).abs() < 1e-9
+    assert (align_clip_start(r, c2) - (start0 + 0.25)).abs() < 1e-9
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "Line up leaves clips unchanged when a match is unsure" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let (c0, c1, c2) = (clips[0], clips[1], clips[2])
+    let before = r.m.song.project().to_owned()
+    r.m.picked = [c0, c1, c2]
+    on_align(mut r.m, .Start)
+    assert !align_apply(mut r.m, [c1, c2], [1, 0], [0.5, 0.0], [0.9, 0.0], [0, 0])
+    assert !r.m.aligning.running && r.m.menu is .Align
+    assert r.m.aligning.note.contains("Not sure")
+    assert r.m.song.project() == before
+}
+
+test "Line up says when a clip fits in several places, and moves nothing" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let before = r.m.song.project().to_owned()
+    r.m.picked = [clips[0], clips[1]]
+    on_align(mut r.m, .Start)
+    assert !align_apply(mut r.m, [clips[1]], [2], [0.0], [0.0], [0])
+    assert r.m.aligning.note.contains("several places") && r.m.menu is .Align
+    assert r.m.song.project() == before
+}
+
+test "Line up hints to turn a clip upside down when polarity is flipped" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    let (c0, c1) = (clips[0], clips[1])
+    let start0 = align_clip_start(r, c0)
+    r.m.picked = [c0, c1]
+    on_align(mut r.m, .Start)
+    assert align_apply(mut r.m, [c1], [1], [0.5], [0.9], [1])
+    assert !r.m.aligning.running && r.m.menu is .Align
+    assert (align_clip_start(r, c1) - (start0 + 1.0)).abs() < 1e-9
+    assert r.m.aligning.note.contains("upside down")
+}
+
+test "Cancelling Line up clears running state and asks the host to stop" {
+    let r = Rig.new()
+    let clips = [c.id for c in r.m.song.project().clips]
+    r.m.picked = [clips[0], clips[1]]
+    on_align(mut r.m, .Start)
+    assert r.m.aligning.running && r.m.menu is .Align
+    on_align(mut r.m, .Cancel)
+    assert !r.m.aligning.running && r.m.menu is .None
+    assert r.m.effects.contains((110, 0.0))
+}

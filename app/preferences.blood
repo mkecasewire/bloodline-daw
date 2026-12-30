@@ -1,0 +1,297 @@
+/// The preferences: settings that belong to the person and this browser. The host keeps them; none is in the project.
+namespace app;
+
+/// The pages of the panel.
+@derive(Copy, Eq)
+pub enum Page { Audio, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
+
+/// Whether the browser lets the user choose where the sound goes.
+@derive(Copy, Eq)
+pub enum Outputs { Fixed, Hidden, Listed }
+
+/// Whether the browser may clear what is stored.
+@derive(Copy, Eq)
+pub enum Kept { May, Never, Refused, Unknown }
+
+/// How far the connection to the companion app has come. `Asking` is while it shows a code to type here.
+@derive(Copy, Eq)
+pub enum Companion { Looking, Missing, Unpaired, Asking, Ready, Scanning }
+
+/// What the host last said about devices, storage and plugins.
+pub struct Prefs {
+    pub outputs: Outputs = .Fixed
+    /// Names of the devices, and the chosen one counted from 1; 0 is the computer's own choice.
+    pub names: Vec<str> = []
+    pub chosen: u32 = 0
+    /// Bytes. Negative when the browser does not say.
+    pub used: f64 = -1.0
+    pub room: f64 = -1.0
+    pub kept: Kept = .Unknown
+    pub companion: Companion = .Looking
+    /// How many plugins the companion found, and the files it could not open, each with the reason.
+    pub plugins: u32 = 0
+    pub failed: Vec<str> = []
+    /// Why the last code was refused, and the code being typed.
+    pub refused: str = ""
+    pub code: ui.TextField = ui.TextField {}
+    /// The chosen theme, 3 for the computer's, and the size of the interface in percent.
+    pub theme: u32 = 0
+    pub size: u32 = 100
+}
+
+priv const W: f64 = 540.0
+priv const H: f64 = 270.0
+priv const PAGES_W: f64 = 130.0
+priv const TEXT_X: f64 = PAGES_W + 18.0
+priv const FAILED_SHOWN: u64 = 6
+
+/// Draws what is inside the panel. `preferences_h` is its height.
+pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
+    v.stack("preferences", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        block(mut v, 0.0, 0.0, PAGES_W, preferences_h(m), rgb(PANEL))
+        block(mut v, PAGES_W, 0.0, 1.0, preferences_h(m), rgb(SOFT_RULE))
+        write(mut v, "Preferences", 14.0, 12.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            choice(mut v, "audio", "Audio", PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
+            choice(mut v, "appearance", "Appearance", PAGES_W, page is .Appearance, PANEL, Msg.Preferences { page: .Appearance })
+            choice(mut v, "keyboard", "Keyboard", PAGES_W, page is .Keyboard, PANEL, Msg.Preferences { page: .Keyboard })
+            choice(mut v, "files", "Files", PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
+            choice(mut v, "plugins", "Plugins", PAGES_W, page is .Plugins, PANEL, Msg.Preferences { page: .Plugins })
+            choice(mut v, "controllers", "Controllers", PAGES_W, page is .Controllers, PANEL, Msg.Preferences { page: .Controllers })
+            choice(mut v, "sync", "Sync", PAGES_W, page is .Sync, PANEL, Msg.Preferences { page: .Sync })
+        }
+        // A container of its own: text is painted before the controls of its container.
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            match page { .Audio => audio_page(mut v, m.prefs), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+        }
+        placed(mut v, "close", preferences_w(m) - 90.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
+    }
+}
+
+/// The panel grows with the number of devices, so that all of them are in it.
+pub fn preferences_h(m: Model) -> f64 {
+    if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
+}
+
+/// The width of the panel.
+pub fn preferences_w(m: Model) -> f64 { if m.menu is .Preferences { page: .Keyboard } { 640.0 } else { W } }
+
+// One control at a place of its own.
+pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
+}
+
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on { ON } else { back })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { ROW_PICKED }))
+        color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(14.0, 0.0)
+    })
+    v.button_box(key, label, px(w), px(ITEM_H), style, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn heading(mut v: ui.View<Msg>, text: str) {
+    write(mut v, text, TEXT_X, 12.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+}
+
+priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
+    write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+}
+
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "Play sound through")
+    match p.outputs {
+        .Fixed => {
+            note(mut v, "This browser does not let a page choose the output.", 38.0)
+            note(mut v, "Sound goes to the device chosen in your computer's sound settings.", 56.0)
+        }
+        .Hidden => {
+            note(mut v, "Sound goes to the device chosen in your computer's sound settings.", 38.0)
+            note(mut v, "To list your devices, the browser asks to use the microphone.", 64.0)
+            note(mut v, "Bloodline does not record: it lets go of the microphone at once.", 82.0)
+            placed(mut v, "allow", TEXT_X, 108.0) { mut v => button(mut v, "press", "Show my devices", .On, 130.0, 26.0, false, Msg.AllowOutputs) }
+        }
+        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
+            let w = W - PAGES_W - 20.0
+            choice(mut v, "default", "The computer's default output", w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
+            for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+                let place = i.to_u32() + 1
+                choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
+            } }
+        }
+    }
+}
+
+priv const THEMES: [str; 4] = ["Light", "Dark", "High contrast", "The same as this computer"]
+priv const SIZES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150]
+
+priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "Colours")
+    write(mut v, "Size of the interface", TEXT_X, 144.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    note(mut v, "These belong to you and this browser, not to the song.", 206.0)
+    placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
+        for i in 0..THEMES.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+            choice(mut v, "theme", THEMES[i], W - PAGES_W - 20.0, p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
+        } }
+    }
+    placed(mut v, "sizes", TEXT_X, 168.0) { mut v => group(mut v, "box") { mut v =>
+        for i in 0..SIZES.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let on = p.size == SIZES[i]
+            button(mut v, "size", "${SIZES[i]}%", if on { .On } else { .Plain }, 45.0, 24.0, true, Msg.UseSize { percent: SIZES[i] })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Size of the interface")
+        } }
+    } }
+}
+
+priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "Storage in this browser")
+    let used = if p.used < 0.0 { "This browser does not say how much is used." }
+        else if p.room <= 0.0 { "${size_text(p.used)} used." }
+        else { "${size_text(p.used)} used of about ${size_text(p.room)} the browser allows." }
+    note(mut v, used, 38.0)
+    match p.kept {
+        .Never => note(mut v, "The browser keeps your song and its audio until you delete them.", 64.0)
+        .Unknown => {
+            note(mut v, "The browser may clear your song and its audio when space runs low.", 64.0)
+        }
+        .May | .Refused => {
+            note(mut v, "The browser may clear your song and its audio when space runs low.", 64.0)
+            if p.kept is .Refused {
+                note(mut v, "It said no this time. Browsers often agree once you use a site more.", 82.0)
+            }
+            placed(mut v, "keep", TEXT_X, 108.0) { mut v => button(mut v, "press", "Ask the browser to keep them", .On, 190.0, 26.0, false, Msg.KeepStorage) }
+        }
+    }
+}
+
+// The text of a page comes before its controls: what is written after a control is not painted.
+priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "VST3 plugins on this computer")
+    match p.companion {
+        .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
+        .Missing => {
+            note(mut v, "The Bloodline Companion App is not running. It is a small Windows", 38.0)
+            note(mut v, "program that runs your VST3 plugins. It shows up here once it runs.", 56.0)
+            note(mut v, "First time? Click Download… and open the file yourself once.", 82.0)
+            note(mut v, "If your browser asks about opening or reaching apps, allow it.", 100.0)
+            placed(mut v, "look", TEXT_X, 126.0) { mut v =>
+                v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    button(mut v, "start", "Launch companion", .On, 150.0, 26.0, false, Msg.StartCompanion)
+                    button(mut v, "get", "Download…", .Plain, 100.0, 26.0, false, Msg.GetCompanion)
+                    button(mut v, "press", "Look again", .Plain, 100.0, 26.0, false, Msg.Preferences { page: .Plugins })
+                }
+            }
+        }
+        .Unpaired => {
+            note(mut v, "The companion is running. Pair it once, so that only Bloodline can use it.", 38.0)
+            placed(mut v, "ask", TEXT_X, 64.0) { mut v => button(mut v, "press", "Show a code", .On, 110.0, 26.0, false, Msg.ShowCode) }
+        }
+        .Asking => {
+            note(mut v, "Type the six digits from the companion's window.", 38.0)
+            if !p.refused.is_empty() { note(mut v, p.refused, 100.0) }
+            placed(mut v, "code", TEXT_X, 62.0) { mut v =>
+                v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                    let spec = ui.FieldSpec { w: px(90.0), h: px(26.0), style, font: .Some(ui.Font.sized(14.0, ui.FACE_MONO)) }
+                    v.text_field("digits", "Code", p.code, spec, |move change| Msg.TypeCode { change })
+                    v.on_key(.Enter, ui.Mods {}, Msg.EnterCode)
+                    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                    button(mut v, "pair", "Pair", .On, 70.0, 26.0, false, Msg.EnterCode)
+                    button(mut v, "again", "Show a new code", .Plain, 130.0, 26.0, false, Msg.ShowCode)
+                }
+            }
+        }
+        .Ready | .Scanning => {
+            let count = if p.plugins == 1 { "1 plugin found." } else { "${p.plugins} plugins found." }
+            note(mut v, if p.companion is .Scanning { "${count} Still looking..." } else { count }, 38.0)
+            note(mut v, "Add one to a track with FX, + Add, VST3 plugin.", 56.0)
+            if !p.failed.is_empty() {
+                let shown = if p.failed.len() > FAILED_SHOWN { FAILED_SHOWN - 1 } else { p.failed.len() }
+                note(mut v, "These files could not be opened:", 112.0)
+                for i in 0..shown { note(mut v, p.failed[i], 130.0 + 16.0 * i.to_f64()) }
+                if shown < p.failed.len() { note(mut v, "and ${p.failed.len() - shown} more", 130.0 + 16.0 * shown.to_f64()) }
+            }
+            if p.companion is .Ready {
+                placed(mut v, "scan", TEXT_X, 78.0) { mut v => button(mut v, "press", "Look for new plugins", .Plain, 150.0, 24.0, false, Msg.ScanPlugins) }
+            }
+        }
+    }
+    placed(mut v, "stands", TEXT_X, 234.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+            button(mut v, "lost", "Missing plugins…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .List } })
+            button(mut v, "memory", "Earlier choices…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Remembered } })
+        }
+    }
+}
+
+/// A number of bytes in MB or GB.
+pub fn size_text(bytes: f64) -> str {
+    let mb = bytes / 1000000.0
+    if mb < 1000.0 { "${short_number(mb, if mb < 10.0 { 1 } else { 0 })} MB" } else { "${short_number(mb / 1000.0, if mb < 100000.0 { 1 } else { 0 })} GB" }
+}
+
+/// Takes the host's list of devices, one name on each line. False, and no change, if it does not hold together.
+pub fn Model.set_outputs(mut m: Model, state: u32, chosen: u32, text: str) -> bool {
+    let outputs: Outputs = match state { 0 => .Fixed, 1 => .Hidden, 2 => .Listed, _ => return false }
+    let names: Vec<str> = if text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
+    if names.len() > 16 || chosen.to_u64() > names.len() { return false }
+    m.prefs.outputs = outputs
+    m.prefs.names = names
+    m.prefs.chosen = chosen
+    m.stale = true
+    true
+}
+
+/// Takes the chosen theme and size. False, and no change, for one that does not exist.
+pub fn Model.set_appearance(mut m: Model, theme: u32, size: u32) -> bool {
+    if theme > 3 || [x for x in SIZES if x == size].is_empty() { return false }
+    m.prefs.theme = theme
+    m.prefs.size = size
+    m.stale = true
+    true
+}
+
+/// Takes what the host knows about storage. False, and no change, for values that make no sense.
+pub fn Model.set_storage(mut m: Model, used: f64, room: f64, kept: u32) -> bool {
+    if !used.is_finite() || !room.is_finite() { return false }
+    m.prefs.kept = match kept { 0 => .May, 1 => .Never, 2 => .Refused, 3 => .Unknown, _ => return false }
+    m.prefs.used = used
+    m.prefs.room = room
+    m.stale = true
+    true
+}
+
+/// Takes the state of the companion app. `text` holds one failed file on each line or, while a code is asked for, why the
+/// last one was refused. False, and no change, for an unknown state or too much text.
+pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) -> bool {
+    let companion: Companion = match state { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
+    if text.len() > 100000 { return false }
+    let asking = companion is .Asking
+    // Every new code starts with an empty field.
+    if asking { m.prefs.code = ui.TextField {} }
+    m.prefs.companion = companion
+    m.prefs.plugins = plugins
+    m.prefs.refused = if asking { text.clone() } else { "" }
+    m.prefs.failed = if asking || text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
+    m.stale = true
+    true
+}
+
+/// Whether the companion runs and is paired with this page.
+pub fn Model.companion_here(m: Model) -> bool { m.prefs.companion is .Ready | .Scanning }
+
+/// The six digits that were typed, or none if it is anything else. Spaces between them are fine.
+pub fn code_number(text: str) -> Option<f64> {
+    let value: f64 = 0.0
+    let digits: u32 = 0
+    for b in std.bytes.of_str(text) {
+        if b == 32 { continue }
+        if b < 48 || b > 57 || digits == 6 { return .None }
+        value = value * 10.0 + (b - 48).to_f64()
+        digits += 1
+    }
+    if digits == 6 { .Some(value) } else { .None }
+}

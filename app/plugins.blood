@@ -1,0 +1,533 @@
+/// VST3 plugins in the panels of effects and instruments: choosing one, what its processing is doing, and the functions the host uses.
+namespace app;
+
+priv const PICK_W: f64 = 380.0
+priv const PICK_H: f64 = 344.0
+priv const PICK_ROWS: u64 = 10
+
+/// A plugin the companion app found on this computer.
+@derive(std.Json)
+pub struct Known {
+    pub id: str
+    pub name: str
+    pub vendor: str
+    pub instrument: bool
+}
+
+/// What the host said about plugins. None of it is in the project.
+pub struct Vst {
+    /// Effects and instruments, by name.
+    pub known: Vec<Known> = []
+    pub filter: ui.TextField = ui.TextField {}
+    /// The first page of the list shown, counted from 0.
+    pub page: u64 = 0
+    /// How far the processing of a device is; see `app_plugin_status`.
+    pub status: Map<u32, u32> = Map.new()
+    /// Whether a plugin has a second input, for those that the companion opened.
+    pub listens: Map<u32, bool> = Map.new()
+    pub lanes: PluginLanes = PluginLanes {}
+    pub stands: Stands = Stands {}
+}
+
+/// What the plugin list asks for.
+pub enum PluginMsg {
+    Choose
+    Filter { change: ui.FieldChange }
+    Turn { forward: bool }
+    Add { id: str }
+    Window { device: u32 }
+    Resolve { device: u32 }
+    /// Asks which setting to automate.
+    Automate { device: u32 }
+    /// Shows the lane of a setting.
+    Lead { device: u32, setting: u32 }
+    /// About plugins that are not here.
+    Stand { msg: StandMsg }
+}
+
+/// Whether a plugin is open in the companion.
+pub fn Model.plugin_runs(m: Model, device: u32) -> bool {
+    let status = m.vst.status.get(device) ?? 0
+    status == 1 || status == 2
+}
+
+/// Whether a plugin can choose a track to listen to: it has a second input, or a track already.
+pub fn Model.plugin_listens(m: Model, x: session.Device) -> bool {
+    x.kind == session.PLUGIN && (x.key != 0 || (m.vst.listens.get(x.id) ?? false))
+}
+
+// What becomes of the track that a plugin listens to.
+priv fn listening_note(m: Model, x: session.Device) -> str {
+    if x.key == 0 { "" }
+    else if !(m.vst.listens.get(x.id) ?? true) { " It has no second input, so it hears no other track." }
+    else { " While a launcher cell or live keys play through it, it does not hear the other track." }
+}
+
+/// The name of an effect or an instrument.
+pub fn device_name(d: session.Device) -> str {
+    if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "Effect" }
+}
+
+priv fn Model.wants_instrument(m: Model) -> bool { m.dock is .Some(d) && d.instrument }
+
+// The effects, or the instruments, that have every typed word in their name or maker.
+priv fn Model.matching(m: Model) -> Vec<u64> {
+    let instrument = m.wants_instrument()
+    let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
+    [i for i in 0..m.vst.known.len() if {
+        let x: view Known = m.vst.known[i]
+        let text = std.text.lower("${x.name} ${x.vendor}")
+        x.instrument == instrument && words.all({ w => text.contains(w) })
+    }]
+}
+
+/// The field above a list in the middle of the window.
+pub fn filter_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("list").child("filter") }
+
+/// Handles a message of the list or of a plugin's settings.
+pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Choose => {
+            if m.dock.is_none() { return }
+            m.menu = .Plugins
+            m.vst.filter = ui.TextField {}
+            m.vst.page = 0
+            m.ask(FIND_COMPANION, 0.0)
+            cmds.focus(filter_id())
+        }
+        .Filter { change } => {
+            let _ = m.vst.filter.apply_change(change)
+            m.vst.page = 0
+        }
+        .Turn { forward } => m.vst.page = if forward { m.vst.page + 1 } else { std.u64.saturating_sub(m.vst.page, 1) }
+        .Add { id } => {
+            m.menu = .None
+            let .Some(d) = m.dock else { return }
+            let .Some(i) = m.vst.known.find_index({ x => x.id == id }) else { return }
+            let x: view Known = m.vst.known[i]
+            if d.instrument {
+                if m.song.set_plugin_instrument(d.track, x.id, x.name, x.vendor) is .Some(device) {
+                    m.check_dock()
+                    m.ask(PLUGIN_WINDOW, device.to_f64())
+                } else { m.notice = "No room for another instrument. Remove a device first." }
+                return
+            }
+            let at = if d.device == 0 { 0 } else { d.row + 1 }
+            if m.song.add_plugin(d.track, x.id, x.name, x.vendor, at) is .Some(device) {
+                m.pick_device(device)
+                m.ask(PLUGIN_WINDOW, device.to_f64())
+                focus_row(m, mut cmds)
+            } else { m.notice = "A track holds up to ${session.MAX_EFFECTS} effects. Remove one first." }
+        }
+        .Resolve { device } => {
+            if m.song.device(device) is .Some(d) && d.plugin is .Some(p) {
+                let id = m.vst.replacement(p.id, p.name, p.vendor, m.plays(device))
+                let _ = m.song.replace_plugin(device, id)
+            }
+        }
+        .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
+        .Automate { device } => m.choose_setting(device, mut cmds)
+        .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
+        .Stand { msg: asked } => m.on_stand(move asked, mut cmds)
+    }
+}
+
+/// Takes the companion's list of plugins as JSON. False, and no change, if it is not one.
+pub fn Model.set_plugins(mut m: Model, json: [u8]) -> bool {
+    if json.len() > 4000000 { return false }
+    let all = std.json.decode_bytes<Vec<Known>>(json) catch { std.json.Bad { .. } => return false }
+    let known = move all
+    known.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    m.vst.known = known
+    m.stale = true
+    true
+}
+
+/// Draws the list to choose a plugin from.
+pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
+    panel(mut v, m, (m.w - PICK_W) / 2.0, std.f64.max(40.0, (m.h - PICK_H) / 2.0), PICK_W, PICK_H) { mut v =>
+        let name = if m.dock is .Some(d) { dock_name(m, d) } else { "" }
+        let found = m.matching()
+        let pages = std.num.max(1, (found.len() + PICK_ROWS - 1) / PICK_ROWS)
+        let page = std.num.min(m.vst.page, pages - 1)
+        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
+                write(mut v, if m.wants_instrument() { "Choose a VST3 instrument for $name" } else { "Add a VST3 plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            }
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("filter", "Find a plugin by name or maker", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.col("rows", ui.Box { h: px(ITEM_H * PICK_ROWS.to_f64()) }) { mut v =>
+                if found.is_empty() { write(mut v, picker_note(m), 2.0, 5.0, PICK_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                for i in page * PICK_ROWS..std.num.min(found.len(), (page + 1) * PICK_ROWS) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let x: view Known = m.vst.known[found[i]]
+                    let label = if x.vendor.is_empty() { x.name.clone() } else { "${x.name}, ${x.vendor}" }
+                    item(mut v, "plugin", label, PICK_W - 24.0, false, Msg.Plugin { msg: .Add { id: x.id.clone() } })
+                } }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
+                button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
+                v.space()
+                if !(m.prefs.companion is .Ready | .Scanning) { button(mut v, "connect", "Connect", .On, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
+                button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn picker_note(m: Model) -> str {
+    match m.prefs.companion {
+        .Looking => "Looking for the Bloodline Companion..."
+        .Missing => "Start the Bloodline Companion on this computer. This list then fills by itself."
+        .Unpaired | .Asking => "Pair Bloodline with the companion first: press Connect."
+        .Scanning => if m.vst.filter.value.is_empty() { "The companion is still looking for plugins." } else { "No plugin has this in its name." }
+        .Ready => if m.vst.filter.value.is_empty() { if m.wants_instrument() { "The companion found no instruments on this computer." } else { "The companion found no effects on this computer." } } else { "No plugin has this in its name." }
+    }
+}
+
+// Whether a device is the instrument of a track.
+fn Model.plays(m: Model, device: u32) -> bool {
+    m.song.project().tracks.view_of().any({ t => t.instrument is .Some(d) && d.id == device })
+}
+
+/// Draws what the editor shows for a plugin, whose settings are in a window of its own.
+pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let device = x.id
+    let status = m.vst.status.get(device) ?? 0
+    let .Some(p) = x.plugin else { return }
+    let frozen = m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm())
+    let unsupported = p.instrument
+    let unresolved = p.vst2 && p.replacement.is_empty()
+    let match_found = unresolved && !unsupported && !m.vst.replacement(p.id, p.name, p.vendor, m.plays(device)).is_empty()
+    let text = if frozen { "This track is frozen with the sound of the plugin, which needs no companion. Unfreeze it to change the plugin." }
+        else if p.instrument { "This instrument was in a rack or beside another one, so it stays off here. Its settings are saved." }
+        else if match_found { "The VST3 version of this plugin is on this computer. Its defaults will be used. The original settings stay saved." }
+        else if unresolved { "This computer has no VST3 version of this plugin. The original VST2 settings are saved." }
+        else if p.id.is_empty() && !p.vst2 { "Missing class ID. This plugin cannot run." }
+        else if !x.on { "This plugin is off. Turn it on to use it with the companion." }
+        else { plugin_status(status) }
+    let kind = if p.vst2 { "VST2" } else { "VST3" }
+    let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
+    v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, if x.key == 0 { title } else { "$title.${listening_note(m, x)}" }, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
+        v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+            if frozen { return }
+            original_button(mut v, x)
+            if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
+            if match_found {
+                button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
+            } else if !unsupported && (unresolved || status == 0 || status == 6) {
+                button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins })
+            } else if !unsupported && x.on && status != 3 {
+                button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } })
+                if m.plugin_runs(device) {
+                    button(mut v, "automate", "Automate a setting…", .Plain, 150.0, 26.0, false, Msg.Plugin { msg: .Automate { device } })
+                }
+            }
+        }
+    }
+}
+
+priv fn plugin_status(status: u32) -> str {
+    match status {
+        1 => "The companion is processing this track..."
+        2 => "This track plays through the plugin."
+        3 => "This plugin is not on this computer. The track plays without it."
+        4 => "This plugin stopped unexpectedly. Open its window to start it again."
+        5 => "This plugin could not be used. The track plays without it."
+        6 => "This track plays the stored sound of the plugin. Connect the companion to change it."
+        _ => "The Bloodline Companion is not connected. The track plays without this plugin."
+    }
+}
+
+// Exports
+
+priv fn copy_text(text: str, mut out: [u8]) -> u32 {
+    let need = text.len()
+    if out.len() >= need { for i in 0..need { out[i] = text.byte(i) } }
+    need.to_u32()
+}
+
+/// Takes the companion's plugins as a JSON list of `{ id, name, vendor, instrument }`. False changes nothing.
+@export("app_plugin_names")
+pub fn app_plugin_names(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_plugins(json)
+}
+
+/// Writes the plugins in use as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_plugin_list")
+pub fn app_plugin_list(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.plugin_list(), mut out[0..len])
+}
+
+/// Writes the engine plan of what goes into a plugin if `out` is long enough; returns the words it needs, 0 if there is
+/// no such plugin in use.
+@export("app_plugin_input")
+pub fn app_plugin_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.plugin_input(device, mut out[0..len]).to_u32()
+}
+
+/// Writes the engine plan of the track that a plugin listens to if `out` is long enough; returns the words it needs, 0 if it
+/// listens to none.
+@export("app_plugin_key_input")
+pub fn app_plugin_key_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.plugin_key_input(device, mut out[0..len]).to_u32()
+}
+
+/// Writes the settings of a plugin in base64 if `out` is long enough; returns the bytes it needs, 0 while they are
+/// untouched.
+@export("app_plugin_state")
+pub fn app_plugin_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let state = if s.model.song.device(device) is .Some(d) && d.plugin is .Some(x) { s.model.song.settings(x.active_state()).to_owned() } else { "" }
+    let len = out.len()
+    copy_text(state, mut out[0..len])
+}
+
+/// Keeps new settings of a plugin, in base64, as one undo step. False during a drag, and for settings that are damaged or
+/// too large.
+@export("app_plugin_keep")
+pub fn app_plugin_keep(handle: u64, device: u32, state: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(state)? } catch { std.Malformed => return false }
+    s.model.drag.is_none() && s.model.song.set_plugin_state(device, text)
+}
+
+/// Says that a sample of the engine holds the first `seconds` of a track up to and including a plugin; 0 seconds takes
+/// that back.
+@export("app_plugin_sound")
+pub fn app_plugin_sound(handle: u64, device: u32, sample: u32, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.set_render(device, sample, seconds)
+}
+
+/// Writes the launcher cells on tracks with plugins as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_plugin_cells")
+pub fn app_plugin_cells(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.plugin_cells(), mut out[0..len])
+}
+
+/// Writes the engine plan of what a cell gives to a plugin if `out` is long enough; returns the words it needs, 0 if
+/// there is no such cell or plugin in use.
+@export("app_plugin_cell_input")
+pub fn app_plugin_cell_input(handle: u64, cell: u32, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.cell_input(cell, device, mut out[0..len]).to_u32()
+}
+
+/// Says that a sample of the engine holds one cycle of a cell, `seconds` long, up to and including a plugin, or takes that
+/// back with 0. `ready` is 0 while it lacks the plugins, else 1.
+@export("app_plugin_cell_sound")
+pub fn app_plugin_cell_sound(handle: u64, cell: u32, device: u32, sample: u32, seconds: f64, ready: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.set_cell_render(cell, device, sample, seconds, ready != 0)
+}
+
+/// Tells the effects panel how a plugin is doing: 0 no companion, 1 processing, 2 ready, 3 not on this computer,
+/// 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result. False for anything else.
+@export("app_plugin_status")
+pub fn app_plugin_status(handle: u64, device: u32, status: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if status > 6 || s.model.song.device(device).is_none() { return false }
+    s.model.vst.status.insert(device, status)
+    s.model.stale = true
+    true
+}
+
+/// Tells the effects panel whether a plugin has a second input. False if there is no such plugin.
+@export("app_plugin_listens")
+pub fn app_plugin_listens(handle: u64, device: u32, has: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.song.device(device) is .Some(d) && d.kind == session.PLUGIN {
+        s.model.vst.listens.insert(device, has)
+        s.model.stale = true
+        return true
+    }
+    false
+}
+
+// Web effects process one copy of an audio clip, independently of VST3 and the live device chain.
+priv const WEB_EFFECTS: [(str, str); 5] = [
+    ("Tremolo", "Ben Sergentanis"),
+    ("Auto-wah", "Ben Sergentanis / Paul Batchelor"),
+    ("Band isolate / reject", "Brian Tice / Tom Erbe"),
+    ("Modal resonator", "Emilie Gillet / Ben Sergentanis"),
+    ("DC removal", "Electrosmith, Corp."),
+]
+
+priv struct WebSetting {
+    label: str
+    low: f64
+    high: f64
+    value: f64
+    field: ui.TextField
+}
+
+/// Temporary controls for the selected clip. Only the rendered recording is saved.
+pub struct WebPanel {
+    index: u64 = 0
+    rows: Vec<WebSetting> = []
+    held: Option<u64> = .None
+}
+
+/// Messages of the Web effect panel.
+pub enum WebAction {
+    Choose { index: u64 }
+    Slide { i: u64, at: f64, done: bool }
+    Type { i: u64, change: ui.FieldChange }
+    Commit { i: u64 }
+    Step { i: u64, up: bool }
+}
+
+priv fn can_web(m: Model) -> bool {
+    m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some() && !m.taking()
+}
+
+priv fn web_setting(label: str, low: f64, high: f64, value: f64) -> WebSetting {
+    let field = ui.TextField {}
+    field.set(short_number(value, 3))
+    WebSetting { label: label.clone(), low, high, value, field }
+}
+
+priv fn web_settings(index: u64) -> Vec<WebSetting> {
+    match index {
+        0 => [web_setting("Rate (Hz)", 0.1, 15.0, 4.0), web_setting("Depth", 0.0, 1.0, 0.6), web_setting("Shape", 0.0, 1.0, 0.0)]
+        1 => [web_setting("Wah", 0.0, 1.0, 0.7), web_setting("Wet (%)", 0.0, 100.0, 100.0), web_setting("Level", 0.0, 1.0, 0.1)]
+        2 => [web_setting("Centre (Hz)", 80.0, 8000.0, 900.0), web_setting("Bandwidth (Hz)", 20.0, 2000.0, 120.0), web_setting("Output", 0.0, 1.0, 0.0)]
+        3 => [web_setting("Pitch (Hz)", 55.0, 880.0, 220.0), web_setting("Structure", 0.0, 1.0, 0.4),
+              web_setting("Brightness", 0.0, 1.0, 0.55), web_setting("Damping", 0.0, 1.0, 0.3)]
+        _ => []
+    }
+}
+
+priv fn render_web(mut m: Model) {
+    let index = m.web.index
+    let values = std.json.encode([row.value for row in m.web.rows])
+    start_tool(mut m, .WebEffect, WEB_EFFECTS[index].0, "{\"effect\":$index,\"values\":$values}")
+}
+
+priv fn web_value(mut m: Model, i: u64, value: f64) {
+    let row = m.web.rows[i]
+    let step = if i == 2 && (m.web.index == 0 || m.web.index == 2) { 1.0 } else { 0.001 }
+    let v = std.f64.round(std.f64.clamp(value, row.low, row.high) / step) * step
+    m.web.rows[i].value = v
+    m.web.rows[i].field.set(short_number(v, 3))
+}
+
+priv fn web_action(mut m: Model, move action: WebAction) {
+    if m.tool.applying || !can_web(m) { return }
+    if action is .Choose { index } {
+        if index >= WEB_EFFECTS.len() { return }
+        m.web = WebPanel { index, rows: web_settings(index) }
+        render_web(mut m)
+        return
+    }
+    if !(m.menu is .WebEffect) { return }
+    let n = m.web.rows.len()
+    match move action {
+        .Type { i, change } if i < n => { let _ = m.web.rows[i].field.apply_change(change) }
+        .Commit { i } if i < n => {
+            let row = m.web.rows[i]
+            let old = row.value
+            let v = std.num.parse_f64(row.field.value.trim().replace(",", ".")) catch { std.Malformed => old }
+            web_value(mut m, i, if v.is_finite() { v } else { old })
+            if m.web.rows[i].value != old { render_web(mut m) }
+        }
+        .Step { i, up } if i < n => {
+            let row = m.web.rows[i]
+            let amount: f64 = if row.high > 15.0 { 1.0 } else if i == 2 && (m.web.index == 0 || m.web.index == 2) { 1.0 } else { 0.01 }
+            let value = row.value + if up { amount } else { -amount }
+            web_value(mut m, i, value)
+            render_web(mut m)
+        }
+        .Slide { i, at, done } if i < n && at.is_finite() => {
+            let row = m.web.rows[i]
+            let value = row.low + std.f64.clamp(at, 0.0, 1.0) * (row.high - row.low)
+            web_value(mut m, i, value)
+            m.web.held = if done { .None } else { .Some(i) }
+            if done { render_web(mut m) }
+        }
+        _ => ()
+    }
+}
+
+priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
+    let row = m.web.rows[i]
+    let w = 170.0f64
+    let at = (row.value - row.low) / (row.high - row.low)
+    v.stack("slider", ui.Box { w: px(w), h: px(22.0) }) { mut v =>
+        block(mut v, 0.0, 8.0, w, 6.0, rgb(TROUGH))
+        block(mut v, 0.0, 8.0, w * at, 6.0, rgb(FILL))
+        block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
+        let clear = invisible(mut v)
+        v.button_box("input", "${row.label} slider", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
+        describe_slider(mut v, at, short_number(row.value, 3))
+        v.on_key(.Right, ui.Mods {}, Msg.Web { action: .Step { i, up: true } })
+        v.on_key(.Left, ui.Mods {}, Msg.Web { action: .Step { i, up: false } })
+        v.on_input(|move e| {
+            let pos = e.x.to_f64() / w
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(.Web { action: .Slide { i, at: pos, done: false } })
+                .Move if m.web.held == .Some(i) => .Send(.Web { action: .Slide { i, at: pos, done: false } })
+                .Up { .. } | .Cancel if m.web.held == .Some(i) => .Send(.Web { action: .Slide { i, at: pos, done: true } })
+                _ => .Pass
+            }
+        })
+    }
+}
+
+priv fn web_panel(mut v: ui.View<Msg>, m: Model) {
+    let index = m.web.index
+    tool_panel(mut v, m, "Web effect", 278.0) { mut v =>
+        let credit = v.style(ui.Style { font: ui.Font.sized(10.5, 0), color: .Some(rgb(DIM_TEXT)) })
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        for i in 0..WEB_EFFECTS.len() { v.row_at("effect", i, ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+            button(mut v, "pick", WEB_EFFECTS[i].0, if i == index { .On } else { .Plain }, 158.0, 24.0, false, Msg.Web { action: .Choose { index: i } })
+            v.text_box("credit", "${WEB_EFFECTS[i].1} · MIT", .Fill, px(20.0), credit)
+        } }
+        let help = match index {
+            0 => "Shape: 0 sine, 1 triangle."
+            2 => "Output: 0 isolate, 1 reject."
+            3 => "The ring ends at the clip boundary."
+            4 => "Removes a constant offset. No settings needed."
+            _ => "Wah and level range from 0 to 1."
+        }
+        v.text_box("hint", help, .Fill, px(14.0), credit)
+        for i in 0..m.web.rows.len() { v.row_at("setting", i, ui.Box { h: px(25.0), align: .Center, gap: 8.0 }) { mut v =>
+            let row = m.web.rows[i]
+            v.text_box("label", row.label, .Fill, px(20.0), caption)
+            web_slider(mut v, m, i)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(5.0, 0.0) })
+            let spec = ui.FieldSpec { w: px(74.0), h: px(23.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+            v.text_field("value", row.label, row.field, spec, |move change| Msg.Web { action: .Type { i, change } })
+            v.on_key(.Enter, ui.Mods {}, Msg.Web { action: .Commit { i } })
+            v.on_input(|move e| { if e.kind is .Blur { .Send(.Web { action: .Commit { i } }) } else { .Pass } })
+        } }
+    }
+}

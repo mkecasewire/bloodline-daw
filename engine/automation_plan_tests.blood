@@ -1,0 +1,92 @@
+namespace engine
+
+test "automation follows notes, resolves original send rows and keeps the two sides of a jump" {
+    let source = routed_plan()
+    source[22] = -0.25
+    source[23] = 0.0
+    let notes = with_notes(source, [Placed { track: 3, start: 12, end: 88, pitch: 60 }])
+    let w = with_devices(notes, [(12.0, 3.0, catalog.SYNTH), (13.0, 6.0, catalog.EQUALISER)])
+    w[17] = 6.0
+    w[18] = 7.0
+    w.append_copy([
+        2.0, 4.0, 0.0, 1.0,  // send from the outer group, row 4 before grouping
+        0.0, 0.0, 1.0, 2.0,  // group pan
+        1.0, 1.0, 3.0, 1.0,  // main equaliser gain
+        0.0, 6.0, 0.0, 1.0,  // main level
+        1.0, 0.0, 0.0, 1.0,  // instrument waveform
+        0.0, 0.0, 0.0, 1.0,  // group level
+        0.0, 100.0, 0.12345, -1.0, 0.12345, 1.0, 0.0, -24.0, 0.0, 0.25, 1.0, 3.0, 1_000_000.0, 0.0,
+    ])
+    let .Ok(p) = read_plan(w, RATE) else { assert false; return }
+    assert p.notes.len() == 1 && p.notes[0].start == 12
+    assert p.tracks[0].gain == 0.5 && p.tracks[0].pan == -0.25
+    assert p.tracks[0].left == 0.0 && p.tracks[0].right == 0.0
+    assert p.lanes.len() == 6 && p.points.len() == 7
+    assert p.lanes[0].first == 6 && p.lanes[1].first == 1 && p.lanes[2].first == 4
+    assert p.lanes[1].count == 2 && p.points[1].at == 0.12345 && p.points[2].at == 0.12345
+    assert p.points[1].value == -1.0 && p.points[2].value == 1.0
+    assert p.lanes[3].whole && p.lanes[3].first == 5
+    assert !p.lanes[4].whole && p.lanes[4].first == 3
+    assert p.lanes[5].index == 0 && p.sends[p.lanes[5].index].id == 11
+}
+
+test "refuse bad lane headers, targets, counts, duplicates and invalid points" {
+    let w = with_devices(routed_plan(), [(12.0, 3.0, catalog.EQUALISER)])
+    let start = w.len()
+    w[17] = 5.0
+    w[18] = 7.0
+    w.append_copy([
+        0.0, 0.0, 0.0, 3.0,  // gain
+        1.0, 0.0, 1.0, 1.0,  // shape
+        2.0, 0.0, 0.0, 1.0,  // send
+        1.0, 0.0, 2.0, 1.0,  // frequency
+        0.0, 0.0, 1.0, 1.0,  // pan
+        0.25, 0.0, 0.25, 0.75, 0.5, 1.0,
+        0.0, 2.0, 0.0, 0.25, 0.0, 20.0, 0.0, 0.0,
+    ])
+    let e = open()
+    assert e.set_plan(w) == PLAN_OK
+    for (at, value) in [
+        (0u64, 6.0f64), (0, 0.1), (1, -1.0), (1, 7.0), (1, 1.5), (2, 2.0), (2, 0.1),
+        (3, 0.0), (3, 1.5), (3, 2.0), (3, 4.0), (3, 1.0e300),
+        (5, 1.0), (6, 20.0), (6, 4_294_967_295.0), (9, 5.0), (10, 1.0), (17, 6.0), (18, 0.0),
+        (20, -0.1), (20, 0.26), (21, -0.001), (23, 100.1), (24, 0.25), (24, 1_000_001.0),
+        (27, 0.5), (27, 5.0), (29, -1.0), (29, 101.0), (31, 19.0), (31, 20_001.0), (33, -1.1), (33, 1.1),
+    ] {
+        let bad = w.clone()
+        bad[start + at] = value
+        assert e.set_plan(bad) == PLAN_AUTOMATION
+    }
+    for at in start..w.len() {
+        let bad = w.clone()
+        bad[at] = std.f64.NAN
+        assert e.set_plan(bad) == PLAN_AUTOMATION
+    }
+    for (at, value) in [(17u64, 45_585.0f64), (18, 220_257.0), (17, 0.5), (18, std.f64.INFINITY)] {
+        let bad = w.clone()
+        bad[at] = value
+        assert e.set_plan(bad) == PLAN_AUTOMATION
+    }
+    for end in start..w.len() { assert e.set_plan(w[0..end]) == PLAN_LENGTH }
+    w[14] = 0.0
+    w[15] = 0.0
+    assert e.set_plan(w) == PLAN_HEADER
+}
+
+test "a whole plan can use all 2048 lanes and 100000 points" {
+    let tracks = plan([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], [])
+    let chain: Vec<(f64, f64, u32)> = []
+    for i in 0..128u64 { chain.push(((9 + i).to_f64(), (i / 16).to_f64(), catalog.EQUALISER)) }
+    let w = with_devices(tracks, chain)
+    w[17] = 2048.0
+    w[18] = 100_000.0
+    for i in 0..2048u64 {
+        w.append_copy([1.0, (i / 16).to_f64(), (i % 16).to_f64(), if i == 0 { 97_953.0 } else { 1.0 }])
+    }
+    for i in 0..97_953u64 { w.append_copy([i.to_f64(), 1.0]) }
+    let settings = catalog.params(catalog.EQUALISER)
+    for i in 1..2048u64 { w.append_copy([0.0, settings[i % 16].default]) }
+    let .Ok(p) = read_plan(w, RATE) else { assert false; return }
+    assert p.lanes.len() == 2048 && p.points.len() == 100_000
+    assert p.lanes[2047].first == 99_999
+}

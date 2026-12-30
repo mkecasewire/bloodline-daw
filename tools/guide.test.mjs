@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { collectSite, PACKAGES } from './build.mjs'
+
+function site(t) {
+  const root = mkdtempSync(join(tmpdir(), 'bloodline-guide-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const guide = join(root, 'docs', 'guide')
+  mkdirSync(guide, { recursive: true })
+  mkdirSync(join(root, 'web'))
+  mkdirSync(join(root, 'dist'))
+  writeFileSync(join(root, 'web/index.html'), '<main><!-- guide-pages --></main>')
+  writeFileSync(join(root, 'web/sw.js'), '')
+  for (const name of PACKAGES) writeFileSync(join(root, 'dist', name + '.wasm'), '')
+  function build() {
+    collectSite(root)
+    return readFileSync(join(root, 'dist/index.html'), 'utf8')
+  }
+  return { root, guide, build }
+}
+
+test('every guide page and screenshot is in the offline index and all local links resolve', (t) => {
+  const { root, guide, build } = site(t)
+  cpSync(new URL('../docs/guide/', import.meta.url), guide, { recursive: true })
+  const html = build()
+  const files = readdirSync(guide).filter(name => name.endsWith('.md'))
+  const ids = Array.from(html.matchAll(/<article id="([^"]+)" hidden><h1>/g), m => m[1])
+  assert.equal(ids[0], 'guide-README')
+  assert.deepEqual(ids.slice().sort(), files.map(file => 'guide-' + file.slice(0, -3)).sort())
+  const links = Array.from(html.matchAll(/href="#([^"]+)"/g), m => m[1])
+  assert.deepEqual(new Set(links), new Set(ids))
+  const known = readFileSync(new URL('../app/commands.blood', import.meta.url), 'utf8')
+  const commands = Array.from(html.matchAll(/class="command">([^<]+)</g), m => m[1])
+  assert.ok(commands.length)
+  for (const name of commands) assert.ok(known.includes(`Command { name: "${name}"`), 'no command is called ' + name)
+  const news = html.match(/<article id="guide-new".*?<\/article>/s)[0]
+  const titles = Array.from(news.matchAll(/<li><strong>([^<]+)\.<\/strong> /g), m => m[1])
+  assert.equal(titles.length, news.match(/<li>/g).length, 'an entry does not begin with a bold sentence')
+  assert.equal(new Set(titles).size, titles.length)
+  for (const image of readdirSync(guide).filter(name => name.endsWith('.png'))) {
+    assert.ok(html.includes('src="data:image/png;base64,' + readFileSync(join(guide, image), 'base64') + '"'))
+  }
+  const worker = readFileSync(join(root, 'dist/sw.js'), 'utf8')
+  assert.ok(worker.includes('sha256-' + createHash('sha256').update(html).digest('base64')))
+})
+
+test('wrapped text, lists, tables and links use known elements with escaped contents', (t) => {
+  const { guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), [
+    '# A & B', '## Setup', '**Two\nlines** and `<audio>`.', '- drums\n  and bass\n- keys',
+    '1. press\n   play\n2. stop', '| Key | Action |\n| --- | --- |\n| **A** | [Help](Help.md) |',
+    '[More](https://example.org/?a=1&b=2)', '[Mix & match](app)',
+  ].join('\r\n\r\n'))
+  writeFileSync(join(guide, 'Help.md'), '# Help')
+  const html = build()
+  for (const expected of [
+    '<main><article id="guide-README" hidden><h1>A &amp; B</h1>', '<h2>Setup</h2>',
+    '<p><strong>Two lines</strong> and <code>&lt;audio&gt;</code>.</p>',
+    '<ul><li>drums and bass</li><li>keys</li></ul>', '<ol><li>press play</li><li>stop</li></ol>',
+    '<th>Key</th> <th>Action</th>', '<td><strong>A</strong></td> <td><a href="#guide-Help">Help</a></td>',
+    '<a href="https://example.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">More</a>',
+    '<button type="button" class="command">Mix &amp; match</button>',
+  ]) assert.ok(html.includes(expected), expected)
+})
+
+test('unsupported Markdown, missing targets and unsafe links stop the build', (t) => {
+  const { guide, build } = site(t)
+  for (const block of [
+    '# Another title', '### Deep heading', '- a\n  - nested', '1. one\n3. three', '    indented',
+    '```js\nalert(1)\n```', '> Quote', '---', '*italic*', '**unfinished', '~~deleted~~', '`code',
+    '| Key | Value |\n| --- | --- |\n| Missing |', '<script>alert(1)</script>', '[missing](file.md)',
+    '[link](javascript:alert)', '[link](//example.org)', '[link](https://)', '![bad](../private.png)',
+    '![missing](missing.png)', '![remote](https://example.org/photo.png)',
+  ]) {
+    writeFileSync(join(guide, 'README.md'), '# Test\n\n' + block)
+    assert.throws(build, /README\.md|missing\.png/, block)
+  }
+})

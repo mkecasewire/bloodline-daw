@@ -1,0 +1,323 @@
+/// Tests for sheet music export: menus, parts, pickup, triplets, drums, long songs, XML escaping and notices.
+namespace app;
+
+priv fn sheet_note(start: f64, length: f64, pitch: i32, velocity: f64) -> notes.Note {
+    notes.Note { start, length, pitch, velocity }
+}
+
+priv fn sheet_track(mut r: Rig, name: str, kind: u32, start: f64, dur: f64, xs: [notes.Note]) -> (u32, u32) {
+    let track = r.m.song.add_track(name) ?? 0
+    assert track != 0
+    assert r.m.song.set_instrument(track, kind).is_some()
+    let clip = r.m.song.add_note_clip(track, name, start, dur, xs) ?? 0
+    assert clip != 0
+    (track, clip)
+}
+
+priv fn is_xml_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+priv fn is_name_char(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 58 || b == 46
+}
+
+priv fn check_entities(text: str) -> bool {
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let b = text.byte(i)
+        if b < 32 && b != 9 && b != 10 && b != 13 { return false }
+        if b == 60 { return false }
+        if b == 38 {
+            let semi = i + 1
+            while semi < n && text.byte(semi) != 59 && semi - i < 10 { semi += 1 }
+            if semi >= n || text.byte(semi) != 59 { return false }
+            let ent = text[i..semi + 1]
+            if ent != "&amp;" && ent != "&lt;" && ent != "&gt;" && ent != "&quot;" && ent != "&apos;" { return false }
+            i = semi + 1
+            continue
+        }
+        i += 1
+    }
+    true
+}
+
+// Checks XML 1.0 well-formedness for MusicXML output: declaration, doctype, balanced tags, quoted attributes, entities.
+priv fn assert_well_formed_xml(xml: str) {
+    assert xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    let n = xml.len()
+    let i: u64 = 39
+    while i < n && is_xml_space(xml.byte(i)) { i += 1 }
+    if i + 9 <= n && xml[i..i + 9] == "<!DOCTYPE" {
+        while i < n && xml.byte(i) != 62 { i += 1 }
+        assert i < n && xml.byte(i) == 62
+        i += 1
+    }
+    let stack: Vec<str> = []
+    let roots: u64 = 0
+    while i < n {
+        let start = i
+        while i < n && xml.byte(i) != 60 { i += 1 }
+        let text = xml[start..i]
+        assert check_entities(text)
+        if stack.is_empty() {
+            for k in 0..text.len() { assert is_xml_space(text.byte(k)) }
+        }
+        if i >= n { break }
+        assert i + 1 < n
+        if xml.byte(i + 1) == 47 {
+            let name_start = i + 2
+            let j = name_start
+            while j < n && is_name_char(xml.byte(j)) { j += 1 }
+            assert j > name_start && j < n && xml.byte(j) == 62
+            let name = xml[name_start..j]
+            let .Some(open) = stack.try_pop() else { assert false; return }
+            assert open == name
+            i = j + 1
+        } else {
+            let name_start = i + 1
+            let j = name_start
+            while j < n && is_name_char(xml.byte(j)) { j += 1 }
+            assert j > name_start
+            let name = xml[name_start..j]
+            if stack.is_empty() {
+                roots += 1
+                assert name == "score-partwise"
+            }
+            while j < n && xml.byte(j) != 62 && !(xml.byte(j) == 47 && j + 1 < n && xml.byte(j + 1) == 62) {
+                assert is_xml_space(xml.byte(j))
+                while j < n && is_xml_space(xml.byte(j)) { j += 1 }
+                if j >= n || xml.byte(j) == 62 || xml.byte(j) == 47 { break }
+                let a_start = j
+                while j < n && is_name_char(xml.byte(j)) { j += 1 }
+                assert j > a_start && j < n && xml.byte(j) == 61
+                j += 1
+                assert j < n && xml.byte(j) == 34
+                j += 1
+                let v_start = j
+                while j < n && xml.byte(j) != 34 { j += 1 }
+                assert j < n && xml.byte(j) == 34
+                assert check_entities(xml[v_start..j])
+                j += 1
+            }
+            assert j < n
+            if xml.byte(j) == 47 {
+                assert j + 1 < n && xml.byte(j + 1) == 62
+                i = j + 2
+            } else {
+                assert xml.byte(j) == 62
+                stack.push(name.clone())
+                i = j + 1
+            }
+        }
+    }
+    assert roots == 1 && stack.is_empty()
+}
+
+test "two parts with a pickup export valid MusicXML with title, tempo, meter and drums" {
+    let r = Rig.empty()
+    assert r.m.song.set_name("Evening Waltz")
+    assert r.m.song.set_bpm(108.0)
+    assert r.m.song.set_beats_per_bar(3)
+    // One-beat pickup on beat 3 of bar 1 leading into bar 2.
+    let _ = sheet_track(mut r, "Lead", catalog.SYNTH, 0.0, 6.0, [
+        sheet_note(2.0, 1.0, 67, 0.8),
+        sheet_note(3.0, 2.0, 72, 0.8),
+        sheet_note(5.0, 1.0, 71, 0.7),
+    ])
+    // Second part enters on bar 2; bar 1 is a full-bar rest.
+    let _ = sheet_track(mut r, "Bass", catalog.SYNTH, 3.0, 3.0, [
+        sheet_note(0.0, 3.0, 48, 0.75),
+    ])
+    // Drum part uses percussion clef and unpitched heads.
+    let _ = sheet_track(mut r, "Drums", catalog.DRUMS, 3.0, 3.0, [
+        sheet_note(0.0, 0.25, 36, 0.9),
+        sheet_note(1.0, 0.25, 38, 0.8),
+        sheet_note(2.0, 0.25, 42, 0.7),
+    ])
+
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects == [(168, 0.0)]
+    let xml = r.m.sheet_file
+    assert_well_formed_xml(xml)
+    assert xml.contains("<work-title>Evening Waltz</work-title>")
+    assert xml.contains("<part-name>Lead</part-name>")
+    assert xml.contains("<part-name>Bass</part-name>")
+    assert xml.contains("<part-name>Drums</part-name>")
+    assert xml.contains("<beats>3</beats><beat-type>4</beat-type>")
+    assert xml.contains("<per-minute>108</per-minute>")
+    assert xml.contains("<part id=\"P1\">") && xml.contains("<part id=\"P2\">") && xml.contains("<part id=\"P3\">")
+    // Bass rests through the pickup bar.
+    assert xml.contains("<rest measure=\"yes\"/>")
+    // Drums use percussion clef, channel 10 and unpitched notes.
+    assert xml.contains("<sign>percussion</sign>")
+    assert xml.contains("<midi-channel>10</midi-channel>")
+    assert xml.contains("<unpitched>")
+    assert r.m.notice.contains("Saved sheet music.")
+    assert r.m.notice.contains("The song has no key signature.")
+}
+
+test "triplets export with time-modification and tuplet brackets" {
+    let r = Rig.empty()
+    assert r.m.song.set_name("Triplet Study")
+    let third = 1.0 / 3.0
+    let _ = sheet_track(mut r, "Flute", catalog.SYNTH, 0.0, 4.0, [
+        sheet_note(0.0, third, 60, 0.8),
+        sheet_note(third, third, 62, 0.8),
+        sheet_note(2.0 * third, third, 64, 0.8),
+        sheet_note(1.0, 2.0 * third, 65, 0.8),
+        sheet_note(1.0 + 2.0 * third, third, 67, 0.8),
+        sheet_note(2.0, 2.0, 72, 0.8),
+    ])
+
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects == [(168, 0.0)]
+    let xml = r.m.sheet_file
+    assert_well_formed_xml(xml)
+    assert xml.contains("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+    assert xml.contains("<tuplet type=\"start\" bracket=\"yes\"/>")
+    assert xml.contains("<tuplet type=\"stop\"/>")
+}
+
+test "a very long song exports cleanly and a song past the limit reports an error" {
+    let r = Rig.empty()
+    assert r.m.song.set_name("Long Journey")
+    let bars: u64 = 128
+    let melody: Vec<notes.Note> = []
+    let bass: Vec<notes.Note> = []
+    for b in 0..bars {
+        let base = (b * 4).to_f64()
+        for beat in 0..4u64 {
+            melody.push(sheet_note(base + beat.to_f64(), 1.0, (60 + ((b + beat) % 8)).to_i32(), 0.75))
+        }
+        bass.push(sheet_note(base, 4.0, (36 + (b % 5)).to_i32(), 0.7))
+    }
+    let _ = sheet_track(mut r, "Melody", catalog.SYNTH, 0.0, (bars * 4).to_f64(), melody)
+    let _ = sheet_track(mut r, "Bass", catalog.SYNTH, 0.0, (bars * 4).to_f64(), bass)
+
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects == [(168, 0.0)]
+    let xml = r.m.sheet_file
+    assert_well_formed_xml(xml)
+    assert xml.contains("<measure number=\"128\">")
+    assert !xml.contains("<measure number=\"129\">")
+
+    // Beyond score/'s 20,000-bar limit: plain notice and no host request.
+    let too_long = Rig.empty()
+    let _ = sheet_track(mut too_long, "Far", catalog.SYNTH, 85000.0, 4.0, [sheet_note(0.0, 1.0, 60, 0.8)])
+    on(mut too_long.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert too_long.m.effects.is_empty()
+    assert too_long.m.sheet_file.is_empty()
+    assert too_long.m.notice.contains("The sheet music was not made.")
+    assert too_long.m.notice.contains("20,000 bars")
+}
+
+test "names with special XML characters and Unicode are escaped cleanly" {
+    let r = Rig.empty()
+    assert r.m.song.set_name("Café & Noël </work-title> \"Live\" '26'")
+    let _ = sheet_track(mut r, "Violin <1> & \"2\" 'Solo'", catalog.SYNTH, 0.0, 4.0, [
+        sheet_note(0.0, 2.0, 69, 0.8),
+        sheet_note(2.0, 2.0, 72, 0.8),
+    ])
+
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects == [(168, 0.0)]
+    let xml = r.m.sheet_file
+    assert_well_formed_xml(xml)
+    assert xml.contains("<work-title>Café &amp; Noël &lt;/work-title&gt; &quot;Live&quot; '26'</work-title>")
+    assert xml.contains("<part-name>Violin &lt;1&gt; &amp; &quot;2&quot; 'Solo'</part-name>")
+}
+
+test "project, track and selected note clips menus export sheet music and preserve bar alignment" {
+    let r = Rig.new()
+    assert r.m.song.set_name("Menu Song")
+    let (lead_track, lead_clip) = sheet_track(mut r, "Lead", catalog.SYNTH, 0.0, 4.0, [
+        sheet_note(0.0, 1.0, 60, 0.8),
+        sheet_note(1.0, 1.0, 64, 0.8),
+    ])
+    // Clip starts on beat 4 of bar 3 (beat 11.0): a pickup into bar 4 (beat 12.0).
+    let (bass_track, bass_clip) = sheet_track(mut r, "Bass", catalog.SYNTH, 11.0, 5.0, [
+        sheet_note(0.0, 1.0, 43, 0.8),
+        sheet_note(1.0, 4.0, 48, 0.8),
+    ])
+    r.redraw()
+
+    // 1. Project menu
+    r.m.menu = .Project
+    r.redraw()
+    assert r.listed("Export sheet music")
+    let p_btn = r.control("Export sheet music")
+    r.click(0, p_btn.0 + 20.0, p_btn.1 + 10.0)
+    assert r.m.effects == [(168, 0.0)]
+    assert_well_formed_xml(r.m.sheet_file)
+    assert r.m.sheet_file.contains("<part-name>Lead</part-name>") && r.m.sheet_file.contains("<part-name>Bass</part-name>")
+
+    // 2. Track menu on a track with notes (and absent on an audio-only track)
+    let audio_track = r.m.song.project().tracks[0].id
+    r.m.menu = .Track { id: audio_track }
+    r.redraw()
+    assert !r.listed("Export sheet music")
+
+    r.m.menu = .Track { id: lead_track }
+    r.redraw()
+    assert r.listed("Export sheet music")
+    let t_btn = r.control("Export sheet music")
+    r.click(0, t_btn.0 + 20.0, t_btn.1 + 10.0)
+    assert r.m.effects == [(168, 0.0), (168, 1.0)]
+    assert_well_formed_xml(r.m.sheet_file)
+    assert r.m.sheet_file.contains("<part-name>Lead</part-name>") && !r.m.sheet_file.contains("<part-name>Bass</part-name>")
+
+    // 3. Selected note clips menu (whole-bar shift keeps pickup on beat 4 of bar 1)
+    r.m.picked = [bass_clip]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    assert r.listed("Export sheet music")
+    let c_btn = r.control("Export sheet music")
+    r.click(0, c_btn.0 + 20.0, c_btn.1 + 10.0)
+    assert r.m.effects == [(168, 0.0), (168, 1.0), (168, 2.0)]
+    assert_well_formed_xml(r.m.sheet_file)
+    assert !r.m.sheet_file.contains("<part-name>Lead</part-name>") && r.m.sheet_file.contains("<part-name>Bass</part-name>")
+    // Shifted from bar 3 to bar 1: bar 1 has pickup rests + pickup note, bar 2 has the downbeat note, no bar 3.
+    assert r.m.sheet_file.contains("<measure number=\"2\">") && !r.m.sheet_file.contains("<measure number=\"3\">")
+    assert lead_clip != bass_track
+}
+
+test "a song, track or selection without notes reports plainly and saves nothing" {
+    let r = Rig.new()
+    // Project has audio tracks only, no notes.
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.is_empty() && r.m.sheet_file.is_empty()
+    assert r.m.notice == "There are no notes to export."
+
+    // Track with an empty note clip.
+    let (empty_track, empty_clip) = sheet_track(mut r, "Empty", catalog.SYNTH, 0.0, 4.0, [])
+    on(mut r.m, .ExportSheet { scope: .Track { id: empty_track } }, ui.Cmds.new())
+    assert r.m.effects.is_empty() && r.m.sheet_file.is_empty()
+    assert r.m.notice == "There are no notes to export."
+
+    // Selection with an empty note clip.
+    r.m.picked = [empty_clip]
+    on(mut r.m, .ExportSheet { scope: .Clips }, ui.Cmds.new())
+    assert r.m.effects.is_empty() && r.m.sheet_file.is_empty()
+    assert r.m.notice == "There are no notes to export."
+}
+
+test "status bar shows simplifications and omissions from Report.lines" {
+    let r = Rig.empty()
+    assert r.m.song.set_name("Rough Take")
+    // Slightly off-grid start (0.04 beats), three overlapping voices (forces shortening), and pitch 0 with 127 (out of range).
+    let _ = sheet_track(mut r, "Keys", catalog.SYNTH, 0.0, 8.0, [
+        sheet_note(0.04, 4.0, 60, 0.8),
+        sheet_note(1.0, 3.0, 67, 0.8),
+        sheet_note(2.0, 2.0, 72, 0.8),
+        sheet_note(4.0, 1.0, 0, 0.8),
+        sheet_note(5.0, 1.0, 127, 0.8),
+    ])
+
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects == [(168, 0.0)]
+    assert_well_formed_xml(r.m.sheet_file)
+    assert r.m.notice.contains("Notes moved by up to")
+    assert r.m.notice.contains("The song has no key signature.")
+    assert r.m.notice.contains("notes changed length to fit two voices.")
+    assert r.m.notice.contains("1 notes were too low to write.")
+}

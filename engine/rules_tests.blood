@@ -1,0 +1,139 @@
+/// What the launcher does by itself, as it sounds. At 8 kHz and 120 bpm a beat is 4,000 frames and a bar 16,000.
+namespace engine
+
+priv fn with_rules(words: Vec<f64>, rows: [[f64; 7]], thens: [[f64; 6]], variants: [[f64; 6]]) -> Vec<f64> {
+    let out = words.clone()
+    let n = out.len()
+    out.append_copy([rows.len().to_f64(), thens.len().to_f64(), variants.len().to_f64()])
+    for r in rows { for x in r { out.push(x) } }
+    for r in thens { for x in r { out.push(x) } }
+    for r in variants { for x in r { out.push(x) } }
+    out[14] = 1.0 + (out.len() - n).to_f64()
+    out
+}
+
+/// A cell of four beats.
+priv fn beats(row: f64, id: f64, sample: f64) -> [f64; 13] { [0.0, row, id, sample, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0] }
+
+priv fn plain(row: f64) -> [f64; 7] { [row, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+
+/// The song is 0.5 on one track, with the metronome silent. Row 10 plays 0.3, row 11 plays -0.3 and brings `tempo`.
+priv fn two_rows(bpm: f64, tempo: f64, thens: [[f64; 6]], variants: [[f64; 6]]) -> Vec<f64> {
+    let words = with_cells(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)]), [beats(10.0, 20.0, 5.0), beats(11.0, 21.0, 6.0)])
+    words[1] = bpm
+    with_rules(words, [plain(10.0), [11.0, tempo, 0.0, 0.0, 0.0, 0.0, 0.0]], thens, variants)
+}
+
+priv fn rows_engine(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.5)
+    add_constant(mut e, 5, 40000, 0.3)
+    add_constant(mut e, 6, 40000, -0.3)
+    add_constant(mut e, 7, 40000, -0.7)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+priv fn switches_of(mut e: Engine) -> Vec<f64> {
+    let out = Vec.filled(1 + 4 * MAX_SWITCHES, 0.0f64)
+    let n = e.read_switches(mut out)
+    out.truncate(n)
+    out
+}
+
+test "cells take turns to the frame over 100 bars, whatever the size of a block" {
+    let words = two_rows(127.0, 0.0, [[0.0, 4.0, 0.0, 2.0, 0.0, 0.0], [1.0, 1.0, 1.0, 2.0, 0.0, 0.0]], [])
+    let bar = 4.0 * 60.0 * 8000.0 / 127.0
+    let first: Vec<f32> = []
+    for size in [64u64, 128, 1000, 4096] {
+        let e = rows_engine(words)
+        assert send(mut e, 1, GO, 20, 0) == [0.0, 0.0]
+        let total = (100.5 * bar).to_u64()
+        let (l, _) = render(mut e, total, size)
+        for i in 1..101u64 {
+            let at = (i.to_f64() * bar + 0.5001).to_u64()
+            let (old, new) = if i % 2 == 1 { (0.3f32, -0.3f32) } else { (-0.3f32, 0.3f32) }
+            assert near(l[at - 100], old) && !near(l[at - 1], new) && near(l[at], new) && near(l[at + 100], new)
+        }
+        let seen = switches_of(mut e)
+        assert seen.len() == 401 && seen[0] == 0.0 && seen[1] == 1.0 && seen[2] == 21.0 && seen[4] == 4.0
+        assert seen[3] == (total - (bar + 0.5001).to_u64()).to_f64()
+        assert switches_of(mut e) == [0.0]
+        if first.is_empty() { first = move l } else { assert l == first }
+    }
+}
+
+test "a row brings its tempo on its beat, silences the song, and the song comes back in time" {
+    // Row 11 has audio of its own for 60 bpm.
+    let words = two_rows(120.0, 60.0, [[1.0, 4.0, 0.0, 2.0, 0.0, 0.0]], [[1.0, 60.0, 7.0, 0.0, 1.0, 0.0]])
+    words[3] = 1.0
+    let e = rows_engine(words)
+    assert e.play(0.0)
+    let _ = render(mut e, 20000, 128)
+    assert send(mut e, 1, ROW, 11, 2) == [12000.0, 8.0]
+    let _ = render(mut e, 12000, 128)
+    // Clicks come every 8,000 frames now, and the first of them on the bar.
+    let clicks: Vec<u64> = []
+    for i in 0..40000u64 {
+        let (_, _) = render(mut e, 1, 1)
+        if e.click_left == to_frame(CLICK_S, 8000.0) - 1 { clicks.push(i) }
+    }
+    assert clicks == [0, 8000, 16000, 24000, 32000]
+    let (l, _) = render(mut e, 1000, 128)
+    // The bar after 32,000 frames went to row 10, whose audio plays at half its speed. The playhead shows the beat.
+    assert near(l[900], 0.3)
+    let seen = switches_of(mut e)
+    assert seen[0] == 60.0 && seen[1..] == [1.0, 20.0, 41000.0 - 32000.0, 12.0]
+    assert (e.position() - (8.0 + 41000.0 / 8000.0) * 0.5).abs() < 0.001
+    let state = state(e, 0)
+    assert state[0] == 20.0 && state[2] == 0.0
+    // Back on the next beat, which is beat 14 of the song: 7 seconds from its beginning, at the song's tempo.
+    assert send(mut e, 2, BACK, 1, 1) == [7000.0, 14.0]
+    let _ = render(mut e, 7000, 64)
+    let (l, _) = render(mut e, 1000, 64)
+    assert near(l[999], 0.5) && e.pos == 14 * 4000 + 1000
+    assert switches_of(mut e) == [0.0]
+}
+
+test "the audio made for a row's tempo plays there, and notes keep their beats when the tempo changes under them" {
+    let e = rows_engine(two_rows(120.0, 60.0, [], [[1.0, 60.0, 7.0, 0.0, 1.0, 0.0]]))
+    assert send(mut e, 1, ROW, 11, 0) == [0.0, 0.0]
+    let (l, _) = render(mut e, 31000, 128)
+    assert all_near(l[100..], -0.7)
+    e.stop()
+    let _ = render(mut e, 1000, 128)
+    assert send(mut e, 1, GO, 21, 0) == [0.0, 0.0]
+    let (l, _) = render(mut e, 1000, 128)
+    assert all_near(l[100..], -0.3)
+
+    // Track 1 plays a note on beats 0, 2 and 4 of eight. The row of track 2 slows it down after a bar.
+    let notes = with_note_cells(plan([1.0, 2.0], []), [([0.0, 10.0, 20.0, 8.0, 0.0], [[0.0, 1.0, 60.0], [2.0, 3.0, 62.0], [4.0, 5.0, 64.0]]), ([1.0, 11.0, 21.0, 4.0, 0.0], [])])
+    let e = open()
+    assert e.set_plan(with_devices(with_rules(notes, [plain(10.0), [11.0, 60.0, 0.0, 0.0, 0.0, 0.0, 0.0]], [], []), [(9.0, 0.0, catalog.SYNTH)])) == PLAN_OK
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 100, 128)
+    assert held(e) == [60] && send(mut e, 2, ROW, 11, 2) == [15900.0, 4.0]
+    let _ = render(mut e, 15900, 128)
+    let _ = render(mut e, 4, 4)
+    assert held(e) == [64]
+    let _ = render(mut e, 7990, 128)
+    assert held(e) == [64]
+    let _ = render(mut e, 10, 128)
+    assert held(e).is_empty()
+    // The cell comes round after its eight beats: 16,000 frames and 32,000 more.
+    let _ = render(mut e, 24010, 128)
+    assert held(e) == [60]
+}
+
+test "bad rules are refused" {
+    let words = two_rows(120.0, 60.0, [[0.0, 4.0, 0.0, 2.0, 0.0, 0.0]], [[1.0, 60.0, 7.0, 0.0, 1.0, 0.0]])
+    let e = rows_engine(words)
+    let at = words.len() - 29
+    for (k, value) in [(0u64, 1.0f64), (4, 10.0), (17, 9.0), (18, 0.0), (18, -1.0), (19, 2.0), (20, 9.0), (22, 2.0), (23, 2.0), (24, 0.0), (27, 0.0), (28, 3.0), (28, std.f64.NAN)] {
+        let bad = words.clone()
+        bad[at + k] = value
+        if k == 18 && value == 0.0 { continue }
+        assert e.set_plan(bad) != PLAN_OK
+    }
+    assert e.set_plan(words) == PLAN_OK
+}

@@ -1,0 +1,39 @@
+/// Giving the pads of a drum machine tracks of their own, all or one at a time.
+namespace app;
+
+/// Splits the drum machine of a track, or takes out one pad, and shows what came of it.
+pub fn Model.split_drums(mut m: Model, track: u32, only: Option<u32>) {
+    let .Some(t) = m.song.track(track) else { return }
+    let names: Vec<str> = if t.instrument is .Some(x) && x.kind == catalog.DRUMS { m.pad_names(x) } else { [] }
+    let made = match m.song.split_drums(track, only, names) {
+        .Ok(x) => x
+        .Err(why) => {
+            m.notice = match why {
+                .NoDrums => "Choose a track with a drum machine first."
+                .Busy => "Unfreeze the track, or stop recording on it, before you split its drums."
+                .NoteEffects => "Effects on notes work on all drums together. Remove them from the track first."
+                .Alone => if only.is_some() { "This is the only drum that can be moved. Pads that cut each other off stay together." }
+                    else { "Notes play fewer than two drums that can be parted. Pads that cut each other off stay together." }
+                .Full => "No room for more tracks, clips or devices."
+            }
+            return
+        }
+    }
+    m.picked = []
+    m.range = .None
+    // The track may be a group now, which cannot be played.
+    m.check_keys()
+    if made.tracks.is_empty() { return }
+    let shown = made.tracks[if only.is_some() { made.tracks.len() - 1 } else { 0 }]
+    m.track = .Some(shown)
+    m.on_track = true
+    if m.dock is .Some(d) && d.track == track && d.instrument {
+        let device = if m.song.track(shown) is .Some(x) && x.instrument is .Some(kit) { kit.id } else { 0 }
+        m.dock = .Some(Dock { track: shown, device, instrument: true, pad: only ?? 0 })
+        m.check_dock()
+    }
+    if only.is_some() { return }
+    let silent = [names[k.to_u64()].clone() for k in made.unplayed if names[k.to_u64()] != "Empty" && names[k.to_u64()] != "Silent"]
+    let left = if silent.is_empty() { "" } else { " No note plays ${std.text.join(silent, ", ")}: left out. Undo brings them back." }
+    m.notice = "${made.tracks.len()} drums have tracks of their own.$left"
+}

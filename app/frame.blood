@@ -6,9 +6,19 @@ struct State {
     surface: ui.web.Surface<app.Msg>
     // The argument of the last effect given to the host.
     arg: f64
+    /// None while the theme is light.
+    repaint: Option<Repaint>
 }
 
 priv const RESIZE: u32 = 2
+
+// Room for this many controls, about 6 KB each. The library starts with 128 and doubles, so a screen with a few more than 512
+// would take twice the memory. Full screens of 1920 by 1080 have been seen to need 720, and those of 2560 by 1440 up to 930.
+// The hidden instance that the page opens to work on another project draws nothing.
+priv fn controls_for(width: f64, height: f64) -> u64 {
+    let area = width * height
+    if area <= 1.0 { 128 } else if area <= 1920.0 * 1200.0 { 768 } else { 1024 }
+}
 
 priv fn size(x: f32) -> f64 { if x > 0.0 && x < 100000.0 { x.to_f64() } else { 0.0 } }
 
@@ -16,8 +26,9 @@ priv fn size(x: f32) -> f64 { if x > 0.0 && x < 100000.0 { x.to_f64() } else { 0
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
         model: Model.new(size(width), size(height))
-        surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
+        surface: ui.web.Surface.open_with_capacity<app.Msg>(controls_for(size(width), size(height)), width, height, reduced)
         arg: 0.0
+        repaint: .None
     })
 }
 
@@ -45,8 +56,8 @@ pub fn step_surface(
         s.surface.win.invalidate()
     }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
-    // The playhead moves on every frame.
-    if s.model.clock.playing { h.wakeup = .Now }
+    // The playhead moves on every frame, and so does the view while a drag scrolls it.
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() { h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }
 
@@ -74,7 +85,9 @@ pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.surface.copy_quads(mut out[0u64..len])
+    let n = s.surface.copy_quads(mut out[0u64..len])
+    if s.repaint is .Some(p) { p.quads(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    n
 }
 
 @export("read_surface_tris")
@@ -98,7 +111,9 @@ pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.surface.copy_runs(mut out[0u64..len])
+    let n = s.surface.copy_runs(mut out[0u64..len])
+    if s.repaint is .Some(p) { p.runs(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    n
 }
 
 @export("read_surface_glyphs")
@@ -114,7 +129,9 @@ pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.surface.copy_strokes(mut out[0u64..len])
+    let n = s.surface.copy_strokes(mut out[0u64..len])
+    if s.repaint is .Some(p) { p.strokes(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    n
 }
 
 @export("read_surface_images")

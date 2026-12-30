@@ -2,6 +2,7 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { isClip, settling } from './settle.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -52,12 +53,12 @@ const HOST_STYLE_CSS = `@layer blood-ui-host {
   #surface { position: relative; }
   #surface > :is(canvas, #access, #access-overlay),
   :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  /* Bloodline: square, dark on light */
+  /* Bloodline: square, in the theme's colours (web/style.css) */
   :is(#access, #access-overlay) button { margin: 0; background: none; border: 0; padding: 0; color: transparent; border-radius: 0; }
-  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
-  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: #161616; caret-color: #161616; border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
+  :is(#access, #access-overlay) button:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto; user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 6px; font: 12px system-ui; color: var(--text); caret-color: var(--text); border-radius: 0; min-width: 0; box-sizing: border-box; outline: none; }
   :is(#access, #access-overlay):not(.blood-focus) input:focus-visible,
-  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid #2457A6; outline-offset: -1px; }
+  :is(#access, #access-overlay).no-shapes input:focus-visible { outline: 2px solid var(--on-ink); outline-offset: -1px; }
   @media (forced-colors: none) {
     :is(#access, #access-overlay).blood-focus:not(.no-shapes) button:focus-visible { outline: none; }
   }
@@ -302,24 +303,83 @@ const isNavKey = key => typeof key === 'string' && (
   key === 'Tab' || key === 'Enter' || key === ' ' ||
   key.startsWith('Arrow') || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown'
 )
-// Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
-// Ctrl also matches Cmd on a Mac.
-const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
-const PLAIN_KEYS = new Set([' ', 'Home', 'Delete', 'Backspace'])
-const PLAIN_LETTERS = new Set(['w'])
-const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y'])
+// Bloodline: the cursors of `app_cursor`, by number, and those shown while the button is down.
+const CURSORS = ['', 'grab', 'ew-resize', 'col-resize', 'row-resize', 'text', 'grab', 'ns-resize']
+const HELD_CURSORS = { grab: 'grabbing' }
+
+// Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
+const NAMED_KEYS = {
+  ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+}
+const KEY_TEXT = {
+  ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+  ContextMenu: 'Menu', '\u2212': '-',
+}
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
-// The wire key code of an app shortcut, or 0. Arrows only count while a control has focus.
-export function shortcutCode(e, onControl) {
+/** The key without what Shift, Alt or a layout of other letters makes of it: "Z", "1" and "," stay these. */
+function baseKey(e) {
+  if (e.key.length > 1 && e.key !== 'Dead') return e.key
+  if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase()
+  const code = e.code ?? ''
+  if (/^Key[A-Z]$/.test(code)) return code[3].toLowerCase()
+  if (/^Digit[0-9]$/.test(code) && (e.shiftKey || e.altKey)) return code[5]
+  if ((e.shiftKey || e.altKey) && code === 'Comma') return ','
+  if ((e.shiftKey || e.altKey) && code === 'Period') return '.'
+  return e.key
+}
+const codeOf = key => {
+  const f = /^F([1-9]|1[0-2])$/.exec(key)
+  return f ? 63235 + Number(f[1]) : NAMED_KEYS[key] ?? (key.length === 1 ? key.codePointAt(0) : 0)
+}
+/** What was pressed, as the app writes shortcuts: "Ctrl+Shift+K". Empty for Ctrl, Shift or Alt alone and for keys that make no character. */
+export function keyText(e) {
+  const key = baseKey(e)
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Process', 'Unidentified'].includes(key)) return ''
   const mods = modBits(e)
-  const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
-  if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
-  if ((mods & ~2) === 0) {
-    return PLAIN_KEYS.has(e.key) || (onControl && e.key.startsWith('Arrow')) ? NAMED_KEYS[e.key] : 0
-  }
-  if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
-  return mods === 4 && letter === 't' ? 116 : 0
+  const name = KEY_TEXT[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+  return `${mods & 1 ? 'Ctrl+' : ''}${mods & 4 ? 'Alt+' : ''}${mods & 2 ? 'Shift+' : ''}${name}`
+}
+/** The shortcuts that the app listens for, from its table of commands (`app_shortcuts`): "held:code", and 1 if it also works
+ * in the text fields of the app or 2 if it works everywhere on the page. */
+export function readShortcuts(text) {
+  return new Map(text.split('\n').filter(Boolean).map(line => {
+    const [mods, code, typing] = line.split(' ')
+    return [`${mods}:${code}`, Number(typing)]
+  }))
+}
+// Controls such as sliders, note editors and lists have keys of their own, which are not commands.
+const CONTROL_KEYS = new Set([32, 63232, 63233, 63234, 63235, 63272, 63273, 63275, 127])
+const CONTROL_LETTERS = new Set(['d', 'v'])
+const CONTROL_COMMANDS = new Set(['a', 'c', 'x', 'v', 'd', 'z', 'y'])
+const isControlKey = (mods, code, key) =>
+  (mods & ~2) === 0 ? CONTROL_KEYS.has(code) || (mods === 0 && CONTROL_LETTERS.has(key)) || (mods === 0 && (code === 63237 || code === 63285)) || (mods === 2 && code === 63245)
+    : mods === 1 ? CONTROL_COMMANDS.has(key) : mods === 4 && (code === 63232 || code === 63233)
+/** The code of a key that the app wants, 0 for one that stays with the browser. */
+export function shortcutCode(e, shortcuts) {
+  const mods = modBits(e)
+  const key = baseKey(e)
+  // On a button, Enter presses it.
+  if (key === 'Enter') return mods === 0 && e.target?.tagName !== 'BUTTON' ? 13 : 0
+  const code = codeOf(key)
+  return code && (shortcuts.has(`${mods}:${code}`) || isControlKey(mods, code, key)) ? code : 0
+}
+// In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
+const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+// Held down, these go on; other shortcuts act once.
+const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 45, 44, 46, 122, 121])
+export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
+// Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
+// after U+0001 (app/access.blood): `slider`, percent and text, or `clip`.
+export function controlRole(value) {
+  if (!value?.startsWith('\u0001')) return { value }
+  const [, kind, now, text] = value.split('\u0001')
+  return { kind, now, value: text }
+}
+const setAttr = (node, name, value) => {
+  if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
+  else if (node.getAttribute(name) !== value) node.setAttribute(name, value)
 }
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
@@ -621,6 +681,9 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           clearBlurDrop(b)
           unparkNode(b)
         }
+        // Bloodline: a clip as it was (see settle.js).
+        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
+        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -649,11 +712,25 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           const checked = isMixedSwitch ? 'mixed' : String(!!(c.flags & A11Y_FLAG.checked))
           if (b.role !== wantRole) b.role = wantRole
           if (b.ariaChecked !== checked) b.ariaChecked = checked
-        } else if (b.role) {
+        } else if (b.role && !(isPlainButton && c.value?.startsWith('\u0001slider'))) {
           b.removeAttribute('role')
           b.removeAttribute('aria-checked')
         }
-        const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+        // Bloodline: sliders with a value, and clips. Tab stops only at a clip that is selected or has the focus; the arrow keys
+        // reach the others.
+        const special = isPlainButton ? controlRole(c.value) : { value: c.value }
+        const isSlider = special.kind === 'slider', aClip = special.kind === 'clip'
+        if (isSlider) b.role = 'slider'
+        if (isPlainButton) {
+          setAttr(b, 'aria-valuemin', isSlider ? '0' : undefined)
+          setAttr(b, 'aria-valuemax', isSlider ? '100' : undefined)
+          setAttr(b, 'aria-valuenow', isSlider ? special.now : undefined)
+          setAttr(b, 'aria-valuetext', isSlider ? special.value : undefined)
+          setAttr(b, 'aria-roledescription', aClip ? 'clip' : undefined)
+          setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
+        }
+        const value = special.kind ? '' : c.value
+        const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
         if (desc) b.setAttribute('aria-description', desc)
         else b.removeAttribute('aria-description')
         const ref = host.children[idx] ?? null
@@ -881,11 +958,13 @@ export async function start(opts = {}) {
       startupLoss ??= err
       return
     }
-    failRuntime(err, true)
+    // Bloodline: the graphics watcher has already started saving the project.
+    if (opts.problems) teardown()
+    else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    load(opts.wasmUrl).then /* Bloodline */(r => r.arrayBuffer()),
-    renderer(back, onDeviceLost, overlayBack),
+    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }
@@ -924,6 +1003,8 @@ export async function start(opts = {}) {
   try {
     ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches)
   } catch (err) {
+    // Bloodline: openWindow can replace a RuntimeError with a decoded Blood trap.
+    if (err instanceof WebAssembly.RuntimeError || err.message?.startsWith('Blood Wasm trap ')) opts.onAppError?.(err)
     destroyRenderer()
     removeCreatedOverlays()
     throw err
@@ -982,15 +1063,29 @@ export async function start(opts = {}) {
   }
 
   function failRuntime(err, forceTeardown = false) {
+    // Bloodline: rescue before teardown. The window marks itself dead on a decoded trap.
+    const trapped = ui?.dead || err instanceof WebAssembly.RuntimeError
+    if (trapped) opts.onAppError?.(err)
     lastFrame = null
     lastInterleaved = false
-    if (forceTeardown || ui?.dead) teardown()
+    if (forceTeardown || trapped) teardown()
     else clearSchedule()
-    fail(err)
+    if (!trapped || !opts.onAppError) fail(err)
   }
+
+  // Bloodline: the latest pointer move, until the next animation frame. A move draws the whole page, so it takes
+  // the place of that frame's step instead of adding one.
+  let move = null
 
   function send(type = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
     if (tornDown || ui.dead) return null
+    if (move) {
+      const latest = move
+      move = null
+      if (type === 0) [type, mods, a, b] = latest
+      // Whatever else happens comes after the move, so that a quick drag still ends where it should.
+      else if (type !== ev.move && !send(...latest, now)) return null
+    }
     const mySeq = ++sendSeq
     let frame
     lastFrame = null
@@ -1008,7 +1103,7 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync(frame, type === ev.down)
+      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
     } catch (err) {
       failRuntime(err, serial === 0)
       return null
@@ -1025,13 +1120,30 @@ export async function start(opts = {}) {
       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
       timer = setTimeout(() => { timer = 0; send() }, waitMs)
     }
-    // Bloodline: the page drains effects after every step. It comes after scheduling so that `wake` works in it.
+    // Bloodline: the page drains effects after scheduling so that `wake` works in it.
+    // The cursor also calls the app directly, outside openWindow's trap guard.
     try {
+      const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
+      surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
       opts.onFrame?.()
     } catch (err) {
-      console.error(err)
+      failRuntime(err)
+      return null
     }
     return frame
+  }
+
+  // Bloodline: asks for a frame once the clips have stopped.
+  let settleTimer = 0
+  const settled = settling(ms => {
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(nextFrame, ms)
+  })
+  // Bloodline: steps and draws on the next animation frame.
+  function nextFrame() {
+    if (tornDown || ui.dead || raf) return
+    clearSchedule()
+    raf = requestAnimationFrame(() => { raf = 0; send() })
   }
 
   function repaintIfInterleaved() {
@@ -1060,14 +1172,18 @@ export async function start(opts = {}) {
     const nextW = posFinite(surface.clientWidth)
     const nextH = fixedHeight || posFinite(surface.clientHeight)
     const rawDpr = typeof devicePixelRatio === 'number' ? posFinite(devicePixelRatio) : 0
-    const nextS = Math.min(rawDpr || 1, 3)
+    // Bloodline: the page may scale the surface (web/style.css). The canvases then have a pixel for each of the screen's.
+    const box = surface.getBoundingClientRect()
+    const size = posFinite(box.width / surface.offsetWidth) || 1
+    const pixels = Math.min(rawDpr || 1, 3)
+    const nextS = pixels * (Math.abs(size - 1) < 0.01 ? 1 : size)
     if (!nextW || !nextH || (nextW === width && nextH === height && nextS === scale)) return
     width = nextW
     height = nextH
     scale = nextS
     for (const canvas of surface.querySelectorAll('canvas')) {
-      canvas.width = Math.round(width * scale)
-      canvas.height = Math.round(height * scale)
+      canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
+      canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
     }
     send(ev.resize, 0, Math.round(width * 16), Math.round(height * 16))
   }
@@ -1082,10 +1198,12 @@ export async function start(opts = {}) {
     return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null
   }
 
+  // Bloodline: the UI wire uses button 1 for the right button, in bits 16 and 17.
+  const pointerMods = e => modBits(e) | (e.button === 2 ? 1 << 16 : 0)
   function point(type, e) {
     const pt = readPoint(e)
     if (!pt) return false
-    send(type, modBits(e), pt[0], pt[1]) // Bloodline: Shift, Ctrl and Alt change what a drag does
+    send(type, pointerMods(e), pt[0], pt[1]) // Bloodline: Shift, Ctrl and Alt change what a drag does
     return true
   }
 
@@ -1138,12 +1256,17 @@ export async function start(opts = {}) {
       releasePointer()
       send(ev.cancel)
     }
+    // Bloodline: keep the native menu and clipboard in editable fields.
+    listen(surface, 'contextmenu', e => {
+      if (!isTextTarget(e.target)) e.preventDefault()
+    })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
       lastInputWasPointer = true
       access.classList.add('pointer-focus')
       accessOverlay.classList.add('pointer-focus')
-      if (pointer !== null || e.button !== 0 || !e.isPrimary) return
+      if (pointer !== null || (e.button !== 0 && e.button !== 2) || !e.isPrimary) return // Bloodline
+      if (e.button === 2 && isTextTarget(e.target)) return
       if (isInputElement(e.target)) {
         if (point(ev.down, e)) send(ev.cancel)
         return
@@ -1169,7 +1292,7 @@ export async function start(opts = {}) {
           window.removeEventListener('pointercancel', onPointerCancel, capture)
         }
       }
-      const frame = send(ev.down, modBits(e), pt[0], pt[1]) // Bloodline
+      const frame = send(ev.down, pointerMods(e), pt[0], pt[1]) // Bloodline
       if (frame && !tornDown && !access.contains(e.target) && !accessOverlay.contains(e.target)
           && (!frame.focus || (!access.contains(document.activeElement) && !accessOverlay.contains(document.activeElement)))
           && document.activeElement !== surface) {
@@ -1178,7 +1301,12 @@ export async function start(opts = {}) {
     })
     listen(surface, 'pointermove', e => {
       if (isInputElement(e.target)) return
-      if (e.isPrimary && (pointer === null || e.pointerId === pointer)) point(ev.move, e)
+      if (!e.isPrimary || (pointer !== null && e.pointerId !== pointer)) return
+      // Bloodline: one step per animation frame.
+      const pt = readPoint(e)
+      if (!pt || tornDown || ui.dead) return
+      move = [ev.move, pointerMods(e), pt[0], pt[1]]
+      nextFrame()
     })
     listen(surface, 'pointerup', onPointerUp)
     listen(surface, 'pointerleave', () => { if (pointer === null) send(ev.move, 0, -16, -16) })
@@ -1202,15 +1330,16 @@ export async function start(opts = {}) {
       || (document.documentElement != null && node === document.documentElement)
     const inSurface = node => !!node && (surface.contains(node) || access.contains(node) || accessOverlay.contains(node))
     // Bloodline: runs before the stock handlers and takes only the app's own shortcuts.
+    let shortcuts = new Map()
     listen(window, 'keydown', e => {
-      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing || isTextTarget(e.target)) return
+      if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
-      if (!inside && !isRootTarget(e.target)) return
-      const code = shortcutCode(e, inside && e.target !== surface)
-      if (!code) return
+      const code = shortcutCode(e, shortcuts)
+      if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
+      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat || (e.key !== ' ' && code !== 116)) send(ev.key, modBits(e), code)
+      if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
     }, { capture: true })
     // Firefox would still click a focused button when Space is released.
     listen(window, 'keyup', e => {
@@ -1299,15 +1428,9 @@ export async function start(opts = {}) {
     if (!showLabels) applyLabelsVis()
     resize()
     // Bloodline: what the page needs. `wake` steps and draws again on the next animation frame.
-    return {
-      exports: ui.exports,
-      handle: ui.handle,
-      wake() {
-        if (tornDown || ui.dead || raf) return
-        clearSchedule()
-        raf = requestAnimationFrame(() => { raf = 0; send() })
-      },
-    }
+    // Bloodline: `close` is for a trap in a host call, outside the UI step.
+    // Bloodline: `announce` tells screen readers a short text, and `listenFor` takes the keys of `app_shortcuts`.
+    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame, announce: announcer.announce, listenFor: text => { shortcuts = readShortcuts(text) } }
   } catch (err) {
     teardown()
     throw err

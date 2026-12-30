@@ -1,0 +1,150 @@
+/// Tests for racks with chains side by side and for macros. The XML is written by hand, with the names that Live 9 to 12 save.
+namespace ableton
+
+priv fn moved_by(name: str, value: str, macro: u32, ends: str, low: str, high: str) -> str {
+    "<$name><KeyMidi>${v("Channel", "16")}${v("NoteOrController", "$macro")}</KeyMidi>${v("Manual", value)}<$ends>${v("Min", low)}${v("Max", high)}</$ends></$name>"
+}
+
+priv fn zoned(low: str, high: str) -> str { "<ZoneSettings><KeyRange>${v("Min", low)}${v("Max", high)}</KeyRange></ZoneSettings>" }
+
+priv fn key_notes(keys: [u32]) -> str {
+    let all = ""
+    for k in keys { all.push("<KeyTrack><Notes><MidiNoteEvent Time=\"0\" Duration=\"1\" Velocity=\"100\" /></Notes>${v("MidiKey", "$k")}</KeyTrack>") }
+    note_clip("", "").replace("<KeyTracks>", "<KeyTracks>$all")
+}
+
+priv fn unpacked(tracks: str, most: u64) -> Set {
+    let s = set_of(tracks)
+    s.unpack_racks(most)
+    s
+}
+
+priv fn effect(name: str, gain: str, devices: str) -> str { chain("AudioEffectBranch", name, gain, "", devices).replace("\"-0.5\"", "\"0\"") }
+
+priv fn told_of(lines: Vec<str>, text: str) -> bool { lines.view_of().any({ x => x.contains(text) }) }
+
+test "layers with zones become tracks in a group" {
+    let low = chain("InstrumentBranch", "Sub", "0.5", zoned("0", "47"), "<Operator />")
+    let high = chain("InstrumentBranch", "Lead", "1", zoned("48", "127"), sampler("OriginalSimpler", part("lead.wav", ("0", "127"), ""), ""))
+    let top = chain("InstrumentBranch", "Top", "1", zoned("100", "127"), "<Operator />")
+    let off = chain("InstrumentBranch", "Spare", "1", "", "<Operator />").replace("<Speaker><Manual Value=\"true\" />", "<Speaker><Manual Value=\"false\" />")
+    let layers = rack("InstrumentGroupDevice", "$low$high$top$off")
+    let first = midi(key_notes([36, 60, 64]), "", "<MidiPitcher />$layers<Reverb />")
+    let s = unpacked("$first${midi("", "", "").replace("Id=\"2\"", "Id=\"3\"")}", 256)
+    assert s.groups.len() == 1 && [t.name.clone() for t in s.tracks] == ["Sub", "Keys", "Lead"]
+    let g = s.groups[0].clone()
+    // The group has the mixer and the number of the track, and what stands behind the rack.
+    assert g.name == "Keys" && g.id == "2" && g.gain == 0.8 && g.pan == 0.25 && g.devices.len() == 1 && g.devices[0].kind == "Reverb"
+    let (sub, lead) = (s.tracks[0].clone(), s.tracks[2].clone())
+    assert sub.strip.group == .Some(0) && sub.strip.gain == 0.5 && sub.strip.pan == -0.5 && lead.strip.gain == 1.0
+    assert [d.kind.clone() for d in sub.strip.devices] == ["MidiPitcher", "Operator"]
+    assert [n.key for n in sub.note_clips[0].notes] == [36.0] && [n.key for n in lead.note_clips[0].notes] == [60.0, 64.0]
+    // The level of the chain is in the mixer of its track, not in the zone too.
+    assert sub.strip.zones.is_empty() && lead.strip.zones.len() == 1 && lead.strip.zones[0].low_key == 48 && lead.strip.zones[0].pan == 0.0
+    assert [s.main.place, g.place, sub.strip.place, lead.strip.place, s.tracks[1].strip.place] == [1, 2, 3, 4, 5]
+    assert told_of(s.changed, "an instrument rack on Keys (2 tracks)") && told_of(s.left_out, "“Spare” on Keys") && told_of(s.left_out, "“Top” on Keys")
+}
+
+test "a dry chain and wet ones become sends" {
+    let parallel = rack("AudioEffectGroupDevice", "${effect("Dry", "0.5", "")}${effect("Crush", "0.25", "<Saturator />")}")
+    let plain = midi("", "", "<Operator />$parallel").replace("\"0.25\" /><AutomationTarget Id=\"52\"", "\"0\" /><AutomationTarget Id=\"52\"")
+    let s = unpacked(plain, 256)
+    assert s.tracks.len() == 1 && s.groups.is_empty() && s.returns.len() == 1
+    let (t, r) = (s.tracks[0].strip.clone(), s.returns[0].clone())
+    // Behind the fader of the track: 0.8 · 0.5 of the plain sound, and 0.8 · 0.25 of the other.
+    assert t.devices.len() == 1 && near(t.gain, 0.4) && t.sends == [0.5] && near(t.gain * t.sends[0] * r.gain, 0.2)
+    assert r.name == "Keys: Crush" && r.devices[0].kind == "Saturator" && r.place == 3 && told_of(s.changed, "sends to returns: an effect rack on Keys")
+    // With an effect behind the rack, or without room for a return, sends would not do.
+    let behind = unpacked(plain.replace("</AudioEffectGroupDevice>", "</AudioEffectGroupDevice><Reverb />"), 256)
+    assert behind.returns.is_empty() && behind.tracks.len() == 2 && behind.groups[0].devices[0].kind == "Reverb"
+    assert behind.tracks[0].strip.gain == 0.5 && behind.tracks[1].strip.gain == 0.25 && [d.kind.clone() for d in behind.tracks[1].strip.devices] == ["Operator", "Saturator"]
+    let full = unpacked(plain, 1)
+    assert full.tracks.len() == 1 && full.returns.is_empty() && full.tracks[0].strip.devices.len() == 2 && told_of(full.left_out, "the song is full")
+}
+
+test "a rack in a rack is taken apart too" {
+    let inner = rack("InstrumentGroupDevice", "${chain("InstrumentBranch", "A", "1", zoned("0", "59"), "<Operator />")}${chain("InstrumentBranch", "B", "1", zoned("60", "127"), "<Drift />")}")
+    // One chain around it, with a level that the group then has as a device.
+    let single = rack("InstrumentGroupDevice", chain("InstrumentBranch", "One", "0.5", "", inner))
+    let outer = rack("InstrumentGroupDevice", "${chain("InstrumentBranch", "Both", "1", "", single)}${chain("InstrumentBranch", "C", "1", "", "<Operator />")}")
+    let s = unpacked(midi(key_notes([36, 60]), "", outer), 256)
+    assert [g.name.clone() for g in s.groups] == ["Keys", "Both"] && s.groups[1].group == .Some(0)
+    assert s.groups[1].devices.len() == 1 && s.groups[1].devices[0].chains[0].gain == 0.5
+    let rows = [(t.strip.place, t.name.clone(), t.strip.group ?? 9, note_count(t)) for t in s.tracks]
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    assert rows == [(4, "A", 1, 1), (5, "B", 1, 1), (6, "C", 0, 2)] && s.groups[1].place == 3
+}
+
+test "a macro moves settings, one of them turned round" {
+    let macro = "<MacroControls.0>${v("Manual", "63.5")}<AutomationTarget Id=\"90\" /></MacroControls.0>"
+    let filter = "<AutoFilter>${moved_by("On", "false", 0, "MidiCCOnOffThresholds", "1", "127")}${moved_by("Cutoff", "20", 0, "MidiControllerRange", "20", "135")}${moved_by("DryWet", "0.7", 0, "MidiControllerRange", "1", "0")}${moved_by("Freq", "40", 0, "MidiControllerRange", "100", "10000")}</AutoFilter>"
+    let r = rack("AudioEffectGroupDevice", effect("One", "1", filter)).replace("<Branches>", "$macro<Branches>")
+    let level = moved_by("Volume", "1", 0, "MidiControllerRange", "0.0003162277571", "1.99526238")
+    let still = set_of(midi("", "", r.replace("<Volume><Manual Value=\"1\" /></Volume>", level).replace("63.5", "107.95"))).tracks[0].strip.devices[0].clone()
+    // Live's own place for 0 dB.
+    assert (still.chains[0].gain - 1.0).abs() < 0.001
+    let curve = envelope("AutomationEnvelope", "90", "${float("-63072000", "0")}${float("4", "0")}${float("8", "127")}")
+    let d = set_of(midi("", "<AutomationEnvelopes><Envelopes>$curve</Envelopes></AutomationEnvelopes>", r)).tracks[0].strip.devices[0].chains[0].devices[0].clone()
+    let p = d.params.clone()
+    // It stands half way: 77.5 of 20 to 135, half of 1 to 0, and in octaves half way from 100 to 10,000 Hz.
+    assert d.on && !d.switches.is_empty() && near(p[0].value, 77.5) && near(p[1].value, 0.5) && near(p[2].value, 1000.0)
+    let ends = [Point { time: 0.0, value: 1.0 }, Point { time: 4.0, value: 1.0 }, Point { time: 8.0, value: 0.0 }]
+    assert p[1].moves == ends && p[0].moves[2].value == 135.0
+    assert p[2].moves.len() == 6 && p[2].moves[3].time == 6.0 && near(p[2].moves[3].value, 1000.0)
+}
+
+test "a switch between two places of a macro" {
+    // As Live saves it for a band that is off only where its gain is 0.
+    let w = Way { name: "IsOn", low: 65.0, high: 63.0, switch: true }
+    assert w.at(0.0) == 1.0 && w.at(64.0) == 0.0 && w.at(127.0) == 1.0
+    let made: Vec<Point> = []
+    w.add(Point { time: 0.0, value: 0.0 }, Point { time: 127.0, value: 127.0 }, mut made)
+    let want: [(f64, f64); 5] = [(63.0, 1.0), (63.0, 0.0), (65.0, 0.0), (65.0, 1.0), (127.0, 1.0)]
+    assert made.len() == 5
+    for i in 0..5 { assert near(made[i].time, want[i].0) && made[i].value == want[i].1 }
+}
+
+test "the chain selector, solo and a macro of the outer rack choose the chains that sound" {
+    let range = "<BranchSelectorRange>${v("Min", "0")}${v("Max", "0")}</BranchSelectorRange>"
+    let far = range.replace("\"0\"", "\"1\"")
+    let two = "${chain("InstrumentBranch", "A", "1", range, "<Operator />")}${chain("InstrumentBranch", "B", "1", far, "<Drift />")}"
+    let r = rack("InstrumentGroupDevice", two).replace("<Branches>", "${set_to("ChainSelector", "1")}<Branches>")
+    let s = unpacked(midi("", "", r), 256)
+    assert s.tracks.len() == 1 && s.tracks[0].strip.devices[0].chains.len() == 1 && s.tracks[0].strip.devices[0].chains[0].name == "B" && told_of(s.left_out, "“A” on Keys")
+    let solo = unpacked(midi("", "", r.replace("ChainSelector", "Other").replace("<Name><UserName Value=\"A\" />", "${v("IsSoloed", "true")}<Name><UserName Value=\"A\" />")), 256)
+    assert solo.tracks[0].strip.devices[0].chains[0].name == "A"
+    // The outer macro 0 at 127 puts the inner one, and with it the selector, to 1.
+    let inner = rack("InstrumentGroupDevice", two).replace("<Branches>", "${moved_by("MacroControls.0", "0", 0, "MidiControllerRange", "0", "127")}${moved_by("ChainSelector", "0", 0, "MidiControllerRange", "0", "1")}<Branches>")
+    let outer = rack("InstrumentGroupDevice", chain("InstrumentBranch", "O", "1", "", inner))
+    let set = unpacked(midi("", "", outer.replace("<InstrumentGroupDevice><On><Manual Value=\"true\" /></On><Branches><InstrumentBranch><Name><UserName Value=\"O\"", "<InstrumentGroupDevice><On><Manual Value=\"true\" /></On>${set_to("MacroControls.0", "127")}<Branches><InstrumentBranch><Name><UserName Value=\"O\"")), 256)
+    assert set.tracks[0].strip.devices[0].chains[0].devices[0].chains[0].name == "B"
+}
+
+test "damaged racks and huge ones never stop the program" {
+    let filter = "<AutoFilter>${moved_by("Freq", "40", 0, "MidiControllerRange", "100", "10000")}${moved_by("On", "true", 0, "MidiCCOnOffThresholds", "1", "2")}</AutoFilter>"
+    let two = "${chain("InstrumentBranch", "A", "0.6", zoned("10", "11"), filter)}${chain("InstrumentBranch", "B", "0.6", "", "<Operator />")}"
+    let macro = "<MacroControls.0>${v("Manual", "63.5")}<AutomationTarget Id=\"90\" /></MacroControls.0>"
+    let good = rack("InstrumentGroupDevice", two).replace("<Branches>", "$macro<Branches>")
+    let curve = "<AutomationEnvelopes><Envelopes>${envelope("AutomationEnvelope", "90", "${float("0", "3")}${float("4", "126")}")}</Envelopes></AutomationEnvelopes>"
+    for value in ["", "nan", "-1", "1e300", "-1e300", "0", "1e-300", "x"] {
+        for old in ["100", "10000", "1", "2", "63.5", "0.6", "10", "11", "3", "126", "16"] {
+            let s = unpacked(midi(key_notes([60]), curve, good.replace("\"$old\"", "\"$value\"")), 256)
+            assert s.tracks.len() >= 1
+            for t in s.tracks { for d in t.strip.devices { for p in d.params {
+                assert p.value.is_finite()
+                for q in p.moves { assert q.value.is_finite() && q.time.is_finite() }
+            } } }
+        }
+    }
+    // Racks in racks, each with two chains, would double without end.
+    let deep = "<Saturator />"
+    for _ in 0..12 { deep = rack("AudioEffectGroupDevice", "${effect("a", "1", "$deep<Reverb />")}${effect("b", "1", "<Delay />")}") }
+    let s = unpacked(midi("", "", "$deep$deep$deep<Reverb />"), 256)
+    assert s.tracks.len() + s.groups.len() + s.returns.len() <= 256
+    let heavy = ""
+    for _ in 0..30000 { heavy.push("<MidiNoteEvent Duration=\"1\" />") }
+    let chains = ""
+    for i in 0..60 { chains.push(chain("InstrumentBranch", "$i", "1", "", "<Operator />")) }
+    let many = unpacked(midi(note_clip(heavy, ""), "", rack("InstrumentGroupDevice", chains)), 256)
+    assert many.tracks.len() == 14 && told_of(many.left_out, "the song is full")
+}

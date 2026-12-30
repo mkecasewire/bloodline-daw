@@ -7,6 +7,8 @@ pub const MAX_SAMPLES: u64 = 1000
 pub const MAX_FRAMES: u64 = 2147483648
 /// Frames per peak at the finest level.
 pub const PEAK_FRAMES: u64 = 256
+// Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for plugin settings and everything else.
+priv const MAX_PEAK_TEXT: u64 = 50331648
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4
 
@@ -50,15 +52,34 @@ pub fn Session.sample(s: Session, id: u32) -> Option<view Sample> {
     s.samples.get_view(sample_index(s.samples, id) ?? std.u64.MAX)
 }
 
+// Bytes of a sample's waveform in a saved file.
+priv fn peak_text(frames: u64) -> u64 {
+    std.enc.base64_encoded_len((frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2, .Standard)
+}
+
 priv fn valid_format(channels: u32, frames: u64, rate: f64) -> bool {
     (channels == 1 || channels == 2) && within(rate, 8000.0, 192000.0) && frames <= MAX_FRAMES
         && frames.to_f64() / rate >= MIN_CLIP_S
 }
 
+/// Registers audio under an id of its own that is already known elsewhere, without a waveform. Only for a session whose
+/// plan is listened to and that is never saved. False if the id is taken or 0, or for a format as in `begin_sample`.
+pub fn Session.stand_in(mut s: Session, id: u32, name: str, rate: f64, channels: u32, frames: u64) -> bool {
+    if id == 0 || s.sample(id).is_some() || !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return false }
+    s.samples.push(Sample {
+        id, name: name.clone(), channels, frames, rate, bpm: 0.0, fed: frames
+        lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
+    })
+    true
+}
+
 /// Registers new audio and returns its id. Then call `feed_sample` until all `frames` have arrived.
-/// `.None` unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
+/// `.None` when the project is full, or unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
 pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32, frames: u64) -> Option<u32> {
     if !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return .None }
+    let peaks = peak_text(frames)
+    for x in s.samples { peaks += peak_text(x.frames) }
+    if peaks > MAX_PEAK_TEXT { return .None }
     let id = s.next_sample
     s.next_sample += 1
     s.samples.push(Sample {
@@ -71,21 +92,52 @@ pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32,
 /// Adds the next frames of a sample, in order. A mono sample ignores `right`. The revision changes when the last
 /// frame arrives. False, changing nothing, for an unknown sample, too many frames or channels of unequal length.
 pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -> bool {
+    if s.again.take() is .Some(x) {
+        if x.id == id {
+            if !feed(mut x, left, right) { s.again = .Some(move x); return false }
+            if !x.complete() { s.again = .Some(move x); return true }
+            if sample_index(s.samples, id) is .Some(k) {
+                s.samples[k].levels = x.levels.clone()
+                s.rev += 1
+            }
+            return true
+        }
+        s.again = .Some(move x)
+    }
     let .Some(k) = sample_index(s.samples, id) else { return false }
-    let stereo = s.samples[k].channels == 2
-    if left.is_empty() || left.len() > s.samples[k].frames - s.samples[k].fed { return false }
+    if !feed(mut s.samples[k], left, right) { return false }
+    if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+priv fn feed(mut x: Sample, left: [f32], right: [f32]) -> bool {
+    let stereo = x.channels == 2
+    if left.is_empty() || left.len() > x.frames - x.fed { return false }
     if stereo && right.len() != left.len() { return false }
     for i in 0..left.len() {
-        widen(mut s.samples[k], left[i])
-        if stereo { widen(mut s.samples[k], right[i]) }
-        s.samples[k].fed += 1
-        if s.samples[k].fed % PEAK_FRAMES == 0 { flush_peak(mut s.samples[k]) }
+        widen(mut x, left[i])
+        if stereo { widen(mut x, right[i]) }
+        x.fed += 1
+        if x.fed % PEAK_FRAMES == 0 { flush_peak(mut x) }
     }
-    if s.samples[k].complete() {
-        if s.samples[k].frames % PEAK_FRAMES != 0 { flush_peak(mut s.samples[k]) }
-        build_levels(mut s.samples[k].levels)
-        s.rev += 1
+    if x.complete() {
+        if x.frames % PEAK_FRAMES != 0 { flush_peak(mut x) }
+        build_levels(mut x.levels)
     }
+    true
+}
+
+/// Begins to feed a complete sample once more, because its last part has only now arrived. It keeps its old waveform until
+/// all of it is fed again. False for an unknown sample or one still being fed.
+pub fn Session.refeed_sample(mut s: Session, id: u32) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !s.samples[k].complete() { return false }
+    let x = s.samples[k].clone()
+    x.fed = 0
+    x.lo = std.f32.INFINITY
+    x.hi = std.f32.NEG_INFINITY
+    x.levels = [[]]
+    s.again = .Some(move x)
     true
 }
 
@@ -99,7 +151,7 @@ pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, now or in the undo history, uses it.
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo history, uses it.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
@@ -111,7 +163,14 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     true
 }
 
-priv fn uses(p: Project, sample: u32) -> bool { p.clips.view_of().any { c => c.sample == sample } }
+priv fn uses(p: Project, sample: u32) -> bool {
+    // An empty slot holds 0, which is no sample's id.
+    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || p.others.view_of().any({ x => has(x.kept.samples, sample) }) || for t in p.tracks {
+        if t.instrument is .Some(d) && has(d.samples, sample) { break true }
+        if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
+        if t.frozen is .Some(f) && f.sample == sample { break true }
+    } else { p.main_effects.view_of().any({ d => has(d.samples, sample) }) }
+}
 
 // NaN compares false, so it never reaches a peak.
 priv fn widen(mut x: Sample, v: f32) {

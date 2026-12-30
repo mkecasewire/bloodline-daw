@@ -1,0 +1,103 @@
+/// Several tracks chosen by their headers, with pointer and keys.
+namespace app;
+
+// Tracks A, B, C and D, none of them selected.
+priv fn four() -> Rig {
+    let r = Rig.new()
+    for name in ["C", "D"] { let _ = r.m.song.add_track(name) }
+    r.redraw()
+    r
+}
+
+priv fn Rig.head(mut r: Rig, mods: u32, name: str) {
+    let (x, y, _, _) = r.control("$name menu")
+    r.click(mods, x - 20.0, y + 12.0)
+}
+
+priv fn all_names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], " ") }
+
+priv fn chosen(r: Rig) -> str {
+    std.text.join([if r.m.song.track(id) is .Some(t) { t.name.clone() } else { "?" } for id in r.m.chosen_tracks()], "")
+}
+
+test "Shift selects the tracks between, Ctrl one more or one less, and a plain click only one" {
+    let r = four()
+    r.head(0, "B")
+    r.head(SHIFT, "D")
+    assert chosen(r) == "BCD"
+    // The first one stays the end of the range.
+    r.head(SHIFT, "A")
+    assert chosen(r) == "AB"
+    r.head(CTRL, "D")
+    assert chosen(r) == "ABD"
+    r.head(CTRL, "D")
+    r.head(CTRL, "A")
+    assert chosen(r) == "B"
+    r.head(CTRL, "B")
+    assert chosen(r) == "B"
+    r.head(SHIFT, "C")
+    r.head(0, "C")
+    assert chosen(r) == "C" && r.m.song.project().tracks.len() == 4
+}
+
+test "mute, solo and colour change all selected tracks in one step, and only the track itself if it is another" {
+    let r = four()
+    r.m.song.set_track_mute(2, true)
+    r.head(0, "A")
+    r.head(SHIFT, "C")
+    let before = r.m.song.save()
+    // A is not muted, so all become muted.
+    r.m.switch_tracks(1, false)
+    assert [t.mute for t in r.m.song.project().tracks] == [true, true, true, false]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    let last = r.m.song.project().tracks[3].id
+    r.m.switch_tracks(last, true)
+    assert [t.solo for t in r.m.song.project().tracks] == [false, false, false, true]
+    r.m.colour_tracks(1, 9)
+    assert [t.colour == 9 for t in r.m.song.project().tracks] == [true, true, true, false]
+}
+
+test "selected tracks are grouped, duplicated and deleted together, each in one step" {
+    let r = four()
+    let before = r.m.song.save()
+    r.head(0, "B")
+    r.head(SHIFT, "C")
+    let (x, y, _, _) = r.control("C menu")
+    r.click(RIGHT_BUTTON, x - 20.0, y + 12.0)
+    r.press_button("Group 2 tracks")
+    let group = r.m.song.project().tracks[1].id
+    assert all_names(r) == "A Group 1 B C D" && [t.group for t in r.m.song.project().tracks] == [0, 0, group, group, 0]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+
+    r.head(0, "B")
+    r.head(CTRL, "D")
+    r.key(CTRL, 100.0)
+    assert r.m.song.project().tracks.len() == 6 && r.m.chosen_tracks().len() == 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+
+    r.head(0, "A")
+    r.head(CTRL, "C")
+    r.key(0, DELETE)
+    assert all_names(r) == "B D"
+    r.key(CTRL, 122.0)
+    assert all_names(r) == "A B C D"
+}
+
+test "a group and a track in it are copied and deleted once" {
+    let r = four()
+    r.head(0, "B")
+    r.m.add_group()
+    r.redraw()
+    r.head(0, "Group 1")
+    r.head(SHIFT, "B")
+    r.key(CTRL, 100.0)
+    assert r.m.song.project().tracks.len() == 7
+    r.key(CTRL, 122.0)
+    r.head(0, "Group 1")
+    r.head(SHIFT, "B")
+    r.key(0, DELETE)
+    assert [t.name.clone() for t in r.m.song.project().tracks] == ["A", "C", "D"]
+}

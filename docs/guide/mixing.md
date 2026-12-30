@@ -1,32 +1,353 @@
 # Mixing
 
-[First song and guide index](README.md) · [Sound problems](sound.md) · [Export](export.md)
+[First song and guide index](README.md) · [Instruments](instruments.md) · [Finish a mix](finish.md)
 
-[Loop](time.md) a section where the parts play together. Start by turning down whichever
+[Loop](time.md) a section where the parts play together. Turn down whichever
 part makes the others hard to hear.
 
 ## Balance the tracks
 
-Under each track name on the right, drag the long **volume** slider left to turn the
-track down or right to turn it up. The number shows the change in decibels (dB).
+In the arrangement, drag the long slider under a track name to change its volume.
 At **0.0 dB** the level stays the same. All the way left is **Off**.
-
-The short slider controls **pan**, the position of the sound between the speakers.
-**C** is centre, **50L** is all the way left and **50R** is all the way right.
-Double-click a slider to return to 0 dB or centre.
+The short slider pans the sound between speakers. **C** is centre.
+**50L** and **50R** are the two extremes. Double-click to reset a slider.
 
 - **M** mutes a track. Click it again to bring the track back.
-- **S** solos a track. Turn on **S** for the bass and drums to hear just those two.
-  **Clear solo** above the tracks brings back the rest, leaving muted tracks muted.
+- **S** solos a track. Solo the bass and drums together to check their balance.
+  **Clear solo** brings back the other tracks, leaving muted tracks muted.
+- To lower just one audio clip, select its name strip. Click **Gain** in the
+  clip panel, type `-6` and press **Enter** to cut 6 dB.
 
-## Fix one loud clip
+Press **M** on the keyboard or choose **Mixer** from the project menu to see
+the tracks side by side. Use the wheel to reach more tracks. Drag a fader up
+or down, or click the number below it to type a level. **Main** controls the
+combined mix. If a meter hits red, lower the level. Click the overload mark
+to clear it and play the passage again. Click **Arrangement** to go back.
 
-Click the clip’s name strip. In the bottom panel click **Gain**, type `-6` and press
-**Enter** to cut just that clip by 6 dB. Type `0` to restore the original level.
-Make the window taller if the panel is missing.
+You can change levels while listening. To keep those moves, click **Write** at the top of
+the mixer, or draw them in a lane. See [Automation](automation.md).
 
-## Check the whole mix
+## Control several tracks together
 
-**Main** at the bottom right sets the level of the combined tracks. The two vertical
-meters beside it show the left and right channels. A red line marks a peak over the
-limit. Play the loudest passage and lower **Main** until the red lines disappear.
+Choose **Group** in a track menu. The new group sits above its members.
+In the mixer, **+ Group** groups the selected tracks. Use the group’s volume,
+mute and effects to change them together.
+
+- Drag a track header onto a group or one of its members to join it.
+  In the mixer, click the **To** button and pick a group or **Main**.
+  A group can feed another group.
+- Click the triangle to fold or open a group. Hidden tracks still play.
+- **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
+  If you choose **Delete**, use **Delete all** only to remove the contents too.
+
+## Share one reverb
+
+1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
+   below the tracks. Open the return’s effects and choose **+ Add**, then
+   **Reverb**. Set **Mix** to 100% so only the room sound comes back.
+2. On a track or group, drag the send slider for that return. You can also use
+   **Send and delay › Send to…** in the track menu. Start low. The send follows the track fader,
+   so turning down the track also reduces what reaches the reverb. Click the
+   send's level and choose **Before the fader** to keep it as it is, even with
+   the fader all the way down. **Mute** still silences it.
+3. Adjust the return fader to change how much reverb reaches Main.
+   Returns have **Mute** in the mixer and go straight to Main. A return can
+   also send to another return, such as an echo into a reverb. One that would
+   come back to itself is refused, and the line at the bottom says why.
+
+Click **Off** to enable a send at 0 dB. In the full mixer, click its level
+for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
+panel, clicking an active send’s level removes it. Deleting a return removes
+its sends. In a short window, open the sends with the button showing their count.
+
+## Move a track a little earlier or later
+
+Choose **Send and delay › Track delay…** in the menu of a track, group or return. Type
+milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
+all other tracks wait for it. Exports, single tracks and frozen tracks have
+the same timing. The mixer shows a delay beside where the track goes.
+
+Your microphone does not wait for these delays. An instrument that you play
+by hand does wait when another track is earlier, so set delays after recording.
+
+## Put a track in a room
+
+Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
+for a filtered sound, **Wide Slaps** for spaced echoes or **Velvet Tail** for a longer stereo decay.
+**Dry** is the level of the original sound and **Wet** the level of the room.
+On a return, Room starts with the room alone.
+
+**Choose recording** picks a file from the project and switches Response to **Recording**.
+Use a recording of a short, sharp sound and its echoes, up to ten seconds long.
+The name stays in the panel. Without the recording, the original sound passes through.
+
+**Pre-delay** sets the gap before the first reflection. Shorten **Length** and raise **Fade-out**
+to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a cut off.
+**Match level** keeps a loud recording at the level of your sound. It turns on when you choose one.
+
+While you play, the old room continues until the next one is ready. Longer recordings take
+more time. If you see a warning about several rooms, try putting one on a return and sending
+the tracks to it.
+
+## Let the kick duck the bass
+
+There are two ways to turn a part down whenever the kick hits, so that both stay clear.
+
+- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
+  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
+  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+  is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
+round in a circle.
+
+## Add and arrange effects
+
+Click **FX** on a track, group, return or Main. Click **+ Add** and pick an effect.
+It goes after the selected effect. The sound passes down the list in order.
+A chain holds up to 16 effects. See [VST3 plugins](plugins.md) for other effects.
+
+Select a row to see its controls. Drag a slider or double-click a value to type.
+Hold **Shift** while dragging for finer control. Click **On** to bypass an effect
+and **Off** to restore it. Drag its row or use **Up** and **Down** to move it.
+**Remove** takes it out of the chain. **Close** leaves the chain working.
+
+With a row selected, the up and down arrow keys select other effects.
+Hold **Alt** and use the arrows to move the selected effect. **Delete**
+removes it. In a short window the mixer hides the effects list.
+Use **FX** in the arrangement to reach it.
+
+## Use an effect on another track
+
+Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Hold **Ctrl** when you let go to copy it instead.
+
+Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
+**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
+To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+
+Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
+goes back to its own sound, and the line at the bottom says so.
+
+## Compare two settings
+
+Every effect and instrument has two settings, **A** and **B**, at the top right of its panel. Press **B** for a second
+one, which begins as a copy, and change it. Then switch between them while the song plays. **Copy B to A** makes them the
+same again. Switching is no undo step. Settings that are automated follow their lane in both.
+
+Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
+**Reset settings** brings back the settings that the effect or instrument began with.
+
+## See what an effect does
+
+Play the song and open an effect. The line above its controls shows what it does to the sound:
+
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+  beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
+- **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
+  quieter the effect makes the sound.
+- **Match level** changes the output of the effect by that difference. Louder often seems better, so match the level first
+  and then use **On** and **Off** to judge the effect itself. It is there for effects with a **Makeup** or **Output** setting and
+  for the multiband compressor. **Makeup** only goes up, so it cannot make a sound quieter.
+
+**Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
+move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
+In a narrow window some of the numbers are left out.
+
+## Choose a built-in effect
+
+| Effect | What to try |
+| --- | --- |
+| **Equaliser** | Select one of four bands. Drag a point sideways for frequency or vertically for gain. **Band on** toggles the band. **Reset** restores that band. |
+| **Compressor** | Turn down loud moments. Lower **Threshold** to catch more of them. Raise **Ratio** for a stronger change. **Makeup** restores level. |
+| **Delay** | Add echoes. **Time** sets the gap. **Feedback** adds repeats. **Ping-pong** bounces them between speakers. |
+| **Reverb** | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
+| **Room** | Play the sound in a room, or in a recording of a real one. |
+| **Limiter** | Catch peaks above the **Ceiling**. Check the Main meters again after any later changes. |
+| **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
+| **Chorus** | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |
+| **Flanger** | Add a sweeping, hollow sound. **Feedback** makes the sweep more pronounced. |
+| **Phaser** | Sweep narrow dips through the sound. **Stages** changes how many dips you hear. |
+| **Bitcrusher** | Lower **Bits** or **Sample rate** for a rougher digital sound. |
+| **Gate** | Turn down quiet gaps. Raise **Hold** if it closes too soon. |
+| **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
+| **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
+| **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
+| **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
+| **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
+| **Amp** | Play a guitar or bass through an amplifier and a speaker. |
+| **Multiband compressor** | Control the bass, middle and treble separately. |
+| **Duck to the beat** | Turn a track down on every beat. |
+| **Vocoder** | Make a synth speak with the voice from another track. |
+
+**Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
+turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Shape the tone
+
+In **Equaliser**, choose **Bell** to change a narrow area. Higher **Q** narrows it.
+**Low shelf** and **High shelf** change everything towards one end of the range.
+**Low cut** takes out bass. **High cut** takes out treble. Cuts have no gain control.
+
+For a boomy voice, try **Dynamic EQ**. Turn on one of the six bands, choose
+**Bell** and try 145 Hz. Lower **Threshold** until the louder syllables lose
+some bass. A **Gain limit** of `-6` caps the cut at 6 dB. A positive limit boosts
+the band. **Attack** sets how quickly it changes. **Release** sets how long
+it takes to recover.
+
+## Make a rhythm with Glitch
+
+- Let the track play in **Bypass**. Choose a **Division** and switch to
+  **Repeat** for a repeating slice. **Reverse** plays a beat backwards.
+  Moving playback, looping back or stopping clears the captured sound.
+- **Tape** slows to a halt with **Stop** on. Turn it off to start up again.
+  **Tape time** sets the length in beats.
+- **Gate** plays a rhythm with the volume. The default **Gate pattern**,
+  `21845`, opens every other sixteenth. For a pulse on each quarter note,
+  try `4369`. To make your own pattern, give the first step 1, the second 2,
+  the third 4 and so on, doubling each time for 16 steps. Add up the steps
+  you want to hear. **Swing** delays the offbeats.
+- **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
+  changes how much bass passes through. Both move between the two cutoff
+  frequencies and back over the sweep period.
+
+## Make a synth speak
+
+A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
+
+1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+   Until you do, the synth plays unchanged.
+3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
+   fader down.
+4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
+   s, f and t. **Shift** makes the voice sound smaller or larger.
+
+No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
+plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
+turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Play through an amp
+
+Open **FX**, click **+ Add** and pick **Amp**. Click **Choose sound** above the controls.
+Try **Clear chords** for a clean guitar or **Growling bass** for a driven bass.
+Raise **Gain** for more distortion and trim **Output** to compare at the same volume.
+**Character** changes the amplifier. **Cabinet** changes the speaker sound. Pick **Off**
+to use another speaker effect later in the chain. If you hear hiss between notes,
+turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
+still ring out.
+
+## Control the bass without turning down the whole mix
+
+Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
+**Choose sound**. Each column controls one band, from low on the left to high on the
+right. With **Mix** at 100%, turn on **Solo** in band 1 and adjust **Low border** to
+hear which notes it covers. Turn **Solo** off, then lower the band's **Threshold**
+until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alone.
+
+**Bands** switches between two, three and four bands. The hidden bands keep their
+settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
+boost. **Undo** restores all the settings from before a sound change.
+
+## Turn several settings with one knob
+
+A macro is a knob that moves up to 16 settings of a track at once. A track, a group, a return and **Main** can have eight.
+
+1. Right-click a slider, for example the mix of a delay, and choose **Move with a macro…**, then **New macro**. The effects
+   of the track open, and the macro stands below them. The setting stays where it is.
+2. Right-click another slider of the same track, choose **Move with a macro…** and pick the same macro.
+3. Drag the macro. One drag is one step for undo.
+
+Click the name of a macro to see what it moves. **At 0 %** and **At 100 %** say where each setting stands at the ends of the
+macro, and **Turn** makes it go the other way. **×** lets a setting go its own way again. **Rename** gives the macro a name.
+
+A setting that a macro moves is blue, and you change it with the macro. Right-click a macro to show its
+automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
+instead, and the macro says so. For a plugin, open its list of settings for automation and click **Macro** beside one.
+
+A chain that you save in **Chains** keeps the macros that move its effects, and a copied track has macros of its own.
+
+## Let a level or pan move by itself
+
+Right-click a volume, a pan, a send or the volume of **Main** and choose **Move by itself**. A pan
+with **Sine** drifts from side to side. A volume with **Steps** and a length of 1 bar becomes a
+rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
+the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
+so check the main meter. With **Follow track** and an amount with a minus, music steps back whenever
+the voice sings, without a compressor. [More about movement](automation.md)
+
+## Bring a sung line in tune
+
+Right-click a clip with one voice and choose **Sound › Correct pitch…**. Grey bars show the notes as sung,
+blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
+old sound back.
+
+- **Scale** starts with all notes, so each goes to the nearest one. If you know the key, choose
+  it, and notes outside it are corrected too.
+- Lower **Strength** and a slower **Speed** sound more natural. **Instant** is the robot effect.
+- Click a bar and press **↑** or **↓** to move that note. **Leave alone** keeps it as sung.
+
+Chords, drums and several voices at once cannot be corrected. Bloodline says so and leaves the clip alone.
+
+## Freeze a track
+
+A long chain of effects makes the computer work hard. Open the track menu and choose
+**Freeze and flatten › Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
+brings all of them back. A group menu has **Freeze its tracks**.
+
+After a tempo change a frozen track plays its clips and effects again and stays locked.
+Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
+under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
+
+A track with clips in the launcher can be frozen too. Only its clips in the song become audio. You can still launch
+and change the clips in the launcher: the track plays live with its instrument and effects from the launch until you press **Back**.
+
+**Freeze and flatten › Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. If it has clips in the launcher, these stay there with the instrument and effects, and the audio goes to a new
+track below. Bloodline asks before it does that. To do this with some clips only, select them, open the clip menu and choose
+**Edit › Bounce in place**. **Undo** takes back each of these.
+
+## Measure the mix
+
+Back in the arrangement, click **LUFS** beside Main. Play the song.
+The **Playing** column measures what you’ve played since the last reset.
+**Start again** resets it. Playing from the beginning resets it too.
+
+- **Now** and **Last three seconds** follow the music. **Whole song** gives
+  the overall loudness in LUFS. **Range** shows how much that loudness varies.
+- **True peak** estimates the highest level, including between samples.
+  **Stereo correlation** shows how closely the channels match. Negative
+  readings can mean some sounds disappear in mono.
+- The graph shows bass on the left and treble on the right.
+
+Click **Measure the song** to fill the **Exported file** column without saving
+a file. Check its true peak. The panel warns above −1 dBTP.
+Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](finish.md).
+
+## Check the mix
+
+Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
+track, then lists what could be a problem, such as clipping, clicks at a clip edge, hum, or bass
+that gets lost in mono. Each line says what you can try.
+
+Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
+change the song, click **Check again**. These are hints. Your ears decide.
+
+## Match a song
+
+Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
+goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
+computer. The song file is only measured on your computer and is never stored or added to
+the project. Choose an **Amount** and press **Start** to see what differs in plain words
+and the suggested settings for an equaliser, a compressor and a limiter.
+
+Use **Hear before** and **Hear after** to compare both versions at the same loudness.
+Click **Add to Main** to place the three effects at the end of **Main** as one undo step.
+You can adjust them afterwards like any other effects. Running **Match a song…** again and
+clicking **Add to Main** replaces only the three effects it added before, leaving your
+other effects on **Main** alone.

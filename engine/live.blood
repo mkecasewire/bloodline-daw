@@ -1,0 +1,78 @@
+/// Notes played by hand, beside the written ones.
+namespace engine
+
+/// Starts or ends a note on a track, heard from the next block on, also while the song is stopped. `velocity` is over 0
+/// and up to 1; an end ignores it. False, and no change, for a track that is unknown, silent or without an instrument.
+/// The end of a note that no longer sounds is accepted.
+pub fn Engine.play_live(mut e: Engine, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    if key > 127 || (on && !(velocity > 0.0 && velocity <= 1.0)) { return false }
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let slot = e.current.players[i]
+    if slot == NO_UNIT { return false }
+    if !on {
+        e.players[slot].lift(key.to_u64())
+        return true
+    }
+    if !e.current.plan.tracks[i].audible { return false }
+    e.players[slot].strike(key.to_u64(), velocity)
+    if !e.live() {
+        e.ring()
+    } else if e.fade.target == 0.0 {
+        e.end_fade()
+    }
+    true
+}
+
+/// A stopped song sounds as it does after a stop: instruments and effects, no clips.
+fn Engine.ring(mut e: Engine) {
+    e.tailing = true
+    e.tail = 0
+    e.tail_from = 0
+    e.fade = ramp_at(1.0)
+}
+
+priv fn Player.strike(mut p: Player, key: u64, velocity: f64) {
+    if p.stale { p.drain() }
+    let _ = p.instrument.live_note(key.to_u32(), velocity)
+    if !p.live[key] { p.live_keys += 1 }
+    p.live[key] = true
+}
+
+/// A written note that holds the same key keeps it.
+priv fn Player.lift(mut p: Player, key: u64) {
+    if !p.live[key] { return }
+    p.live[key] = false
+    p.live_keys -= 1
+    if p.kind == synth.DRUMS { return }
+    if p.ends[key] == 0 { p.instrument.note_off(key.to_u32()) }
+    else { p.instrument.hold_as(key.to_u32(), false) }
+}
+
+fn Player.forget_live(mut p: Player) {
+    p.live = [false; 128]
+    p.live_keys = 0
+    let _ = p.instrument.wheels(0.0, 0.0, 0.0)
+}
+
+/// Whether a key is held by hand, so the ringing after a stop has no end yet.
+fn Engine.live_held(e: Engine) -> bool {
+    e.current.players.view_of().any({ slot => slot != NO_UNIT && e.players[slot].live_keys > 0 })
+}
+
+/// Sets the wheels and the pressure of a live instrument, also before the first note. A mute may still receive a reset.
+pub fn Engine.wheels(mut e: Engine, track: u32, bend: f64, modulation: f64, pressure: f64) -> bool {
+    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0) { return false }
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let slot = e.current.players[i]
+    if slot == NO_UNIT { return false }
+    if e.players[slot].stale { e.players[slot].drain() }
+    e.players[slot].instrument.wheels(bend, modulation, pressure)
+}
+
+/// Live pitch bend from −1 to 1, modulation and pressure from 0 to 1. Invalid input leaves the controls alone.
+@export("bl_wheels")
+pub fn bl_wheels(handle: u64, track: u32, bend: f64, modulation: f64, pressure: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.wheels(track, bend, modulation, pressure)
+}

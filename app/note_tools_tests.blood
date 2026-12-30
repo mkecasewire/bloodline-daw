@@ -1,0 +1,128 @@
+/// Changes notes with every tool, and drives the panel with pointer and keys.
+namespace app;
+
+// What a tool makes of a C major chord of one beat, in a clip from beat 4 to 8 of the song, with some settings changed.
+priv fn of_chord(tool: NoteTool, set: [(u64, f64)]) -> str {
+    let values = [p.default for p in tool.params()]
+    for (i, x) in set { values[i] = x }
+    let (out, lost) = tool.run([roll_note(0.0, 1.0, 60), roll_note(0.0, 1.0, 64), roll_note(0.0, 1.0, 67)], values, 4.0, 4.0, 8.0)
+    out.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    "${listed(out)}${if lost == 0 { "" } else { " ($lost)" }}"
+}
+
+test "every plain tool changes a chord" {
+    assert of_chord(.OctaveUp, []) == "C5:0+1 E5:0+1 G5:0+1"
+    assert of_chord(.OctaveDown, []) == "C3:0+1 E3:0+1 G3:0+1"
+    assert of_chord(.SemitoneUp, []) == "C#4:0+1 F4:0+1 G#4:0+1"
+    assert of_chord(.SemitoneDown, []) == "B3:0+1 D#4:0+1 F#4:0+1"
+    assert of_chord(.Faster, []) == "C4:0+0.5 E4:0+0.5 G4:0+0.5"
+    assert of_chord(.Slower, []) == "C4:0+2 E4:0+2 G4:0+2"
+    // The strings start one after the other and end together.
+    assert of_chord(.Strum, [(0, 0.5)]) == "C4:0+1 E4:0.25+0.75 G4:0.5+0.5"
+    assert of_chord(.Strum, [(0, 0.5), (1, 1.0)]) == "G4:0+1 E4:0.25+0.75 C4:0.5+0.5"
+    let steps = [roll_note(1.0, 0.5, 60), roll_note(2.0, 1.5, 62)]
+    assert listed(NoteTool.Legato.run(steps, [], 0.0, 0.0, 8.0).0) == "C4:1+1 D4:2+1.5"
+    assert listed(NoteTool.Reverse.run(steps, [], 0.0, 0.0, 8.0).0) == "C4:3+0.5 D4:1+1.5"
+}
+
+test "every effect changes a chord" {
+    // An arpeggio of sixteenths, half as long as their step; then falling eighths over two octaves.
+    assert of_chord(.Effect { kind: .Arpeggiator }, [(4, 1.0)]) == "C4:0+0.25 E4:0.25+0.25 G4:0.5+0.25 C4:0.75+0.25"
+    assert of_chord(.Effect { kind: .Arpeggiator }, [(0, 1.0), (1, 2.0), (2, 3.0), (4, 1.0)]) == "G5:0+0.5 E5:0.5+0.5"
+    assert of_chord(.Effect { kind: .Chord }, [(0, 12.0), (1, 0.0)]) == "C4:0+1 E4:0+1 G4:0+1 C5:0+1 E5:0+1 G5:0+1"
+    // E4 and G4 are there twice, and sound once.
+    assert of_chord(.Effect { kind: .Chord }, []) == "C4:0+1 E4:0+1 G4:0+1 G#4:0+1 B4:0+1 D5:0+1"
+    // G flat major has no C, E or G.
+    assert of_chord(.Effect { kind: .Scale }, [(0, 6.0)]) == "B3:0+1 D#4:0+1 F#4:0+1"
+    assert of_chord(.Effect { kind: .Echo }, [(0, 2.0), (2, 1.0)]) == "C4:0+1 E4:0+1 G4:0+1 C4:1+1 E4:1+1 G4:1+1"
+    assert of_chord(.Effect { kind: .Length }, [(0, 0.25)]) == "C4:0+0.25 E4:0+0.25 G4:0+0.25"
+    assert of_chord(.Effect { kind: .Range }, [(0, 1.0), (1, 65.0)]) == "F4:0+1 G#4:0+1"
+    let kind: NoteTool = .Effect { kind: .Strength }
+    let (loud, _) = kind.run([roll_note(0.0, 1.0, 60)], [0.0, 1.0, 0.9, 0.0, 0.0], 0.0, 0.0, 4.0)
+    assert loud.len() == 1 && std.f64.abs(loud[0].velocity - 0.9) < 0.000001
+}
+
+test "notes stay inside the clip and on the keyboard, and times between frames are kept" {
+    // The second is cut at the end of the clip, and the third would start there.
+    let (slow, late) = NoteTool.Slower.run([roll_note(0.0, 1.0, 60), roll_note(1.5, 1.0, 62), roll_note(2.0, 1.0, 64)], [], 4.0, 4.0, 8.0)
+    assert listed(slow) == "C4:0+2 D4:3+1" && late == 1
+    let (high, off) = NoteTool.OctaveUp.run([roll_note(0.0, 1.0, 120), roll_note(0.0, 1.0, 60)], [], 0.0, 0.0, 4.0)
+    assert high.len() == 1 && off == 1
+    let odd = 1.0 / 7.0
+    let kind: NoteTool = .Effect { kind: .Range }
+    let (same, _) = kind.run([notes.Note { start: odd, length: odd, pitch: 60, velocity: 0.5 }], [0.0, 0.0, 127.0], 3.3, 3.3, 8.0)
+    assert same.len() == 1 && same[0].start == odd && std.f64.abs(same[0].length - odd) < 0.000000001
+}
+
+test "the same seed varies notes the same way" {
+    let xs = [roll_note(i.to_f64() * 0.25, 0.25, 60) for i in 0..16]
+    let first = NoteTool.Vary.run(xs, [0.1, 0.2, 5.0], 0.0, 0.0, 4.0).0
+    assert NoteTool.Vary.run(xs, [0.1, 0.2, 5.0], 0.0, 0.0, 4.0).0 == first
+    assert NoteTool.Vary.run(xs, [0.1, 0.2, 6.0], 0.0, 0.0, 4.0).0 != first && first != xs
+}
+
+test "five thousand notes go through every tool" {
+    let xs = [roll_note((i / 4).to_f64() * 0.25, 0.2, 40 + (i % 4).to_i32() * 5) for i in 0..5000]
+    for t in NOTE_TOOLS {
+        let (out, _) = t.run(xs, [p.default for p in t.params()], 0.0, 0.0, 400.0)
+        assert out.len() >= 1250 && out.all({ n => n.start >= 0.0 && n.start < 400.0 && n.pitch >= 0 && n.pitch < 128 })
+    }
+}
+
+// How many notes the engine gets for the whole song.
+priv fn plan_notes(r: Rig) -> f64 {
+    let out = Vec.filled(4000, 0.0f64)
+    let len = r.m.plan(0.0, mut out)
+    assert len <= 4000
+    out[16]
+}
+
+test "a change shows and sounds before it is applied, as one undo step" {
+    let (r, first, _) = two_clips()
+    let before = notes_of(r, first)
+    let undone = r.m.song.save()
+    let count = plan_notes(r)
+    r.pick("Change notes…")
+    r.pick("Note echo")
+    assert r.m.notes is .Some(n) && n.roll.changing is .Some(c) && c.before == 2 && c.after > 2 && n.roll.list.len() == c.after
+    // Nothing is stored, but the engine has the new notes.
+    assert notes_of(r, first) == before && r.m.song.save() == undone && plan_notes(r) > count
+    r.pick("Cancel")
+    assert r.m.notes is .Some(n) && n.roll.changing.is_none() && n.roll.list.len() == 2 && plan_notes(r) == count && r.m.song.save() == undone
+    // A setting is dragged, then applied.
+    r.pick("Change notes…")
+    r.pick("Range and transpose")
+    let (x, y, w, h) = r.control("Transpose")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w, y + h / 2.0))
+    assert r.m.notes is .Some(n) && n.roll.changing is .Some(c) && c.values[0] == 48.0
+    assert notes_of(r, first) == before
+    r.pick("Apply")
+    assert notes_of(r, first) == "C8:1+1 E8:1.5+1"
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == before && r.m.song.save() == undone
+}
+
+test "keys alone choose, set and apply a change, for the selected notes only" {
+    let (r, first, _) = two_clips()
+    let p = r.spot(5.2, 60)
+    r.click(0, p.0, p.1)
+    on(mut r.m, .Roll { msg: .Open { menu: .Change } }, ui.Cmds.new())
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: 0 } } }, ui.Cmds.new())
+    r.redraw()
+    // The grid has the keys: Enter applies.
+    r.key(0, ENTER)
+    assert notes_of(r, first) == "C5:1+1 E4:1.5+1"
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: 16 } } }, ui.Cmds.new())
+    for _ in 0..3 { on(mut r.m, .Roll { msg: .Change { msg: .Step { index: 0, up: false } } }, ui.Cmds.new()) }
+    r.redraw()
+    r.key(0, ENTER)
+    assert notes_of(r, first) == "A4:1+1 E4:1.5+1"
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: 0 } } }, ui.Cmds.new())
+    r.redraw()
+    r.key(0, 27.0)
+    assert r.m.notes is .Some(n) && n.roll.changing.is_none() && notes_of(r, first) == "A4:1+1 E4:1.5+1"
+    // Undo, closing and other clips end a change that shows.
+    on(mut r.m, .Roll { msg: .Change { msg: .Pick { ix: 0 } } }, ui.Cmds.new())
+    r.key(CTRL, 122.0)
+    assert r.m.notes is .Some(n) && n.roll.changing.is_none() && notes_of(r, first) == "C5:1+1 E4:1.5+1"
+}

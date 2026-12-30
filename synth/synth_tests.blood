@@ -3,10 +3,58 @@ namespace synth;
 /// A recording for the sampler: a second of a 110 Hz sine.
 priv fn tape() -> Vec<f32> { sine(110.0, 48_000.0, 48_000, 0.9) }
 
-/// Both instruments making a sine at concert pitch: the synth with its oscillator, the sampler with a loop
+/// Pitched instruments with an adjustable release.
+priv const PITCHED: [u32; 4] = [SYNTH, SAMPLER, FM, WAVETABLE]
+
+/// The synth with its oscillator, the sampler with a loop
 /// over whole cycles of `tape`, whose root is key 45.
 priv fn pure(kind: u32) -> Instrument {
+    if kind == ORGAN || kind == PIANO {
+        let i = make(kind, 48_000.0)
+        if kind == PIANO { set_all(mut i, [(0, 0.0), (1, 0.0)]) }
+        return i
+    }
+    if kind == WAVETABLE {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [
+            (catalog.WT_TABLE_A, 20.0), (catalog.WT_MIX, 0.0), (catalog.WT_CUTOFF, 20_000.0),
+            (catalog.WT_RESONANCE, 0.0), (catalog.WT_ATTACK, 0.001), (catalog.WT_SUSTAIN, 1.0),
+            (catalog.WT_VELOCITY, 0.0), (catalog.WT_LEVEL, 1.0),
+        ])
+        return i
+    }
+    if kind == SAMPLED {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(SAMPLED_VELOCITY, 0.0), (SAMPLED_LEVEL, 1.0)])
+        return i
+    }
     if kind == SYNTH { return plain(3.0, 48_000.0) }
+    if kind == FM {
+        let i = make(FM, 48_000.0)
+        set_all(mut i, [
+            (FM_ROUTE, 3.0), (FM_LEVEL, 1.0), (FM_VELOCITY, 0.0), (FM_RELEASE, 0.05),
+            (FM_OP + 1, 1.0), (FM_OP + 4, 1.0), (FM_OP + 7, 0.0), (FM_OP + 13, 0.0), (FM_OP + 19, 0.0),
+        ])
+        return i
+    }
+    if kind == DRUMS {
+        let i = make(DRUMS, 48_000.0)
+        // A plain recording in the middle on every pad, whatever the starting kit is.
+        for pad in 0..16u32 {
+            for (control, value) in [(0u32, PAD_SAMPLE.to_f64()), (1, 0.0), (4, 0.3), (5, 0.0), (6, 0.7)] { assert i.set(pad * PAD_PARAMS + control, value) }
+        }
+        return i
+    }
+    if kind == STRINGS {
+        let i = make(STRINGS, 48_000.0)
+        set_all(mut i, [(1, 0.0), (2, 0.0), (4, 0.0), (9, 0.0)])
+        return i
+    }
+    if kind == GRANULAR {
+        let i = make(GRANULAR, 48_000.0)
+        assert i.set(7, 1.0)
+        return i
+    }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
         (SAMPLER_ROOT, 45.0), (SAMPLER_LOOP, 1.0), (SAMPLER_ATTACK, 0.001), (SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 1.0),
@@ -14,9 +62,32 @@ priv fn pure(kind: u32) -> Instrument {
     i
 }
 
-priv fn voices_of(kind: u32) -> u32 { if kind == SYNTH { 16 } else { 32 } }
-priv fn release_of(kind: u32) -> u32 { if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE } }
-priv fn level_of(kind: u32) -> u32 { if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL } }
+priv fn voices_of(kind: u32) -> u32 { if kind == SAMPLER || kind == DRUMS { 32 } else { 16 } }
+priv fn release_of(kind: u32) -> u32 {
+    if kind == WAVETABLE { return catalog.WT_RELEASE }
+    if kind == FM { FM_RELEASE } else if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE }
+}
+priv fn level_of(kind: u32) -> u32 {
+    if kind == ORGAN { return catalog.ORGAN_LEVEL }
+    if kind == SAMPLED { return SAMPLED_LEVEL }
+    if kind == PIANO { return catalog.PIANO_LEVEL }
+    if kind == WAVETABLE { return catalog.WT_LEVEL }
+    if kind == STRINGS { return 10 }
+    if kind == GRANULAR { return 21 }
+    if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
+}
+
+priv fn play_stereo(mut i: Instrument, sample: [f32], frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let left: Vec<f32> = Vec.filled(frames, 0.0)
+    let right: Vec<f32> = Vec.filled(frames, 0.0)
+    let at: u64 = 0
+    while at < frames {
+        let to = std.num.min(at + 128, frames)
+        assert i.render(mut left[at..to], mut right[at..to], sample, sample[0..0])
+        at = to
+    }
+    (left, right)
+}
 
 /// Whether the note at `key` sounds in `xs`, 0.2 s of `pure`.
 priv fn hears(xs: [f32], key: u32) -> bool { level_at(xs, hertz(key.to_f64()), 48_000.0) > 0.02 }
@@ -38,8 +109,10 @@ test "unknown kinds and rates are refused" {
 }
 
 test "parameter lists keep their order and accept their own defaults" {
-    assert params(SYNTH).len() == 23
-    assert params(SAMPLER).len() == 13
+    assert params(SYNTH).len() == 47
+    assert params(SAMPLER).len() == 32
+    assert params(DRUMS).len() == 208 && DRUMS == 103
+    assert params(FM).len() == 60 && FM == 104
     // Saved projects will hold these numbers.
     for case in [
         (SYNTH, SYNTH_WAVE_1, "Osc 1 wave"), (SYNTH, SYNTH_CUTOFF, "Cutoff"), (SYNTH, SYNTH_ATTACK, "Attack"),
@@ -67,8 +140,8 @@ test "parameter lists keep their order and accept their own defaults" {
 test "set refuses bad values and changes nothing" {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
-        let same = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
+        let same = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         assert i.note_on(50, 0.7)
         assert same.note_on(50, 0.7)
         for k in 0..param_count(kind) {
@@ -78,7 +151,7 @@ test "set refuses bad values and changes nothing" {
         }
         assert !i.set(param_count(kind), 0.0)
         assert !i.set(std.u32.MAX, 0.0)
-        assert play(mut i, sample, 4000) == play(mut same, sample, 4000)
+        assert play_stereo(mut i, sample, 4000) == play_stereo(mut same, sample, 4000)
     }
 }
 
@@ -90,7 +163,7 @@ test "bad notes and buffers are refused" {
         assert !i.note_on(std.u32.MAX, 0.5)
         assert !i.active()
         i.note_off(std.u32.MAX)
-        assert i.note_on(60, 0.5)
+        assert i.note_on(if kind == DRUMS { 36 } else { 60 }, 0.5)
         let a: Vec<f32> = Vec.filled(4097, 0.25)
         let b: Vec<f32> = Vec.filled(4097, 0.25)
         assert !i.render(mut a, mut b, [], [])
@@ -141,7 +214,7 @@ priv fn perform(kind: u32, seed: u64, block: u64, frames: u64, sample: [f32]) ->
 
 priv fn random_event(mut i: Instrument, kind: u32, mut state: u64) {
     let what = random(mut state, 20)
-    let key = random(mut state, 128).to_u32()
+    let key = if kind == DRUMS { DRUM_FIRST + random(mut state, 16).to_u32() } else { random(mut state, 128).to_u32() }
     if what < 9 {
         assert i.note_on(key, random(mut state, 101).to_f64() / 100.0)
     } else if what < 12 {
@@ -179,19 +252,19 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        let i = make(kind, 48_000.0)
+        let i = if kind == DRUMS { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1
         let one_by_one = seed % 2 == 0
         for _ in 0..300 {
             let key = 30 + random(mut state, 40).to_u32()
             if random(mut state, 3) == 0 { i.note_off(key) } else { assert i.note_on(key, 0.5) }
-            let _ = play(mut i, sample, random(mut state, 60))
+            let _ = play_stereo(mut i, sample, random(mut state, 60))
         }
         assert i.active()
         if one_by_one { for key in 0..128u32 { i.note_off(key) } } else { i.release_all() }
         // -100 dB comes at 5/3 of the release time.
-        let _ = play(mut i, sample, 25_000)
+        let _ = play_stereo(mut i, sample, 25_000)
         assert !i.active()
     }
 }
@@ -253,16 +326,22 @@ test "silence ends in 10 ms without a click" {
             let after = play(mut i, sample, 480)
             assert !i.active()
             assert after[479] == 0.0
-            // Two sines of 110 Hz and below move by 0.03 per frame, the fade by 0.01.
-            assert largest_step(after) < 0.05
-            assert (after[0] - before[wait - 1]).abs() < 0.05
+            if kind == GRANULAR {
+                assert peak(after) == 0.0
+            } else {
+                // Two sines of 110 Hz and below move by 0.03 per frame, the fade by 0.01.
+                // A physical-modelled pluck starts with a broader-band burst.
+                let limit: f32 = if kind == STRINGS { 0.12 } else { 0.05 }
+                assert largest_step(after) < limit
+                assert (after[0] - before[wait - 1]).abs() < limit
+            }
         }
     }
 }
 
 test "pressing a held key again starts one new note without a click" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let i = pure(kind)
         assert i.set(release_of(kind), 0.05)
         assert i.note_on(45, 1.0)
@@ -284,7 +363,7 @@ test "pressing a held key again starts one new note without a click" {
 
 test "a full instrument steals the oldest held note" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let n = voices_of(kind)
         let i = pure(kind)
         assert i.set(level_of(kind), 0.1)
@@ -304,7 +383,7 @@ test "a full instrument steals the oldest held note" {
 
 test "with too many notes at one instant, the newest sound" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let n = voices_of(kind)
         let i = pure(kind)
         assert i.set(level_of(kind), 0.1)
@@ -317,7 +396,7 @@ test "with too many notes at one instant, the newest sound" {
 
 test "a full instrument steals the quietest released note first" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let n = voices_of(kind)
         let i = pure(kind)
         assert i.set(level_of(kind), 0.1)
@@ -338,7 +417,7 @@ test "a full instrument steals the quietest released note first" {
 
 test "stealing does not click, even many times at once" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let n = voices_of(kind)
         for wait in [0u64, 1, 40, 200, 1000] {
             let i = pure(kind)
@@ -364,13 +443,14 @@ test "stealing does not click, even many times at once" {
 
 test "one stolen voice leaves no step" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let n = voices_of(kind)
         for wait in [0u64, 109, 218, 327] {
             let i = pure(kind)
             // One loud low note, and quiet company in the other voices.
             assert i.note_on(33, 1.0)
-            let amount = if kind == SYNTH { SYNTH_VELOCITY } else { SAMPLER_VELOCITY }
+            let amount = if kind == WAVETABLE { catalog.WT_VELOCITY }
+                else if kind == FM { FM_VELOCITY } else if kind == SYNTH { SYNTH_VELOCITY } else { SAMPLER_VELOCITY }
             assert i.set(amount, 1.0)
             let _ = play(mut i, sample, 1200)
             for k in 1..n { assert i.note_on(33 + k, 0.0) }
@@ -387,7 +467,8 @@ test "one stolen voice leaves no step" {
 test "no parameter clicks when it moves" {
     let sample = tape()
     let checked: u32 = 0
-    for kind in KINDS {
+    // Higher operator ratios and drum noise need separate low-frequency probes.
+    for kind in [SYNTH, SAMPLER, WAVETABLE] {
         for index in 0..param_count(kind) {
             // Noise is nothing but steps, so it has its own test.
             if kind == SYNTH && index == SYNTH_NOISE { continue }
@@ -410,13 +491,13 @@ test "no parameter clicks when it moves" {
             let xs = play(mut i, sample, 2000)
             for round in 0..12u64 {
                 assert i.set(index, if round % 2 == 0 { high } else { low })
-                for x in play(mut i, sample, 300 + 97 * round) { xs.push(x) }
+                for x in play_stereo(mut i, sample, 300 + 97 * round).0 { xs.push(x) }
             }
             // A 55 Hz sine moves by 0.007 per frame, and two octaves up by 0.03. A cut would be near 1.
             assert largest_step(xs) < 0.05
         }
     }
-    assert checked == 35
+    assert checked == 78 + catalog.WT_COUNT
 }
 
 test "noise fades in and out when it moves" {
@@ -442,7 +523,7 @@ test "noise fades in and out when it moves" {
 
 test "a long release ends without subnormal values" {
     let sample = tape()
-    for kind in KINDS {
+    for kind in PITCHED {
         let i = make(kind, 8000.0)
         assert i.set(release_of(kind), 20.0)
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
@@ -458,4 +539,109 @@ test "a long release ends without subnormal values" {
         // 33 s to -100 dB.
         assert !i.active()
     }
+}
+
+test "catalog instrument limits and defaults agree with what the instrument accepts and plays" {
+    assert SYNTH == 101 && SAMPLER == 102
+    assert catalog.sample_count(SYNTH) == 0 && catalog.sample_count(SAMPLER) == 1
+    assert catalog.preset_count(SYNTH) == 18
+    assert catalog.preset_count(SAMPLER) == 0 && catalog.preset(SAMPLER, 0) is .None
+    let sample = tape()
+    for kind in catalog.INSTRUMENTS {
+        assert catalog.is_instrument(kind) && !catalog.is_effect(kind)
+        let list = catalog.params(kind)
+        assert list.len() == catalog.param_count(kind).to_u64()
+        let fresh = make(kind, 48000.0)
+        let explicit = make(kind, 48000.0)
+        for k in 0..list.len() {
+            let p = list[k]
+            let index = k.to_u32()
+            assert explicit.set(index, p.min)
+            assert explicit.set(index, p.max)
+            // The adjacent f64 on each side. All these maxima are non-negative.
+            let below = if p.min > 0.0 { std.f64.from_bits(p.min.to_bits() - 1) }
+                else { -std.f64.from_bits(p.min.abs().to_bits() + 1) }
+            assert !explicit.set(index, below)
+            assert !explicit.set(index, std.f64.from_bits(p.max.to_bits() + 1))
+            assert explicit.set(index, p.default)
+        }
+        let key = if kind == DRUMS { DRUM_FIRST } else { 61u32 }
+        assert fresh.note_on(key, 0.65) && explicit.note_on(key, 0.65)
+        let (al, ar) = play_stereo(mut fresh, sample, 4096)
+        assert al.any({ x => x != 0.0 })
+        assert (al, ar) == play_stereo(mut explicit, sample, 4096)
+    }
+    for kind in catalog.EFFECTS { assert Instrument.new(kind, 48000.0) is .None }
+}
+
+test "project keyboard presets play the original registrations in stereo" {
+    for kind in [ORGAN, PIANO] {
+        let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
+        for index in 0..catalog.preset_count(kind) {
+            let .Some(patch) = catalog.preset(kind, index) else { assert false; return }
+            let i = make(kind, 48_000.0)
+            for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
+            let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }
+            let slot = if kind == ORGAN { index } else { index + 4 }
+            assert original.load_preset(slot)
+            assert i.note_on(57, 0.9) && original.note_on(57, 0.9)
+            let l = [0.0f32; 1024]
+            let r = [0.0f32; 1024]
+            let a = [0.0f32; 1024]
+            let b = [0.0f32; 1024]
+            assert i.render(mut l, mut r, [], [])
+            assert original.render(mut a, mut b, [], [])
+            assert l == a && r == b && peak(l) > 0.05
+        }
+    }
+}
+
+test "strings and granular params, presets, sound, release, silence and missing recording" {
+    assert STRINGS == 108 && GRANULAR == 109
+    assert params(STRINGS).len() == 11 && params(GRANULAR).len() == 23
+    assert catalog.preset_count(STRINGS) == 10 && catalog.preset_count(GRANULAR) == 8
+    let sample = tape()
+
+    // Strings presets sound, release to silence, and silence() stops within 10 ms.
+    for index in 0..catalog.preset_count(STRINGS) {
+        let .Some(patch) = catalog.preset(STRINGS, index) else { assert false; return }
+        let i = make(STRINGS, 48_000.0)
+        for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
+        assert i.note_on(60, 0.8) && i.active()
+        let (l, r) = play_stereo(mut i, [], 2048)
+        assert peak(l) > 0.001 && peak(r) > 0.001
+        i.silence()
+        let (after, _) = play_stereo(mut i, [], 480)
+        assert !i.active() && after[479] == 0.0
+    }
+    let s = make(STRINGS, 48_000.0)
+    assert s.set(6, 0.05) && s.note_on(60, 0.8)
+    let _ = play_stereo(mut s, [], 1024)
+    s.note_off(60)
+    let _ = play_stereo(mut s, [], 10_000)
+    assert !s.active()
+
+    // Granular presets sound with a recording, route velocity 0 to note_off, and silence on missing recording.
+    for index in 0..catalog.preset_count(GRANULAR) {
+        let .Some(patch) = catalog.preset(GRANULAR, index) else { assert false; return }
+        let i = make(GRANULAR, 48_000.0)
+        for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
+        assert i.note_on(60, 0.8) && i.active()
+        let (l, r) = play_stereo(mut i, sample, 4096)
+        assert peak(l) > 0.001 && peak(r) > 0.001
+        i.silence()
+        assert !i.active()
+    }
+    let g = make(GRANULAR, 48_000.0)
+    assert g.set(19, 0.02) && g.note_on(60, 0.8)
+    let _ = play_stereo(mut g, sample, 1024)
+    assert g.note_on(60, 0.0)
+    let _ = play_stereo(mut g, sample, 4096)
+    assert !g.active()
+
+    // Missing recording ([], []) is silent and active() becomes false.
+    let dry = make(GRANULAR, 48_000.0)
+    assert dry.note_on(60, 0.8)
+    let (dl, dr) = play_stereo(mut dry, [], 512)
+    assert peak(dl) == 0.0 && peak(dr) == 0.0 && !dry.active()
 }

@@ -1,0 +1,125 @@
+/// Changes of the tempo and the time signature, as they are made and shown.
+namespace app;
+
+priv fn enter(mut r: Rig, text: str) {
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else { assert false }
+    r.m.finish_edit()
+    r.redraw()
+}
+
+priv fn tempos(r: Rig) -> str { std.text.join(["${short_number(p.beat, 2)}:${if p.ramp { "to " } else { "" }}${short_number(p.bpm, 2)}" for p in r.m.bpm().points()], " ") }
+
+priv fn signatures(r: Rig) -> str { std.text.join(["${s.bar}:${s.beats}" for s in r.m.bars().signatures()], " ") }
+
+test "a right click on the ruler changes the tempo and the signature there, and each is one step to undo" {
+    let r = Rig.empty()
+    let before = r.m.song.project().to_owned()
+    r.m.zoom = 24.0
+    r.m.grid = .Quarter
+    on(mut r.m, .Context { area: .Ruler, x: at(8.1), y: RULER_Y + 20.0 }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Tempo and time signature…")
+    r.press_button("Change the tempo at 3.1.1…")
+    enter(mut r, "90")
+    assert tempos(r) == "0:120 8:90"
+    // The field shows the change in force at the marker, and edits that one.
+    r.m.marker = 4.0
+    r.redraw()
+    r.m.start_edit(.Tempo)
+    enter(mut r, "100")
+    assert tempos(r) == "0:100 8:90"
+    r.press_button("90 from 3.1.1")
+    assert r.m.marker == 8.0
+    r.press_button("Glide to 90 BPM at 3.1.1")
+    assert tempos(r) == "0:100 8:to 90"
+    r.press_button("to 90 from 3.1.1")
+    r.press_button("3/4")
+    assert signatures(r) == "0:4 2:3"
+    r.redraw()
+    assert r.controls("to 90  3/4 from 3.1.1").len() == 1 && r.control("to 90  3/4 from 3.1.1").0 == at(8.0)
+    // Half way up, a new point keeps the line until something is typed.
+    r.m.marker = 4.0
+    on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
+    r.m.finish_edit()
+    assert tempos(r) == "0:100 4:to 95 8:to 90"
+    on(mut r.m, .Time { msg: .DeleteTempo }, ui.Cmds.new())
+    r.m.marker = 9.0
+    on(mut r.m, .Time { msg: .DeleteTempo }, ui.Cmds.new())
+    on(mut r.m, .Time { msg: .DeleteSignature }, ui.Cmds.new())
+    assert tempos(r) == "0:100" && signatures(r) == "0:4"
+    while r.m.song.can_undo() { let _ = r.m.song.undo() }
+    assert r.m.song.project() == before
+}
+
+test "a song with cells takes changes, and a refused one says why" {
+    let r = Rig.new()
+    r.m.song.add_row("Row 1")
+    let row = r.m.song.project().rows[0].id
+    let c = r.m.song.project().clips[0].clone()
+    assert r.m.song.set_cell_clip(row, c.track, c.id).is_some()
+    r.m.marker = 8.0
+    on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
+    enter(mut r, "90")
+    assert tempos(r) == "0:120 8:90"
+    on(mut r.m, .Time { msg: .Signature { beats: 3 } }, ui.Cmds.new())
+    assert signatures(r) == "0:4 2:3" && r.m.notice.is_empty()
+    while r.m.song.can_undo() && !r.m.bpm().is_steady() { let _ = r.m.song.undo() }
+    assert r.m.song.delete_row(row) && r.m.song.set_clip_tempo(c.id, 120.0)
+    r.m.marker = 40.0
+    assert c.end(r.m.bpm()) < 40.0 && r.m.song.set_tempo(40.0, 90.0, false)
+    on(mut r.m, .Time { msg: .Glide }, ui.Cmds.new())
+    assert r.m.notice.contains("follows the tempo") && r.m.bpm().at(20.0) == 120.0
+    // Nor can it be moved to where the tempo slides, by hand or with the keys.
+    assert r.m.song.set_tempo(44.0, 60.0, true)
+    let (x, y) = (r.m.x_of(c.start + 0.5), LANES_Y + 5.0)
+    r.drag(0, (TIMELINE_X + x, y), (TIMELINE_X + x + 41.0 * r.m.zoom, y))
+    assert r.m.notice == SLIDES && r.m.song.clip(c.id) is .Some(a) && a.start == c.start
+}
+
+test "the ruler, the grid and snapping start again at a new signature" {
+    let meter = session.Meter.steady(4)
+    let r = Rig.empty()
+    // Two bars of 4, then bars of 3 from beat 8.
+    assert r.m.song.set_signature(2, 3)
+    r.m.grid = .Bar
+    assert [r.m.snapped(b, false) for b in [6.5f64, 9.0, 9.9, 13.0]] == [8.0, 8.0, 11.0, 14.0]
+    assert [x.0 for x in grid_lines(r.m.lines(), 0.0, 17.0)] == [0.0, 4.0, 8.0, 11.0, 14.0, 17.0]
+    assert [ruler_label(x.0, r.m.bars()) for x in ruler_lines(r.m.bars(), 20.0, 0.0, 17.0) if x.1] == ["1", "2", "3", "4", "5", "6"]
+    assert ruler_label(12.0, r.m.bars()) == "4.2" && ruler_label(12.0, meter) == "4"
+}
+
+test "where a faster tempo makes clips overlap, the later one is on top" {
+    let r = Rig.empty()
+    r.m.zoom = 24.0
+    let track = r.m.song.add_track("A") ?? 0
+    let id = sample(mut r.m, "loop", 4.0)
+    let first = r.m.song.add_clip(track, id, 0.0) ?? 0
+    let second = r.m.song.add_clip(track, id, 8.0) ?? 0
+    assert r.m.song.set_tempo(4.0, 240.0, false)
+    // The first now ends on beat 12.
+    assert r.m.grab_lane(at(7.0), wave(0.0)).clip() == .Some(first)
+    assert r.m.grab_lane(at(10.0), wave(0.0)).clip() == .Some(second)
+}
+
+test "a MIDI file has the changes, with a slide in steps of a beat" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.add_note_clip(track, "part", 0.0, 12.0, [notes.Note { start: 0.0, length: 12.0, pitch: 60, velocity: 0.8 }]).is_some()
+    assert r.m.song.set_tempo(4.0, 60.0, false) && r.m.song.set_tempo(8.0, 120.0, true) && r.m.song.set_signature(1, 3)
+    r.m.export_midi(.Song)
+    let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    let all = got.song.tempos
+    assert [t.beat for t in all] == [0.0, 4.0, 5.0, 6.0, 7.0, 8.0] && all[0].bpm == 120.0 && all[5].bpm == 120.0
+    let seconds: f64 = 0.0
+    for i in 1..5 { seconds += 60.0 / all[i].bpm }
+    assert (seconds - r.m.bpm().between(4.0, 8.0)).abs() < 0.0001
+    assert [(s.beat, s.numerator) for s in got.song.signatures] == [(0.0, 4u8), (4.0, 3)]
+}
+
+test "a narrow flag leaves the decimals out" {
+    assert [flag_text("122.24", w) for w in [50.0f64, 24.0, 10.0]] == ["122.24", "122", ""] && flag_text("to 95.5  3/4", 30.0) == ""
+}

@@ -1,0 +1,108 @@
+/// What stood in the way while a whole song was made in the app.
+namespace app;
+
+priv fn song_window() -> Rig {
+    let r = Rig { m: Model.new(1280.0, 720.0), s: ui.web.Surface.open<Msg>(1280.0, 720.0, false), t: 0 }
+    r.redraw()
+    r
+}
+
+priv fn Rig.tap_on(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn Rig.doubled(mut r: Rig, x: f64, y: f64) {
+    r.press(0, x, y)
+    r.send(5, 0, x, y)
+    r.click(0, x, y)
+}
+
+test "a clip shows its values in a window of 720 pixels" {
+    let r = song_window()
+    let id = sample(mut r.m, "loop", 2.0)
+    let track = r.m.song.add_track("A") ?? 0
+    assert r.m.song.add_clip(track, id, 0.0).is_some()
+    r.redraw()
+    r.click(0, TIMELINE_X + 20.0, LANES_Y + 7.0)
+    assert r.controls("Gain").len() == 1 && r.controls("Fade in").len() == 1
+    let (_, y, _, h) = r.control("Fade in")
+    assert y + h <= 720.0 - STATUS_H && r.m.lanes_h() >= 3.0 * ROW_H
+}
+
+test "an untouched instrument is changed at once and gives its name to the track and its clips" {
+    let r = song_window()
+    r.tap_on("Instrument track")
+    r.doubled(TIMELINE_X + 20.0, LANES_Y + 40.0)
+    let before = r.m.song.save()
+    r.tap_on("Instrument of Instrument 1")
+    r.tap_on("Synth")
+    r.tap_on("Drum machine")
+    let p = r.m.song.project()
+    assert p.tracks[0].instrument is .Some(d) && d.kind == catalog.DRUMS
+    assert p.tracks[0].name == "Drum machine" && p.clips[0].name == "Drum machine"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a name that a person gave stays when the instrument changes" {
+    for (old, new) in [("Synth lead", "Synth lead"), ("Lead 2", "Lead 2"), ("FM synth 3", "Organ"), ("Instrument 12", "Organ")] {
+        let r = song_window()
+        r.tap_on("Instrument track")
+        assert r.m.song.rename_track(r.m.track ?? 0, old)
+        r.redraw()
+        r.tap_on("Synth")
+        r.tap_on("Organ")
+        assert r.m.song.project().tracks[0].name == new
+    }
+}
+
+test "renaming a track renames its clips but not those with a name of their own" {
+    let r = song_window()
+    r.tap_on("Instrument track")
+    r.doubled(TIMELINE_X + 20.0, LANES_Y + 40.0)
+    let id = r.m.track ?? 0
+    let own = r.m.song.add_note_clip(id, "Fill", 8.0, 4.0, []) ?? 0
+    let before = r.m.song.save()
+    r.m.start_edit(.Track { id })
+    let field = ui.TextField {}
+    field.set("Bass")
+    r.m.edit = .Some(Edit { what: .Track { id }, field, focused: false })
+    r.m.finish_edit()
+    let p = r.m.song.project()
+    assert p.tracks[0].name == "Bass" && p.clips[0].name == "Bass"
+    assert r.m.song.clip(own) is .Some(c) && c.name == "Fill"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "an empty clip of a drum machine opens on its keys, which carry the drums' names" {
+    let r = song_window()
+    r.tap_on("Instrument track")
+    r.tap_on("Synth")
+    r.tap_on("Drum machine")
+    assert r.m.song.project().tracks[0].instrument is .Some(d) && r.m.pad_names(d)
+        == ["Kick", "Stick", "Snare", "Clap", "Snare 2", "Tom", "Hat", "Tom 2", "Hat 2", "Tom 3", "Open", "Tom 4", "Tom 5", "Cym", "Tom 6", "Cym 2"]
+    r.doubled(TIMELINE_X + 20.0, LANES_Y + 40.0)
+    let .Some(n) = r.m.notes else { assert false; return }
+    let h = n.roll.grid_h()
+    assert n.roll.drums.len() == 16
+    // Kick, snare and closed hat are in view.
+    for key in [36i32, 38, 42] { assert n.roll.y_of(key) >= 0.0 && n.roll.y_of(key) + PITCH_H <= h }
+}
+
+test "an effect on a return holds nothing of the dry sound, one on a track does" {
+    let r = song_window()
+    r.tap_on("Audio track")
+    r.tap_on("Add a return")
+    let before = r.m.song.save()
+    for (row, mix) in [(0u64, 25.0f64), (1, 100.0)] {
+        r.tap_on("Effects of ${r.m.song.project().tracks[row].name}")
+        r.tap_on("+ Add")
+        r.tap_on("Reverb")
+        let made = r.m.song.project().tracks[row].effects[0]
+        assert made.params[catalog.REVERB_MIX] == mix
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == before
+    }
+}

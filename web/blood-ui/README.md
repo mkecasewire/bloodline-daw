@@ -3,19 +3,30 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.24,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
+`changes.js` is Bloodline's own.
+
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
 | File | Change | Why |
 |---|---|---|
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
-| `host.js` | pointer events carry Shift, Ctrl, Alt and Cmd | they change what a click or drag does |
-| `host.js` | a list of app shortcuts (`shortcutCode`) is sent to the app and kept from the browser; all other keys stay with the browser | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
+| `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
+| `host.js` | sends the shortcuts that `app_shortcuts` lists (`listenFor`, `shortcutCode`), except in text fields; the browser keeps all others. A letter of another layout counts as the one printed on that key, and held keys repeat only for a few | the app's table of commands decides, and a person can change it; the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
+| `host.js` | in text fields, only shortcuts with a 1 or 2 in that list reach the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`) | the search opens from anywhere, and its list is chosen from while typing |
+| `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.24 has no such roles for the browser |
+| `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
-| `host.js` | field and focus colors, square corners | they were made for dark themes |
+| `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
+| `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
+| `host.js` | field and focus colors from the variables of `web/style.css`, square corners | they follow the theme |
+| `host.js` | the canvases have a pixel for each of the screen's when CSS scales the surface | the size of the interface can be chosen |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
+| `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
+| `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
+| `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds | the playhead and meters move all the time, the waveforms do not |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
 

@@ -1,0 +1,118 @@
+/// Zones as numbers, for a saved project and the engine's plan. Places in a recording are in seconds, so they hold at
+/// any sample rate.
+namespace multisample
+
+/// Numbers for one zone.
+pub const ZONE_WORDS: u64 = 38
+/// Most zones an instrument of a project may have.
+pub const MAX_STORED: u64 = 4096
+/// Most rows of numbers for those zones and what goes with them.
+pub const MAX_ROWS: u64 = 16_384
+/// Most recordings an instrument of a project may have.
+pub const MAX_RECORDINGS: u64 = 1000
+
+priv const MAX_TIME: f64 = 1_000_000.0
+// The largest whole number for groups, rounds and turns.
+priv const MAX_COUNT: f64 = 1_000_000_000.0
+
+/// A zone whose places are in seconds; those in `zone` are unused.
+pub struct Placed {
+    pub zone: Zone
+    pub start: f64
+    /// 0 is the end of the recording.
+    pub end: f64 = 0.0
+    pub loop_start: f64 = 0.0
+    /// 0 is the end of the zone.
+    pub loop_end: f64 = 0.0
+}
+
+/// Writes the part of a zone that every instrument has. `rate` is the frames per second its places count in, and `own` the loop in the recording's own file,
+/// in seconds. Values beyond the limits are brought inside them, so `read_zone` always takes the result.
+pub fn zone_words(z: Zone, rate: f64, own: Option<(f64, f64)>) -> [f64; 38] {
+    let from = own ?? (0.0, 0.0)
+    let kind: LoopKind = if z.loop_kind != .FromFile { z.loop_kind } else if own.is_some() { LoopKind.Always } else { .Off }
+    let loops = kind == .Always || kind == .UntilRelease
+    let f = z.filter ?? Filter { cutoff: 0.0 }
+    let length = std.f64.min(z.round_length.to_f64(), MAX_COUNT)
+    let place = std.f64.min(z.round_place.to_f64(), MAX_COUNT)
+    let out: [f64; 38] = [
+        z.recording.to_f64(), z.key_low.to_f64(), z.key_high.to_f64(), z.velocity_low.to_f64(), z.velocity_high.to_f64(),
+        limit(z.root, -1000.0, 1000.0), limit(z.tune, -100_000.0, 100_000.0), limit(z.key_track, -1200.0, 1200.0),
+        place_of(.Some(z.start), rate, 0.0), place_of(z.end, rate, 0.0)
+        match kind { .Off | .FromFile => 0.0, .OneShot => 1.0, .Always => 2.0, .UntilRelease => 3.0 }
+        if loops { place_of(z.loop_start, rate, from.0) } else { 0.0 }, if loops { place_of(z.loop_end, rate, from.1) } else { 0.0 }
+        limit(z.gain, 0.0, 1000.0), limit(z.pan, -1.0, 1.0), limit(z.velocity_depth, -1.0, 1.0), limit(z.velocity_curve, 0.0, 10.0)
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        limit(z.group.to_f64(), -MAX_COUNT, MAX_COUNT), limit(z.stopped_by.to_f64(), -MAX_COUNT, MAX_COUNT)
+        std.f64.max(1.0, length), place, limit(z.random_low, 0.0, 1.0), limit(z.random_high, 0.0, 1.0)
+        if z.filter.is_some() { limit(f.cutoff, 1.0, 100_000.0) } else { 0.0 }
+        limit(f.resonance, 0.0, 100.0), limit(f.depth, -12000.0, 12000.0)
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    ]
+    put_envelope(mut out, 17, z.amp)
+    put_envelope(mut out, 32, f.envelope)
+    // Only a hostile file has numbers that are none.
+    for x in mut out { if !x.is_finite() { x = 0.0 } }
+    out
+}
+
+// A place in seconds, or `other` if there is none.
+priv fn place_of(x: Option<u64>, rate: f64, other: f64) -> f64 {
+    limit(if x is .Some(n) { n.to_f64() / rate } else { other }, 0.0, MAX_TIME)
+}
+
+priv fn put_envelope(mut out: [f64; 38], at: u64, e: Envelope) {
+    let times = [e.delay, e.attack, e.hold, e.decay, 0.0, e.release]
+    for i in 0..6 { out[at + i] = limit(times[i], 0.0, 1000.0) }
+    out[at + 4] = limit(e.sustain, 0.0, 1.0)
+}
+
+/// Reads the numbers of one zone. `None` if they are not what `zone_words` writes.
+pub fn read_zone(w: [f64]) -> Option<Placed> {
+    if w.len() != ZONE_WORDS { return .None }
+    for i in 1..5 { if !is_whole(w[i], 0.0, 127.0) { return .None } }
+    if !is_whole(w[0], 0.0, (MAX_RECORDINGS - 1).to_f64()) || !is_whole(w[10], 0.0, 3.0) { return .None }
+    let ranges: [(u64, f64, f64); 15] = [
+        (5, -1000.0, 1000.0), (6, -100_000.0, 100_000.0), (7, -1200.0, 1200.0), (8, 0.0, MAX_TIME), (9, 0.0, MAX_TIME)
+        (11, 0.0, MAX_TIME), (12, 0.0, MAX_TIME), (13, 0.0, 1000.0), (14, -1.0, 1.0), (15, -1.0, 1.0), (16, 0.0, 10.0)
+        (27, 0.0, 1.0), (28, 0.0, 1.0), (30, 0.0, 100.0), (31, -12000.0, 12000.0)
+    ]
+    for (i, low, high) in ranges { if !(w[i] >= low && w[i] <= high) { return .None } }
+    if !is_whole(w[23], -MAX_COUNT, MAX_COUNT) || !is_whole(w[24], -MAX_COUNT, MAX_COUNT) { return .None }
+    if !is_whole(w[25], 1.0, MAX_COUNT) || !is_whole(w[26], 0.0, MAX_COUNT) { return .None }
+    if w[29] != 0.0 && !(w[29] >= 1.0 && w[29] <= 100_000.0) { return .None }
+    let .Some(amp) = read_envelope(w[17..23]) else { return .None }
+    let .Some(envelope) = read_envelope(w[32..38]) else { return .None }
+    .Some(Placed {
+        zone: Zone {
+            recording: w[0].to_u64(), key_low: w[1].to_u8(), key_high: w[2].to_u8()
+            velocity_low: w[3].to_u8(), velocity_high: w[4].to_u8(), root: w[5], tune: w[6], key_track: w[7]
+            loop_kind: match w[10].to_u64() { 0 => .Off, 1 => .OneShot, 2 => .Always, _ => .UntilRelease }
+            gain: w[13], pan: w[14], velocity_depth: w[15], velocity_curve: w[16], amp
+            filter: if w[29] == 0.0 { .None } else { .Some(Filter { cutoff: w[29], resonance: w[30], depth: w[31], envelope }) }
+            group: w[23].to_i64(), stopped_by: w[24].to_i64(), round_length: w[25].to_u64(), round_place: w[26].to_u64()
+            random_low: w[27], random_high: w[28]
+        }
+        start: w[8], end: w[9], loop_start: w[11], loop_end: w[12]
+    })
+}
+
+priv fn read_envelope(w: [f64]) -> Option<Envelope> {
+    for i in 0..6 { if !(w[i] >= 0.0 && w[i] <= if i == 4 { 1.0 } else { 1000.0 }) { return .None } }
+    .Some(Envelope { delay: w[0], attack: w[1], hold: w[2], decay: w[3], sustain: w[4], release: w[5] })
+}
+
+priv fn is_whole(x: f64, low: f64, high: f64) -> bool { x >= low && x <= high && std.f64.floor(x) == x }
+
+/// Writes all of an instrument's zone, `zone_words` and the rows that follow it.
+pub fn push_zone(mut out: Vec<f64>, z: Zone, rate: f64, own: Option<(f64, f64)>) {
+    for x in zone_words(z, rate, own) { out.push(x) }
+    push_more(mut out, z)
+}
+
+/// Whether these are the numbers of whole zones, not too many, that name recordings below `recordings`.
+pub fn valid_zones(words: [f64], recordings: u64) -> bool {
+    if recordings > MAX_RECORDINGS { return false }
+    let .Some((zones, _)) = read_zones(words) else { return false }
+    zones.view_of().all({ z => z.zone.recording < recordings })
+}

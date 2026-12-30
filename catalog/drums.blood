@@ -1,0 +1,68 @@
+/// Settings for each drum pad, in saved order.
+namespace catalog
+
+/// The first of sixteen consecutive keys.
+pub const DRUM_FIRST: u32 = 36
+/// Number of settings per pad. Pad p starts at p * PAD_PARAMS.
+pub const PAD_PARAMS: u32 = 13
+/// Source number for sample playback. Lower numbers select the built-in drums.
+pub const PAD_SAMPLE: u32 = 6
+
+/// Number of pads in the kit.
+pub const DRUM_PADS: u32 = 16
+/// Number of recordings available to each pad.
+pub const PAD_LAYERS: u32 = 8
+
+priv const PAD_SETTINGS: [Param; 13] = [
+    Param { name: "Source", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true },
+    Param { name: "Pitch", unit: "semitones", min: -24.0, max: 24.0, default: 0.0 },
+    Param { name: "Start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Length", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Decay", unit: "s", min: 0.01, max: 8.0, default: 0.3 },
+    Param { name: "Pan", unit: "", min: -1.0, max: 1.0, default: 0.0 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Low pass", unit: "Hz", min: 20.0, max: 20000.0, default: 18000.0 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+    Param { name: "Choke group", unit: "", min: 0.0, max: 16.0, default: 0.0, whole: true },
+    Param { name: "Cut previous", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Layers", unit: "", min: 1.0, max: PAD_LAYERS.to_f64(), default: 1.0, whole: true },
+    Param { name: "Round robin", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+]
+
+// The starting kit, laid out as most MIDI files expect: source, pitch, decay, pan and level of each pad from key 36. The
+// levels leave room for other tracks at full velocity.
+priv const KIT: [[f64; 5]; 16] = [
+    [0.0, 0.0, 0.3, 0.0, 0.5],      // Kick
+    [1.0, 24.0, 0.03, -0.2, 0.26],  // Side stick
+    [1.0, 0.0, 0.2, 0.0, 0.36],     // Snare
+    [3.0, 0.0, 0.2, 0.1, 0.3],      // Clap
+    [1.0, 5.0, 0.12, 0.0, 0.36],    // Second snare, higher and shorter
+    [4.0, -9.0, 0.45, 0.4, 0.4],    // The lowest of six toms, from right to left
+    [2.0, 0.0, 0.07, -0.25, 0.26],  // Closed hat
+    [4.0, -6.0, 0.4, 0.25, 0.4]
+    [2.0, 0.0, 0.03, -0.25, 0.22],  // Hat closed with the foot
+    [4.0, -3.0, 0.35, 0.1, 0.4]
+    [2.0, 0.0, 0.4, -0.25, 0.26],   // Open hat
+    [4.0, 0.0, 0.3, -0.05, 0.4]
+    [4.0, 3.0, 0.27, -0.2, 0.4]
+    [5.0, 0.0, 1.4, 0.3, 0.3],      // Crash
+    [4.0, 7.0, 0.24, -0.35, 0.4]
+    [5.0, 9.0, 0.6, -0.35, 0.22],   // Ride
+]
+
+priv fn pad_param(index: u32) -> Param {
+    let pad = KIT[(index / PAD_PARAMS).to_u64()]
+    let control = index % PAD_PARAMS
+    let p = PAD_SETTINGS[control.to_u64()].clone()
+    match control {
+        0 => p.default = pad[0]
+        1 => p.default = pad[1]
+        4 => p.default = pad[2]
+        5 => p.default = pad[3]
+        6 => p.default = pad[4]
+        // The hats cut each other off.
+        9 => if pad[0] == 2.0 { p.default = 1.0 }
+        _ => ()
+    }
+    p
+}

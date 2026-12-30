@@ -1,0 +1,179 @@
+/// Freezing, bouncing and what a frozen track refuses, with real events.
+namespace app;
+
+// What the host does with a request.
+priv fn make_audio(mut r: Rig) -> u32 {
+    assert r.m.effects.view_of().any({ e => e.0 == 181 })
+    r.m.effects.clear()
+    let none: [f64; 0] = []
+    let parts = if r.m.render is .Some(x) { x.parts.len() } else { 0 }
+    for i in 0..parts { assert r.m.render_input(i, mut none[..]) > 0 }
+    let ids = [sample(mut r.m, "made", 12.0) for _ in 0..parts]
+    let done = r.m.finish_render(ids)
+    r.redraw()
+    done
+}
+
+test "a track is frozen from its menu, says so when an edit has no effect, and is unfrozen" {
+    let r = Rig.new()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    // Without a device there is nothing to gain.
+    assert r.m.render.is_none() && r.m.notice.starts_with("Nothing to freeze")
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Delay")
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    assert r.m.render_request() == "[{\"name\":\"A\",\"start\":0.0,\"end\":6.0}]"
+    assert make_audio(mut r) == 1 && r.m.render.is_none()
+    let id = r.m.song.project().tracks[0].id
+    assert r.m.song.frozen_tracks(id) == [id]
+
+    let clips = r.m.song.project().clips.clone()
+    r.key(1, 97.0)
+    r.key(0, 127.0)
+    assert r.m.song.project().clips == clips && r.m.notice == FROZEN_NOTE
+    r.key(0, 27.0)
+    assert r.m.notice.is_empty()
+    r.m.arm(id)
+    assert r.m.rec.armed.is_empty()
+    r.m.picked.clear()
+    let _ = r.m.song.set_instrument(id, catalog.SYNTH)
+    r.m.arm(id)
+    assert r.m.rec.keys.is_none()
+    let _ = r.m.song.take_refusal()
+    r.m.track = .Some(id)
+    r.click_on(0, "Keyboard: play an instrument")
+    r.redraw()
+    assert r.m.live_track() == 0 && r.controls("Unfreeze").len() == 1
+    r.m.use_keys(false)
+    r.redraw()
+
+    let _ = r.m.song.take_refusal()
+    r.m.start_edit(.Tempo)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set("90")
+        r.m.edit = .Some(Edit { what: .Tempo, field, focused: true })
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut r.m, Msg.EditDone, move cmds)
+    r.redraw()
+    assert r.m.notice.starts_with("Frozen tracks play live")
+    assert r.controls("Freeze again").is_empty()
+    r.click_on(0, "A menu")
+    assert r.listed("Freeze again") && !r.listed("Flatten to audio")
+    r.click_on(0, "Unfreeze")
+    assert r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().clips == clips
+}
+
+test "a stretch of time is bounced, a part of a track with a plugin is not, and a changed track is refused" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    r.m.range = .Some(Range { from: 1.0, to: 3.0, tracks: [id] })
+    r.m.on_render(.Bounce)
+    assert r.m.render_request().contains("\"start\":0.5")
+    assert make_audio(mut r) == 1 && r.m.picked.len() == 1 && r.m.range.is_none()
+    assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.track == id && c.start == 1.0 && c.dur == 1.0
+
+    r.m.on_render(.Bounce)
+    let gone = r.m.picked.clone()
+    r.m.song.delete_clips(gone)
+    assert r.m.finish_render([sample(mut r.m, "made", 12.0)]) == 0 && r.m.notice.starts_with("The track changed")
+
+    let device = r.m.song.add_plugin(id, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    r.m.effects.clear()
+    r.m.range = .Some(Range { from: 1.0, to: 9.0, tracks: [id] })
+    r.m.picked.clear()
+    r.m.on_render(.Bounce)
+    assert r.m.render.is_none() && r.m.notice.contains("VST3")
+    // The whole track can, once the plugin's sound is there.
+    r.m.on_render(.Freeze { id })
+    let none: [f64; 0] = []
+    assert r.m.render_input(0, mut none[..]) == 0 && r.m.notice.contains("Pro-Q 3 is not running")
+    r.m.vst.status.insert(device, 2)
+    assert make_audio(mut r) == 1 && r.m.song.plugin_list() == "[]"
+}
+
+test "a track is not frozen or bounced while its audio is being stretched" {
+    let r = Rig.new()
+    let clip = r.m.song.project().clips[0].clone()
+    assert r.m.song.set_clip_pitch(clip.id, 5.0)
+    r.m.picked = [clip.id]
+    r.m.on_render(.Bounce)
+    assert r.m.render.is_none() && r.m.notice.contains("still stretching")
+    // Audio that cannot be stretched does not hold it up for ever.
+    let id = r.m.song.next_stretches(0.0, 1).list[0].what.id
+    let _ = r.m.song.end_stretch(id, 0)
+    r.m.on_render(.Bounce)
+    assert r.m.render.is_some()
+}
+
+test "a frozen track says so when a track it follows changes, and is frozen again from its menu" {
+    let r = Rig.new()
+    let bass = r.m.song.project().tracks[0].id
+    let kick = r.m.song.project().tracks[1].id
+    let d = r.m.song.add_effect(bass, catalog.COMPRESSOR, 0) ?? 0
+    assert r.m.song.set_device_key(d, kick, false)
+    let plugin = r.m.song.add_plugin(kick, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    r.m.effects.clear()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    // The key needs the plugin of the followed track.
+    let none: [f64; 0] = []
+    assert r.m.render_input(0, mut none[..]) == 0 && r.m.notice.contains("on B the plugin Pro-Q 3 is not running")
+    r.m.vst.status.insert(plugin, 2)
+    assert make_audio(mut r) == 1 && r.m.song.outdated() == 0
+
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.track == kick]
+    r.key(0, 127.0)
+    assert r.m.notice.starts_with("A frozen track follows what you changed") && r.m.song.outdated() == 1
+    r.click_on(0, "A menu")
+    assert r.controls("Flatten to audio").is_empty()
+    r.click_on(0, "Freeze again")
+    assert make_audio(mut r) == 1 && r.m.song.outdated() == 0
+}
+
+test "a frozen track with launcher clips plays live from a launch until Back, and says what flattening does to them" {
+    let r = Rig.new()
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Delay")
+    let id = r.m.song.project().tracks[0].id
+    let row = r.m.song.add_row("One") ?? 0
+    let source = r.m.song.project().clips[0].sample
+    let clip = r.m.song.set_cell_sample(row, id, source) ?? 0
+    assert clip != 0
+    r.redraw()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    assert make_audio(mut r) == 1 && r.m.song.frozen_tracks(id) == [id]
+
+    // From the launch on, before the engine has said anything, and through a report from before it.
+    assert r.m.send_launch(0.0, clip.to_f64(), 0.0) && r.m.song.is_awake(id)
+    assert r.m.set_playing([]) && r.m.song.is_awake(id)
+    r.m.launch_answer(0)
+    let t = id.to_f64()
+    assert r.m.set_playing([t, 0.0, 0.0, 1.0, clip.to_f64(), 4.0]) && r.m.song.is_awake(id)
+    assert r.m.set_playing([t, clip.to_f64(), 0.5, 0.0, 0.0, 0.0]) && r.m.song.is_awake(id)
+    // A stopped cell rings out. Back brings the render.
+    assert r.m.set_playing([t, -1.0, 0.0, 0.0, 0.0, 0.0]) && r.m.song.is_awake(id)
+    assert r.m.set_playing([t, 0.0, 0.0, 0.0, 0.0, 0.0]) && !r.m.song.is_awake(id)
+    assert r.m.set_playing([t, -1.0, 0.0, 0.0, 0.0, 0.0]) && !r.m.song.is_awake(id)
+    // One that is refused changes nothing, and neither do wild numbers.
+    assert r.m.set_playing([]) && r.m.send_launch(1.0, row.to_f64(), 0.0) && r.m.song.is_awake(id)
+    r.m.launch_answer(5)
+    assert !r.m.song.is_awake(id) && r.m.set_playing([-1.0e300, 1.0e300, 0.0, 0.0, 0.0, 0.0]) && r.m.set_playing([])
+
+    // What was captured waits until the track can take it.
+    r.m.capture = Capture { played: [session.Played { track: id, from: 0.0, to: 4.0, clip: .None }] }
+    r.m.on_capture(.Add)
+    assert r.m.notice.contains("Unfreeze it") && !r.m.capture.played.is_empty()
+    r.m.on_capture(.Discard)
+
+    r.click_on(0, "A menu")
+    r.click_on(0, "Flatten to audio")
+    assert r.m.menu is .FlattenCells { .. } && r.m.song.frozen_tracks(id) == [id]
+    r.click_on(0, "Flatten")
+    assert r.m.menu is .None && r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().tracks[1].name == "A (audio)"
+    assert r.m.song.cell(row, id).is_some() && r.m.song.track(id) is .Some(x) && x.effects.len() == 1
+}

@@ -15,6 +15,8 @@ struct Bus {
     data: Vec<f32>
     frames: u64
     wrap: bool
+    /// Semitones every note is moved by.
+    shift: f32 = 0.0
 }
 
 fn Bus.new(frames: u64, wrap: bool) -> Bus { Bus { data: Vec.filled(frames * 2, 0.0), frames, wrap } }
@@ -54,14 +56,16 @@ fn Bus.filter(mut b: Bus, mode: audio.SvfMode, hz: f32) {
     let fl = audio.CytomicSvf.new(hz, 0.707)
     let fr = audio.CytomicSvf.new(hz, 0.707)
     let warm = b.warm_up()
+    let i: u64 = if warm == 0 { 0 } else { b.frames - warm }
     for k in 0..warm + b.frames {
-        let i = (k + b.frames - warm) % b.frames
         let l = fl.step(mode, b.data[i * 2])
         let r = fr.step(mode, b.data[i * 2 + 1])
         if k >= warm {
             b.data[i * 2] = l
             b.data[i * 2 + 1] = r
         }
+        i += 1
+        if i == b.frames { i = 0 }
     }
 }
 
@@ -71,13 +75,15 @@ fn Bus.drive(mut b: Bus, grit: f32, warm: f32) {
     if peak == 0.0 { return }
     let tape = audio.TapeSaturator.new()
     let lead = b.warm_up()
+    let i: u64 = if lead == 0 { 0 } else { b.frames - lead }
     for k in 0..lead + b.frames {
-        let i = (k + b.frames - lead) % b.frames
         let (l, r) = tape.step(b.data[i * 2] / peak, b.data[i * 2 + 1] / peak, grit, warm)
         if k >= lead {
             b.data[i * 2] = l
             b.data[i * 2 + 1] = r
         }
+        i += 1
+        if i == b.frames { i = 0 }
     }
 }
 
@@ -87,7 +93,10 @@ fn Bus.reverb(mut b: Bus, seconds: f32, damp: f32, mix: f32) {
     let rev = audio.HouseholderFdnReverb.new(seconds, 8.0, damp)
     rev.set_mod_depth(0.0)
     let tail: u64 = if b.wrap { (seconds.to_f64() * RATE * 1.2).to_u64() } else { 0 }
-    for i in 0..b.frames + tail {
+    let tail_f = tail.to_f32()
+    let total = b.frames + tail
+    let idx: u64 = 0
+    for i in 0..total {
         let l: f32 = 0.0
         let r: f32 = 0.0
         if i < b.frames {
@@ -96,8 +105,11 @@ fn Bus.reverb(mut b: Bus, seconds: f32, damp: f32, mix: f32) {
         }
         let (wl, wr) = rev.step(l, r, (i & 63) == 0)
         let g = mix
-        if i >= b.frames { g *= (b.frames + tail - i).to_f32() / tail.to_f32() }
-        b.add(i, wl * g, wr * g)
+        if i >= b.frames { g *= (total - i).to_f32() / tail_f }
+        b.data[idx * 2] += wl * g
+        b.data[idx * 2 + 1] += wr * g
+        idx += 1
+        if idx == b.frames { idx = 0 }
     }
 }
 
@@ -172,9 +184,9 @@ fn Bus.loudness(b: Bus) -> f32 {
     let low: [[f64; 2]; 2] = [[0.0; 2]; 2]
     let warm = b.warm_up()
     let n = std.num.max(b.frames, 4_800)
+    let i: u64 = if warm == 0 { 0 } else { b.frames - warm }
     for k in 0..warm + n {
         if k == warm { sum = 0.0 }
-        let i = (k + b.frames - warm) % b.frames
         for c in 0..2u64 {
             let x: f64 = if k < warm + b.frames { b.data[i * 2 + c].to_f64() } else { 0.0 }
             let y = 1.53512485958697 * x + shelf[c][0]
@@ -186,6 +198,8 @@ fn Bus.loudness(b: Bus) -> f32 {
             sum += z * z
         }
         if !b.wrap && (k + 1) % 480 == 0 { energy.push(sum) }
+        i += 1
+        if i == b.frames { i = 0 }
     }
     let mean = sum / n.to_f64()
     if !b.wrap {
@@ -218,31 +232,50 @@ fn Bus.level(mut b: Bus, target: f32) {
 
 /// Converts to `frames` frames at `rate`, in one channel or two.
 fn Bus.convert(b: Bus, frames: u64, rate: f64, stereo: bool) -> Audio {
-    // Padding lets the resampler see across a loop's seam, or silence around a one-shot.
-    let pad: u64 = 256
-    let ring: Vec<f32> = Vec.with_capacity((b.frames + 2 * pad) * 2)
-    for k in 0..b.frames + 2 * pad {
-        let inside = k >= pad && k < pad + b.frames
-        let i = (k + b.frames * pad - pad) % b.frames
-        for c in 0..2u64 { ring.push(if inside || b.wrap { b.data[i * 2 + c] } else { 0.0 }) }
-    }
-    let step = if b.wrap { b.frames.to_f64() / frames.to_f64() } else { RATE / rate }
     let left: Vec<f32> = Vec.with_capacity(frames)
     let right: Vec<f32> = Vec.with_capacity(if stereo { frames } else { 0 })
     let sum_l: f64 = 0.0
     let sum_r: f64 = 0.0
-    for i in 0..frames {
-        let (l, r) = audio.sinc_stereo_bandlimited(ring, b.frames + 2 * pad, pad.to_f64() + i.to_f64() * step, step)
-        if !b.wrap && i < 8 {
-            // The filter hears a sharp attack before it comes; start from silence all the same.
-            l *= i.to_f32() / 8.0
-            r *= i.to_f32() / 8.0
+    if frames == b.frames && (b.wrap || rate == RATE) {
+        for i in 0..frames {
+            let dl = b.data[i * 2]
+            let dr = b.data[i * 2 + 1]
+            let l: f32 = if std.f32.is_finite(dl) { dl } else { 0.0 }
+            let r: f32 = if std.f32.is_finite(dr) { dr } else { 0.0 }
+            if !b.wrap && i < 8 {
+                l *= i.to_f32() / 8.0
+                r *= i.to_f32() / 8.0
+            }
+            left.push(l)
+            sum_l += l.to_f64()
+            if stereo {
+                right.push(r)
+                sum_r += r.to_f64()
+            }
         }
-        left.push(l)
-        sum_l += l.to_f64()
-        if stereo {
-            right.push(r)
-            sum_r += r.to_f64()
+    } else {
+        // Padding lets the resampler see across a loop's seam, or silence around a one-shot.
+        let pad: u64 = 256
+        let ring: Vec<f32> = Vec.with_capacity((b.frames + 2 * pad) * 2)
+        for k in 0..b.frames + 2 * pad {
+            let inside = k >= pad && k < pad + b.frames
+            let i = (k + b.frames * pad - pad) % b.frames
+            for c in 0..2u64 { ring.push(if inside || b.wrap { b.data[i * 2 + c] } else { 0.0 }) }
+        }
+        let step = if b.wrap { b.frames.to_f64() / frames.to_f64() } else { RATE / rate }
+        for i in 0..frames {
+            let (l, r) = audio.sinc_stereo_bandlimited(ring, b.frames + 2 * pad, pad.to_f64() + i.to_f64() * step, step)
+            if !b.wrap && i < 8 {
+                // The filter hears a sharp attack before it comes; start from silence all the same.
+                l *= i.to_f32() / 8.0
+                r *= i.to_f32() / 8.0
+            }
+            left.push(l)
+            sum_l += l.to_f64()
+            if stereo {
+                right.push(r)
+                sum_r += r.to_f64()
+            }
         }
     }
     // A one-shot must start and end at zero, so only a loop can have its mean subtracted.

@@ -1,30 +1,146 @@
 # Files and formats
 
-[First song and guide index](README.md) · [Time and tempo](time.md) · [The arrangement](arrangement.md)
+[Your first song](README.md) · [Saving and backups](storage.md) · [Swap tracks](sharing.md)
 
-Start with a mono or stereo WAV. Bloodline asks your browser to read each file.
-We tested WAV, MP3 and FLAC in Chromium. If you see **the browser cannot read this kind of file**,
-try exporting a fresh WAV from the program that made it. For a MIDI part, export the sound
-of the instrument as audio first.
+Click the project name at the top left to open the project menu. Use **Open file** for a
+saved Bloodline song. To bring sounds into the current song, choose an import command instead.
 
 ## Place a recording
 
-- To line up several parts, stop playback and click the ruler where they should start.
-  Click **Import audio** and choose the files together. They start at the same marker on
-  separate tracks. The **+** beside **Project audio** opens the same file picker.
-- To put one sound at a particular spot, drag the file from your computer onto a track.
-  Drop it below the tracks to make a new one.
+- To line up several recordings, stop playback. Click the numbered ruler where they should
+  start. Choose **Import audio** and select the files together. They start at the marker
+  on separate tracks. A selected empty track can take the first file.
+- The **+** beside **Project audio** opens the same picker. During playback a file can land
+  at the moving playhead. Stop first if the position matters.
+- To place a sound by hand, drop a file on a track or below the tracks to make a new one.
+  Drop several files together on an existing track to put them end to end.
+  Dropping a clip over another can replace the part it covers.
+- To collect sounds first, drop a whole folder, or choose **Import a folder…** in the menu beside
+  the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
+  arrangement. The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
 
-Watch **Importing** at the bottom left. Wait for all the clips to appear and check
-the tempo after the first import.
+Watch **Importing** at the bottom left. Bloodline may set the tempo from the first clip
+if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
+to keep the clip. See [Time and tempo](time.md).
 
-## Use the same sound again
+WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
+read a file, try saving a mono or stereo WAV in the program that made it.
 
-**Project audio** lists the files in the song. Type part of a name in **Filter by name**
-to narrow the list. Clear the field if a new file seems to be missing. The count and
-estimated size at the foot of the list cover all the files, even when some are hidden.
+## Write music for a video
 
-Drag a name from the list into the arrangement to place another clip.
-Double-click a name to place it at the start marker.
-A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
-first clip, dragging from the list gives you the whole file again.
+Drop one video on the arrangement. It opens in a small window and keeps step with the song when you play, jump or
+loop. Drag its title to move the window and its corner to resize it.
+
+- **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
+- **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
+- The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
+- **Remove** takes the video out of the song. **Undo** brings it back.
+
+The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
+the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music
+under the picture, turn on **With the video** when you [export](export.md).
+
+## Listen before placing a clip
+
+Click a name in **Project audio**. The triangle below the list plays the file from the
+start. Click the square to stop. The slider changes only the preview volume. Turn on
+**Auto** to hear each file as you select it. With a file focused, use the up and down arrows.
+
+Type part of a name in **Filter by name**. Clear the field to see the full list.
+The count and size at the bottom still include hidden files.
+
+Drag a name onto the arrangement to reuse the whole recording, even if you trimmed the
+original clip. Double-click to add it at the start marker on an empty or new track.
+
+A blue bar marks files used by audio clips. **Remove unused** asks before clearing unused
+audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
+stay. This does not delete the originals on your computer.
+
+## Use the built-in sounds
+
+Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or **Drum loops**,
+to open it, or type a name or a style, such as "house", above the list.
+
+- Click a sound and press **Play preview** to hear it. With **Auto** on, it plays when you click it.
+- Drag it to a track, below the tracks, to a cell of the clip launcher or onto a sampler or
+  drum pad. Double-click it to place it at the start marker.
+- Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
+  list. Loops in minor stay minor, and drums have no key.
+
+A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+loop in again to get it at the new tempo.
+
+## Use your own sample folders
+
+Click **Sounds**, then **Add a folder…** below the list. The folder appears below the built-in groups with
+the folders in it. Only the names are read, so a large collection is there quickly, and nothing is copied into the
+song until you place a sound.
+
+- Listen, drag and double-click as with the built-in sounds. With **Auto** on, the up and down arrows play one
+  sound after the other.
+- If a file says its tempo, in its tags or in a name such as `Break 95 BPM.wav`, you hear it at the tempo of the
+  song, and in time with it while the song plays. A loop placed on a track
+  follows the tempo of the song too. Files over a minute play at their own tempo.
+- The field above the list searches the built-in sounds, your folders and **My sounds** at once. The names of folders
+  count too, so `packs kick` finds the kicks in **Packs**.
+- Click the star at the left of a chosen sound to find it under **Favourites**. **Used last** has the last fifty sounds
+  that you placed.
+- Click a sound under **My sounds** to put it on the track whose instrument or effects are open.
+- **…** beside a folder looks for new files or removes the folder from the list. Your files are never changed.
+
+Chrome and Edge remember the folder. After a restart they may ask again: click **Allow** beside it, or play one of its
+sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choose** beside the folder and choose it again
+before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
+once, in the companion's window. **Forget sound folders…** there takes it back.
+
+## Import MIDI
+
+Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
+with notes gets its own track. Open a clip to [edit its notes](notes.md).
+A song without clips takes over the tempo and time signature of the file, with all their changes.
+In a song with clips, the new notes follow your tempo.
+
+Each part gets the instrument of ours that is nearest to the one the file names, and a track
+without a name is called after it. Channel 10 plays the drum machine, where notes without a
+matching pad can be silent. A part without an instrument in the file starts with a synth. If the
+instrument changes within a track, the notes from there get a track of their own.
+
+Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
+pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
+the song, and lyrics go to the notes beside the song. Other controllers do not
+carry over. A song holds up to 200,000 notes.
+
+If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
+file](soundfonts.md) and the same line is on top of its sounds.
+Check the status line for anything left out.
+
+## Import from Ableton Live
+
+Choose **Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
+Session View, note clips, automation, your VST3 plugins and the closest effects and instruments.
+[From Ableton Live](ableton.md) explains the steps and what stays behind.
+
+## Import a REAPER project
+
+**Save a copy of the current song first.** Import replaces it and clears the old undo history.
+
+1. Open the project menu and choose **Import › Import REAPER project…**. Select one `.rpp`
+   file, optionally with its recordings, or a ZIP containing the project. You can also
+   drop the project and audio together or drop the folder that holds them.
+2. Check the list of recordings and import notes. Use **Add recordings** or
+   **Choose folder…** to supply missing files. Bloodline only looks among files you
+   provide. When two files match equally well, choose the right one separately.
+3. Click **Import** to replace your song or **Cancel** to keep it. Missing recordings
+   leave their clips out. If a file cannot be read, the preview returns so you can
+   replace it or choose to skip it.
+
+Folders become groups. A folder’s own clips go on a separate track in that group.
+Bloodline uses the chosen take, the initial tempo and the closest track colours.
+It trims overlapping clips and clips that run past the end of a recording.
+Playback rate, pitch changes, effects, MIDI and automation do not transfer.
+Render those parts to audio in REAPER first if you need their exact sound.
+
+Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
+deflated files and up to 512 MiB of expanded contents. For a larger collection,
+choose the project and then its audio folder.

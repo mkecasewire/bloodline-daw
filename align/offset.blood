@@ -1,0 +1,424 @@
+/// Where one recording starts within another, and how much faster one clock ran.
+///
+/// 1. Up to 64 pieces of the shorter recording, 4 s each, are compared with all of the other at about 4 kHz by
+///    correlating flattened spectra (generalised cross-correlation, Knapp and Carter 1976). Each keeps its best shifts.
+/// 2. The straight line of shift against time through the strongest agreeing shifts has the offset as its height and
+///    the drift as its slope.
+/// 3. The best few lines are compared window by window. One must fit clearly better than all others.
+/// 4. Short windows at the full rate, placed along that line, give the shift to a fraction of a frame, and a line
+///    through those the final answer.
+namespace align
+
+/// How the second recording fits the first: its frame `n` is the same moment as frame `offset + n * ratio` of the first.
+@derive(Copy, Show)
+pub struct Match {
+    /// Frames from the start of the first recording to the start of the second, negative if the second began earlier.
+    pub offset: f64
+    /// How many times its own length the second must last to stay with the first; 1 unless a drift was certain.
+    pub ratio: f64
+    /// How sure the match is, 0 to 1. Low if another place fits half as well.
+    pub confidence: f64
+    /// Whether the second has the opposite polarity.
+    pub flipped: bool
+}
+
+/// What came out of comparing two recordings.
+@derive(Copy, Show)
+pub enum Answer {
+    /// They share a moment, in this place and no other.
+    Fits(Match)
+    /// They fit about equally well in several places, as a loop does.
+    Several
+    /// They do not seem to share a moment.
+    Unlike
+}
+
+priv const COARSE_HZ: f64 = 4000.0
+priv const PIECE_S: f64 = 4.0
+priv const MOST_PIECES: u64 = 64
+priv const KEPT: u64 = 12
+/// Clocks that differ by more than this are not followed.
+priv const MOST_DRIFT: f64 = 0.0005
+/// How far a shift may be from the line, in coarse frames.
+priv const NEAR: f64 = 8.0
+/// Least evidence for a match: the sum over the pieces of (peak / noise) squared.
+priv const LEAST: f64 = 64.0
+/// Evidence that makes a match about two thirds sure.
+priv const PLENTY: f64 = 300.0
+/// Least sound that must be the same, in equal windows of half a second. Steady tones that differ stay under it.
+priv const LEAST_SAME: f64 = 0.1
+/// Least share of the sound that must agree on the place.
+priv const LEAST_SHARE: f64 = 0.9
+/// A place must have this many times the proof of any other. Loops stay near 1, music in the same tempo near 1.5.
+priv const CLEARLY: f64 = 1.7
+/// How many places are compared exactly.
+priv const PLACES: u64 = 8
+priv const SHORTEST_S: f64 = 0.25
+priv const FINE_S: f64 = 0.3
+priv const MOST_WINDOWS: u64 = 128
+
+/// A shift at a time, both in frames, how far it stands out and with which sign. `fit` is the part of the sound that is the
+/// same at an exact shift, 0 to 1, and `loud` how loud both are there.
+@derive(Copy)
+priv struct Shift { at: f64, by: f64, weight: f64, flipped: bool, fit: f64, loud: f64 }
+
+/// `by = offset + slope * at`, with the evidence for it.
+@derive(Copy)
+priv struct Line { offset: f64, slope: f64, score: f64 }
+
+/// Finds where the second recording belongs within the first, if there is one place that fits clearly better than any
+/// other. Level, tone, noise, rooms and polarity may differ. They must overlap by a quarter of a second or more; a few
+/// seconds are needed under heavy noise.
+pub fn line_up(left: [f32], right: [f32], second_left: [f32], second_right: [f32], rate: f64) -> Answer {
+    let .Some(a) = mono(left, right, rate, LONGEST_S) else { return .Unlike }
+    let .Some(b) = mono(second_left, second_right, rate, LONGEST_S) else { return .Unlike }
+    if std.num.min(a.len(), b.len()).to_f64() < SHORTEST_S * rate { return .Unlike }
+    if b.len() <= a.len() { return matched(a, b, rate) }
+    match matched(b, a, rate) {
+        .Fits(m) => .Fits(Match { offset: -m.offset / m.ratio, ratio: 1.0 / m.ratio, ..m })
+        other => other
+    }
+}
+
+/// The same for a second recording that is not the longer one.
+priv fn matched(a: [f32], b: [f32], rate: f64) -> Answer {
+    let step = std.f64.floor(rate / COARSE_HZ).to_u64()
+    let scale = step.to_f64()
+    let (x, y) = (thinned(a, step), thinned(b, step))
+    let line = Line { offset: 0.0, slope: 0.0, score: 0.0 }
+    let best = Proof { same: 0.0, share: 0.0 }
+    let rival = best
+    for l in places(coarse_shifts(x, y, rate / scale), y.len().to_f64()) {
+        let p = proof(x, y, rate / scale, l)
+        if p.same > best.same {
+            rival = best
+            best = p
+            line = l
+        } else if p.same > rival.same {
+            rival = p
+        }
+    }
+    if line.score < LEAST || best.same < LEAST_SAME || best.share < LEAST_SHARE { return .Unlike }
+    if best.same < CLEARLY * rival.same { return if rival.share < LEAST_SHARE { .Unlike } else { .Several } }
+    let fine = fine_shifts(a, b, rate, Line { offset: line.offset * scale, ..line })
+    let .Some(exact) = settled(fine) else { return .Unlike }
+    let (up, down) = (0.0f64, 0.0f64)
+    for s in fine { if s.flipped { down += s.weight } else { up += s.weight } }
+    let strength = 1.0 - std.f64.exp(-line.score / PLENTY)
+    let alone = 1.0 - rival.same / best.same
+    .Fits(Match { offset: exact.offset, ratio: 1.0 + exact.slope, confidence: strength * alone, flipped: down > up })
+}
+
+/// Every `step`th frame, after a low-pass.
+priv fn thinned(x: [f32], step: u64) -> Vec<f32> {
+    let half = 6 * step
+    let taps: Vec<f32> = Vec.with_capacity(2 * half + 1)
+    for i in 0..=2 * half {
+        let t = i.to_f64() - half.to_f64()
+        let phase = std.f64.PI * 0.85 * t / step.to_f64()
+        let sinc = if i == half { 1.0 } else { std.f64.sin(phase) / phase }
+        let window = 0.5 + 0.5 * std.f64.cos(std.f64.PI * t / (half + 1).to_f64())
+        taps.push((sinc * window * 0.85 / step.to_f64()).to_f32())
+    }
+    let out: Vec<f32> = Vec.with_capacity(x.len() / step + 1)
+    let at: u64 = 0
+    while at < x.len() {
+        let first = if at < half { half - at } else { 0 }
+        let last = std.num.min(2 * half + 1, x.len() + half - at)
+        let sum: f32 = 0.0
+        for i in first..last { sum += taps[i] * x[at + i - half] }
+        out.push(sum)
+        at += step
+    }
+    out
+}
+
+/// The best shifts of each piece of `b` against all of `a`, piece by piece.
+priv fn coarse_shifts(a: [f32], b: [f32], rate: f64) -> Vec<Vec<Shift>> {
+    let size = std.num.min(b.len(), (PIECE_S * rate).to_u64())
+    let n = power_of_two(2 * size)
+    let hop = n - size
+    let low = std.f64.ceil(80.0 * n.to_f64() / rate).to_u64()
+    let high = (0.42 * n.to_f64()).to_u64()
+    let blocks: Vec<Bins> = []
+    let starts: Vec<i64> = []
+    let start = -(size.to_i64())
+    while start < a.len().to_i64() {
+        let block = spectrum(a, start, n, n, false)
+        if level_out(mut block, low, high) {
+            blocks.push(move block)
+            starts.push(start)
+        }
+        start += hop.to_i64()
+    }
+    let found: Vec<Vec<Shift>> = []
+    let froms: Vec<u64> = []
+    let pieces: Vec<Bins> = []
+    let count = std.num.min(MOST_PIECES, (b.len() + size - 1) / size)
+    for p in 0..count {
+        let from = if count == 1 { 0 } else { p * (b.len() - size) / (count - 1) }
+        let piece = spectrum(b, from.to_i64(), size, n, false)
+        if level_out(mut piece, low, high) {
+            froms.push(from)
+            pieces.push(move piece)
+        }
+    }
+    let p: u64 = 0
+    while p < pieces.len() {
+        // Two pieces share a transform: one in the real part of the result, the other in the imaginary part.
+        let two = p + 1 < pieces.len()
+        let w = Bins { re: pieces[p].re.clone(), im: pieces[p].im.clone() }
+        if two {
+            for k in 0..n {
+                w.re[k] += pieces[p + 1].im[k]
+                w.im[k] -= pieces[p + 1].re[k]
+            }
+        }
+        let first = Best.new()
+        let second = Best.new()
+        let z = Bins { re: Vec.filled(n, 0.0f32), im: Vec.filled(n, 0.0f32) }
+        for j in 0..blocks.len() {
+            let block = blocks[j]
+            for k in 0..n {
+                z.re[k] = block.re[k] * w.re[k] + block.im[k] * w.im[k]
+                z.im[k] = block.re[k] * w.im[k] - block.im[k] * w.re[k]
+            }
+            audio.fft_radix2_inplace(mut z.re, mut z.im, n)
+            first.add(z.re, 1.0, hop, starts[j] - froms[p].to_i64())
+            if two { second.add(z.im, -1.0, hop, starts[j] - froms[p + 1].to_i64()) }
+        }
+        let middle = 0.5 * size.to_f64()
+        found.push(first.shifts(froms[p].to_f64() + middle))
+        if two { found.push(second.shifts(froms[p + 1].to_f64() + middle)) }
+        p += 2
+    }
+    found
+}
+
+/// The highest separate peaks of one piece, with the power of everything seen.
+priv struct Best { tops: Vec<Shift>, least: f32, power: f64, seen: u64 }
+
+priv fn Best.new() -> Best { Best { tops: [], least: 0.0, power: 0.0, seen: 0 } }
+
+/// Takes in `count` fits, the first of them for a shift of `from`.
+priv fn Best.add(mut b: Best, fits: [f32], sign: f32, count: u64, from: i64) {
+    for k in 0..count {
+        let v = fits[k].abs()
+        b.power += (v * v).to_f64()
+        if v <= b.least || (k > 0 && fits[k - 1].abs() > v) || (k + 1 < count && fits[k + 1].abs() > v) { continue }
+        let new = Shift { at: 0.0, by: (from + k.to_i64()).to_f64(), weight: v.to_f64(), flipped: fits[k] * sign < 0.0, fit: 0.0, loud: 0.0 }
+        // A neighbour of a kept peak replaces it or is dropped; otherwise the lowest one goes.
+        let place = b.tops.len()
+        for i in 0..b.tops.len() { if (b.tops[i].by - new.by).abs() <= NEAR { place = i } }
+        if place < b.tops.len() {
+            if b.tops[place].weight < new.weight { b.tops[place] = new }
+        } else if b.tops.len() < KEPT {
+            b.tops.push(new)
+        } else {
+            place = 0
+            for i in 1..KEPT { if b.tops[i].weight < b.tops[place].weight { place = i } }
+            b.tops[place] = new
+        }
+        if b.tops.len() == KEPT {
+            let least = b.tops[0].weight
+            for t in b.tops { least = std.f64.min(least, t.weight) }
+            b.least = least.to_f32()
+        }
+    }
+    b.seen += count
+}
+
+/// The peaks, measured against the noise around them.
+priv fn Best.shifts(b: Best, at: f64) -> Vec<Shift> {
+    let noise = std.f64.sqrt(b.power / std.num.max(1, b.seen).to_f64())
+    let out: Vec<Shift> = []
+    if noise > 0.0 { for t in b.tops { out.push(Shift { at, weight: t.weight / noise, ..t }) } }
+    out
+}
+
+/// The strongest shift of a piece that is near the line.
+priv fn on_line(piece: [Shift], line: Line) -> Option<Shift> {
+    let best: Option<Shift> = .None
+    for s in piece {
+        if (s.by - line.offset - line.slope * s.at).abs() > NEAR { continue }
+        let more = match best { .Some(b) => s.weight > b.weight, .None => true }
+        if more { best = .Some(s) }
+    }
+    best
+}
+
+/// The lines with the most evidence, best first, none beside another.
+priv fn places(pieces: [Vec<Shift>], length: f64) -> Vec<Line> {
+    let slopes = std.f64.ceil(MOST_DRIFT * length / NEAR).to_i64()
+    let lines: Vec<Line> = []
+    for piece in pieces {
+        for anchor in piece {
+            let best = Line { offset: anchor.by, slope: 0.0, score: 0.0 }
+            for i in -slopes..=slopes {
+                let slope = if slopes == 0 { 0.0 } else { MOST_DRIFT * i.to_f64() / slopes.to_f64() }
+                let line = Line { offset: anchor.by - slope * anchor.at, slope, score: 0.0 }
+                for other in pieces { if on_line(other, line) is .Some(s) { line.score += s.weight * s.weight } }
+                if line.score > best.score { best = line }
+            }
+            lines.push(best)
+        }
+    }
+    let out: Vec<Line> = []
+    let half = 0.5 * length
+    while out.len() < PLACES {
+        let best = Line { offset: 0.0, slope: 0.0, score: 0.0 }
+        for l in lines {
+            let beside = false
+            for o in out { if (l.offset + l.slope * half - o.offset - o.slope * half).abs() <= 5.0 * NEAR { beside = true } }
+            if !beside && l.score > best.score { best = l }
+        }
+        if best.score <= 0.0 { break }
+        out.push(best)
+    }
+    for l in mut out {
+        let agreeing: Vec<Shift> = []
+        for piece in pieces { if on_line(piece, l) is .Some(s) { agreeing.push(s) } }
+        l = Line { score: l.score, ..through(agreeing) }
+    }
+    out
+}
+
+/// The straight line nearest to the shifts, level if they do not prove a slope. Its score is the typical distance.
+priv fn through(shifts: [Shift]) -> Line {
+    let (sum, at, by) = (0.0f64, 0.0f64, 0.0f64)
+    for s in shifts {
+        sum += s.weight
+        at += s.weight * s.at
+        by += s.weight * s.by
+    }
+    if !(sum > 0.0) { return Line { offset: 0.0, slope: 0.0, score: 0.0 } }
+    at /= sum
+    by /= sum
+    let (spread, both) = (0.0f64, 0.0f64)
+    for s in shifts {
+        spread += s.weight * (s.at - at) * (s.at - at)
+        both += s.weight * (s.at - at) * (s.by - by)
+    }
+    let slope = if spread > 0.0 { both / spread } else { 0.0 }
+    let errors = 0.0
+    for s in shifts {
+        let e = s.by - by - slope * (s.at - at)
+        errors += s.weight * e * e
+    }
+    // Three standard errors, from at least four shifts.
+    let free = shifts.len().to_f64() - 2.0
+    if free < 2.0 || slope * slope * spread <= 9.0 * errors / free { slope = 0.0 }
+    Line { offset: by - slope * at, slope, score: std.f64.sqrt(errors / sum) }
+}
+
+/// The power of a spectrum.
+priv fn strength(b: Bins) -> f64 {
+    let sum = 0.0f64
+    for k in 0..b.re.len() { sum += (b.re[k] * b.re[k] + b.im[k] * b.im[k]).to_f64() }
+    sum
+}
+
+/// How well two recordings fit in one place.
+@derive(Copy)
+priv struct Proof {
+    /// The sound that is the same: 1 for each window that is equal, less for one with noise or a room.
+    same: f64
+    /// How much of all that sounds agrees on the exact place, 0 to 1.
+    share: f64
+}
+
+/// Compares the recordings window by window along a line.
+priv fn proof(a: [f32], b: [f32], rate: f64, line: Line) -> Proof {
+    let shifts = fine_shifts(a, b, rate, line)
+    let .Some(exact) = settled(shifts) else { return Proof { same: 0.0, share: 0.0 } }
+    let (up, down, agree, all) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for s in shifts {
+        all += s.loud
+        if (s.by - exact.offset - exact.slope * s.at).abs() > 1.5 { continue }
+        agree += s.loud
+        if s.flipped { down += s.fit * s.fit } else { up += s.fit * s.fit }
+    }
+    Proof { same: std.f64.max(up, down), share: if all > 0.0 { agree / all } else { 0.0 } }
+}
+
+/// Exact shifts, in frames of the full rate, of short windows along a line that is right within `NEAR` coarse frames.
+priv fn fine_shifts(a: [f32], b: [f32], rate: f64, line: Line) -> Vec<Shift> {
+    let out: Vec<Shift> = []
+    let n = power_of_two((FINE_S * rate).to_u64())
+    let size = n.to_f64()
+    let reach = std.num.min(n / 4, std.f64.ceil(NEAR * rate / COARSE_HZ).to_u64())
+    let from = std.f64.max(0.0, -line.offset)
+    let to = std.f64.min(b.len().to_f64(), a.len().to_f64() - line.offset)
+    if !(to > from) { return out }
+    let count = std.f64.clamp(std.f64.floor((to - from) / size), 1.0, MOST_WINDOWS.to_f64())
+    let low = std.f64.ceil(80.0 * size / rate).to_u64()
+    let high = (std.f64.min(0.45, 16000.0 / rate) * size).to_u64()
+    for i in 0..count.to_u64() {
+        let middle = from + (to - from) * (i.to_f64() + 0.5) / count
+        let start = std.f64.round(middle - 0.5 * size).to_i64()
+        let shift = std.f64.round(line.offset + line.slope * middle).to_i64()
+        let x = spectrum(a, start + shift, n, n, true)
+        let y = spectrum(b, start, n, n, true)
+        let loud = std.f64.sqrt(strength(x) * strength(y))
+        if !level_out(mut x, low, high) || !level_out(mut y, low, high) { continue }
+        let re: Vec<f32> = Vec.with_capacity(n / 2 + 1)
+        let im: Vec<f32> = Vec.with_capacity(n / 2 + 1)
+        for k in 0..=n / 2 {
+            re.push(x.re[k] * y.re[k] + x.im[k] * y.im[k])
+            im.push(x.im[k] * y.re[k] - x.re[k] * y.im[k])
+        }
+        let .Some(found) = peak(re, im, reach) else { continue }
+        let fit = std.f64.min(1.0, found.fit / (2 * (high - low)).to_f64())
+        out.push(Shift { at: middle, by: shift.to_f64() + found.by, fit, loud, ..found })
+    }
+    out
+}
+
+/// The highest or lowest point of the correlation with this cross-spectrum, up to `reach` frames either way.
+priv fn peak(re: [f32], im: [f32], reach: u64) -> Option<Shift> {
+    let n = 2 * (re.len() - 1)
+    let fr: Vec<f32> = Vec.filled(n, 0.0)
+    let fi: Vec<f32> = Vec.filled(n, 0.0)
+    for k in 0..=n / 2 {
+        // The conjugate, so that a forward transform inverts.
+        fr[k] = re[k]
+        fi[k] = -im[k]
+        if k > 0 && k < n / 2 {
+            fr[n - k] = re[k]
+            fi[n - k] = im[k]
+        }
+    }
+    audio.fft_radix2_inplace(mut fr, mut fi, n)
+    let (best, power) = (0i64, 0.0f64)
+    for i in 0..=2 * reach {
+        let v = fr[(n + i - reach) % n]
+        power += (v * v).to_f64()
+        if v.abs() > fr[(n.to_i64() + best).to_u64() % n].abs() { best = i.to_i64() - reach.to_i64() }
+    }
+    let top = fr[(n.to_i64() + best).to_u64() % n].to_f64()
+    if !(power > 0.0) { return .None }
+    let flipped = top < 0.0
+    let sign: f32 = if flipped { -1.0 } else { 1.0 }
+    let (far, at) = (reach.to_f64(), best.to_f64())
+    let by = summit([x * sign for x in re], [x * sign for x in im], at, -far, far)
+    .Some(Shift { at: 0.0, by, weight: top.abs() / std.f64.sqrt(power / (2 * reach + 1).to_f64()), flipped, fit: top.abs(), loud: 0.0 })
+}
+
+/// A line through the shifts that agree with each other.
+priv fn settled(shifts: [Shift]) -> Option<Line> {
+    if shifts.is_empty() { return .None }
+    let kept = shifts.to_vec()
+    let line = through(kept)
+    for _ in 0..12 {
+        // The typical distance shrinks as the worst ones go; a twentieth of a frame is as good as exact.
+        let distances: Vec<f64> = [(s.by - line.offset - line.slope * s.at).abs() for s in kept]
+        distances.sort()
+        let limit = std.f64.max(0.05, 4.0 * distances[distances.len() / 2])
+        let next: Vec<Shift> = []
+        for s in shifts { if (s.by - line.offset - line.slope * s.at).abs() <= limit { next.push(s) } }
+        if next.is_empty() { break }
+        kept = move next
+        line = through(kept)
+    }
+    .Some(line)
+}

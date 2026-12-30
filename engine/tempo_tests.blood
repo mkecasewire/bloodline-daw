@@ -1,0 +1,91 @@
+/// The metronome and effects through changes of the tempo and the time signature.
+namespace engine
+
+// 120, then 60 from beat 8, up to 120 again at beat 16, and 90 from beat 24. Bars of 4, of 3 from beat 8, of 5 from beat 14.
+priv fn changing(tracks: [f64]) -> Vec<f64> {
+    let words = plan(tracks, [])
+    for w in [3.0f64, 2.0, 8.0, 60.0, 0.0, 16.0, 120.0, 1.0, 24.0, 90.0, 0.0, 8.0, 3.0, 14.0, 5.0] { words.push(w) }
+    words[14] = 16.0
+    words
+}
+
+test "beats and seconds agree with the table that session/tempo_tests.blood uses" {
+    let .Ok(p) = read_plan(changing([]), 48000.0) else { assert false; return }
+    let table: [(f64, f64); 8] = [
+        (0.0, 0.0), (3.0, 1.5), (8.0, 4.0), (12.0, 7.243720864865315), (16.0, 9.545177444479562)
+        (20.0, 11.545177444479562), (24.0, 13.545177444479562), (27.0, 15.545177444479562)
+    ]
+    for (beat, second) in table {
+        assert (beat_at(p.paces, second, 1.0).0 - beat).abs() < 1.0e-9
+        assert song_beat_frame(p.paces, beat, 48000.0) == (second * 48000.0 + 0.5).to_u64()
+    }
+    assert (beat_at(p.paces, 7.243720864865315, 1.0).1 - 90.0).abs() < 1.0e-9
+}
+
+test "clicks fall on exact frames through a ramp, higher on the first beat of each bar" {
+    let words = changing([1.0])
+    words[3] = 1.0
+    words[23] = 0.0
+    for size in [128u64, 333] {
+        let e = open()
+        let rate = e.rate
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, (16.0 * rate).to_u64(), size)
+        let accents: Vec<u64> = []
+        for beat in 0..27u64 {
+            let b = beat.to_f64()
+            let second = if beat <= 8 { b / 2.0 } else if beat <= 16 { 4.0 + 8.0 * std.f64.ln(1.0 + (b - 8.0) / 8.0) } else if beat <= 24 {
+                4.0 + 8.0 * std.f64.ln(2.0) + (b - 16.0) / 2.0
+            } else { 8.0 + 8.0 * std.f64.ln(2.0) + (b - 24.0) / 1.5 }
+            let at = (second * rate + 0.5).to_u64()
+            if at > 0 { assert silent(l[at - 100..at]) }
+            assert l[at] == 0.0 && l[at + 1] > 0.1
+            let crossings: u64 = 0
+            for i in at + 1..at + 80 { if (l[i] > 0.0) != (l[i + 1] > 0.0) { crossings += 1 } }
+            if crossings >= 30 { accents.push(beat) }
+        }
+        assert accents == [0, 4, 8, 11, 14, 19, 24]
+    }
+}
+
+test "a count-in keeps the tempo and the bar of the place it leads to" {
+    let e = open()
+    let rate = e.rate
+    assert e.set_plan(changing([1.0])) == PLAN_OK
+    assert e.count_in(4.0, 3) == (3.0 * rate).to_u32()
+    let (l, _) = render(mut e, (3.0 * rate).to_u64(), 128)
+    for beat in 0..3u64 {
+        let at = beat * rate.to_u64()
+        assert l[at] == 0.0 && l[at + 1] > 0.1
+    }
+}
+
+test "a table of changes that makes no sense is refused" {
+    let good = changing([1.0])
+    let at = good.len() - 15
+    // Each row puts one wrong value into the table.
+    for (i, value) in [
+        (2u64, 0.0f64), (2, std.f64.NAN), (5, 8.0), (3, 0.0), (3, std.f64.INFINITY)
+        (4, 2.0), (8, 1.0e7), (11, 0.0), (11, 8.5), (12, 0.0), (13, 8.0), (14, 65.0)
+    ] {
+        let bad = good.clone()
+        bad[at + i] = value
+        let e = open()
+        assert e.set_plan(bad) == PLAN_HEADER
+    }
+    // Counts that do not match the words.
+    for (i, value) in [(0u64, 0.0f64), (0, 1.5), (0, 1001.0), (1, 1.0)] {
+        let bad = good.clone()
+        bad[at + i] = value
+        let e = open()
+        assert e.set_plan(bad) == PLAN_LENGTH
+    }
+    let e = open()
+    assert e.set_plan(good[..good.len() - 1]) == PLAN_LENGTH
+    let bare = plan([1.0], [])
+    for w in [0.0f64, 0.0] { bare.push(w) }
+    bare[14] = 3.0
+    let e2 = open()
+    assert e2.set_plan(bare) == PLAN_HEADER
+}

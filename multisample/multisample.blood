@@ -1,2 +1,247 @@
 /// Reads sampled instruments from SFZ and SF2 files, and tells which recording a note plays.
+///
+/// Both formats become the same model: a list of zones. It holds no sound. Settings that this reader does
+/// not use are counted and returned beside the instrument.
 namespace multisample
+
+priv const MAX_ZONES: u64 = 16_384
+/// How many zones one key press may sound at once.
+pub const MAX_HITS: u64 = 32
+
+/// How a zone repeats a part of its recording.
+@derive(Copy, Eq, Show)
+pub enum LoopKind {
+    /// Plays to the end, or until the key is released.
+    Off
+    /// Plays to the end whatever the key does, as drums do.
+    OneShot
+    /// Repeats, also during the release.
+    Always
+    /// Repeats until the key is released, then plays on to the end.
+    UntilRelease
+    /// Repeats always if the recording's own file holds a loop, and otherwise plays once.
+    FromFile
+}
+
+/// Times in seconds and a sustain level from 0 to 1. For the level, `decay` and `release` are the time to
+/// fall by 60 dB, as in the synth. For a filter they are the time from 1 to 0 in a straight line.
+@derive(Copy, Eq, Show)
+pub struct Envelope {
+    pub delay: f64 = 0.0
+    pub attack: f64 = 0.0
+    pub hold: f64 = 0.0
+    pub decay: f64 = 0.0
+    pub sustain: f64 = 1.0
+    pub release: f64 = 0.0
+}
+
+/// A filter.
+@derive(Eq, Show)
+pub struct Filter {
+    pub kind: FilterKind = .Low2
+    /// In Hz.
+    pub cutoff: f64
+    /// Height of the peak at the cutoff, in dB.
+    pub resonance: f64 = 0.0
+    /// How far the envelope moves the cutoff at its peak, in cents.
+    pub depth: f64 = 0.0
+    pub envelope: Envelope = Envelope {}
+    /// Cents per key, counted from `key_center`.
+    pub key_track: f64 = 0.0
+    pub key_center: f64 = 60.0
+    /// Cents that the loudest note adds.
+    pub velocity: f64 = 0.0
+}
+
+/// One recording and the notes that play it. Places in the recording are frames from its beginning, and
+/// each end is the first frame that is not played.
+@derive(Eq, Show)
+pub struct Zone {
+    /// Index into `Instrument.recordings`.
+    pub recording: u64 = 0
+    pub key_low: u8 = 0
+    pub key_high: u8 = 127
+    pub velocity_low: u8 = 0
+    pub velocity_high: u8 = 127
+    /// The key that plays the recording at its own pitch, before `tune`. It can lie off the keyboard.
+    pub root: f64 = 60.0
+    /// In cents.
+    pub tune: f64 = 0.0
+    /// Cents per key. 0 plays every key at the same pitch.
+    pub key_track: f64 = 100.0
+    pub start: u64 = 0
+    /// `None` is the end of the recording.
+    pub end: Option<u64> = .None
+    pub loop_kind: LoopKind = .Off
+    /// `None` is the loop in the recording's own file, or else all of the recording.
+    pub loop_start: Option<u64> = .None
+    pub loop_end: Option<u64> = .None
+    /// Linear, without the effect of velocity.
+    pub gain: f64 = 1.0
+    /// -1 is left, 1 is right.
+    pub pan: f64 = 0.0
+    /// 1 makes the level follow velocity in full, 0 not at all. Below 0, soft notes are the loud ones.
+    pub velocity_depth: f64 = 1.0
+    /// The power of velocity that the level follows.
+    pub velocity_curve: f64 = 2.0
+    pub amp: Envelope = Envelope {}
+    pub filter: Option<Filter> = .None
+    /// 0 is no group.
+    pub group: i64 = 0
+    /// A new note in this group stops this zone. 0 is none. See `stops`.
+    pub stopped_by: i64 = 0
+    /// The zone plays in turn `round_place` of every `round_length`, counted from 0.
+    pub round_length: u64 = 1
+    pub round_place: u64 = 0
+    /// The zone plays when the random number is at least the first and below the second.
+    pub random_low: f64 = 0.0
+    pub random_high: f64 = 1.0
+    pub trigger: Trigger = .Attack
+    /// For a sound on release: dB that it loses for each second the key was down.
+    pub release_loss: f64 = 0.0
+    /// It only plays after one of these keys was pressed, from the first to the last.
+    pub style: Option<(u8, u8)> = .None
+    /// It only plays while this key is down.
+    pub held_key: Option<u8> = .None
+    /// Where the pitch wheel goes, in cents.
+    pub bend_up: f64 = 200.0
+    pub bend_down: f64 = -200.0
+    /// How far the envelope moves the pitch at its peak, in cents.
+    pub pitch_depth: f64 = 0.0
+    pub pitch_envelope: Envelope = Envelope {}
+    pub lfos: Vec<Lfo> = []
+    pub routes: Vec<Route> = []
+    pub gates: Vec<Gate> = []
+}
+
+/// Where a recording is.
+@derive(Eq)
+pub enum Source {
+    /// A path below the instrument's folder, with `/` between its parts.
+    File { path: str }
+    /// In the SF2 file itself. Read it with `read_samples`.
+    Inside { samples: Samples }
+}
+
+/// A recording that at least one zone plays.
+@derive(Eq)
+pub struct Recording { pub name: str, pub source: Source }
+
+/// A readable instrument.
+@derive(Eq)
+pub struct Instrument { pub zones: Vec<Zone> = [], pub recordings: Vec<Recording> = [], pub choices: Choices = Choices {} }
+
+/// A setting that was not used, and how often it appears. Digits in a name are written as `N`.
+@derive(Eq, Show)
+pub struct LeftOut { pub name: str, pub uses: u64 }
+
+/// An instrument and what is missing from it, the most frequent first.
+pub struct Loaded { pub instrument: Instrument, pub left_out: Vec<LeftOut> }
+
+/// Why a file cannot be read.
+@derive(Copy, Eq, Show)
+pub enum Error { NotSf2, Compressed, Truncated, Damaged, Limit, Empty, NoPreset }
+
+/// Explains a failure to the user.
+pub fn Error.reason(error: Error) -> str {
+    match error {
+        .NotSf2 => "This is not an SF2 file of version 2."
+        .Compressed => "The recordings in this file are compressed (SF3). Only SF2 can be read."
+        .Truncated => "The file ends too early. It may not have been copied completely."
+        .Damaged => "The file is damaged: its parts do not fit together."
+        .Limit => "The instrument is too large to read."
+        .Empty => "The instrument has no zones that a key can play."
+        .NoPreset => "The file has no instrument with this number."
+    }
+}
+
+/// A zone that sounds.
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    /// Index into `Instrument.zones`.
+    pub zone: u64 = 0
+    /// 1 plays the recording at its own pitch. Multiply by the recording's sample rate over the output's.
+    pub speed: f64 = 1.0
+    /// Linear, with the effect of velocity.
+    pub gain: f64 = 0.0
+}
+
+/// The first `count` of `hits` sound. `missed` more would have, but there was no room.
+pub struct Chosen {
+    pub hits: [Hit; 32] = [Hit {}; 32]
+    pub count: u64 = 0
+    pub missed: u64 = 0
+}
+
+/// The zones that sound for a key press. Allocates nothing.
+///
+/// `turn` is how often this key was pressed before; the caller counts, so that a song always sounds the same.
+/// `random` is from 0 up to 1.
+pub fn choose(instrument: Instrument, key: u8, velocity: u8, turn: u64, random: f64) -> Chosen {
+    choose_now(instrument, key, velocity, turn, random, Moment {})
+}
+
+/// The same for a certain moment: a key that goes up, or one pressed while others are down.
+pub fn choose_now(instrument: Instrument, key: u8, velocity: u8, turn: u64, random: f64, moment: Moment) -> Chosen {
+    let chosen = Chosen {}
+    if key > 127 || velocity == 0 || velocity > 127 { return chosen }
+    // Written so that NaN becomes 0.
+    let chance = if random >= 1.0 { 1.0 - std.f64.EPSILON } else if random > 0.0 { random } else { 0.0 }
+    for i in 0..instrument.zones.len() {
+        let z: view Zone = instrument.zones[i]
+        if key < z.key_low || key > z.key_high || velocity < z.velocity_low || velocity > z.velocity_high { continue }
+        if turn % std.num.max(1, z.round_length) != z.round_place { continue }
+        if chance < z.random_low || chance >= z.random_high { continue }
+        if !fits(z, moment) { continue }
+        if chosen.count == MAX_HITS {
+            chosen.missed += 1
+            continue
+        }
+        let cents = (key.to_f64() - z.root) * z.key_track + z.tune
+        let level = std.f64.pow(velocity.to_f64() / 127.0, z.velocity_curve)
+        let follow = if z.velocity_depth >= 0.0 { 1.0 - z.velocity_depth * (1.0 - level) } else { 1.0 + z.velocity_depth * level }
+        chosen.hits[chosen.count] = Hit {
+            zone: i
+            // Ten octaves either way.
+            speed: std.f64.exp2(std.f64.min(std.f64.max(cents, -12000.0), 12000.0) / 1200.0)
+            gain: z.gain * follow
+        }
+        chosen.count += 1
+    }
+    chosen
+}
+
+/// Whether starting `new` stops `old`, which an earlier key press started. The zones of one key press never
+/// stop each other.
+pub fn stops(new: Zone, old: Zone) -> bool { new.group != 0 && new.group == old.stopped_by }
+
+/// Counts what was left out.
+struct Tally { uses: Map<str, u64> = Map.new<str, u64>() }
+
+priv const MAX_NAMES: u64 = 500
+priv const MAX_NAME: u64 = 40
+
+fn Tally.add(mut t: Tally, name: str) {
+    let short = ""
+    let in_number = false
+    for c in name.chars() {
+        let digit = c >= 48 && c <= 57
+        if !digit { short.push_scalar(c) } else if !in_number { short.push("N") }
+        in_number = digit
+        if short.len() >= MAX_NAME { break }
+    }
+    if !t.uses.contains(short) && t.uses.len() >= MAX_NAMES { short = "other settings" }
+    let uses = t.uses.lookup(short) ?? 0
+    t.uses.insert(move short, uses + 1)
+}
+
+fn Tally.list(t: Tally) -> Vec<LeftOut> {
+    let all: Vec<LeftOut> = []
+    t.uses.for_each { name, uses => all.push(LeftOut { name: name.clone(), uses }) }
+    all.sort_by { a, b => b.uses.cmp(a.uses) }
+    all
+}
+
+priv fn limit(x: f64, low: f64, high: f64) -> f64 { std.f64.clamp(x, low, high) }
+
+priv fn from_db(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }

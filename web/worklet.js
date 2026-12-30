@@ -1,7 +1,16 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { HeardInputs } from './heard-inputs.js'
+import { createLoad } from './load.js'
+import { BusStream, PlayedStream } from './played-stream.js'
+import { warmUp } from './warm.js'
+import { alloc, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
+// Of `bl_launch`: ask again before the next block.
+const LATER = 2
+// The highest level of `bl_shed`.
+const SHED_MAX = 8
 
 class Player extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
@@ -9,8 +18,34 @@ class Player extends AudioWorkletProcessor {
     this.failed = false
     // Number of the last transport command, echoed so the page can ignore reports from before it.
     this.seq = 0
+    this.count = null
+    // Launches that wait for the next block, in order.
+    this.launches = []
     this.elapsed = 0
+    // The frame of the context that the engine renders next.
+    this.next = 0
+    // The tempo of a row in the launcher, as last reported.
+    this.pace = 0
     this.quiet = true
+    // Messages about samples that still have to be carried out, in order.
+    this.incoming = []
+    this.measuring = false
+    // The effect the page looks at, or 0.
+    this.watching = 0
+    this.load = createLoad(sampleRate)
+    // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
+    this.level = 0
+    // The instrument in the companion that is played by hand.
+    this.played = null
+    // Device id to how late sound comes back to its place, and to the stream that brings it.
+    this.reach = new Map()
+    this.buses = new Map()
+    // The last message about the wheels.
+    this.wheels = null
+    // The track whose keys go through effects on notes, or 0.
+    this.turned = 0
+    // How many outlets of the engine are on.
+    this.outlets = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -20,7 +55,15 @@ class Player extends AudioWorkletProcessor {
       }
     }
     try {
-      this.engine = new Engine(new WebAssembly.Module(processorOptions.wasm), sampleRate)
+      const module = new WebAssembly.Module(processorOptions.wasm)
+      this.engine = new Engine(module, sampleRate)
+      this.heard = new HeardInputs(this.engine)
+      try {
+        warmUp(module, sampleRate)
+      } catch {
+        // It only saves time later.
+      }
+      this.launchPtr = alloc(this.engine.x, 16)
     } catch (error) {
       this.fail(error)
     }
@@ -38,54 +81,293 @@ class Player extends AudioWorkletProcessor {
         const code = this.engine.plan(message.words)
         if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
         else if (code) this.port.postMessage({ type: 'refused', code })
+        else if (message.waitForRooms) this.roomWait = message.serial
         return
       }
+      case 'roomsReady':
+        if (this.roomWait === message.serial) this.roomWait = undefined
+        return
       case 'begin':
-        return this.answer(this.engine.begin(message.id, message.channels, message.frames))
       case 'write':
-        return this.answer(this.engine.write(message.id, message.at, message.parts))
       case 'drop':
-        x.bl_sample_drop(handle, message.id)
+        this.incoming.push(message)
+        // During playback `process` takes them one by one: Firefox delivers every waiting message before it renders
+        // again, and a long file would keep it from doing so.
+        if (!x.bl_playing(handle)) while (this.incoming.length) this.takeIn()
+        return
+      case 'measure':
+        this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
+        this.report()
+        return
+      case 'watch':
+        this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
+        this.report()
+        return
+      case 'hear':
+        this.heard.set(message.inputs)
+        this.quiet = false
+        return
+      case 'clicks':
+        x.bl_click(handle, message.level, message.sound, message.parts, message.song)
+        return
+      case 'outlets':
+        message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
+        for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
+        this.outlets = message.sources.length
+        return
+      case 'skipLate':
+        x.bl_skip_late(handle, message.on)
+        return
+      case 'reach': {
+        const reach = new Map(message.list.map(({ device, frames }) => [device, frames]))
+        for (const device of this.reach.keys()) if (!reach.has(device)) this.closeBus(device), x.bl_outside(handle, device, 0, false)
+        for (const [device, frames] of reach) x.bl_outside(handle, device, frames, this.buses.has(device))
+        this.reach = reach
+        return
+      }
+      case 'openBus': {
+        const { device } = message
+        const late = (times) => this.port.postMessage({ type: 'late', device, times })
+        this.closeBus(device)
+        this.buses.set(device, new BusStream({ ...message, rate: sampleRate, late }))
+        x.bl_outside(handle, device, this.reach.get(device) ?? 0, true)
+        return
+      }
+      case 'streamLanes': {
+        const { track, device, lanes } = message
+        const bus = this.buses.get(device)
+        if (bus) bus.moves = lanes
+        if (track && this.played?.track === track) this.played.stream.lanes = lanes
+        return
+      }
+      case 'closeBus':
+        this.closeBus(message.device)
+        return
+      case 'live':
+        // Heard in the block that comes next.
+        if (this.turned === message.track) x.bl_note_key(handle, message.pitch, message.velocity, message.on)
+        else this.key(message.track, message.pitch, message.velocity, message.on)
+        return
+      case 'noteEffects':
+        // Keys that came before this message still go the old way.
+        this.turn(1)
+        if (this.turned !== message.track) this.changeEffects(new Float64Array(0))
+        this.changeEffects(message.words)
+        this.turned = message.words.length ? message.track : 0
+        return
+      case 'played':
+        this.endPlayed()
+        this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
+        this.turnPlayed()
+        this.quiet = false
+        return
+      case 'wheels': {
+        const { track, bend, modulation, pressure } = message
+        // Do not let a bad id wrap to another track at the u32 boundary.
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation) && Number.isFinite(pressure)) {
+          x.bl_wheels(handle, track, bend, modulation, pressure)
+          this.wheels = message
+          this.turnPlayed()
+        }
+        return
+      }
+      case 'launch':
+        this.launches.push(message)
+        return
+      case 'count':
+        this.dropLaunches()
+        if (this.count) this.answerCount(-1)
+        this.count = message
         return
       case 'play':
         x.bl_play(handle, message.at)
         break
       case 'stop':
+        // A second stop silences what still sounds.
+        if (!x.bl_playing(handle)) this.endPlayed()
         x.bl_stop(handle)
         break
       case 'seek':
         x.bl_seek(handle, message.at)
         break
     }
+    // A newer transport command supersedes launches and a count that have not started yet.
+    this.dropLaunches()
+    if (this.count) this.answerCount(-1)
     this.seq = message.seq
     this.report()
   }
 
-  answer(ok) {
-    this.port.postMessage({ type: 'answer', ok })
+  /** Starts or ends a note of an instrument, here or in the companion. */
+  key(track, pitch, velocity, on) {
+    if (this.played?.track === track) this.played.stream.note(pitch, velocity, on)
+    else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
   }
 
-  report() {
+  /** Has the instrument play what the effects make of the keys. */
+  turn(frames) {
+    if (!this.turned) return
+    for (const [pitch, velocity] of this.engine.keys(frames)) this.key(this.turned, pitch, velocity, velocity > 0)
+  }
+
+  changeEffects(words) {
+    for (const pitch of this.engine.noteEffects(words)) this.key(this.turned, pitch, 0, false)
+  }
+
+  takeIn() {
+    const { type, id, channels, frames, at, parts } = this.incoming.shift()
+    const { x, handle } = this.engine
+    if (type === 'drop') x.bl_sample_drop(handle, id)
+    else if (type === 'begin') this.answer(this.engine.begin(id, channels, frames))
+    else this.answer(this.engine.write(id, at, parts), { position: this.made() })
+  }
+
+  /** `more` for a write says where the song was when it arrived. */
+  answer(ok, more) {
+    this.port.postMessage({ type: 'answer', ok, ...more })
+  }
+
+  answerCount(frame) {
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'count', seq: this.count.seq, frame, latency: x.bl_latency(handle) })
+    this.count = null
+  }
+
+  answerLaunch(code, frame = -1, beat = 0) {
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame, latency: x.bl_latency(handle) })
+  }
+
+  dropLaunches() {
+    while (this.launches.length) this.answerLaunch(LATER)
+  }
+
+  /** Hands the waiting launches to the engine, which refuses them while it jumps or changes plans. */
+  launch() {
+    const { x, handle } = this.engine
+    let changed = false
+    while (this.launches.length) {
+      const { seq, action, id, expected, grid, at } = this.launches[0]
+      const code = x.bl_launch(handle, seq, action, id, expected, grid, at, this.launchPtr, 2) >>> 0
+      if (code === LATER) break
+      if (code) this.answerLaunch(code)
+      else {
+        const [wait, beat] = new Float64Array(x.memory.buffer, this.launchPtr, 2)
+        this.answerLaunch(0, currentFrame + wait, beat)
+        changed = true
+      }
+    }
+    if (changed) this.report()
+  }
+
+  /** Goes to the next level that takes something away, and says what it was. */
+  shed() {
+    const { x, handle } = this.engine
+    for (let level = this.level + 1; level <= SHED_MAX; level++) {
+      const what = x.bl_shed(handle, level)
+      if (!what) continue
+      this.level = level
+      this.port.postMessage({ type: 'shed', what: what === 1 ? 'voices' : 'effects' })
+      return
+    }
+  }
+
+  /** At rest nothing has to give way any more. */
+  rest() {
+    this.load.reset()
+    if (!this.level) return
+    this.level = 0
+    this.engine.x.bl_shed(this.engine.handle, 0)
+    this.port.postMessage({ type: 'shed', what: '' })
+  }
+
+  turnPlayed() {
+    const { track, bend, modulation, pressure } = this.wheels ?? {}
+    if (track && this.played?.track === track) this.played.stream.turn(bend, modulation, pressure)
+  }
+
+  endPlayed() {
+    if (!this.played) return
+    const { id, stream } = this.played
+    this.port.postMessage({ type: 'played', id, lead: stream.lead })
+    stream.end()
+    this.played = null
+  }
+
+  closeBus(device) {
+    this.buses.get(device)?.end()
+    if (this.buses.delete(device)) this.engine.x.bl_outside(this.engine.handle, device, this.reach.get(device) ?? 0, false)
+  }
+
+  /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */
+  made() {
+    const { x, handle } = this.engine
+    return x.bl_position(handle) + x.bl_latency(handle) / sampleRate
+  }
+
+  /** `ahead` is how many frames of this block are already in the position. */
+  report(ahead = 0) {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
     const peaks = this.engine.meters()
     this.elapsed = 0
-    this.quiet = !playing && peaks.every((peak) => peak === 0)
-    this.port.postMessage({ type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }, [
-      peaks.buffer,
-    ])
+    // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
+    this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
+    if (this.quiet) this.rest()
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), time: (currentFrame + ahead) / sampleRate, made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
+    const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
+    if (this.heard.on) state.latency = x.bl_latency(handle)
+    if (launches.length) state.launches = launches
+    // First the tempo of a row, then four numbers for each switch that came by itself. The third is how long ago it was.
+    const switches = pull(x, Float64Array, (ptr, length) => x.bl_switches(handle, ptr, length))
+    if (switches.length > 1 || (switches.length && switches[0] !== this.pace)) {
+      this.pace = switches[0]
+      for (let i = 3; i < switches.length; i += 4) switches[i] = this.next - switches[i]
+      state.switches = switches
+    }
+    if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
+    this.port.postMessage(state, [peaks.buffer])
   }
 
-  process(_inputs, outputs) {
+  process([input], outputs) {
     const [left, right] = outputs[0]
     if (this.failed) return false
+    this.next = currentFrame
     try {
-      this.engine.render(left.length)
+      // Only here does currentFrame identify the first frame we are about to play.
+      if (this.count) {
+        const { x, handle } = this.engine
+        const { at, beats, seq } = this.count
+        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats >= 0 && beats <= 0xffffffff
+        const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
+        this.answerCount(wait ? currentFrame + wait : -1)
+        this.seq = seq
+        this.report()
+      }
+      if (this.launches.length) this.launch()
+      this.heard.give(input)
+      this.turn(left.length)
+      if (this.played) {
+        const { x, handle } = this.engine
+        const on = this.played.stream.pull(left, right, x.bl_playing(handle) ? Math.round(this.made() * sampleRate) : undefined)
+        this.engine.played(this.played.track, left, right)
+        if (!on) this.endPlayed()
+      }
+      for (const bus of this.buses.values()) bus.before(this.engine, left.length)
+      if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      const busy = this.load.overloaded(() => this.engine.render(left.length, true), left.length)
+      if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
+      this.next = currentFrame + left.length
+      const song = outputs[1]
+      for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
+      for (const bus of this.buses.values()) bus.after(this.engine, left.length)
+      if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
-      if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report()
+      if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report(left.length)
     } catch (error) {
       left.fill(0)
       right.fill(0)

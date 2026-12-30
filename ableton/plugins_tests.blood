@@ -1,0 +1,79 @@
+/// Small sets built entirely here. The binary payloads are arbitrary bytes.
+namespace ableton
+
+priv fn plugin_device(description: str, extra: str) -> str {
+    "<PluginDevice Id=\"42\">$extra<PluginDesc>$description</PluginDesc></PluginDevice>"
+}
+
+priv fn live_uid() -> str {
+    "<Uid>${v("Fields.0", "1511853073")}${v("Fields.1", "998133506")}${v("Fields.2", "-1670763132")}${v("Fields.3", "1910528915")}</Uid>"
+}
+
+priv fn vst3_info(data: str) -> str {
+    let preset = "<Preset><Vst3Preset Id=\"0\">${live_uid()}<ProcessorState>$data</ProcessorState><ControllerState>FF</ControllerState></Vst3Preset></Preset>"
+    "<Vst3PluginInfo Id=\"0\">$preset${v("Name", "Keys &amp; Strings")}${live_uid()}${v("DeviceType", "1")}</Vst3PluginInfo>"
+}
+
+priv fn vst2_info(data: str) -> str {
+    let preset = "<Preset><VstPreset Id=\"0\"><Buffer>$data</Buffer>${v("UniqueId", "-1")}</VstPreset></Preset>"
+    "<VstPluginInfo Id=\"0\">${v("PlugName", "Room")}${v("Vendor", "Studio")}${v("UniqueId", "4294967295")}$preset${v("Category", "1")}</VstPluginInfo>"
+}
+
+test "VST3 words, processor bytes and maker from Live's source context" {
+    let field = v("BrowserContentPath", "query:Plugins#VST3:Blue%20Sky:Keys")
+    let source = "<SourceContext><Value><BranchSourceContext>$field</BranchSourceContext></Value></SourceContext>"
+    let device = plugin_device(vst3_info("\n\t 00 FF 10 \r\n 7e  "), "$source${v("UserName", "My keys")}${set_to("On", "false")}")
+    let s = set_of(midi("", "", device))
+    let d = s.tracks[0].strip.devices[0]
+    assert d.name == "My keys" && !d.on
+    let .Some(p) = d.plugin else { assert false; return }
+    assert !p.vst2 && p.instrument && !p.damaged && p.source != 0
+    assert p.id == "5A1D0C113B7E4F029C6A2D8471E05B93"
+    assert p.vendor == "Blue Sky" && p.name == "Keys & Strings" && p.state == "AP8Qfg=="
+}
+
+test "VST2 in a rack has its own buffer, and instances with repeated Live IDs remain distinct" {
+    let a = plugin_device(vst2_info("41 4243"), "")
+    let b = plugin_device(vst2_info("00"), "")
+    let rack_ = rack("AudioEffectGroupDevice", chain("AudioEffectBranch", "Parallel", "1", "", b))
+    let s = set_of(midi("", "", "$a<Eq8/>$rack_"))
+    let devices = s.tracks[0].strip.devices
+    assert devices.len() == 3 && devices[0].on && devices[1].plugin.is_none()
+    assert devices[2].plugin.is_none() && devices[2].chains.len() == 1
+    let .Some(p) = devices[0].plugin else { assert false; return }
+    let .Some(q) = devices[2].chains[0].devices[0].plugin else { assert false; return }
+    assert p.source != q.source && p.id == q.id && p.id == "FFFFFFFF"
+    assert p.vst2 && !p.instrument && p.name == "Room" && p.vendor == "Studio"
+    assert p.state == "QUJD" && q.state == "AA==" && !p.damaged && !q.damaged
+    assert !says(s, "Room")
+}
+
+test "bad settings keep the plug-in and do not contaminate the next device" {
+    let a = plugin_device(vst2_info("AAB"), "")
+    let b = plugin_device(vst3_info("FF?0"), "")
+    let c = plugin_device(vst2_info("02<Other/>"), "")
+    let good = plugin_device(vst3_info("ABCD"), "")
+    let s = set_of(midi("", "", "$a$b$c$good"))
+    let devices = s.tracks[0].strip.devices
+    for i in 0..3 {
+        let .Some(p) = devices[i].plugin else { assert false; return }
+        assert p.damaged && !p.large && p.state.is_empty() && !p.id.is_empty()
+    }
+    let .Some(p) = devices[3].plugin else { assert false; return }
+    assert !p.damaged && p.state == "q80="
+}
+
+test "a large buffer and the total across instances both have a limit" {
+    let full = "00".repeat(30 * 1024 * 1024)
+    let large = plugin_device(vst2_info("${full}FF"), "")
+    let exact = plugin_device(vst3_info(full), "")
+    let extra = plugin_device(vst2_info("FF"), "")
+    let s = set_of(midi("", "", "$large$exact$extra"))
+    let devices = s.tracks[0].strip.devices
+    for i in [0u64, 2] {
+        let .Some(p) = devices[i].plugin else { assert false; return }
+        assert p.damaged && p.large && p.state.is_empty()
+    }
+    let .Some(p) = devices[1].plugin else { assert false; return }
+    assert !p.damaged && p.state.len() == 41943040
+}

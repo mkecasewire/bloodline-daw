@@ -1,0 +1,564 @@
+/// The mixer: every track side by side with its level, pan, sends, group and meters.
+namespace app;
+
+priv const TOOLS_H: f64 = 33.0
+priv const STRIP_TITLE_H: f64 = 25.0
+/// Where the strips' titles end, for the menu below them.
+pub const TITLE_END: f64 = RULER_Y + TOOLS_H + STRIP_TITLE_H
+priv const ROUTE_H: f64 = 30.0
+priv const EFFECTS_H: f64 = 124.0
+priv const EFFECT_ROWS: u64 = 5
+priv const SEND_H: f64 = 36.0
+priv const SENDS_BUTTON_H: f64 = 30.0
+priv const PAN_H: f64 = 22.0
+// The delay of a track beside its route.
+priv const DELAY_MARK_W: f64 = 50.0
+priv const READOUT_H: f64 = 26.0
+priv const SWITCHES_H: f64 = 34.0
+priv const STRIP_MIN_W: f64 = 110.0
+priv const STRIP_MAX_W: f64 = 130.0
+priv const MAIN_W: f64 = 140.0
+/// A lower window shows no effects, and the sends behind a button.
+priv const DESK_MIN_H: f64 = 640.0
+// So do strips that end higher than this, above an open effects panel.
+priv const DESK_MIN_END: f64 = 580.0
+priv const FADER_MIN_H: f64 = 170.0
+/// What a fader's travel leaves free above and below it, and the height of its handle.
+pub const FADER_PAD: f64 = 10.0
+pub const HANDLE_H: f64 = 13.0
+
+// The marks of the fader's scale, evenly spaced from the bottom, where the gain is 0.
+priv const MARKS: [f64; 8] = [-48.0, -36.0, -24.0, -18.0, -12.0, -6.0, 0.0, 6.0]
+
+priv fn gain_of(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// How far up a fader or a meter a gain lies, from 0 to 1. Linear in decibels between the marks.
+pub fn fader_at(gain: f64) -> f64 {
+    let low = gain_of(MARKS[0])
+    if gain <= low { return std.f64.max(0.0, gain) / low / 8.0 }
+    let db = 20.0 * std.f64.log10(gain)
+    for i in 1..8 {
+        if db < MARKS[i] { return (i.to_f64() + (db - MARKS[i - 1]) / (MARKS[i] - MARKS[i - 1])) / 8.0 }
+    }
+    1.0
+}
+
+/// The gain at a height of a fader; the reverse of `fader_at`.
+pub fn fader_gain(at: f64) -> f64 {
+    let step = std.f64.clamp(at, 0.0, 1.0) * 8.0
+    if step < 1.0 { return step * gain_of(MARKS[0]) }
+    let i = std.num.min(std.f64.floor(step).to_u64(), 7)
+    gain_of(MARKS[i - 1] + (step - i.to_f64()) * (MARKS[i] - MARKS[i - 1]))
+}
+
+/// The level of a send, if there is one.
+pub fn Model.send(m: Model, track: u32, to: u32) -> Option<f64> {
+    let .Some(t) = m.song.track(track) else { return .None }
+    for x in t.sends { if x.to == to { return .Some(x.gain) } }
+    .None
+}
+
+priv fn send_text(gain: Option<f64>) -> str {
+    let .Some(x) = gain else { return "Off" }
+    if x < 0.001 { "\u{2212}\u{221E} dB" } else { gain_text(x) }
+}
+
+priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
+    [(t.id, t.name.clone()) for t in m.song.project().tracks if t.kind == session.RETURN]
+}
+
+/// Where the strips end: at the status bar, or at the effects panel.
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } }
+
+priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
+
+// What a strip has below its title for the sends and the fader.
+priv fn Model.strip_room(m: Model) -> f64 {
+    let fixed = ROUTE_H + PAN_H + READOUT_H + SWITCHES_H + if m.is_low() { SENDS_BUTTON_H } else { EFFECTS_H }
+    m.desk_end() - TITLE_END - fixed
+}
+
+// How many sends show at a time.
+priv fn Model.send_rows(m: Model) -> u64 {
+    let room = if m.is_low() { m.h - 100.0 } else { m.strip_room() - FADER_MIN_H }
+    std.num.min(m.returns().len(), std.f64.floor(std.f64.max(1.0, room / SEND_H)).to_u64())
+}
+
+priv fn Model.fader_h(m: Model) -> f64 {
+    std.f64.max(40.0, m.strip_room() - if m.is_low() { 0.0 } else { SEND_H * m.send_rows().to_f64() })
+}
+
+// How many strips show at a time, and how wide they are. Whole strips only, so that none is cut off.
+fn Model.strips(m: Model) -> (u64, f64) {
+    let room = std.f64.max(STRIP_MIN_W, m.w - MAIN_W)
+    let count = std.num.min(m.song.project().tracks.len(), std.f64.floor(room / STRIP_MIN_W).to_u64())
+    (count, std.f64.min(STRIP_MAX_W, std.f64.floor(room / std.num.max(1, count).to_f64())))
+}
+
+/// The left edge of a track's strip.
+pub fn Model.strip_x(m: Model, ix: u64) -> f64 { (ix.to_f64() - m.desk_first.to_f64()) * m.strips().1 }
+
+/// Keeps the mixer from scrolling past its last strip and its last send.
+pub fn Model.clamp_desk(mut m: Model) {
+    m.desk_first = std.num.min(m.desk_first, m.song.project().tracks.len() - m.strips().0)
+    m.sends_first = std.num.min(m.sends_first, m.returns().len() - m.send_rows())
+}
+
+/// Scrolls the mixer to the selected track.
+pub fn Model.reveal_strip(mut m: Model) {
+    let .Some(i) = m.song.project().tracks.find_index({ t => m.track == .Some(t.id) }) else { return }
+    let shown = m.strips().0
+    if i < m.desk_first { m.desk_first = i }
+    if i >= m.desk_first + shown { m.desk_first = i + 1 - shown }
+}
+
+/// The wheel over the mixer: through the sends where they do not all fit, otherwise through the strips.
+pub fn Model.wheel_desk(mut m: Model, y: f64, by: f64, mods: u32) -> bool {
+    m.stale = true
+    if mods & 9 != 0 { return true }
+    let from = TITLE_END + ROUTE_H + EFFECTS_H
+    let rows = m.send_rows()
+    let over_sends = if m.is_low() { m.menu is .Sends { .. } } else { y >= from && y < from + SEND_H * rows.to_f64() }
+    if mods & 2 == 0 && over_sends && rows < m.returns().len() {
+        let step = m.wheel_rows(by, SEND_H)
+        m.sends_first = scrolled(m.sends_first, step)
+    } else {
+        let step = m.wheel_rows(by, STRIP_MIN_W)
+        m.desk_first = scrolled(m.desk_first, step)
+    }
+    m.clamp_desk()
+    true
+}
+
+priv fn scrolled(first: u64, by: i64) -> u64 { std.num.max(0, first.to_i64() + by).to_u64() }
+
+/// Where a track's strip is on the screen.
+pub fn strip_path(id: u32) -> ui.Id {
+    ui.Id.root().child("root").child("page").child("mixer").child("desk").child("strip").index(id.to_u64())
+}
+
+/// Selects the next or the previous strip.
+pub fn Model.step_strip(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
+    let tracks = [t.id for t in m.song.project().tracks]
+    let .Some(i) = tracks.find_index({ id => m.track == .Some(id) }) else { return }
+    let next = tracks[if right { std.num.min(i + 1, tracks.len() - 1) } else { std.u64.saturating_sub(i, 1) }]
+    choose_track(mut m, next)
+    if m.dock.is_some() { m.target_effects(next) }
+    m.reveal_strip()
+    cmds.focus(strip_path(next).child("grip"))
+}
+
+/// Adds a group above the selected ordinary tracks and puts them into it, as one undo step.
+pub fn Model.add_group(mut m: Model) {
+    let wanted: Vec<u32> = if m.range is .Some(r) { r.tracks.clone() }
+        else if !m.picked.is_empty() { [c.track for c in m.song.project().clips if m.is_picked(c.id)] }
+        else if m.track is .Some(id) { m.along(id) } else { [] }
+    let members = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && wanted.contains(t.id)]
+    let n = [t.id for t in m.song.project().tracks if t.kind == session.GROUP].len() + 1
+    m.song.begin()
+    let .Some(id) = m.song.add_group("Group $n") else {
+        m.song.cancel()
+        m.notice = "The project is full."
+        return
+    }
+    if !members.is_empty() {
+        // Tracks of one group stay inside it.
+        let around = if m.song.track(members[0]) is .Some(t) { t.group } else { 0 }
+        let same = members.view_of().all({ x => m.song.track(x) is .Some(t) && t.group == around })
+        if same { m.song.set_track_group(id, around) }
+        let row = m.song.project().tracks.find_index({ t => t.id == members[0] }) ?? 0
+        m.song.reorder_track(id, row)
+        for x in members { m.song.set_track_group(x, id) }
+    }
+    m.song.commit()
+    m.heights.remove(id)
+    choose_track(mut m, id)
+}
+
+/// Draws the mixer in place of the arrangement.
+pub fn draw_mixer(mut v: ui.View<Msg>, m: Model) {
+    let p = m.song.project()
+    let (shown, w) = m.strips()
+    v.col("mixer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        draw_tools(mut v, m, shown)
+        let clip = v.style(ui.Style { clip_children: true })
+        v.row("desk", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            for ix in m.desk_first..m.desk_first + shown { draw_strip(mut v, m, ix, w) }
+            if p.tracks.is_empty() {
+                v.stack("empty", ui.Box { w: px(400.0), h: px(40.0) }) { mut v =>
+                    write(mut v, "Tracks appear here once the song has some.", 12.0, 12.0, 380.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+            v.space()
+            draw_main_strip(mut v, m)
+        }
+    }
+}
+
+priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
+    let p = m.song.project()
+    let pad = ui.Insets { left: 7.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    v.row("tools", ui.Box { h: px(TOOLS_H), gap: 5.0, align: .Center, pad }) { mut v =>
+        button(mut v, "back", "Arrangement", .Plain, 103.0, 23.0, false, Msg.ToggleMixer)
+        button(mut v, "group", "+ Group", .Plain, 86.0, 23.0, false, Msg.AddGroup)
+        v.describe(0, "Puts the selected tracks into a new group.")
+        button(mut v, "return", "+ Return", .Plain, 86.0, 23.0, false, Msg.AddReturn)
+        if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
+        draw_write(mut v, m, 23.0)
+        v.space()
+        let returns = m.returns().len()
+        let strips = p.tracks.len() - returns
+        let text = "$strips ${if strips == 1 { "strip" } else { "strips" }} / $returns ${if returns == 1 { "return" } else { "returns" }} / Main"
+        // Says what the wheel can still bring into view.
+        if shown < p.tracks.len() { text = "Showing ${m.desk_first + 1} to ${m.desk_first + shown}, ${text}" }
+        if m.send_rows() < returns { text = "Sends ${m.sends_first + 1} to ${m.sends_first + m.send_rows()}. ${text}" }
+        let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(DIM_TEXT)) })
+        v.text("count", text, style)
+    }
+}
+
+priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
+    let p = m.song.project()
+    let t = p.tracks[ix]
+    let id = t.id
+    let chosen = m.shows_chosen(id)
+    let sends = t.kind != session.RETURN
+    let hue = track_colour(t.colour)
+    let bg = fill(mut v, if chosen { ROW_PICKED } else if sends { PANEL } else { MAIN })
+    v.stack_at("strip", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ClipInks.of(hue, true).head })
+        block(mut v, w - 1.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
+        // The whole strip selects its track; the controls lie above it.
+        let clear = invisible(mut v)
+        v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Strip ${ix + 1}. Enter renames it, the arrows go to the next.")
+        v.on_key(.Left, ui.Mods {}, Msg.StepStrip { right: false })
+        v.on_key(.Right, ui.Mods {}, Msg.StepStrip { right: true })
+        v.on_input(|move e| { pointer(m, e, .Strip { id }) })
+        v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v =>
+                if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
+                    edit_field(mut v, e, "Track name", w - 1.0, STRIP_TITLE_H)
+                } else {
+                    let kind = match t.kind {
+                        1 => "Group"
+                        2 => "Return"
+                        _ => two_digits([x.id for x in p.tracks[0..ix + 1] if x.kind == session.TRACK].len())
+                    }
+                    title(mut v, t.name, kind, w, chosen)
+                }
+            }
+            draw_route(mut v, m, t, w)
+            if !m.is_low() { strip_effects(mut v, m, id, t.name, w) }
+            draw_sends(mut v, m, t, w)
+            v.row("pan", ui.Box { h: px(PAN_H), gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("label", ui.Box { w: px(24.0), h: .Fill }) { mut v => write(mut v, "Pan", 0.0, 2.0, 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                bar_slider(mut v, m, "${t.name} pan", pan_text(t.pan), .Pan { id }, w - 47.0)
+            }
+            draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w)
+            draw_readout(mut v, m, "${t.name} level", .Volume { id }, w)
+            v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 7.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                // A track that can record has a third button.
+                let count = if t.kind == session.TRACK { 3.0 } else { 2.0 }
+                let half = std.f64.floor((w - 13.0 - 2.0 * count) / count)
+                if t.kind == session.TRACK {
+                    let armed = m.is_armed(id)
+                    letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id })
+                }
+                letter_button(mut v, "mute", "Mute ${t.name}", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
+                if sends {
+                    letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id })
+                }
+            }
+        }
+    }
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn title(mut v: ui.View<Msg>, name: str, kind: str, w: f64, chosen: bool) {
+    v.decorative()
+    write(mut v, name, 7.0, 4.0, w - 52.0, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }))
+    write(mut v, kind, w - 47.0, 5.0, 40.0, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
+}
+
+priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) {
+    let id = t.id
+    // A track that is heard earlier or later says so beside where it goes.
+    let ms = m.delay_of(id)
+    let w = if ms == 0.0 { whole } else { whole - DELAY_MARK_W }
+    v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 6.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let name = if m.song.track(t.group) is .Some(g) { g.name.clone() } else { "Main" }
+        if t.kind == session.RETURN {
+            v.stack("fixed", ui.Box { w: px(w - 13.0), h: px(20.0) }) { mut v =>
+                write(mut v, "To Main", 0.0, 3.0, w - 13.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+            }
+        } else {
+            group(mut v, "box") { mut v =>
+                value_button(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } })
+            }
+        }
+        if w < whole {
+            value_button(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } })
+        }
+    }
+}
+
+// The names of the track's effects, or of the main track's for 0. They open their panel.
+priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f64) {
+    let chain = m.chain(track)
+    v.col("effects", ui.Box { h: px(EFFECTS_H), pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        block(mut v, 5.0, 20.0, w - 11.0, 97.0, rgb(SOFT_RULE))
+        block(mut v, 6.0, 21.0, w - 13.0, 95.0, rgb(FIELD))
+        v.row("top", ui.Box { h: px(21.0) }) { mut v =>
+            v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            value_button(mut v, "add", "Add an effect to $name", "+ Add", .Link, 46.0, 18.0, ui.Font.aligned(11.0, 0, .Right), Msg.AddEffectTo { track })
+        }
+        // The last row counts the effects that do not fit; the panel shows them all.
+        let shown = if chain.len() > EFFECT_ROWS { EFFECT_ROWS - 1 } else { chain.len() }
+        for x in chain[0..shown] {
+            let id = x.id
+            let chosen = m.dock is .Some(d) && d.track == track && d.device == id
+            let kind = device_name(x)
+            v.stack_at("effect", id.to_u64(), ui.Box { w: px(w - 13.0), h: px(19.0) }) { mut v =>
+                if chosen { block(mut v, 0.0, 0.0, w - 13.0, 19.0, rgb(ON)) }
+                write(mut v, kind, 6.0, 2.0, w - 25.0, 14.0, if chosen { WHITE } else if x.on { TEXT } else { RULE }, ui.Font.sized(11.0, 0))
+                let clear = invisible(mut v)
+                v.button_box("press", "$kind of $name", .Fill, .Fill, clear, Msg.OpenEffect { track, id })
+                v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if x.on { "" } else { "Off" })
+            }
+        }
+        if shown < chain.len() {
+            button(mut v, "more", "${chain.len() - shown} more", .Link, w - 13.0, 19.0, false, Msg.OpenEffect { track, id: chain[shown].id })
+        }
+    }
+}
+
+priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
+    let id = t.id
+    if m.is_low() {
+        v.row("sends", ui.Box { h: px(SENDS_BUTTON_H), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if m.returns().view_of().any({ x => x.0 != id }) {
+                let n = t.sends.len()
+                button(mut v, "open", "$n ${if n == 1 { "send" } else { "sends" }}", .Plain, w - 13.0, 22.0, false, Msg.Open { menu: .Sends { id } })
+            }
+        }
+        return
+    }
+    v.col("sends", ui.Box { h: px(SEND_H * m.send_rows().to_f64()), pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if t.kind == session.RETURN && m.returns().len() == 1 {
+            write(mut v, "No sends", 8.0, 2.0, w - 18.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            return
+        }
+        for (to, name) in shown_returns(m) { draw_send(mut v, m, t, to, name, w - 17.0, false) }
+    }
+}
+
+priv fn shown_returns(m: Model) -> Vec<(u32, str)> {
+    let all = m.returns()
+    [(x.0, x.1.clone()) for x in all[m.sends_first..m.sends_first + m.send_rows()]]
+}
+
+// A send's name and level above its slider. In the small window of a low screen a button removes it.
+priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name: str, w: f64, small: bool) {
+    let track = t.id
+    let knob = Knob.Send { track, to }
+    let gain = m.send(track, to)
+    let label = "${t.name} to $name"
+    v.col_at("send", to.to_u64(), ui.Box { w: px(w), h: px(SEND_H) }) { mut v =>
+        // Its own row stays empty on a return, so that the others are level with those of the tracks.
+        if to == track { return }
+        let before = t.sends.view_of().any({ x => x.to == to && x.before })
+        v.row("top", ui.Box { h: px(18.0) }) { mut v =>
+            if m.edit is .Some(e) && e.what == (Editing.Level { knob }) {
+                edit_field(mut v, e, label, w, 18.0)
+                return
+            }
+            v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+            if small && gain.is_some() {
+                button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
+                v.describe(if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
+            }
+            let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
+            let style = button_style(mut v, .Bare, true, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+            v.button_box("level", send_text(gain), px(56.0), .Fill, style, move press)
+            v.describe(0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
+        }
+        bar_slider(mut v, m, label, send_text(gain), knob, w)
+    }
+}
+
+// A thin slider without its value.
+priv fn bar_slider(mut v: ui.View<Msg>, m: Model, label: str, text: str, knob: Knob, w: f64) {
+    let value = m.knob(knob)
+    let pan = knob is .Pan { .. }
+    let at = slider_at(knob, value)
+    v.stack("slider", ui.Box { w: px(w), h: px(18.0) }) { mut v =>
+        block(mut v, 0.0, 6.0, w, 6.0, rgb(RULE))
+        block(mut v, 1.0, 7.0, w - 2.0, 4.0, rgb(TROUGH))
+        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), x.now.map({ move t => slider_at(knob, t) }), slider_at(knob, x.high), w, 6.0) }
+        else if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
+        block(mut v, std.f64.clamp(std.f64.round(w * at) - 1.0, 0.0, w - 3.0), 4.0, 3.0, 10.0, rgb(TEXT))
+        knob_input(mut v, m, knob, label, text, .Knob { knob })
+    }
+}
+
+priv fn fader_y(long: f64, gain: f64) -> f64 { FADER_PAD + std.f64.round(long * (1.0 - fader_at(gain))) }
+
+// The fader, its scale and the meters, which share it. `id` is 0 for the main track.
+priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first: u64, id: u32, w: f64) {
+    let h = m.fader_h()
+    let long = h - 2.0 * FADER_PAD
+    let rail = std.f64.round(w * 0.39)
+    let meters = 34.0
+    v.row("fader", ui.Box { h: px(h) }) { mut v =>
+        v.stack("travel", ui.Box { w: px(w - meters), h: .Fill }) { mut v =>
+            block(mut v, rail - 2.0, FADER_PAD, 4.0, long, rgb(FILL))
+            for i in 0..9 { block(mut v, rail + 7.0, FADER_PAD + std.f64.round(long * i.to_f64() / 8.0), 7.0, 1.0, rgb(SOFT_RULE)) }
+            let y = fader_y(long, m.knob(knob))
+            let swing = m.knob_swing(knob)
+            if swing is .Some(x) { block(mut v, rail - 2.0, fader_y(long, x.high), 4.0, std.f64.max(1.0, fader_y(long, x.low) - fader_y(long, x.high)), rgb(ON)) }
+            block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
+            block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
+            block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
+            if swing is .Some(x) && x.now is .Some(t) { block(mut v, rail - 8.0, fader_y(long, t) - 1.0, 17.0, 3.0, rgb(RED)) }
+            // A short fader names fewer marks, 0 dB always among them.
+            let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
+            for i in 0..9 {
+                if i != 0 && (i + 1) % every != 0 { continue }
+                let text = if i == 0 { "\u{2212}\u{221E}" } else if i == 8 { "+6" } else if i == 7 { "0" } else { "\u{2212}${short_number(-MARKS[i - 1], 0)}" }
+                write(mut v, text, 0.0, FADER_PAD + long * (1.0 - i.to_f64() / 8.0) - 7.0, 24.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            }
+            knob_input(mut v, m, knob, label, gain_text(m.knob(knob)), .Fader { knob })
+        }
+        v.stack("meters", ui.Box { w: px(20.0), h: .Fill }) { mut v =>
+            let over = m.overs.contains(id)
+            for i in 0..2 {
+                let level = if first + i < m.levels.len() { m.levels[first + i] } else { Level {} }
+                let x = 8.0 * i.to_f64()
+                block(mut v, x, FADER_PAD, 6.0, long, rgb(METER))
+                let high = std.f64.round(long * fader_at(level.now))
+                block(mut v, x, FADER_PAD + long - high, 6.0, high, rgb(METER_LEVEL))
+                let peak = std.f64.round(long * fader_at(level.peak))
+                if peak >= 2.0 { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
+            }
+            if over {
+                block(mut v, 0.0, 0.0, 14.0, FADER_PAD - 2.0, rgb(SIGNAL))
+                let clear = invisible(mut v)
+                v.button_box("over", "Clear the overload mark", px(16.0), px(22.0), clear, Msg.ClearOver { id })
+            }
+        }
+    }
+}
+
+priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, w: f64) {
+    v.row("readout", ui.Box { h: px(READOUT_H), pad: ui.Insets { left: 24.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let what = Editing.Level { knob }
+        if m.edit is .Some(e) && e.what == what {
+            edit_field(mut v, e, label, w - 48.0, 22.0)
+        } else {
+            value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 48.0, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
+        }
+    }
+}
+
+priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
+    let bg = fill(mut v, MAIN)
+    v.stack("main", ui.Box { w: px(MAIN_W), h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, MAIN_W, STRIP_TITLE_H, rgb(BASE))
+        block(mut v, 0.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
+        v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v => title(mut v, "Main", "Out", MAIN_W, false) }
+            v.stack("route", ui.Box { h: px(ROUTE_H) }) { mut v =>
+                write(mut v, "Stereo out", 0.0, 8.0, MAIN_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+            }
+            if !m.is_low() { strip_effects(mut v, m, 0, "Main", MAIN_W) }
+            v.stack("sends", ui.Box { h: px(PAN_H + if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
+            draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W)
+            draw_readout(mut v, m, "Main level", .Master, MAIN_W)
+        }
+    }
+}
+
+// Menus
+
+priv fn row_of(m: Model, id: u32) -> u64 { m.song.project().tracks.find_index({ t => t.id == id }) ?? 0 }
+
+// Whether a track is the group itself or somewhere inside it.
+priv fn is_inside(m: Model, track: u32, group: u32) -> bool {
+    let at = track
+    while at != group {
+        if m.song.track(at) is .Some(t) && t.group != 0 { at = t.group } else { return false }
+    }
+    true
+}
+
+/// The groups a track can go to, those inside others further to the right.
+pub fn route_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(t) = m.song.track(id) else { return }
+    let groups: Vec<(u32, str)> = []
+    for g in m.song.project().tracks {
+        if g.kind != session.GROUP || is_inside(m, g.id, id) { continue }
+        let name = "    ${g.name}"
+        let around = g.group
+        while m.song.track(around) is .Some(x) { name = "    $name"; around = x.group }
+        groups.push((g.id, name))
+    }
+    let w: f64 = 160.0
+    panel(mut v, m, m.strip_x(row_of(m, id)) + 5.0, TITLE_END + 26.0, w, ITEM_H * (groups.len() + 1).to_f64()) { mut v =>
+        item(mut v, "main", "Main", w, t.group == 0, Msg.Route { id, group: 0 })
+        for (g, name) in groups { v.col_ix(g.to_u64(), ui.Box {}) { mut v => item(mut v, "group", name, w, t.group == g, Msg.Route { id, group: g }) } }
+    }
+}
+
+/// The sends of a track on a low screen.
+pub fn sends_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(t) = m.song.track(id) else { return }
+    let w: f64 = 170.0
+    let returns = shown_returns(m)
+    panel(mut v, m, m.strip_x(row_of(m, id)) + 5.0, TITLE_END + ROUTE_H + 26.0, w, SEND_H * returns.len().to_f64() + 12.0) { mut v =>
+        v.col("sends", ui.Box { h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+            for (to, name) in returns { draw_send(mut v, m, t, to, name, w - 12.0, true) }
+        }
+    }
+}
+
+/// What to do with a send.
+pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
+    let knob = Knob.Send { track, to }
+    let row = (m.returns().find_index({ x => x.0 == to }) ?? 0).to_f64() - m.sends_first.to_f64()
+    let w: f64 = 150.0
+    let x = m.strip_x(row_of(m, track)) + 5.0
+    let y = TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0
+    panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 5.0 + motion_lines(m, of) + macro_lines(m, of) } else { 4.0 }) * ITEM_H) { mut v =>
+        item(mut v, "type", "Type its level", w, false, Msg.Edit { what: .Level { knob } })
+        let before = m.song.track(track) is .Some(t) && t.sends.view_of().any({ x => x.to == to && x.before })
+        item(mut v, "before", "Before the fader", w, before, Msg.Routes { msg: .Before { track, to, on: !before } })
+        item(mut v, "reset", "Reset to 0 dB", w, false, Msg.ResetKnob { knob })
+        item(mut v, "remove", "Remove", w, false, Msg.RemoveSend { track, to })
+        if m.control_of(knob) is .Some(of) {
+            item(mut v, "lane", "Show automation", w, false, Msg.ShowLane { of })
+            motion_items(mut v, m, of, x + w / 2.0, y, w)
+            macro_items(mut v, m, of, x + w / 2.0, y, w)
+        }
+    }
+}
+
+/// Asks before a group is deleted together with its members.
+pub fn ask_delete_group(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(t) = m.song.track(id) else { return }
+    let inside = [x.id for x in m.song.project().tracks if x.id != id && is_inside(m, x.id, id)].len()
+    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", "Delete ${t.name} and what is in it?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "keep", "Ungroup", .Plain, 80.0, 26.0, false, Msg.Ungroup { id })
+                button(mut v, "yes", "Delete all", .On, 90.0, 26.0, false, Msg.DeleteGroup { id })
+            }
+        }
+    }
+}

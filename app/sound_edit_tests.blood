@@ -1,0 +1,92 @@
+/// Drives the "Edit audio" menu with real events. The test plays the host's part.
+namespace app;
+
+// The first clip of the rig, 4 beats at beat 0, with its menu open.
+priv fn sound_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    r.m.effects.clear()
+    r
+}
+
+// What the export does with the sample a worker made.
+priv fn put(mut r: Rig, clip: u32) {
+    let made = sample(mut r.m, "made", 2.0)
+    assert r.m.song.replace_audio(clip, made, 0.0, 2.0)
+    close_tool(mut r.m)
+}
+
+test "an edit runs without a panel, applies itself and is one undo step" {
+    let r = sound_rig()
+    let clip = r.m.picked[0]
+    let before = r.m.song.project().clips.clone()
+    press_on(mut r, "Reverse", 0)
+    assert r.m.menu is .None && r.m.effects == [(67, 0.0)] && r.m.notice == "Reverse…"
+    assert job_request(r.m) == "{\"tool\":\"Reverse\",\"clip\":$clip,\"settings\":{\"edit\":\"Reverse\"}}"
+    // Another menu does not stop it.
+    r.m.menu = .Keys
+    r.m.effects.clear()
+    job_progress(mut r.m, 1.0)
+    assert r.m.effects == [(67, 1.0)]
+    job_progress(mut r.m, 0.0)
+    put(mut r, clip)
+    assert clips(r) == START && r.m.notice == ""
+    assert r.m.song.undo()
+    assert r.m.song.project().clips == before
+}
+
+test "an edit that could not be applied is given up, not tried for ever" {
+    let r = sound_rig()
+    press_on(mut r, "Make mono", 0)
+    r.m.effects.clear()
+    job_progress(mut r.m, 1.0)
+    job_progress(mut r.m, 0.0)
+    job_progress(mut r.m, 1.0)
+    assert r.m.effects == [(67, 1.0), (68, 0.0)] && job_request(r.m) == ""
+}
+
+test "removing silence shortens the clip and keeps the rest in its place" {
+    let r = sound_rig()
+    let clip = r.m.picked[0]
+    let source = (r.m.song.clip(clip) ?? r.m.song.project().clips[1]).sample
+    press_on(mut r, "Remove silence at the ends", 0)
+    r.m.effects.clear()
+    job_progress(mut r.m, 1.0)
+    assert r.m.effects == [(100, 0.0)]
+    // At 120 beats per minute, half a second is one beat.
+    assert trim_clip(mut r.m, clip, 0.5, 1.0)
+    assert clips(r) == "0:1+2 0:8+4 1:4+4"
+    assert (r.m.song.clip(clip) is .Some(c) && c.sample == source && c.offset == 0.5)
+    assert !trim_clip(mut r.m, clip, 0.0, 1.0) && !trim_clip(mut r.m, clip, std.f64.NAN, 1.0) && !trim_clip(mut r.m, 999, 0.5, 1.0)
+    assert r.m.song.undo() && clips(r) == START
+}
+
+test "normalise asks for its target and starts again when it changes" {
+    let r = sound_rig()
+    press_on(mut r, "Normalise…", 0)
+    assert r.m.menu is .Normalise && job_request(r.m).contains("\"loudness\":false,\"target\":-1")
+    press_on(mut r, "−", 0)
+    assert job_request(r.m).contains("\"loudness\":false,\"target\":-2")
+    press_on(mut r, "Loudness", 0)
+    r.m.effects.clear()
+    press_on(mut r, "+", 0)
+    assert r.m.menu is .Normalise && job_request(r.m).contains("\"loudness\":true,\"target\":-13")
+    assert r.m.effects == [(68, 0.0), (67, 0.0)]
+    job_progress(mut r.m, 1.0)
+    // It waits for Apply.
+    assert r.m.effects.len() == 2
+    r.key(0, 27.0)
+    assert r.m.menu is .None && job_request(r.m) == ""
+}
+
+test "only one audio clip can be edited at a time" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    r.m.menu = .Lane { x: 200.0, y: 200.0 }
+    r.redraw()
+    press_on(mut r, "Reverse", 0)
+    assert r.m.notice == "Select one audio clip first." && r.m.menu is .Lane { .. }
+}

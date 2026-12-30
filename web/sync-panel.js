@@ -1,0 +1,335 @@
+// Connects web/midi-sync.js to the app's Preferences > Sync page and the audio transport.
+import { createMidiFollower, createMidiSender } from './midi-sync.js'
+import { lend, pull } from './wasm.js'
+
+export const SYNC_KEY = 'midi-sync'
+// The numbers of `app_sync`.
+export const SYNC_STATE = { off: 0, unavailable: 1, on: 2 }
+const MIN_OFFSET = -100
+const MAX_OFFSET = 100
+const MOST_PORTS = 16
+
+function clampOffset(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 0
+  return Math.max(MIN_OFFSET, Math.min(MAX_OFFSET, Math.round(n)))
+}
+
+/** True when an input and an output refer to the same MIDI device (by id or case-insensitive name). */
+export function sameDevice(a, b) {
+  if (!a || !b) return false
+  if (a.id && b.id && a.id === b.id) return true
+  const an = (a.name || '').trim().toLowerCase()
+  const bn = (b.name || '').trim().toLowerCase()
+  return !!an && an === bn
+}
+
+function loadSaved(settings) {
+  const raw = settings?.get?.(SYNC_KEY)
+  if (!raw || typeof raw !== 'object') return { on: false, input: '', outputs: [] }
+  const outputs = Array.isArray(raw.outputs)
+    ? raw.outputs
+        .filter((item) => item && typeof item.id === 'string' && item.id)
+        .slice(0, MOST_PORTS)
+        .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
+    : []
+  return { on: !!raw.on, input: typeof raw.input === 'string' ? raw.input : '', outputs }
+}
+
+/**
+ * Manages MIDI clock sending and following.
+ * Off by default and remembered in `settings`. Never requests MIDI until `enable()` is called
+ * (or `resume()` finds permission was already granted while saved as on).
+ */
+export function createSyncPanel({
+  settings,
+  audio,
+  getUi,
+  requestMidi = () => navigator.requestMIDIAccess?.(),
+  permissions = globalThis.navigator?.permissions,
+  report = () => {},
+  now = () => performance.now(),
+  setTimer = (fn, ms) => globalThis.setInterval(fn, ms),
+  clearTimer = (id) => globalThis.clearInterval(id),
+  pollMs = 20,
+}) {
+  let saved = loadSaved(settings)
+  let midi
+  let state = SYNC_STATE.off
+  let on = false
+  let following = ''
+  let problem = ''
+  let activeInput
+  let activeOutputs = []
+  let sender
+  let follower
+  let timer
+  let lastBpm = 120
+  let lastSeekSeconds = 0
+
+  function save() {
+    settings?.set?.(SYNC_KEY, saved)
+  }
+
+  function listPorts(map) {
+    if (!map) return []
+    const out = []
+    for (const port of map.values()) {
+      if (out.length >= MOST_PORTS) break
+      if (port.state === 'disconnected') continue
+      out.push(port)
+    }
+    return out
+  }
+
+  function readTransport() {
+    const ui = getUi?.()
+    if (ui?.exports?.app_transport_state) {
+      const data = new Float64Array(6)
+      const got = pull(ui.exports, Float64Array, (ptr, len) => ui.exports.app_transport_state(ui.handle, ptr, len))
+      if (got.length >= 5) {
+        data.set(got.subarray(0, 6))
+        if (data[1] > 0 && Number.isFinite(data[1])) lastBpm = data[1]
+        return {
+          playing: data[0] > 0.5,
+          bpm: lastBpm,
+          from: data[5],
+          loop: data[2] > 0.5 && data[4] - data[3] >= 0.25 ? { start: data[3], end: data[4] } : undefined,
+        }
+      }
+    }
+    const head = audio.playhead()
+    return { playing: !!head.playing, bpm: lastBpm, from: 0, loop: undefined }
+  }
+
+  const player = {
+    position() {
+      const { bpm, from } = readTransport()
+      return Math.max(0, from + (audio.playhead().position * bpm) / 60)
+    },
+    tempo(value) {
+      if (value !== undefined) {
+        if (!Number.isFinite(value) || value <= 0) return lastBpm
+        const clamped = Math.max(20, Math.min(400, value))
+        const ui = getUi?.()
+        if (ui?.exports?.app_follow_tempo) {
+          if (ui.exports.app_follow_tempo(ui.handle, clamped)) {
+            lastBpm = clamped
+            ui.wake?.()
+          }
+        } else {
+          lastBpm = clamped
+        }
+        return lastBpm
+      }
+      return readTransport().bpm
+    },
+    playing: () => !!audio.playhead().playing,
+    loop: () => readTransport().loop,
+    seek(beat) {
+      const { bpm, from } = readTransport()
+      const seconds = Math.max(0, ((beat - from) * 60) / bpm)
+      lastSeekSeconds = seconds
+      audio.seek?.(seconds)
+    },
+    play() {
+      audio.play?.(lastSeekSeconds)
+    },
+    stop() {
+      audio.stop?.()
+    },
+  }
+
+  function pushState() {
+    const ui = getUi?.()
+    if (!ui?.exports?.app_sync) return
+    const inputs = listPorts(midi?.inputs).map((port) => ({
+      id: port.id,
+      name: (port.name || port.id).replaceAll('\n', ' '),
+      on: !!activeInput && activeInput.id === port.id,
+    }))
+    const outputs = listPorts(midi?.outputs).map((port) => {
+      const chosen = activeOutputs.find((item) => item.port.id === port.id)
+      return {
+        id: port.id,
+        name: (port.name || port.id).replaceAll('\n', ' '),
+        on: !!chosen,
+        offset: chosen ? chosen.offset : 0,
+      }
+    })
+    const payload = new TextEncoder().encode(JSON.stringify({ on, following, problem, inputs, outputs }))
+    lend(ui.exports, [payload], (ptr, len) => ui.exports.app_sync(ui.handle, state, ptr, len))
+    ui.wake?.()
+  }
+
+  function stopLinks() {
+    sender?.close()
+    sender = undefined
+    if (activeInput) activeInput.onmidimessage = null
+    activeInput = undefined
+    follower = undefined
+    activeOutputs = []
+    following = ''
+    if (timer !== undefined) {
+      clearTimer(timer)
+      timer = undefined
+    }
+  }
+
+  function rebuild() {
+    stopLinks()
+    if (!on || !midi) return
+    const inputs = listPorts(midi.inputs)
+    const outputs = listPorts(midi.outputs)
+    const wantedIn = saved.input ? inputs.find((port) => port.id === saved.input) : undefined
+    if (wantedIn) {
+      activeInput = wantedIn
+      following = (wantedIn.name || wantedIn.id).replaceAll('\n', ' ')
+      follower = createMidiFollower({
+        player,
+        onProblem(message) {
+          audio.stop?.()
+          problem = message
+          following = ''
+          report(message)
+          pushState()
+        },
+      })
+      wantedIn.onmidimessage = follower.receive
+    }
+    // Never both send to and follow the same device.
+    activeOutputs = saved.outputs
+      .map((choice) => ({ port: outputs.find((port) => port.id === choice.id), offset: clampOffset(choice.offset) }))
+      .filter((item) => item.port && (!activeInput || !sameDevice(item.port, activeInput)))
+    if (activeOutputs.length > 0) {
+      sender = createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+    }
+    if (sender || follower) {
+      timer = setTimer(tick, pollMs)
+    }
+  }
+
+  function tick() {
+    try {
+      sender?.update()
+      if (follower) {
+        const status = follower.update(now())
+        if (status.locked && activeInput) {
+          const name = (activeInput.name || activeInput.id).replaceAll('\n', ' ')
+          if (following !== name || problem) {
+            following = name
+            problem = ''
+            pushState()
+          }
+        }
+      }
+    } catch (error) {
+      problem = error.message
+      report(error.message)
+      stopLinks()
+      pushState()
+    }
+  }
+
+  async function enable() {
+    if (!requestMidi) {
+      state = SYNC_STATE.unavailable
+      on = false
+      problem = 'Web MIDI is unavailable in this browser.'
+      pushState()
+      return false
+    }
+    try {
+      if (!midi) {
+        const access = await requestMidi()
+        if (!access) {
+          state = SYNC_STATE.unavailable
+          on = false
+          problem = 'Web MIDI is unavailable in this browser.'
+          pushState()
+          return false
+        }
+        midi = access
+        midi.onstatechange = () => {
+          if (!on) return
+          rebuild()
+          pushState()
+        }
+      }
+      state = SYNC_STATE.on
+      on = true
+      problem = ''
+      saved = { ...saved, on: true }
+      save()
+      rebuild()
+      pushState()
+      return true
+    } catch (error) {
+      state = SYNC_STATE.unavailable
+      on = false
+      problem = error?.message || 'MIDI permission was not given.'
+      pushState()
+      return false
+    }
+  }
+
+  function disable() {
+    stopLinks()
+    on = false
+    state = SYNC_STATE.off
+    problem = ''
+    saved = { ...saved, on: false }
+    save()
+    pushState()
+  }
+
+  function applyConfig() {
+    const ui = getUi?.()
+    if (!ui?.exports?.app_sync_config) return
+    const bytes = pull(ui.exports, Uint8Array, (ptr, len) => ui.exports.app_sync_config(ui.handle, ptr, len))
+    if (!bytes.length) return
+    let parsed
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return
+    }
+    const nextInput = typeof parsed.input === 'string' ? parsed.input : ''
+    const nextOutputs = Array.isArray(parsed.outputs)
+      ? parsed.outputs
+          .filter((item) => item && typeof item.id === 'string' && item.id)
+          .slice(0, MOST_PORTS)
+          .map((item) => ({ id: item.id, offset: clampOffset(item.offset) }))
+      : []
+    saved = { on: !!parsed.on, input: nextInput, outputs: nextOutputs }
+    save()
+    if (!saved.on) return disable()
+    problem = ''
+    rebuild()
+    pushState()
+  }
+
+  /** Resumes MIDI sync after reload only when saved as on and permission is already granted. */
+  async function resume() {
+    if (!saved.on) {
+      pushState()
+      return false
+    }
+    const answer = await permissions?.query?.({ name: 'midi' }).catch(() => null)
+    if (answer?.state === 'granted') return enable()
+    pushState()
+    return false
+  }
+
+  return {
+    enable,
+    disable,
+    applyConfig,
+    resume,
+    pushState,
+    tick,
+    dispose: stopLinks,
+    isOn: () => on,
+    following: () => following,
+  }
+}

@@ -1,0 +1,77 @@
+/// Tests for settings that move with each note.
+namespace synth
+
+priv const SQUARE: u32 = 4
+
+// An instrument whose setting swings from the start of each note, a beat of half a second at 120 bpm.
+priv fn swinging(kind: u32, param: u32, depth: f64) -> Instrument {
+    let i = pure(kind)
+    let moves: Vec<NoteMove> = []
+    if NoteMove.new(kind, param, SQUARE, 1.0, depth, 0, []) is .Some(m) { moves.push(move m) }
+    assert moves.len() == 1
+    i.swap_moves(mut moves, 120.0)
+    assert moves.is_empty()
+    i
+}
+
+test "each note starts its own round of the level, and both sound as they would alone" {
+    let sample = tape()
+    for kind in PITCHED {
+        let level = level_of(kind)
+        let key = if kind == SAMPLER { 45u32 } else { 57u32 }
+        let moving = swinging(kind, level, 0.25)
+        assert moving.set(level, 0.5)
+        moving.values.settle()
+        let one = moving.clone()
+        let fixed = pure(kind)
+        assert moving.note_on(key, 1.0) && one.note_on(key, 1.0) && fixed.note_on(key, 1.0)
+        let whole = play(mut fixed, sample, 24_000)
+        let a = play(mut one, sample, 24_000)
+        // Three quarters of the slider, and after half a beat one quarter.
+        for (from, want) in [(6000u64, 0.75f32), (18_000, 0.25)] {
+            assert std.f32.abs(peak(a[from..from + 2000]) / peak(whole[from..from + 2000]) - want) < 0.02
+        }
+        // A second note 0.125 s later has its own quarter and half.
+        let both = play(mut moving, sample, 6000)
+        assert both == a[0..6000]
+        let other = swinging(kind, level, 0.25)
+        assert other.set(level, 0.5)
+        other.values.settle()
+        assert moving.note_on(key + 7, 1.0) && other.note_on(key + 7, 1.0)
+        let rest = play(mut moving, sample, 18_000)
+        let b = play(mut other, sample, 18_000)
+        for i in 0..18_000u64 { assert std.f32.abs(rest[i] - a[6000 + i] - b[i]) < 0.02 }
+    }
+}
+
+test "a tune goes an octave up and down with each note, and only settings of a voice can" {
+    let sample = tape()
+    for (kind, param) in [(SAMPLER, SAMPLER_TUNE), (SYNTH, SYNTH_DETUNE), (WAVETABLE, catalog.WT_TUNE_A)] {
+        let i = swinging(kind, param, 0.25)
+        assert i.set(param, 0.0) && (kind != SYNTH || i.set(SYNTH_MIX, 1.0))
+        i.values.settle()
+        assert i.note_on(45, 1.0)
+        let xs = play(mut i, sample, 24_000)
+        let high = xs[4000..10_000]
+        let low = xs[16_000..22_000]
+        assert level_at(high, 220.0, 48_000.0) > 3.0 * level_at(high, 55.0, 48_000.0) && level_at(low, 55.0, 48_000.0) > 3.0 * level_at(low, 220.0, 48_000.0)
+    }
+    for (kind, param) in [(SYNTH, SYNTH_WAVE_1), (SYNTH, SYNTH_NOISE), (FM, FM_ROUTE), (FM, FM_OP + 2), (DRUMS, 1), (ORGAN, 0), (SYNTH, 99), (SAMPLED, SAMPLED_LEVEL)] {
+        assert NoteMove.new(kind, param, SQUARE, 1.0, 0.5, 0, []).is_none()
+    }
+    assert NoteMove.new(SAMPLED, SAMPLED_TUNE, SQUARE, 1.0, 0.5, 0, []).is_some() && NoteMove.new(FM, FM_OP + 19, SQUARE, 1.0, 0.5, 0, []).is_some()
+    assert NoteMove.new(SYNTH, SYNTH_CUTOFF, catalog.FOLLOW, 1.0, 0.5, 0, [0.1, 0.1]).is_none() && NoteMove.new(SYNTH, SYNTH_CUTOFF, SQUARE, 1.0, 1.5, 0, []).is_none()
+}
+
+test "after the motion ends the shared value is untouched, and a cutoff moves in octaves" {
+    let i = swinging(SYNTH, SYNTH_CUTOFF, 0.1)
+    assert i.set(SYNTH_CUTOFF, 640.0)
+    i.values.settle()
+    let before = i.values.now(SYNTH_CUTOFF)
+    i.values.enter(SYNTH, 60, 0)
+    // The slider goes from 20 Hz to 20 kHz.
+    let up = i.values.now(SYNTH_CUTOFF) - before
+    assert std.f64.abs(up - 0.1 * std.f64.log2(1000.0)) < 1e-9
+    i.values.leave()
+    assert i.values.now(SYNTH_CUTOFF) == before
+}

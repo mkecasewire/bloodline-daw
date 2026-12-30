@@ -1,0 +1,779 @@
+/// The song made from an Ableton Live set, and in words what became of the set.
+namespace app;
+
+/// What became of a Live set, one sentence for each kind of thing.
+pub struct LiveReport {
+    pub came: Vec<str> = []
+    pub changed: Vec<str> = []
+    pub left_out: Vec<str> = []
+    /// Sentences that name tracks, each with the places of these in the song.
+    pub on: Vec<(str, Vec<u64>)> = []
+}
+
+// The end of a clip is within this many beats of a note that begins there.
+priv const NEAR: f64 = 0.000001
+priv const NAMES: u64 = 3
+/// The words about a plugin that is missing, after its name.
+pub const KEPT_PLUGIN: str = "on this computer. Its place and settings are kept"
+priv const NAME_LENGTH: u64 = 24
+
+priv struct Builder {
+    song: session.Arrangement
+    report: LiveReport
+    // Ids below this belong to tracks. Sends and devices take the next ones.
+    next: u32
+    sends: u64 = 0
+    lanes: u64 = 0
+    points: u64 = 0
+    // Notes in all windows on them.
+    shown: u64 = 0
+    notes: u64 = 0
+    muted_notes: u64 = 0
+    muted_clips: u64 = 0
+    chances: u64 = 0
+    // Clips whose envelopes are worked in, and those with some that are not.
+    drawn_clips: u64 = 0
+    envelopes: u64 = 0
+    // Points of wheels, clips that bend further than ours can, and those whose wheels found no room.
+    turns: u64 = 0
+    wide: u64 = 0
+    still: u64 = 0
+    // Note clips shorter than a clip can be.
+    tiny: u64 = 0
+    // Clips in the rows of the launcher.
+    cells: u64 = 0
+    short: u64 = 0
+    far: u64 = 0
+    // What does not fit in a project.
+    full_clips: u64 = 0
+    full_lanes: u64 = 0
+    full_sends: u64 = 0
+    /// Sends of returns that would feed themselves, and those that do not, by their places among the returns.
+    round_sends: u64 = 0
+    fed: Vec<(u64, u64)> = []
+    long_delays: u64 = 0
+    full_devices: u64 = 0
+    devices: u64 = 0
+    // Settings that move by themselves, and effects that found no room for theirs.
+    motions: u64 = 0
+    at_rest: u64 = 0
+    // Compressors whose track to listen to is not there.
+    sides: u64 = 0
+    // Sentences about devices, and plugins, each with the names of its tracks.
+    device_changes: Vec<(str, Vec<str>, Vec<u64>)> = []
+    device_losses: Vec<(str, Vec<str>, Vec<u64>)> = []
+    plugins: Vec<(str, Vec<str>, Vec<u64>)> = []
+    plugins_came: Vec<(str, Vec<str>, Vec<u64>)> = []
+    plugins_changed: Vec<(str, Vec<str>, Vec<u64>)> = []
+    kept_plugins: u64 = 0
+    // The place in the song of the track whose devices are read, none for Main.
+    at: Option<u64> = .None
+    // The tempos of the song if they change, and the pieces of clips that would play too fast or too slow for stretching.
+    tempo: Option<session.Tempo> = .None
+    fast: u64 = 0
+    vst: Vst
+    conversions: Vec<LiveConversion>
+}
+
+/// The song for `Session.arrange`, within the limits of a project. `ids` holds the sample of each source, 0 for none. `vst` has
+/// the plugins of this computer, and `conversions` the settings of old ones that it took over.
+pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions: [LiveConversion]) -> (session.Arrangement, LiveReport) {
+    let strips: u64 = set.groups.len() + set.tracks.len() + set.returns.len() + 1
+    let b = Builder {
+        song: session.Arrangement {
+            name: name.clone(), bpm: set.bpm, beats_per_bar: set.beats_per_bar
+            loop_on: set.loop_on, loop_start: set.loop_start, loop_end: set.loop_end, master_gain: set.master_gain, parts: set.locators.clone()
+        }
+        report: LiveReport { changed: set.changed.clone(), left_out: set.left_out.clone() }, next: strips.to_u32() + 2
+        vst: Vst { known: vst.known.clone() }, conversions: conversions.to_vec()
+    }
+    b.time(set)
+    let returns = std.num.min(set.returns.len(), session.MAX_TRACKS)
+    // Groups and tracks in the order of the set, a group above its members.
+    let rows = [(set.groups[i].place, true, i) for i in 0..set.groups.len()]
+    for i in 0..set.tracks.len() { rows.push((set.tracks[i].strip.place, false, i)) }
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    let room = session.MAX_TRACKS - returns
+    if rows.len() > room { b.report.left_out.push("Tracks and groups after the first $room: ${rows.len() - room}.") }
+    rows.truncate(room)
+    let (groups, tracks): (u64, u64) = (0, 0)
+    // The tracks that came across, by place, with their devices.
+    let placed: Vec<(u64, LiveDevices)> = []
+    for (_, is_group, i) in rows {
+        if is_group {
+            groups += 1
+            b.strip(set, set.groups[i], session.GROUP, returns, [])
+            b.devices(set, set.groups[i], set.groups[i].name, [], ids)
+            continue
+        }
+        tracks += 1
+        let t: view ableton.Track = set.tracks[i]
+        let drawn = b.drawn(t)
+        b.strip(set, t.strip, session.TRACK, returns, drawn.courses)
+        let devices = b.devices(set, t.strip, t.name, t.all_notes(), ids)
+        b.contents(t, devices, drawn, ids)
+        placed.push((i, move devices))
+    }
+    for i in 0..returns {
+        b.strip(set, set.returns[i], session.RETURN, returns, [])
+        b.devices(set, set.returns[i], set.returns[i].name, [], ids)
+    }
+    b.launcher(set, placed, ids)
+    b.main(set.main)
+    b.devices(set, set.main, "Main", [], ids)
+    b.main_pan(set.main)
+    b.tell(tracks, groups, returns)
+    (move b.song, move b.report)
+}
+
+priv fn strip_id(s: ableton.Strip) -> u32 { s.place.to_u32() + 1 }
+
+fn Builder.new_id(mut b: Builder) -> u32 {
+    b.next += 1
+    b.next
+}
+
+fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, returns: u64, drawn: [Course]) {
+    let lanes: Vec<session.Lane> = []
+    let louder = drawn.to_vec()
+    // A track that is switched off is silent, and so are its sends.
+    if !s.switches.is_empty() { louder.push(Course { target: "volume", points: as_steps(s.switches) }) }
+    let gain = b.course(b.with_drawn(s.volume, s.gain, louder, "volume"), s.gain, 0, session.VOLUME, mut lanes)
+    let pan = b.course(b.with_drawn(s.position, s.pan, drawn, "pan"), s.pan, 0, session.PAN, mut lanes)
+    let sends: Vec<session.Send> = []
+    for i in 0..std.num.min(s.sends.len(), returns) {
+        let moves: Vec<ableton.Point> = if i < s.send_moves.len() { s.send_moves[i].clone() } else { [] }
+        if s.sends[i] == 0.0 && !moves.view_of().any({ p => p.value > 0.0 }) { continue }
+        if b.sends == session.MAX_SENDS {
+            b.full_sends += 1
+            continue
+        }
+        if kind == session.RETURN && set.returns.find_index({ x => x.place == s.place }) is .Some(from) {
+            if b.reaches(i, from) { b.round_sends += 1; continue }
+            b.fed.push((from, i))
+        }
+        b.sends += 1
+        let id = b.new_id()
+        let level = b.course(b.with_drawn(moves, s.sends[i], drawn, "send ${i + 1}"), s.sends[i], id, session.VOLUME, mut lanes)
+        sends.push(session.Send { id, to: strip_id(set.returns[i]), gain: level, before: i < set.sends_before.len() && set.sends_before[i] })
+    }
+    if s.delay.abs() > session.MAX_TRACK_DELAY { b.long_delays += 1 }
+    let delay = std.f64.clamp(s.delay, -session.MAX_TRACK_DELAY, session.MAX_TRACK_DELAY)
+    let group = if s.group is .Some(g) { strip_id(set.groups[g]) } else { 0 }
+    b.song.tracks.push(session.Track {
+        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes, delay
+    })
+}
+
+// Whether the sound of a return gets to another, by their places, through the sends that came so far.
+fn Builder.reaches(b: Builder, from: u64, to: u64) -> bool {
+    let found: Vec<u64> = [from]
+    let next: u64 = 0
+    while next < found.len() {
+        for x in b.fed { if x.0 == found[next] && !found.contains(x.1) { found.push(x.1) } }
+        next += 1
+    }
+    found.contains(to)
+}
+
+fn Builder.main(mut b: Builder, s: ableton.Strip) {
+    let lanes: Vec<session.Lane> = []
+    b.song.master_gain = b.course(s.volume, b.song.master_gain, 0, session.VOLUME, mut lanes)
+    b.song.main_lanes = lanes
+}
+
+// Main has no pan here, so an effect at its end does it.
+fn Builder.main_pan(mut b: Builder, s: ableton.Strip) {
+    if s.position.is_empty() && s.pan == 0.0 || !s.position.is_empty() && !s.position.view_of().any({ p => p.value != 0.0 }) { return }
+    let id = if b.song.main_effects.len() < session.MAX_EFFECTS { b.place_device() } else { 0 }
+    if id == 0 {
+        b.report.left_out.push("The pan of Main.")
+        return
+    }
+    let d = new_device(catalog.STEREO_TOOL)
+    let moves = [ableton.Point { time: p.time, value: 100.0 * p.value } for p in s.position]
+    d.id = id
+    let lanes: Vec<session.Lane> = []
+    d.params[catalog.ST_BALANCE] = b.course(moves, 100.0 * s.pan, id, catalog.ST_BALANCE.to_u32(), mut lanes)
+    b.song.main_lanes.append_move(move lanes)
+    b.song.main_effects.push(move d)
+    b.report.changed.push("The pan of Main: now the balance of a Stereo tool after its effects.")
+}
+
+// Adds a lane for automation that changes anything. Returns the value of the control without one.
+fn Builder.course(mut b: Builder, xs: [ableton.Point], value: f64, target: u32, param: u32, mut lanes: Vec<session.Lane>) -> f64 {
+    if xs.is_empty() { return value }
+    if !xs.any({ p => p.value != xs[0].value }) { return xs[0].value }
+    if !b.has_room(xs.len()) { return value }
+    lanes.push(session.Lane { target, param, points: [session.Point { beat: p.time, value: p.value } for p in xs] })
+    value
+}
+
+// Gives the last track of the song, or Main, its instrument and effects. Returns what became of the devices.
+fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, notes: [ableton.NoteClip], ids: [u32]) -> LiveDevices {
+    let made = live_devices(set, s, notes, ids)
+    b.at = if s.place == set.main.place { .None } else { .Some(b.song.tracks.len() - 1) }
+    let lanes: Vec<session.Lane> = []
+    let effects: Vec<session.Device> = []
+    // The id of each effect, 0 for one that does not fit.
+    let named: Vec<u32> = []
+    let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
+    let (plugins, player_plugin, missing) = b.plugins_of(set, made, on, kind == session.TRACK, mut lanes)
+    for d in made.effects {
+        for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
+        named.push(b.place_device())
+        if named[named.len() - 1] == 0 { continue }
+        let placed = session.Device { id: named[named.len() - 1], ..d.clone() }
+        let k = named.len() - 1
+        if made.sides.find_index({ x => x.effect == k }) is .Some(i) {
+            let key = strip_named(set, made.sides[i].track)
+            if key == 0 { b.sides += 1 } else { placed.key = key; placed.key_before = made.sides[i].before }
+        }
+        effects.push(move placed)
+    }
+    for (at, x) in plugins { if at >= named.len() { effects.push(x.clone()) } }
+    let player: u32 = if made.instrument.is_some() && player_plugin.is_none() { b.place_device() } else { 0 }
+    let macros: Vec<session.Macro> = []
+    let moved: Vec<(u32, u32)> = []
+    for x in made.macros {
+        let moves = [session.Moved { target: if y.effect is .Some(k) { named[k] } else { player }, param: y.param, low: y.low, high: y.high } for y in x.moves]
+        if moves.view_of().any({ y => y.target == 0 }) || !b.takes(x) { continue }
+        let slot = macros.len().to_u32()
+        if !x.points.is_empty() {
+            lanes.push(session.Lane { target: 0, param: session.MACRO + slot, points: x.points.clone() })
+            for y in moves { moved.push((y.target, y.param)) }
+        }
+        macros.push(session.Macro { slot, name: x.name.clone(), value: x.value, moves })
+    }
+    for l in made.lanes {
+        let target = if l.effect is .Some(k) { named[k] } else { player }
+        if moved.view_of().any({ x => x == (target, l.param) }) { continue }
+        if target != 0 && b.has_room(l.points.len()) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
+    }
+    if b.tempo is .Some(_) {
+        // A delay in beats keeps time where the tempo changes.
+        for (k, beats) in made.timed {
+            let time = catalog.DELAY_TIME.to_u32()
+            let .Some(p) = catalog.param(catalog.DELAY, time) else { continue }
+            if named[k] == 0 || made.lanes.view_of().any({ l => l.effect == .Some(k) && l.param == time }) { continue }
+            let points = converted(set.tempos, p) { bpm => beats * 60.0 / bpm }
+            if b.has_room(points.len()) { lanes.push(session.Lane { target: named[k], param: time, points }) }
+        }
+    }
+    for d in mut effects {
+        b.motions += d.motions.len()
+        if b.motions > session.MAX_MOTIONS {
+            b.motions -= d.motions.len()
+            d.motions = []
+            b.at_rest += 1
+        }
+    }
+    if s.place == set.main.place {
+        b.song.main_effects = effects
+        b.song.main_macros = macros
+        b.song.main_lanes.append_move(move lanes)
+    } else {
+        let t = b.song.tracks.len() - 1
+        b.song.tracks[t].effects = effects
+        b.song.tracks[t].macros = macros
+        b.song.tracks[t].lanes.append_move(move lanes)
+        if player_plugin is .Some(d) { b.song.tracks[t].instrument = .Some(d.clone()) }
+        if player != 0 && made.instrument is .Some(d) { b.song.tracks[t].instrument = .Some(session.Device { id: player, original: missing.clone(), ..d.clone() }) }
+    }
+    for text in made.changed { if player_plugin.is_none() || made.guess != .Some(text.clone()) { tell_of(mut b.device_changes, text, on, b.at) } }
+    for text in made.left_out { tell_of(mut b.device_losses, text, on, b.at) }
+    // They may hold megabytes of settings, which are in the song now.
+    made.plugins.clear()
+    made
+}
+
+// The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
+// Last comes the missing plugin that a synth of ours stands in for. Those in racks come last, so that they take no room from the ones that run.
+fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
+    let effects: Vec<(u64, session.Device)> = []
+    let player: Option<session.Device> = .None
+    let missing: Option<session.Original> = .None
+    let free = plays && (made.instrument.is_none() || made.guess.is_some())
+    for rack in [false, true] {
+        for x in made.plugins {
+            if x.rack != rack { continue }
+            // Without its number a VST3 plugin can never be found again.
+            let known: Option<ableton.Plugin> = if x.plugin is .Some(p) && (p.vst2 || !p.id.is_empty()) { .Some(p.clone()) } else { .None }
+            let .Some(p) = move known else {
+                if x.on { tell_of(mut b.plugins, "The plugin ${short_name(x.name)}", on, b.at) }
+                continue
+            }
+            let (plugin, how) = b.vst.match_live(p, b.conversions)
+            let name = "${short_name(plugin.name)}${if p.vst2 { " (VST2)" } else { "" }}"
+            // A synth of ours is better than silence, so a missing instrument only waits for a companion that was not there.
+            let lost = how is .Missing | .NoVersion
+            let sits = free && !rack && p.instrument && x.on && player.is_none() && missing.is_none() && !(lost && made.instrument.is_none())
+            plugin.instrument = p.instrument && !sits
+            plugin.was_off = rack || !x.on
+            if !session.valid_plugin(plugin) || (!sits && made.effects.len() + effects.len() >= session.MAX_EFFECTS) {
+                tell_of(mut b.plugins, "The plugin $name, which did not fit", on, b.at)
+                continue
+            }
+            let away = sits && lost
+            let id = if away { 0u32 } else { b.place_device() }
+            if id == 0 && !away { continue }
+            if !away { b.kept_plugins += 1 }
+            let moved: Vec<session.Lane> = []
+            let lost_lanes: u64 = 0
+            for x in p.moved {
+                let (param, called) = (x.id, x.name.clone())
+                if p.vst2 {
+                    let .Some((other, theirs)) = same_setting(b.conversions, p.source, plugin.replacement, x) else { lost_lanes += 1; continue }
+                    if moved.view_of().any({ l => l.param == other }) { lost_lanes += 1; continue }
+                    param = other
+                    called = theirs
+                }
+                if !b.has_room(x.points.len()) { continue }
+                moved.push(session.Lane { target: id, param, name: called, points: [session.Point { beat: q.time, value: q.value } for q in x.points] })
+            }
+            if lost_lanes > 0 { tell_of(mut b.device_losses, "Automation of ${many(lost_lanes, "setting")} of $name.", on, b.at) }
+            let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
+            if away { missing = .Some(session.Original { on: !plugin.active_id().is_empty(), plugin: move plugin, lanes: move moved }) } else {
+                lanes.append_move(move moved)
+                let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
+                if !sits && !x.side.is_empty() {
+                    device.key = strip_named(set, x.side)
+                    device.key_before = device.key != 0 && x.side_before
+                    if device.key == 0 { b.sides += 1 }
+                }
+                if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
+            }
+            if p.damaged { tell_of(mut b.plugins, "The settings of $name, ${if p.large { "because those of the whole set take more than ${session.MAX_PLUGIN_TEXT / 4 * 3 / 1000000} MB" } else { "which are damaged" }}", on, b.at) }
+            if rack { tell_of(mut b.plugins, "$name, in a rack. It is kept, switched off", on, b.at); continue }
+            if p.instrument && !sits && !lost { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on, b.at); continue }
+            match how {
+                .Ready => tell_of(mut b.plugins_came, "$name${if x.on { "" } else { ", switched off" }}", on, b.at)
+                .Waits => tell_of(mut b.plugins_changed, "$name plays once the companion is connected and has it", on, b.at)
+                .Missing => tell_of(mut b.plugins, "$name is not $KEPT_PLUGIN", on, b.at)
+                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version $KEPT_PLUGIN", on, b.at)
+                .Replaced => tell_of(mut b.plugins_changed, "$name became its VST3 version, with its settings", on, b.at)
+                .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with Live", on, b.at)
+            }
+        }
+    }
+    (move effects, move player, move missing)
+}
+
+// The id of the track, group or return with this number in the file, or 0.
+priv fn strip_named(set: ableton.Set, id: str) -> u32 {
+    if id.is_empty() { return 0 }
+    if set.tracks.find_index({ t => t.strip.id == id }) is .Some(i) { return strip_id(set.tracks[i].strip) }
+    if set.groups.find_index({ s => s.id == id }) is .Some(i) { return strip_id(set.groups[i]) }
+    if set.returns.find_index({ s => s.id == id }) is .Some(i) { return strip_id(set.returns[i]) }
+    0
+}
+
+// The id of one more device, or 0 if the project is full.
+fn Builder.place_device(mut b: Builder) -> u32 {
+    if b.devices == session.MAX_DEVICES {
+        b.full_devices += 1
+        return 0
+    }
+    b.devices += 1
+    b.new_id()
+}
+
+// Whether there is room for the automation of a macro, which it takes. Its settings get lanes of their own while playing, with
+// up to 32 points for one of the macro.
+fn Builder.takes(mut b: Builder, x: LiveMacro) -> bool {
+    if x.points.is_empty() { return true }
+    let points = x.points.len() * (1 + 32 * x.moves.len())
+    if b.lanes + x.moves.len() + 1 > session.MAX_LANES || b.points + points > session.MAX_POINTS { return false }
+    b.lanes += x.moves.len() + 1
+    b.points += points
+    true
+}
+
+// Whether there is room for one more lane with so many points, which it takes.
+fn Builder.has_room(mut b: Builder, points: u64) -> bool {
+    if b.lanes == session.MAX_LANES || b.points + points > session.MAX_POINTS {
+        b.full_lanes += 1
+        return false
+    }
+    b.lanes += 1
+    b.points += points
+    true
+}
+
+// Notes that something happened on a track.
+priv fn tell_of(mut lines: Vec<(str, Vec<str>, Vec<u64>)>, text: str, on: str, at: Option<u64>) {
+    let i = lines.find_index({ x => x.0 == text }) ?? lines.len()
+    if i == lines.len() { lines.push((text.clone(), [], [])) }
+    lines[i].1.push(on.clone())
+    if at is .Some(k) { lines[i].2.push(k) }
+}
+
+// The clips of a track, which is the last one of the song.
+fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, drawn: Drawn, ids: [u32]) {
+    let track = strip_id(t.strip)
+    for c in t.clips {
+        if ids[c.source] == 0 { continue }
+        if !b.fits(c.start) { continue }
+        let (gain, pitch) = (c.gain, c.pitch)
+        for x in drawn.steady {
+            if !inside(x.place, c) { continue }
+            gain *= x.gain
+            pitch += x.pitch
+        }
+        let made = session.Clip {
+            id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
+            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: own_colour(t.strip, c.colour)
+        }
+        if drawn.lines.find_index({ x => inside(x.0, c) }) is .Some(i) {
+            let beats = if c.tempo != 0.0 { c.dur * c.tempo / 60.0 } else { c.dur * b.song.bpm / 60.0 }
+            made.line = level_line(drawn.lines[i].1, c.start, c.start + beats, made)
+        }
+        let pieces = if b.tempo is .Some(tempo) { through_changes(made, c.window, tempo, mut b.fast) } else {
+            let one: Vec<session.Clip> = [made.clone()]
+            one
+        }
+        for i in 0..pieces.len() { if i == 0 || b.fits(pieces[i].start) { b.song.clips.push(pieces[i].clone()) } }
+    }
+    for c in t.note_clips { b.note_clip(track, own_colour(t.strip, c.colour), c, devices) }
+}
+
+// Whether there is room for one more clip that starts on this beat.
+fn Builder.fits(mut b: Builder, start: f64) -> bool {
+    if b.song.clips.len() + b.song.note_clips.len() + b.cells < session.MAX_CLIPS && start <= session.MAX_BEATS { return true }
+    b.full_clips += 1
+    false
+}
+
+fn Builder.note_clip(mut b: Builder, track: u32, colour: Option<u32>, c: ableton.NoteClip, devices: LiveDevices) {
+    if c.off {
+        b.muted_clips += 1
+        return
+    }
+    let p = c.place
+    if p.length <= session.MIN_CLIP_S {
+        b.tiny += 1
+        return
+    }
+    // The list begins with the first beat that the clip can play.
+    let first = if p.loop_on { std.f64.min(p.offset, p.loop_start) } else { p.offset }
+    let list = b.list(c, first, session.MAX_BEATS, devices)
+    let wheels = b.wheels(c, first, devices)
+    let sample = b.song.notes.len().to_u32()
+    let placed = false
+    let start = p.start
+    let end = p.start + p.length
+    let at = p.offset
+    while end - start > session.MIN_CLIP_S {
+        // Round and round the loop, or once through the clip.
+        if p.loop_on && !(p.loop_end - at > NEAR) { at = p.loop_start }
+        let dur = if p.loop_on { std.f64.min(end - start, p.loop_end - at) } else { end - start }
+        let offset = at - first
+        if dur >= session.MIN_CLIP_S {
+            if start < 0.0 || offset > session.MAX_BEATS || !b.fits(start) { break }
+            let inside = notes_before(list, offset + dur) - notes_before(list, offset)
+            if b.shown + inside > session.MAX_NOTES {
+                b.full_clips += 1
+                break
+            }
+            if !b.has_turns(wheels) { wheels = session.Wheels {} }
+            b.shown += inside
+            placed = true
+            b.song.note_clips.push(session.Clip {
+                id: 0, track, sample, name: c.name.clone(), start, offset, dur: std.f64.min(dur, session.MAX_BEATS - offset)
+                gain: 1.0, fade_in: 0.0, fade_out: 0.0, colour
+            })
+        }
+        if p.loop_on && p.loop_end - p.loop_start < session.MIN_CLIP_S && at == p.loop_start { break }
+        start += dur
+        at = p.loop_start
+    }
+    if placed {
+        b.notes += list.len()
+        b.song.notes.push(list)
+        b.song.wheels.push(move wheels)
+    }
+}
+
+// How the wheels move under the notes of a clip.
+fn Builder.wheels(mut b: Builder, c: ableton.NoteClip, first: f64, devices: LiveDevices) -> session.Wheels {
+    let range = devices.bend ?? OUR_BEND
+    let most = 0.0
+    for p in wheel_way(c, BEND_WHEEL, first) { most = std.f64.max(most, p.value.abs() / 8192.0 * range) }
+    if most > OUR_BEND + 0.01 { b.wide += 1 }
+    wheels_of(c, first, range)
+}
+
+// Whether the song has room to move these wheels once more under a clip, which takes it. A clip without them can bring those
+// of another back to rest.
+fn Builder.has_turns(mut b: Builder, w: session.Wheels) -> bool {
+    let more = 10 + w.bend.len() + w.modulation.len()
+    if b.turns + more > session.MAX_TURNS - 4 * session.MAX_CLIPS {
+        if !w.is_empty() { b.still += 1 }
+        return w.is_empty()
+    }
+    if !w.is_empty() { b.turns += more }
+    true
+}
+
+// The notes of a clip that sound and begin less than `most` beats after `first`, counted from there.
+fn Builder.list(mut b: Builder, c: ableton.NoteClip, first: f64, most: f64, devices: LiveDevices) -> Vec<notes.Note> {
+    let list: Vec<notes.Note> = []
+    // Drums ring out by themselves.
+    let drums = devices.instrument is .Some(d) && d.kind == catalog.DRUMS
+    let pedal = if drums { [] } else { wheel_way(c, SUSTAIN_PEDAL, first) }
+    let last = (if c.place.loop_on { c.place.loop_end } else { c.place.offset + c.place.length }) - first
+    for n in c.notes {
+        let start = n.start - first
+        if !(start >= -NEAR && start < most - NEAR) { continue }
+        if n.off {
+            b.muted_notes += 1
+            continue
+        }
+        if n.chance < 1.0 || n.range != 0.0 { b.chances += 1 }
+        list.push(notes.Note {
+            start: std.f64.max(0.0, start), length: std.f64.clamp(pedal_end(pedal, start + n.length, last) - start, notes.MIN_LENGTH, session.MAX_BEATS)
+            pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0, chance: n.chance, range: n.range / 127.0
+        })
+    }
+    list
+}
+
+// The Session View as rows and cells. `placed` holds the tracks that came across.
+fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices)], ids: [u32]) {
+    let used: Vec<bool> = []
+    for (t, _) in placed {
+        for k in 0..set.tracks[t].slots.len() {
+            if k == used.len() { used.push(false) }
+            if !(set.tracks[t].slots[k].held is .Nothing) { used[k] = true }
+        }
+    }
+    while used.len() > 0 && !used[used.len() - 1] { used.truncate(used.len() - 1) }
+    // Scenes without a clip keep the others in their places, unless there are too many.
+    let kept: Vec<u64> = [k for k in 0..used.len() if used[k] || used.len() <= session.MAX_ROWS]
+    if kept.len() > session.MAX_ROWS {
+        b.report.left_out.push("Scenes after the first ${session.MAX_ROWS} with clips: ${kept.len() - session.MAX_ROWS}.")
+        kept.truncate(session.MAX_ROWS)
+    }
+    for k in kept {
+        let name = if k < set.scenes.len() { set.scenes[k].name.trim().clone() } else { "" }
+        let (tempo, follow): (f64, Option<ableton.Follow>) = if k < set.scenes.len() { (set.scenes[k].tempo, set.scenes[k].follow) } else { (0.0, .None) }
+        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name }, tempo, then: then_of(follow) })
+    }
+    for (i, devices) in placed {
+        let t: view ableton.Track = set.tracks[i]
+        let track = strip_id(t.strip)
+        let filled: Vec<u64> = []
+        for k in kept {
+            if k < t.slots.len() && b.cell(t.strip, t.slots[k].held, devices, ids) is .Some(clip) {
+                filled.push(k)
+                b.cells += 1
+                clip.then = then_of(t.slots[k].follow)
+                let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
+                if t.slots[k].held is .Notes { .. } { b.song.note_cells.push(move made) } else { b.song.cells.push(move made) }
+            }
+        }
+        // A track that was never launched goes on with the song.
+        if filled.is_empty() { continue }
+        for k in kept {
+            if used[k] && k < t.slots.len() && t.slots[k].stops && filled.find_index({ x => x == k }).is_none() {
+                b.song.cells.push(session.Cell { row: k.to_u32() + 1, track, clip: .None })
+            }
+        }
+    }
+}
+
+priv fn step_of(x: ableton.Step) -> u32 {
+    match x {
+        .Stay => session.STAY
+        .Stop => session.STOP
+        .Next => session.NEXT
+        .Previous => session.PREVIOUS
+        .First => session.FIRST
+        .Last => session.LAST
+        .Other => session.OTHER
+    }
+}
+
+// What follows a clip or scene of the set, in the words of the launcher.
+priv fn then_of(follow: Option<ableton.Follow>) -> Option<session.Then> {
+    let .Some(f) = follow else { return .None }
+    .Some(session.Then { after: f.after, rounds: f.rounds, first: step_of(f.first), second: step_of(f.second), chance: f.chance })
+}
+
+fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
+    match held {
+        .Nothing => .None
+        .Audio { clip, once, moves } => {
+            if ids[clip.source] == 0 || !b.is_long(clip.dur, clip.tempo) || !b.follows(clip.tempo) || !b.fits(0.0) { return .None }
+            if moves_any(moves) { b.envelopes += 1 }
+            .Some(session.CellClip {
+                id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
+                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: own_colour(strip, clip.colour)
+            })
+        }
+        .Notes { clip, once } => {
+            if clip.off {
+                b.muted_clips += 1
+                return .None
+            }
+            let dur = std.f64.min(clip.place.length, session.MAX_BEATS)
+            if !b.is_long(dur, session.NOTE_TEMPO) || !b.fits(0.0) { return .None }
+            let list = b.list(clip, clip.place.offset, dur, devices)
+            if b.shown + list.len() > session.MAX_NOTES {
+                b.full_clips += 1
+                return .None
+            }
+            if moves_any([e.clone() for e in clip.envelopes if !is_wheel(e, clip.place)]) { b.envelopes += 1 }
+            let wheels = b.wheels(clip, clip.place.offset, devices)
+            if !b.has_turns(wheels) { wheels = session.Wheels {} }
+            b.shown += list.len()
+            let sample = b.song.notes.len().to_u32()
+            b.song.notes.push(list)
+            b.song.wheels.push(move wheels)
+            .Some(session.CellClip {
+                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO, colour: own_colour(strip, clip.colour)
+            })
+        }
+    }
+}
+
+// Whether the launcher can play something so short, which it counts otherwise.
+// `tempo` is that of its recording, or 0 if it keeps its own speed.
+fn Builder.is_long(mut b: Builder, dur: f64, tempo: f64) -> bool {
+    let (low, high) = b.tempos()
+    let own = tempo == 0.0
+    if dur * (if own { 1.0 } else { tempo / high }) >= session.MIN_CELL_S && dur * (if own { low } else { tempo }) / 60.0 >= session.MIN_CELL_BEATS { return true }
+    b.short += 1
+    false
+}
+
+// Whether a loop can be stretched to every tempo of the song.
+fn Builder.follows(mut b: Builder, tempo: f64) -> bool {
+    let (low, high) = b.tempos()
+    if tempo == 0.0 || (low / tempo >= session.MIN_SPEED && high / tempo <= session.MAX_SPEED) { return true }
+    b.far += 1
+    false
+}
+
+// The slowest and the fastest tempo of the song.
+priv fn Builder.tempos(b: Builder) -> (f64, f64) {
+    let (low, high) = (b.song.bpm, b.song.bpm)
+    for p in b.song.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    (low, high)
+}
+
+// How many notes begin before a beat. They are in order.
+priv fn notes_before(xs: Vec<notes.Note>, beat: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].start < beat - NEAR { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// A switch as a course: each value holds until the next.
+priv fn as_steps(xs: [ableton.Point]) -> Vec<ableton.Point> {
+    let made: Vec<ableton.Point> = []
+    for i in 0..xs.len() {
+        if i > 0 { made.push(ableton.Point { time: xs[i].time, value: xs[i - 1].value }) }
+        made.push(xs[i])
+    }
+    made
+}
+
+priv fn moves_any(xs: Vec<ableton.Envelope>) -> bool {
+    xs.view_of().any({ e => e.points.len() > 0 && e.points.view_of().any({ p => p.value != e.points[0].value }) })
+}
+
+/// The track colour nearest to one of Live's, which are numbered in rows of 14 that each run through the hues.
+pub fn live_colour(ix: u32) -> u32 {
+    let hues: [u32; 14] = [7, 1, 8, 2, 3, 3, 4, 4, 5, 10, 6, 6, 11, 9]
+    // The first column is pink in the first row and red in the others.
+    if ix % 14 == 0 && ix > 0 { 0 } else { hues[(ix % 14).to_u64()] }
+}
+
+// The colour of a clip that does not look like its track.
+priv fn own_colour(strip: ableton.Strip, clip: Option<u32>) -> Option<u32> {
+    let .Some(ix) = clip else { return .None }
+    if ix == strip.colour || live_colour(ix) == live_colour(strip.colour) { .None } else { .Some(live_colour(ix)) }
+}
+
+priv fn short_name(name: str) -> str {
+    if name.len() <= NAME_LENGTH { name.clone() } else { "${name[0..name.floor_char_boundary(NAME_LENGTH)]}…" }
+}
+
+/// Up to three names and how many more there are.
+pub fn some_names(names: [str]) -> str {
+    let n = std.num.min(names.len(), NAMES)
+    let all = std.text.join([short_name(x) for x in names[0..n]], ", ")
+    if names.len() > n { "$all and ${names.len() - n} more" } else { all }
+}
+
+fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
+    let rows: Vec<str> = [ableton.count(tracks, "track")]
+    if groups > 0 { rows.push(ableton.count(groups, "group")) }
+    if returns > 0 { rows.push(ableton.count(returns, "return")) }
+    b.report.came.push("${std.text.join(rows, ", ")}, with names, colours, levels, pan, mute and solo.")
+    let audio = b.song.clips.len()
+    let follow: u64 = 0
+    for c in b.song.clips { if c.tempo != 0.0 { follow += 1 } }
+    if audio > 0 { b.report.came.push("${ableton.count(audio, "audio clip")}${if follow > 0 { ", $follow of them following the tempo" } else { "" }}.") }
+    let clips = b.song.note_clips.len()
+    if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
+    if b.cells > 0 { b.report.came.push("The Session View, as ${ableton.count(b.song.rows.len(), "row")} of the launcher with ${ableton.count(b.cells, "clip")}. Press G to see it.") }
+    if !b.song.parts.is_empty() { b.report.came.push("${ableton.count(b.song.parts.len(), "locator")} as the parts of the song, above the ruler.") }
+    if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
+    let delayed = [t.id for t in b.song.tracks if t.delay != 0.0].len()
+    if delayed > 0 { b.report.came.push("The track delay of ${ableton.count(delayed, "track")}.") }
+    if b.long_delays > 0 { b.report.changed.push("The delay of ${ableton.count(b.long_delays, "track")}: shortened to 200 ms.") }
+    if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
+    let ours = b.devices - b.kept_plugins
+    if ours > 0 { b.report.came.push("Instruments and effects as the closest ones here: $ours.") }
+    for (name, on, at) in b.plugins_came {
+        let line = "The plugin $name, on ${some_names(on)}."
+        b.report.on.push((line.clone(), at.clone()))
+        b.report.came.push(move line)
+    }
+    for (text, on, at) in b.plugins_changed {
+        let line = "${some_names(on)}: $text."
+        b.report.on.push((line.clone(), at.clone()))
+        b.report.changed.push(move line)
+    }
+    if b.drawn_clips > 0 { b.report.came.push("The envelopes inside ${ableton.count(b.drawn_clips, "clip")}, as part of the automation or of the clip.") }
+    for (text, on, at) in b.device_changes {
+        let line = "${some_names(on)}: $text"
+        b.report.on.push((line.clone(), at.clone()))
+        b.report.changed.push(move line)
+    }
+    if b.chances > 0 { b.report.came.push("${ableton.count(b.chances, "note")} with a chance or a range of velocity. Live throws in its own way, so other rounds may play.") }
+
+    for (n, what) in [(b.muted_clips, "note clip"), (b.muted_notes, "note")] {
+        if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
+    }
+    if b.tiny > 0 { b.report.left_out.push("${ableton.count(b.tiny, "clip")} of notes, too short to play.") }
+    if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
+    if b.wide > 0 { b.report.left_out.push("Bends of more than two semitones, inside ${ableton.count(b.wide, "clip")}. They stop there.") }
+    if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
+    if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
+    if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
+    if b.far > 0 { b.report.left_out.push("${ableton.count(b.far, "clip")} of the Session View, at a tempo more than four times faster or slower than the song somewhere.") }
+    if b.round_sends > 0 { b.report.left_out.push("${ableton.count(b.round_sends, "send")} of a return that would feed itself.") }
+    if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }
+    if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }
+    if b.full_lanes > 0 { b.report.left_out.push("${ableton.count(b.full_lanes, "automation lane")}, because the project is full.") }
+    if b.full_devices > 0 { b.report.left_out.push("${ableton.count(b.full_devices, "device")}, because the project is full.") }
+    if b.at_rest > 0 { b.report.left_out.push("The movement of ${ableton.count(b.at_rest, "effect")}, because the project is full.") }
+    if b.sides > 0 { b.report.left_out.push("The track that ${ableton.count(b.sides, "effect")} should listen to.") }
+    for (name, on, at) in b.plugins {
+        let line = "${some_names(on)}: $name."
+        b.report.on.push((line.clone(), at.clone()))
+        b.report.left_out.push(move line)
+    }
+    for (text, on, at) in b.device_losses {
+        let line = "${some_names(on)}: $text"
+        b.report.on.push((line.clone(), at.clone()))
+        b.report.left_out.push(move line)
+    }
+}

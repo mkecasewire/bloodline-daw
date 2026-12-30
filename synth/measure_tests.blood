@@ -1,17 +1,29 @@
 /// What the tests measure with. None of it uses the instruments' own code.
 namespace synth;
 
-priv fn make(kind: u32, rate: f64) -> Instrument { Instrument.new(kind, rate.to_f32()) ?? no_instrument() }
+/// A sampled instrument gets one looped zone for all keys.
+priv fn make(kind: u32, rate: f64) -> Instrument {
+    let i = Instrument.new(kind, rate.to_f32()) ?? no_instrument()
+    if kind == SAMPLED { assert i.set_zones(words_of([multisample.Zone { root: 45.0, loop_kind: .Always, amp: multisample.Envelope { release: 0.1 } }])) }
+    i
+}
+
+/// Zones for `set_zones` whose places count 48000 frames a second.
+priv fn words_of(zones: [multisample.Zone]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for z in zones { multisample.push_zone(mut out, z, 48_000.0, .None) }
+    out
+}
 priv fn no_instrument() -> Instrument {
     assert false
     make(SYNTH, 48_000.0)
 }
 
 /// `param` for one that must exist.
-priv fn known(kind: u32, index: u32) -> Param {
+priv fn known(kind: u32, index: u32) -> catalog.Param {
     let p = param(kind, index)
     assert p is .Some(_)
-    p ?? Param { name: "", unit: "", min: 0.0, max: 0.0, default: 0.0 }
+    p ?? catalog.Param { name: "", unit: "", min: 0.0, max: 0.0, default: 0.0 }
 }
 
 /// Sets several parameters, which must all be accepted.

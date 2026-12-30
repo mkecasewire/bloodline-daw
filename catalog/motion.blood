@@ -1,0 +1,182 @@
+/// Sliders, and motions: how a setting moves by itself. The engine and the app share these formulas.
+namespace catalog
+
+/// The shapes of a motion: sine, triangle, rising, falling, square, steps, random, following a sound and drawn.
+pub const MOTION_SHAPES: u32 = 9
+/// Goes through the motion's own values, each for an equal part of the round.
+pub const STEPS: u32 = 5
+/// Holds one random value for each round.
+pub const RANDOM: u32 = 6
+/// Follows the level of a track. Its values are the attack and the release in seconds.
+pub const FOLLOW: u32 = 7
+/// Runs in straight lines through points, whose places in the round, from 0 to 1, and values take turns.
+pub const DRAWN: u32 = 8
+/// The most steps, or points, of a motion.
+pub const MAX_STEPS: u64 = 32
+/// The longest attack and release of a motion that follows a sound, in seconds.
+pub const MAX_ATTACK: f64 = 1.0
+pub const MAX_RELEASE: f64 = 5.0
+/// The shortest and longest round of a motion, in beats.
+pub const MIN_ROUND: f64 = 0.25
+pub const MAX_ROUND: f64 = 128.0
+
+// The start of a slider that stands for zero alone, on a scale in octaves.
+priv const ZERO_PART: f64 = 0.03
+
+/// The scale of a setting's slider, without its name, so that the audio thread can use it.
+@derive(Copy, Eq)
+pub struct Slider {
+    pub min: f64
+    pub max: f64
+    pub whole: bool
+    /// It moves in octaves, as for a frequency, a time or anything else that spans many of them.
+    pub log: bool
+    /// It moves with the square root of the value, as for a level.
+    pub root: bool = false
+}
+
+/// Where 0 dB lies on the slider of a level.
+pub const UNITY: f64 = 0.71
+/// The slider of a volume or a send, and that of a pan.
+pub const LEVEL_SLIDER: Slider = Slider { min: 0.0, max: 1.0 / (UNITY * UNITY), whole: false, log: false, root: true }
+pub const PAN_SLIDER: Slider = Slider { min: -1.0, max: 1.0, whole: false, log: false }
+
+/// The slider of a setting.
+pub fn Param.slider(p: Param) -> Slider {
+    let log = !p.whole && p.min >= 0.0 && p.unit != "bits"
+        && (p.unit == "Hz" || p.unit == "ms" || p.unit == "s" || (p.min > 0.0 && p.max / p.min >= 20.0))
+    Slider { min: p.min, max: p.max, whole: p.whole, log }
+}
+
+priv fn log_floor(s: Slider) -> f64 { if s.min > 0.0 { s.min } else { s.max / 1000.0 } }
+
+/// Where a value lies on the slider, from 0 to 1.
+pub fn Slider.travel(s: Slider, value: f64) -> f64 {
+    if s.root { return std.f64.sqrt(std.f64.max(0.0, value) / s.max) }
+    if !s.log { return (value - s.min) / (s.max - s.min) }
+    let low = log_floor(s)
+    let zero = if s.min > 0.0 { 0.0 } else { ZERO_PART }
+    if value < low { return 0.0 }
+    zero + (1.0 - zero) * std.f64.log10(value / low) / std.f64.log10(s.max / low)
+}
+
+/// The value at a place on the slider, always in range. A switch or choice is rounded.
+pub fn Slider.at(s: Slider, travel: f64) -> f64 {
+    let t = std.f64.clamp(travel, 0.0, 1.0)
+    if t == 1.0 { return s.max }
+    if t == 0.0 { return s.min }
+    if s.root { return s.max * t * t }
+    let x = if s.log {
+        let zero = if s.min > 0.0 { 0.0 } else { ZERO_PART }
+        if t < zero { return 0.0 }
+        let low = log_floor(s)
+        low * std.f64.pow(s.max / low, (t - zero) / (1.0 - zero))
+    } else { s.min + t * (s.max - s.min) }
+    std.f64.clamp(if s.whole { std.f64.round(x) } else { x }, s.min, s.max)
+}
+
+/// A value moved by a share of the slider's length. It stops at the ends.
+pub fn Slider.moved(s: Slider, value: f64, by: f64) -> f64 {
+    if by == 0.0 { return value }
+    let from = s.travel(value)
+    // A level can be set above the end of its slider, and is not pulled down for that.
+    if s.root && from > 1.0 { let to = std.f64.clamp(from + by, 0.0, from); return s.max * to * to }
+    s.at(from + by)
+}
+
+/// Whether these can describe a motion: a shape, the beats of a round, a depth from 0 to 1, or from -1 for one that
+/// follows a sound, and the values of that shape. Steps go from -1 to 1, and points
+/// come one after the other.
+pub fn is_motion(shape: u32, beats: f64, depth: f64, values: [f64]) -> bool {
+    if shape >= MOTION_SHAPES || !(beats >= MIN_ROUND && beats <= MAX_ROUND && depth <= 1.0) { return false }
+    if !(depth >= if shape == FOLLOW { -1.0 } else { 0.0 }) { return false }
+    if shape == FOLLOW {
+        return values.len() == 2 && values[0] >= 0.0 && values[0] <= MAX_ATTACK && values[1] >= 0.0 && values[1] <= MAX_RELEASE
+    }
+    if shape == DRAWN {
+        if values.is_empty() || values.len() % 2 != 0 || values.len() > 2 * MAX_STEPS { return false }
+        for i in 0..values.len() / 2 {
+            if !(values[2 * i] >= 0.0 && values[2 * i] <= 1.0 && values[2 * i + 1] >= -1.0 && values[2 * i + 1] <= 1.0) { return false }
+            if i > 0 && values[2 * i] <= values[2 * i - 2] { return false }
+        }
+        return true
+    }
+    values.len() <= MAX_STEPS && (shape != STEPS || values.len() > 0) && values.all({ x => x >= -1.0 && x <= 1.0 })
+}
+
+/// How far a level moves what follows it, from 0 for silence to 1 for full scale: a quarter, or -12 dB, is half way.
+pub fn loudness(level: f64) -> f64 { std.f64.sqrt(std.f64.clamp(level, 0.0, 1.0)) }
+
+/// The level of a sound `seconds` later, given the peak in between. The rest of the way shrinks to 37% in the attack or
+/// release.
+pub fn follow(level: f64, peak: f64, seconds: f64, attack: f64, release: f64) -> f64 {
+    let time = if peak > level { attack } else { release }
+    if time <= 0.0 { peak } else { peak + (level - peak) * std.f64.exp(-seconds / time) }
+}
+
+/// Where a motion is at a beat of the song, from -1 to 1. A jump becomes a slope that takes the last `glide` beats before
+/// it, so the new value is there on the beat. `RANDOM` has one value for each round, picked by `seed`.
+pub fn swing(shape: u32, beats: f64, seed: u32, steps: [f64], beat: f64, glide: f64) -> f64 {
+    let place = std.f64.max(0.0, beat / beats)
+    let round = std.f64.floor(place)
+    let t = place - round
+    let parts: u64 = match shape { 0 | 1 => 0, 4 => 2, STEPS => steps.len(), _ => 1 }
+    let part = std.num.min((t * parts.to_f64()).to_u64(), std.u64.saturating_sub(parts, 1))
+    let now = shape_at(shape, seed, steps, round, part, t)
+    if parts == 0 || glide <= 0.0 { return now }
+    let left = ((part + 1).to_f64() / parts.to_f64() - t) * beats
+    // Half of a part keeps its value, however short it is.
+    let slope = std.f64.min(glide, beats / parts.to_f64() / 2.0)
+    if left >= slope { return now }
+    let next = if part + 1 == parts { shape_at(shape, seed, steps, round + 1.0, 0, 0.0) }
+        else { shape_at(shape, seed, steps, round, part + 1, (part + 1).to_f64() / parts.to_f64()) }
+    now + (next - now) * (1.0 - left / slope)
+}
+
+// The value at `t` of a round, which lies in this part of it.
+priv fn shape_at(shape: u32, seed: u32, steps: [f64], round: f64, part: u64, t: f64) -> f64 {
+    match shape {
+        0 => std.f64.sin(std.f64.TAU * t)
+        1 => if t < 0.25 { 4.0 * t } else if t < 0.75 { 2.0 - 4.0 * t } else { 4.0 * t - 4.0 }
+        2 => 2.0 * t - 1.0
+        3 => 1.0 - 2.0 * t
+        4 => if part == 0 { 1.0 } else { -1.0 }
+        STEPS => if part < steps.len() { steps[part] } else { 0.0 }
+        FOLLOW => 0.0
+        DRAWN => drawn_at(steps, t)
+        _ => chance(seed, std.f64.min(round, 1e15).to_u64())
+    }
+}
+
+// Before the first point and after the last one the line is level.
+priv fn drawn_at(points: [f64], t: f64) -> f64 {
+    let i = 0u64
+    while i < points.len() && points[i] <= t { i += 2 }
+    if i == 0 { return points[1] }
+    if i == points.len() { return points[i - 1] }
+    points[i - 1] + (points[i + 1] - points[i - 1]) * (t - points[i - 2]) / (points[i] - points[i - 2])
+}
+
+/// A value from -1 to 1 that looks random but is always the same for these numbers (SplitMix64).
+pub fn chance(seed: u32, index: u64) -> f64 {
+    let z = seed.to_u64().wrapping_mul(0xd1342543de82ef95).wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
+    z = z ^ (z >> 31)
+    (z >> 11).to_f64() / 4503599627370496.0 - 1.0
+}
+
+/// Whether every voice of an instrument can have its own value of a setting, so that a motion can start with each note.
+pub fn moves_with_notes(kind: u32, param: u32) -> bool {
+    match kind {
+        SYNTH => param == SYNTH_DETUNE || param == SYNTH_CUTOFF || param == SYNTH_RESONANCE || param == SYNTH_FILTER_AMOUNT
+            || param == SYNTH_LFO_RATE || param == SYNTH_LFO_PITCH || param == SYNTH_LFO_FILTER || param == SYNTH_LEVEL
+        SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL || param == SAMPLER_CUTOFF || param == SAMPLER_RESONANCE
+            || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
+        SAMPLED => param == SAMPLED_TUNE
+        // The ratio and the level of each operator.
+        FM => param == FM_LEVEL || (param >= FM_OP && param < FM_UNISON && (param - FM_OP) % 6 < 2)
+        WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
+        _ => false
+    }
+}

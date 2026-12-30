@@ -1,0 +1,401 @@
+/// The panel "Match a song": compares the mix with a built-in goal or a file from the computer,
+/// shows what differs and suggests an equaliser, a compressor and a limiter for Main.
+/// The reference file is only measured and never stored in the project.
+namespace app;
+
+priv const START_MATCH: u32 = 165
+priv const LISTEN_MATCH: u32 = 166
+priv const MATCH_CONTROL: u32 = 167
+
+/// What the buttons of the panel ask for.
+@derive(Copy)
+pub enum MatchAction { Ignore, Open, Goal { index: u32 }, ChooseFile, Amount { percent: u32 }, Start, Stop, Before, After, Quiet, Add, Again }
+
+/// How far the matching job has come. `Mixing` renders the song, `Working` measures and fits the settings.
+@derive(Copy, Eq)
+pub enum MatchStage { Settings, Mixing, Working, Ready }
+
+// Places in the 30-number report passed to `app_match` when state == 3.
+priv const M_ENABLED: u64 = 0
+priv const M_EQ: u64 = 1
+priv const M_THRESHOLD: u64 = 5
+priv const M_RATIO: u64 = 6
+priv const M_MAKEUP: u64 = 7
+priv const M_CEILING: u64 = 8
+priv const M_TRIM: u64 = 9
+priv const M_MIX_BANDS: u64 = 12
+priv const M_MIX_LUFS: u64 = 16
+priv const M_MIX_DYN: u64 = 18
+priv const M_MIX_USABLE: u64 = 20
+priv const M_GOAL_BANDS: u64 = 21
+priv const M_GOAL_LUFS: u64 = 25
+priv const M_GOAL_DYN: u64 = 27
+priv const M_GOAL_USABLE: u64 = 29
+pub const MATCH_REPORT: u64 = 30
+
+/// State of the "Match a song" panel. It stays when the panel is closed.
+pub struct MatchSong {
+    /// 0 Streaming, 1 Balanced, 2 Warm, 3 Bright, 4 Song file.
+    pub goal: u32 = 0
+    pub percent: u32 = 75
+    pub stage: MatchStage = .Settings
+    pub progress: f64 = 0.0
+    pub report: Vec<f64> = []
+    /// Display name of the chosen reference file (never its audio).
+    pub file_name: str = ""
+    /// 1 while hearing before, 2 while hearing after.
+    pub heard: u32 = 0
+    /// Revision of the project when the match was made.
+    pub revision: u64 = 0
+    /// Device IDs of the last [equaliser, compressor, limiter] added by Match on Main.
+    pub added: [u32; 3] = [0; 3]
+    /// Plain-English reason why the last run failed or was refused.
+    pub problem: str = ""
+}
+
+priv const MATCH_GOALS: [(str, str); 5] = [
+    ("Streaming", "Keeps your tone and aims for \u{2212}14 LUFS, peaks under \u{2212}1 dBTP."),
+    ("Balanced", "Even balance across bass, mids and treble at \u{2212}14 LUFS."),
+    ("Warm", "Slightly fuller bass and softer treble at \u{2212}14 LUFS."),
+    ("Bright", "Slightly lighter bass and crisper treble at \u{2212}14 LUFS."),
+    ("Song file\u{2026}", "Measure a song from your computer. Only measurements are used; the file is never saved."),
+]
+
+/// Does what a button of the panel asks for.
+pub fn Model.on_match(mut m: Model, action: MatchAction) {
+    m.menu = .Match
+    let stage = m.match_song.stage
+    match action {
+        .Open => if m.song.project().clips.is_empty() && stage is .Settings {
+            m.menu = .None
+            m.notice = "There is nothing to match yet."
+        }
+        .Goal { index } => if stage is .Settings && index.to_u64() < MATCH_GOALS.len() {
+            m.match_song.goal = index
+            m.match_song.problem = ""
+        }
+        .ChooseFile => if stage is .Settings {
+            m.match_song.goal = 4
+            m.match_song.problem = ""
+            m.ask(MATCH_CONTROL, 1.0)
+        }
+        .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 {
+            m.match_song.percent = percent
+        }
+        .Start if stage is .Settings => {
+            if m.taking() { m.match_song.problem = stop_first("match the song"); return }
+            if m.match_song.goal == 4 && m.match_song.file_name.is_empty() {
+                m.match_song.problem = "Choose a song file first, or pick a built-in goal."
+                return
+            }
+            m.match_song.stage = .Mixing
+            m.match_song.progress = 0.0
+            m.match_song.report = []
+            m.match_song.heard = 0
+            m.match_song.revision = m.song.revision()
+            m.match_song.problem = ""
+            m.ask(START_MATCH, (m.match_song.goal * 1000 + m.match_song.percent).to_f64())
+        }
+        .Stop if stage is .Mixing | .Working => m.drop_match()
+        .Again if stage is .Ready => m.drop_match()
+        .Before | .After if stage is .Ready => {
+            if m.preview.playing { m.preview_play(false) }
+            quiet_idea(mut m)
+            if m.clock.playing { stop(mut m, m.position()) }
+            m.match_song.heard = if action is .Before { 1 } else { 2 }
+            m.ask(LISTEN_MATCH, m.match_song.heard.to_f64())
+        }
+        .Quiet if m.match_song.heard != 0 => {
+            m.match_song.heard = 0
+            m.ask(LISTEN_MATCH, 0.0)
+        }
+        .Add if stage is .Ready => m.apply_match()
+        _ => ()
+    }
+}
+
+/// Stops any running match job or discards the preview while keeping chosen goal and added device IDs.
+pub fn Model.drop_match(mut m: Model) {
+    let added = m.match_song.added
+    let goal = m.match_song.goal
+    let percent = m.match_song.percent
+    let file_name = m.match_song.file_name.clone()
+    let was_active = !(m.match_song.stage is .Settings)
+    if was_active || m.match_song.heard != 0 { m.ask(MATCH_CONTROL, 0.0) }
+    m.match_song = MatchSong { goal, percent, file_name, added }
+}
+
+/// Stops A/B comparison playback once the panel is closed.
+pub fn Model.hush_match(mut m: Model) {
+    if m.match_song.heard == 0 || m.menu is .Match { return }
+    m.match_song.heard = 0
+    m.ask(LISTEN_MATCH, 0.0)
+}
+
+/// Adds or replaces the three matched effects (EQ, compressor, limiter) at the end of Main as one undo step.
+/// Only replaces device IDs previously added by this panel, leaving all other effects on Main untouched.
+pub fn Model.apply_match(mut m: Model) {
+    if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT { return }
+    let r = m.match_song.report
+    let enabled = r[M_ENABLED] != 0.0
+    let kinds = [catalog.EQUALISER, catalog.COMPRESSOR, catalog.LIMITER]
+    m.song.begin()
+    // Remove only our own previously added effects that are still on Main with the expected kind.
+    for i in 0..3u64 {
+        let id = m.match_song.added[i]
+        if id == 0 { continue }
+        let ours = m.song.project().main_effects.view_of().any({ d => d.id == id && d.kind == kinds[i] })
+        if ours { let _ = m.song.remove_device(id) }
+    }
+    let at = m.song.project().main_effects.len()
+    let .Some(eq_id) = m.song.add_effect(0, catalog.EQUALISER, at) else { m.song.commit(); return }
+    let .Some(comp_id) = m.song.add_effect(0, catalog.COMPRESSOR, at + 1) else { m.song.commit(); return }
+    let .Some(limit_id) = m.song.add_effect(0, catalog.LIMITER, at + 2) else { m.song.commit(); return }
+    for i in 0..4u64 {
+        let _ = m.song.set_device_param(eq_id, (i * catalog.BAND_PARAMS + catalog.BAND_GAIN).to_u32(), r[M_EQ + i])
+    }
+    let _ = m.song.set_device_param(comp_id, catalog.COMP_RATIO.to_u32(), r[M_RATIO])
+    let _ = m.song.set_device_param(comp_id, catalog.COMP_THRESHOLD.to_u32(), r[M_THRESHOLD])
+    let _ = m.song.set_device_param(comp_id, catalog.COMP_MAKEUP.to_u32(), r[M_MAKEUP])
+    let _ = m.song.set_device_param(limit_id, catalog.LIMIT_CEILING.to_u32(), r[M_CEILING])
+    if !enabled {
+        let _ = m.song.set_device_on(eq_id, false)
+        let _ = m.song.set_device_on(comp_id, false)
+        let _ = m.song.set_device_on(limit_id, false)
+    }
+    m.song.commit()
+    m.match_song.added = [eq_id, comp_id, limit_id]
+    m.match_song.revision = m.song.revision()
+    let trim = r[M_TRIM]
+    m.notice = if !enabled {
+        "Added three bypassed effects to Main (no change was needed)."
+    } else if trim < -0.05 {
+        "Added to Main. Lower Main by ${signed(trim.abs())} dB to reach the suggested level."
+    } else {
+        "Added equaliser, compressor and limiter to Main."
+    }
+}
+
+/// Takes the host's report on match_report; see `app_match`.
+pub fn Model.match_report(mut m: Model, state: u32, values: [f64], text: str) -> bool {
+    if values.any({ x => !std.f64.is_finite(x) }) { return false }
+    if state == 4 {
+        if !(m.match_song.stage is .Settings) || text.is_empty() { return false }
+        m.match_song.goal = 4
+        m.match_song.file_name = text.clone()
+        m.match_song.problem = ""
+        m.stale = true
+        return true
+    }
+    if state == 0 && m.match_song.stage is .Settings {
+        m.match_song.file_name = ""
+        m.match_song.problem = text.clone()
+        m.stale = true
+        return true
+    }
+    if !(m.match_song.stage is .Mixing | .Working) { return false }
+    match state {
+        0 => m.match_song = MatchSong {
+            goal: m.match_song.goal, percent: m.match_song.percent
+            file_name: m.match_song.file_name.clone(), added: m.match_song.added
+            problem: text.clone()
+        }
+        1 | 2 => {
+            if values.len() != 1 { return false }
+            m.match_song.stage = if state == 1 { .Mixing } else { .Working }
+            m.match_song.progress = std.f64.clamp(values[0], 0.0, 1.0)
+        }
+        3 => {
+            if values.len() != MATCH_REPORT { return false }
+            m.match_song.stage = .Ready
+            m.match_song.report = [x for x in values]
+            if !text.is_empty() { m.match_song.file_name = text.clone() }
+        }
+        _ => return false
+    }
+    m.stale = true
+    true
+}
+
+/// Reports on matching a song. State 0 ended without a result (`text` says why); 1 mixing, 2 measuring/fitting (progress 0..1);
+/// 3 done with 30 numbers (21 from `reference_suggest_report` plus 9 goal profile numbers); 4 reference file chosen (`text` is its name).
+@export("app_match")
+pub fn app_match(handle: u64, state: u32, values: [f64], text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    s.model.match_report(state, values, words)
+}
+
+/// Summarises what differs between the mix and the goal in plain English.
+pub fn match_diff_words(report: [f64], goal: u32) -> str {
+    if report.len() != MATCH_REPORT { return "" }
+    if report[M_MIX_USABLE] == 0.0 { return "Your mix is silent or too short to measure, so nothing was changed." }
+    if report[M_GOAL_USABLE] == 0.0 { return "The chosen song is silent or too short to measure, so nothing was changed." }
+    let parts: Vec<str> = []
+    let dl = report[M_GOAL_LUFS] - report[M_MIX_LUFS]
+    if dl > 1.0 { parts.push("quieter by ${signed(dl)} dB") }
+    else if dl < -1.0 { parts.push("louder by ${signed(-dl)} dB") }
+    let dd = report[M_MIX_DYN] - report[M_GOAL_DYN]
+    if dd > 1.5 { parts.push("more dynamic") }
+    else if dd < -1.5 { parts.push("more compressed") }
+    if goal != 0 {
+        let low = report[M_EQ]
+        let high = report[M_EQ + 3]
+        if low > 0.5 { parts.push("lighter in the bass") }
+        else if low < -0.5 { parts.push("heavier in the bass") }
+        if high > 0.5 { parts.push("darker in the treble") }
+        else if high < -0.5 { parts.push("brighter in the treble") }
+    }
+    if parts.is_empty() { return "Your mix is already very close to this goal." }
+    let out = "Compared to the goal, your mix is "
+    for i in 0..parts.len() {
+        let sep = if i == 0 { "" } else if i + 1 == parts.len() { " and " } else { ", " }
+        out = "$out$sep${parts[i]}"
+    }
+    "${out}."
+}
+
+/// Plain-English list of suggested settings and the reason for each.
+pub fn match_control_lines(report: [f64]) -> Vec<str> {
+    let lines: Vec<str> = []
+    if report.len() != MATCH_REPORT { return lines }
+    if report[M_ENABLED] == 0.0 {
+        lines.push("No effects needed: the chain will be added bypassed.")
+        return lines
+    }
+    let names = ["Bass", "Low mids", "High mids", "Treble"]
+    let where = ["below 100 Hz", "around 400 Hz", "around 2500 Hz", "above 8000 Hz"]
+    for i in 0..4u64 {
+        let v = report[M_EQ + i]
+        if v.abs() < 0.05 { continue }
+        let dir = if v > 0.0 { "up" } else { "down" }
+        lines.push("EQ: ${names[i]} ${dir} ${signed(v.abs())} dB ${where[i]}.")
+    }
+    let ratio = report[M_RATIO]
+    let thresh = report[M_THRESHOLD]
+    let makeup = report[M_MAKEUP]
+    let ceiling = report[M_CEILING]
+    if ratio > 1.01 {
+        lines.push("Compressor: ${signed(ratio)}:1 above ${signed(thresh)} dB to tame wide peaks.")
+    } else {
+        lines.push("Compressor: gentle pass-through (1.0:1), makeup +${signed(makeup)} dB.")
+    }
+    if ratio > 1.01 && makeup > 0.05 {
+        lines.push("Compressor makeup: +${signed(makeup)} dB to match the target loudness.")
+    }
+    lines.push("Limiter: ceiling at ${signed(ceiling)} dB to keep peaks safe.")
+    let trim = report[M_TRIM]
+    if trim < -0.05 {
+        lines.push("Trim: turn Main down by ${signed(trim.abs())} dB after the limiter.")
+    }
+    lines
+}
+
+priv const MATCH_W: f64 = 520.0
+priv const MATCH_H: f64 = 360.0
+priv const MATCH_INNER: f64 = MATCH_W - 32.0
+
+/// Draws the "Match a song" panel.
+pub fn draw_match(mut v: ui.View<Msg>, m: Model) {
+    panel(mut v, m, (m.w - MATCH_W) / 2.0, (m.h - MATCH_H) / 2.0, MATCH_W, MATCH_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Match { action: .Ignore })
+            v.decorative()
+            v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                write(mut v, "Match a song", 16.0, 14.0, MATCH_INNER, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                write(mut v, "Brings your mix closer to a goal or a song file. Nothing from the file is saved.", 16.0, 36.0, MATCH_INNER, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                match m.match_song.stage {
+                    .Settings => match_settings(mut v, m.match_song)
+                    .Mixing | .Working => match_progress(mut v, m.match_song)
+                    .Ready => match_result(mut v, m)
+                }
+            }
+            v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+                v.space()
+                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => match_buttons(mut v, m.match_song.stage) }
+            }
+        }
+    }
+}
+
+priv fn match_btn(mut v: ui.View<Msg>, label: str, look: Look, w: f64, action: MatchAction) {
+    button(mut v, label, label, look, w, 26.0, false, Msg.Match { action })
+    if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+}
+
+priv fn match_buttons(mut v: ui.View<Msg>, stage: MatchStage) {
+    if stage is .Ready { match_btn(mut v, "Change settings", .Plain, 112.0, .Again) }
+    v.space()
+    button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
+    let (label, action): (str, MatchAction) = match stage {
+        .Settings => ("Start", .Start)
+        .Mixing | .Working => ("Stop", .Stop)
+        .Ready => ("Add to Main", .Add)
+    }
+    button(mut v, "main", label, if stage is .Settings | .Ready { .On } else { .Plain }, 96.0, 26.0, false, Msg.Match { action })
+}
+
+priv fn match_settings(mut v: ui.View<Msg>, ms: MatchSong) {
+    let small = ui.Font.sized(11.0, 0)
+    write(mut v, "Goal", 16.0, 74.0, 70.0, 15.0, TEXT, small)
+    let desc = if ms.goal == 4 && !ms.file_name.is_empty() {
+        "File: ${ms.file_name}"
+    } else {
+        MATCH_GOALS[ms.goal.to_u64()].1
+    }
+    write(mut v, desc, 86.0, 102.0, MATCH_INNER - 70.0, 15.0, DIM_TEXT, small)
+    write(mut v, "Amount", 16.0, 140.0, 70.0, 15.0, TEXT, small)
+    let how = if ms.percent == 100 { "Applies the full suggestion." } else { "Moves ${ms.percent}% of the way toward the goal." }
+    write(mut v, how, 86.0, 166.0, MATCH_INNER - 70.0, 15.0, DIM_TEXT, small)
+    let lines = ms.problem.split("\n")
+    for i in 0..std.num.min(3, lines.len()) {
+        write(mut v, lines[i], 16.0, 200.0 + i.to_f64() * 15.0, MATCH_INNER, 15.0, RED, small)
+    }
+    placed(mut v, "goals", 86.0, 68.0) { mut v => v.row("row", ui.Box { gap: 5.0 }) { mut v =>
+        for i in 0..MATCH_GOALS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let action: MatchAction = if i == 4 { .ChooseFile } else { .Goal { index: i.to_u32() } }
+            match_btn(mut v, MATCH_GOALS[i].0, if ms.goal.to_u64() == i { .On } else { .Plain }, if i == 4 { 88.0 } else { 76.0 }, action)
+        } }
+    } }
+    placed(mut v, "amounts", 86.0, 134.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
+        for i in 1..5 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let percent = i.to_u32() * 25
+            match_btn(mut v, "$percent%", if ms.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
+        } }
+    } }
+}
+
+priv fn match_progress(mut v: ui.View<Msg>, ms: MatchSong) {
+    let small = ui.Font.sized(11.0, 0)
+    let mixing = ms.stage is .Mixing
+    let step = if mixing { "Step 1 of 2: mixing your song, ${(ms.progress * 100.0).to_u32()}%" } else { "Step 2 of 2: measuring and fitting settings" }
+    write(mut v, step, 16.0, 96.0, MATCH_INNER, 15.0, TEXT, small)
+    block(mut v, 16.0, 118.0, MATCH_INNER, 4.0, rgb(BASE))
+    block(mut v, 16.0, 118.0, MATCH_INNER * if mixing { ms.progress * 0.5 } else { 0.5 + ms.progress * 0.5 }, 4.0, rgb(ON))
+    write(mut v, "Everything happens on this computer. You can close this or click Stop at any time.", 16.0, 134.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+}
+
+priv fn match_result(mut v: ui.View<Msg>, m: Model) {
+    let ms = m.match_song
+    if ms.report.len() != MATCH_REPORT { return }
+    let small = ui.Font.sized(11.0, 0)
+    let diff = match_diff_words(ms.report, ms.goal)
+    write(mut v, diff, 16.0, 64.0, MATCH_INNER, 15.0, TEXT, small)
+    let lines = match_control_lines(ms.report)
+    let shown = std.num.min(8, lines.len())
+    for i in 0..shown {
+        write(mut v, lines[i], 16.0, 88.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+    }
+    placed(mut v, "listen", 16.0, 240.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
+        match_btn(mut v, "Hear before", if ms.heard == 1 { .On } else { .Plain }, 92.0, .Before)
+        match_btn(mut v, "Hear after", if ms.heard == 2 { .On } else { .Plain }, 92.0, .After)
+        match_btn(mut v, "Stop listening", if ms.heard == 0 { .Off } else { .Plain }, 104.0, .Quiet)
+        if ms.heard == 0 { v.describe(ui.DISABLED, "") }
+    } }
+    write(mut v, "Both play at the same loudness so you hear the change in sound.", 16.0, 274.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+    if ms.revision != m.song.revision() {
+        write(mut v, "The song has changed since this was measured.", 16.0, 292.0, MATCH_INNER, 15.0, RED, small)
+    }
+}

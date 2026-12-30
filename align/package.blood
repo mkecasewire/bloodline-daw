@@ -1,0 +1,7 @@
+/// Finds how recordings of the same moment, or the same music, fit together in time.
+Package {
+    name: "align"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["align_*"] }
+}

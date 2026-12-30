@@ -1,0 +1,105 @@
+/// Edits of one audio clip: reverse, normalise, remove silence, mono, swap sides, remove offset. `web/edits-worker.js`
+/// does the work. All but Normalise apply their result at once, without a panel.
+namespace app
+
+/// An edit from the "Edit audio" menu, or a change of the Normalise panel.
+@derive(Copy)
+pub enum SoundEdit { Reverse, Normalise, ByLoudness { on: bool }, Target { up: bool }, Silence, Mono, Swap, Offset }
+
+/// The targets of Normalise, in dBFS and LUFS.
+@derive(Copy)
+pub struct Normal { pub loudness: bool = false, pub peak: f64 = -1.0, pub lufs: f64 = -14.0 }
+
+priv const TRIM_CLIP: u32 = 100
+priv const SOUND_MENU_W: f64 = 190.0
+
+// The name of the tool is also the name of the file it makes.
+priv const REMOVE_SILENCE: str = "Remove silence"
+
+priv fn edit_sound(mut m: Model, edit: SoundEdit) {
+    match edit {
+        .Reverse => run_at_once(mut m, "Reverse")
+        .Silence => run_at_once(mut m, REMOVE_SILENCE)
+        .Mono => run_at_once(mut m, "Make mono")
+        .Swap => run_at_once(mut m, "Swap left and right")
+        .Offset => run_at_once(mut m, "Remove offset")
+        .Normalise => normalise(mut m)
+        .ByLoudness { on } => {
+            m.normal.loudness = on
+            normalise(mut m)
+        }
+        .Target { up } => {
+            let by = if up { 1.0 } else { -1.0 }
+            if m.normal.loudness { m.normal.lufs = std.f64.clamp(m.normal.lufs + by, -40.0, -5.0) }
+            else { m.normal.peak = std.f64.clamp(m.normal.peak + by, -40.0, 0.0) }
+            normalise(mut m)
+        }
+    }
+    m.stale = true
+}
+
+priv fn run_at_once(mut m: Model, tool: str) {
+    start_tool(mut m, .None, tool, "{\"edit\":\"$tool\"}")
+    m.tool.at_once = m.tool.clip != 0
+    m.notice = "$tool…"
+}
+
+priv fn normalise(mut m: Model) {
+    let n = m.normal
+    start_tool(mut m, .Normalise, "Normalise", "{\"edit\":\"Normalise\",\"loudness\":${n.loudness},\"target\":${if n.loudness { n.lufs } else { n.peak }}}")
+}
+
+// The host reports 1 when the result is ready, and again if it could not be applied.
+priv fn edit_progress(mut m: Model, progress: f64, applied: bool) {
+    if progress < 0.0 { m.notice = "" }
+    if progress != 1.0 { return }
+    if applied { cancel_tool(mut m); return }
+    if m.tool.request.contains(REMOVE_SILENCE) {
+        m.tool.applying = true
+        m.ask(TRIM_CLIP, 0.0)
+    } else { tool_action(mut m, .Apply) }
+}
+
+/// Narrows a clip to a range of its recording, in seconds, as one undo step. What stays keeps its place in the song.
+@export("app_clip_trim")
+pub fn app_clip_trim(handle: u64, clip: u32, offset_s: f64, dur_s: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    trim_clip(mut s.model, clip, offset_s, dur_s)
+}
+
+priv fn trim_clip(mut m: Model, clip: u32, offset: f64, dur: f64) -> bool {
+    let .Some(c) = m.song.clip(clip) else { return false }
+    // Rounding to whole frames may go past the ends by less than one.
+    let from = offset - c.offset
+    if m.drag.is_some() || !(from >= -0.001 && dur > 0.0 && from + dur <= c.dur + 0.001) { return false }
+    if m.song.sample(c.sample).is_none() { return false }
+    let bpm = m.bpm()
+    let start = c.beat_at(std.f64.max(0.0, from), bpm)
+    let end = c.beat_at(std.f64.min(c.dur, from + dur), bpm)
+    close_tool(mut m)
+    m.song.begin()
+    let done = m.song.trim_end(clip, end) && m.song.trim_start(clip, start)
+    if done { m.song.commit() } else { m.song.cancel() }
+    m.prune()
+    m.clamp_view()
+    m.stale = true
+    done
+}
+
+priv fn normalise_panel(mut v: ui.View<Msg>, m: Model) {
+    let n = m.normal
+    tool_panel(mut v, m, "Normalise", 90.0) { mut v =>
+        v.row("by", ui.Box { h: px(26.0), align: .Center }) { mut v =>
+            button(mut v, "peak", "Highest peak", if n.loudness { .Plain } else { .On }, 110.0, 26.0, false, Msg.EditSound { edit: .ByLoudness { on: false } })
+            button(mut v, "loudness", "Loudness", if n.loudness { .On } else { .Plain }, 110.0, 26.0, true, Msg.EditSound { edit: .ByLoudness { on: true } })
+        }
+        v.row("target", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
+            button(mut v, "down", "−", .Plain, 26.0, 26.0, false, Msg.EditSound { edit: .Target { up: false } })
+            line(mut v, "value", if n.loudness { "${n.lufs.to_i64()} LUFS" } else { "${n.peak.to_i64()} dBFS" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
+            button(mut v, "up", "+", .Plain, 26.0, 26.0, false, Msg.EditSound { edit: .Target { up: true } })
+        }
+        let hint = if n.loudness { "Peaks stay under −1 dB, so the result can be quieter than this." } else { "One change of level for the whole clip and both sides." }
+        line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+    }
+}

@@ -1,0 +1,621 @@
+/// "Groove…": gives note clips, some of their notes, cells of notes, or the pieces of a loop that was cut, a ready swing or
+/// the feel of another clip. The song
+/// holds the result in an open gesture while the panel is open, so it is heard at once and taken back without a trace.
+namespace app;
+
+@derive(Copy)
+pub enum GrooveMsg {
+    Open
+    /// For the cell under the grid's cursor.
+    OpenCell
+    /// Only the notes of one pad, or of all.
+    Pad { pitch: Option<i32> }
+    /// A click inside the panel.
+    Ignore
+    Ready { index: u32 }
+    /// How finely a groove divides a beat.
+    Grid { steps: u32 }
+    Slide { index: u64, at: f64, phase: Phase }
+    Step { index: u64, up: bool }
+    Reset { index: u64 }
+    Apply
+}
+
+// The list of a note clip, or a piece of a recording with its loudness, before the groove.
+@derive(Copy)
+priv struct Piece { id: u32, start: f64, gain: f64, peak: f64 }
+
+// A note before the panel opened, if it was heard then, and before the groove that it had already. `on` if it was chosen.
+priv struct Grain { now: Option<notes.Note>, was: notes.Note, on: bool }
+
+// What the panel changes. Pieces of one track belong together.
+priv struct Grooved {
+    lists: Vec<(u32, Vec<Grain>)> = []
+    pieces: Vec<Vec<Piece>> = []
+}
+
+/// The panel and its choices, which stay for the next clips.
+pub struct Grooving {
+    open: bool = false
+    base: Grooved = Grooved {}
+    /// What became of each note of `base.lists`.
+    made: Vec<Vec<Option<notes.Note>>> = []
+    /// Only the notes chosen in the note editor change.
+    some: bool = false
+    /// The pads of drum machines with notes to change, and the only one that does.
+    pads: Vec<(i32, str)> = []
+    pad: Option<i32> = .None
+    /// The ready groove, unless `source` names a clip.
+    ready: u32 = 1
+    steps: u32 = 4
+    /// Timing, strength and chance in percent.
+    amounts: Vec<f64> = [100.0, 50.0, 0.0]
+    sliding: Option<u64> = .None
+    /// The clip whose feel is taken, and its beats in a bar.
+    source: Option<(str, f64)> = .None
+    hits: Vec<notes.Hit> = []
+    /// The recording that the host listens to, or 0.
+    waiting: u32 = 0
+    problem: str = ""
+    /// The clips that were given a groove: their notes after it, and what each was before. The next groove for a note starts
+    /// from before, so that it takes the place of the last one instead of adding to it.
+    kept_lists: Vec<(u32, Vec<notes.Note>, Vec<Grain>)> = []
+    kept_pieces: Vec<(Piece, Piece)> = []
+}
+
+priv const GROOVE_SLIDERS: [(str, f64); 3] = [("Timing", 100.0), ("Strength", 50.0), ("Chance", 0.0)]
+priv const GROOVE_W: f64 = 292.0
+priv const GROOVE_H: f64 = 372.0
+/// The row of the pads, with the gap above it.
+priv const PADS_H: f64 = 29.0
+/// The loudness of a hit is that of this many seconds from its start.
+priv const HIT_LOUD_S: f64 = 0.05
+
+/// Whether the song holds a groove that is only being tried.
+pub fn Model.trying_groove(m: Model) -> bool { m.groove.open && m.menu is .Groove && m.song.in_gesture() }
+
+/// Whether the selection has something that a groove can move: notes, or two pieces of recordings on one track.
+pub fn Model.can_groove(m: Model) -> bool {
+    let tracks: Vec<u32> = []
+    for id in m.groove_ids() {
+        if m.song.clip_notes(id).is_some() { return true }
+        if m.song.clip(id) is .Some(c) { if tracks.contains(c.track) { return true }; tracks.push(c.track) }
+    }
+    false
+}
+
+// The clips to change: those with the notes chosen in the note editor, the cell that is open there or lies under the cursor
+// of the launcher, or the selected clips of the song.
+priv fn Model.groove_ids(m: Model) -> Vec<u32> {
+    if m.notes is .Some(n) && m.notes_h() > 0.0 && (m.launch.open || !n.roll.chosen().is_empty()) { return [n.clip] }
+    if m.launch.open { m.cell_ids() } else { m.picked.clone() }
+}
+
+priv fn Model.cell_ids(m: Model) -> Vec<u32> { if m.clip_at(m.cursor_place()) is .Some(id) { [id] } else { [] } }
+
+/// Comes before every message. Playing and the panel's own controls keep the groove that is tried, a click on a clip takes its
+/// feel, and anything else finds the song as it was. True if that was all the message had to do.
+pub fn Model.end_groove(mut m: Model, msg: Msg) -> bool {
+    if !m.trying_groove() { return false }
+    match msg {
+        .Groove { .. } | .Hover { .. } | .Roll { msg: .Hover { .. } } | .PlayStop | .Continue | .Stop => false
+        .Touch { area: .Lanes, t } => {
+            if t.phase is .Down && m.grab_lane(t.x, t.y).clip() is .Some(id) { m.learn_groove(id) }
+            true
+        }
+        .Grid { msg: asked } => m.groove_in_grid(asked)
+        _ => {
+            m.close_groove()
+            msg is .Escape | .Undo
+        }
+    }
+}
+
+// The launcher goes on playing under the panel, and a click on a cell takes its feel. Always true.
+priv fn Model.groove_in_grid(mut m: Model, move msg: GridMsg) -> bool {
+    let _ = on_grid(mut m.launch.grid, move msg, ui.Cmds.new<GridMsg>())
+    let id = m.clip_at(m.cursor_place())
+    match m.launch.grid.action {
+        .None => return true
+        .Launch | .LaunchRow | .Stop | .Back | .StopAll | .BackAll | .Cancel | .Transport => ()
+        .Select => { if id is .Some(cell) { m.learn_groove(cell) } }
+        _ => m.close_groove()
+    }
+    m.grid_action()
+    m.prune()
+    true
+}
+
+priv fn Model.close_groove(mut m: Model) {
+    if m.groove.waiting != 0 { m.ask(STOP_HITS, 0.0) }
+    m.groove.waiting = 0
+    m.groove.sliding = .None
+    m.groove.open = false
+    let base = std.mem.replace(mut m.groove.base, Grooved {})
+    if m.menu is .Groove { m.menu = .None }
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.groove.some { for (id, xs) in base.lists { m.choose_again(id, [x.was for x in xs if x.on], [x.now for x in xs if x.on]) } }
+    m.groove.some = false
+    m.groove.made = []
+    m.stale = true
+}
+
+// Something else, such as an import, may have closed the panel or the gesture.
+fn Model.check_groove(mut m: Model) { if m.groove.open && !m.trying_groove() { m.close_groove() } }
+
+/// Handles a message of the panel.
+pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
+    if msg is .Open | .OpenCell {
+        let ids = if msg is .Open { m.groove_ids() } else { m.cell_ids() }
+        m.open_groove(ids)
+        return
+    }
+    if !m.trying_groove() { return }
+    match msg {
+        .Open | .OpenCell | .Ignore => return
+        .Pad { pitch } => m.groove.pad = pitch
+        .Ready { index } => {
+            m.groove.ready = index % notes.GROOVE_NAMES.len().to_u32()
+            m.forget_source()
+        }
+        .Grid { steps } => m.groove.steps = if steps == 2 { 2 } else { 4 }
+        .Slide { index, at, phase } => {
+            if index >= GROOVE_SLIDERS.len() { return }
+            m.groove.sliding = if phase is .Up | .Cancel { .None } else { .Some(index) }
+            if phase is .Down | .Move { m.groove.amounts[index] = std.f64.round(100.0 * std.f64.clamp(at, 0.0, 1.0)) } else { return }
+        }
+        .Step { index, up } => if index < GROOVE_SLIDERS.len() {
+            m.groove.amounts[index] = std.f64.clamp(m.groove.amounts[index] + if up { 5.0 } else { -5.0 }, 0.0, 100.0)
+        }
+        .Reset { index } => if index < GROOVE_SLIDERS.len() { m.groove.amounts[index] = GROOVE_SLIDERS[index].1 }
+        .Apply => { m.keep_groove(); return }
+    }
+    m.try_groove()
+}
+
+priv fn Model.open_groove(mut m: Model, ids: Vec<u32>) {
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("choose a groove"); return }
+    if m.notes is .Some(n) && n.roll.changing.is_some() { m.notice = "Apply or cancel the change of notes first."; return }
+    if m.launch.open && !(ids.any({ id => m.song.clip_notes(id).is_some() })) {
+        m.notice = "Choose a cell with notes first."
+        return
+    }
+    if !m.launch.open && !m.can_groove() {
+        m.notice = if m.picked.is_empty() { "Select note clips or the pieces of a loop first." } else { "Use Cut at hits… first, then select the pieces." }
+        return
+    }
+    let chosen: Vec<notes.Note> = []
+    if m.notes is .Some(n) && m.notes_h() > 0.0 && ids == [n.clip] { chosen = n.roll.chosen() }
+    m.with_notes { mut n => n.roll.menu = .None }
+    m.groove.some = !chosen.is_empty()
+    m.groove.base = m.before_groove(ids, chosen)
+    m.groove.pad = .None
+    m.groove.pads = m.groove_pads()
+    m.groove.problem = ""
+    m.groove.waiting = 0
+    m.groove.open = true
+    m.menu = .Groove
+    m.song.begin()
+    m.try_groove()
+}
+
+// The clips as they were before the last groove, if that is still what they hold. Of a list with chosen notes only those
+// are on.
+priv fn Model.before_groove(m: Model, ids: Vec<u32>, chosen: Vec<notes.Note>) -> Grooved {
+    let lists: Vec<(u32, Vec<Grain>)> = []
+    let some = by_place(chosen)
+    let tracks: Vec<(u32, Vec<Piece>)> = []
+    for id in ids {
+        if m.song.clip_notes(id) is .Some(xs) {
+            let old = m.groove.kept_lists.find_index({ k => k.0 == id && k.1.view_of() == xs })
+            let all = if old is .Some(i) { m.groove.kept_lists[i].2.clone() } else { [Grain { now: .Some(n), was: n, on: true } for n in xs] }
+            lists.push((id, [Grain { on: chosen.is_empty() || (x.now is .Some(n) && some.contains(place_key(n))), now: x.now, was: x.was } for x in all]))
+            continue
+        }
+        let .Some(c) = m.song.clip(id) else { continue }
+        let old = m.groove.kept_pieces.find_index({ k => k.1.id == id && k.1.start == c.start && k.1.gain == c.gain })
+        let x = if old is .Some(i) { m.groove.kept_pieces[i].0 } else { Piece { id, start: c.start, gain: c.gain, peak: c.gain * m.loudness_at(c, 0.0) } }
+        if tracks.find_index({ t => t.0 == c.track }) is .Some(i) { tracks[i].1.push(x) } else { tracks.push((c.track, [x])) }
+    }
+    // A recording on its own begins anywhere, not with a hit.
+    Grooved { lists, pieces: [t.1.clone() for t in tracks if t.1.len() > 1] }
+}
+
+// Notes by start and pitch, which no two notes of a list share.
+priv fn place_key(n: notes.Note) -> u64 { std.u64.wrapping_mul(n.start.to_bits(), 0x9E3779B97F4A7C15) ^ n.pitch.to_u64() }
+
+priv fn by_place(xs: [notes.Note]) -> Map<u64, u64> {
+    let out: Map<u64, u64> = Map.new<u64, u64>()
+    for i in 0..xs.len() { let _ = out.insert(place_key(xs[i]), i) }
+    out
+}
+
+// The start, offset and length of a clip or a cell; a cell begins at beat 0.
+priv fn Model.groove_window(m: Model, id: u32) -> Option<(f64, f64, f64)> {
+    if m.song.clip(id) is .Some(c) { return .Some((c.start, c.offset, c.dur)) }
+    if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { .Some((0.0, x.offset, x.dur)) } else { .None }
+}
+
+// The pads with notes to change, from the lowest on, if all lists are those of drum machines and there is a choice.
+priv fn Model.groove_pads(m: Model) -> Vec<(i32, str)> {
+    let out: Vec<(i32, str)> = []
+    for (id, xs) in m.groove.base.lists {
+        let track = if m.song.clip(id) is .Some(c) { c.track } else if m.song.cell_of(id) is .Some(c) { c.track } else { 0 }
+        let .Some(t) = m.song.track(track) else { return [] }
+        let .Some(d) = t.instrument else { return [] }
+        if d.kind != catalog.DRUMS { return [] }
+        let names = m.pad_names(d)
+        for x in xs {
+            if !x.on || out.any({ p => p.0 == x.was.pitch }) { continue }
+            let pad = x.was.pitch - catalog.DRUM_FIRST.to_i32()
+            out.push((x.was.pitch, if pad >= 0 && pad.to_u64() < names.len() { names[pad.to_u64()].clone() } else { pitch_text(x.was.pitch) }))
+        }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    if out.len() < 2 || !m.groove.base.pieces.is_empty() { [] } else { out }
+}
+
+// Whether the panel changes a note, as far as its clip lets it be heard.
+priv fn Grooving.takes(g: Grooving, x: Grain) -> bool { x.on && (g.pad is .None || g.pad == .Some(x.was.pitch)) }
+
+/// How many notes that are; 0 if all notes of the clips are meant.
+pub fn Grooving.counted(g: Grooving) -> u64 {
+    if !g.some && g.pad is .None { return 0 }
+    let out: u64 = 0
+    for (_, xs) in g.base.lists { out += xs.count({ x => g.takes(x) }) }
+    out
+}
+
+// Chooses notes in the note editor again after the list was replaced.
+priv fn Model.choose_again(mut m: Model, id: u32, was: Vec<notes.Note>, now: Vec<Option<notes.Note>>) {
+    let xs: Vec<notes.Note> = []
+    for i in 0..now.len() { xs.push(now[i] ?? was[i]) }
+    let on = by_place(xs)
+    m.sync_notes()
+    m.with_notes { mut n => if n.clip == id {
+        n.roll.picked = [on.contains(place_key(x)) for x in n.roll.list]
+        n.roll.revision += 1
+    } }
+}
+
+// Keeps notes that move between those of their pitch that stay, so that none of those is cut short or lost.
+priv fn between_still(mut made: Vec<Option<notes.Note>>, base: [Grain], takes: Vec<bool>) {
+    if !(takes.any({ x => !x })) { return }
+    let order = [(if takes[i] { base[i].was.start } else if base[i].now is .Some(n) { n.start } else { 0.0 }, i) for i in 0..base.len()]
+    order.sort_by { a, b => a.0.cmp(b.0) }
+    let low = Vec.filled(base.len(), 0.0f64)
+    let ends = Vec.filled(128, 0.0f64)
+    for (_, i) in order {
+        let pitch = base[i].was.pitch.to_u64()
+        if takes[i] { low[i] = ends[pitch] } else if base[i].now is .Some(n) { ends[pitch] = n.start + n.length }
+    }
+    let next = Vec.filled(128, std.f64.INFINITY)
+    for k in 0..order.len() {
+        let i = order[order.len() - 1 - k].1
+        let pitch = base[i].was.pitch.to_u64()
+        if !takes[i] {
+            if base[i].now is .Some(n) { next[pitch] = n.start }
+        } else if made[i] is .Some(n) {
+            made[i] = .Some(notes.Note { start: std.f64.max(low[i], std.f64.min(n.start, next[pitch] - 2.0 * notes.MIN_LENGTH)), ..n })
+        }
+    }
+}
+
+// The peak of a recording from a place inside a clip on, linear.
+priv fn Model.loudness_at(m: Model, c: session.Clip, inside: f64) -> f64 {
+    let peak = [session.Peak { min: 0.0, max: 0.0 }]
+    let end = std.f64.min(c.dur, inside + HIT_LOUD_S)
+    if !m.song.peaks(c.sample, c.offset + inside, c.offset + end, mut peak) { return 0.0 }
+    std.f64.clamp(std.f64.max(peak[0].max.to_f64(), -peak[0].min.to_f64()), 0.0, 1.0)
+}
+
+// The groove of the choices for bars of this many beats. `.None` while there is nothing to take it from.
+priv fn Grooving.shape(g: Grooving, beats: f64) -> Option<notes.Groove> {
+    if g.source is .Some((_, bar)) {
+        if g.hits.is_empty() { return .None }
+        let loose = between_steps([h.beat for h in g.hits], 1.0 / g.steps.to_f64())
+        let hits = [g.hits[i] for i in 0..g.hits.len() if !loose[i]]
+        return .Some(notes.groove_from_hits(hits, bar, (bar * g.steps.to_f64()).to_u64()) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None })
+    }
+    .Some(notes.groove_preset(g.ready, beats, (beats * g.steps.to_f64()).to_u64()) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None })
+}
+
+// Notes that count from the start of a bar, with the groove. Those between two steps go along with the steps around them, as
+// far as those move, so that sixteenths stay even under swung eighths.
+priv fn Grooving.apply(g: Grooving, xs: [notes.Note], beats: f64, seed: u64) -> Vec<notes.Note> {
+    let .Some(shape) = g.shape(beats) else { return xs.to_vec() }
+    let step = shape.beats / shape.steps.len().to_f64()
+    let loose = between_steps([n.start for n in xs], step)
+    let on = [xs[i] for i in 0..xs.len() if !loose[i]]
+    let amount = notes.GrooveAmount { time: g.amounts[0], strength: g.amounts[1], random: g.amounts[2], seed }
+    let (made, own) = try { (notes.apply_groove(on, shape, amount)?, notes.groove_from_notes(on, shape.beats, shape.steps.len())?) }
+        catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return xs.to_vec() }
+    let shifts = [if shape.steps[i] is .Some(to) { to.shift - (if own.steps[i] is .Some(was) { was.shift } else { 0.0 }) } else { 0.0 } for i in 0..shape.steps.len()]
+    let out: Vec<notes.Note> = []
+    let k: u64 = 0
+    for i in 0..xs.len() {
+        if !loose[i] { out.push(made[k]); k += 1; continue }
+        let at = xs[i].start / step
+        let low = std.f64.floor(at)
+        let n = low.to_u64()
+        let by = shifts[n % shifts.len()] * (1.0 - at + low) + shifts[(n + 1) % shifts.len()] * (at - low)
+        out.push(notes.Note { start: std.f64.max(0.0, xs[i].start + by * g.amounts[0] / 100.0), ..xs[i] })
+    }
+    out
+}
+
+// Which of these places lie between two steps instead of beside one: those near the middle, and those a little off it if
+// something else is nearer to the same step.
+priv fn between_steps(xs: [f64], step: f64) -> Vec<bool> {
+    let near: Map<u64, f64> = Map.new<u64, f64>()
+    for x in xs {
+        let line = std.f64.round(x / step)
+        let off = std.f64.abs(x / step - line)
+        if off < (near.get(line.to_u64()) ?? 1.0) { near.insert(line.to_u64(), off) }
+    }
+    [{
+        let line = std.f64.round(x / step)
+        let off = std.f64.abs(x / step - line)
+        off > 0.44 || (off > 0.3 && off > (near.get(line.to_u64()) ?? 1.0) + 0.000001)
+    } for x in xs]
+}
+
+// Puts what is heard into the song, always from how it was.
+priv fn Model.try_groove(mut m: Model) {
+    let _ = m.song.restart()
+    let bars = m.bars().to_owned()
+    let all: Vec<Vec<Option<notes.Note>>> = []
+    for (id, xs) in m.groove.base.lists {
+        let made = [x.now for x in xs]
+        if m.groove_window(id) is .Some((begin, first, dur)) {
+            let from = begin - bars.beat_of(std.f64.floor(bars.bars(begin) + 0.000001)) - first
+            let end = first + dur
+            // Notes that the clip hides stay where they are, and so do those that are not chosen.
+            let takes = [m.groove.takes(x) && x.was.start >= first - 0.000001 && x.was.start < end for x in xs]
+            let at = [i for i in 0..xs.len() if takes[i]]
+            let mine = [notes.Note { start: std.f64.max(0.0, xs[i].was.start + from), ..xs[i].was } for i in at]
+            let moved = m.groove.apply(mine, bars.at(begin).to_f64(), id.to_u64())
+            for k in 0..at.len() {
+                // None leaves the clip, where it would fall silent.
+                let start = std.f64.clamp(moved[k].start - from, first, std.f64.max(first, end - notes.MIN_LENGTH))
+                made[at[k]] = .Some(notes.Note { start, velocity: std.f64.max(QUIETEST, moved[k].velocity), ..moved[k] })
+            }
+            between_still(mut made, xs, takes)
+            let out: Vec<notes.Note> = []
+            for n in made { if n is .Some(x) { out.push(x) } }
+            let _ = m.song.set_clip_notes(id, out)
+        }
+        all.push(made)
+    }
+    if m.groove.some { for i in 0..all.len() {
+        let (id, xs) = m.groove.base.lists[i].clone()
+        let on = [k for k in 0..xs.len() if xs[k].on]
+        m.choose_again(id, [xs[k].was for k in on], [all[i][k] for k in on])
+    } }
+    m.groove.made = all
+    let shifts: Vec<session.Shift> = []
+    for row in m.groove.base.pieces {
+        let start = std.f64.INFINITY
+        for x in row { start = std.f64.min(start, x.start) }
+        let from = bars.beat_of(std.f64.floor(bars.bars(start) + 0.000001))
+        let xs = [notes.Note { start: std.f64.max(0.0, x.start - from), length: notes.MIN_LENGTH, pitch: 60, velocity: unit(x.peak) } for x in row]
+        let made = m.groove.apply(xs, bars.at(start).to_f64(), row[0].id.to_u64())
+        for i in 0..row.len() {
+            let x = row[i]
+            let gain = if x.peak > 0.01 && made[i].velocity != xs[i].velocity { std.f64.min(session.MAX_GAIN, x.gain * made[i].velocity / unit(x.peak)) } else { x.gain }
+            // What stays keeps the exact number.
+            shifts.push(session.Shift { id: x.id, start: if made[i].start == xs[i].start { x.start } else { made[i].start + from }, gain })
+        }
+    }
+    if !shifts.is_empty() { let _ = m.song.shift_clips(shifts) }
+    m.stale = true
+}
+
+priv fn unit(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
+
+priv fn Model.keep_groove(mut m: Model) {
+    if m.groove.waiting != 0 { return }
+    m.song.commit()
+    let some = m.groove.counted()
+    let made = std.mem.replace(mut m.groove.made, [])
+    let base = std.mem.replace(mut m.groove.base, Grooved {})
+    let count = base.lists.len()
+    m.groove.kept_pieces = []
+    for i in 0..base.lists.len() {
+        let id = base.lists[i].0
+        m.groove.kept_lists.retain { k => k.0 != id }
+        let .Some(now) = m.song.clip_notes(id) else { continue }
+        let at = by_place(now)
+        let rows: Vec<Grain> = []
+        for k in 0..base.lists[i].1.len() {
+            let still: Option<notes.Note> = if made[i][k] is .Some(n) && at.get_cloned(place_key(n)) is .Some(ix) { .Some(now[ix]) } else { .None }
+            rows.push(Grain { now: still, was: base.lists[i].1[k].was, on: true })
+        }
+        m.groove.kept_lists.push((id, now.to_vec(), rows))
+    }
+    for row in base.pieces {
+        count += row.len()
+        for x in row { if m.song.clip(x.id) is .Some(c) { m.groove.kept_pieces.push((x, Piece { start: c.start, gain: c.gain, ..x })) } }
+    }
+    m.close_groove()
+    let name = if m.groove.source is .Some((from, _)) { "the feel of “$from”" } else { "“${notes.GROOVE_NAMES[m.groove.ready.to_u64()]}”" }
+    let what = if some > 0 { "$some ${if some == 1 { "note has" } else { "notes have" }}" } else if m.launch.open { "The cell has" }
+        else { "$count ${if count == 1 { "clip has" } else { "clips have" }}" }
+    m.notice = "$what $name."
+}
+
+// The feel of a clip
+
+priv fn Model.forget_source(mut m: Model) {
+    if m.groove.waiting != 0 { m.ask(STOP_HITS, 0.0) }
+    m.groove.waiting = 0
+    m.groove.source = .None
+    m.groove.hits = []
+    m.groove.problem = ""
+}
+
+// Takes the feel of a clip as it is without the groove that is tried.
+fn Model.learn_groove(mut m: Model, id: u32) {
+    m.forget_source()
+    let _ = m.song.restart()
+    if m.song.clip(id) is .Some(c) {
+        let start = c.start
+        let name = c.name.clone()
+        let bar = m.bars().beat_of(std.f64.floor(m.bars().bars(start) + 0.000001))
+        m.groove.source = .Some((name.clone(), m.bars().at(start).to_f64()))
+        if m.song.clip_notes(id).is_some() {
+            m.groove.hits = [notes.Hit { beat: std.f64.max(0.0, n.start - bar), strength: unit(n.velocity) } for n in m.song.placed_notes(c)]
+            if m.groove.hits.is_empty() { m.no_feel("There are no notes in “$name”.") }
+        } else {
+            m.groove.waiting = id
+            m.ask(FIND_HITS, id.to_f64())
+        }
+    } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+        let name = x.name.clone()
+        let (first, end) = (x.offset, x.offset + x.dur)
+        m.groove.source = .Some((name.clone(), m.bars().at(0.0).to_f64()))
+        m.groove.hits = [notes.Hit { beat: std.f64.max(0.0, n.start - first), strength: unit(n.velocity) } for n in m.song.clip_notes(id) ?? [] if !n.mute && n.start >= first - 0.000001 && n.start < end]
+        if m.groove.hits.is_empty() { m.no_feel("There are no notes in “$name”.") }
+    }
+    m.try_groove()
+}
+
+priv fn Model.no_feel(mut m: Model, text: str) {
+    m.forget_source()
+    m.groove.problem = text.clone()
+}
+
+// The hits of a recording from the host, as in `take_hits`.
+fn Model.groove_hits(mut m: Model, clip: u32, rows: [f64]) -> bool {
+    m.check_groove()
+    if m.groove.waiting != clip || clip == 0 { return false }
+    m.groove.waiting = 0
+    let _ = m.song.restart()
+    let hits: Vec<notes.Hit> = []
+    let loudest: f64 = 0.0
+    if m.song.clip(clip) is .Some(c) && rows.len() % 3 == 0 && !rows.any({ x => !x.is_finite() || x < 0.0 }) {
+        let bar = m.bars().beat_of(std.f64.floor(m.bars().bars(c.start) + 0.000001))
+        for i in 0..rows.len() / 3 {
+            // The same hits as "Cut at hits…" finds at first.
+            if rows[3 * i + 1] > 0.500001 || rows[3 * i] >= c.dur { continue }
+            let strength = m.loudness_at(c, rows[3 * i])
+            loudest = std.f64.max(loudest, strength)
+            hits.push(notes.Hit { beat: std.f64.max(0.0, c.beat_at(rows[3 * i], m.bpm()) - bar), strength })
+        }
+    }
+    let found = !hits.is_empty() && loudest > 0.0
+    if found {
+        for i in 0..hits.len() { hits[i].strength = unit(hits[i].strength / loudest) }
+        m.groove.hits = hits
+    } else { m.no_feel("No hits found in this recording. Click another clip.") }
+    m.try_groove()
+    found
+}
+
+// Drawing
+
+priv fn ask_groove(msg: GrooveMsg) -> Msg { Msg.Groove { msg } }
+
+// Beside the clips and without anything over them, so that they can be clicked and played.
+priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
+    let g = m.groove
+    let h = GROOVE_H + if g.pads.is_empty() { 0.0 } else { PADS_H }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - GROOVE_W - 14.0).to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 14.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.col("menu", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(GROOVE_W), h: px(h), style: frame }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(ask_groove(.Ignore))
+            v.decorative()
+            v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+                v.text_box("title", if g.counted() > 0 { "Groove: ${g.counted()} ${if g.counted() == 1 { "note" } else { "notes" }}" } else { "Groove" }, .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
+                if !g.pads.is_empty() { groove_pads_row(mut v, g) }
+                v.row("ready", ui.Box { h: px(7.0 * 23.0), gap: 6.0 }) { mut v =>
+                    for side in 0..2u64 { v.col_ix(side, ui.Box { w: px(131.0), gap: 1.0 }) { mut v =>
+                        for i in side * 7..side * 7 + 7 {
+                            let on = g.source.is_none() && g.ready.to_u64() == i
+                            button(mut v, notes.GROOVE_NAMES[i], notes.GROOVE_NAMES[i], if on { .On } else { .Plain }, 131.0, 22.0, false, ask_groove(.Ready { index: i.to_u32() }))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    } }
+                }
+                let text = if !g.problem.is_empty() { g.problem.clone() }
+                    else if g.source is .Some((name, _)) { if g.waiting != 0 { "Listening to “$name”…" } else { "The feel of “$name”" } }
+                    else { if m.launch.open { "Or click a cell of notes to take its feel." } else { "Or click a clip to take its feel." } }
+                line(mut v, "source", text, 11.0, if g.source.is_some() { ui.FACE_SEMIBOLD } else { 0 }, if g.source.is_some() { TEXT } else { DIM_TEXT })
+                v.row("grid", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+                    write(mut v, "Moves every", 0.0, 4.0, 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                    v.space()
+                    group(mut v, "sizes") { mut v =>
+                        for (label, steps) in [("1/8", 2u32), ("1/16", 4)] {
+                            button(mut v, label, label, if g.steps == steps { .On } else { .Plain }, 50.0, 22.0, false, ask_groove(.Grid { steps }))
+                            v.describe(if g.steps == steps { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    }
+                }
+                v.col("sliders", ui.Box { h: px(3.0 * 22.0) }) { mut v => for i in 0..3u64 { groove_slider(mut v, g, i) } }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Use groove", if g.waiting != 0 { .Off } else { .On }, 90.0, 26.0, false, ask_groove(.Apply))
+                    if g.waiting != 0 { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+// All pads, or one of them with a step to the ones beside it.
+priv fn groove_pads_row(mut v: ui.View<Msg>, g: Grooving) {
+    let last = g.pads.len() - 1
+    let at = if g.pad is .Some(p) { g.pads.find_index({ x => x.0 == p }) ?? 0 } else { 0 }
+    let one = g.pad.is_some()
+    v.row("pads", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
+        button(mut v, "all", "All pads", if one { .Plain } else { .On }, 74.0, 22.0, false, ask_groove(.Pad { pitch: .None }))
+        v.describe(if one { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        v.space()
+        group(mut v, "one") { mut v =>
+            let before = if at == 0 { last } else { at - 1 }
+            let after = if at == last { 0 } else { at + 1 }
+            value_button(mut v, "before", "Pad before", "\u{2212}", .Plain, 24.0, 22.0, ui.Font.aligned(13.0, 0, .Center), ask_groove(.Pad { pitch: .Some(g.pads[before].0) }))
+            value_button(mut v, "pad", "Only this pad", g.pads[at].1, if one { .On } else { .Plain }, 120.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_groove(.Pad { pitch: .Some(g.pads[at].0) }))
+            value_button(mut v, "after", "Pad after", "+", .Plain, 24.0, 22.0, ui.Font.aligned(13.0, 0, .Center), ask_groove(.Pad { pitch: .Some(g.pads[after].0) }))
+        }
+    }
+}
+
+// Drag the bar, use the arrow keys, or double-click for the usual value.
+priv fn groove_slider(mut v: ui.View<Msg>, g: Grooving, i: u64) {
+    let w = 150.0
+    let value = g.amounts[i]
+    let text = "${value.to_u32()}%"
+    let sliding = g.sliding is .Some(x) && x == i
+    v.row_ix(i, ui.Box { h: px(22.0) }) { mut v =>
+        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 3.0, 100.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
+            block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
+            block(mut v, 1.0, 15.0, (w - 2.0) * value / 100.0, 3.0, rgb(ON))
+            write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
+            let clear = invisible(mut v)
+            v.button_box("press", GROOVE_SLIDERS[i].0, .Fill, .Fill, clear, ask_groove(.Reset { index: i }))
+            v.describe(0, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_groove(.Step { index: i, up })) }
+            v.on_input(|move e| {
+                let at = e.x.to_f64() / w
+                match e.kind {
+                    .Down { button: .Left, clicks } => .Send(ask_groove(if clicks == 2 { .Reset { index: i } } else { .Slide { index: i, at, phase: .Down } }))
+                    .Move => if sliding { .Send(ask_groove(.Slide { index: i, at, phase: .Move })) } else { .Pass }
+                    .Up { .. } | .Cancel => .Send(ask_groove(.Slide { index: i, at, phase: .Up }))
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
