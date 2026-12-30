@@ -1101,7 +1101,7 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
             v.describe(0, "Chooses the parameter of this lane")
             button(mut v, "hide", "Hide", .Plain, 60.0, 23.0, false, l.ask(.Hide))
         }
-        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_values(mut v, l) }
+        v.row("point", ui.Box { h: px(19.0), gap: 6.0, align: .Center }) { mut v => draw_lane_values(mut v, l) }
         v.row("tools", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
             if l.asking {
                 button(mut v, "delete-now", "Delete ${count_text(l.list.len())}", .Record, 146.0, 22.0, false, l.ask(.ClearNow))
@@ -1118,7 +1118,7 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
 }
 
 // The value at the playhead, or those of the selected point.
-priv fn draw_values(mut v: ui.View<Msg>, l: AutoLane) {
+priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane) {
     let mine = l.chosen_count
     let .Some(ix) = l.shown() else {
         write(mut v, l.knob.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
