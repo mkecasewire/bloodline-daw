@@ -1633,6 +1633,10 @@ test "cancelling a REAPER import while the host decodes ignores the late result"
     r.redraw()
     r.press_button("Import")
     assert r.controls("Import").is_empty()
+    // The host could not stage the supplied file. Only another explicit Import can replace the song.
+    assert r.m.reaper_found([0, 0]) && !r.m.build_reaper([id, 0]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
     r.press_button("Cancel")
     assert !r.m.build_reaper([id, 0]) && r.m.menu is .None && r.m.song.save() == before
 }

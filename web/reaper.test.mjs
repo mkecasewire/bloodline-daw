@@ -37,6 +37,15 @@ test('only supplied files match, by the longest unique suffix, without visiting 
   }
 })
 
+test('one offered recording can only fill its unique best project path, regardless of order', () => {
+  const kick = file('Song/kick/take.wav')
+  const paths = ['kick/take.wav', 'snare/take.wav']
+  assert.deepEqual(matchReaper([kick], paths), [kick, undefined])
+  assert.deepEqual(matchReaper([kick], paths.toReversed()), [undefined, kick])
+  assert.deepEqual(matchReaper([file('take.wav')], paths), [undefined, undefined])
+  assert.deepEqual(matchReaper([kick], ['A/kick/take.wav', 'B/kick/take.wav']), [undefined, undefined])
+})
+
 test('a dropped directory is read to the last batch and keeps its subfolders', async () => {
   const entry = (name, body) => ({ name, isFile: true, file: (done) => done(new File([body], name)) })
   const folder = (name, ...batches) => ({

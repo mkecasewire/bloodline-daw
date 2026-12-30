@@ -734,9 +734,10 @@ async function openReaper(selection) {
 function addReaperAudio(files) {
   if (!reaperSet) return
   const { needs, found } = reaperSet
-  const matches = matchReaper(files, needs.files)
+  const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
+  const matches = matchReaper(files, missing.map((i) => needs.files[i]))
   matches.forEach((file, i) => {
-    if (file && !found.has(i)) found.set(i, file)
+    if (file) found.set(missing[i], file)
   })
   const flags = Uint8Array.from(needs.files, (_, i) => found.has(i) ? 1 : 0)
   lend(ui.exports, [flags], (p, n) => ui.exports.app_reaper_found(ui.handle, p, n))
@@ -745,8 +746,17 @@ function addReaperAudio(files) {
 
 async function buildReaper(pending) {
   if (!pending || pending !== reaperSet) return
-  await buildSet(pending, ui.exports.app_reaper_build, 'The REAPER project did not fit.', () => pending !== reaperSet)
-  if (pending === reaperSet) reaperSet = null
+  try {
+    await buildSet(pending, ui.exports.app_reaper_build, 'The REAPER project did not fit.', {
+      cancelled: () => pending !== reaperSet,
+      requireFound: true,
+    })
+    if (pending === reaperSet) reaperSet = null
+  } catch (error) {
+    // A failed decode or full sample pool must leave the old song and the preview intact.
+    if (pending === reaperSet) addReaperAudio([])
+    throw error
+  }
 }
 
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
@@ -807,13 +817,13 @@ function buildLiveSet() {
   return buildSet(liveSet, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ needs, found }, build, problem, cancelled = () => false) {
+async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
   const worker = new URL('./warp-worker.js', import.meta.url)
   try {
-    const wasm = needs.sources.some(source => source.map.length) ? await loadEngine() : null
+    const wasm = needs.sources.some((source) => source.map.length) ? await loadEngine() : null
     let count = 0
     for (const [index, file] of found) {
       if (cancelled()) break
@@ -833,6 +843,10 @@ async function buildSet({ needs, found }, build, problem, cancelled = () => fals
           samples.set(ids[i], played)
         }
       } catch (error) {
+        if (requireFound) {
+          found.delete(index)
+          throw Error(`Could not import ${file.name}. ${error.message}. Choose another recording or import without it.`)
+        }
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
@@ -1106,11 +1120,11 @@ addEventListener('drop', (event) => {
   if (project) return offerProjectFile(project)
   const set = files.find((file) => /\.als$/i.test(file.name))
   if (set) return enqueue(() => openLiveSet(set))
-  const entries = [...(event.dataTransfer.items ?? [])].map(item => item.webkitGetAsEntry?.()).filter(Boolean)
-  const folders = entries.some(entry => entry.isDirectory)
+  const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
+  const folders = entries.some((entry) => entry.isDirectory)
   enqueue(async () => {
     const selection = folders ? await reaperDrop(entries) : files
-    if (selection.some(file => /\.(rpp|zip)$/i.test(file.name))) return openReaper(selection)
+    if (selection.some((file) => /\.(rpp|zip)$/i.test(file.name))) return openReaper(selection)
     return importFiles(selection, ...point)
   })
 })

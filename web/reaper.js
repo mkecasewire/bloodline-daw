@@ -50,31 +50,38 @@ export async function reaperProject(files) {
 
 const parts = (path) => path.normalize('NFC').toLowerCase().split(/[\\/]/).filter((part) => part && part !== '.')
 
-/** Longest matching path suffix. A tie is left missing so a different take cannot silently win. */
+/** Require a unique longest matching suffix in both directions, so two takes cannot share one recording. */
 export function matchReaper(files, paths) {
   const byName = new Map()
-  for (const file of files) {
+  for (const file of new Set(files)) {
     const names = parts(file.webkitRelativePath || file.name)
     const key = names.at(-1)
     if (!byName.has(key)) byName.set(key, [])
-    byName.get(key).push({ file, names })
+    byName.get(key).push({ file, names, longest: 0 })
   }
-  return paths.map((path) => {
+  const matches = paths.map((path, index) => {
     if (/[\0\r\n]|[\\/]$|^[a-z][a-z0-9+.-]+:/i.test(path)) return undefined
     const wanted = parts(path)
     let best
     let longest = 0
-    for (const { file, names } of byName.get(wanted.at(-1)) ?? []) {
+    for (const candidate of byName.get(wanted.at(-1)) ?? []) {
+      const { names } = candidate
       let n = 1
       while (n < names.length && names.at(-1 - n) === wanted.at(-1 - n)) n++
+      if (n === candidate.longest) candidate.index = undefined
+      if (n > candidate.longest) {
+        candidate.longest = n
+        candidate.index = index
+      }
       if (n === longest) best = undefined
       if (n > longest) {
         longest = n
-        best = file
+        best = candidate
       }
     }
     return best
   })
+  return matches.map((candidate, index) => candidate?.index === index ? candidate.file : undefined)
 }
 
 // The Bloodline bundle reader accepts stored entries only. REAPER folders also commonly use deflate.

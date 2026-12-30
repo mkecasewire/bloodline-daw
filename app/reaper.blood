@@ -65,8 +65,12 @@ pub fn Model.reaper_needs(m: Model) -> str {
 pub fn Model.reaper_found(mut m: Model, found: [u8]) -> bool {
     if !(m.menu is .Reaper) { return false }
     let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return false }
-    let ok = !x.importing && found.len() == x.found.len()
-    if ok { x.found = [f != 0 for f in found] }
+    let ok = found.len() == x.found.len()
+    if ok {
+        x.found = [f != 0 for f in found]
+        // The host can return to the preview if one of the recordings could not be staged.
+        x.importing = false
+    }
     m.reaper = .Some(x)
     m.stale = true
     ok
@@ -215,6 +219,7 @@ priv fn reaper_limits(set: reaper.Set) -> Vec<str> {
     if muted { notes.push("Muted items are imported with zero gain.") }
     if levels { notes.push("Levels outside Bloodline’s range are limited.") }
     if limits { notes.push("Items outside the timeline or shorter than a millisecond.") }
+    if !set.files.is_empty() { notes.push("Clips are trimmed where they overlap or extend beyond their recordings.") }
     if folder_audio { notes.push("Audio on a folder goes on a separate track inside it.") }
     notes
 }

@@ -39,8 +39,9 @@ first clip, dragging from the list gives you the whole file again.
 2. Check the list of recordings and import notes. Use **Add recordings** or
    **Choose folder…** to supply missing files. Bloodline only looks among files you
    provide. When two files match equally well, choose the right one separately.
-3. Click **Import** to replace your song or **Cancel** to keep it. Missing or
-   unreadable recordings leave their clips out of the new song.
+3. Click **Import** to replace your song or **Cancel** to keep it. Missing recordings
+   leave their clips out. If a file cannot be read, the preview returns so you can
+   replace it or choose to skip it.
 
 Folders become groups. A folder’s own clips go on a separate track in that group.
 Bloodline uses the chosen take, the initial tempo and the closest track colours.
