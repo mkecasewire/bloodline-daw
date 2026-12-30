@@ -57,6 +57,22 @@ async function startup(page) {
   assert.equal(await page.run('document.querySelector("#error")?.textContent'), '', 'Expected an empty #error on startup')
 }
 
+// A slow computer: what runs on a timer must not need what the page sets up after the editor has started.
+async function slowStart(page) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const { instantiate } = WebAssembly
+    WebAssembly.instantiate = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      window.startedLate = true
+      return instantiate.apply(WebAssembly, args)
+    }` })
+  // Leaving before the first save makes Chrome log that it would have asked.
+  await until(page, 'the first save', () => page.run("dispatchEvent(new Event('beforeunload', { cancelable: true }))"))
+  await page.send('Page.reload')
+  await until(page, 'the late start', () => page.run('window.startedLate').catch(() => false))
+  await button(page, 'Load the demo song')
+}
+
 export function hasDemoTracks(controls) {
   const tracks = controls.filter(b => /^Track \d+\./.test(b.description)).map(b => b.name)
   return tracks.length === 4 && ['Drums', 'Bass', 'Chords', 'Lead'].every(name => tracks.includes(name))
@@ -279,6 +295,7 @@ async function main(args) {
   if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist]')
   const images = await withSite(args[0] ?? 'dist', async url => {
     await check(url, 'startup', startup)
+    await check(url, 'slowStart', slowStart)
     await check(url, 'firstClick', firstClick)
     const tests = { playback, roundTrip, accessibility, pictures }
     const results = await Promise.allSettled(Object.entries(tests).map(([name, test]) => check(url, name, test)))

@@ -88,6 +88,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
+            else if m.back_to_live_sets() { () }
             else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
@@ -107,6 +108,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Grid { msg: asked } => if m.drag.is_none() { m.on_launcher(move asked) }
+        .LiveSets { msg: asked } => if m.drag.is_none() { m.on_live_sets(move asked, mut cmds) }
         .Plugin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -334,6 +336,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Nudge { knob, up } => m.nudge(knob, up)
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
+        .ImportFolder => m.ask(65, 0.0)
+        .StopImport => m.ask(66, 0.0)
         .Export => m.open_export()
         .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
@@ -356,6 +360,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Part { msg: asked } => m.on_part(asked)
@@ -421,6 +426,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
+        .Controllers { msg: action } => m.on_controllers(action)
         // These leave the panel open.
         .UseTheme { theme } => {
             m.menu = .Preferences { page: .Appearance }

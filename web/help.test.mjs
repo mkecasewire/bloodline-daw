@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { searchPages } from './help.js'
+import { newsLine, searchPages } from './help.js'
 
 const pages = [
   { id: 'intro', title: 'First song', blocks: ['Choose a drum loop.', 'Change the tempo.'] },
@@ -23,4 +23,12 @@ test('a result from a long page shows the matching passage', () => {
   const [result] = searchPages([{ id: 'sound', title: 'Sound', blocks: [block] }], 'headphones')
   assert.match(result.snippet, /^….+headphones.+…$/)
   assert.ok(result.snippet.length < 100)
+})
+
+test('the line about an update names the best entry that was not seen, and counts the rest', () => {
+  const entries = ['Match a song', 'Clean up', 'Ideas']
+  assert.equal(newsLine(entries, []), 'Match a song, and 2 more')
+  assert.equal(newsLine(entries, ['Match a song', 'Gone since']), 'Clean up, and 1 more')
+  assert.equal(newsLine(entries, ['Ideas', 'Match a song']), 'Clean up')
+  assert.equal(newsLine(entries, entries), '')
 })

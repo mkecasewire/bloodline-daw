@@ -280,7 +280,13 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if !turned[t] { continue }
         let end = 0.0
         for r in rows[t] { end = std.f64.max(end, r[1]) }
-        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, rows[t], end)]
+        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, rows[t], end, true)]
+    }
+    // Effects can add notes, and the engine refuses a plan with too many.
+    let room = MAX_NOTES
+    for r in mut rows {
+        r.truncate(std.num.min(r.len(), room))
+        room -= r.len()
     }
     rows
 }
@@ -289,6 +295,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
 // without muted ones. None for audio and a Stop.
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = []
+    let room = MAX_NOTES
     for c in p.cells {
         if take.covers(c.track) { continue }
         let row: Vec<[f64; 4]> = []
@@ -301,8 +308,10 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
                 let end = std.f64.max(start, std.f64.min(x.dur, n.start + n.length - x.offset))
                 row.push([start, end, n.pitch.to_f64(), n.velocity])
             }
-            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, row, x.dur) }
+            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, row, x.dur, false) }
         }
+        row.truncate(std.num.min(row.len(), room))
+        room -= row.len()
         rows.push(move row)
     }
     rows

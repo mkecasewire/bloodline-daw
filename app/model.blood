@@ -134,7 +134,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
+pub enum Menu { None, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -247,6 +247,8 @@ pub enum Msg {
     Nudge { knob: Knob, up: bool }
     ResetKnob { knob: Knob }
     Import
+    ImportFolder
+    StopImport
     Export
     ExportAct { act: ExportAct }
     NewProject
@@ -254,6 +256,7 @@ pub enum Msg {
     Template { msg: TemplateMsg }
     Demo
     OpenLiveSet
+    LiveSets { msg: LiveSetsMsg }
     Reaper { msg: ReaperMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
@@ -289,6 +292,8 @@ pub enum Msg {
     /// For the panel that matches a song; see `on_match`.
     Match { action: MatchAction }
     Guide
+    /// Opens the page What is new, or only takes its line away.
+    News { read: bool }
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock sync; see `on_sync`.
@@ -305,6 +310,7 @@ pub enum Msg {
     TypeCode { change: ui.FieldChange }
     EnterCode
     ScanPlugins
+    Controllers { msg: ControllerMsg }
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
     /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
@@ -481,16 +487,22 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
     pub notice: str
+    pub import_progress: str = ""
+    /// What an update added, until it is read or closed.
+    pub news: str = ""
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The Live sets found on the computer.
+    pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None
     pub sampled: SampledState = SampledState {}
     /// The MIDI file made last, for the host to save.

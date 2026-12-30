@@ -206,12 +206,12 @@ test "unknown devices, plugins and racks are named" {
     let rack = rack_xml("AudioEffectGroupDevice", chain_xml("1", "$inner$plugin"))
     let wide = rack_xml("AudioEffectGroupDevice", "${chain_xml("1", "<Reverb />")}${chain_xml("1", "<Delay />")}")
     let off = device_xml("Reverb", [], "").replace("Value=\"true\"", "Value=\"false\"")
-    let x = effects_of("<MidiArpeggiator />$rack<Corpus />$wide$off", "")
+    let x = effects_of("<MidiNoteEcho />$rack<Corpus />$wide$off", "")
     // The rack in the rack is written out, with its level of -6.02 dB behind it.
     assert x.effects.len() == 3 && x.effects[0].kind == catalog.SATURATOR && x.effects[0].on && holds(x.effects[1], 3, [-3.0103])
     assert x.effects[2].kind == catalog.REVERB && !x.effects[2].on
     assert x.plugins.len() == 1 && x.plugins[0].name == "Pro-Q 3" && x.plugins[0].on && x.plugins[0].at == 2 && !x.plugins[0].rack && x.plugins[0].plugin.is_some()
-    assert told(x.left_out, "MIDI effect Arpeggiator") && told(x.left_out, "effect Corpus") && told(x.left_out, "2 effects in the rack")
+    assert told(x.left_out, "MIDI effect") && told(x.left_out, "effect Corpus") && told(x.left_out, "2 effects in the rack")
     let many = ""
     for _ in 0..20 { many.push("<Reverb />") }
     let y = effects_of(many, "")
@@ -284,9 +284,61 @@ test "Simpler becomes the sampler" {
     let d = x.instrument ?? new_device(catalog.LIMITER)
     // 3.25 semitones up: key 57 plays the recording a quarter of a semitone sharp.
     assert d.kind == catalog.SAMPLER && d.samples == [7u32] && holds(d, 0, [57.0, 25.0, 0.1, 0.5, 0.0, 0.0, 0.01, 0.01, 0.3, 0.5, 0.05, 0.0, 1.0])
-    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves. Then its filter.
-    assert x.effects.len() == 2 && holds(x.effects[0], 3, [6.0206]) && holds(x.effects[1], 0, [1.0, 4.0, 800.0])
+    // A low pass of 12 dB at 800 Hz.
+    assert holds(d, 13, [1.0, 0.0, 800.0, 0.0, 0.0])
+    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves.
+    assert x.effects.len() == 1 && holds(x.effects[0], 3, [6.0206])
     assert x.lanes.len() == 1 && x.lanes[0].effect.is_none() && x.lanes[0].param == 7 && x.lanes[0].points[1].value == 1.0
+}
+
+test "Simpler keeps its filter, its one voice, its slide and its loop" {
+    let filter = "<Filter>${knob_xml("IsOn", "true", "")}<Slot><Value><SimplerFilter>${knob_xml("Type", "4", "")}${knob_xml("X", "0.5", "0..1")}${knob_xml("Slope", "true", "")}${knob_xml("Freq", "230", "")}${knob_xml("Res", "0.5", "")}${knob_xml("ModByPitch", "0.25", "")}</SimplerFilter></Value></Slot></Filter>"
+    let play = "<Globals>${el("NumVoices", "0")}${knob_xml("PortamentoMode", "2", "")}${knob_xml("PortamentoTime", "80", "")}${el("IsSimpler", "true")}</Globals>"
+    let looped = "<Player><LoopModulators>${el("IsModulated", "true")}${knob_xml("LoopOn", "true", "")}${knob_xml("LoopLength", "0.5", "")}${knob_xml("LoopFade", "0.25", "")}</LoopModulators>"
+    let whole = simpler_xml(part_xml("k.wav", "0", "127", ""), knob_xml("Panorama", "-0.5", ""), "$filter$play").replace("<Player>", looped)
+    let x = live_devices_of(set_with("Keys", whole, "", note_xml(60, 100)), [])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // It plays from 0.1 to 0.5 s and repeats the last 0.2 s of that, a quarter of which fades. Half way round is a high pass.
+    assert holds(d, 0, [60.0, 0.0, 0.1, 0.5, 1.0, 0.3, 0.05]) && holds(d, 13, [3.0, 1.0, 230.0, 0.4444, 0.25])
+    assert holds(d, 28, [0.08, 1.0, 0.0, 0.0]) && x.left_out.is_empty()
+    assert x.effects.len() == 1 && x.effects[0].kind == catalog.STEREO_TOOL && close_to(x.effects[0].params[catalog.ST_BALANCE], -50.0)
+    // One-shot, from the end to the start.
+    let shot = simpler_xml(part_xml("k.wav", "0", "127", ""), "<OneShotEnvelope>${knob_xml("FadeOutTime", "40", "")}</OneShotEnvelope>", "<Globals>${el("PlaybackMode", "1")}</Globals>").replace("<Player>", "<Player>${knob_xml("Reverse", "true", "")}")
+    let y = live_devices_of(set_with("Keys", shot, "", note_xml(60, 100)), []).instrument ?? new_device(catalog.LIMITER)
+    assert holds(y, 9, [1.0, 0.04]) && holds(y, 28, [0.0, 0.0, 1.0, 1.0])
+}
+
+test "slices of a Simpler become pads" {
+    let cuts = ""
+    for i in 1..20u32 { cuts.push("<SlicePoint TimeInSeconds=\"${0.1 + i.to_f64() * 0.02}\" />") }
+    let sliced = simpler_xml(part_xml("k.wav", "0", "127", "${el("SlicingStyle", "1")}<BeatSlicePoints>$cuts</BeatSlicePoints>"), "", "<Globals>${el("PlaybackMode", "2")}</Globals><Pitch>${knob_xml("TransposeKey", "5", "")}</Pitch>")
+    let set = set_with("Break", sliced, "", "${note_xml(36, 100)}${note_xml(38, 100)}${note_xml(55, 100)}")
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [9])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // Slice 2 lies on key 38 and lasts 0.02 s from 0.14. The last of the twenty is played too, so it takes a free pad.
+    assert d.kind == catalog.DRUMS && d.samples[0] == 9 && holds(d, 0, [6.0, 5.0, 0.1, 0.02]) && holds(d, 2 * 13, [6.0, 5.0, 0.14, 0.02])
+    assert x.key(38) == 38 && x.key(55) == 37 && holds(d, 13, [6.0, 5.0, 0.48, 0.02]) && holds(d, 13 + 9, [1.0])
+    // Sixteen pads hold what is played, so nothing is lost.
+    assert x.left_out.is_empty() && told(x.changed, "slices")
+}
+
+test "a warped Simpler keeps the tempo" {
+    // Two beats in the first half second are twice as fast as the 120 BPM of the set: one second as it is played.
+    let markers = "<WarpMarkers><WarpMarker SecTime=\"0\" BeatTime=\"0\" /><WarpMarker SecTime=\"0.5\" BeatTime=\"2\" /></WarpMarkers>"
+    let part = part_xml("k.wav", "0", "127", "<SampleWarpProperties>$markers${el("WarpMode", "4")}${el("IsWarped", "true")}</SampleWarpProperties>")
+    let set = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}")
+    add_live_recordings(mut set)
+    // All notes play key 63, so its three semitones go into the stretched recording.
+    assert set.sources.len() == 1 && set.sources[0].semitones == 3.0 && set.sources[0].map == [0.0, 0.0, 1.0, 2.0]
+    let x = live_devices_of(set, [5])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert d.samples == [5u32] && holds(d, 0, [63.0, 0.0, 0.1, 0.5]) && x.left_out.is_empty()
+    let several = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}${note_xml(60, 100)}")
+    add_live_recordings(mut several)
+    assert several.sources[0].semitones == 0.0
+    let y = live_devices_of(several, [5])
+    assert y.instrument is .Some(d) && holds(d, 0, [60.0, 0.0]) && told(y.changed, "Other keys")
 }
 
 test "of several recordings the one that most notes play" {
@@ -356,4 +408,34 @@ test "Live's Scale becomes ours, in front of the other effects" {
     assert y.changed.is_empty()
     let up = ["7", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
     assert told(effects_of(scale_xml("0", up, [("Fold", "true", "")]), "").changed, "Fold")
+}
+
+test "Live's other MIDI effects keep their settings and their order" {
+    let all: Vec<str> = [
+        device_xml("MidiArpeggiator", [("Mode", "14", ""), ("SyncState", "true", ""), ("SyncedRate", "7", ""), ("Gate", "50", ""), ("TransposeSteps", "2", ""), ("TransposeDistance", "-12", "")], "")
+        device_xml("MidiChord", [("Shift1", "3", ""), ("Velocity1", "0.5", ""), ("Shift2", "-36", "")], "")
+        device_xml("MidiPitcher", [("Pitch", "-12", ""), ("Lowest", "48", ""), ("Range", "24", "")], "")
+        device_xml("MidiRandom", [("Chance", "0.25", ""), ("Choices", "5", ""), ("Scale", "6", ""), ("Sign", "2", ""), ("Alternate", "true", "")], "")
+        device_xml("MidiVelocity", [("Mode", "0", ""), ("Lowest", "1", ""), ("Range", "127", ""), ("MinOut", "127", ""), ("MaxOut", "1", ""), ("Random", "0", "")], "")
+        device_xml("MidiNoteLength", [("Mode", "false", ""), ("SyncState", "true", ""), ("SyncedLength", "5", ""), ("Gate", "200", "")], "")
+    ]
+    let x = effects_of(std.text.join(all, ""), "")
+    assert [e.kind for e in x.effects] == [catalog.NOTE_ARPEGGIATOR, catalog.NOTE_CHORD, catalog.NOTE_PITCH, catalog.NOTE_RANDOM, catalog.NOTE_VELOCITY, catalog.NOTE_LENGTH]
+    assert x.changed.is_empty() && x.left_out.is_empty()
+    // Whole chords in eighth triplets, twice an octave down.
+    assert holds(x.effects[0], 0, [8.0, 3.0, 3.0, 1.0, 0.5, 0.0, 0.0, 0.0, -12.0])
+    assert holds(x.effects[1], 0, [3.0, -36.0, 0.0, 0.0, 0.0, 0.0, 0.0]) && holds(x.effects[1], 9, [50.0, 100.0])
+    // Keys 48 to 72 come out as 36 to 60.
+    assert holds(x.effects[2], 0, [-12.0, 36.0, 60.0]) && holds(x.effects[3], 0, [25.0, 5.0, 6.0, 2.0, 1.0])
+    assert holds(x.effects[4], 5, [0.00787, 1.0, 0.0, 1.0, 0.00787]) && holds(x.effects[5], 0, [0.5])
+}
+
+test "what our effects on notes cannot do is named" {
+    let arp = device_xml("MidiArpeggiator", [("Mode", "10", ""), ("SyncState", "false", ""), ("FreeRate", "240", ""), ("Groove", "2", ""), ("PatternOffset", "-1", "")], "")
+    let short = device_xml("MidiNoteLength", [("SyncState", "false", ""), ("TimeLength", "250", ""), ("Gate", "100", "")], "")
+    let x = effects_of("$arp$short${device_xml("MidiNoteLength", [("Mode", "true", "")], "")}${device_xml("MidiVelocity", [("Mode", "2", ""), ("MaxOut", "32", ""), ("Compand", "0.5", "")], "")}", "")
+    // 240 and 250 ms at 120 bpm are about half a beat.
+    assert x.effects.len() == 3 && holds(x.effects[0], 0, [2.0, 1.0, 3.0, 0.0]) && holds(x.effects[1], 0, [0.5]) && holds(x.effects[2], 0, [0.0, 1.0, 0.25197, 0.0])
+    assert told(x.changed, "style") && told(x.changed, "rate in milliseconds") && told(x.changed, "milliseconds became beats")
+    assert told(x.left_out, "Groove, Offset of Arpeggiator") && told(x.left_out, "MIDI effect")
 }
