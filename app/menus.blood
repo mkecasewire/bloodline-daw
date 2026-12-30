@@ -63,6 +63,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
         }
         .Repeat => repeat_menu(mut v, m)
+        .Clicks => clicks_menu(mut v, m)
         .Time { x, y } => time_menu(mut v, m, x, y)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)

@@ -89,7 +89,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
             v.describe(0, "Click in time with the music to set the tempo.")
             value_button(mut v, "signature", "Beats per bar", "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
-            icon_button(mut v, "metronome", "Metronome", .Metronome, if p.metronome { .On } else { .Plain }, 27.0, 24.0, true, Msg.ToggleMetronome)
+            metronome_button(mut v, p.metronome)
         }
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing

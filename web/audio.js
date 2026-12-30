@@ -137,6 +137,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = 0
   let skipping = false
+  // How the metronome sounds, once that was said.
+  let clicks = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -246,6 +248,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     engineNode = node
     input?.connect(node)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (clicks) port.postMessage(clicks)
     if (hearing) port.postMessage({ type: 'hear', track: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -534,6 +537,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       hearing = track
       if (port) return port.postMessage({ type: 'hear', track })
       open().catch((error) => report(error.message))
+    },
+
+    /** Sets how the metronome sounds: `level` in dB, `sound`, clicks in a beat, and whether the song has them too. */
+    clicks({ level, sound, parts, song }) {
+      clicks = { type: 'clicks', level: 10 ** (level / 20), sound, parts, song }
+      port?.postMessage(clicks)
     },
 
     /** Leaves out the effects that look ahead, from the next whole plan on. */

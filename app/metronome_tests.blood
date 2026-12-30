@@ -1,0 +1,63 @@
+/// Tests for the window of the metronome, driven with the pointer, and for what the host is told.
+namespace app;
+
+// Presses a control of the window; the rest of the app does not matter here.
+priv fn choose_click(mut r: Rig, name: str) {
+    r.m.effects.clear()
+    r.press_button(name)
+}
+
+priv fn heard_choice(r: Rig) -> bool { r.m.effects == [(CLICKS, 0.0f64)] }
+
+test "a right click on the metronome opens its window, whose choices reach the host at once" {
+    let r = Rig.new()
+    let (x, y, w, h) = r.control("Metronome")
+    r.click(1 << 16, x + w / 2.0, y + h / 2.0)
+    r.redraw()
+    assert r.m.menu is .Clicks && !r.m.song.project().metronome
+    choose_click(mut r, "Wood")
+    assert heard_choice(r) && r.m.clicks.sound == 1
+    choose_click(mut r, "Triplets")
+    assert heard_choice(r) && r.m.clicks.parts == 3
+    hit(mut r, "Metronome level", 0.0, 0.5)
+    assert r.m.clicks.level == LOW_DB && r.m.clicks.sound == 1 && !r.m.clicks.held
+    r.press_button("Metronome level")
+    assert r.m.clicks.level == -6.0
+    choose_click(mut r, "Count-in only")
+    assert heard_choice(r) && !r.m.clicks.in_song && r.m.menu is .Clicks
+    // None of it is part of the song.
+    let fresh = Rig.new()
+    assert fresh.m.song.save() == r.m.song.save()
+    r.m.menu = .None
+    r.redraw()
+    r.press_button("Metronome")
+    assert r.m.song.project().metronome && r.m.notice.contains("only in the count-in")
+}
+
+test "while recording is chosen, the song has clicks from the start of a take to its end" {
+    let r = Rig.new()
+    r.m.on_click(.Time { time: .Recording })
+    r.redraw()
+    r.m.tell_clicks()
+    assert !r.m.clicks.in_song
+    r.m.effects.clear()
+    r.m.rec.stage = .CountIn
+    r.m.tell_clicks()
+    assert heard_choice(r) && r.m.clicks.in_song
+    r.m.tell_clicks()
+    assert heard_choice(r)
+    r.m.effects.clear()
+    assert !r.m.take(0, 0.0, 0.0, 1, 0) && r.m.effects.contains((CLICKS, 0.0)) && !r.m.clicks.in_song
+}
+
+test "the choices are read and restored, and damaged ones refused" {
+    let h = open_surface(1440.0, 900.0, false)
+    let out: [f64; 5] = [9.0; 5]
+    assert app_clicks(h, mut out[0..4]) == 5 && out[0] == 9.0 && app_clicks(h, mut out) == 5 && out == [0.0, 0.0, 1.0, 0.0, 1.0]
+    assert app_use_clicks(h, -6.0, 2, 4, 1) && app_clicks(h, mut out) == 5 && out == [-6.0, 2.0, 4.0, 1.0, 0.0]
+    for (level, sound, parts, time) in [(std.f64.NAN, 0u32, 1u32, 0u32), (-25.0, 0, 1, 0), (0.0, 3, 1, 0), (0.0, 0, 0, 0), (0.0, 0, 5, 0), (0.0, 0, 1, 3)] {
+        assert !app_use_clicks(h, level, sound, parts, time)
+    }
+    assert app_clicks(h, mut out) == 5 && out[0] == -6.0
+    assert app_clicks(0, mut out) == 0 && !app_use_clicks(0, 0.0, 0, 1, 0)
+}

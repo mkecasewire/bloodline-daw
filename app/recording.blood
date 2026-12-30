@@ -212,6 +212,7 @@ pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32,
     m.cancel_drag()
     m.rec.stage = .Idle
     m.tell_late()
+    m.tell_clicks()
     m.stale = true
     let audio = m.rec.armed
     let held = std.mem.replace(mut m.rec.notes, .None)
