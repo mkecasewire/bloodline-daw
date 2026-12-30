@@ -54,7 +54,13 @@ priv fn text_key(mut s: Session, move text: str) -> str {
 // Takes the long settings out of the project.
 priv fn store_texts(mut s: Session) {
     let p = std.mem.replace(mut s.p, empty_project())
-    for t in mut p.tracks {
+    store_tracks(mut s, mut p.tracks, mut p.main_effects)
+    for x in mut p.others { store_text(mut s, mut x.kept.plugin) }
+    s.p = p
+}
+
+priv fn store_tracks(mut s: Session, mut tracks: Vec<Track>, mut main_effects: Vec<Device>) {
+    for t in mut tracks {
         for d in mut t.effects { store_device(mut s, mut d) }
         if std.mem.replace(mut t.instrument, .None) is .Some(d) {
             let own = move d
@@ -62,9 +68,34 @@ priv fn store_texts(mut s: Session) {
             t.instrument = .Some(move own)
         }
     }
-    for d in mut p.main_effects { store_device(mut s, mut d) }
-    for x in mut p.others { store_text(mut s, mut x.kept.plugin) }
-    s.p = p
+    for d in mut main_effects { store_device(mut s, mut d) }
+}
+
+// The project with nothing in place of the long settings, for checks that know nothing of keys.
+priv fn without_texts(p: Project) -> Project {
+    let out = p.clone()
+    for t in mut out.tracks {
+        for d in mut t.effects { drop_texts(mut d) }
+        if t.instrument.clone() is .Some(d) {
+            let own = d.clone()
+            drop_texts(mut own)
+            t.instrument = .Some(move own)
+        }
+    }
+    for d in mut out.main_effects { drop_texts(mut d) }
+    out
+}
+
+priv fn drop_texts(mut d: Device) {
+    if d.plugin is .Some(x) { d.plugin = .Some(drop_text(x)) }
+    if d.original is .Some(x) { d.original = .Some(Original { plugin: drop_text(x.plugin), ..x.clone() }) }
+}
+
+priv fn drop_text(x: Plugin) -> Plugin {
+    let out = x.clone()
+    if out.state.starts_with("#") { out.state = "" }
+    if out.replacement_state.starts_with("#") { out.replacement_state = "" }
+    out
 }
 
 priv fn store_device(mut s: Session, mut d: Device) {

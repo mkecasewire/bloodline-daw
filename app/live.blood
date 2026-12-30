@@ -16,6 +16,8 @@ pub struct LiveImport {
     pub conversions: Vec<LiveConversion> = []
     pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
+    // The song is made, and the set forgotten.
+    done: bool = false
 }
 
 @derive(std.Json)
@@ -150,6 +152,10 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         if !placed.is_empty() {
             x.report.changed.push("${ableton.count(placed.len(), "audio file")}, taken by the place in the folder you chose, since the set gives no sizes: ${some_names(placed)}.")
         }
+        // Only the report is needed from here on. The settings of the plugins alone can be many megabytes.
+        x.set = ableton.Set {}
+        x.conversions.clear()
+        x.done = true
         m.report_top = 0
         m.menu = .LeftOut
     }
@@ -159,7 +165,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
 }
 
 priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
-    if ids.len() != x.set.sources.len() || m.taking() { return false }
+    if x.done || ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
     if !m.song.arrange(move song) { return false }
