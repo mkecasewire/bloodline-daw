@@ -8,10 +8,10 @@ priv fn no_instrument() -> Instrument {
 }
 
 /// `param` for one that must exist.
-priv fn known(kind: u32, index: u32) -> Param {
+priv fn known(kind: u32, index: u32) -> catalog.Param {
     let p = param(kind, index)
     assert p is .Some(_)
-    p ?? Param { name: "", unit: "", min: 0.0, max: 0.0, default: 0.0 }
+    p ?? catalog.Param { name: "", unit: "", min: 0.0, max: 0.0, default: 0.0 }
 }
 
 /// Sets several parameters, which must all be accepted.
