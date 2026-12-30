@@ -1,0 +1,242 @@
+/// What gives way when the computer is too slow: first voices, then effects on ordinary tracks. The page measures and
+/// asks for a level. An export has an engine of its own, which stays at level 0.
+namespace engine
+
+/// The level at which most gives way.
+pub const SHED_MAX: u32 = 8
+/// `Engine.shed` changed nothing, or gave everything back.
+pub const SHED_NOTHING: u32 = 0
+/// Fewer voices play.
+pub const SHED_VOICES: u32 = 1
+/// More effects are off.
+pub const SHED_EFFECTS: u32 = 2
+
+/// The first level that turns effects off.
+priv const EFFECTS_FROM: u32 = 3
+/// Voices that may begin to fade in one step. More would make that step slow itself.
+priv const FADES: u64 = 8
+
+/// What an effect costs: about the microseconds per 128 frames in WebAssembly, measured on one computer with
+/// ordinary settings. Only the order matters.
+priv fn effect_cost(kind: u32) -> u32 {
+    match kind {
+        catalog.AMP => 43
+        catalog.SATURATOR => 42
+        catalog.PHASER => 24
+        catalog.DYNAMIC_EQ => 17
+        catalog.FLANGER => 14
+        catalog.REVERB => 13
+        catalog.CHORUS => 10
+        catalog.DE_ESSER => 9
+        catalog.COMPRESSOR => 5
+        catalog.MULTIBAND => 4
+        catalog.GATE => 4
+        catalog.EQUALISER => 4
+        catalog.DELAY => 3
+        catalog.GLITCH => 3
+        catalog.DUCKER => 3
+        catalog.BITCRUSHER => 3
+        catalog.LIMITER => 2
+        catalog.TRANSIENT_SHAPER => 2
+        _ => 1
+    }
+}
+
+/// The most voices of all instruments together.
+priv fn voice_limit(level: u32) -> u64 {
+    match level {
+        0 => std.u64.MAX
+        1 => 32
+        _ => 16
+    }
+}
+
+/// How many of `count` effects are off: an eighth more with each level, rounded up.
+priv fn effects_off(level: u32, count: u64) -> u64 {
+    if level < EFFECTS_FROM { 0 } else { (count * (level - EFFECTS_FROM + 1).to_u64() + 7) / 8 }
+}
+
+/// Lets more give way, up to `SHED_MAX`, or nothing again at 0. Returns which `SHED_*` it was. A level that would take
+/// nothing away now, or that is not higher than the present one, changes nothing.
+pub fn Engine.shed(mut e: Engine, level: u32) -> u32 {
+    if level == 0 {
+        e.level = 0
+        e.choose_effects()
+        return SHED_NOTHING
+    }
+    if level > SHED_MAX || level <= e.level { return SHED_NOTHING }
+    let count = e.ordinary_effects()
+    if effects_off(level, count) > effects_off(e.level, count) {
+        e.level = level
+        e.choose_effects()
+        return SHED_EFFECTS
+    }
+    if voice_limit(level) < voice_limit(e.level) && e.voices() > voice_limit(level) {
+        e.level = level
+        return SHED_VOICES
+    }
+    SHED_NOTHING
+}
+
+priv fn Engine.ordinary_effects(e: Engine) -> u64 {
+    let count = 0u64
+    for i in 0..e.current.strips.len() {
+        let c = e.current.strips[i].chain
+        if e.current.plan.tracks[i].kind != 0 { continue }
+        // Effects that are left out while an input is heard cost nothing.
+        for k in c.first..c.limit { if e.current.slots[k] != NO_UNIT { count += 1 } }
+    }
+    count
+}
+
+/// Turns off as many effects of ordinary tracks as the level asks for, the costliest first and then in the order of the
+/// plan, and all others on.
+fn Engine.choose_effects(mut e: Engine) {
+    let live = e.live()
+    let fade = to_frame(SMOOTH_S, e.rate).to_u32()
+    let left = effects_off(e.level, e.ordinary_effects())
+    let cost = std.u32.MAX
+    while left > 0 && cost > 0 {
+        // The costliest kind below the last one.
+        let next = 0u32
+        for kind in catalog.EFFECTS { if effect_cost(kind) < cost { next = std.num.max(next, effect_cost(kind)) } }
+        cost = next
+        for i in 0..e.current.strips.len() {
+            if e.current.plan.tracks[i].kind != 0 { continue }
+            let c = e.current.strips[i].chain
+            for k in c.first..c.limit {
+                let slot = e.current.slots[k]
+                if left == 0 || slot == NO_UNIT || effect_cost(e.units[slot].kind) != cost { continue }
+                e.units[slot].chosen = true
+                left -= 1
+            }
+        }
+    }
+    for u in mut e.units {
+        let off = std.mem.replace(mut u.chosen, false)
+        switch_effect(mut u, off, live, fade)
+    }
+}
+
+/// Starts to take an effect out of its chain or to bring it back.
+priv fn switch_effect(mut u: Unit, off: bool, live: bool, fade: u32) {
+    let target: f32 = if off { 1.0 } else { 0.0 }
+    if u.away.target == target { return }
+    if !live {
+        u.away = ramp_at(target)
+        u.feed = ramp_at(1.0)
+        u.wait = 0
+        u.stale = true
+        return
+    }
+    // While the effect was fully on, nothing went into the line.
+    if off && u.away.left == 0 { u.line.clear() }
+    if !off && u.away.left == 0 {
+        u.feed = ramp_at(0.0)
+        ramp_to(mut u.feed, 1.0, fade)
+    }
+    // What fades in is right only once the delay has passed.
+    u.wait = u.device.latency().to_u64()
+    ramp_to(mut u.away, target, fade)
+}
+
+/// Nothing is audible, so effects on their way out or back arrive.
+priv fn settle_unit(mut u: Unit) {
+    if u.away.left == 0 { return }
+    u.away = ramp_at(u.away.target)
+    u.feed = ramp_at(1.0)
+    u.wait = 0
+    u.stale = true
+}
+
+/// Resets an effect. Its line goes on if only the effect stood still.
+priv fn renew(mut u: Unit) {
+    if u.stale { u.line.clear() }
+    u.stale = false
+    u.worn = false
+    u.device.reset()
+}
+
+/// Call it before an effect runs. False if it is off: then the sound has passed, as late as the effect would make it.
+/// While the effect fades out or in, `dry` gets that sound for `leave_unit`.
+priv fn enter_unit(mut u: Unit, mut dry: Bus, mut left: [f32], mut right: [f32]) -> bool {
+    if u.stale { renew(mut u) }
+    let moving = u.away.left > 0
+    if !moving && u.away.now == 0.0 {
+        if u.worn { renew(mut u) }
+        return true
+    }
+    let n = left.len()
+    if u.line.is_used() {
+        dry = Bus {}
+        u.line.write(left, right)
+        u.line.add(u.device.latency().to_u64(), n, ramp_at(1.0), mut ramp_at(1.0), mut dry)
+    } else if moving {
+        for i in 0..n {
+            dry.left[i] = left[i]
+            dry.right[i] = right[i]
+        }
+    }
+    if !moving {
+        if u.line.is_used() {
+            for i in 0..n {
+                left[i] = dry.left[i]
+                right[i] = dry.right[i]
+            }
+        }
+        return false
+    }
+    if u.worn { renew(mut u) }
+    if u.feed.left > 0 {
+        for i in 0..n {
+            let part = ramp_next(mut u.feed)
+            left[i] *= part
+            right[i] *= part
+        }
+    }
+    true
+}
+
+/// Call it after an effect ran.
+priv fn leave_unit(mut u: Unit, dry: Bus, mut left: [f32], mut right: [f32]) {
+    if u.away.left == 0 { return }
+    for i in 0..left.len() {
+        let part = held_ramp(mut u.wait, mut u.away)
+        left[i] += (dry.left[i] - left[i]) * part
+        right[i] += (dry.right[i] - right[i]) * part
+    }
+    if u.away.left == 0 && u.away.now == 1.0 { u.worn = true }
+}
+
+/// Voices that sound and are not on their way out.
+fn Engine.voices(e: Engine) -> u64 {
+    let count = 0u64
+    for slot in e.current.players { if slot != NO_UNIT { count += e.players[slot].instrument.voices() } }
+    count
+}
+
+/// Fades the quietest voices beyond the limit, as the faders let them be heard. Called on the grid of `STEP` frames,
+/// so the size of a block makes no difference.
+fn Engine.limit_voices(mut e: Engine) {
+    if e.level == 0 { return }
+    let count = e.voices()
+    let limit = voice_limit(e.level)
+    if count <= limit { return }
+    for _ in 0..std.num.min(FADES, count - limit) {
+        let found: Option<(u64, u64)> = .None
+        let least = std.f64.INFINITY
+        for i in 0..e.current.players.len() {
+            let slot = e.current.players[i]
+            if slot == NO_UNIT { continue }
+            let .Some((voice, level)) = e.players[slot].instrument.quietest() else { continue }
+            let s = e.current.strips[i]
+            let heard = level * std.num.max(s.left.now.abs(), s.right.now.abs()).to_f64()
+            if found is .None || heard < least {
+                found = .Some((slot, voice))
+                least = heard
+            }
+        }
+        let .Some((slot, voice)) = found else { return }
+        e.players[slot].instrument.fade_voice(voice)
+    }
+}
