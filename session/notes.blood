@@ -28,6 +28,8 @@ priv struct SavedList {
     bend: Vec<f64> = []
     @std.Json(omit_empty)
     modulation: Vec<f64> = []
+    @std.Json(omit_empty)
+    pressure: Vec<f64> = []
     // Only of notes that vary: the place in `notes`, the chance, the range and the group.
     @std.Json(omit_empty)
     odds: Vec<f64> = []
@@ -151,6 +153,13 @@ priv fn with_tried(p: Project, lists: Vec<NoteList>, tried: Option<(u32, Vec<not
         // Lists are in order of id, and none reaches this one.
         all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
         out.clips[i].sample = std.u32.MAX
+    } else if tried is .Some(t) {
+        for c in mut out.cells {
+            let .Some(x) = c.clip.clone() else { continue }
+            if x.id != t.0 { continue }
+            all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
+            c.clip = .Some(CellClip { sample: std.u32.MAX, ..x })
+        }
     }
     (out, all)
 }
@@ -378,7 +387,7 @@ priv fn save_lists(s: Session, p: Project) -> Vec<SavedList> {
             let n = s.lists[k].notes[i]
             if n.varies() { for x in [i.to_f64(), n.chance, n.range, n.group.to_f64()] { odds.push(x) } }
         }
-        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation) })
+        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure) })
     }
     saved
 }

@@ -16,12 +16,15 @@ const OP = {
   set: 1,
   commit: 2,
   press: 3,
+  pad: 4,
 }
 
 const KIND = {
   masterGain: 0,
   trackGain: 1,
   trackPan: 2,
+  // The first macro of a track; the other seven follow.
+  macro: 3,
 }
 
 const PRESS = {
@@ -36,6 +39,13 @@ const PRESS = {
   rewind: 8,
   forward: 9,
   jog: 10,
+}
+
+/** The kinds of a press on the clip launcher; see `app_control_gesture`. */
+const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9 }
+const PAD_NAMES = {
+  stopAll: 'Stop grid', backAll: 'All back', capture: 'Capture', up: 'Pads up', down: 'Pads down', left: 'Pads left', right: 'Pads right',
+  play: 'Play', halt: 'Stop', record: 'Record', loop: 'Loop',
 }
 
 const realtime = {
@@ -53,7 +63,11 @@ function parseSnapshot(text) {
     record: false,
     marker: 0,
     bpm: 120,
+    capture: false,
+    // The places that pads launch, as rows of digits: 0 empty, 1 filled, 2 waiting, 3 playing.
+    grid: [],
     tracks: [],
+    macros: new Map(),
     byId: new Map(),
   }
   if (!text) return snap
@@ -68,6 +82,9 @@ function parseSnapshot(text) {
       snap.marker = Number(cols[5])
       snap.bpm = Number(cols[6])
       snap.masterMeter = Number(cols[7])
+    } else if (cols[0] === 'G' && cols.length >= 3) {
+      snap.capture = cols[1] === '1'
+      snap.grid = cols[2].split(',')
     } else if (cols[0] === 'T' && cols.length >= 10) {
       const track = {
         id: Number(cols[1]),
@@ -82,6 +99,8 @@ function parseSnapshot(text) {
       }
       snap.tracks.push(track)
       snap.byId.set(track.id, track)
+    } else if (cols[0] === 'K' && cols.length >= 5) {
+      snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
   }
   return snap
@@ -99,6 +118,8 @@ function parseSaved(raw) {
 
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
+  const macro = snap.macros.get(key)
+  if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
   if (idMatch) {
     const id = Number(idMatch[1])
@@ -114,8 +135,43 @@ function resolveTarget(snap, key) {
   return null
 }
 
+/** The parts of `pad.cell.0.1`, or null for another parameter. */
+function padOf(key) {
+  const [head, name, row, col] = key.split('.')
+  return head === 'pad' ? { name, row: Number(row ?? 0), col: Number(col ?? 0) } : null
+}
+
+/** The lamp of a pad, from 0 to 3. */
+function lampOf(snap, { name, row, col }) {
+  const states = (list) => Math.max(0, ...list.map(Number))
+  switch (name) {
+    case 'cell': return Number(snap.grid[row]?.[col] ?? 0)
+    case 'row': return states([...(snap.grid[row] ?? '')])
+    case 'stop': return snap.grid.some((line) => line.length > row) ? 1 : 0
+    case 'capture': return snap.capture ? 3 : 1
+    case 'play': return snap.playing ? 3 : 1
+    case 'record': return snap.record ? 3 : 1
+    case 'loop': return snap.loop ? 3 : 1
+    default: return 1
+  }
+}
+
+function formatPad({ name, row, col }) {
+  if (name === 'cell') return `Cell in row ${row + 1}, track ${col + 1}`
+  if (name === 'row') return `Row ${row + 1}`
+  if (name === 'stop') return `Stop of track ${row + 1}`
+  return PAD_NAMES[name] ?? name
+}
+
 function formatTarget(snap, parameter) {
+  const pad = padOf(parameter)
+  if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
+  const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
+  if (macroMatch) {
+    const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
+    return `${track} ${snap.macros.get(parameter)?.name ?? 'deleted macro'}`
+  }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(parameter)
   if (idMatch) {
     const track = snap.byId.get(Number(idMatch[1]))
@@ -221,18 +277,33 @@ export function createControls({
     return [inIx >= 0 ? inIx + 1 : 0, outIx >= 0 ? outIx + 1 : 0]
   }
 
+  /** The assignments as the page lists them: the cells of one box are one entry. */
+  function listed() {
+    const lists = new Map()
+    saved.assignments.forEach((a, i) => {
+      const key = a.parameter.startsWith('pad.cell.') ? `${a.input} cells` : i
+      lists.set(key, [...(lists.get(key) ?? []), a])
+    })
+    return [...lists.values()]
+  }
+
   function emitState() {
     refreshSnapshot()
     readPorts()
     const [pairIn, pairOut] = currentPairIndices()
     const lines = []
     if (error) lines.push(`E${error}`)
-    if (learningKey) lines.push(`L${formatTarget(snap, learningKey)}`)
+    if (learningKey) {
+      const waits = learningKey === 'pad.fill' && connected?.learning()
+      if (waits?.failed) lines.push('EThese two pads do not match a known box. Press the two corners again, or assign the pads one by one.')
+      lines.push(`L${learningKey === 'pad.fill' ? (waits?.first ? 'the highest pad on the right' : 'the lowest pad on the left') : formatTarget(snap, learningKey)}`)
+    }
     for (const port of inputs) lines.push(`I${port.name}`)
     for (const port of outputs) lines.push(`O${port.name}`)
     lines.push(`P${pairIn} ${pairOut}`)
-    for (const a of saved.assignments) {
-      lines.push(`A${formatTarget(snap, a.parameter)} (${formatBinding(a)})`)
+    for (const list of listed()) {
+      const [a] = list
+      lines.push(list.length > 1 ? `A${list.length} pads of ${access?.inputs.get(a.input)?.name ?? 'a box'} for cells` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)})`)
     }
     const state = learningKey
       ? STATE.learning
@@ -251,22 +322,25 @@ export function createControls({
     if (changed) {
       saved = { ...saved, assignments: next }
       save()
-      if (learningKey) {
-        learningKey = null
-        emitState()
-      }
     }
+    if (learningKey?.startsWith('pad.') ? !connected.learning() : changed) {
+      learningKey = null
+      emitState()
+    } else if (learningKey === 'pad.fill') emitState()
   }
 
   const program = {
     get(key) {
       refreshSnapshot()
+      const pad = padOf(key)
+      if (pad) return lampOf(snap, pad)
       if (key === 'tracks') return snap.tracks.length
       if (key === 'master.gain') return snap.masterGain
       if (key === 'play') return snap.playing
       if (key === 'stop') return !snap.playing
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
+      if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {
         const track = snap.byId.get(Number(idMatch[1]))
@@ -316,6 +390,15 @@ export function createControls({
       gesture(OP.commit, entry.target.kind, entry.target.trackId, 0)
     },
     press(key, value = 0) {
+      const pad = padOf(key)
+      if (pad) {
+        // Straight to the engine: the lamps and the page come after.
+        const { name, row, col } = pad
+        if (name in PADS) gesture(OP.pad, PADS[name], row, col)
+        else gesture(OP.press, PRESS[name === 'halt' ? 'stop' : name], 0, 0)
+        sync()
+        return
+      }
       refreshSnapshot()
       if (key in PRESS) {
         gesture(OP.press, PRESS[key], 0, value)
@@ -451,10 +534,11 @@ export function createControls({
       emitState()
     },
     remove(index) {
-      if (!Number.isInteger(index) || index < 0 || index >= saved.assignments.length) return
+      const gone = listed()[index]
+      if (!gone) return
       saved = {
         ...saved,
-        assignments: saved.assignments.filter((_, i) => i !== index),
+        assignments: saved.assignments.filter((a) => !gone.includes(a)),
       }
       save()
       if (connected) return reconnect()
@@ -488,6 +572,8 @@ export function createControls({
       emitState()
     },
     sync,
+    /** Whether a press of a note is for a control, or is being learned, so that it must not play. */
+    takes: (input, [status, number]) => !!connected && (!!learningKey || saved.assignments.some((a) => a.type === 'note' && a.input === input && a.channel === (status & 15) && a.number === number)),
     refresh: emitState,
     close() {
       flushCoalescing()

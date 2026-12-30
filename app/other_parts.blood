@@ -3,7 +3,7 @@ namespace app;
 
 priv const PART_W: f64 = 176.0
 /// How far the button is into the tools of the note editor.
-priv const PARTS_X: f64 = 609.0
+priv const PARTS_X: f64 = 616.0
 
 /// Which other parts show behind the notes. Kept while the app is open.
 pub struct Parts { pub on: bool = false, pub hidden: Vec<u32> = [] }
@@ -56,12 +56,16 @@ pub fn Model.on_parts(mut m: Model, msg: PartsMsg, move cmds: ui.Cmds<Msg>) -> u
 priv fn Roll.missed(r: Roll) -> str {
     if r.parts.is_empty() { return "No other track has notes at this time." }
     let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
-    let (above, below) = (false, false)
+    let (above, below, folded) = (false, false, false)
     for c in r.behind { for n in c.list {
+        if r.hides(n.pitch) {
+            folded = true
+            continue
+        }
         if n.pitch >= low && n.pitch <= high { return "" }
         if n.pitch > high { above = true } else { below = true }
     } }
-    if above && below { "The other parts are higher and lower. Scroll to see them." } else if above { "The other parts are higher. Scroll up to see them." } else if below { "The other parts are lower. Scroll down to see them." } else { "" }
+    if above && below { "The other parts are higher and lower. Scroll to see them." } else if above { "The other parts are higher. Scroll up to see them." } else if below { "The other parts are lower. Scroll down to see them." } else if folded { "The other parts are on keys that Fold hides." } else { "" }
 }
 
 /// Gives the editor the notes of the tracks other than `home` during the time it shows. The clips in `shown` are there already.

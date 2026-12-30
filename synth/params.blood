@@ -81,6 +81,8 @@ priv const SAMPLED_TUNE: u32 = catalog.SAMPLED_TUNE
 priv const SAMPLED_RELEASE: u32 = catalog.SAMPLED_RELEASE
 priv const SAMPLED_VELOCITY: u32 = catalog.SAMPLED_VELOCITY
 priv const SAMPLED_LEVEL: u32 = catalog.SAMPLED_LEVEL
+priv const SAMPLED_STYLE: u32 = catalog.SAMPLED_STYLE
+priv const SAMPLED_SLIDER: u32 = catalog.SAMPLED_SLIDER
 
 priv fn param_count(kind: u32) -> u32 {
     if catalog.is_instrument(kind) { catalog.param_count(kind) } else { 0 }
@@ -119,7 +121,8 @@ struct Values {
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {
     let count = param_count(kind)
-    let v = Values { wheels: Wheels { seconds: 1.0 / tick_rate }, written: Wheels { seconds: 1.0 / tick_rate }, all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
+    let still = Wheels { seconds: 1.0 / tick_rate, press: press_of(kind, 0.0) }
+    let v = Values { wheels: still, written: still, all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
     for i in 0..count {
         if param(kind, i) is .Some(p) { v.all[i.to_u64()] = Smooth { now: p.default, target: p.default } }
     }

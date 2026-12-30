@@ -13,9 +13,9 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [] }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [], asked: 0 }
   // The context's clock is a second behind that of the page.
-  const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
+  const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => (seen.asked++, { contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
@@ -109,15 +109,15 @@ test('the wheels work before the first note, stay independent and reset on blur 
   midi([0xb9, 64, 127])
   midi([0xd9, 100])
   live.setTrack(3)
-  assert.deepEqual(seen.wheels, [[3, -1, 0], [3, -1, 64 / 127], [3, 0, 64 / 127], [3, 1, 64 / 127]])
-  assert.deepEqual(seen.moves[1], { bend: -1, modulation: 64 / 127, time: 1.5 })
+  assert.deepEqual(seen.wheels, [[3, -1, 0, 0], [3, -1, 64 / 127, 0], [3, 0, 64 / 127, 0], [3, 1, 64 / 127, 0], [3, 1, 64 / 127, 100 / 127]])
+  assert.deepEqual(seen.moves[1], { bend: -1, modulation: 64 / 127, pressure: 0, time: 1.5 })
   window.dispatchEvent(new Event('blur'))
-  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0])
+  assert.deepEqual(seen.wheels.at(-1), [3, 0, 0, 0])
   midi([0xb0, 1, 127])
   live.setTrack(5)
   midi([0xe0, 0, 32])
   live.close()
-  assert.deepEqual(seen.wheels.slice(-4), [[3, 0, 1], [3, 0, 0], [5, -0.5, 0], [5, 0, 0]])
+  assert.deepEqual(seen.wheels.slice(-4), [[3, 0, 1, 0], [3, 0, 0, 0], [5, -0.5, 0, 0], [5, 0, 0, 0]])
   assert.deepEqual(notes, [])
 })
 
@@ -134,11 +134,11 @@ test('unplugging a keyboard releases its keys and only the wheels it still contr
   port.state = 'disconnected'
   access.onstatechange()
   assert.deepEqual(take(), ['8 60 1 true', '8 60 0 false'])
-  assert.deepEqual(seen.wheels.at(-1), [8, 0, 1])
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 1, 0])
   // A replacement may reuse the same port ID. The old controller never sent a note.
   access.inputs.set(second.id, { ...second })
   access.onstatechange()
-  assert.deepEqual(seen.wheels.at(-1), [8, 0, 0])
+  assert.deepEqual(seen.wheels.at(-1), [8, 0, 0, 0])
 })
 
 test('a note written in the editor sounds for a moment, is not recorded, and gives way to the next', async (t) => {
@@ -180,4 +180,16 @@ test('a keyboard that goes with keys down leaves none sounding, is named once an
   assert.deepEqual(seen.gone, [['Keys'], []])
   again.onmidimessage({ data: [0x90, 60, 127], receivedTime: 2500 })
   assert.deepEqual(take(), ['7 60 1 true'])
+})
+
+test('without a held note the timing of the sound is not asked for, as Firefox can hang on it', async (t) => {
+  const { live, window, seen } = rig(t)
+  await live.useMidi()
+  live.setTrack(3)
+  live.setTrack(4)
+  live.useKeys(true)
+  live.useKeys(false)
+  window.dispatchEvent(new Event('blur'))
+  live.releaseAll()
+  assert.equal(seen.asked, 0)
 })

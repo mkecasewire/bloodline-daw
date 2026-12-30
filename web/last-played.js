@@ -25,7 +25,8 @@ export function createLastPlayed({ now, place, changed }) {
   // The last report of the engine, and the stretch the song is in: when its first beat was heard and which beat that is.
   let song = { playing: false }
   let run = null
-  let wheels = null
+  // The last moves of the wheels and of the pressure.
+  let wheels = []
   let some = false
 
   function tell() {
@@ -68,8 +69,8 @@ export function createLastPlayed({ now, place, changed }) {
       const kept = found < 0 ? part.events.length : found
       if (!kept) continue
       // Where the wheels were still counts for what follows.
-      const turned = part.events.slice(0, kept).findLast((event) => event.what === 2)
-      part.events.splice(0, kept, ...(turned ? [turned] : []))
+      const turned = [2, 3].map((what) => part.events.slice(0, kept).findLast((event) => event.what === what))
+      part.events.splice(0, kept, ...turned.filter(Boolean).sort((a, b) => a.time - b.time))
     }
     parts = parts.filter((part) => part === current || part.events.some((event) => event.what === 1))
   }
@@ -79,7 +80,7 @@ export function createLastPlayed({ now, place, changed }) {
     const paused = current && !mine && !current.open.size && time - current.last > PAUSE_S
     if (!current || current.closed || current.track !== track || current.run !== mine || paused || time < current.events[0].time) {
       current = { track, run: mine, events: [], open: new Set(), last: time, pressed: time, closed: false }
-      if (wheels) current.events.push({ ...wheels, time: Math.min(wheels.time, time) })
+      for (const turn of wheels) current.events.push({ ...turn, time: Math.min(turn.time, time) })
       parts.push(current)
     }
     current.events.push({ what: 1, time, a: pitch, b: velocity })
@@ -111,9 +112,13 @@ export function createLastPlayed({ now, place, changed }) {
     },
 
     /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */
-    wheels({ bend, modulation, time }) {
-      wheels = { what: 2, time, a: bend, b: modulation }
-      if (current && !current.closed) current.events.push(wheels)
+    wheels({ bend, modulation, pressure = 0, time }) {
+      const [turned, pressed] = [2, 3].map((what) => wheels.find((turn) => turn.what === what) ?? { what, a: 0, b: 0 })
+      const moves = []
+      if (turned.a !== bend || turned.b !== modulation) moves.push({ what: 2, time, a: bend, b: modulation })
+      if (pressed.a !== pressure) moves.push({ what: 3, time, a: pressure, b: 0 })
+      wheels = [...wheels.filter(({ what }) => !moves.some((move) => move.what === what)), ...moves]
+      if (current && !current.closed) current.events.push(...moves)
     },
 
     /**

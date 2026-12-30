@@ -95,6 +95,9 @@ priv struct Part {
     track: Track
     // Pairs of note index and start tick. Equal pitches end in arrival order.
     pressed: Vec<std.VecDeque<(u64, u64)>>
+    // How hard each key is pressed, for keyboards that tell it for single keys.
+    hardness: [u8; 128] = [0; 128]
+    hardest: u8 = 0
 }
 
 priv fn Reader.track(mut r: Reader, data: [u8]) fails { Error } {
@@ -185,11 +188,14 @@ priv fn Reader.message(mut r: Reader, mut p: Part, kind: u8, a: u8, b: u8, tick:
         p.pressed[key].push_back((p.track.notes.len(), tick))
         p.track.notes.push(Note { start: beat, length: 0.0, pitch: a, velocity: b })
     } else if kind == 0x80 || kind == 0x90 {
+        press_key(mut p, key, 0, beat)
         if p.pressed[key].pop_front() is .Some(held) {
             r.finish(mut p.track.notes[held.0], held.1, tick, b)
         } else {
             r.repairs.push(.UnmatchedOff)
         }
+    } else if kind == 0xa0 {
+        press_key(mut p, key, b, beat)
     } else if kind == 0xb0 {
         p.track.controls.push(Control { beat, number: a, value: b })
     } else if kind == 0xc0 {
@@ -200,6 +206,17 @@ priv fn Reader.message(mut r: Reader, mut p: Part, kind: u8, a: u8, b: u8, tick:
     } else if kind == 0xe0 {
         p.track.bends.push(Bend { beat, value: a.to_u16() + 128 * b.to_u16() })
     }
+}
+
+// The pressure of single keys counts as that of the whole keyboard: that of the hardest one.
+priv fn press_key(mut p: Part, key: u64, value: u8, beat: f64) {
+    if p.hardness[key] == value { return }
+    p.hardness[key] = value
+    let most: u8 = 0
+    for x in p.hardness { most = std.num.max(most, x) }
+    if most == p.hardest { return }
+    p.hardest = most
+    p.track.pressures.push(Pressure { beat, value: most })
 }
 
 priv fn Reader.count_text(mut r: Reader, size: u64) fails { Error } {

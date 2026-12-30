@@ -63,11 +63,24 @@ that pad. It does not select another pad.
 
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
 the wheels it controls. When you record, both wheels
-are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
-the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
-**Remove bends and modulation**. Draw or change them [under the notes](notes.md).
+are kept with the notes. A clip that has them shows thin curves over its notes: bend around
+the middle, vibrato and pressure from the bottom up. To take them out, right-click the clip and choose
+**Remove bends, modulation and pressure**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Press harder for more
+
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
+**Wavetable** says what that does:
+
+- **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
+- **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.
+- **Level** makes the notes up to twice as loud.
+- **Nothing** for a keyboard that sends pressure when you don't want it.
+
+Other instruments get a little vibrato, and drums ignore it. If your keyboard tells the pressure of each key, the hardest one
+counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Play a VST3 instrument
 
@@ -77,9 +90,9 @@ effect on the track adds a little more.
 
 - Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track add
   about 20 ms each time the sound goes through one of these. For the least delay, switch them off while you play.
-- The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
-  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
-  is up to the instrument, and some ignore the wheels.
+- The pitch and modulation wheels and the pressure of the keyboard reach the instrument, both while you play and from the notes in the song. How far a bend goes
+  is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What modulation and pressure do
+  is up to the instrument, and some ignore them.
 - The sustain pedal holds the notes. The instrument itself doesn't see the pedal, so a piano doesn't add pedal noise or let
   other strings ring along.
 
