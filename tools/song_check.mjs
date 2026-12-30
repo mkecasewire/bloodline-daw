@@ -32,12 +32,17 @@ const page = await open('http://127.0.0.1:' + server.address().port + '/', [
 async function until(expected, probe) {
   const end = Date.now() + 20000
   do {
-    const notice = await page.run('document.querySelector("#error")?.textContent')
-    // The test microphone is silent between its beeps, and the app rightly mentions it.
-    if (notice && !/completely silent/.test(notice)) throw Error('The app reported: ' + notice)
-    if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
-    const value = await probe()
-    if (value) return value
+    try {
+      const notice = await page.run('document.querySelector("#error")?.textContent')
+      // The test microphone is silent between its beeps, and the app rightly mentions it.
+      if (notice && !/completely silent/.test(notice)) throw Error('The app reported: ' + notice)
+      if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
+      const value = await probe()
+      if (value) return value
+    } catch (error) {
+      // A question that is on its way while the page reloads gets no answer.
+      if (!/navigated or closed/.test(error.message)) throw error
+    }
     await delay(50)
   } while (Date.now() < end)
   throw Error('Expected ' + expected + ' within 20 seconds')
