@@ -1,0 +1,256 @@
+/// Sends before the fader, returns that feed returns, and tracks heard earlier or later. A limiter is 16 frames late at 8 kHz.
+namespace engine
+
+/// A track: gain, audible, kind, out and delay in frames.
+@derive(Copy)
+priv struct Row {
+    gain: f64 = 1.0
+    audible: f64 = 1.0
+    kind: f64 = 0.0
+    out: Option<u64> = .None
+    delay: f64 = 0.0
+}
+
+// Rows with ids from 1, sends as from, to, gain and whether before the fader, and devices as owner and kind. The clip is on row `from`.
+priv fn routes(rows: [Row], sends: [(u64, u64, f64, bool)], devices: [(u64, u32)], from: [u64]) -> Vec<f64> {
+    let n = rows.len()
+    let w = plan([(i + 1).to_f64() for i in 0..n], [clip(i.to_f64(), 1.0, 0.0, 0.0, 200.0) for i in from])
+    for i in 0..n {
+        let r = rows[i]
+        let at = 20 + 6 * i
+        w[at + 1] = r.gain
+        w[at + 3] = r.audible
+        w[at + 4] = r.kind
+        w[at + 5] = (r.out ?? n).to_f64()
+    }
+    let at = 20 + 6 * n
+    let all = w[0..at].to_vec()
+    for k in 0..sends.len() {
+        let s = sends[k]
+        all.append_copy([200.0 + k.to_f64(), s.0.to_f64(), (s.1 + if s.3 { n } else { 0 }).to_f64(), s.2])
+    }
+    for x in w[at..] { all.push(x) }
+    all[12] = sends.len().to_f64()
+    let sorted = devices.to_vec()
+    sorted.sort_by { a, b => a.0.cmp(b.0) }
+    let out = with_devices(all, [(100.0 + k.to_f64(), sorted[k].0.to_f64(), sorted[k].1) for k in 0..sorted.len()])
+    let late = [i for i in 0..n if rows[i].delay != 0.0]
+    for i in late { out.append_copy([0.0, i.to_f64(), 2.0, 1.0]) }
+    for i in late { out.append_copy([0.0, rows[i].delay / RATE]) }
+    out[17] = late.len().to_f64()
+    out[18] = late.len().to_f64()
+    out
+}
+
+priv fn start(words: [f64]) -> Engine {
+    let e = open()
+    add_impulse(mut e)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+// The frames at which something sounds, and how loud.
+priv fn sounds_at(l: [f32]) -> Vec<(u64, f32)> { [(i, l[i]) for i in 0..l.len() if l[i].abs() > 1.0e-7] }
+
+test "a send before the fader is heard with the fader down, and not when the track is muted" {
+    // The track and a return with a limiter in the way. The impulse of 0.01 is at frame 100.
+    for (gain, audible, before, want) in [
+        (0.0f64, 1.0f64, true, 0.005f32), (0.0, 1.0, false, 0.0), (0.0, 0.0, true, 0.0), (0.5, 1.0, true, 0.01), (0.5, 1.0, false, 0.0075), (1.0, 1.0, true, 0.015),
+    ] {
+        let e = start(routes([Row { gain, audible }, Row { kind: 2.0 }], [(0, 1, 0.5, before)], [(1, catalog.LIMITER)], [0]))
+        let (l, _) = render(mut e, 400, 128)
+        assert e.latency() == 16
+        for i in 0..l.len() { assert near(l[i], if i == 116 { want } else { 0.0 }) }
+    }
+}
+
+test "pan leaves a send before the fader alone, and effects do not" {
+    let words = routes([Row {}, Row { kind: 2.0 }], [(0, 1, 1.0, true)], [], [0])
+    words[22] = -1.0
+    words[27] = 1.0
+    let e = start(words)
+    let (l, r) = render(mut e, 200, 64)
+    // The track is hard left, and its send comes back with both sides.
+    assert near(r[100], 0.01) && l[100] > r[100]
+}
+
+test "a mute fades a send before the fader like the track, on every path" {
+    for slow in [false, true] {
+        let devices: Vec<(u64, u32)> = if slow { [(1, catalog.LIMITER)] } else { [] }
+        let e = open()
+        add_constant(mut e, 1, 8000, 0.25)
+        let rows = [Row { gain: 0.0 }, Row { kind: 2.0 }]
+        let words = routes(rows, [(0, 1, 1.0, true)], devices, [])
+        let at = words.len() - 2
+        let all = words[0..at].to_vec()
+        all.append_copy([0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0])
+        for x in words[at..] { all.push(x) }
+        all[15] = 1.0
+        assert e.set_plan(all) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 640, 128)
+        assert near(l[639], 0.25)
+        all[23] = 0.0
+        assert e.set_plan(all) == PLAN_OK
+        let (l, _) = render(mut e, 640, 128)
+        assert largest_step(l) < 0.01 && l[639] == 0.0
+        all[23] = 1.0
+        assert e.set_plan(all) == PLAN_OK
+        let (l, _) = render(mut e, 640, 128)
+        assert largest_step(l) < 0.01 && near(l[639], 0.25)
+    }
+}
+
+test "an echo goes into a reverb, whatever the order of the returns" {
+    // Return A sends half to B; the track sends to A only. Both are heard, and so is the track.
+    for flip in [false, true] {
+        let (a, b): (u64, u64) = if flip { (2, 1) } else { (1, 2) }
+        let e = start(routes([Row {}, Row { kind: 2.0 }, Row { kind: 2.0 }], [(0, a, 0.5, false), (a, b, 0.5, false)], [(a, catalog.LIMITER), (b, catalog.LIMITER)], [0]))
+        let (l, _) = render(mut e, 400, 128)
+        assert e.latency() == 32 && sounds_at(l).len() == 1 && near(l[132], 0.0175)
+    }
+    // A return turned down but heard by the other before its fader, and one that ends in a silent group.
+    let e = start(routes([Row { gain: 0.0 , kind: 1.0 }, Row {}, Row { gain: 0.5, kind: 2.0, out: .Some(0) }, Row { kind: 2.0 }], [(1, 2, 1.0, false), (2, 3, 1.0, false)], [], [1]))
+    let (l, _) = render(mut e, 200, 128)
+    assert near(l[100], 0.015)
+}
+
+test "sound that would go round in a circle is refused" {
+    let r = Row { kind: 2.0 }
+    let four = [Row {}, r, r, r]
+    let e = open()
+    assert e.set_plan(routes([r], [(0, 0, 1.0, false)], [], [])) == PLAN_ROUTING
+    assert e.set_plan(routes(four, [(1, 2, 1.0, false), (2, 3, 1.0, true), (3, 1, 0.0, false)], [], [])) == PLAN_ROUTING
+    assert e.set_plan(routes(four, [(1, 2, 1.0, false), (2, 3, 1.0, true), (1, 3, 0.0, false)], [], [])) == PLAN_OK
+    // Track 1 ducks under return 3 and feeds return 2, which feeds 3.
+    let words = routes([Row {}, r, r], [(0, 1, 1.0, false), (1, 2, 1.0, false)], [(0, catalog.COMPRESSOR)], [])
+    words[20 + 18 + 2] = 2.0 + 2.0 * 2.0
+    assert e.set_plan(words) == PLAN_ROUTING
+}
+
+test "wrong delays and sends are refused" {
+    let good = routes([Row { delay: 80.0 }, Row { kind: 2.0 }], [(0, 1, 1.0, true)], [], [0])
+    let at = good.len() - 6
+    let e = open()
+    assert e.set_plan(good) == PLAN_OK
+    for (k, x, code) in [
+        (at + 1, 2.0f64, PLAN_AUTOMATION), (at + 2, 3.0, PLAN_AUTOMATION), (at + 5, 1.5, PLAN_AUTOMATION), (at + 5, std.f64.NAN, PLAN_AUTOMATION)
+        (34, 2.0, PLAN_ROUTING), (34, 4.0, PLAN_ROUTING), (34, 2.5, PLAN_ROUTING),
+    ] {
+        let bad = good.clone()
+        bad[k] = x
+        assert e.set_plan(bad) == code
+    }
+}
+
+test "a track is heard earlier or later by its delay, with a slow effect in the way" {
+    // Track 0 has a limiter and a delay, track 1 neither.
+    for (delay, latency) in [(80.0f64, 16u64), (8.0, 16), (-80.0, 96), (-8.0, 24), (0.0, 16)] {
+        for from in [0u64, 1] {
+            let e = start(routes([Row { delay }, Row {}], [], [(0, catalog.LIMITER)], [from]))
+            let (l, _) = render(mut e, 500, 100)
+            assert e.latency() == latency
+            let due = 100 + latency.to_i64() + if from == 0 { delay.to_i64() } else { 0 }
+            assert sounds_at(l).len() == 1 && near(l[due.to_u64()], 0.01)
+        }
+    }
+}
+
+test "on random routings every path adds up its delays, and what is before a fader does not hear it" {
+    let seed = 11u64
+    let chained = 0u64
+    let split = 0u64
+    for _ in 0..150 {
+        let n = 3 + pick(mut seed, 6)
+        let rows: Vec<Row> = []
+        for i in 0..n {
+            let kind = if i == n - 1 { 0 } else { pick(mut seed, 3) }
+            let out = pick(mut seed, n)
+            let up = if kind != 2 && out < i && rows[out].kind == 1.0 { Option<u64>.Some(out) } else { Option<u64>.None }
+            let delay: f64 = if pick(mut seed, 2) == 0 { (pick(mut seed, 200).to_f64() - 100.0) } else { 0.0 }
+            rows.push(Row { gain: 0.25 * (1 + pick(mut seed, 4)).to_f64(), kind: kind.to_f64(), out: up, delay })
+        }
+        let sends: Vec<(u64, u64, f64, bool)> = []
+        for i in 0..n {
+            for k in 0..n {
+                // Returns only feed those below.
+                if rows[k].kind != 2.0 || (rows[i].kind == 2.0 && k <= i) || pick(mut seed, 3) == 0 { continue }
+                sends.push((i, k, 0.5, pick(mut seed, 2) == 0))
+            }
+        }
+        let devices: Vec<(u64, u32)> = []
+        for i in 0..=n { for _ in 0..pick(mut seed, 3) { devices.push((i, catalog.LIMITER)) } }
+        let from = n - 1
+        // Follows every path by itself, with the delays and levels on it.
+        let paths: Vec<(u64, i64, f64)> = [(from, 0, 1.0)]
+        let want: Vec<(i64, f64)> = []
+        let next: u64 = 0
+        while next < paths.len() {
+            let (at, late, level) = paths[next]
+            next += 1
+            let time = late + rows[at].delay.to_i64()
+            if rows[at].out is .Some(k) { paths.push((k, time, level * rows[at].gain)) } else { want.push((time, level * rows[at].gain)) }
+            for s in sends {
+                if s.0 != at { continue }
+                if rows[at].kind == 2.0 { chained += 1 }
+                if s.3 { split += 1 }
+                paths.push((s.1, time, level * s.2 * if s.3 { 1.0 } else { rows[at].gain }))
+            }
+        }
+        let e = start(routes(rows, sends, devices, [from]))
+        let latency = e.latency().to_i64()
+        let (l, _) = render(mut e, 2400, 128)
+        let heard: Vec<f64> = Vec.filled(l.len(), 0.0f64)
+        for (time, level) in want { heard[(100 + latency + time).to_u64()] += 0.01 * level }
+        for i in 0..l.len() { assert std.f64.abs(l[i].to_f64() - heard[i]) < 1.0e-6 }
+    }
+    assert chained > 50 && split > 50
+}
+
+test "a key is heard with the track it comes from, not with the one it turns down" {
+    // The kick (0) is a constant that begins at 1000 and ducks the bass (1), which is heard through a compressor.
+    for (kick, bass) in [(0.0f64, 0.0f64), (160.0, 0.0), (-160.0, 0.0), (0.0, 160.0), (0.0, -160.0), (160.0, 160.0)] {
+        let words = routes([Row { delay: kick }, Row { delay: bass }], [], [(1, catalog.COMPRESSOR)], [])
+        let head = words[0..words.len() - (if words[17] > 0.0 { 6 * words[17].to_u64() } else { 0 }) - 2].to_vec()
+        let tail = words[head.len()..].to_vec()
+        head.append_copy([0.0, 1.0, 1000.0 / RATE, 0.0, 4000.0 / RATE, 1.0, 0.0, 0.0, 1.0])
+        head.append_copy([1.0, 2.0, 0.0, 0.0, 8000.0 / RATE, 1.0, 0.0, 0.0, 1.0])
+        head.append_copy(tail)
+        head[15] = 2.0
+        // The kick itself is silent, so that only the bass is heard.
+        head[21] = 0.0
+        head[34] = 2.0
+        let at = 20 + 12 + 6
+        head[at + catalog.COMP_THRESHOLD] = -40.0
+        let e = open()
+        add_constant(mut e, 1, 4000, 0.9)
+        add_constant(mut e, 2, 8000, 0.25)
+        assert e.set_plan(head) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 2400, 128)
+        let due = (1000 + e.latency().to_i64() + kick.to_i64()).to_u64()
+        let full = l[700]
+        assert full > 0.2 && near(l[due - 2], full) && l[due + 200] < 0.7 * full
+        let first = [i for i in 700..l.len() if l[i] < 0.9999 * full][0]
+        assert first >= due && first < due + 16
+    }
+}
+
+test "a track that is played live does not wait for one that is heard earlier" {
+    // Row 0 comes 80 frames early, so the clip of row 1 is 80 late, and what is given to row 1 at once is not.
+    let e = start(routes([Row { delay: -80.0 }, Row {}], [], [], [1]))
+    assert e.latency() == 80
+    assert e.hear_on(0, 2)
+    let given: Vec<f32> = Vec.filled(128, 0.0)
+    given[60] = 0.01
+    assert e.give_input(0, given, given)
+    let (l, _) = render(mut e, 128, 128)
+    assert l[60] > 0.001
+    let (l, _) = render(mut e, 128, 128)
+    assert near(l[180 - 128], 0.01)
+}
+
+test "a delay turned during playback makes no click, and rendering allocates nothing" {
+    let words = routes([Row { delay: -400.0 }, Row { gain: 0.5 }, Row { kind: 2.0, delay: 80.0 }, Row { kind: 2.0 }], [(1, 2, 1.0, true), (2, 3, 0.5, true)], [(1, catalog.LIMITER)], [])
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 50) == 6400
+}

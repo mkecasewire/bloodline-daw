@@ -108,7 +108,7 @@ priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
 priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
-    for x in m.chain(track) { if !catalog.is_note_effect(x.kind) { out.push(x.clone()) } }
+    for x in m.chain(track) { out.push(x.clone()) }
     out
 }
 
@@ -125,6 +125,7 @@ priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
+        if all[i].kind == catalog.HARDWARE { return (device_label(all, i), hardware_name(all[i], of.param)) }
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
     if m.song.track(of.track) is .Some(t) {
@@ -430,6 +431,18 @@ pub fn Model.tell_left_behind(mut m: Model) {
     if m.drag.is_none() && m.song.take_left_behind() {
         m.notice = "Some automation stayed behind, because the other track does not have that effect or send."
     }
+}
+
+/// Says once that effects on notes, such as an arpeggio with short steps, make more notes than a plan may have.
+pub fn Model.tell_full(mut m: Model, plan: [f64]) {
+    // Only a whole plan has notes.
+    if plan.len < 20 || plan[14] == 0.0 { return }
+    let full = plan[16] >= session.MAX_NOTES.to_f64()
+    if full && !m.notes_full {
+        m.notice = "The effects on notes make too many notes, so the last ones are left out. Use longer steps or fewer notes."
+        m.stale = true
+    }
+    m.notes_full = full
 }
 
 /// Whether automation goes along with clips, for the host to keep with the person's settings. `set` is 1 for yes, 0 for no

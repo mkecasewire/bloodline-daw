@@ -102,3 +102,20 @@ test "macros in a damaged file are refused" {
         assert refused
     }
 }
+
+test "a macro with a lane moves a hardware synth and an effect on notes played by hand" {
+    let (s, id) = outside_song()
+    let of = s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_VALUES + 1 }, .None, .None) ?? Control { track: 0, target: 0, param: 0 }
+    assert of.is_macro() && s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_CHANNEL }, .None, .None).is_none()
+    assert s.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    let x = told(s)
+    assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[3] == 127.0
+    let t = Session.new()
+    let track = t.add_track("Keys") ?? 0
+    assert t.set_instrument(track, catalog.SYNTH).is_some()
+    let echo = t.add_effect(track, catalog.NOTE_ECHO, 0) ?? 0
+    let led = t.move_by(Control { track, target: echo, param: 1 }, .None, .None) ?? of
+    let words = t.note_effect_words(track).len()
+    assert t.set_lane_points(led, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    assert t.note_effect_words(track).len() > words
+}

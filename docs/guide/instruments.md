@@ -112,6 +112,34 @@ piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
 your Windows computer. See [VST3 plugins](plugins.md).
 
+## Play a synth or drum machine on your desk
+
+Choose **Hardware synth** in the list of kinds to play a device that is connected over MIDI. Your browser asks once
+whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
+
+1. Choose the device under **Choose an output** and its **Channel**.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
+   the notes you play live all go to the device.
+3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
+   **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
+the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
+choose **Show automation lane**. **Name controllers…** gives them names.
+
+The sound comes from the device, so it is late by the time it needs. Raise **Delay** until it is in time with the other
+tracks; its notes are then sent that much earlier. If a note hangs, press **End all notes**.
+
+To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
+input and turn on [Hear yourself](recording.md).
+
+An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
+play once, then mute the hardware track. The export window names the tracks that would be silent.
+
+The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
+Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
+and keys you play live skip the effects on notes.
+
 ## Keep a sound you made
 
 Click the name of the sound and choose **Save sound…**. Your sounds come first in the same

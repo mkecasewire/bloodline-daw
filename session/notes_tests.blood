@@ -225,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":27", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":$VERSION", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -291,4 +291,14 @@ test "tried notes change what one clip plays and nothing else" {
     assert s.try_notes(a, .Some(new)) && s.revision() == same && s.save() == saved
     assert !s.try_notes(a, .Some(tune([(0.0, 1.0, 200)]))) && !s.try_notes(a + 100, .Some(new))
     assert s.try_notes(a, .None) && read_words(s, 0.0)[16] == 2.0
+}
+
+test "the project from before a gesture is saved with its own notes" {
+    let s = fixture()
+    let id = s.add_note_clip(1, "Tune", 0.0, 4.0, tune([(0.0, 1.0, 60)])) ?? 0
+    let saved = s.save()
+    s.begin()
+    assert s.set_clip_notes(id, tune([(1.0, 1.0, 62)])) && s.save_base() == saved && s.save() != saved
+    s.cancel()
+    assert s.save() == saved
 }

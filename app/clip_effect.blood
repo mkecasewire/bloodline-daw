@@ -306,7 +306,7 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 2.0, 3.0, 10.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, Msg.ClipEffect { msg: .Ignore })
-            v.describe(0, setting_text(p, value))
+            describe_slider(mut v, travel_of(p, value), setting_text(p, value))
             for fine in [false, true] {
                 for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                     v.on_key(key, ui.Mods { shift: fine }, Msg.ClipEffect { msg: .Nudge { index, up, fine } })
