@@ -209,3 +209,61 @@ test "an own instrument plays into a plugin" {
     let words = input_of(s, id)
     assert plan_kinds(words) == [catalog.SYNTH.to_f64()] && words[16] == 1.0
 }
+
+priv fn cell_words(s: Session, cell: u32, device: u32) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.cell_input(cell, device, mut none[..]), 0.0)
+    let _ = s.cell_input(cell, device, mut out)
+    out
+}
+
+test "a cell goes through the plugins of its track, twice in a row, and then plays their sound" {
+    let (s, a, b) = plugged()
+    let row = s.add_row("A") ?? 0
+    let _ = s.set_cell_sample(row, 1, 1)
+    let _ = s.set_cell_sample(row, 2, 1)
+    let id = if s.cell(row, 1) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
+    let plain = if s.cell(row, 2) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
+    assert s.plugin_cells().contains("\"cell\":$id,") && !s.plugin_cells().contains("\"cell\":$plain,")
+    assert s.cell_waits(id) && !s.cell_waits(plain)
+    let eq = catalog.EQUALISER.to_f64()
+    let delay = catalog.DELAY.to_f64()
+    let reverb = catalog.REVERB.to_f64()
+    let first = cell_words(s, id, a)
+    assert plan_kinds(first) == [eq] && plan_clips(first) == [(0.0, 1.0), (0.0, 1.0)] && first[19] == 0.0
+    let second = cell_words(s, id, b)
+    assert plan_kinds(second) == [delay] && plan_clips(second) == [(0.0, FIRST_RENDER.to_f64())]
+    assert cell_words(s, plain, a).is_empty() && cell_words(s, id, 77).is_empty()
+    // Not of the last plugin, another length, a missing cell, an id of a recording.
+    let dry = planned(s)
+    let seconds = dry[dry.len() - 15]
+    let sample = FIRST_RENDER + 5
+    assert !s.set_cell_render(77, b, sample, seconds, true) && !s.set_cell_render(plain, b, sample, seconds, true) && !s.set_cell_render(id, b, 5, seconds, true)
+    assert s.set_cell_render(id, a, sample, seconds, true) && s.set_cell_render(id, b, sample, seconds / 2.0, true)
+    assert planned(s)[20..] == dry[20..]
+    // The song keeps its own sound, and only the reverb is left to play live.
+    assert s.set_cell_render(id, b, sample, seconds, false) && s.cell_waits(id)
+    let wet = planned(s)
+    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 17] == sample.to_f64() && wet[wet.len() - 7] == 1.0
+    assert plan_clips(wet) == plan_clips(dry) && wet[13] != dry[13]
+    assert s.set_cell_render(id, b, sample, seconds, true) && !s.cell_waits(id)
+    assert s.set_cell_render(id, b, 0, 0.0, false) && planned(s)[20..] == dry[20..]
+}
+
+test "a cell of notes for a VST3 instrument becomes audio of the same length" {
+    let s = fixture()
+    let id = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Bass", 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]) ?? 0
+    let seconds = beats_to_seconds(4.0, s.project().bpm)
+    let words = cell_words(s, cell, id)
+    assert words[9] == 0.0 && words[16] == 2.0 && words[words.len() - 2..] == [60.0, 0.5]
+    assert std.f64.abs(words[words.len() - 4] - seconds * 1.25) < 1.0e-9
+    let dry = planned(s)
+    assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
+    let wet = planned(s)
+    assert wet.len() == dry.len() - 4 && wet[wet.len() - 7..wet.len() - 4] == [FIRST_RENDER.to_f64() + 1.0, 0.0, seconds]
+    // At another tempo it no longer fits, and one that plays once is not repeated.
+    assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
+    assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
+}

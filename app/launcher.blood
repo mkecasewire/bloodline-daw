@@ -84,7 +84,7 @@ pub fn Model.list_grid(mut m: Model) {
     let stamp = m.song.revision()
     if m.launch.shown != .Some(stamp) || m.launch.grid.w != w || m.launch.grid.h != h {
         m.launch.shown = .Some(stamp)
-        fill_grid(mut m.launch.grid, m.song.project())
+        fill_grid(mut m.launch.grid, m.song)
         m.launch.grid.w = w
         m.launch.grid.h = h
         m.launch.grid.layout()
@@ -93,7 +93,8 @@ pub fn Model.list_grid(mut m: Model) {
     m.show_playing()
 }
 
-priv fn fill_grid(mut g: Grid, p: session.Project) {
+priv fn fill_grid(mut g: Grid, song: session.Session) {
+    let p = song.project()
     g.rows = [GridRow { id: r.id, name: r.name.clone() } for r in p.rows]
     g.tracks = [GridTrack {
         id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain), mute: t.mute, solo: t.solo
@@ -105,7 +106,7 @@ priv fn fill_grid(mut g: Grid, p: session.Project) {
         let .Some(row) = g.rows.find_index({ r => r.id == c.row }) else { continue }
         let .Some(col) = cols.get_cloned(c.track) else { continue }
         g.cells[row * g.tracks.len() + col] = if c.clip is .Some(x) {
-            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: x.is_notes() }
+            GridCell { id: x.id, kind: .Audio, name: x.name.clone(), beats: short_number(x.beats(p.bpm), 1), notes: x.is_notes(), waits: song.cell_waits(x.id) }
         } else { GridCell { kind: .Stop } }
     }
 }
@@ -401,7 +402,6 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     m.select_cell(to)
     m.open_cell(to)
     m.draw_notes_next()
-    if m.song.track(to.track) is .Some(now) && now.instrument is .Some(d) && d.plugin.is_some() { m.notice = "Notes in a cell are silent on a track with a VST3 instrument. Copy them to the song to hear them." }
 }
 
 // Opens the notes of a cell in the editor and the settings of a recording. In an empty cell of an instrument's track it
@@ -693,6 +693,10 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
 /// What the status bar says while the launcher is open.
 pub fn Model.launcher_hint(m: Model) -> str {
     if m.capture_hint() is .Some(text) { return text }
+    if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_waits(id) {
+        let sound = if m.song.clip_notes(id).is_some() { "its notes may be silent" } else { "it plays without them" }
+        return "This cell is not ready: $sound until the companion app has run it through the plugins of its track."
+    }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
