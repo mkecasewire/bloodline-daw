@@ -83,7 +83,7 @@ export const PANELS = [
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Distortion'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan', 'Distortion'].map((name) => effect(name)),
 ]
 
 /** Commands with a panel that are left out, and why. */

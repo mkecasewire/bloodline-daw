@@ -1035,6 +1035,8 @@ app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sam
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
 app_cell_done(h) -> bool                         it is over or was taken back
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
+app_pointer(h, kind: u32, x: f32, y: f32) -> u32 the pointer used now (0 mouse, 1 finger, 2 pen) and where; returns what a finger that sets off there does: 0 takes hold, 1 scrolls, 2 takes hold sideways and scrolls up and down, 4 presses at once
+app_held(h) -> u32                               the keys that the buttons for fingers hold down: 1 Ctrl or Cmd, 2 Shift, 4 Alt
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_sampled_open(h, kind, name: [u8], file: [u8], frames) -> bool  sounds of an SF2 file without its recordings (0) or of SFZ texts as JSON (1)
 app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to a Scala file, with an empty `kbm` if it has no keyboard map
@@ -2257,6 +2259,15 @@ on per-frame checksums without frame-boundary scanning or redundant MD5 hashing)
 workers, while `web/audio.js` prefetches upcoming samples ahead of `upload()`. Older FLAC entries without `frameSizes` fall
 back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
 converted when idle.
+
+### Fingers and pens
+
+One finger moves what is made to be moved and scrolls everywhere else. `web/blood-ui/touch.js` turns touch events into presses, scrolls,
+zooms and menus. It knows nothing of the page, so its rules are tested as a table. `host.js` asks `app_pointer` what lies under a finger that
+sets off, sends presses as those of the mouse and scrolls as wheel events, and adds the keys of `app_held` to each press. A pen always
+presses, and touches just after it count as the palm. `app/fingers.blood` has the zones, the buttons in place of keys and the widths of a narrow window:
+under `WIDE_W` the files fold and the headers narrow, and under `REDUCED_W` only the view for listening is left. Use `Model.timeline_x`,
+`heads_w` and `status_h` for places in the window, not the constants of the wide one.
 
 ### Large songs
 

@@ -259,7 +259,7 @@ priv fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
 pub fn Model.add_builtin(mut m: Model, index: u64) {
     if m.launch.open {
         if m.cursor_place() is .Some(p) { m.wish_builtin(index, .Cell { row: .Some(p.row), track: .Some(p.track) }) }
-        else if m.beside_cell(TIMELINE_X + GRID_LEFT, BAR_H + GRID_TOP) is .Some((row, track)) { m.wish_builtin(index, .Cell { row, track }) }
+        else if m.beside_cell(m.timeline_x() + GRID_LEFT, BAR_H + GRID_TOP) is .Some((row, track)) { m.wish_builtin(index, .Cell { row, track }) }
         return
     }
     m.wish_builtin(index, .Lane { track: empty_track(m), beat: m.marker, empty: true })
@@ -462,9 +462,9 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
     if tall <= 0.0 { return }
-    block(mut v, TIMELINE_X + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
-    block(mut v, TIMELINE_X + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
-    write(mut v, name, TIMELINE_X + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
+    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
+    block(mut v, m.timeline_x() + from, top, to - from, std.f64.min(tall, CLIP_HEAD_H), rgb(ON))
+    write(mut v, name, m.timeline_x() + from + 5.0, top, to - from - 6.0, 14.0, WHITE, ui.Font.sized(11.0, 0))
 }
 
 /// Writes what the host has to make, as JSON, if `out` is long enough; returns the bytes it needs. `wish` is the argument of
