@@ -239,17 +239,18 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 47] = [
+priv const OWN_SIGNS: [(str, u32); 54] = [
     ("denois", catalog.LIVE_CLEAN), ("noisereduc", catalog.LIVE_CLEAN), ("noiseremov", catalog.LIVE_CLEAN), ("dehum", catalog.LIVE_CLEAN)
     ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
     ("kickstart", catalog.DUCKER), ("duck", catalog.DUCKER), ("sidechain", catalog.DUCKER), ("limit", catalog.LIMITER), ("maxim", catalog.LIMITER)
     ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.COMPRESSOR), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)
-    ("proc", catalog.COMPRESSOR), ("verb", catalog.REVERB), ("room", catalog.REVERB), ("plate", catalog.REVERB), ("delay", catalog.DELAY)
+    ("proc", catalog.COMPRESSOR), ("shimmer", catalog.SPACE), ("verb", catalog.REVERB), ("room", catalog.REVERB), ("plate", catalog.REVERB), ("delay", catalog.DELAY)
     ("echo", catalog.DELAY), ("satur", catalog.SATURATOR), ("tape", catalog.SATURATOR), ("decap", catalog.SATURATOR), ("drive", catalog.SATURATOR)
-    ("dist", catalog.SATURATOR), ("chorus", catalog.CHORUS), ("flang", catalog.FLANGER), ("phas", catalog.PHASER), ("rotary", catalog.ROTARY)
-    ("crush", catalog.BITCRUSHER), ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL)
+    ("dist", catalog.DISTORTION), ("fuzz", catalog.DISTORTION), ("chorus", catalog.CHORUS), ("flang", catalog.FLANGER), ("phas", catalog.PHASER), ("rotary", catalog.ROTARY)
+    ("crush", catalog.BITCRUSHER), ("grain", catalog.GRAINS), ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL)
     ("imager", catalog.STEREO_TOOL), ("guitarrig", catalog.AMP), ("amplitube", catalog.AMP), ("proq", catalog.EQUALISER), ("equal", catalog.EQUALISER)
-    ("eq", catalog.EQUALISER), ("filter", catalog.FILTER), ("tremolo", catalog.TREMOLO), ("autopan", catalog.TREMOLO)
+    ("eq", catalog.EQUALISER), ("filter", catalog.FILTER), ("tremolo", catalog.TREMOLO), ("autopan", catalog.TREMOLO), ("frequencyshift", catalog.SHIFTER), ("ringmod", catalog.SHIFTER)
+    ("drum", catalog.DRUM_BUS), ("clip", catalog.CLIPPER)
 ]
 priv const PLAYER_SIGNS: [(str, u32); 11] = [
     ("piano", catalog.PIANO), ("keyscape", catalog.PIANO), ("organ", catalog.ORGAN), ("string", catalog.STRINGS), ("drum", catalog.DRUMS)

@@ -1,0 +1,118 @@
+/// Distortion settings and factory presets in saved order.
+namespace catalog
+
+/// How many bands: 0 for one, up to 2 for three.
+pub const DIST_BANDS: u32 = 0
+/// Tilts the sound before the bend: above 0 brighter, below darker.
+pub const DIST_BEFORE: u32 = 3
+/// Tilts the sound after the bend.
+pub const DIST_AFTER: u32 = 4
+/// Takes off the top after the bend. Off at `DIST_HIGH_CUT_OFF`.
+pub const DIST_HIGH_CUT: u32 = 5
+/// Closes when the sound is quieter than this. Off at `DIST_GATE_OFF`.
+pub const DIST_GATE: u32 = 6
+/// Keeps the sound about as loud as it came in.
+pub const DIST_MATCH: u32 = 7
+/// Level out.
+pub const DIST_OUTPUT: u32 = 8
+/// Share of the distorted sound.
+pub const DIST_MIX: u32 = 9
+/// Takes off the bottom before the bend. Off at `DIST_LOW_CUT_OFF`.
+pub const DIST_LOW_CUT: u32 = 12
+/// Share of the output that goes in again.
+pub const DIST_FEEDBACK: u32 = 13
+/// The note that the feedback rings at.
+pub const DIST_PITCH: u32 = 14
+/// Between the first and the second band.
+pub const DIST_LOW_BORDER: u32 = 15
+/// Between the second and the third band.
+pub const DIST_HIGH_BORDER: u32 = 20
+/// Number of parameters.
+pub const DIST_PARAMS: u32 = 25
+/// The first setting that only a second band uses. Each band after the first adds five settings.
+pub const DIST_ONE_BAND: u32 = 15
+
+/// Where each band has its kind, drive, level and switch.
+pub const DIST_BAND: [[u32; 4]; 3] = [[1, 2, 10, 11], [16, 17, 18, 19], [21, 22, 23, 24]]
+
+/// The gate never closes at this level.
+pub const DIST_GATE_OFF: f64 = -90.0
+/// Nothing is taken off the bottom at this frequency.
+pub const DIST_LOW_CUT_OFF: f64 = 20.0
+/// Nothing is taken off the top at this frequency.
+pub const DIST_HIGH_CUT_OFF: f64 = 20_000.0
+
+/// The kinds by number, from warm to destroyed.
+pub const DIST_KINDS: [str; 12] = [
+    "Warm", "Soft", "Tube", "Diode", "Hard", "Fuzz", "Starved", "Rectify", "Sine", "Fold", "Steps", "Overflow",
+]
+/// The numbers of bands by number.
+pub const DIST_COUNTS: [str; 3] = ["One", "Two", "Three"]
+
+/// One distortion setting in saved order.
+pub fn distortion_param(index: u32) -> Option<Param> {
+    match index {
+        DIST_BANDS => .Some(choice("Bands", 2.0, 0.0))
+        1 => .Some(choice("1 Kind", 11.0, 2.0))
+        2 => .Some(knob("1 Drive", "dB", 0.0, 48.0, 12.0))
+        DIST_BEFORE => .Some(knob("Tone before", "dB", -12.0, 12.0, 0.0))
+        DIST_AFTER => .Some(knob("Tone after", "dB", -12.0, 12.0, 0.0))
+        DIST_HIGH_CUT => .Some(knob("High cut", "Hz", 500.0, 20_000.0, 20_000.0))
+        DIST_GATE => .Some(knob("Gate", "dB", -90.0, -20.0, -90.0))
+        DIST_MATCH => .Some(choice("Match level", 1.0, 1.0))
+        DIST_OUTPUT => .Some(knob("Output", "dB", -24.0, 24.0, 0.0))
+        DIST_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        10 => .Some(knob("1 Level", "dB", -24.0, 12.0, 0.0))
+        11 => .Some(choice("1 On", 1.0, 1.0))
+        DIST_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 20.0))
+        DIST_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 100.0, 0.0))
+        DIST_PITCH => .Some(knob("Feedback pitch", "Hz", 40.0, 1000.0, 220.0))
+        DIST_LOW_BORDER => .Some(knob("Low border", "Hz", 40.0, 2000.0, 150.0))
+        16 => .Some(choice("2 Kind", 11.0, 2.0))
+        17 => .Some(knob("2 Drive", "dB", 0.0, 48.0, 12.0))
+        18 => .Some(knob("2 Level", "dB", -24.0, 12.0, 0.0))
+        19 => .Some(choice("2 On", 1.0, 1.0))
+        DIST_HIGH_BORDER => .Some(knob("High border", "Hz", 500.0, 12_000.0, 2500.0))
+        21 => .Some(choice("3 Kind", 11.0, 2.0))
+        22 => .Some(knob("3 Drive", "dB", 0.0, 48.0, 12.0))
+        23 => .Some(knob("3 Level", "dB", -24.0, 12.0, 0.0))
+        24 => .Some(choice("3 On", 1.0, 1.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct DistortionSound {
+    pub name: str
+    pub values: [f64; 25]
+}
+
+/// Six sounds to start from, from warm to destroyed.
+pub const DISTORTION_SOUNDS: [DistortionSound; 6] = [
+    // bands, kind, drive, before, after, high cut, gate, match, output, mix; level, on, low cut, feedback, pitch;
+    // then border, kind, drive, level, on for the second and the third band
+    DistortionSound { name: "Warm up a voice", values: [
+        0.0, 2.0, 9.0, -1.0, 1.0, 16_000.0, -90.0, 1.0, 0.0, 60.0, 0.0, 1.0, 90.0, 0.0, 220.0,
+        150.0, 2.0, 12.0, 0.0, 1.0, 2500.0, 2.0, 12.0, 0.0, 1.0,
+    ] }
+    DistortionSound { name: "Bass with a clean bottom", values: [
+        1.0, 2.0, 12.0, 0.0, 0.0, 9000.0, -90.0, 1.0, 0.0, 100.0, 0.0, 0.0, 20.0, 0.0, 110.0,
+        130.0, 3.0, 24.0, -2.0, 1.0, 2500.0, 2.0, 12.0, 0.0, 1.0,
+    ] }
+    DistortionSound { name: "Kick for hard techno", values: [
+        1.0, 4.0, 18.0, 0.0, 0.0, 9000.0, -60.0, 1.0, 0.0, 100.0, 0.0, 1.0, 25.0, 0.0, 60.0,
+        220.0, 5.0, 22.0, -5.0, 1.0, 2500.0, 2.0, 12.0, 0.0, 1.0,
+    ] }
+    DistortionSound { name: "Metal bass", values: [
+        2.0, 1.0, 9.0, 0.0, 0.0, 8000.0, -55.0, 1.0, 0.0, 100.0, 1.0, 1.0, 30.0, 0.0, 110.0,
+        160.0, 5.0, 26.0, -1.0, 1.0, 2200.0, 4.0, 24.0, -4.0, 1.0,
+    ] }
+    DistortionSound { name: "Screaming synth lead", values: [
+        0.0, 9.0, 16.0, 3.0, -3.0, 12_000.0, -60.0, 1.0, 0.0, 85.0, 0.0, 1.0, 120.0, 35.0, 440.0,
+        150.0, 2.0, 12.0, 0.0, 1.0, 2500.0, 2.0, 12.0, 0.0, 1.0,
+    ] }
+    DistortionSound { name: "Destroy the drums", values: [
+        2.0, 4.0, 20.0, 0.0, 0.0, 14_000.0, -50.0, 1.0, 0.0, 80.0, 0.0, 1.0, 20.0, 15.0, 90.0,
+        180.0, 11.0, 14.0, 0.0, 1.0, 3500.0, 10.0, 18.0, -3.0, 1.0,
+    ] }
+]
