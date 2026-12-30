@@ -169,6 +169,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.tell_left_behind()
     m.sound_written()
     m.sync_autos()
+    m.check_takes()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -270,6 +271,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
         .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
+        .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
         .Repeat { how } => apply_repeat(mut m, how)
@@ -696,6 +698,7 @@ priv fn paste(mut m: Model) {
 
 priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     if m.picked.is_empty() { m.notice = "Select clips to move them."; return }
+    if direction is .Up | .Down && m.step_take(direction is .Down) { return }
     let step = if m.step() > 0.0 { m.step() } else { 0.25 }
     if fine { step /= 10.0 }
     let beats = match direction { .Left => -step, .Right => step, _ => 0.0 }
@@ -744,6 +747,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     m.track = track
     m.on_track = false
     m.range = .None
+    if m.grab_lane(x, y) is .TakeLane { track, .. } { pick_piece(mut m, track, m.beat_at(x)); return }
     if m.grab_lane(x, y).clip() is .Some(id) {
         if !m.is_picked(id) { m.picked = [id] }
     } else {

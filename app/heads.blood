@@ -32,6 +32,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
                 let id = p.tracks[row.ix].id
                 v.col_at("row", id.to_u64(), ui.Box { h: px(row.h + row.lanes) }) { mut v =>
                     draw_head(mut v, m, row)
+                    if row.lanes > m.autos_h(id) { draw_take_heads(mut v, m, p.tracks[row.ix], row.y + row.h) }
                     if row.lanes > 0.0 { draw_track_autos(mut v, m, id, true) }
                 }
             } }

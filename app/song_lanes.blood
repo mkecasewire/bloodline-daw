@@ -354,7 +354,7 @@ pub fn draw_autos(mut v: ui.View<Msg>, m: Model) {
     v.list("autos", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
         for row in rows {
             let id = tracks[row.ix].id
-            v.col_at("row", id.to_u64(), ui.Box { w: .Fill, h: px(row.h + row.lanes), pad: ui.Insets { left: 0.0, top: row.h.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col_at("row", id.to_u64(), ui.Box { w: .Fill, h: px(row.h + row.lanes), pad: ui.Insets { left: 0.0, top: (row.h + if row.lanes > 0.0 { m.takes_h(id) } else { 0.0 }).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 if row.lanes > 0.0 { draw_track_autos(mut v, m, id, false) }
             }
         }
@@ -382,7 +382,7 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
     for o in m.autos.open {
         if !m.autos.visible(o) || !o.auto.has_menu() { continue }
         let y = LANES_Y + m.lanes_h()
-        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = LANES_Y + m.row_y(row) + m.height(o.of.track) }
+        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = LANES_Y + m.row_y(row) + m.height(o.of.track) + m.takes_h(o.of.track) }
         for i in m.autos_of(o.of.track) {
             if m.autos.open[i].of == o.of { break }
             y += m.autos.open[i].auto.h

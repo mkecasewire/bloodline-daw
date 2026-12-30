@@ -55,6 +55,9 @@ pub enum Grab {
     /// A point of a clip's level line, and the line between them.
     Level { clip: u32, point: u64 }
     AddLevel { clip: u32 }
+    /// The lane of a take, and the edge between two pieces in any of them.
+    TakeLane { track: u32, take: u32 }
+    Seam { left: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
@@ -200,6 +203,8 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     /// Plays another take of a clip.
     ChooseTake { clip: u32, take: u32 }
+    /// For the lanes of takes; see `on_takes`.
+    Takes { msg: TakeMsg }
     Delete
     AddTrack
     AddInstrument
@@ -406,6 +411,8 @@ pub struct Model {
     pub heights: Map<u32, Height>
     /// The open automation lanes.
     pub autos: Autos
+    /// The tracks that show a lane for each take.
+    pub takes_open: Vec<u32> = []
     /// Wheel movement over the audio list not yet amounting to a whole row.
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
@@ -581,6 +588,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.autos = Autos.new()
+    m.takes_open.clear()
     m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
     m.left = 0.0
     m.before_zoom = .None
