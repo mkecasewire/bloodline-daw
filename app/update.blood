@@ -548,6 +548,15 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     m.edit = .Some(Edit { what, field, focused: false })
 }
 
+/// Renames a track, and those of its clips that go by its name. False for a blank name.
+pub fn Model.name_track(mut m: Model, id: u32, name: str) -> bool {
+    let .Some(t) = m.song.track(id) else { return true }
+    let old = t.name.clone()
+    if !m.song.rename_track(id, name) { return false }
+    for clip in [c.id for c in m.song.project().clips if c.track == id && c.name == old] { m.song.rename_clip(clip, name) }
+    true
+}
+
 /// Applies what was typed and closes the field.
 pub fn Model.finish_edit(mut m: Model) {
     let held = std.mem.replace(mut m.edit, .None)
@@ -556,7 +565,12 @@ pub fn Model.finish_edit(mut m: Model) {
     match e.what {
         .Name => { let _ = m.song.set_name(text) }
         .Row { id } => if !m.song.rename_row(id, text) { m.notice = "Enter a row name." }
-        .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
+        .Track { id } => {
+            m.song.begin()
+            let named = m.name_track(id, text)
+            m.song.commit()
+            if !named { m.notice = "Enter a track name." }
+        }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
         .Setting { id, index } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }

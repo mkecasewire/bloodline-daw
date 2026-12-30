@@ -59,7 +59,9 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Choose { kind } => {
             if d.device == 0 { apply_sound(mut m, d, kind, 0) }
             else if m.song.device(d.device) is .Some(x) && x.kind != kind {
-                m.menu = .Instrument { menu: .Confirm { kind, index: 0 } }
+                // Ask only if there is work to lose.
+                if current_sound(x).is_some() && x.samples.view_of().all({ s => s == 0 }) { apply_sound(mut m, d, kind, 0) }
+                else { m.menu = .Instrument { menu: .Confirm { kind, index: 0 } } }
             }
         }
         .Sound { index } => {
@@ -111,10 +113,22 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
     .None
 }
 
+// Whether a track still has the name the app gave it: "Instrument 2", "Drum machine" or "Drum machine 2".
+priv fn unnamed(name: str) -> bool {
+    let words = std.text.split(name, " ")
+    let last = words[words.len() - 1]
+    let numbered = words.len() > 1 && !last.is_empty() && std.bytes.of_str(last).view_of().all({ b => b >= 48 && b <= 57 })
+    let plain = if numbered { std.text.join([words[i].clone() for i in 0..words.len() - 1], " ") } else { name.clone() }
+    if numbered && plain == "Instrument" { return true }
+    for k in catalog.INSTRUMENTS { if catalog.kind_name(k) == .Some(plain.clone()) { return true } }
+    false
+}
+
 priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
     let .Some(p) = sound(kind, index) else { return }
     let same = m.song.device(d.device) is .Some(x) && x.kind == kind
     m.song.begin()
+    let old = if !same && m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
     let id = if same { d.device } else { m.song.set_instrument(d.track, kind) ?? 0 }
     if id == 0 {
         m.song.cancel()
@@ -125,6 +139,17 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
         if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
+    }
+    // A track that nobody has named goes by its instrument.
+    if unnamed(old) {
+        let kind_name = catalog.kind_name(kind) ?? "Instrument"
+        let name = kind_name.clone()
+        let n: u64 = 1
+        while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != d.track }) {
+            n += 1
+            name = "$kind_name $n"
+        }
+        m.name_track(d.track, name)
     }
     m.song.commit()
     m.check_dock()
