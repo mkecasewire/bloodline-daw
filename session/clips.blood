@@ -133,13 +133,13 @@ pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -
     if finish(mut s, move before) { made } else { [] }
 }
 
-/// Moves a clip's left edge to a beat, limited by the start of its source, beat 0 and the minimum length.
+/// Moves a clip's left edge to a beat, limited by the start of its source or of its take, beat 0 and the minimum length.
 pub fn Session.trim_start(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !beat.is_finite() { return false }
     let bpm = s.p.bpm
     let c = s.p.clips[i].clone()
-    let lo = std.f64.max(0.0, c.beat_at(-c.offset, bpm))
+    let lo = std.f64.max(0.0, c.beat_at(before_take(c) - c.offset, bpm))
     let hi = std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))
     let at = std.f64.max(lo, std.f64.min(hi, beat))
     if at == c.start { return true }
@@ -150,14 +150,14 @@ pub fn Session.trim_start(mut s: Session, id: u32, beat: f64) -> bool {
     replace_clip(mut s, i, move c)
 }
 
-/// Moves a clip's right edge to a beat, limited by the source audio and the minimum length. A note clip may be longer
+/// Moves a clip's right edge to a beat, limited by the source audio, the last take in it and the minimum length. A note clip may be longer
 /// than its notes.
 pub fn Session.trim_end(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !beat.is_finite() { return false }
     let c = s.p.clips[i].clone()
     let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
-    let most = length - c.offset
+    let most = reach(c, length) - after_take(c) - c.offset
     let dur = std.f64.max(MIN_CLIP_S, std.f64.min(most, c.inside(beat, s.p.bpm)))
     // Converting an unchanged edge to beats and back may be off by a rounding error.
     if std.f64.abs(dur - c.dur) < 0.000000001 { return true }
@@ -409,7 +409,7 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
     let left = s.p.clips[first]
     let right = s.p.clips[last]
     if left.track != right.track || left.sample != right.sample || left.gain != right.gain
-        || left.tempo != right.tempo || left.pitch != right.pitch
+        || left.takes != right.takes || left.tempo != right.tempo || left.pitch != right.pitch
         || left.cross_out != 0.0 || left.fade_out != 0.0 || right.fade_in != 0.0
         || (left.end(s.p.bpm) - right.start).abs() > TOUCH
         || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }

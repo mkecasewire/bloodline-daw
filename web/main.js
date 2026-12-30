@@ -27,7 +27,7 @@ import { createProblems } from './problems.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
-import { createRecorder, startTake } from './recorder.js'
+import { createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
@@ -106,6 +106,7 @@ const EFFECT = {
   render: 181,
   reload: 147,
   takeNotes: 171,
+  takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
   storeSounds: 175,
@@ -486,6 +487,7 @@ try {
       ui.wake()
     })
     .catch(() => {})
+  enqueue(rescueRecording)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -579,6 +581,8 @@ function perform(effect, argument) {
       return void (countIn = argument)
     case EFFECT.takeNotes:
       return void (takeNotes = argument)
+    case EFFECT.takeLoop:
+      return void (loopEnd = argument)
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -1074,6 +1078,8 @@ let countIn = 4
 let take = null
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
 let takeNotes = 0
+// Where the loop ends that the next take goes round, in seconds; null if it does not.
+let loopEnd = null
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -1164,14 +1170,16 @@ async function measureDelay() {
 
 function record(at) {
   const notes = takeNotes
+  const loop = loopEnd === null ? null : { start: at, end: loopEnd }
   takeNotes = 0
+  loopEnd = null
   const count = () => audio.count(at, countIn)
   if (notes === 2) {
     liveTake.begin(count()).catch((error) => {
       show(error.message)
       audio.stop()
       liveTake.end()
-      endTake(0, 0)
+      endTake(0)
     })
     return
   }
@@ -1182,11 +1190,14 @@ function record(at) {
     return counted
   }
   try {
-    take = startTake(recorder, audio.sampleRate(), both, recordingDelay)
+    take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
+      loop,
+      keep: { begin: (info) => store.rescue.begin({ ...info, at }), piece: store.rescue.piece },
+    })
     refreshReload()
   } catch (error) {
     show(error.message)
-    return endTake(0, 0)
+    return endTake(0)
   }
   take.started.catch((error) => {
     show(error.message)
@@ -1195,10 +1206,10 @@ function record(at) {
   })
 }
 
-function endTake(id, offset) {
+function endTake(id, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
   take = null
   refreshReload()
-  const placed = ui.exports.app_take(ui.handle, id, offset, 0, 1)
+  const placed = ui.exports.app_take(ui.handle, id, offset, pass, takes, chosen)
   ui.wake()
   return placed
 }
@@ -1218,18 +1229,52 @@ async function keepTake() {
   }
   const { rate, channels, offset } = recording
   // Stopped during the count-in.
-  if (channels[0].length <= offset * rate) return endTake(0, 0)
+  if (channels[0].length <= offset * rate) {
+    store.rescue.end()
+    return endTake(0)
+  }
   try {
     const id = await importSample(`Recording ${new Date().toLocaleTimeString()}`, { rate, channels })
-    if (!endTake(id, offset)) show('The recording did not fit on the track. You find it under Project audio.')
-    storing++
-    store.putSample(id, { rate, channels }).finally(() => {
-      storing--
-      refreshReload()
-    })
+    if (!endTake(id, recording)) show('The recording did not fit on the track. You find it under Project audio.')
+    await keepRecording(id, { rate, channels })
   } catch (error) {
-    endTake(0, 0)
-    show(`The recording was not kept: ${error.message}.`)
+    endTake(0)
+    show(`The recording was not kept: ${error.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
+  }
+}
+
+/** Stores a recording with its project. Only then is the copy for a crash no longer needed. */
+async function keepRecording(id, sample) {
+  storing++
+  await store.putSample(id, sample)
+  storing--
+  refreshReload()
+  if (await saveNow(true)) store.rescue.end()
+}
+
+/** Brings back a recording that a crash or a reload cut off, on a track of its own. */
+async function rescueRecording() {
+  const { rate, played, loop, at, from, channels } = (await store.rescue.read()) ?? {}
+  if (!channels) return
+  const found = findTakes({ from, end: from + channels[0].length, played, loop, rate })
+  if (played >= from + channels[0].length) return store.rescue.end()
+  // The last round of a loop is filled up with silence.
+  const sound = channels.map((data) => {
+    const whole = new Float32Array(found.end - from)
+    whole.set(data.subarray(0, whole.length))
+    return whole
+  })
+  try {
+    const id = await importSample('Rescued recording', { rate, channels: sound })
+    if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
+      ui.exports.app_import_cancel(ui.handle, id)
+      throw Error('there is no room for it in the project')
+    }
+    ui.wake()
+    await keepRecording(id, { rate, channels: sound })
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    show(`A recording that was cut off could not be brought back: ${error.message}.`)
   }
 }
 

@@ -238,6 +238,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
+        .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
         .Repeat { how } => apply_repeat(mut m, how)
