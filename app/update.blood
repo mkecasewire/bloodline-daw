@@ -31,10 +31,12 @@ priv const PLUGIN_WINDOW: u32 = 48
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m.menu is .Versions && m.versions.busy { return cmds }
     let detail = m.detail_h()
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .Version { action } => m.version(move action)
         .Filter { change } => {
             let _ = m.filter.apply_change(change)
             m.files_of = .None
@@ -87,6 +89,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_plugin(move asked, mut cmds)
             m.prune()
         }
+        .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .ShowLane { of } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.show_lane(of, mut cmds)
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
@@ -112,6 +121,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.list_grid()
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
     m.sync_notes()
+    m.sync_autos()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -127,6 +137,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     match move msg {
+        .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
             if menu is .Track { id } { choose_track(mut m, id) }
@@ -186,7 +197,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
+        .ToggleAutos => m.toggle_autos()
+        .ToggleTrackAutos { id } => m.toggle_track_autos(id)
+        .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
+        .Follow { clip } => m.toggle_follow(clip)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
         .Repeat { how } => apply_repeat(mut m, how)
@@ -389,7 +404,7 @@ priv fn stop(mut m: Model, at: f64) {
     m.place(at, false)
 }
 
-// Asks first when there is something to lose: replacing a project cannot be undone.
+// Replacement clears the undo stack. Earlier versions are kept separately.
 priv fn replace(mut m: Model, demo: bool) {
     if m.song.project().tracks.is_empty() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
 }
@@ -575,6 +590,15 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
 priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
         m.menu = .Send { track, to }
+        return
+    }
+    let of: Option<session.Control> = match area {
+        .Knob { knob } | .Fader { knob } => m.control_of(knob)
+        .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        _ => .None
+    }
+    if of is .Some(c) && m.song.control_range(c).is_some() {
+        m.menu = .Control { of: c, x, y }
         return
     }
     if area is .Head { id } | .Strip { id } {

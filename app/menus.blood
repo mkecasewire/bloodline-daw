@@ -5,10 +5,11 @@ pub const ITEM_H: f64 = 24.0
 
 /// Draws the open menu, if any.
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
+    draw_spectrum_view(mut v, m)
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 21.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 22.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -19,6 +20,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
             item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open })
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
+            item(mut v, "versions", "Earlier versions…", 170.0, false, Msg.Version { action: .Open })
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "add-tracks", "Add tracks from a file…", 170.0, false, Msg.Tracks { msg: .Choose })
             item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
@@ -31,6 +33,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
+        .Versions => draw_versions(mut v, m)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
                 item(mut v, "beats", "${n}/4", 90.0, m.song.project().beats_per_bar.to_u64() == n, Msg.SetBeats { n: n.to_u32() })
@@ -45,6 +48,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
+        .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + 1).to_f64() * ITEM_H) { mut v =>
             item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose })
@@ -103,7 +107,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "This project is deleted from this browser. You cannot undo it.", yes, .Some(demo))
+            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, .Some(demo))
         }
         .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", .None)
     }
@@ -149,7 +153,7 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
         v.decorative()
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
-            v.col("box", ui.Box { w: px(w + 2.0), h: px(h + 2.0), style: frame }, body)
+            v.col("box", ui.Box { w: px(w + 2.0), h: if m.menu is .Project { .Hug } else { px(h + 2.0) }, style: frame }, body)
         }
     }
 }
@@ -297,12 +301,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
     let group = t.kind == session.GROUP
     let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
-    let rows: f64 = 5.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
+    let rows: f64 = 6.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        item(mut v, "automation", if m.autos_of(id).is_empty() || m.is_folded(id) { "Show automation" } else { "Hide automation" }, w, false, Msg.ToggleTrackAutos { id })
         item(mut v, "send", "Send as a file…", w, false, Msg.Tracks { msg: .Send })
         if t.kind == session.TRACK {
             item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })

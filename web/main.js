@@ -5,12 +5,14 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
+import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
+import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
@@ -22,6 +24,7 @@ import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { createStretches } from './stretches.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
@@ -78,9 +81,11 @@ const EFFECT = {
   tryTracks: 145,
   addTracks: 146,
   reload: 147,
+  takeNotes: 171,
   useKeys: 169,
   useMidi: 170,
 }
+const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
@@ -118,6 +123,8 @@ let saveTimer = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+let restoring = false
+let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
 let updateText = ''
@@ -211,6 +218,7 @@ const store = await openStore((text, error) => {
   }
 })
 const binary = await loading
+const spectrum = clipSpectrum(surface, store, show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -229,13 +237,14 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
   },
   onEngineError: error => problems.notice('engine', error),
 })
+const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
 
 // A trap outside the frame callback (wheel, transport, etc.) can also reach the window.
 function markTrap(event) {
@@ -312,12 +321,17 @@ const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, 
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
 let liveCompanion
+const liveTake = createLiveTake({
+  rate: audio.sampleRate,
+  send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
-  onNote({ type, pitch }) {
-    ui.exports.app_live_note(ui.handle, pitch, type === 'on')
+  onNote(note) {
+    ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
+    liveTake.note(note)
     ui.wake()
   },
   onKeys({ octave, velocity }) {
@@ -414,7 +428,9 @@ function selectPreview() {
 }
 
 function update() {
+  if (restoring) return
   selectPreview()
+  spectrum(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   livePlay.setTrack(ui.exports.app_live_track(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
@@ -424,6 +440,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
+    stretches.sync()
     syncPlugins()
     audio.planChanged()
   })
@@ -434,6 +451,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
     case EFFECT.trimClip: {
@@ -458,6 +476,7 @@ function perform(effect, argument) {
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      liveTake.end()
       return keepTake()
     case EFFECT.input:
       return openInput(argument)
@@ -465,6 +484,8 @@ function perform(effect, argument) {
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
+    case EFFECT.takeNotes:
+      return void (takeNotes = argument)
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -513,6 +534,7 @@ function perform(effect, argument) {
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.newProject:
       opening = null
+      stretches.forget()
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
@@ -642,6 +664,24 @@ function pluginCalls() {
   }
 }
 
+/** The functions of the app for clips that follow the tempo. */
+function stretchCalls() {
+  const read = (name, Type) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return !!answer
+  }
+  return {
+    ready: () => read('app_stretches', Uint32Array),
+    next() {
+      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones }
+    },
+    done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
+    drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
+  }
+}
+
 function useCompanion(companion, list = []) {
   liveCompanion = companion
   pluginTracks.use(companion, list)
@@ -659,8 +699,13 @@ function syncPlugins() {
   settle(plugins.find())
 }
 
-/** The plan once every track with plugins is processed. */
+/** The plan once all audio is stretched and every track with plugins is processed. */
 async function finishedPlan() {
+  if (stretches.busy()) {
+    status('Stretching clips to the tempo…')
+    await stretches.settled()
+    status('')
+  }
   syncPlugins()
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
@@ -717,9 +762,9 @@ function saveBeforeLeaving() {
   if (validView(view)) settings.set('arrangement', view)
 }
 
-function saveNow() {
+async function saveNow(force = false) {
   // While a file is being opened, the old project must not be written over it.
-  if (!saveTimer || opening || appFailed) return
+  if ((!saveTimer && force !== true) || opening || appFailed) return false
   clearTimeout(saveTimer)
   saveTimer = 0
   problems.step('save')
@@ -728,16 +773,16 @@ function saveNow() {
     json = projectJson(ui.handle)
   } catch (error) {
     onAppError(error)
-    return
+    return false
   }
   // Empty when the app is already closed.
-  if (!json.length) return
+  if (!json.length) return false
   pendingSaves++
-  store.saveProject(json).then((ok) => {
-    // A newer save can be queued in the store even after its timer fired.
-    pendingSaves--
-    if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
-  })
+  const ok = await store.saveProject(json)
+  // A newer save can be queued in the store even after its timer fired.
+  pendingSaves--
+  if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
+  return ok
 }
 
 function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
@@ -830,6 +875,8 @@ let inputName = ''
 let inputRequest = 0
 let countIn = 4
 let take = null
+// What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
+let takeNotes = 0
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -908,8 +955,26 @@ async function measureDelay() {
 }
 
 function record(at) {
+  const notes = takeNotes
+  takeNotes = 0
+  const count = () => audio.count(at, countIn)
+  if (notes === 2) {
+    liveTake.begin(count()).catch((error) => {
+      show(error.message)
+      audio.stop()
+      liveTake.end()
+      endTake(0, 0)
+    })
+    return
+  }
+  const both = () => {
+    const counted = count()
+    // A song that does not start is reported once, by the recording.
+    if (notes) liveTake.begin(counted).catch(() => {})
+    return counted
+  }
   try {
-    take = startTake(recorder, audio.sampleRate(), () => audio.count(at, countIn), recordingDelay)
+    take = startTake(recorder, audio.sampleRate(), both, recordingDelay)
     refreshReload()
   } catch (error) {
     show(error.message)
@@ -978,6 +1043,7 @@ function saveMidi(name) {
 }
 
 async function loadDemo() {
+  await keepCurrent()
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
@@ -1142,6 +1208,7 @@ async function buildLiveSet() {
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
+  await keepCurrent()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -1332,6 +1399,7 @@ async function openProjectFile(file) {
     if (!stored) return saveNow()
     audio.stop()
     audio.seek(0)
+    stretches.forget()
     audio.dropSamples()
     // Without the empty project in between, opening the same arrangement again would look like no change, and the
     // engine would not get its audio back.
@@ -1574,3 +1642,71 @@ addEventListener(
   },
   { capture: true, passive: false },
 )
+
+// Project versions. Flush an edit even when its autosave timer has not fired yet.
+async function saveCurrent() {
+  if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
+}
+
+async function keepCurrent(name) {
+  // Demo and Live imports can still run in memory when this tab cannot save.
+  if (!store.writable()) return
+  await saveCurrent()
+  if (!(await store.keepVersion(name))) throw Error('Could not keep the current version.')
+}
+
+async function versions(effect, id) {
+  const { exports, handle } = ui
+  try {
+    if (effect === VERSIONS.restore) {
+      await restore(id)
+      return
+    }
+    if (effect === VERSIONS.keep) {
+      const name = pull(exports, Uint8Array, (ptr, n) => exports.app_version_name(handle, ptr, n))
+      await keepCurrent(new TextDecoder().decode(name))
+    }
+    if (effect === VERSIONS.remove && !(await store.deleteVersion(id))) throw Error('Could not delete that version.')
+  } catch (error) {
+    show(error.message)
+  }
+  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
+  lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
+  ui.wake()
+}
+
+// A pending engine update must not start uploading the old recordings while their IDs change.
+function enginePlan(material) {
+  if (restoring) return new Float64Array()
+  const plan = readPlan(forceWhole ? 0 : material)
+  forceWhole = false
+  return plan
+}
+
+async function restore(id) {
+  if (take) throw Error('Stop recording before you open another project.')
+  const preview = await store.readVersion(id)
+  if (!preview || !withHiddenApp((app) => loadInto(app, preview))) {
+    throw Error('This version cannot be opened. Your project is unchanged.')
+  }
+  await saveCurrent()
+  restoring = true
+  try {
+    audio.stop()
+    audio.seek(0)
+    clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
+    audio.preview.select(0)
+    stretches.forget()
+    audio.dropSamples()
+    if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
+    if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
+    revision = ui.exports.app_revision(ui.handle)
+  } finally {
+    restoring = false
+    forceWhole = true
+    syncPlugins()
+    audio.planChanged()
+    ui.wake()
+  }
+}
