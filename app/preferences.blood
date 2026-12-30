@@ -3,7 +3,7 @@ namespace app;
 
 /// The pages of the panel.
 @derive(Copy, Eq)
-pub enum Page { Audio, Appearance, Files, Plugins, Controllers, Sync }
+pub enum Page { Audio, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
 
 /// Whether the browser lets the user choose where the sound goes.
 @derive(Copy, Eq)
@@ -54,6 +54,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             choice(mut v, "audio", "Audio", PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
             choice(mut v, "appearance", "Appearance", PAGES_W, page is .Appearance, PANEL, Msg.Preferences { page: .Appearance })
+            choice(mut v, "keyboard", "Keyboard", PAGES_W, page is .Keyboard, PANEL, Msg.Preferences { page: .Keyboard })
             choice(mut v, "files", "Files", PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
             choice(mut v, "plugins", "Plugins", PAGES_W, page is .Plugins, PANEL, Msg.Preferences { page: .Plugins })
             choice(mut v, "controllers", "Controllers", PAGES_W, page is .Controllers, PANEL, Msg.Preferences { page: .Controllers })
@@ -61,17 +62,20 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync) }
+            match page { .Audio => audio_page(mut v, m.prefs), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
-        placed(mut v, "close", W - 90.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
+        placed(mut v, "close", preferences_w(m) - 90.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
     }
 }
 
 /// The panel grows with the number of devices, so that all of them are in it.
-pub fn preferences_h(m: Model) -> f64 { std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync)) }
+pub fn preferences_h(m: Model) -> f64 {
+    if m.menu is .Preferences { page: .Keyboard } { return keys_page_h() }
+    std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
+}
 
 /// The width of the panel.
-pub fn preferences_w() -> f64 { W }
+pub fn preferences_w(m: Model) -> f64 { if m.menu is .Preferences { page: .Keyboard } { 640.0 } else { W } }
 
 // One control at a place of its own.
 pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {

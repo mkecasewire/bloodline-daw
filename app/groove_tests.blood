@@ -1,0 +1,171 @@
+/// Tests for "Groove…", driven through the menu, the panel and clicks on clips, with the test in the place of the host.
+namespace app;
+
+// Notes of equal length and velocity.
+priv fn beats_of(starts: [f64]) -> Vec<notes.Note> { [notes.Note { start, length: 0.1, pitch: 60, velocity: 0.5 } for start in starts] }
+
+priv fn starts_of(m: Model, id: u32) -> str { std.text.join([short_number(n.start, 3) for n in m.song.clip_notes(id) ?? []], " ") }
+
+// A clip of notes on the second track, after what is there.
+priv fn put_notes(mut r: Rig, at: f64, dur: f64, starts: [f64]) -> u32 {
+    let track = r.m.song.project().tracks[1].id
+    r.m.song.add_note_clip(track, "Hats ${at.to_u32()}", at, dur, beats_of(starts)) ?? 0
+}
+
+priv fn open_on(mut r: Rig, ids: [u32]) {
+    r.m.picked = ids.to_vec()
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Groove…")
+    assert r.m.menu is .Groove && r.m.trying_groove()
+}
+
+test "a swing is heard at once and kept in one undo step, or leaves no trace" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75, 1.0, 1.25])
+    let before = r.m.song.save()
+    open_on(mut r, [id])
+    // Every second sixteenth comes a third of a sixteenth late, and the project to store does not have it yet.
+    assert starts_of(r.m, id) == "0 0.333 0.5 0.833 1 1.333" && r.m.saved() == before
+    // Space plays, and the groove stays.
+    let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+    assert r.m.clock.playing && r.m.menu is .Groove && starts_of(r.m, id) == "0 0.333 0.5 0.833 1 1.333"
+    r.redraw()
+    r.press_button("Light swing")
+    assert starts_of(r.m, id) == "0 0.292 0.5 0.792 1 1.292"
+    r.press_button("1/8")
+    // Eighths swing, and the sixteenths between them go along.
+    assert starts_of(r.m, id) == "0 0.292 0.583 0.792 1 1.292"
+    r.press_button("Cancel")
+    assert r.m.menu is .None && r.m.song.save() == before && !r.m.song.in_gesture() && r.m.clock.playing
+    // A command finds the song without it.
+    open_on(mut r, [id])
+    let _ = on(mut r.m, .Rename, ui.Cmds.new())
+    assert r.m.song.save() == before && !r.m.trying_groove()
+    r.m.finish_edit()
+    r.m.groove.steps = 4
+    open_on(mut r, [id])
+    r.press_button("Use groove")
+    assert r.m.menu is .None && starts_of(r.m, id) == "0 0.292 0.5 0.792 1 1.292" && r.m.notice.contains("Light swing")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "the same groove twice changes nothing more, and another takes its place" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 8.0, [0.25, 0.51, 0.75, 4.25, 4.49, 4.75])
+    r.m.groove.amounts = [50.0, 0.0, 0.0]
+    open_on(mut r, [id])
+    // Half of the way. The notes that were a little late and early stay so.
+    assert starts_of(r.m, id) == "0.292 0.51 0.792 4.292 4.49 4.792"
+    r.press_button("Use groove")
+    let once = r.m.song.save()
+    open_on(mut r, [id])
+    assert r.m.song.save() == once
+    r.press_button("Straight")
+    assert starts_of(r.m, id) == "0.25 0.51 0.75 4.25 4.49 4.75"
+    r.press_button("Swing")
+    r.press_button("Use groove")
+    assert r.m.song.save() == once
+    // The sliders: a click on the bar, an arrow key and a double click.
+    open_on(mut r, [id])
+    let (x, y, w, h) = r.control("Timing")
+    r.click(0, x + w - 0.5, y + h / 2.0)
+    assert r.m.groove.amounts[0] == 100.0 && starts_of(r.m, id) == "0.333 0.51 0.833 4.333 4.49 4.833"
+    let _ = on(mut r.m, .Groove { msg: .Step { index: 1, up: true } }, ui.Cmds.new())
+    assert r.m.groove.amounts[1] == 5.0
+    let _ = on(mut r.m, .Groove { msg: .Reset { index: 1 } }, ui.Cmds.new())
+    assert r.m.groove.amounts[1] == 50.0
+}
+
+test "a click on a clip takes its feel, in 3/4 and with an early first note" {
+    let r = Rig.new()
+    assert r.m.song.set_beats_per_bar(3)
+    // The second beat of each bar is late in one clip. The other begins a little before bar 9 with an early note.
+    let _ = put_notes(mut r, 12.0, 6.0, [0.0, 1.1, 2.0, 3.0, 4.1, 5.0])
+    let to = put_notes(mut r, 23.95, 6.05, [0.0, 1.05, 2.05, 3.05, 4.05, 5.05])
+    r.m.groove.amounts = [100.0, 0.0, 0.0]
+    open_on(mut r, [to])
+    let (x, y) = (at(12.5), wave(1.0))
+    r.click(0, x, y)
+    assert r.m.trying_groove()
+    assert r.m.groove.source == .Some(("Hats 12", 3.0)) && r.m.picked == [to]
+    // The late beat comes over. The early note keeps its distance to the first beat of the next bar.
+    assert starts_of(r.m, to) == "0.025 1.15 2.05 3.075 4.15 5.05"
+    r.press_button("Use groove")
+    assert r.m.notice.contains("Hats 12")
+    // Nothing moves out of its clip.
+    let edge = put_notes(mut r, 36.0, 3.0, [0.0, 1.0])
+    open_on(mut r, [edge])
+    r.press_button("Push")
+    let pushed = r.m.song.clip_notes(edge) ?? []
+    assert pushed[0].start == 0.0 && pushed[1].start < 1.0
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    // A clip without notes gives nothing.
+    let empty = put_notes(mut r, 18.0, 3.0, [])
+    let now = r.m.song.save()
+    open_on(mut r, [to])
+    r.m.learn_groove(empty)
+    assert r.m.groove.source.is_none() && r.m.groove.problem.contains("no notes")
+    r.press_button("Cancel")
+    assert r.m.song.save() == now
+}
+
+test "a recording gives its feel to notes once the host has heard it" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.5, 1.0, 1.5])
+    let take = r.m.song.project().clips[0].id
+    r.m.groove.steps = 2
+    open_on(mut r, [id])
+    let plain = r.m.song.save()
+    let _ = asked(mut r)
+    r.click(0, at(1.0), wave(0.0))
+    assert asked(mut r) == "133:$take" && starts_of(r.m, id) == "0 0.5 1 1.5"
+    r.redraw()
+    // It cannot be kept before that.
+    r.press_button("Use groove")
+    assert r.m.menu is .Groove
+    // Hits on beat 0 and a little after each half beat, at 120 bpm; the last one is too faint.
+    assert !take_hits(mut r.m, take + 100, [0.0, 0.0, 0.0])
+    assert take_hits(mut r.m, take, [0.0, 0.0, 0.0, 0.3, 0.1, 0.001, 0.8, 0.5, 0.001, 1.1, 0.9, 0.001])
+    assert starts_of(r.m, id) == "0 0.6 1 1.6"
+    // Another choice stops the listening, and a recording that cannot be read is no groove.
+    r.m.learn_groove(take)
+    r.redraw()
+    r.press_button("Swing")
+    assert asked(mut r) == "133:$take 134:0" && !take_hits(mut r.m, take, [0.0, 0.0, 0.0])
+    r.m.learn_groove(take)
+    assert !take_hits(mut r.m, take, []) && r.m.groove.problem.contains("No hits") && r.m.trying_groove()
+    r.press_button("Cancel")
+    assert !r.m.song.in_gesture() && r.m.song.save() != plain
+}
+
+test "the pieces of a loop swing together, and a whole recording asks for cuts" {
+    let r = Rig.new()
+    let whole = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [whole]
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    assert !r.m.trying_groove() && r.m.notice.contains("Cut at hits")
+    let cuts: Vec<session.Slice> = []
+    for i in 0..8u64 { cuts.push(session.Slice { inside: i.to_f64() * 0.25, start: 8.0 + i.to_f64() * 0.5, hit: true }) }
+    let ids = r.m.song.slice_clip(whole, cuts)
+    let before = r.m.song.save()
+    r.m.groove.steps = 2
+    r.m.groove.amounts = [100.0, 100.0, 0.0]
+    open_on(mut r, ids)
+    assert std.text.join([short_number(c.start, 3) for id in ids if r.m.song.clip(id) is .Some(c)], " ") == "8 8.667 9 9.667 10 10.667 11 11.667"
+    // A swing is louder on the beat, and nothing overlaps or ends bare.
+    let clips = [c.to_owned() for id in ids if r.m.song.clip(id) is .Some(c)]
+    assert clips[0].gain > clips[1].gain
+    for i in 1..clips.len() {
+        assert clips[i - 1].end(r.m.bpm()) <= clips[i].start + 0.000001 && clips[i - 1].fade_out > 0.0 && clips[i].fade_in > 0.0
+    }
+    r.press_button("Use groove")
+    assert r.m.notice.starts_with("8 clips")
+    let once = r.m.song.save()
+    open_on(mut r, ids)
+    assert r.m.song.save() == once
+    r.press_button("Cancel")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

@@ -65,6 +65,8 @@ pub fn Session.use_original(mut s: Session, devices: [u32]) -> bool {
 
 // The sound that a device had before is not that of the new one.
 priv fn finish_swap(mut s: Session, devices: [u32], move before: Project) -> bool {
+    // Nor do the settings that wait behind it fit.
+    s.p.others.retain { x => !devices.any({ id => id == x.device }) }
     if !finish(mut s, move before) { return false }
     s.renders.retain { r => !devices.any({ id => id == r.device }) }
     new_material(mut s)

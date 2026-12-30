@@ -28,7 +28,7 @@ priv fn pad_effects(devices: [Device]) -> (Vec<Device>, Vec<Device>) {
         player[at].chains[0].devices = inner
         effects = behind
     }
-    for d in devices[at + 1..] { if d.on || d.switched { effects.push(d.clone()) } }
+    for d in devices[at + 1..] { if d.on || !d.switches.is_empty() { effects.push(d.clone()) } }
     (player, effects)
 }
 

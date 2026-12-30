@@ -108,7 +108,7 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":34", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":$VERSION", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
@@ -318,7 +318,7 @@ test "malformed imports and damaged replacement data cannot change the project" 
 test "version 10 VST3 tracks still play with their original id and state" {
     let (s, a, _) = plugged()
     assert s.set_plugin_state(a, "QUJD")
-    let old = s.save().replace("\"version\":34", "\"version\":10")
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":10")
         .replace(",\"vst2\":false,\"instrument\":false,\"was_off\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
     assert !old.contains("vst2")
     let copy = Session.new()
@@ -461,7 +461,10 @@ test "automation of a plugin's setting goes to the host in seconds, with the plu
     let knob = Control { track, target: id, param: 4000000000 }
     assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
     // Only the plugin knows where its knob is.
-    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None
+    // A write starts its lane at the first point.
+    assert s.write_moves(knob, [[Point { beat: 2.0, value: 0.5 }, Point { beat: 4.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.lane(knob) is .Some(w) && w.points[0].value == 0.5 && s.undo() && s.lane(knob).is_none()
     let before = planned(s)
     s.name_setting(knob, "Cutoff")
     assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])

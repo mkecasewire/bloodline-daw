@@ -122,7 +122,7 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         v.stack("filter", ui.Box { h: px(FILTER_H), pad: ui.Insets { left: 8.0, top: 5.0, right: 9.0, bottom: 5.0 } }) { mut v =>
             let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
-            v.text_field("text", if m.builtin.shown { "Find built-in sounds" } else { "Filter files by name" }, m.filter, spec, |move change| Msg.Filter { change })
+            v.text_field("text", if m.builtin.shown { "Find sounds" } else { "Filter files by name" }, m.filter, spec, |move change| Msg.Filter { change })
             if m.filter.value.is_empty() {
                 v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
@@ -182,7 +182,7 @@ priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
     v.stack("total", ui.Box { h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
         if m.builtin.shown {
-            write(mut v, "${sounds.SOUNDS.len()} sounds, made when you use them", 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+            draw_sound_total(mut v, m)
             return
         }
         let count: u64 = 0

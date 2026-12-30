@@ -397,6 +397,25 @@ test('a project file replaces the project and audio with the same ids, whole or 
   assert.ok(outcomes.startsWith('old old '))
 })
 
+test('what is changed while a project file is being stored is kept with the earlier versions', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  await s.keepVersion('before')
+  const late = song('mine, changed', [{ id: 1 }])
+  let mine = await s.project()
+  const progress = (count) => { if (count === 1) mine = late }
+  assert.equal(await s.openProject(song('file', [{ id: 1 }]), new Map([[1, audio(5)], [2, audio(6)]]), progress, () => mine), true)
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('file', [{ id: 1 }]))
+  const names = new Map()
+  for (const { id } of await s.versions()) names.set(JSON.parse(new TextDecoder().decode(await s.readVersion(id))).project.name, id)
+  assert.ok(names.has('mine'))
+  assert.ok(names.has('mine, changed'))
+  assert.deepEqual(await s.sample(1, names.get('mine, changed')), audio(1))
+})
+
 test('a recording too long for one stored value survives a reload, a project file and the clean-up', async () => {
   const env = browser()
   const frames = (1 << 20) + 5
