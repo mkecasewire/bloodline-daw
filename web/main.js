@@ -2367,6 +2367,12 @@ projectPicker.addEventListener('change', () => {
   if (file) openOurFile(file)
 })
 
+// The host gives a control the keyboard only while the page's focus is inside the surface. A click on a message, or its
+// Dismiss button going away, leaves the focus nowhere: the search would then open but not take what is typed.
+addEventListener('keydown', () => {
+  if (ui && document.activeElement === document.body) surface.focus({ preventScroll: true })
+}, { capture: true })
+
 // Taken here, before the browser's own save and open dialogs, so that they also work while typing.
 addEventListener(
   'keydown',
