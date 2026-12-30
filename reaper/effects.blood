@@ -52,7 +52,7 @@ pub enum Shape { LowShelf, HighShelf, Bell, LowPass, HighPass, Notch, BandPass, 
 pub struct Band { pub on: bool, pub shape: Shape, pub hz: f64, pub gain: f64, pub octaves: f64 }
 
 /// The settings of ReaComp: levels are linear, times in milliseconds, the filter of its detector in parts of its range.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Compressor {
     pub threshold: f64
     pub ratio: f64
@@ -117,7 +117,7 @@ fn Chain.line(mut c: Chain, parents: [str], f: [str], mut points: u64) fails { R
                 let name = if f.len > 5 { f[5].split(" / ")[0].clone() } else { "" }
                 let k = c.effects.len() - 1
                 let id = f[1].split(":")
-                let number = if id.len() > 1 { std.num.parse_u32(id[1]) catch { _ => std.u32.MAX } } else { std.u32.MAX }
+                let number = if id.len() > 1 { std.num.parse_u32(id[1]) catch { std.Malformed | std.Overflow => std.u32.MAX } } else { std.u32.MAX }
                 c.effects[k].moved.push(MovedSetting { id: if number < 0x80000000 { .Some(number) } else { .None }, name, points: [] })
                 c.envelopes.push((k, c.effects[k].moved.len() - 1, Envelope {}))
             }
@@ -231,7 +231,7 @@ priv fn vst_plugin(named: str, own: str, state: Option<Vec<u8>>) -> Plugin {
         instrument: named.starts_with("VSTi:") || named.starts_with("VST3i:")
     }
     if plugin.vst2 {
-        let number = std.num.parse_u32(own.split("<")[0]) catch { _ => 0 }
+        let number = std.num.parse_u32(own.split("<")[0]) catch { std.Malformed | std.Overflow => 0 }
         if number != 0 { plugin.id = std.enc.hex_str_in([(number >> 24).to_u8(), (number >> 16 & 255).to_u8(), (number >> 8 & 255).to_u8(), (number & 255).to_u8()], .Upper) }
     } else {
         let id = own.split("{")[1].replace("}", "").trim().clone()

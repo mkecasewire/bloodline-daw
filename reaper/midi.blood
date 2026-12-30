@@ -100,7 +100,7 @@ fn Score.event(mut s: Score, off: bool, kind: u32, channel: u8, a: u32, b: u32) 
         if s.held.find_index({ i => s.notes[i].key == a.to_u8() && s.notes[i].channel == channel }) is .Some(k) {
             let i = s.held[k]
             s.notes[i].length = s.at - s.notes[i].start
-            let _ = s.held.remove(k) catch { _ => 0 }
+            let _ = s.held.remove(k) ?? 0
         }
     } else if !off {
         match kind {

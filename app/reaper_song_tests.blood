@@ -159,7 +159,7 @@ test "the settings of ReaEQ, ReaComp and the JS delay go into our effects" {
     assert p[15 + catalog.BAND_SHAPE] == catalog.LOW_CUT.to_f64() && eq.effects[1].params[catalog.BAND_FREQ] == 20.0 && eq.effects[1].params[5 + catalog.BAND_ON] == 0.0
     assert tells_of(eq.left_out, "1 band of ReaEQ") && tells_of(eq.changed, "end of our range")
     let settings = reaper.Compressor { threshold: 0.1, ratio: 4.0, attack: 10.0, release: 250.0, ahead: 0.0, knee: 6.0, dry: 0.0, wet: 2.0, filtered: false }
-    let comp = reaper_effects(.Compressor { settings })
+    let comp = reaper_effects(.Compressor { settings: settings.clone() })
     let q = comp.effects[0].params
     assert comp.effects.len() == 1 && near_to(q[catalog.COMP_THRESHOLD], -20.0) && q[catalog.COMP_RATIO] == 4.0 && q[catalog.COMP_RELEASE] == 250.0 && near_to(q[catalog.COMP_MAKEUP], 6.0206) && q[catalog.COMP_MIX] == 100.0
     let both = reaper_effects(.Compressor { settings: reaper.Compressor { dry: 1.0, wet: 1.0, ..settings } })
