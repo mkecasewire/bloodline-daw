@@ -84,127 +84,130 @@ assert.equal(elsewhere.paired, false)
 elsewhere.end()
 step('pairing gives a key that works for one address only')
 
-// ---- Audio files that a song names. The companion knows `folder` as `shown`.
-const [folder, shown] = system.files
-rmSync(folder, { recursive: true, force: true })
-mkdirSync(join(folder, 'Ünï  ᴄʟᴀᴘ'), { recursive: true })
-const wave = Buffer.alloc(700_001, 'abcdefg')
-wave.write('RIFF    WAVE')
-const audioPath = `${shown}/Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`
-for (const [name, data] of [['Ünï  ᴄʟᴀᴘ/{kick} 1.WAV', wave], ['secret.txt', wave], ['secret.wav', Buffer.from('a password, not audio')], ['small.wav', Buffer.from('RIFF')]]) writeFileSync(join(folder, name), data)
-const kick = await companion.file(audioPath)
-assert.deepEqual([kick.name, kick.size], ['{kick} 1.WAV', wave.length])
-assert.ok(wave.equals(Buffer.from(await kick.arrayBuffer())))
-assert.equal((await companion.file(system.moved(audioPath))).size, wave.length, 'the drive has another letter now')
-const refusals = new Set()
-for (const path of [`${shown}/secret.txt`, `${shown}/secret.wav`, `${shown}/small.wav`, `${shown}/no.wav`, shown, `${shown}/Ünï  ᴄʟᴀᴘ/../Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`,
-  ...system.wrong(audioPath), '', 'x'.repeat(9000)])
-  await companion.file(path).then(() => assert.fail(`${path} was read`), (error) => refusals.add(error.message))
-assert.deepEqual([...refusals], ['There is no such audio file on this computer'])
-const stranger = await connectCompanion({ Socket: page })
-await assert.rejects(stranger.file(audioPath), /not paired/)
-stranger.end()
-rmSync(folder, { recursive: true })
-step('audio files are read by their path, and nothing else is')
+// ---- A part that a system does not have yet is left out: its file in test/ has no name for it. Everything about files needs `files`, and the start by address needs `visit`.
+if (system.files) {
+  // ---- Audio files that a song names. The companion knows `folder` as `shown`.
+  const [folder, shown] = system.files
+  rmSync(folder, { recursive: true, force: true })
+  mkdirSync(join(folder, 'Ünï  ᴄʟᴀᴘ'), { recursive: true })
+  const wave = Buffer.alloc(700_001, 'abcdefg')
+  wave.write('RIFF    WAVE')
+  const audioPath = `${shown}/Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`
+  for (const [name, data] of [['Ünï  ᴄʟᴀᴘ/{kick} 1.WAV', wave], ['secret.txt', wave], ['secret.wav', Buffer.from('a password, not audio')], ['small.wav', Buffer.from('RIFF')]]) writeFileSync(join(folder, name), data)
+  const kick = await companion.file(audioPath)
+  assert.deepEqual([kick.name, kick.size], ['{kick} 1.WAV', wave.length])
+  assert.ok(wave.equals(Buffer.from(await kick.arrayBuffer())))
+  assert.equal((await companion.file(system.moved(audioPath))).size, wave.length, 'the drive has another letter now')
+  const refusals = new Set()
+  for (const path of [`${shown}/secret.txt`, `${shown}/secret.wav`, `${shown}/small.wav`, `${shown}/no.wav`, shown, `${shown}/Ünï  ᴄʟᴀᴘ/../Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`,
+    ...system.wrong(audioPath), '', 'x'.repeat(9000)])
+    await companion.file(path).then(() => assert.fail(`${path} was read`), (error) => refusals.add(error.message))
+  assert.deepEqual([...refusals], ['There is no such audio file on this computer'])
+  const stranger = await connectCompanion({ Socket: page })
+  await assert.rejects(stranger.file(audioPath), /not paired/)
+  stranger.end()
+  rmSync(folder, { recursive: true })
+  step('audio files are read by their path, and nothing else is')
 
-// ---- Live sets
-const [setsFolder, setsShown] = system.sets
-const setPath = `${setsShown}/Söng Project/Söng {1}.als`
-const set = Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(300_000, 'x')])
-rmSync(setsFolder, { recursive: true, force: true })
-for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
-for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
-writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
-// The music folder comes first, however deep a set is in there, and then what lies high on a drive before what lies deep.
-const musicFolder = join(system.music, 'bloodline-check')
-const [inMusic, high, deep] = ['bloodline-check/1/2/3/4/5/Music.als', 'high.als', '0/1/2/3/4/5/6/deep.als']
-rmSync(musicFolder, { recursive: true, force: true })
-for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), join(setsFolder, deep)]) {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, set)
-}
-assert.ok(companion.sets)
-const press = (what) => system.press(exe, what)
-const refused = /may not look for sets/
-const nobody = () => assert.fail('nothing may be listed')
-let asked = 0
-await assert.rejects(companion.file(setPath), /no such audio file/, 'before the user was asked')
-const stranger2 = await connectCompanion({ Socket: page })
-await assert.rejects(stranger2.findSets(nobody), /not paired/)
-stranger2.end()
-const [answer] = await Promise.allSettled([companion.findSets(nobody, () => asked++), press('no')])
-assert.match(answer.reason?.message, refused)
-assert.equal(asked, 1)
-await assert.rejects(companion.findSets(nobody, () => asked++), refused)
-assert.equal(asked, 1, 'a page cannot go on asking')
-await assert.rejects(companion.file(setPath), /no such audio file/, 'after a no')
-step('Live sets are neither listed nor read until the user allows it')
-await press('tick')
-const sets = []
-const started = Date.now()
-const search = companion.findSets((files) => sets.push(...files))
-const at = (end) => sets.findIndex((one) => one.path.endsWith(`/${end}`))
-await until(() => sets.some((one) => one.path === setPath) && [inMusic, high, 'fake.als'].every((end) => at(end) >= 0), 240_000)
-const seconds = ((Date.now() - started) / 1000).toFixed(1)
-await companion.stopSets()
-await search
-assert.ok(at(inMusic) < at(high) && (at(deep) < 0 || at(high) < at(deep)), 'likely places come first')
-assert.equal(new Set(sets.map((one) => one.path)).size, sets.length, 'nothing is listed twice')
-const mine = sets.filter((one) => one.path.startsWith(setsShown) && !one.path.endsWith(deep))
-assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`, `${setsShown}/${high}`].sort())
-const first = mine.find((one) => one.path === setPath)
-assert.equal(first.size, set.length)
-assert.ok(Math.abs(first.time - Date.now()) < 600_000)
-assert.ok(set.equals(Buffer.from(await (await companion.file(setPath)).arrayBuffer())))
-await assert.rejects(companion.file(`${setsShown}/fake.als`), /no such audio file/)
-await press('tick')
-await assert.rejects(companion.file(setPath), /no such audio file/, 'switched off again')
-await assert.rejects(companion.findSets(nobody), refused)
-rmSync(setsFolder, { recursive: true })
-rmSync(musicFolder, { recursive: true })
-step(`Live sets are found in ${seconds} s, likely places first, nothing else is listed, and it can be switched off again`)
-
-// ---- Folders of sounds that the user chooses
-const [near, nearShown] = [`${folder}-packs`, `${shown}-packs`]
-rmSync(near, { recursive: true, force: true })
-mkdirSync(join(near, 'Packs/Ünï (1)/Deep'), { recursive: true })
-mkdirSync(join(near, 'Packs 2'))
-for (const name of ['Packs/Ünï (1)/Deep/{kick}  1.WAV', 'Packs/loose.wav', 'Packs/notes.txt', 'Packs/fake.wav', 'Packs 2/other.wav', 'outside.wav']) writeFileSync(join(near, name), name.includes('fake') ? 'a password, not audio' : wave)
-// Links lead out of the folder: one to a file and one to a folder. Windows makes the first for administrators only.
-const links = []
-for (const [to, name, kind] of [['outside.wav', 'link.wav', 'file'], ['Packs 2', 'linked', 'junction']]) {
-  try {
-    symlinkSync(join(near, to), join(near, 'Packs', name), kind)
-    links.push(name === 'linked' ? 'linked/other.wav' : name)
-  } catch (error) {
-    console.log(`    no link was made: ${error.code}`)
+  // ---- Live sets
+  const [setsFolder, setsShown] = system.sets
+  const setPath = `${setsShown}/Söng Project/Söng {1}.als`
+  const set = Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(300_000, 'x')])
+  rmSync(setsFolder, { recursive: true, force: true })
+  for (const inside of ['Söng Project', 'AppData']) mkdirSync(join(setsFolder, inside), { recursive: true })
+  for (const name of ['Söng Project/Söng {1}.als', 'Söng Project/notes.txt', 'AppData/Hidden.als']) writeFileSync(join(setsFolder, name), set)
+  writeFileSync(join(setsFolder, 'fake.als'), 'a password, not a set')
+  // The music folder comes first, however deep a set is in there, and then what lies high on a drive before what lies deep.
+  const musicFolder = join(system.music, 'bloodline-check')
+  const [inMusic, high, deep] = ['bloodline-check/1/2/3/4/5/Music.als', 'high.als', '0/1/2/3/4/5/6/deep.als']
+  rmSync(musicFolder, { recursive: true, force: true })
+  for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), join(setsFolder, deep)]) {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, set)
   }
+  assert.ok(companion.sets)
+  const press = (what) => system.press(exe, what)
+  const refused = /may not look for sets/
+  const nobody = () => assert.fail('nothing may be listed')
+  let asked = 0
+  await assert.rejects(companion.file(setPath), /no such audio file/, 'before the user was asked')
+  const stranger2 = await connectCompanion({ Socket: page })
+  await assert.rejects(stranger2.findSets(nobody), /not paired/)
+  stranger2.end()
+  const [answer] = await Promise.allSettled([companion.findSets(nobody, () => asked++), press('no')])
+  assert.match(answer.reason?.message, refused)
+  assert.equal(asked, 1)
+  await assert.rejects(companion.findSets(nobody, () => asked++), refused)
+  assert.equal(asked, 1, 'a page cannot go on asking')
+  await assert.rejects(companion.file(setPath), /no such audio file/, 'after a no')
+  step('Live sets are neither listed nor read until the user allows it')
+  await press('tick')
+  const sets = []
+  const started = Date.now()
+  const search = companion.findSets((files) => sets.push(...files))
+  const at = (end) => sets.findIndex((one) => one.path.endsWith(`/${end}`))
+  await until(() => sets.some((one) => one.path === setPath) && [inMusic, high, 'fake.als'].every((end) => at(end) >= 0), 240_000)
+  const seconds = ((Date.now() - started) / 1000).toFixed(1)
+  await companion.stopSets()
+  await search
+  assert.ok(at(inMusic) < at(high) && (at(deep) < 0 || at(high) < at(deep)), 'likely places come first')
+  assert.equal(new Set(sets.map((one) => one.path)).size, sets.length, 'nothing is listed twice')
+  const mine = sets.filter((one) => one.path.startsWith(setsShown) && !one.path.endsWith(deep))
+  assert.deepEqual(mine.map((one) => one.path).sort(), [setPath, `${setsShown}/fake.als`, `${setsShown}/${high}`].sort())
+  const first = mine.find((one) => one.path === setPath)
+  assert.equal(first.size, set.length)
+  assert.ok(Math.abs(first.time - Date.now()) < 600_000)
+  assert.ok(set.equals(Buffer.from(await (await companion.file(setPath)).arrayBuffer())))
+  await assert.rejects(companion.file(`${setsShown}/fake.als`), /no such audio file/)
+  await press('tick')
+  await assert.rejects(companion.file(setPath), /no such audio file/, 'switched off again')
+  await assert.rejects(companion.findSets(nobody), refused)
+  rmSync(setsFolder, { recursive: true })
+  rmSync(musicFolder, { recursive: true })
+  step(`Live sets are found in ${seconds} s, likely places first, nothing else is listed, and it can be switched off again`)
+
+  // ---- Folders of sounds that the user chooses
+  const [near, nearShown] = [`${folder}-packs`, `${shown}-packs`]
+  rmSync(near, { recursive: true, force: true })
+  mkdirSync(join(near, 'Packs/Ünï (1)/Deep'), { recursive: true })
+  mkdirSync(join(near, 'Packs 2'))
+  for (const name of ['Packs/Ünï (1)/Deep/{kick}  1.WAV', 'Packs/loose.wav', 'Packs/notes.txt', 'Packs/fake.wav', 'Packs 2/other.wav', 'outside.wav']) writeFileSync(join(near, name), name.includes('fake') ? 'a password, not audio' : wave)
+  // Links lead out of the folder: one to a file and one to a folder. Windows makes the first for administrators only.
+  const links = []
+  for (const [to, name, kind] of [['outside.wav', 'link.wav', 'file'], ['Packs 2', 'linked', 'junction']]) {
+    try {
+      symlinkSync(join(near, to), join(near, 'Packs', name), kind)
+      links.push(name === 'linked' ? 'linked/other.wav' : name)
+    } catch (error) {
+      console.log(`    no link was made: ${error.code}`)
+    }
+  }
+  assert.ok(companion.folders)
+  const stranger3 = await connectCompanion({ Socket: page })
+  await assert.rejects(stranger3.chooseFolder(), /not paired/)
+  stranger3.end()
+  const [nothing, second2] = await Promise.all([companion.chooseFolder(), assert.rejects(companion.chooseFolder(), /already asking/), press('cancel')])
+  assert.deepEqual([nothing, second2], [undefined, undefined])
+  const [packs] = await Promise.all([companion.chooseFolder(), press(system.native(`${nearShown}/Packs`))])
+  assert.equal(packs.name, 'Packs')
+  assert.match(packs.id, /^[0-9a-f]{32}$/)
+  const listed = []
+  await companion.samples(packs.id, (paths) => listed.push(...paths))
+  assert.deepEqual(listed.filter((path) => path !== 'link.wav').sort(), ['fake.wav', 'loose.wav', 'Ünï (1)/Deep/{kick}  1.WAV'])
+  const buried = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
+  assert.ok(wave.equals(Buffer.from(await buried.arrayBuffer())))
+  const noes = new Set()
+  for (const path of ['../outside.wav', '../Packs 2/other.wav', 'Ünï (1)/../loose.wav', `${nearShown}/outside.wav`, '/outside.wav', '//127.0.0.1/c$/x.wav', 'notes.txt', 'fake.wav', 'none.wav', '', ...links])
+    await companion.sample(packs.id, path).then(() => assert.fail(`${path} was read`), (error) => noes.add(error.message))
+  await companion.sample('0'.repeat(32), 'loose.wav').catch((error) => noes.add(error.message))
+  assert.deepEqual([...noes], ['There is no such audio file on this computer'])
+  await press('take')
+  await until(() => companion.sample(packs.id, 'loose.wav').then(() => false, () => true))
+  await assert.rejects(buried.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
+  await assert.rejects(companion.samples(packs.id, nobody), /Choose this folder again/)
+  rmSync(near, { recursive: true })
+  step(`a chosen folder is listed and read, nothing beside it is (links tried: ${links.length}), and it can be taken back`)
 }
-assert.ok(companion.folders)
-const stranger3 = await connectCompanion({ Socket: page })
-await assert.rejects(stranger3.chooseFolder(), /not paired/)
-stranger3.end()
-const [nothing, second2] = await Promise.all([companion.chooseFolder(), assert.rejects(companion.chooseFolder(), /already asking/), press('cancel')])
-assert.deepEqual([nothing, second2], [undefined, undefined])
-const [packs] = await Promise.all([companion.chooseFolder(), press(system.native(`${nearShown}/Packs`))])
-assert.equal(packs.name, 'Packs')
-assert.match(packs.id, /^[0-9a-f]{32}$/)
-const listed = []
-await companion.samples(packs.id, (paths) => listed.push(...paths))
-assert.deepEqual(listed.filter((path) => path !== 'link.wav').sort(), ['fake.wav', 'loose.wav', 'Ünï (1)/Deep/{kick}  1.WAV'])
-const buried = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
-assert.ok(wave.equals(Buffer.from(await buried.arrayBuffer())))
-const noes = new Set()
-for (const path of ['../outside.wav', '../Packs 2/other.wav', 'Ünï (1)/../loose.wav', `${nearShown}/outside.wav`, '/outside.wav', '//127.0.0.1/c$/x.wav', 'notes.txt', 'fake.wav', 'none.wav', '', ...links])
-  await companion.sample(packs.id, path).then(() => assert.fail(`${path} was read`), (error) => noes.add(error.message))
-await companion.sample('0'.repeat(32), 'loose.wav').catch((error) => noes.add(error.message))
-assert.deepEqual([...noes], ['There is no such audio file on this computer'])
-await press('take')
-await until(() => companion.sample(packs.id, 'loose.wav').then(() => false, () => true))
-await assert.rejects(buried.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
-await assert.rejects(companion.samples(packs.id, nobody), /Choose this folder again/)
-rmSync(near, { recursive: true })
-step(`a chosen folder is listed and read, nothing beside it is (links tried: ${links.length}), and it can be taken back`)
 
 // ---- Plugins
 const list = await until(async () => {
@@ -456,11 +459,13 @@ guesser.end()
 step('five wrong codes end pairing for a while')
 
 // ---- Started by its address, as the page does it, with words behind it that must not matter
-await system.quit(exe)
-await until(async () => !(await connectCompanion({ Socket: page })))
-await system.visit('bloodline-companion:--helper')
-const again = await until(() => connectCompanion({ Socket: page }))
-again.end()
-await system.quit(exe)
-step('the address that it registers starts it')
+if (system.visit) {
+  await system.quit(exe)
+  await until(async () => !(await connectCompanion({ Socket: page })))
+  await system.visit('bloodline-companion:--helper')
+  const again = await until(() => connectCompanion({ Socket: page }))
+  again.end()
+  await system.quit(exe)
+  step('the address that it registers starts it')
+}
 process.exit()
