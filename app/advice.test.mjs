@@ -74,3 +74,28 @@ test('a song with every mix fault reports where, how much and what to try', asyn
   assert.equal(rows.find((r) => r.title === 'Tracks share a frequency range').other, 3)
   assert.ok(rows.every((r) => r.id !== 10))
 })
+
+test('a sampler and a late clip in a group are checked before the group fader', async () => {
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 8, 1, 3, 1, 13, 1, 0, 1, 1, 1, 1, 0, 0, 0,
+    12, 0.5, 0, 1, 1, 3, // group, half gain
+    16, 1, 0, 1, 0, 0,
+    18, 1, 0, 1, 0, 0,
+    20, 1, 1, 102, 13, 1, // sampler on track 16
+    60, 0, 0, 1, 0, 0, 0.01, 0, 0.5, 1, 0.05, 1, 1, 19,
+    2, 23, 1, 0, 1, 1, 0, 0, 1, // clip on track 18, starting at one second
+    0, 1, 0, 0, 2, 60, 1, // one note on track 16
+  ])
+  function sample(id) {
+    const data = new Float32Array(rate * 2)
+    if (id === 19) {
+      for (let i = 0; i < data.length; i++) data[i] = 0.1 * Math.sin(2 * Math.PI * 50 * i / rate)
+    } else if (id === 23) data[123] = 1.3
+    return { rate, channels: [data] }
+  }
+  const bytes = await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })
+  const rows = JSON.parse(new TextDecoder().decode(bytes))
+  assert.ok(rows.some((r) => r.id === 16 && r.title === 'Mains hum'))
+  assert.ok(rows.some((r) => r.id === 18 && r.title === 'Clipping' && r.at === 1 + 123 / rate))
+  assert.ok(!rows.some((r) => r.id === 0 && r.title === 'Clipping'))
+})
