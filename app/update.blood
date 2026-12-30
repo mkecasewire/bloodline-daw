@@ -31,10 +31,12 @@ priv const PLUGIN_WINDOW: u32 = 48
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m.menu is .Versions && m.versions.busy { return cmds }
     let detail = m.detail_h()
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .Version { action } => m.version(move action)
         .Filter { change } => {
             let _ = m.filter.apply_change(change)
             m.files_of = .None
@@ -129,6 +131,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     match move msg {
+        .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
             if menu is .Track { id } { choose_track(mut m, id) }
@@ -391,7 +394,7 @@ priv fn stop(mut m: Model, at: f64) {
     m.place(at, false)
 }
 
-// Asks first when there is something to lose: replacing a project cannot be undone.
+// Replacement clears the undo stack. Earlier versions are kept separately.
 priv fn replace(mut m: Model, demo: bool) {
     if m.song.project().tracks.is_empty() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
 }
