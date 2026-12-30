@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { createAudio, loadEngine } from './audio.js'
+import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -60,6 +60,7 @@ const EFFECT = {
   tuner: 90,
   trimClip: 100,
   guide: 136,
+  launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
   finish: 148,
@@ -202,6 +203,9 @@ try {
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
   }
   ui = opened
+  // The host gives a control the keyboard only while the page's focus is inside the surface.
+  if (document.activeElement === document.body) surface.focus({ preventScroll: true })
+  if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
 } catch (error) {
@@ -312,6 +316,8 @@ function perform(effect, argument) {
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.guide: return openGuide()
+    case EFFECT.launch:
+      return settle(launch())
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.addIdea: return ideas.add(enqueue)
@@ -352,6 +358,18 @@ function perform(effect, argument) {
       pluginTracks.show(argument)
       return settle(plugins.find())
   }
+}
+
+/** Passes the app's oldest launch to the engine and the engine's answer to the app. */
+async function launch() {
+  const { exports, handle } = ui
+  const request = pull(exports, Float64Array, (ptr, length) => exports.app_launch(handle, ptr, length))
+  if (!request.length) return
+  const [action, id, grid, expected, at] = request
+  const name = (names, number) => Object.keys(names).find((key) => names[key] === number)
+  const { code } = await audio.launch({ action: name(LAUNCHES, action), id, grid: name(LAUNCH_GRIDS, grid), expected, at })
+  exports.app_launched(handle, code)
+  ui.wake()
 }
 
 /** Reports what goes wrong in work that nothing waits for. */
@@ -483,12 +501,13 @@ function saveNow() {
   })
 }
 
-function onState({ position, playing, peaks, measured }) {
+function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
   if (!ui) return
   songPosition = position
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (measured) showMeasured(0, measured)
   ui.wake()
 }

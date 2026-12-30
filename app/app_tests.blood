@@ -685,7 +685,7 @@ test "pressing Tap counts once, and a series is one undo step" {
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
-    let widths: [f64; 14] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1234.0, 1235.0, 1304.0, 1305.0, 1364.0, 1365.0, 1440.0]
+    let widths: [f64; 16] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1109.0, 1110.0, 1294.0, 1295.0, 1364.0, 1365.0, 1424.0, 1425.0, 1440.0]
     for w in widths {
         for name in ["A", "A long project name that is cut off"] {
             let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
@@ -710,7 +710,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 415.0
+    let grid = r.m.w - 475.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)

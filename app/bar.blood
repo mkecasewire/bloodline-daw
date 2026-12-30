@@ -3,15 +3,17 @@ namespace app;
 
 /// Below these widths the bar leaves out, in turn: the program's name, the buttons for import and export (both are in
 /// the project menu too), and "Saved" with the Follow button.
-pub const BAR_FULL: f64 = 1305.0
-priv const BAR_FILES: f64 = 1235.0
+pub const BAR_FULL: f64 = 1365.0
+priv const BAR_FILES: f64 = 1295.0
 priv const BAR_EXTRAS: f64 = 995.0
 /// Below this width the mixer is only in the project menu and on the M key.
 priv const BAR_MIXER: f64 = 1050.0
+/// Below this width the launcher is only in the project menu and on the G key.
+priv const BAR_LAUNCH: f64 = 1110.0
 /// Below this width the preferences are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 865.0
 // Below this width a long project name is cut sooner.
-priv const BAR_NAME: f64 = 1365.0
+priv const BAR_NAME: f64 = 1425.0
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -105,16 +107,20 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
 
 priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-        group(mut v, "grid") { mut v =>
+        if m.launch.open { draw_start(mut v, m) } else { group(mut v, "grid") { mut v =>
             v.stack("size", ui.Box { w: px(98.0), h: px(22.0) }) { mut v =>
                 menu_button(mut v, "menu", "Grid", grid_name(m.grid), 98.0, .Grid, m.menu)
             }
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
-        }
+        } }
         if m.w >= BAR_FILES {
             button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
             button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
+        }
+        if m.w >= BAR_LAUNCH {
+            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, 50.0, 24.0, false, Msg.Launcher { act: .Toggle })
+            v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.w >= BAR_MIXER {
             button(mut v, "mixer", "Mixer", if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
@@ -136,7 +142,9 @@ priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
 }
 
 /// The width of the group on the right.
-pub fn tools_w(m: Model) -> f64 { (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 34.0 } else { 0.0 } }
+pub fn tools_w(m: Model) -> f64 {
+    (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 34.0 } else { 0.0 }
+}
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {

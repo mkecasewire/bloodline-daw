@@ -272,7 +272,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
-        .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
+        .Tempo => if m.change_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
         _ => ()
     }
 }
@@ -425,7 +425,7 @@ priv fn release(mut m: Model, t: Touch) {
         m.song.commit()
         m.prune()
         m.clamp_view()
-        if d.grab is .File { .. } { m.reveal_picked() }
+        if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
         return
     }
     m.song.cancel()
@@ -499,6 +499,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
         .Send { track, to } => m.song.set_send(track, to, value)
+        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }
 
@@ -512,6 +513,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Volume { id } => if m.song.track(id) is .Some(t) { t.gain } else { 1.0 }
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
         .Send { track, to } => m.send(track, to) ?? 0.0
+        .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
     }
 }
 

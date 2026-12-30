@@ -308,9 +308,9 @@ const HELD_CURSORS = { grab: 'grabbing' }
 
 // Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
 // Ctrl also matches Cmd on a Mac.
-const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
+const NAMED_KEYS = { ' ': 32, Home: 63273, End: 63275, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
-const PLAIN_LETTERS = new Set(['w', 'd', 'v'])
+const PLAIN_LETTERS = new Set(['w', 'd', 'v', 'g', 'm'])
 const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
