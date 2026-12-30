@@ -24,6 +24,8 @@ You can also choose just the `Samples` folder of the project. If the set names n
 lie at the right place in it and are as long as they were, as long as most of them are there. The list after the import names them.
 
 A large folder can take a while. The window counts the files, and **Stop looking** goes on with what was found so far.
+Only files that are there under their old name can be found. If a set points to a drive that you no longer have, look for a
+backup of that drive.
 
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
 project first, so that one folder is enough.
