@@ -112,6 +112,14 @@ test "wheels and the pedal inside a note clip stay with its notes" {
     let .Some(list) = s.clip_notes(s.project().clips[0].id) else { assert false; return }
     assert [n.length for n in list] == [2.0, 0.5, 1.0]
 
+    // Points of the pedal beyond the end of the clip, and beyond its loop, change nothing: the notes are held to that end.
+    let late = drawn_in("166", [("0", "127"), ("5", "127"), ("6", "0")])
+    for (end, loop_end, beats) in [("4", "0", 4.0f64), ("2", "2", 2.0)] {
+        let (s, _) = imported(played_set("0", end, "0", loop_end, ["0"], late, ""))?
+        let .Some(list) = s.clip_notes(s.project().clips[0].id) else { assert false; return }
+        assert [n.length for n in list] == [beats]
+    }
+
     // Out of range, and the pressure of keys, which nothing here follows.
     for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "64")] {
         let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], drawn_in(id, [("0", "0"), ("1", value.clone())]), ""))?
