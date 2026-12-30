@@ -1,0 +1,67 @@
+/// The last step in an export. All internal levels are in units of one integer step.
+namespace convert
+
+/// Plain rounding, triangular dither, or triangular dither with first-order noise shaping.
+@derive(Copy, Eq, Show)
+pub enum DitherMode { Round, Triangular, Shaped }
+
+priv struct Channel {
+    rng: std.rand.Rng
+    error: f64 = 0.0
+}
+
+/// The random streams and feedback carried from one piece to the next.
+pub struct Dither {
+    priv peak: f64
+    priv mode: DitherMode
+    priv left: Channel
+    priv right: Channel
+}
+
+/// Starts a 16 or 24-bit export. Shaping falls back to triangular except at 16 bits and 44.1 or 48 kHz.
+pub fn Dither.new(rate: u32, bits: u32, mode: DitherMode, seed: u64) -> Option<Dither> {
+    if rate < 8000 || rate > 192000 || (bits != 16 && bits != 24) { return .None }
+    let shape = bits == 16 && (rate == 44100 || rate == 48000)
+    .Some(Dither {
+        peak: if bits == 16 { 32767.0 } else { 8388607.0 }
+        mode: if mode is .Shaped && !shape { .Triangular } else { mode }
+        left: Channel { rng: std.rand.seeded(seed) }
+        right: Channel { rng: std.rand.seeded(seed ^ 0x8000000000000000u64) }
+    })
+}
+
+/// Returns the number of frames outside full scale. Use empty right slices for mono.
+/// Each output must fit its input exactly. Bad lengths leave the outputs and state untouched.
+pub fn Dither.process(mut d: Dither, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> Option<u64> {
+    if out_l.len() != left.len() || out_r.len() != right.len() || (right.len() != 0 && right.len() != left.len()) {
+        return .None
+    }
+    let limited = 0u64
+    for i in 0..left.len() {
+        let l = if left[i].is_finite() { left[i].to_f64() } else { 0.0 }
+        let r = if right.len() > 0 && right[i].is_finite() { right[i].to_f64() } else { 0.0 }
+        if std.f64.abs(l) > 1.0 || std.f64.abs(r) > 1.0 { limited += 1 }
+        out_l[i] = d.left.quantise(l, d.peak, d.mode)
+        if right.len() > 0 { out_r[i] = d.right.quantise(r, d.peak, d.mode) }
+    }
+    .Some(limited)
+}
+
+priv fn Channel.quantise(mut c: Channel, sample: f64, peak: f64, mode: DitherMode) -> i32 {
+    let level = std.f64.clamp(sample, -1.0, 1.0) * peak
+    // Math.round in web/wav.js sends negative ties towards zero.
+    if mode is .Round { return std.f64.floor(level + 0.5).to_i32() }
+    // Advance even over silence so each frame has its own pair of draws.
+    let a = c.rng.unit()
+    let noise = a - c.rng.unit()
+    if level == 0.0 {
+        c.error = 0.0
+        return 0
+    }
+    // Zölzer, Digital Audio Signal Processing, 2nd ed., Fig. 2.31.
+    // Feed back the error before saturation, bounded by 1 step of dither plus half a step of rounding.
+    let target = level - c.error
+    let rounded = std.f64.floor(target + noise + 0.5)
+    if mode is .Shaped { c.error = rounded - target }
+    std.f64.clamp(rounded, -peak, peak).to_i32()
+}

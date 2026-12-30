@@ -1,0 +1,6 @@
+/// Edits that make a new recording from an old one: reverse, fade, trim, join.
+Package {
+    name: "edits"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
