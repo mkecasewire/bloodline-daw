@@ -93,7 +93,16 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.COMPRESSOR => [(COMP_THRESHOLD, -30.0), (COMP_ATTACK, 1.0), (COMP_MAKEUP, 6.0), (COMP_MIX, 80.0)]
         catalog.DELAY => [(DELAY_TIME, 0.013), (DELAY_FEEDBACK, 80.0), (DELAY_PING_PONG, 1.0), (DELAY_MIX, 50.0)]
         catalog.REVERB => [(REVERB_SIZE, 50.0), (REVERB_DECAY, 3.0), (REVERB_MIX, 60.0)]
-        _ => [(LIMIT_CEILING, -12.0), (LIMIT_RELEASE, 20.0)]
+        catalog.LIMITER => [(LIMIT_CEILING, -12.0), (LIMIT_RELEASE, 20.0)]
+        catalog.SATURATOR => [(SAT_CURVE, SAT_TUBE.to_f64()), (SAT_DRIVE, 18.0), (SAT_TONE, 6000.0), (SAT_OUTPUT, -3.0), (SAT_MIX, 80.0)]
+        catalog.CHORUS => [(CHORUS_RATE, 2.0), (CHORUS_DEPTH, 80.0), (CHORUS_FEEDBACK, 60.0), (CHORUS_SPREAD, 80.0), (CHORUS_MIX, 50.0)]
+        catalog.FLANGER => [(FLANGER_RATE, 1.5), (FLANGER_DEPTH, 85.0), (FLANGER_FEEDBACK, 75.0), (FLANGER_SPREAD, 75.0), (FLANGER_MIX, 50.0)]
+        catalog.PHASER => [(PHASER_RATE, 1.5), (PHASER_DEPTH, 80.0), (PHASER_FEEDBACK, 65.0), (PHASER_SPREAD, 75.0), (PHASER_CENTER, 800.0), (PHASER_STAGES, PHASER_6.to_f64()), (PHASER_MIX, 50.0)]
+        catalog.BITCRUSHER => [(CRUSH_BITS, 6.0), (CRUSH_RATE, 4000.0), (CRUSH_MIX, 80.0)]
+        catalog.GATE => [(GATE_THRESHOLD, -5.0), (GATE_RATIO, 3.0), (GATE_FLOOR, -18.0), (GATE_ATTACK, 1.0), (GATE_HOLD, 20.0), (GATE_RELEASE, 80.0), (GATE_HYSTERESIS, 3.0)]
+        catalog.DE_ESSER => [(DE_ESS_FREQ, 5000.0), (DE_ESS_THRESHOLD, -24.0), (DE_ESS_RANGE, 12.0)]
+        catalog.STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
+        _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
 
@@ -104,6 +113,15 @@ test "the kinds and their parameters keep their numbers" {
         "3 Delay: Time s, Feedback %, Low cut Hz, High cut Hz, Ping-pong, Mix %",
         "4 Reverb: Size %, Decay s, Pre-delay ms, Damping %, Low cut Hz, Mix %",
         "5 Limiter: Ceiling dB, Release ms",
+        "6 Saturator: Curve, Drive dB, Tone Hz, Output dB, Mix %",
+        "7 Chorus: Sync, Rate Hz, Beats beats, Depth %, Feedback %, Spread %, Mix %",
+        "8 Flanger: Sync, Rate Hz, Beats beats, Depth %, Feedback %, Spread %, Mix %",
+        "9 Phaser: Sync, Rate Hz, Beats beats, Depth %, Feedback %, Spread %, Center Hz, Stages, Mix %",
+        "10 Bitcrusher: Bits bits, Sample rate Hz, Mix %",
+        "11 Gate: Threshold dB, Ratio, Floor dB, Attack ms, Hold ms, Release ms, Hysteresis dB",
+        "12 De-esser: Frequency Hz, Threshold dB, Range dB, Listen",
+        "13 Stereo tool: Width %, Balance %, Mono below Hz, Invert left, Invert right",
+        "14 Transient shaper: Attack %, Sustain %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -120,7 +138,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 6, std.u32.MAX] {
+    for unknown in [0u32, 15, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -216,6 +234,9 @@ test "the result does not depend on the block size" {
 @budget(max_heap_allocs: 0)
 priv fn work_without_heap(mut d: Device, list: [catalog.Param], mut left: [f32], mut right: [f32]) {
     for round in 0..3u64 {
+        assert d.set_tempo(if round == 0 { MIN_BPM } else if round == 1 { MAX_BPM } else { DEFAULT_BPM })
+        assert !d.set_tempo(std.f64.NAN)
+        assert !d.set_tempo(5.0)
         for i in 0..list.len() {
             let p = list[i]
             assert d.set(i.to_u32(), if round == 0 { p.min } else if round == 1 { p.max } else { p.default })
@@ -245,7 +266,11 @@ test "neutral settings return the input unchanged" {
     input[100] = std.f32.MAX
     input[101] = -std.f32.MAX
     input[200] = 1.0e-30
-    let cases: Vec<(u32, u32)> = [(COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32())]
+    let cases: Vec<(u32, u32)> = [
+        (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
+        (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()),
+    ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
         assert d.set(c.1, 0.0)
@@ -262,12 +287,52 @@ test "neutral settings return the input unchanged" {
         assert l == input
         assert r == input
     }
+    // Gate at Ratio 1 or Floor 0, De-esser at Range 0, Stereo tool and Transient shaper at defaults.
+    for s in [(GATE_RATIO, 1.0f64), (GATE_FLOOR, 0.0)] {
+        let d = device(GATE, RATE, lively(GATE))
+        assert d.set(s.0.to_u32(), s.1)
+        let (l, r) = both(mut d, input)
+        assert l == input
+        assert r == input
+    }
+    let de = device(DE_ESSER, RATE, lively(DE_ESSER))
+    assert de.set(DE_ESS_RANGE.to_u32(), 0.0)
+    let (dl, dr) = both(mut de, input)
+    assert dl == input
+    assert dr == input
+    for kind in [STEREO_TOOL, TRANSIENT_SHAPER] {
+        let d = device(kind, RATE, [])
+        let (l, r) = both(mut d, input)
+        assert l == input
+        assert r == input
+    }
+    // Saturator has constant 19-frame linear-phase latency; at Mix 0 it returns exact delayed input.
+    let sat = device(SATURATOR, RATE, lively(SATURATOR))
+    assert sat.set(SAT_MIX.to_u32(), 0.0)
+    let late = sat.latency().to_u64()
+    assert late == 19
+    let (sl, sr) = both(mut sat, input)
+    assert peak(sl[0..late]) == 0.0
+    assert peak(sr[0..late]) == 0.0
+    assert sl[late..input.len()] == input[0..input.len() - late]
+    assert sr[late..input.len()] == input[0..input.len() - late]
+    // Latency contract across all kinds.
+    for kind in KINDS {
+        let d = device(kind, RATE, [])
+        if kind == LIMITER {
+            assert d.latency() > 0
+        } else if kind == SATURATOR {
+            assert d.latency() == 19
+        } else {
+            assert d.latency() == 0
+        }
+    }
 }
 
 test "a mix turned to 0 while playing ends up exactly dry" {
-    for kind in [COMPRESSOR, DELAY, REVERB] {
+    let input = noise(4000, 0.5, 4)
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER] {
         let d = device(kind, RATE, lively(kind))
-        let input = noise(4000, 0.5, 4)
         let _ = both(mut d, input)
         assert d.set(params(kind).len().to_u32() - 1, 0.0)
         let (l, r) = both(mut d, input)
@@ -275,6 +340,14 @@ test "a mix turned to 0 while playing ends up exactly dry" {
         assert l[1000..4000] == input[1000..4000]
         assert r[1000..4000] == input[1000..4000]
     }
+    let sat = device(SATURATOR, RATE, lively(SATURATOR))
+    let late = sat.latency().to_u64()
+    let _ = both(mut sat, input)
+    assert sat.set(SAT_MIX.to_u32(), 0.0)
+    let (sl, sr) = both(mut sat, input)
+    assert sl[late..500] != input[0..500 - late]
+    assert sl[1020..4000] == input[1020 - late..4000 - late]
+    assert sr[1020..4000] == input[1020 - late..4000 - late]
 }
 
 test "reset makes a device like new, with its settings" {
@@ -335,7 +408,18 @@ priv fn bound(kind: u32) -> f32 {
         // 1 / (1 - 0.95) if every echo adds up in step.
         catalog.DELAY => 20.0
         catalog.REVERB => 8.0
-        _ => 1.0
+        catalog.LIMITER => 1.0
+        // +12 dB output (3.98x) with oversampling overshoot.
+        catalog.SATURATOR => 8.0
+        catalog.CHORUS => 20.0
+        catalog.FLANGER => 30.0
+        catalog.PHASER => 50.0
+        catalog.BITCRUSHER => 2.0
+        catalog.GATE => 1.0
+        catalog.DE_ESSER => 4.0
+        catalog.STEREO_TOOL => 6.0
+        // +18 dB maximum attack/sustain boost.
+        _ => 8.0
     }
 }
 
@@ -346,6 +430,12 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.EQUALISER => 20.0
         catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
         catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
+        catalog.SATURATOR => 0.35
+        catalog.CHORUS => 0.5 + 0.017 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[CHORUS_FEEDBACK]) / 100.0)))
+        catalog.FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
+        catalog.PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
+        catalog.DE_ESSER => 0.1
+        catalog.STEREO_TOOL => 0.5
         _ => 0.01
     }
 }
@@ -406,6 +496,15 @@ test "long random movement stays bounded: compressor" (seed: u64) { wander(COMPR
 test "long random movement stays bounded: delay" (seed: u64) { wander(DELAY, seed) }
 test "long random movement stays bounded: reverb" (seed: u64) { wander(REVERB, seed) }
 test "long random movement stays bounded: limiter" (seed: u64) { wander(LIMITER, seed) }
+test "long random movement stays bounded: saturator" (seed: u64) { wander(SATURATOR, seed) }
+test "long random movement stays bounded: chorus" (seed: u64) { wander(CHORUS, seed) }
+test "long random movement stays bounded: flanger" (seed: u64) { wander(FLANGER, seed) }
+test "long random movement stays bounded: phaser" (seed: u64) { wander(PHASER, seed) }
+test "long random movement stays bounded: bitcrusher" (seed: u64) { wander(BITCRUSHER, seed) }
+test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed) }
+test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
+test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
+test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {
@@ -416,7 +515,11 @@ priv fn sharpest(xs: [f32]) -> f32 {
 
 test "no parameter clicks when it jumps across its range while a tone plays" {
     let tone = sine(48_000, 110.0, 0.5, 48_000.0)
-    for kind in KINDS {
+    let smooth_kinds = [
+        EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
+        CHORUS, FLANGER, PHASER, GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER,
+    ]
+    for kind in smooth_kinds {
         let list = params(kind)
         for i in 0..list.len() {
             for up in [true, false] {
@@ -434,6 +537,144 @@ test "no parameter clicks when it jumps across its range while a tone plays" {
                 // 44 dB below the tone; with jumps instead of glides this reaches 0.01 to 0.9.
                 assert corner < 0.006
             }
+        }
+    }
+}
+
+test "saturator and bitcrusher glide without clicks" {
+    let dc: Vec<f32> = Vec.filled(48_000, 0.25)
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    // Every Saturator parameter glides smoothly on steady DC with zero step.
+    let sat_params = params(SATURATOR)
+    for i in 0..sat_params.len() {
+        let p = sat_params[i]
+        for up in [true, false] {
+            let d = device(SATURATOR, RATE, lively(SATURATOR))
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let left = dc.clone()
+            let right = dc.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.25)
+            let corner = std.num.max(sharpest(left[23_000..30_000]), sharpest(right[23_000..30_000])) / level
+            assert corner < 0.006
+        }
+    }
+    // On a 110 Hz tone, Saturator jumps add no click beyond steady-state harmonic curvature.
+    for i in 0..sat_params.len() {
+        let p = sat_params[i]
+        let s_lo = device(SATURATOR, RATE, lively(SATURATOR))
+        assert s_lo.set(i.to_u32(), p.min)
+        let (lo_l, _) = both(mut s_lo, tone)
+        let s_hi = device(SATURATOR, RATE, lively(SATURATOR))
+        assert s_hi.set(i.to_u32(), p.max)
+        let (hi_l, _) = both(mut s_hi, tone)
+        let steady = std.num.max(sharpest(lo_l[23_000..30_000]), sharpest(hi_l[23_000..30_000]))
+        for up in [true, false] {
+            let d = device(SATURATOR, RATE, lively(SATURATOR))
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.5)
+            let corner = std.num.max(sharpest(left[23_000..30_000]), sharpest(right[23_000..30_000]))
+            assert corner <= steady + 0.006 * level
+        }
+    }
+    // Bitcrusher Mix and Sample rate glide smoothly on steady DC; Mix glides cleanly on a tone; Bits/Rate add no pop beyond steady steps.
+    let crush_params = params(BITCRUSHER)
+    for i in [CRUSH_RATE, CRUSH_MIX] {
+        let p = crush_params[i]
+        for up in [true, false] {
+            let d = device(BITCRUSHER, RATE, lively(BITCRUSHER))
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let left = dc.clone()
+            let right = dc.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.25)
+            let corner = std.num.max(sharpest(left[23_000..30_000]), sharpest(right[23_000..30_000])) / level
+            assert corner < 0.006
+        }
+    }
+    for i in 0..crush_params.len() {
+        let p = crush_params[i]
+        let s_lo = device(BITCRUSHER, RATE, lively(BITCRUSHER))
+        assert s_lo.set(i.to_u32(), p.min)
+        let (lo_l, _) = both(mut s_lo, tone)
+        let s_hi = device(BITCRUSHER, RATE, lively(BITCRUSHER))
+        assert s_hi.set(i.to_u32(), p.max)
+        let (hi_l, _) = both(mut s_hi, tone)
+        let steady = std.num.max(sharpest(lo_l[23_000..30_000]), sharpest(hi_l[23_000..30_000]))
+        for up in [true, false] {
+            let d = device(BITCRUSHER, RATE, lively(BITCRUSHER))
+            assert d.set(i.to_u32(), if up { p.min } else { p.max })
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set(i.to_u32(), if up { p.max } else { p.min })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.5)
+            let corner = std.num.max(sharpest(left[23_000..30_000]), sharpest(right[23_000..30_000]))
+            assert corner <= steady + 0.006 * level
+        }
+    }
+}
+
+test "set_tempo validates bpm, survives reset, and glides without clicks" {
+    let input = noise(3000, 0.7, 41)
+    let bad = [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 0.0, -120.0, MIN_BPM - 0.001, MAX_BPM + 0.001]
+    for kind in KINDS {
+        let touched = device(kind, RATE, lively(kind))
+        let plain = device(kind, RATE, lively(kind))
+        for x in bad { assert !touched.set_tempo(x) }
+        let (a, _) = both(mut touched, input)
+        let (b, _) = both(mut plain, input)
+        assert a == b
+        let valid = device(kind, RATE, [])
+        assert valid.set_tempo(MIN_BPM)
+        assert valid.set_tempo(DEFAULT_BPM)
+        assert valid.set_tempo(MAX_BPM)
+    }
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    for kind in [CHORUS, FLANGER, PHASER] {
+        // Tempo survives reset and differs from default 120 BPM.
+        let used = device(kind, RATE, lively(kind))
+        assert used.set(0, 1.0)
+        assert used.set(2, 0.5)
+        assert used.set_tempo(180.0)
+        let _ = both(mut used, noise(1000, 0.5, 42))
+        used.reset()
+        let fresh = device(kind, RATE, lively(kind))
+        assert fresh.set(0, 1.0)
+        assert fresh.set(2, 0.5)
+        assert fresh.set_tempo(180.0)
+        let default_bpm = device(kind, RATE, lively(kind))
+        assert default_bpm.set(0, 1.0)
+        assert default_bpm.set(2, 0.5)
+        let (u_l, u_r) = both(mut used, input)
+        let (f_l, f_r) = both(mut fresh, input)
+        let (d_l, _) = both(mut default_bpm, input)
+        assert u_l == f_l
+        assert u_r == f_r
+        assert u_l != d_l
+        // Jumping tempo across its full range while playing does not click.
+        for up in [true, false] {
+            let d = device(kind, RATE, lively(kind))
+            assert d.set(0, 1.0)
+            assert d.set_tempo(if up { MIN_BPM } else { MAX_BPM })
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set_tempo(if up { MAX_BPM } else { MIN_BPM })
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.5)
+            let corner = std.num.max(sharpest(left[23_000..30_000]), sharpest(right[23_000..30_000])) / level
+            assert corner < 0.006
         }
     }
 }
