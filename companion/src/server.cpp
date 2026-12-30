@@ -10,7 +10,7 @@
 #include <thread>
 
 /** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
-static const std::vector<std::string> ADDRESSES {};
+static const std::vector<std::string> ADDRESSES {"https://mkecasewire.github.io"};
 
 // ---- Random numbers and hashes
 

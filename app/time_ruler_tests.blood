@@ -1,0 +1,224 @@
+/// Tests for time ruler modes, tempo-exact ticks, jump parsing, command search jumps, and snap to whole seconds.
+namespace app;
+
+priv fn tempo_with_changes_and_glide() -> session.Tempo {
+    // 0..8 at 120 BPM (4.0 s)
+    // 8..24 linear glide from 120 BPM to 60 BPM (16 * ln(2) s)
+    // 24..32 at 60 BPM (8.0 s)
+    let pts: Vec<session.TempoPoint> = [
+        session.TempoPoint { beat: 0.0, bpm: 120.0, ramp: false },
+        session.TempoPoint { beat: 8.0, bpm: 120.0, ramp: false },
+        session.TempoPoint { beat: 24.0, bpm: 60.0, ramp: true },
+        session.TempoPoint { beat: 32.0, bpm: 180.0, ramp: false },
+    ]
+    session.Tempo.new(pts) ?? session.Tempo.steady(120.0)
+}
+
+priv fn assert_near(actual: f64, expected: f64, tol: f64) {
+    assert (actual - expected).abs() < tol
+}
+
+priv fn check_no_label_overlap(ticks: [TimeTick]) {
+    let prev_right = -std.f64.INFINITY
+    for t in ticks {
+        if t.label.is_empty() { continue }
+        let x0 = t.x + 3.0
+        let x1 = x0 + time_label_width(t.label)
+        assert x0 >= prev_right
+        prev_right = x1
+    }
+}
+
+test "time ruler beats and seconds are exact across two tempo changes and a glide" {
+    let tempo = tempo_with_changes_and_glide()
+    let meter = session.Meter.steady(4)
+    let s8 = 4.0
+    let s24 = 4.0 + 16.0 * std.f64.log1p(1.0)
+    let s32 = s24 + 8.0
+    let s38 = s32 + 2.0 // 6 beats at 180 BPM = 2.0 s
+
+    assert_near(session.beats_to_seconds(8.0, tempo), s8, 0.000001)
+    assert_near(session.beats_to_seconds(24.0, tempo), s24, 0.000001)
+    assert_near(session.beats_to_seconds(32.0, tempo), s32, 0.000001)
+    assert_near(session.beats_to_seconds(38.0, tempo), s38, 0.000001)
+
+    // Reverse conversion through parse_jump matches hand-computed beats.
+    let .Some(b8) = parse_jump("4 s", tempo, meter) else { assert false; return }
+    assert_near(b8, 8.0, 0.000001)
+    let .Some(b24) = parse_jump("${s24}s", tempo, meter) else { assert false; return }
+    assert_near(b24, 24.0, 0.0001)
+    let .Some(b32) = parse_jump("${s32} s", tempo, meter) else { assert false; return }
+    assert_near(b32, 32.0, 0.0001)
+    let .Some(b38) = parse_jump("${s38}s", tempo, meter) else { assert false; return }
+    assert_near(b38, 38.0, 0.0001)
+
+    // Ticks placed at whole seconds land at exact pixel positions for this tempo map.
+    let left = 0.0
+    let zoom = 24.0
+    let ticks = time_ruler_ticks(tempo, left, zoom, 1000.0)
+    assert !ticks.is_empty()
+    for t in ticks {
+        let expected_beat = session.seconds_to_beats(t.second, tempo)
+        assert_near(t.beat, expected_beat, 0.000001)
+        assert_near(t.x, std.f64.floor((expected_beat - left) * zoom), 0.0001)
+    }
+    check_no_label_overlap(ticks)
+}
+
+test "parse_jump accepts all valid formats and rejects bad input" {
+    let tempo = session.Tempo.steady(120.0)
+    let meter = session.Meter.steady(4)
+
+    // 120 BPM => 2 beats per second.
+    assert_near(parse_jump("2:14", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("go to 2:14", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("1:02.5", tempo, meter) ?? -1.0, 125.0, 0.0001)
+    assert_near(parse_jump("1:02,5", tempo, meter) ?? -1.0, 125.0, 0.0001)
+    assert_near(parse_jump("0:00", tempo, meter) ?? -1.0, 0.0, 0.0001)
+    assert_near(parse_jump("1:02:03", tempo, meter) ?? -1.0, 7446.0, 0.0001)
+    assert_near(parse_jump("134 s", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("134s", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("134.5s", tempo, meter) ?? -1.0, 269.0, 0.0001)
+    assert_near(parse_jump("134 sec", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("go to 134 s", tempo, meter) ?? -1.0, 268.0, 0.0001)
+    assert_near(parse_jump("bar 33", tempo, meter) ?? -1.0, 128.0, 0.0001)
+    assert_near(parse_jump("Bar 33", tempo, meter) ?? -1.0, 128.0, 0.0001)
+    assert_near(parse_jump("go to bar 33", tempo, meter) ?? -1.0, 128.0, 0.0001)
+    assert_near(parse_jump("b33", tempo, meter) ?? -1.0, 128.0, 0.0001)
+    assert_near(parse_jump("33.2", tempo, meter) ?? -1.0, 129.0, 0.0001)
+    assert_near(parse_jump("33.2.3", tempo, meter) ?? -1.0, 129.5, 0.0001)
+
+    for bad in ["", "   ", "-1", "-1:00", "-5 s", "abc", "2:99", "1:60:00", "bar 0", "bar -1", "33.9", "1:2:3:4", "999999999s", "1:02.abc", "go to "] {
+        assert parse_jump(bad, tempo, meter).is_none()
+    }
+}
+
+test "command search go to 2:14 jumps the marker without polluting history" {
+    let r = Rig.new()
+    let used_before = r.m.find.used.len()
+    r.find("go to 2:14")
+    assert !r.m.find.found.is_empty()
+    assert r.m.find.found[0].target is .Jump { .. }
+    assert r.m.find.found[0].name.contains("2:14")
+    r.key(0, 13.0)
+    assert !(r.m.menu is .Find)
+    assert_near(r.m.marker, 268.0, 0.0001)
+    assert r.m.find.used.len() == used_before
+
+    r.find("bar 33")
+    assert r.m.find.found[0].target is .Jump { .. }
+    r.key(0, 13.0)
+    assert_near(r.m.marker, 128.0, 0.0001)
+}
+
+test "position edit field moves marker on valid input and refuses invalid input" {
+    let r = Rig.new()
+    r.m.start_edit(.Position)
+    assert r.m.edit is .Some(e) && e.what is .Position
+    let field = ui.TextField {}
+    field.set("134 s")
+    r.m.edit = .Some(Edit { what: .Position, field, focused: true })
+    r.m.finish_edit()
+    assert_near(r.m.marker, 268.0, 0.0001)
+
+    let bad = ui.TextField {}
+    bad.set("2:99")
+    r.m.edit = .Some(Edit { what: .Position, field: bad, focused: true })
+    r.m.finish_edit()
+    assert_near(r.m.marker, 268.0, 0.0001)
+    assert !r.m.notice.is_empty()
+}
+
+test "time ruler labels never overlap zoomed far in, zoomed far out, or across extreme tempo jump" {
+    let jump_pts: Vec<session.TempoPoint> = [
+        session.TempoPoint { beat: 0.0, bpm: 20.0, ramp: false },
+        session.TempoPoint { beat: 4.0, bpm: 400.0, ramp: false },
+        session.TempoPoint { beat: 20.0, bpm: 40.0, ramp: true },
+        session.TempoPoint { beat: 40.0, bpm: 300.0, ramp: false },
+    ]
+    let tempo = session.Tempo.new(jump_pts) ?? session.Tempo.steady(120.0)
+    for zoom in [0.2f64, 1.0, 8.0, 24.0, 120.0, 400.0, 1000.0] {
+        let ticks = time_ruler_ticks(tempo, 0.0, zoom, 1000.0)
+        assert !ticks.is_empty()
+        check_no_label_overlap(ticks)
+    }
+    // Blocked spans (e.g. bar labels and part names in Both mode) are respected.
+    let blocked: Vec<(f64, f64)> = [(0.0, 90.0), (150.0, 240.0)]
+    let avoided = time_ruler_ticks_avoiding(tempo, 0.0, 24.0, 1000.0, blocked)
+    check_no_label_overlap(avoided)
+    for t in avoided {
+        if t.label.is_empty() { continue }
+        let x0 = t.x + 3.0
+        let x1 = x0 + time_label_width(t.label)
+        for b in blocked {
+            assert !(b.0 < x1 && b.1 > x0)
+        }
+    }
+}
+
+test "top bar renders cleanly and fits at three window widths without growing" {
+    for width in [1280.0f64, 1440.0, 1920.0] {
+        let r = Rig.new()
+        r.m.w = width
+        r.m.ruler = .Both
+        r.redraw()
+        let sig_x = r.m.w - tools_w(r.m)
+        assert sig_x > 0.0
+        assert tools_w(r.m) < width
+        // Position box length summary stays compact both with and without a selection.
+        let song_text = position_length_text(r.m)
+        assert song_text.starts_with("Song ")
+        r.m.range = .Some(Range { from: 0.0, to: 17.0, tracks: [] })
+        let sel_text = position_length_text(r.m)
+        assert sel_text.starts_with("Sel ") && sel_text.contains("Song ")
+    }
+}
+
+test "snap to whole seconds is active only while the ruler shows seconds" {
+    let r = Rig.new()
+    let tempo = tempo_with_changes_and_glide()
+    assert r.m.song.set_time([p for p in tempo.points()], [session.Signature { bar: 0, beats: 4 }])
+    r.m.snapping = true
+    r.m.grid = .Bar
+
+    // In Bars mode, 1 second grid is hidden and inactive.
+    r.m.ruler = .Bars
+    let bars_cmds = commands(r.m)
+    assert !bars_cmds.view_of().any({ c => c.name == "Grid: 1 second" })
+    r.m.snap_seconds = true
+    assert !r.m.seconds_snap_on()
+    assert_near(r.m.snapped(2.6, false), 4.0, 0.0001)
+
+    // In Time mode, 1 second grid is listed and snaps to exact whole seconds.
+    r.m.ruler = .Time
+    let time_cmds = commands(r.m)
+    assert time_cmds.view_of().any({ c => c.name == "Grid: 1 second" })
+    assert r.m.seconds_snap_on()
+    // At 120 BPM, beat 2.6 = 1.3 s -> rounds to 1.0 s = beat 2.0.
+    assert_near(r.m.snapped(2.6, false), 2.0, 0.0001)
+    // Inside glide (8..24) and after (24..32), snapping lands on a whole second.
+    let snapped_glide = r.m.snapped(15.0, false)
+    let sec_glide = session.beats_to_seconds(snapped_glide, tempo)
+    assert_near(sec_glide, std.f64.round(sec_glide), 0.0001)
+
+    // In Both mode, 1 second grid stays available and active.
+    r.m.ruler = .Both
+    let both_cmds = commands(r.m)
+    assert both_cmds.view_of().any({ c => c.name == "Grid: 1 second" })
+    assert r.m.seconds_snap_on()
+
+    // Choosing a beat grid turns snap_seconds off.
+    command(mut r.m, .SetGrid { grid: .Quarter })
+    assert !r.m.snap_seconds && !r.m.seconds_snap_on()
+}
+
+test "app_ruler_mode export round-trips valid codes and never traps on bad input" {
+    let h = open_surface(1280.0, 800.0, false)
+    assert app_ruler_mode(h, 3) == 0
+    assert app_ruler_mode(h, 1) == 1
+    assert app_ruler_mode(h, 3) == 1
+    assert app_ruler_mode(h, 2) == 2
+    assert app_ruler_mode(h, 99) == 2
+    assert app_ruler_mode(h, 0) == 0
+    assert app_ruler_mode(0, 1) == 0
+}

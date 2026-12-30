@@ -1,0 +1,323 @@
+/// Time ruler modes, tempo-exact ticks, jump parsing, and snap-to-second helpers.
+namespace app;
+
+/// What the arrangement ruler displays along its timeline.
+@derive(Copy, Eq, Show)
+pub enum RulerMode { Bars, Time, Both }
+
+/// Whether the ruler draws bar ticks and labels.
+pub fn RulerMode.shows_bars(r: RulerMode) -> bool { !(r is .Time) }
+
+/// Whether the ruler draws minute:second ticks and labels.
+pub fn RulerMode.shows_seconds(r: RulerMode) -> bool { !(r is .Bars) }
+
+/// Display name for a ruler mode.
+pub fn RulerMode.name(r: RulerMode) -> str {
+    match r {
+        .Bars => "Bars"
+        .Time => "Time"
+        .Both => "Both"
+    }
+}
+
+/// Numeric code for saving the ruler mode in browser settings.
+pub fn RulerMode.code(r: RulerMode) -> u32 {
+    match r {
+        .Bars => 0
+        .Time => 1
+        .Both => 2
+    }
+}
+
+/// Decodes a saved ruler mode code; returns `.None` for unknown values.
+pub fn ruler_from_code(code: u32) -> Option<RulerMode> {
+    match code {
+        0 => .Some(.Bars)
+        1 => .Some(.Time)
+        2 => .Some(.Both)
+        _ => .None
+    }
+}
+
+/// Gets or sets the ruler mode (0=Bars, 1=Time, 2=Both, anything else only queries). Returns 0 for an unknown handle.
+@export("app_ruler_mode")
+pub fn app_ruler_mode(handle: u64, set: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if ruler_from_code(set) is .Some(mode) {
+        s.model.ruler = mode
+        s.model.stale = true
+    }
+    s.model.ruler.code()
+}
+
+/// Whether snapping to whole seconds is currently active (only while the ruler shows seconds).
+pub fn Model.seconds_snap_on(m: Model) -> bool { m.snap_seconds && m.ruler.shows_seconds() }
+
+/// Snaps a beat to the nearest whole second using the song's tempo map, clamped to valid beats.
+pub fn snap_to_second(beat: f64, tempo: session.Tempo) -> f64 {
+    if !beat.is_finite() { return 0.0 }
+    let sec = std.f64.max(0.0, session.beats_to_seconds(std.f64.max(0.0, beat), tempo))
+    let whole = std.f64.round(sec)
+    let out = session.seconds_to_beats(whole, tempo)
+    if out.is_finite() { std.f64.clamp(out, 0.0, session.MAX_BEATS) } else { 0.0 }
+}
+
+/// One tick mark (and optional label) on the time ruler.
+pub struct TimeTick {
+    pub second: f64
+    pub beat: f64
+    pub x: f64
+    pub major: bool
+    pub label: str
+}
+
+/// Minimum pixel gap kept between consecutive ruler labels.
+priv const MIN_LABEL_GAP: f64 = 6.0
+/// Minimum average pixel spacing for labelled major time ticks.
+priv const MIN_MAJOR_PX: f64 = 72.0
+/// Minimum average pixel spacing for unlabelled minor time ticks.
+priv const MIN_MINOR_PX: f64 = 10.0
+/// Hard upper bound on emitted ticks per frame so extreme views never stall.
+priv const MAX_TIME_TICKS: u64 = 400
+/// Upper bound on accepted seconds input (24 hours).
+priv const MAX_JUMP_SECONDS: f64 = 86400.0
+
+/// Formats a time tick label; uses tenths when the major step is shorter than one second.
+pub fn time_label_text(second: f64, step: f64) -> str {
+    if step < 1.0 { clock_text(second, 1) } else { clock_text(second, 0) }
+}
+
+/// Conservative pixel width for a monospace 10.5px ruler label so labels never touch.
+pub fn time_label_width(text: str) -> f64 { text.len().to_f64() * 6.8 + 8.0 }
+
+/// Major and minor tick spacing in seconds for an average pixels-per-second density.
+pub fn time_step(px_per_sec: f64) -> (f64, f64) {
+    let pps = if px_per_sec.is_finite() && px_per_sec > 0.0 { px_per_sec } else { 1.0 }
+    let major: f64 = for s in [0.1f64, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0] {
+        if s * pps >= MIN_MAJOR_PX { break s }
+    } else {
+        let m: f64 = 3600.0
+        while m * pps < MIN_MAJOR_PX && m < MAX_JUMP_SECONDS { m *= 2.0 }
+        m
+    }
+    let minor = major
+    let sub: f64 = if major == 0.5 || major == 5.0 || major == 15.0 { 5.0 } else { 4.0 }
+    if major / sub * pps >= MIN_MINOR_PX { minor = major / sub } else if major / 2.0 * pps >= MIN_MINOR_PX { minor = major / 2.0 }
+    (major, minor)
+}
+
+/// Computes tempo-exact time ticks and non-overlapping labels across the visible view.
+pub fn time_ruler_ticks(tempo: session.Tempo, left: f64, zoom: f64, width: f64) -> Vec<TimeTick> {
+    time_ruler_ticks_avoiding(tempo, left, zoom, width, [])
+}
+
+/// Computes tempo-exact time ticks, skipping labels that would overlap any blocked `(x0, x1)` span.
+pub fn time_ruler_ticks_avoiding(tempo: session.Tempo, left: f64, zoom: f64, width: f64, blocked: [(f64, f64)]) -> Vec<TimeTick> {
+    let out: Vec<TimeTick> = []
+    if !(width > 0.0 && zoom > 0.0 && left.is_finite() && zoom.is_finite() && width.is_finite()) { return out }
+    let view_left = std.f64.max(0.0, left)
+    let view_right = std.f64.min(session.MAX_BEATS, std.f64.max(view_left, left + width / zoom))
+    let t0 = std.f64.max(0.0, session.beats_to_seconds(view_left, tempo))
+    let t1 = session.beats_to_seconds(view_right, tempo)
+    if !(t1 > t0) || !t0.is_finite() || !t1.is_finite() { return out }
+    let (major, minor) = time_step(width / std.f64.max(0.0001, t1 - t0))
+    let first_ix = std.f64.floor(t0 / minor)
+    let last_ix = std.f64.ceil(t1 / minor)
+    let span = last_ix - first_ix
+    let stride: f64 = if span > MAX_TIME_TICKS.to_f64() { std.f64.ceil(span / MAX_TIME_TICKS.to_f64()) } else { 1.0 }
+    let major_ratio = std.f64.max(1.0, std.f64.round(major / minor))
+    let last_right = -std.f64.INFINITY
+    let last_tick_x = -std.f64.INFINITY
+    let i: f64 = 0.0
+    while first_ix + i <= last_ix && out.len() < MAX_TIME_TICKS {
+        let idx = first_ix + i
+        let s = idx * minor
+        if s >= 0.0 && s.is_finite() {
+            let beat = session.seconds_to_beats(s, tempo)
+            let x = std.f64.floor((beat - left) * zoom)
+            let is_major = (idx - std.f64.round(idx / major_ratio) * major_ratio).abs() < 0.0001
+            if x >= -2.0 && x <= width + 2.0 && (is_major || x >= last_tick_x + 4.0) {
+                let label = ""
+                if is_major {
+                    let cand = time_label_text(s, major)
+                    let lw = time_label_width(cand)
+                    let x0 = x + 3.0
+                    let x1 = x0 + lw
+                    if x0 >= last_right + MIN_LABEL_GAP && !blocked.any({ b => b.0 < x1 + MIN_LABEL_GAP && b.1 > x0 - MIN_LABEL_GAP }) {
+                        label = cand
+                        last_right = x1
+                    }
+                }
+                if x >= last_tick_x + 3.0 || !label.is_empty() {
+                    out.push(TimeTick { second: s, beat, x, major: is_major, label })
+                    last_tick_x = x
+                }
+            }
+        }
+        i += stride
+    }
+    out
+}
+
+/// Parses a jump destination typed in the time field or command search.
+/// Accepts `2:14`, `1:02.5`, `1:02:03`, `134 s`, `134s`, `bar 33`, `33.2`, `33.2.3`, optionally preceded by `go to`.
+pub fn parse_jump(text: str, tempo: session.Tempo, meter: session.Meter) -> Option<f64> {
+    let s = std.text.lower(text.trim())
+    if s.is_empty() { return .None }
+    for prefix in ["go to ", "jump to ", "goto "] {
+        if s.starts_with(prefix) {
+            s = try { std.text.strip_prefix(s, prefix)? } catch { NotFound { .. } => s }
+            s = s.trim()
+            break
+        }
+    }
+    if s.is_empty() { return .None }
+    let beat = if s.contains(":") {
+        let .Some(sec) = parse_clock_seconds(s) else { return .None }
+        if sec > MAX_JUMP_SECONDS { return .None }
+        session.seconds_to_beats(sec, tempo)
+    } else if parse_seconds_unit(s) is .Some(sec) {
+        if sec > MAX_JUMP_SECONDS { return .None }
+        session.seconds_to_beats(sec, tempo)
+    } else {
+        let rest = strip_bar_prefix(s)
+        let .Some(b) = session.parse_position(rest, meter) else { return .None }
+        b
+    }
+    if beat.is_finite() && beat >= 0.0 && beat <= session.MAX_BEATS { .Some(beat) } else { .None }
+}
+
+/// Parses a command search query as a jump destination.
+pub fn parse_jump_query(text: str, tempo: session.Tempo, meter: session.Meter) -> Option<f64> {
+    parse_jump(text, tempo, meter)
+}
+
+/// Human-readable description of a jump target for command search results.
+pub fn jump_summary(beat: f64, tempo: session.Tempo, meter: session.Meter) -> str {
+    let sec = std.f64.max(0.0, session.beats_to_seconds(beat, tempo))
+    "Go to ${clock_text(sec, 1)} (bar ${ruler_label(beat, meter)})"
+}
+
+/// Moves the start marker (and playhead if playing) to `beat`, scrolling into view if needed.
+pub fn Model.jump_to(mut m: Model, beat: f64) {
+    if !beat.is_finite() { return }
+    let at = std.f64.clamp(beat, 0.0, session.MAX_BEATS)
+    m.marker = at
+    if m.clock.playing {
+        m.end_capture()
+        let sec = session.beats_to_seconds(at, m.bpm())
+        m.place(sec, true)
+        m.ask(SEEK, sec)
+    }
+    let w = m.timeline_w()
+    let x = m.x_of(at)
+    if w > 0.0 && (x < 0.0 || x >= w) {
+        m.left = std.f64.max(0.0, at - w * 0.1 / m.zoom)
+        m.follow_paused = true
+        m.clamp_view()
+    }
+    m.stale = true
+}
+
+/// Compact summary of the song length (and selected range length, if any) shown inside the top position box.
+pub fn position_length_text(m: Model) -> str {
+    let song_s = std.f64.max(0.0, session.beats_to_seconds(m.song.project().length(), m.bpm()))
+    if m.range is .Some(r) {
+        let sel_s = std.f64.max(0.0, session.beats_to_seconds(r.to, m.bpm()) - session.beats_to_seconds(r.from, m.bpm()))
+        "Sel ${clock_text(sel_s, 1)} · Song ${clock_text(song_s, 0)}"
+    } else {
+        "Song ${clock_text(song_s, 1)}"
+    }
+}
+
+/// Accessible description of the song length and selected range length.
+pub fn position_length_desc(m: Model) -> str {
+    let song_s = std.f64.max(0.0, session.beats_to_seconds(m.song.project().length(), m.bpm()))
+    if m.range is .Some(r) {
+        let sel_s = std.f64.max(0.0, session.beats_to_seconds(r.to, m.bpm()) - session.beats_to_seconds(r.from, m.bpm()))
+        "Song length ${clock_text(song_s, 1)}, selection ${clock_text(sel_s, 1)}"
+    } else {
+        "Song length ${clock_text(song_s, 1)}"
+    }
+}
+
+priv fn strip_bar_prefix(s: str) -> str {
+    for prefix in ["bar ", "bars ", "b "] {
+        if s.starts_with(prefix) {
+            return (try { std.text.strip_prefix(s, prefix)? } catch { NotFound { .. } => s }).trim()
+        }
+    }
+    if s.starts_with("bar") && s.len() > 3 {
+        let rest = try { std.text.strip_prefix(s, "bar")? } catch { NotFound { .. } => s }
+        if is_digit_start(rest) { return rest }
+    }
+    if s.starts_with("b") && s.len() > 1 {
+        let rest = try { std.text.strip_prefix(s, "b")? } catch { NotFound { .. } => s }
+        if is_digit_start(rest) { return rest }
+    }
+    s.clone()
+}
+
+priv fn is_digit_start(s: str) -> bool {
+    if s.is_empty() { return false }
+    let b = s.byte(0)
+    b >= 48 && b <= 57
+}
+
+priv fn all_digits(s: str) -> bool {
+    let n = s.len()
+    if n == 0 { return false }
+    for i in 0..n {
+        let x = s.byte(i)
+        if x < 48 || x > 57 { return false }
+    }
+    true
+}
+
+priv fn parse_clock_seconds(s: str) -> Option<f64> {
+    let parts = [p.clone() for p in s.replace(",", ".").split(":")]
+    if parts.len() != 2 && parts.len() != 3 { return .None }
+    let hours: f64 = 0.0
+    let mins_i: u64 = 0
+    let sec_part: str = ""
+    if parts.len() == 2 {
+        if !all_digits(parts[0]) { return .None }
+        mins_i = try { std.num.parse_u64(parts[0])? } catch { std.Malformed => return .None, std.Overflow => return .None }
+        sec_part = parts[1].clone()
+    } else {
+        if !all_digits(parts[0]) || !all_digits(parts[1]) { return .None }
+        let h_i = try { std.num.parse_u64(parts[0])? } catch { std.Malformed => return .None, std.Overflow => return .None }
+        mins_i = try { std.num.parse_u64(parts[1])? } catch { std.Malformed => return .None, std.Overflow => return .None }
+        if mins_i >= 60 { return .None }
+        hours = h_i.to_f64()
+        sec_part = parts[2].clone()
+    }
+    if sec_part.is_empty() { return .None }
+    let sp = [p.clone() for p in sec_part.split(".")]
+    if sp.len() > 2 || !all_digits(sp[0]) { return .None }
+    let whole_s = try { std.num.parse_u64(sp[0])? } catch { std.Malformed => return .None, std.Overflow => return .None }
+    if whole_s >= 60 { return .None }
+    let frac: f64 = 0.0
+    if sp.len() == 2 {
+        if !all_digits(sp[1]) { return .None }
+        frac = try { std.num.parse_f64("0.${sp[1]}")? } catch { std.Malformed => return .None }
+    }
+    let total = hours * 3600.0 + mins_i.to_f64() * 60.0 + whole_s.to_f64() + frac
+    if total.is_finite() && total >= 0.0 { .Some(total) } else { .None }
+}
+
+priv fn parse_seconds_unit(s: str) -> Option<f64> {
+    let body = for suffix in ["seconds", "second", "secs", "sec", "s"] {
+        if s.ends_with(suffix) {
+            break (try { std.text.strip_suffix(s, suffix)? } catch { NotFound { .. } => return .None }).trim()
+        }
+    } else {
+        return .None
+    }
+    if body.is_empty() { return .None }
+    let norm = body.replace(",", ".")
+    if !is_digit_start(norm) { return .None }
+    let val = try { std.num.parse_f64(norm)? } catch { std.Malformed => return .None }
+    if val.is_finite() && val >= 0.0 { .Some(val) } else { .None }
+}
