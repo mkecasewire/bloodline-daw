@@ -525,6 +525,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
+    /** Moves the finger on one key. See `bl_express`. */
+    express(track, pitch, bend, brightness, pressure) {
+      sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },

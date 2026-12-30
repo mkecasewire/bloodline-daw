@@ -730,6 +730,7 @@ const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
+  touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
@@ -759,6 +760,7 @@ const livePlay = createLivePlay({
   context: audio.context,
   play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
   wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
+  express: audio.express,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
@@ -769,6 +771,10 @@ const livePlay = createLivePlay({
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
+  },
+  onFinger(finger) {
+    liveTake.finger(finger)
+    lastPlayed.finger(finger)
   },
   taken: controls.takes,
   onKeys({ octave, velocity }) {
@@ -1029,7 +1035,7 @@ function update() {
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track)
+  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)

@@ -85,7 +85,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     }
     let lists: Vec<u32> = []
     for i in 0..a.notes.len() {
-        let .Some(clean) = tidy(own_curves(mut s, a.notes[i], a.curves)) else { return take_back(mut s, move before) }
+        let .Some(clean) = tidy(s.own_curves(a.notes[i], a.curves)) else { return take_back(mut s, move before) }
         let wheels = if i < a.wheels.len() && valid_wheels(a.wheels[i]) { a.wheels[i].clone() } else { Wheels {} }
         lists.push(add_list(mut s, move clean, move wheels))
     }

@@ -105,14 +105,19 @@ priv fn brought_notes(mut s: Session, from: Session, xs: [notes.Note]) -> Vec<no
     out
 }
 
-// The notes of an arrangement, whose curves are places in a list.
-priv fn own_curves(mut s: Session, xs: [notes.Note], curves: [NoteCurves]) -> Vec<notes.Note> {
+/// The same notes for this session, if their `curve` is one more than a place in a list of curves, or 0.
+pub fn Session.own_curves(mut s: Session, xs: [notes.Note], curves: [NoteCurves]) -> Vec<notes.Note> {
     let out = Vec.with_capacity<notes.Note>(xs.len())
     for n in xs {
         let i = n.curve.to_u64()
         out.push(notes.Note { curve: if i > 0 && i <= curves.len { s.keep_curves(curves[i - 1]) ?? 0 } else { 0 }, ..n })
     }
     out
+}
+
+/// Whether the instrument of a track bends each of its notes on its own. Effects on notes, plugins and hardware synths do not.
+pub fn bends_each(t: Track) -> bool {
+    t.instrument is .Some(d) && !throws_once(t) && (d.kind == catalog.SYNTH || d.kind == catalog.FM || d.kind == catalog.WAVETABLE || d.kind == catalog.SAMPLER)
 }
 
 priv fn count_points(table: Vec<KeptCurves>, xs: [notes.Note]) -> u64 {
