@@ -488,7 +488,9 @@ pub fn sound_commands(mut v: ui.View<Msg>, label: str, chain: bool, w: f64) {
 /// The button of an effect that shows its sound and opens their list.
 pub fn effect_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = m.sound_label(x)
-    value_button(mut v, "sound", "Sound of ${device_name(x)}", name, .Field, 130.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+    group(mut v, "sound") { mut v =>
+        value_button(mut v, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+    }
 }
 
 /// Draws the open menu or panel of own sounds.
@@ -498,6 +500,11 @@ pub fn draw_my_sounds(mut v: ui.View<Msg>, m: Model, view: SoundsView) {
         .Name { chain, id } => draw_sound_name(mut v, m, chain, id)
         .All => draw_all_sounds(mut v, m)
     }
+}
+
+// Painted at full width: a bold text that sizes itself loses its last letter.
+priv fn sound_heading(mut v: ui.View<Msg>, text: str, w: f64) {
+    v.stack("title", ui.Box { h: px(16.0) }) { mut v => write(mut v, text, 0.0, 0.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
 }
 
 priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) {
@@ -530,7 +537,7 @@ priv fn draw_sound_name(mut v: ui.View<Msg>, m: Model, chain: bool, id: u32) {
         else if id == 0 { "You can use it in every song in this browser." } else { "" }
     panel(mut v, m, (m.w - NAME_W) / 2.0, m.h / 3.0, NAME_W, 128.0) { mut v =>
         v.col("sound", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "title", title, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            sound_heading(mut v, title, NAME_W - 28.0)
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
             v.text_field("name", "Name of the sound", m.own.name, spec, |move change| Msg.MySound { msg: .Name { change } })
@@ -555,7 +562,7 @@ priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
     let look: Look = if picked.is_some() { .Plain } else { .Off }
     panel(mut v, m, (m.w - BOOK_W) / 2.0, std.f64.max(40.0, (m.h - BOOK_H) / 2.0), BOOK_W, BOOK_H) { mut v =>
         v.col("sounds", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-            line(mut v, "title", "My sounds", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            sound_heading(mut v, "My sounds", w)
             v.col("rows", ui.Box { h: px(ITEM_H * LIST_ROWS.to_f64()) }) { mut v =>
                 if sounds.is_empty() { write(mut v, "Open an instrument or an effect and choose Save sound… in its list of sounds.", 2.0, 5.0, w - 4.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
                 for i in page * LIST_ROWS..std.num.min(sounds.len(), (page + 1) * LIST_ROWS) { v.col_ix(i, ui.Box {}) { mut v =>

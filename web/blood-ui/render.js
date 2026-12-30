@@ -902,7 +902,7 @@ function buildStrokeBuckets(data, count, clipCount, part) {
   return { order, baseFirst, ovFirst }
 }
 
-export async function renderer(back, fail, overlay = null) {
+export async function renderer(back, fail, overlay = null, problems) { // Bloodline
   if (typeof navigator !== 'undefined' && navigator.gpu) {
     let device = null
     let destroyed = false
@@ -923,8 +923,10 @@ export async function renderer(back, fail, overlay = null) {
         if (!overlayGpu) throw Error('No WebGPU overlay context')
         overlayGpu.configure({ device, format, viewFormats: [target], alphaMode: 'premultiplied' })
       }
-      device.lost?.then?.(() => {
-        if (!destroyed) fail(Error('Graphics device lost. Reload to reconnect.'))
+      // Bloodline: register recovery first so it can read the project before host teardown.
+      const unwatch = problems?.graphics(device)
+      device.lost?.then?.(info => {
+        if (!destroyed && info?.reason !== 'destroyed') fail(Error('Graphics device lost. Reload to reconnect.'))
       })
       let overlayDirty = false
       const draw = (frame, w, h, scale, targets = null) => {
@@ -1072,6 +1074,7 @@ export async function renderer(back, fail, overlay = null) {
       const destroy = () => {
         if (destroyed) return
         destroyed = true
+        unwatch?.() // Bloodline: deliberate destruction is not a failure.
         try { overlayGpu?.unconfigure?.() } catch {}
         try { gpu.unconfigure?.() } catch {}
         try { passApi.destroy?.() } catch {}
