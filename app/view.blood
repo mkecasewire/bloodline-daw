@@ -141,7 +141,7 @@ pub fn status_text(m: Model) -> str {
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
-    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.hint() }
+    if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return if m.shows_steps() { STEPS_HINT.clone() } else { n.roll.hint() } }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click to see all of it."

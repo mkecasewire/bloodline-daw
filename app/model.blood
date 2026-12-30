@@ -386,6 +386,8 @@ pub enum Msg {
     Roll { msg: RollMsg }
     /// For step-by-step note entry; see `on_step_notes`.
     StepNotes { msg: StepNoteMsg }
+    /// For a drum clip shown as steps; see `on_step_grid`.
+    StepGrid { msg: StepGridMsg }
     /// For an automation lane; see `on_lane`.
     Lane { id: u32, msg: LaneMsg }
     /// Shows or hides the open lanes.
@@ -550,6 +552,8 @@ pub struct Model {
     pub notes: Option<NotesPanel> = .None
     /// Step-by-step note entry state for the open note editor.
     pub step_notes: StepNotesState = StepNotesState {}
+    /// The steps that can show in place of the open note editor.
+    pub step_grid: StepGrid = StepGrid {}
     pub menu: Menu
     pub listening: Listening = Listening {}
     pub check: MixCheck = MixCheck {}

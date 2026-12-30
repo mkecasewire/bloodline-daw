@@ -198,6 +198,8 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
         if m.drag.is_some() { return cmds }
         m.finish_edit()
         m.notice = ""
+        // What a command does to the notes shows only in the piano grid.
+        m.step_grid.on = false
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
@@ -238,6 +240,7 @@ priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
 pub fn Model.sync_notes(mut m: Model) {
     let before = if m.notes is .Some(n) { n.clip } else { 0 }
     m.follow_clips()
+    m.sync_steps()
     let after = if m.notes is .Some(n) { n.clip } else { 0 }
     if m.step_notes.on && (after == 0 || after != before) { m.stop_step_notes() }
     // A change of notes is heard before it is applied.
@@ -376,7 +379,7 @@ pub fn Model.wheel_notes(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u
     let end = m.h - STATUS_H
     let top = end - m.notes_h()
     if y < top || y >= end { return false }
-    m.with_notes { mut n => let _ = n.roll.wheel(x, y - top - 1.0 - TABS_H, dx, dy, mods); n.roll.place_curve() }
+    if m.shows_steps() { m.wheel_steps(dx, dy, mods) } else { m.with_notes { mut n => let _ = n.roll.wheel(x, y - top - 1.0 - TABS_H, dx, dy, mods); n.roll.place_curve() } }
     m.stale = true
     true
 }
@@ -387,6 +390,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
     let .Some(n) = m.notes else { return }
     let track = if m.song.clip(n.clip) is .Some(c) { c.track } else if m.song.cell_of(n.clip) is .Some(c) { c.track } else { return }
     let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+    let steps = m.shows_steps()
     let bg = fill(mut v, PANEL)
     v.col("notes", ui.Box { h: px(m.notes_h()), style: bg }) { mut v =>
         let rule = fill(mut v, DETAIL_RULE)
@@ -401,15 +405,16 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
                     if !n.cell { button(mut v, "clip", "Clip", .Plain, 90.0, 21.0, true, Msg.ShowClip) }
                     button(mut v, "instrument", "Instrument", .Plain, 100.0, 21.0, true, Msg.Instrument { msg: .Open { track } })
                     button(mut v, "effects", "Effects", .Plain, 90.0, 21.0, true, Msg.ShowEffects { track })
-                    button(mut v, "notes", "Notes", .On, 90.0, 21.0, true, Msg.Hover { grab: .None })
-                    v.describe(ui.SELECTABLE | ui.SELECTED, "")
+                    button(mut v, "notes", "Notes", if steps { .Plain } else { .On }, 90.0, 21.0, true, if steps { Msg.StepGrid { msg: .Show { on: false } } } else { Msg.Hover { grab: .None } })
+                    v.describe(if steps { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+                    if !n.roll.drums.is_empty() { draw_steps_tab(mut v, m) }
                 }
-                draw_step_tools(mut v, m)
+                if !steps { draw_step_tools(mut v, m) }
             }
             button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
         }
         v.on_input(|move e| { pointer(m, e, .NotesEdge) })
-        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll, !n.cell) }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => if steps { draw_step_grid(mut v, m, n.roll) } else { draw_roll(mut v, n.roll, !n.cell) } }
         if m.step_notes.on { hear_step_keys(mut v) }
     }
 }
