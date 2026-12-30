@@ -502,3 +502,43 @@ test "positions and lengths read back what they show" {
         assert parse_position(text, 4).is_none()
     }
 }
+
+test "a range cuts, and copies only what is inside it" {
+    // Clip 4 covers 2 to 6 on track 1, clip 5 covers 8 to 10 on track 1, clip 6 covers 0 to 9 on track 2.
+    // From, to, then tracks 1 and 2 after cutting, and after duplicating instead.
+    for (from, to, cut, copied) in [
+        (4.0f64, 9.0f64, ("4:2.0-4.0@1.0 7:4.0-6.0@3.0 8:8.0-9.0@1.0 5:9.0-10.0@2.0", "6:0.0-4.0@0.0 9:4.0-9.0@4.0"), ("4:2.0-6.0@1.0 5:8.0-9.0@1.0 7:9.0-11.0@3.0 8:13.0-14.0@1.0", "6:0.0-9.0@0.0 9:9.0-14.0@4.0")),
+        (2.0, 6.0, ("4:2.0-6.0@1.0 5:8.0-10.0@1.0", "6:0.0-2.0@0.0 7:2.0-6.0@2.0 8:6.0-9.0@6.0"), ("4:2.0-6.0@1.0 7:6.0-10.0@1.0", "6:0.0-6.0@0.0 8:6.0-10.0@2.0")),
+    ] {
+        for copy in [false, true] {
+            let s = range_fixture()
+            let ids = if copy { s.duplicate_range([1, 2], from, to) } else { s.split_range([1, 2], from, to) }
+            let want = if copy { copied } else { cut }
+            assert layout(s, 1) == want.0
+            assert layout(s, 2) == want.1
+            for id in ids { assert s.clip(id) is .Some(c) && c.start >= if copy { to } else { from } }
+            assert s.undo()
+            assert layout(s, 1) == "4:2.0-6.0@1.0 5:8.0-10.0@1.0" && layout(s, 2) == "6:0.0-9.0@0.0"
+        }
+    }
+}
+
+test "a range without clips, or that makes no sense, changes nothing" {
+    let s = range_fixture()
+    let rev = s.revision()
+    for (tracks, from, to) in [([3u32], 0.0f64, 9.0f64), ([1], 6.0, 8.0), ([1], 5.0, 5.0), ([1], 5.0, 3.0), ([1], -1.0, 3.0), ([1], std.f64.NAN, 3.0), ([1], 0.0, std.f64.INFINITY), ([99], 0.0, 9.0)] {
+        assert s.split_range(tracks, from, to).is_empty() && s.duplicate_range(tracks, from, to).is_empty()
+    }
+    assert s.split_range([1], 2.0, 6.0) == [4] && s.split_range([1], 0.0, 100.0).len() == 2
+    assert s.duplicate_range([1], 0.0, 60000.0).is_empty() && s.revision() == rev
+}
+
+priv fn range_fixture() -> Session {
+    let s = fixture()
+    put_clip(mut s, 1, 2.0, 6.0)
+    put_clip(mut s, 1, 8.0, 10.0)
+    add_sample(mut s, 80000)
+    let id = s.add_clip(2, 2, 0.0) ?? 0
+    s.trim_end(id, 9.0)
+    s
+}

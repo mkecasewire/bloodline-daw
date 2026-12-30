@@ -26,6 +26,10 @@ priv fn lanes_stamp(m: Model) -> u64 {
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     for id in m.picked { h = mix(h, id.to_u64()) }
+    if m.range is .Some(r) {
+        h = mix(mix(h, r.from.to_bits()), r.to.to_bits())
+        for id in r.tracks { h = mix(h, id.to_u64()) }
+    }
     h
 }
 
@@ -68,6 +72,13 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                     handle(mut v, b - HANDLE, y)
                 }
             }
+        }
+    }
+    if m.range is .Some(r) {
+        let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
+        let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
+        for row in m.top..std.num.min(p.tracks.len(), m.top + shown) {
+            if r.tracks.view_of().any({ id => id == p.tracks[row].id }) { block(mut v, from, m.row_y(row), to - from, ROW_H, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
     paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)

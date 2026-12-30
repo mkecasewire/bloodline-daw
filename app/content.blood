@@ -49,6 +49,7 @@ pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f6
     let track = target ?? m.song.add_track(name) ?? 0
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     m.picked = [id]
+    m.range = .None
     m.track = .Some(track)
     m.on_track = false
     true

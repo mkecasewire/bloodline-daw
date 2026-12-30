@@ -641,3 +641,68 @@ test "the audio list is sorted, filtered and scrolled" {
     r.m.wheel(20.0, file(3.0), 0.0, 9000.0, 0)
     assert r.m.files_top > 20 && r.m.files_top < 62
 }
+
+// The time range as from-to:tracks, or nothing.
+priv fn range(r: Rig) -> str {
+    let .Some(x) = r.m.range else { return "" }
+    "${short_number(x.from, 2)}-${short_number(x.to, 2)}:${x.tracks.len()}"
+}
+
+test "dragging over waveforms and empty lanes selects time across tracks" {
+    for (from, to, want) in [
+        ((1.1f64, 0.0f64), (2.9f64, 0.0f64), "1-3:1"),
+        ((2.9, 1.0), (1.1, 0.0), "1-3:2"),
+        ((13.0, 0.0), (20.0, 6.0), "13-20:2"),
+        ((3.0, 4.0), (6.0, 1.0), "3-6:1"),
+        ((3.0, 4.0), (6.0, 3.0), ""),
+        ((3.0, 0.0), (3.2, 1.0), ""),
+        ((2.0, 0.0), (-4.0, 0.0), "0-2:1"),
+    ] {
+        let r = Rig.new()
+        r.click(0, at(1.0), strip(0.0))
+        r.drag(0, (at(from.0), wave(from.1)), (at(to.0), wave(to.1)))
+        assert range(r) == want && r.m.picked.is_empty() && r.m.marker == 0.0
+        assert clips(r) == START && !r.m.song.in_gesture()
+    }
+}
+
+test "commands act on the selected time" {
+    // Key with its modifier, then the clips and the range.
+    for (mods, code, want, left) in [
+        (0u32, DELETE, "0:0+1 0:3+1 0:8+4 1:4+4", "1-3:2"),
+        (CTRL, 101.0, "0:0+1 0:1+2 0:3+1 0:8+4 1:4+4", "1-3:2"),
+        (CTRL, 100.0, "0:0+3 0:3+2 0:8+4 1:4+4", "3-5:2"),
+    ] {
+        let r = Rig.new()
+        r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(1.0)))
+        r.key(mods, code)
+        assert clips(r) == want && range(r) == left
+        r.key(CTRL, 122.0)
+        assert clips(r) == START
+    }
+    let r = Rig.new()
+    r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(0.0)))
+    r.key(CTRL, 108.0)
+    let p = r.m.song.project()
+    assert p.loop_on && p.loop_start == 1.0 && p.loop_end == 3.0
+    r.key(CTRL, 100.0)
+    r.key(CTRL, 100.0)
+    assert clips(r) == "0:0+3 0:3+2 0:5+2 0:8+4 1:4+4" && range(r) == "5-7:1"
+}
+
+test "a click, a clip, a track or Escape ends the time range" {
+    for way in 0..4 {
+        let r = Rig.new()
+        r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(1.0)))
+        assert range(r) == "1-3:2"
+        if way == 0 { r.click(0, at(20.0), wave(0.0)) }
+        if way == 1 { r.click(0, at(1.0), strip(0.0)) }
+        if way == 2 { r.click(0, r.m.w - HEADS_W + 60.0, head(0.0)) }
+        if way == 3 {
+            r.press(0, at(5.0), wave(0.0))
+            r.move_to(0, at(7.0), wave(0.0))
+            r.key(0, 27.0)
+        }
+        assert range(r) == ""
+    }
+}

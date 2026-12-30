@@ -154,6 +154,9 @@ pub struct Level { pub now: f64 = 0.0, pub peak: f64 = 0.0 }
 @derive(Copy)
 pub struct Dropped { x: f64, y: f64, track: u32, beat: f64 }
 
+/// A stretch of time selected on some tracks.
+pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
+
 /// Everything the interface draws from.
 pub struct Model {
     pub song: session.Session
@@ -176,6 +179,8 @@ pub struct Model {
     /// The start marker, in beats.
     pub marker: f64
     pub picked: Vec<u32>
+    /// Never together with selected clips.
+    pub range: Option<Range>
     pub track: Option<u32>
     /// The track was chosen by its header, so Delete and Duplicate act on it.
     pub on_track: bool
@@ -201,7 +206,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
     Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0, wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
-        grid: .Adaptive, snapping: true, marker: 0.0, picked: [], track: .None, on_track: false
+        grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, notice: "", dropped: .None, stale: true, effects: []
     }
@@ -217,6 +222,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
     m.picked.clear()
+    m.range = .None
     m.track = .None
     m.on_track = false
     m.drag = .None
@@ -230,10 +236,14 @@ pub fn Model.reset_view(mut m: Model) {
     m.stale = true
 }
 
-/// Drops selected clips and tracks that are gone.
+/// Drops selected clips and tracks that are gone, and the time range once there are selected clips.
 pub fn Model.prune(mut m: Model) {
     let old = std.mem.replace(mut m.picked, [])
     m.picked = [id for id in old if m.song.clip(id).is_some()]
+    if m.range is .Some(r) {
+        let tracks = [id for id in r.tracks if m.song.track(id).is_some()]
+        m.range = if m.picked.is_empty() && !m.on_track && !tracks.is_empty() { .Some(Range { from: r.from, to: r.to, tracks }) } else { .None }
+    }
     if m.track is .Some(id) && m.song.track(id).is_none() {
         m.track = .None
         m.on_track = false
