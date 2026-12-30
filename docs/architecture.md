@@ -815,17 +815,22 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 ## Importing an Ableton Live set
 
-1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
-   loop, tracks and arrangement clips from it, and lists in words what it leaves out.
+1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement and
+   the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
    those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
-3. Our clips play at their own speed, so warping and transposing are done once, during the import. A *source* is one file at
-   one map of time and pitch; each becomes a sample, made by `bl_warp` in `web/warp-worker.js` unless its map is empty. A
-   later change of tempo does not stretch these clips again.
-4. `app_live_build` replaces the project through `Session.arrange` and shows the list of what was left out.
+3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
+   file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
+   straightened once by `bl_warp` in `web/warp-worker.js`; the result has the tempo of the set, so it follows later changes
+   too. Clips that are not warped keep their speed.
+4. `app_live_build` calls `live_song` (`app/live_song.blood`), which makes a `session.Arrangement` within the limits of a
+   project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
+   `start_over` forgets the old song, and the app shows what came in, what changed and what was left out.
 
-A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
-Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
+Groups, returns, sends, notes, and the automation of volume, pan and sends come in. Each group keeps its own level, so use
+`Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
+lengths are read as beats, a send's level as linear, and automation as straight lines; these are guesses, because the format
+is not documented. `Builder.devices` places what `live_devices` makes of a strip, as below.
 
 ### Instruments and effects of a set
 

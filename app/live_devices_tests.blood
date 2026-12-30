@@ -35,12 +35,12 @@ priv fn set_with(name: str, devices: str, envelopes: str, notes: str) -> ableton
     ableton.read(std.bytes.of_str(xml)) catch { ableton.Refused { .. } => ableton.Set {} }
 }
 
-priv fn devices_of(set: ableton.Set, ids: [u32]) -> LiveDevices {
+priv fn live_devices_of(set: ableton.Set, ids: [u32]) -> LiveDevices {
     live_devices(set, set.tracks[0].strip, set.tracks[0].note_clips, ids)
 }
 
 // The devices made from effects alone.
-priv fn effects_of(devices: str, envelopes: str) -> LiveDevices { devices_of(set_with("x", devices, envelopes, ""), []) }
+priv fn effects_of(devices: str, envelopes: str) -> LiveDevices { live_devices_of(set_with("x", devices, envelopes, ""), []) }
 
 priv fn close_to(a: f64, b: f64) -> bool { (a - b).abs() < 0.001 }
 
@@ -199,7 +199,7 @@ test "a drum rack with a choke group becomes the drum machine" {
     add_live_recordings(mut set)
     assert [f.path.clone() for f in set.files] == ["a/kick.wav", "a/closed.wav", "a/soft.wav", "a/loud.wav"] && set.sources.len() == 4
     // The second recording was not found.
-    let x = devices_of(set, [11, 0, 13, 14])
+    let x = live_devices_of(set, [11, 0, 13, 14])
     let d = x.instrument ?? new_device(catalog.LIMITER)
     assert d.kind == catalog.DRUMS && d.samples[0] == 11 && d.samples[6 * 8] == 0 && d.samples[10 * 8] == 13 && d.samples[10 * 8 + 1] == 14
     assert holds(d, 0, [6.0, -2.0, 0.1, 0.4, 0.2, 0.25, 0.5, 20000.0, 0.5, 0.0, 0.0, 1.0, 0.0])
@@ -213,7 +213,7 @@ test "more than sixteen pads: those that are played come first" {
     let pads = ""
     for key in 36..60u32 { pads.push(pad_xml("p", key, 0, simpler_xml(part_xml("$key.wav", "0", "127", ""), "", ""))) }
     let set = set_with("Drums", rack_xml("DrumGroupDevice", pads), "", "${note_xml(36, 100)}${note_xml(59, 100)}")
-    let x = devices_of(set, [])
+    let x = live_devices_of(set, [])
     assert x.key(36) == 36 && x.key(59) == 37 && told(x.left_out, "8 pads")
 }
 
@@ -221,7 +221,7 @@ test "a rack in a rack keeps its levels" {
     let inner = rack_xml("InstrumentGroupDevice", chain_xml("0.5", simpler_xml(part_xml("in.wav", "0", "127", ""), "", "")))
     let kit = rack_xml("DrumGroupDevice", pad_xml("Pad", 38, 0, inner))
     let set = set_with("Kit", rack_xml("InstrumentGroupDevice", chain_xml("0.5", "$kit${device_xml("Reverb", [], "")}")), "", note_xml(38, 100))
-    let x = devices_of(set, [])
+    let x = live_devices_of(set, [])
     let d = x.instrument ?? new_device(catalog.LIMITER)
     assert holds(d, 2 * 13 + 6, [0.25]) && x.effects.len() == 1 && x.effects[0].kind == catalog.REVERB
 }
@@ -231,8 +231,7 @@ test "Simpler becomes the sampler" {
     let more = "<Pitch>${knob_xml("TransposeKey", "3", "")}${knob_xml("TransposeFine", "25", "")}</Pitch><Filter><IsOn>${el("Manual", "true")}</IsOn><Slot><Value><SimplerFilter>${knob_xml("Freq", "800", "")}</SimplerFilter></Value></Slot></Filter><Globals>${el("IsSimpler", "true")}</Globals>"
     let set = set_with("Keys", simpler_xml(part_xml("k.wav", "0", "127", ""), sound, more), moves_xml("AttackTime", [("0", "10"), ("4", "1000")]), note_xml(60, 100))
     add_live_recordings(mut set)
-    // The first source is the note as the audio clip that it was before.
-    let x = devices_of(set, [3, 7])
+    let x = live_devices_of(set, [7])
     let d = x.instrument ?? new_device(catalog.LIMITER)
     // 3.25 semitones up: key 57 plays the recording a quarter of a semitone sharp.
     assert d.kind == catalog.SAMPLER && d.samples == [7u32] && holds(d, 0, [57.0, 25.0, 0.1, 0.5, 0.0, 0.0, 0.01, 0.01, 0.3, 0.5, 0.05, 0.0, 1.0])
@@ -245,21 +244,21 @@ test "of several recordings the one that most notes play" {
     let parts = "${part_xml("soft.wav", "0", "63", "")}${part_xml("loud.wav", "64", "127", "")}"
     let set = set_with("Keys", simpler_xml(parts, "", "").replace("OriginalSimpler", "MultiSampler"), "", "${note_xml(60, 100)}${note_xml(62, 101)}${note_xml(64, 20)}")
     add_live_recordings(mut set)
-    assert set.files.len() == 1 && set.files[0].path == "loud.wav" && told(devices_of(set, []).left_out, "1 more recording ")
+    assert set.files.len() == 1 && set.files[0].path == "loud.wav" && told(live_devices_of(set, []).left_out, "1 more recording ")
 }
 
 test "synths get a sound by the name of the track" {
     for (name, kind, want, values) in [
         ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.PIANO, 0)
     ] {
-        let x = devices_of(set_with(name, "<$kind />", "", ""), [])
+        let x = live_devices_of(set_with(name, "<$kind />", "", ""), [])
         let d = x.instrument ?? new_device(catalog.LIMITER)
         let p = catalog.preset(want, values) ?? catalog.Preset { name: "", values: [] }
         assert d.kind == want && d.params == p.values && told(x.changed, "“${p.name}”")
     }
     // Notes without an instrument that we know still sound; a track without notes stays empty.
-    assert devices_of(set_with("Lead", "", "", note_xml(60, 100)), []).instrument.is_some()
-    assert devices_of(set_with("Lead", "", "", ""), []).instrument.is_none()
+    assert live_devices_of(set_with("Lead", "", "", note_xml(60, 100)), []).instrument.is_some()
+    assert live_devices_of(set_with("Lead", "", "", ""), []).instrument.is_none()
 }
 
 test "damaged values stay inside our ranges" {
@@ -270,7 +269,7 @@ test "damaged values stay inside our ranges" {
     for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "true", "x"] {
         let all = simpler_xml(part_xml("a.wav", value, "127", el("TuneScale", value)), knob_xml("Volume", value, "$value..$value"), "<Pitch>${knob_xml("TransposeKey", value, "")}</Pitch>")
         for (kind, name) in kinds { all.push(device_xml(kind, [(name.clone(), value.clone(), "$value..$value"), ("Filter_On", "true", ""), ("BandLowOn", "true", "")], "")) }
-        let x = devices_of(set_with("x", all, "${moves_xml("Threshold", [("0", value.clone()), ("1", "1"), ("2", value.clone())])}${moves_xml("Volume", [("0", "3"), ("1", value.clone())])}", note_xml(60, 100)), [])
+        let x = live_devices_of(set_with("x", all, "${moves_xml("Threshold", [("0", value.clone()), ("1", "1"), ("2", value.clone())])}${moves_xml("Volume", [("0", "3"), ("1", value.clone())])}", note_xml(60, 100)), [])
         let devices = [d.clone() for d in x.effects]
         if x.instrument is .Some(d) { devices.push(d.clone()) }
         for d in devices {

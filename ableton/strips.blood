@@ -4,13 +4,17 @@ namespace ableton
 priv const MAX_DEVICES: u64 = 10000
 priv const MAX_PARAMS: u64 = 256
 priv const MAX_RACKS: u64 = 16
+// Live has at most 12 returns.
+priv const MAX_SEND_MOVES: u64 = 32
 
 /// A track, group, return or main track in the mixer. Unlike a `Track`'s own values, `gain` and `mute` here leave out
 /// those of the groups around it. `group` is an index into the set's `groups`. `sends` has a level for each of the set's
-/// `returns`, 0 for nothing. `volume` and `position` are the automation of `gain` and `pan`, in beats of the song.
+/// `returns`, 0 for nothing. `volume`, `position` and `send_moves` are the automation of `gain`, `pan` and `sends`, in beats
+/// of the song. `place` counts tracks and groups together in the order of the set.
 pub struct Strip {
     /// The track's own number in the file, as text, by which other devices name it.
     pub id: str = ""
+    pub place: u64 = 0
     pub name: str = ""
     pub colour: u32 = 0
     pub group: Option<u64> = .None
@@ -23,6 +27,7 @@ pub struct Strip {
     pub zones: Vec<Zone> = []
     pub volume: Vec<Point> = []
     pub position: Vec<Point> = []
+    pub send_moves: Vec<Vec<Point>> = []
 }
 
 /// A device in the order of its chain. `kind` is Live's name for it in the file, such as `Eq8`; `name` is the user's name
@@ -64,11 +69,18 @@ pub struct Chain {
 pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let mixer = r.doc.find(node, "DeviceChain/Mixer")
     let sends: Vec<f64> = []
+    let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
         if sends.len() == MAX_TRACKS { break }
         let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
         sends.push(if level > SEND_OFF { level } else { 0.0 })
+        if sends.len() > MAX_SEND_MOVES { continue }
+        let moves = r.moves(node, r.doc.child(s, "Send"), 0.0, 1.0)
+        for p in mut moves { if p.value <= SEND_OFF { p.value = 0.0 } }
+        send_moves.push(move moves)
     }
+    if r.changes(node, r.doc.find(mixer, "Speaker/AutomationTarget")) { r.switched += 1 }
+    r.strips += 1
     let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
     r.curves.clear()
     for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
@@ -78,12 +90,14 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let zones: Vec<Zone> = []
     r.zones(list, EVERY_KEY, mut zones)
     Strip {
+        place: r.strips
         id: r.doc.attr(node, "Id"), name: r.track_name(node), colour: r.colour(node), group, sends, zones
         gain: std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
         pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
         mute: r.doc.text(mixer, "Speaker/Manual") == "false", solo: r.doc.on(mixer, "SoloSink")
         devices: r.device_list(list, 0)
-        volume: r.moves(node, "Volume", 0.0, 2.0), position: r.moves(node, "Pan", -1.0, 1.0)
+        volume: r.moves(node, r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(node, r.doc.child(mixer, "Pan"), -1.0, 1.0)
+        send_moves
     }
 }
 
@@ -94,6 +108,12 @@ pub fn Reader.returns(mut r: Reader, live: u32) {
             return
         }
         r.set.returns.push(r.strip(node, .None))
+    }
+    let before = r.doc.all(r.doc.child(live, "SendsPre"), "SendPreBool")
+    for i in 0..std.num.min(before.len(), r.set.returns.len()) {
+        if r.doc.attr(before[i], "Value") == "true" {
+            r.change("Sends to “${r.set.returns[i].name}”: taken before the volume of the track in Live, and after it here.")
+        }
     }
 }
 
