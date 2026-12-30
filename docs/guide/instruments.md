@@ -49,8 +49,25 @@ silent until you choose an instrument again.
   a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
   a pulse. Compare **Felt hammers** and **Bell attack**.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
+- **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
+
+## Play winds and brass
+
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+The sounds are calculated, not recorded.
+
+- **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
+  **Velocity** says.
+- **Let a held note swell.** Press the key harder, or use a breath controller. With **Wheel** on **Breath** the modulation wheel
+  does it too. Otherwise the wheel adds vibrato. You can also draw a curve for **Breath** in [automation](automation.md).
+- **Play a line with slurs.** Set **Voices** to 1 and hold each key until the next one sounds. The player then goes to the new pitch
+  without a new start, in the time of **Slur**. With more voices you can play chords.
+- **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
+  for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
+- **Vibrato** begins after **Vibrato delay**, so short notes stay plain.
+- **Width** spreads the players of a section from side to side.
 
 ## Make a synth wide or let it move
 

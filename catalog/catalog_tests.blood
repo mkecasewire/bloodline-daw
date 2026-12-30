@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 115]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
@@ -44,6 +44,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     }
     assert preset_count(AMP) == 10 && preset_count(MULTIBAND) == 8
     assert VOCODER == 21 && takes_key(VOCODER) && preset_count(VOCODER) == 6
+    assert WINDS == 115 && param_count(WINDS) == 17 && preset_count(WINDS) == 18 && sample_count(WINDS) == 0 && kind_name(WINDS) == .Some("Winds and brass")
     assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8
 }

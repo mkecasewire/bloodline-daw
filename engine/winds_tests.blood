@@ -1,0 +1,103 @@
+/// The winds and brass in a song.
+namespace engine
+
+// A line of three connected notes for one player, then a chord for the section, with pressure that comes and goes.
+priv fn wind_words(model: u32, voices: f64) -> Vec<f64> {
+    let written: [Placed; 7] = [note(0, 2100, 57), note(2000, 4100, 60), note(4000, 6000, 64), note(8000, 12_000, 57), note(8000, 12_000, 60), note(8000, 12_000, 64), note(9000, 12_000, 69)]
+    let words = with_devices(with_notes(plan([1.0], []), written), [(9.0, 0.0, catalog.WINDS)])
+    let at = settings_at(1)
+    words[at + catalog.WINDS_MODEL.to_u64()] = model.to_f64()
+    words[at + catalog.WINDS_VOICES.to_u64()] = voices
+    words[at + catalog.WINDS_VIBRATO.to_u64()] = 0.0
+    // The lane of the pressure of track 0.
+    words[17] = 1.0
+    words[18] = 4.0
+    words.append_copy([3.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.5, 1.0, 0.75, 1.0, 0.76, 0.0])
+    words
+}
+
+priv fn wind_song(words: [f64], block: u64) -> (Vec<f32>, Vec<f32>) {
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, 16_000, block)
+}
+
+test "a song with winds is the same in every block size, so its freeze and its export are what was heard" {
+    for model in 0..3u32 {
+        for voices in [1.0f64, 8.0] {
+            let words = wind_words(model, voices)
+            let (l, r) = wind_song(words, 128)
+            assert loudest(l[1000..6000]) > 0.01 && loudest(l[9000..12_000]) > 0.01
+            // The last note has its release and is over.
+            assert silent(l[14_500..])
+            for block in [64u64, 501, 4096] {
+                let (a, b) = wind_song(words, block)
+                assert a == l && b == r
+            }
+        }
+    }
+}
+
+test "one player lands on each note of a slur, and a chord has all its notes" {
+    for model in 0..3u32 {
+        let (l, _) = wind_song(wind_words(model, 1.0), 128)
+        for (from, hz) in [(1200u64, 220.0f64), (3200, 261.626), (5200, 329.628)] { assert strength(l[from..from + 800], hz) > 0.4 * loudness(l[from..from + 800]) }
+        let (chord, _) = wind_song(wind_words(model, 8.0), 128)
+        for hz in [220.0f64, 261.626, 329.628, 440.0] { assert strength(chord[10_000..11_600], hz) > 0.15 * loudness(chord[10_000..11_600]) }
+        assert strength(chord[10_000..11_600], 300.0) < 0.1 * loudness(chord[10_000..11_600])
+    }
+}
+
+// The size of one tone in a sound, and the size of the whole.
+priv fn strength(xs: [f32], hz: f64) -> f64 {
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..xs.len() {
+        let window = 1.0 - std.f64.cos(std.f64.TAU * (i.to_f64() + 0.5) / xs.len().to_f64())
+        let turn = std.f64.TAU * hz * i.to_f64() / RATE
+        re += xs[i].to_f64() * window * std.f64.cos(turn)
+        im += xs[i].to_f64() * window * std.f64.sin(turn)
+    }
+    2.0 * std.f64.sqrt(re * re + im * im) / xs.len().to_f64()
+}
+
+priv fn loudness(xs: [f32]) -> f64 {
+    let sum = 0.0f64
+    for x in xs { sum += x.to_f64() * x.to_f64() }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+test "winds played by hand swell with the pressure and allocate nothing" {
+    for model in 0..3u32 {
+        let e = open()
+        assert e.set_plan(with_devices(plan([1.0], []), [(9.0, 0.0, catalog.WINDS)])) == PLAN_OK
+        for key in [57u32, 60, 64, 67, 69, 72, 76, 79] { press(mut e, key) }
+        assert render_without_heap(mut e, 50) == 6400
+        let soft = loudness(render(mut e, 4000, 128).0)
+        assert e.wheels(1, 0.0, 0.0, 1.0)
+        let _ = render(mut e, 400, 128)
+        assert loudness(render(mut e, 4000, 128).0) > 1.15 * soft
+        // One more key takes a voice away, also without memory.
+        press(mut e, 81)
+        assert render_without_heap(mut e, 50) == 6400 && e.voices() == 8
+    }
+}
+
+test "eight wind notes beside eight of the Synth" {
+    for kind in [catalog.SYNTH, catalog.WINDS] {
+        for model in 0..(if kind == catalog.WINDS { 3u32 } else { 1u32 }) {
+            let h = bl_open(48_000.0)
+            let words = with_devices(with_notes(plan([1.0], []), Vec.from_fn(8) { k => note(0, 16_000, 48 + 3 * k.to_u32()) }), [(9.0, 0.0, kind)])
+            if kind == catalog.WINDS { words[settings_at(1)] = model.to_f64() }
+            assert bl_plan(h, words) == PLAN_OK && bl_play(h, 0.0)
+            let left: [f32; 128] = [0.0; 128]
+            let right: [f32; 128] = [0.0; 128]
+            for _ in 0..10 { assert bl_render(h, mut left, mut right) == 128 }
+            let start = std.perf.now_ns()
+            for _ in 0..400 { assert bl_render(h, mut left, mut right) == 128 }
+            let ns_per_block = (std.perf.now_ns() - start) / 400
+            let _ = dbg("kind=$kind model=$model ns_per_128_block=$ns_per_block")
+            assert ns_per_block > 0 && loudest(left) > 0.01
+            assert bl_close(h)
+        }
+    }
+}
