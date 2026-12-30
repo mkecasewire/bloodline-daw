@@ -529,7 +529,7 @@ test "a group stays foldable at the bottom of a hundred tracks and Add a return 
     assert tracks.len() == 102 && tracks[101].kind == session.RETURN && tracks[101].name == "Return 1"
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
-    r.click_on(0, "Add track")
+    r.click_on(0, "Add audio track")
     assert r.m.song.project().tracks.len() == 102 && r.m.song.project().tracks[101].kind == session.TRACK
 }
 

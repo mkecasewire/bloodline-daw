@@ -333,7 +333,7 @@ export function shortcutCode(e) {
     return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
   }
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)
-  return mods === 4 && letter === 't' ? 116 : 0
+  return (mods & ~2) === 4 && letter === 't' ? 116 : 0
 }
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27

@@ -1,0 +1,85 @@
+/// Adding audio and instrument tracks, and what an instrument track shows before and beside its notes.
+namespace app;
+
+/// Adds an empty track and selects it. An instrument track gets the synth with its first sound, and the instrument
+/// panel opens on it. One undo step.
+pub fn Model.new_track(mut m: Model, instrument: bool) {
+    let tracks = m.song.project().tracks.view_of()
+    let name = if instrument { "Instrument ${[t.id for t in tracks if t.instrument.is_some()].len() + 1}" } else { "Track ${tracks.len() + 1}" }
+    m.song.begin()
+    let id = m.song.add_track(name) ?? 0
+    if id == 0 || (instrument && !first_sound(mut m, id)) {
+        m.song.cancel()
+        m.notice = if id == 0 { "The project is full." } else { "No room for another instrument. Remove a device first." }
+        return
+    }
+    m.song.commit()
+    // An undone track may have had the same id.
+    m.heights.remove(id)
+    choose_track(mut m, id)
+    if instrument { open_instrument(mut m, id) }
+    if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) { m.reveal_row(row) }
+}
+
+priv fn first_sound(mut m: Model, track: u32) -> bool {
+    let .Some(id) = m.song.set_instrument(track, catalog.SYNTH) else { return false }
+    let .Some(p) = catalog.preset(catalog.SYNTH, 0) else { return true }
+    for i in 0..p.values.len() { m.song.set_device_param(id, i.to_u32(), p.values[i]) }
+    true
+}
+
+/// A double click on an empty place of an instrument track: a note clip over the bar there, up to its neighbours.
+/// False anywhere else.
+pub fn Model.notes_at(mut m: Model, x: f64, y: f64) -> bool {
+    let .Some(track) = m.track_at(y) else { return false }
+    if !(m.song.track(track) is .Some(t) && t.instrument.is_some()) { return false }
+    let beat = std.f64.clamp(m.beat_at(x), 0.0, session.MAX_BEATS)
+    let bar = m.song.project().beats_per_bar.to_f64()
+    let from = std.f64.floor(beat / bar) * bar
+    for c in m.song.project().clips {
+        let end = c.end(m.bpm())
+        if c.track == track && end <= beat { from = std.f64.max(from, end) }
+    }
+    m.marker = from
+    m.new_notes(track)
+    true
+}
+
+/// The kinds of track to add, side by side.
+priv fn draw_add(mut v: ui.View<Msg>) {
+    let font = ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center)
+    v.stack("plus", ui.Box { w: px(16.0), h: px(28.0) }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
+    group(mut v, "kinds") { mut v =>
+        value_button(mut v, "audio", "Add audio track", "Audio track", .Plain, 68.0, 26.0, font, Msg.AddTrack)
+        value_button(mut v, "instrument", "Add instrument track", "Instrument track", .Plain, 92.0, 26.0, font, Msg.AddInstrument)
+        value_button(mut v, "return", "Add a return", "Return", .Plain, 46.0, 26.0, font, Msg.AddReturn)
+    }
+}
+
+/// The mark of a track with an instrument: three keys. Pressing it opens the instrument.
+priv fn instrument_button(mut v: ui.View<Msg>, m: Model, t: session.Track) {
+    let .Some(x) = t.instrument else { return }
+    let look: Look = if m.dock is .Some(d) && d.track == t.id && d.instrument { .On } else { .Plain }
+    v.stack("instrument", ui.Box { w: px(22.0), h: px(22.0) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", "Instrument of ${t.name}", .Fill, .Fill, style, Msg.Instrument { msg: .Open { track: t.id } })
+        v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.kind_name(x.kind) ?? "")
+        v.col("keys", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 4.0, 5.0, 14.0, 12.0, rgb(TEXT))
+            for i in 0..3 { block(mut v, 5.0 + 4.0 * i.to_f64() + if i == 2 { 1.0 } else { 0.0 }, 6.0, if i == 1 { 4.0 } else { 3.0 }, 10.0, rgb(WHITE)) }
+            for left in [7.0f64, 12.0] { block(mut v, left, 6.0, 3.0, 6.0, rgb(TEXT)) }
+        }
+    }
+}
+
+/// Says in the lanes of empty instrument tracks how to go on.
+priv fn paint_hints(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let p = m.song.project()
+    for row in rows {
+        if !row_visible(row, m.lanes_h()) { continue }
+        let t = p.tracks[row.ix]
+        if t.instrument.is_none() || p.clips.view_of().any({ c => c.track == t.id }) { continue }
+        write(mut v, "Double-click to write notes", 12.0, row.y + std.f64.floor((row.h - 15.0) / 2.0), m.timeline_w() - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
+    }
+}

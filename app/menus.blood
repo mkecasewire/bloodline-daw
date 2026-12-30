@@ -179,7 +179,7 @@ priv fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 7.0 } else { 1.0 }
+    let count: f64 = if selected { 7.0 } else { 2.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
     if !m.picked.is_empty() { count += 1.0 }
@@ -190,7 +190,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let single = noted && m.picked.len() == 1
     if single || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
-    let w: f64 = 180.0
+    let w: f64 = 200.0
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if single { shortcut_item(mut v, "Edit notes", "Enter", w, Msg.EditNotes { clip: 0 }) }
         if m.picked.is_empty() { item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: 0 }) }
@@ -210,7 +210,10 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
-        } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
+        } else {
+            shortcut_item(mut v, "Add audio track", "Alt+T", w, Msg.AddTrack)
+            shortcut_item(mut v, "Add instrument track", "Alt+Shift+T", w, Msg.AddInstrument)
+        }
         if m.range.is_some() {
             item(mut v, "insert-time", "Insert silence here", w, false, Msg.Ripple { edit: .Insert })
             item(mut v, "remove-time", "Remove this time", w, false, Msg.Ripple { edit: .Remove })
@@ -317,7 +320,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
         ("Ctrl+L", "Loop the selection"),
-        ("Alt+T", "Add a track"),
+        ("Alt+T / Alt+Shift+T", "Add an audio track / an instrument track"),
         ("R", "Record or stop, while the Recording panel is open"),
         ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
