@@ -120,6 +120,20 @@ Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
 
+## Start from ready settings
+
+Every built-in effect but **Room** has settings to start from, and so do the effects on notes. Open the effect and click the
+button at the right above its controls: it says **Default** until you choose something. The names say what each is for, such as **Even out a
+voice** for the compressor, **Drums: live room** for the reverb or **Slapback** for the delay. **Undo** brings back what you
+had. After a change of your own the button says **Modified**.
+
+- They are a start. How far **Threshold** should go depends on how loud your track is, so adjust that first.
+- Settings that you save with **Save sound…** stand first in the list.
+- **Eighths**, **Dotted eighth** and the other named echoes fit the tempo at the start of the song. Choose them again after you
+  change the tempo.
+- **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
+- **For a return** plays only the room, for a reverb that several tracks share.
+
 ## Use an effect on another track
 
 Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.

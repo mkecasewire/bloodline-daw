@@ -89,7 +89,7 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
             run_effect(mut m)
         }
         .Sound { index } => {
-            let .Some(p) = catalog.preset(kind, index) else { return }
+            let .Some(p) = catalog.preset_at(kind, index, effect_bpm(m)) else { return }
             m.clip_effect.list = .Closed
             use_values(mut m, p.values)
             run_effect(mut m)
@@ -186,13 +186,19 @@ priv fn room_after(m: Model, c: session.Clip) -> f64 {
     std.f64.max(0.0, room)
 }
 
+// The tempo inside the recording of the chosen clip.
+priv fn effect_bpm(m: Model) -> f64 {
+    let tempo = if !m.picked.is_empty() && m.song.clip(m.picked[0]) is .Some(c) { if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) } } else { m.bpm().at(0.0) }
+    std.f64.clamp(tempo, 20.0, 400.0)
+}
+
 priv fn run_effect(mut m: Model) {
     if m.picked.len() != 1 { return }
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
     let e = m.clip_effect
     let settings = ClipEffectSettings {
         name: catalog.kind_name(e.kind) ?? "", kind: e.kind, values: e.values.clone()
-        bpm: std.f64.clamp(if c.tempo != 0.0 { c.tempo } else { m.bpm().at(c.start) }, 20.0, 400.0), beat: c.start, room: room_after(m, c), fade: c.fade_out
+        bpm: effect_bpm(m), beat: c.start, room: room_after(m, c), fade: c.fade_out
     }
     start_tool(mut m, .ClipEffect, "effect", std.json.encode(settings))
 }
@@ -201,6 +207,7 @@ priv fn run_effect(mut m: Model) {
 
 priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     let e = m.clip_effect
+    let bpm = effect_bpm(m)
     let (from, to) = shown_range(e)
     let (_, _, pages) = effect_pages(e)
     let kinds = catalog.EFFECTS
@@ -214,14 +221,14 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     tool_panel(mut v, m, "Effect", 54.0 + rows + if paged { 31.0 } else { 0.0 }) { mut v =>
         v.row("which", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
             opener(mut v, e, "Choose effect", catalog.kind_name(e.kind) ?? "", .Effects)
-            if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e), .Sounds) }
+            if catalog.preset_count(e.kind) > 0 { opener(mut v, e, "Choose sound", effect_sound_name(e, bpm), .Sounds) }
         }
         if paged { page_buttons(mut v, e, pages) }
         match e.list {
             .Closed => effect_settings(mut v, e, from, to)
             .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
             .Sounds => {
-                let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset(e.kind, i) is .Some(p)]
+                let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset_at(e.kind, i, bpm) is .Some(p)]
                 list_of(mut v, [(p.name.clone(), p.values == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
             }
             .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) {
@@ -234,8 +241,8 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn effect_sound_name(e: ClipEffect) -> str {
-    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && p.values == e.values { return p.name.clone() } }
+priv fn effect_sound_name(e: ClipEffect, bpm: f64) -> str {
+    for i in 0..catalog.preset_count(e.kind) { if catalog.preset_at(e.kind, i, bpm) is .Some(p) && p.values == e.values { return p.name.clone() } }
     "Choose sound"
 }
 
