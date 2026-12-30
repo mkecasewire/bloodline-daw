@@ -71,6 +71,11 @@ back when you open Bloodline again, each input on a new track. The last few seco
 To hear another take, right-click the clip and choose **Play take 2 of 5**, or close the
 Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
+## Record into the launcher
+
+With the launcher open, **Record** writes into its cells instead of the song, and each recording goes on as a loop. See
+[Launching loops](launcher.md).
+
 ## Build one good take
 
 Pick the best part of each take and let them play as one.
@@ -80,7 +85,7 @@ Pick the best part of each take and let them play as one.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
 3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
-4. Click a part to select it and press **Up** or **Down** to go through its takes. Double-click a lane to play its
+4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
 **Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to
@@ -121,6 +126,19 @@ It replaces what the track had there. One undo takes the whole recording back.
 
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
+
+## Keep what you just played
+
+You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the
+Recording panel or beside the piano keys. The command search has it too. Bloodline remembers the notes of the last five minutes for each track,
+until you close or reload the page. It remembers notes only, not sound from a microphone.
+
+- If the song was playing, the notes land where you heard them. If it went round a loop, the clip plays the last round,
+  and the rounds before it are takes to choose from.
+- If the song was stopped, the clip begins at the start marker. A pause of more than ten seconds begins a new clip.
+- In a song without any clips Bloodline can offer the tempo you played at, if it hears a clear beat. Nothing changes until you choose it.
+- If a clip is in the way, Bloodline asks before it replaces that part. One undo takes the notes back out.
+- Press it again for what you played before that. Notes that are in a recording are not kept twice.
 
 ## Both at once
 

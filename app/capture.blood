@@ -47,9 +47,11 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
 priv fn Model.begin_capture(mut m: Model) {
     let p = m.song.project()
     if m.taking() { m.notice = stop_first("capture a performance"); return }
-    if p.loop_on { m.notice = "Turn off the loop (Ctrl+L) to capture a performance."; return }
+    if p.loop_on { m.notice = "Turn off the loop to capture a performance."; return }
     if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
+    let paced = p.rows.view_of().any({ r => r.tempo != 0.0 })
     m.capture = Capture { on: true, bpm: p.bpm.start() }
+    if paced { m.notice = "Ready to capture. The tempos of rows are not written down: the song keeps its ${tempo_text(m.bpm().start())}." }
 }
 
 /// A launch that the engine accepted: the action and id of `bl_launch`, the frame of the switch, the first frame that
@@ -81,6 +83,23 @@ pub fn Model.launch_accepted(mut m: Model, action: u32, id: u32, frame: f64, ask
     }
     if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
     true
+}
+
+/// A switch that the launcher made by itself, at a frame of the audio clock and a beat. The source is as in `Playing`.
+pub fn Model.launch_followed(mut m: Model, track: f64, source: f64, frame: f64, beat: f64) {
+    if !m.capture.on || !(beat >= 0.0 && beat <= session.MAX_BEATS) || !(track >= 1.0 && track <= 4294967295.0) { return }
+    let to: Source = .Nothing
+    if source > 0.0 && source <= 4294967295.0 {
+        let .Some(c) = m.song.cell_of(source.to_u32()) else { return }
+        let .Some(x) = c.clip else { return }
+        to = .Cell { clip: x.clone() }
+    }
+    let turn = Turn { track: track.to_u32(), frame, beat, to }
+    // A launch by hand may be waiting for a later beat already.
+    if m.capture.turns.view_of().find_index({ t => t.track == turn.track && t.frame > frame }) is .Some(i) {
+        m.capture.turns.insert(i, move turn) catch { std.NotFound { .. } => return }
+    } else { m.capture.turns.push(move turn) }
+    if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
 }
 
 /// Ends the performance when the tempo or the loop changed, or a cell that plays is gone.
@@ -151,7 +170,7 @@ priv fn Model.add_performance(mut m: Model) {
     m.on_track = false
     let how = if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }
     m.picked = move made
-    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press G to see it." } else { "" }}"
+    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}"
 }
 
 /// The Capture button, in the corner of the grid.
@@ -160,6 +179,7 @@ pub fn draw_capture(mut v: ui.View<Msg>, m: Model) {
     v.col("capture", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
         let look: Look = if m.capture.on { .Record } else if m.capture.played.is_empty() { .Plain } else { .On }
         button(mut v, "button", "Capture", look, 68.0, 22.0, false, Msg.Capture { act: .Toggle })
+        v.on_input(|move e| { assign_menu(e) })
         v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch into the song.")
     }
 }

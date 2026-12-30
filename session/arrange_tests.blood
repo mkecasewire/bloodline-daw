@@ -158,3 +158,17 @@ test "an arrangement brings the rows of the launcher" {
 priv fn cell_with(row: u32, track: u32, sample: u32, dur: f64, tempo: f64) -> Cell {
     Cell { row, track, clip: .Some(CellClip { id: 0, sample, name: "c", offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once: false, tempo }) }
 }
+
+test "an arrangement brings the wheels of its notes" {
+    let s = Session.new()
+    let one: Vec<notes.Note> = [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 1.0 }]
+    let bend = Wheels { bend: [Point { beat: 0.0, value: 0.0 }, Point { beat: 2.0, value: 1.0 }] }
+    let wild = Wheels { bend: [Point { beat: 0.0, value: 7.0 }] }
+    let made = song([track(1)], [])
+    made.notes = [one.clone(), one.clone(), one]
+    made.wheels = [bend.clone(), wild]
+    made.note_clips = [clip(1, i, 4.0 * i.to_f64(), 2.0) for i in 0..3u32]
+    assert s.arrange(made)
+    let ids = [c.id for c in s.project().clips]
+    assert s.clip_wheels(ids[0]) == .Some(bend) && !s.has_wheels(ids[1]) && !s.has_wheels(ids[2])
+}

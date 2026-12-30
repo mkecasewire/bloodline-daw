@@ -1,0 +1,121 @@
+/// Notes that play by chance, and with a strength that varies. What a note does in a round follows from numbers alone, so
+/// the same song always sounds the same. All a player must know about it fits in the word that holds the pitch.
+namespace notes
+
+/// Largest word of `odds_words`.
+pub const MAX_ODDS: u64 = 9007199254740991
+
+// Of the word: 7 bits for the pitch, 10 each for the first throw that plays the note and the one after the last,
+// 8 for the range in hundredths from -100 and 18 for the seed.
+priv const THROWS: u64 = 1000
+priv const LOW: u64 = 7
+priv const HIGH: u64 = 17
+priv const RANGE: u64 = 27
+priv const SEED: u64 = 35
+
+/// Whether a note may play sometimes only, or with another strength.
+pub fn Note.varies(n: Note) -> bool { n.chance < 1.0 || n.range != 0.0 || n.group != 0 }
+
+// Mixes two numbers into one that looks random (SplitMix64).
+priv fn mix(a: u64, b: u64) -> u64 {
+    let z = a.wrapping_mul(0xd1342543de82ef95).wrapping_add((b.wrapping_add(1)).wrapping_mul(0x9e3779b97f4a7c15))
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
+    z ^ (z >> 31)
+}
+
+/// The word of each note: its pitch, and what decides whether it plays. Notes of one group share their throw, so exactly
+/// one of them plays, and the others of the same clip should be there too. Other seeds throw differently.
+pub fn odds_words(xs: [Note], seed: u64) -> Vec<f64> {
+    let words = Vec.with_capacity<f64>(xs.len)
+    // The first throw that plays the note, and the one after the last.
+    let parts = Vec.with_capacity<(f64, f64)>(xs.len)
+    for n in xs { parts.push((0.0, n.chance)) }
+    let grouped = [i for i in 0..xs.len if xs[i].group != 0 && !xs[i].mute]
+    grouped.sort_by { a, b => if xs[a].group != xs[b].group { xs[a].group.cmp(xs[b].group) } else { a.cmp(b) } }
+    let at: u64 = 0
+    while at < grouped.len() {
+        let end = at
+        let total = 0.0f64
+        while end < grouped.len() && xs[grouped[end]].group == xs[grouped[at]].group {
+            total += xs[grouped[end]].chance
+            end += 1
+        }
+        let sum = 0.0f64
+        for i in grouped[at..end] {
+            let next = sum + xs[i].chance
+            parts[i] = if total > 0.0 { (sum / total, next / total) } else { (0.0, 0.0) }
+            sum = next
+        }
+        at = end
+    }
+    for i in 0..xs.len {
+        let n = xs[i]
+        let word = n.pitch.to_u64()
+        if n.varies() {
+            let own = if n.group != 0 { mix(n.group.to_u64(), 1) } else { mix(n.start.to_bits(), n.pitch.to_u64()) }
+            let (low, high) = parts[i]
+            word |= std.f64.round(low * THROWS.to_f64()).to_u64() << LOW
+            word |= std.f64.round(high * THROWS.to_f64()).to_u64() << HIGH
+            word |= std.f64.round(n.range * 100.0 + 100.0).to_u64() << RANGE
+            word |= (mix(seed, own) >> 46) << SEED
+        }
+        words.push(word.to_f64())
+    }
+    words
+}
+
+/// The key of a word.
+pub fn odds_key(word: u64) -> u32 { (word & 127).to_u32() }
+
+/// Whether a word is one that `odds_words` can make.
+pub fn valid_odds(word: u64) -> bool {
+    let (low, high) = ((word >> LOW) & 1023, (word >> HIGH) & 1023)
+    word < 128 || (word <= MAX_ODDS && low <= high && high <= THROWS && ((word >> RANGE) & 255) <= 200)
+}
+
+/// Whether a note plays in a round, which count from 0.
+pub fn plays(word: u64, round: u64) -> bool {
+    if word < 128 { return true }
+    let x = mix(word >> SEED, round) % THROWS
+    x >= ((word >> LOW) & 1023) && x < ((word >> HIGH) & 1023)
+}
+
+/// The velocity of a note in a round, between its own and that with the range added.
+pub fn strength_in(word: u64, velocity: f64, round: u64) -> f64 {
+    if word < 128 { return velocity }
+    let range = ((word >> RANGE) & 255).to_f64() - 100.0
+    if range == 0.0 { return velocity }
+    let part = (mix((word >> SEED) | (1 << 20), round) >> 11).to_f64() / 9007199254740992.0
+    std.f64.clamp(velocity + range / 100.0 * part, 1.0 / 127.0, 1.0)
+}
+
+/// The notes that most rounds play: those with a chance above half, and the likeliest of each group.
+pub fn likely(xs: [Note]) -> Vec<Note> {
+    let best = [i for i in 0..xs.len if xs[i].group != 0 && !xs[i].mute]
+    // The likeliest first, or else the earliest.
+    best.sort_by { a, b => if xs[a].group != xs[b].group { xs[a].group.cmp(xs[b].group) } else if xs[a].chance != xs[b].chance { xs[b].chance.cmp(xs[a].chance) } else { a.cmp(b) } }
+    let keep = [n.group == 0 && n.chance > 0.5 for n in xs]
+    for k in 0..best.len() {
+        if k == 0 || xs[best[k]].group != xs[best[k - 1]].group { keep[best[k]] = xs[best[k]].chance > 0.0 }
+    }
+    [xs[i] for i in 0..xs.len if keep[i]]
+}
+
+/// The same notes with their groups renumbered, so that they are apart from the groups of `others`.
+pub fn regroup(xs: [Note], others: [Note]) -> Vec<Note> {
+    let taken = [n.group for n in others if n.group != 0]
+    taken.sort()
+    let made: Vec<(u32, u32)> = []
+    let next: u32 = 1
+    let out = xs.to_vec()
+    for n in mut out {
+        if n.group == 0 { continue }
+        if made.find_index({ x => x.0 == n.group }) is .Some(k) { n.group = made[k].1; continue }
+        for t in taken { if t == next { next += 1 } }
+        made.push((n.group, next))
+        n.group = next
+        next += 1
+    }
+    out
+}

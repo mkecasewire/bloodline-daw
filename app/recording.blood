@@ -62,6 +62,8 @@ pub struct Recorder {
     pub from: f64 = 0.0
     /// Whether the take goes round the loop. Each round is a take to choose from.
     pub loops: bool = false
+    /// The beats of the loop that notes being placed went round, when that is not the loop of the song now.
+    pub round: Option<(f64, f64)> = .None
     pub since: u64 = 0
     pub hear: Hearing = Hearing {}
     /// The beat of the last level.
@@ -142,25 +144,32 @@ pub fn Model.measure_delay(mut m: Model) {
     m.ask(MEASURE_DELAY, 0.0)
 }
 
-/// Starts a take at the start marker, or ends the one under way. With the loop on, the take goes round it from its start,
-/// unless the marker is behind it.
-pub fn Model.record(mut m: Model) {
-    if m.taking() { m.finish_take(); return }
+/// Whether everything that is armed can record. Otherwise it says what is missing.
+pub fn Model.ready_to_record(mut m: Model) -> bool {
     if m.rec.armed.is_empty() && m.rec.keys.is_none() {
         m.show_recorder()
-        m.notice = "Press R on a track to choose where to record."
-        return
+        m.notice = if m.launch.open { "Arm a track in the Recording panel first: select it, then press Arm." } else { "Press R on a track to choose where to record." }
+        return false
     }
     if !m.rec.armed.is_empty() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
         m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
-        return
+        return false
     }
     if !m.rec.armed.is_empty() && m.without_input() is .Some(name) {
         m.show_recorder()
         m.notice = "The input of $name is not there: this browser offers ${m.count_inputs()} of the device. Choose another one."
-        return
+        return false
     }
+    true
+}
+
+/// Starts a take at the start marker, or ends the one under way. With the loop on, the take goes round it from its start,
+/// unless the marker is behind it.
+pub fn Model.record(mut m: Model) {
+    if m.taking() { m.finish_take(); return }
+    if m.launch.open || m.cell_taking() { m.record_cell(m.launch.grid.cursor.row); return }
+    if !m.ready_to_record() { return }
     let (loops, a, b) = {
         let p = m.song.project()
         (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end)
@@ -224,6 +233,7 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     m.cancel_drag()
     m.rec.stage = .Idle
     m.tell_late()
+    m.tell_clicks()
     m.stale = true
     let armed = [a.track for a in m.rec.armed]
     let held = std.mem.replace(mut m.rec.notes, .None)
@@ -284,8 +294,8 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Undo | .Redo => "undo or redo"
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection | .Part { msg: .Loop { .. } } => "change the loop"
-        .MarkerHome | .Part { msg: .Step { .. } } => "move the playhead"
-        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .MarkerHome | .MarkerEnd | .MarkerToSelection | .StepMarker { select: false, .. } | .Part { msg: .Step { .. } } => "move the playhead"
+        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .StopLooking | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
@@ -412,7 +422,7 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
     let w = DETAIL_FIELDS_W - 24.0
-    v.col("commands", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 9.0, pad: ui.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+    v.col("commands", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 5.0, pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 0.0 } }) { mut v =>
         block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
         if target(m) is .Some(t) {
             let id = t.id
@@ -429,7 +439,9 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        if m.launch.open { draw_cell_length(mut v, m); return }
         button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w, 28.0, false, Msg.Record)
+        draw_keep(mut v, m, w)
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }
 }
@@ -439,6 +451,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         let w = m.w - DETAIL_X - 24.0
         if w <= 0.0 { return }
         let (title, ink): (str, u32) = match m.rec.stage {
+            .Idle if m.launch.open => (if m.cell_taking() { "Recording into the launcher" } else { "Ready to record into the launcher" }, if m.cell_taking() { RED } else { TEXT })
             .Idle => ("Ready to record at ${session.position_text(m.marker, m.bars())}", TEXT)
             .CountIn => ("Count-in", RED)
             .Running => ("Recording", RED)
@@ -446,7 +459,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         }
         write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() { title } else { "Arm tracks and allow the input to record" }, 12.0, 8.0, w - 120.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if m.rec.armed.is_empty() && m.rec.keys.is_some() {
-            write(mut v, "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track.", 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
         let h = DETAIL_H - 1.0 - 30.0 - 8.0 - hear_h(m)
