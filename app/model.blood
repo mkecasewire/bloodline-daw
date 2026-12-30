@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Versions, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow }
+pub enum Menu { None, Invert, Project, Versions, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -222,6 +222,8 @@ pub enum Msg {
     ToggleLoudness
     RestartLoudness
     MeasureFile
+    /// For the panel that finishes a mix; see `on_finish`.
+    Finish { action: FinishAction }
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
@@ -353,6 +355,7 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
+    pub finish: Finish = Finish {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -382,6 +385,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     cancel_tool(mut m)
     close_ideas(mut m)
+    m.drop_finish()
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()

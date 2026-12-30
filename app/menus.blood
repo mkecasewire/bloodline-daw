@@ -18,6 +18,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
+            item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open })
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "versions", "Earlier versions…", 170.0, false, Msg.Version { action: .Open })
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
@@ -59,6 +60,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Idea { list } => draw_idea_list(mut v, m, list)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
+        .Finish => draw_finish(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
         .Inputs => {
