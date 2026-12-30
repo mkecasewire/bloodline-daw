@@ -268,8 +268,8 @@ test "edges trim and corners fade" {
 test "a fade handle dragged over the edge makes a crossfade, and the menu makes one or takes it away" {
     let r = Rig.new()
     // Halves of the clip at 8, which meet at 10 and have sound beyond it.
-    r.m.marker = 10.0
     r.click(0, at(9.0), strip(0.0))
+    r.m.marker = 10.0
     r.key(CTRL, 101.0)
     let corner = LANES_Y + CLIP_HEAD_H + 4.0
     r.drag(0, (at(10.0) - 3.0, corner), (at(10.5) - 3.0, corner))
@@ -312,6 +312,24 @@ test "a click on a waveform or an empty lane places the start marker" {
         r.click(0, at(beat), wave(row))
         assert r.m.marker == want && r.m.picked.is_empty() && r.m.effects.is_empty()
     }
+}
+
+test "a plain click that selects a clip puts the start marker at its beginning" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && r.m.marker == 8.0
+    // One more clip, or a drag, leaves the marker.
+    r.click(SHIFT, at(5.0), strip(1.0))
+    assert r.m.picked.len() == 2 && r.m.marker == 8.0
+    r.drag(0, (at(1.0), strip(0.0)), (at(3.0), strip(0.0)))
+    assert r.m.marker == 8.0
+}
+
+test "clicking a clip during playback moves the start marker but not the sound" {
+    let r = Rig.new()
+    r.m.transport(0.5, true)
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.marker == 8.0 && r.m.clock.playing && r.m.clock.at == 0.5 && r.m.effects.is_empty()
 }
 
 test "the ruler seeks, pans and zooms" {
@@ -652,6 +670,7 @@ test "every shortcut does its job" {
     assert r.m.clock.playing && r.m.effects[2] == (1, here)
     r.key(0, 32.0)
     r.click(0, at(1.0), strip(0.0))
+    r.m.marker = 2.0
     r.key(CTRL, 101.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
     r.key(CTRL, 108.0)
