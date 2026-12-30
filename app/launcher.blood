@@ -64,7 +64,7 @@ priv const STOP_ALL: f64 = 4.0
 priv const BACK_ALL: f64 = 5.0
 priv const CANCEL: f64 = 6.0
 /// Numbers per track in a report.
-priv const REPORT: u64 = 6
+priv const PLAYING_SIZE: u64 = 6
 
 // What the grid shows
 
@@ -155,12 +155,12 @@ pub fn Model.launched(m: Model) -> bool { m.launch.playing.view_of().any({ p => 
 
 /// The engine's report on the launcher; empty while all tracks follow the song. False changes nothing.
 pub fn Model.set_playing(mut m: Model, values: [f64]) -> bool {
-    if values.len() % REPORT != 0 || values.len() / REPORT > session.MAX_TRACKS || values.any({ x => !x.is_finite() }) { return false }
+    if values.len() % PLAYING_SIZE != 0 || values.len() / PLAYING_SIZE > session.MAX_TRACKS || values.any({ x => !x.is_finite() }) { return false }
     let had = m.launched()
     m.launch.playing = [Playing {
-        track: values[i * REPORT], now: values[i * REPORT + 1], progress: std.f64.clamp(values[i * REPORT + 2], 0.0, 1.0)
-        seq: values[i * REPORT + 3], next: values[i * REPORT + 4], beat: values[i * REPORT + 5]
-    } for i in 0..values.len() / REPORT]
+        track: values[i * PLAYING_SIZE], now: values[i * PLAYING_SIZE + 1], progress: std.f64.clamp(values[i * PLAYING_SIZE + 2], 0.0, 1.0)
+        seq: values[i * PLAYING_SIZE + 3], next: values[i * PLAYING_SIZE + 4], beat: values[i * PLAYING_SIZE + 5]
+    } for i in 0..values.len() / PLAYING_SIZE]
     if had || !m.launch.playing.is_empty() { m.stale = true }
     true
 }
