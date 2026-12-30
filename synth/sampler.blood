@@ -101,8 +101,13 @@ priv fn Reader.aim(mut r: Reader, n: Note, v: Values) {
     r.filter = filter_for(r.speed)
 }
 
-fn Sampler.tick(mut s: Sampler, notes: Notes, v: Values) {
-    for i in 0..s.readers.len() { if notes.slots[i].used { s.readers[i].aim(notes.slots[i], v) } }
+fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
+    for i in 0..s.readers.len() {
+        if !notes.slots[i].used { continue }
+        v.enter(SAMPLER, notes.slots[i].pitch, notes.ages[i])
+        s.readers[i].aim(notes.slots[i], v)
+        v.leave()
+    }
 }
 
 /// Adds `left.len()` frames, which begin `at` frames into the current tick.

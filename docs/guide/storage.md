@@ -6,12 +6,6 @@
 and their audio.** Return to the same address in the same browser profile to pick up
 where you left off.
 
-Bloodline saves as you edit. Wait for **Saving** to change to **Saved** beside the
-project name before closing the tab. Widen the window if the status is hidden.
-If you see **Not saved** or an audio file warning, keep the tab open and
-export the mix while you can. Open a song in just one tab. If a second tab warns that
-changes won't be saved there, return to the first one or open another song in it.
-
 ## Several songs
 
 Open the project menu and choose **Songs…** to see every song with its length and size.
@@ -21,10 +15,7 @@ try things on. **Delete…** asks first, and you can't undo it. The song you use
 **New project**, **Load the demo song**, **Open file** and the imports from Ableton and REAPER
 start a new song. The one you had open stays in the list.
 
-Click the gear at the top right to open **Preferences**, then **Files**, to see how much space
-is used and to ask the browser not to clear it.
-
-## Keep a copy outside the browser
+## Back up all songs
 
 Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
 `.bloodbackup` file with all songs, their recordings, your own sounds, and your theme and size.
@@ -43,6 +34,59 @@ because it deletes the old song with its earlier versions.
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
-**Save a copy** in the project menu saves only the open song, as a `.bloodline` file.
+## Keep an editable copy of one song
 
-Renaming the project only changes its name.
+1. Open the project menu at the top left. Choose **Rename** to give the song a name.
+   Press **Enter**. Renaming alone does not make a copy.
+2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
+   Keep it somewhere safe. Each download captures the song as it was when you saved it.
+3. To work on that copy, choose **Open file** or press **Ctrl+O**. Pick the file.
+
+The file keeps the arrangement, instruments, notes, mixer settings and the audio
+the project uses. It leaves out unused recordings in **Project audio**. Keep the
+originals too. Check for a warning about missing audio after saving or opening.
+A missing recording cannot be included in the download.
+
+**Open file** opens it as a new song. To bring in just a few tracks, see
+[Swapping tracks](sharing.md).
+
+## Go back to an earlier version
+
+Bloodline keeps older versions of your work in this browser, about every ten minutes
+while you make changes. Each song has its own.
+
+1. Open the project menu and choose **Earlier versions…**.
+2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
+   list too, so you can go back.
+3. To keep a version for longer, type a **Version name** and click **Keep this version**.
+   Versions without a name are thinned out as they get older.
+
+Clearing site data erases these versions as well. They do not replace a saved copy.
+
+## When something crashes
+
+If the browser or the computer stops by itself, open Bloodline again at the same address.
+The song comes back as it was a second or two before. A recording that was under way
+comes back too, on the track **Rescued recording**, and played notes return to their own
+track. A message says what was brought back. A file that was still coming in has to be
+imported again.
+
+When you close the tab, the browser asks first only if something isn't saved yet or while
+you record.
+
+## Check the browser save
+
+Bloodline saves as you edit. Look beside the project name for **Saving**, then
+**Saved**. Widen the window if needed. This status covers the browser copy.
+To update your backup after more edits, make it again.
+
+- If you see **Not saved**, keep the page open. Save a copy and [export the mix](export.md)
+  while you can.
+- If Bloodline says the song is open in another tab, work in that tab or open another song
+  in this one. Changes in the second tab are not saved.
+- Open **Preferences** from the project menu or the gear. Click **Files** to check
+  the storage space the browser reports. If available, click **Ask the browser to keep them**
+  to request protection when space runs low. The browser can refuse.
+
+Clearing site data can erase your songs and their recordings, even after the
+browser agrees to keep them.

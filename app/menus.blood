@@ -10,50 +10,55 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 28.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
-            // A low window has no room between the groups.
-            let gap = if m.h < BAR_H + 28.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
-            item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
-            item(mut v, "songs", "Songs…", 170.0, false, Msg.Song { action: .Show })
-            item(mut v, "backup", "Back up all songs…", 170.0, false, Msg.Song { action: .BackUp })
-            item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
-            item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose })
-            shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
-            shortcut_item(mut v, "Save a copy", "Ctrl+S", 170.0, Msg.SaveFile)
-            item(mut v, "versions", "Earlier versions…", 170.0, false, Msg.Version { action: .Open })
-            item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 30.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
+            // A low window has no room between the groups, and lower rows.
+            let low = m.h < BAR_H + 30.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0
+            let gap = if low { 1.0 } else { GROUP_GAP }
+            let h = if low { 22.0 } else { ITEM_H }
+            item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name }, h)
+            item(mut v, "songs", "Songs…", 170.0, false, Msg.Song { action: .Show }, h)
+            item(mut v, "backup", "Back up all songs…", 170.0, false, Msg.Song { action: .BackUp }, h)
+            item(mut v, "new", "New project", 170.0, false, Msg.NewProject, h)
+            item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose }, h)
+            shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile, h)
+            shortcut_item(mut v, "Save a copy", "Ctrl+S", 170.0, Msg.SaveFile, h)
+            item(mut v, "versions", "Earlier versions…", 170.0, false, Msg.Version { action: .Open }, h)
+            item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo, h)
             divider(mut v, 1, 170.0, gap)
-            item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
-            item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle })
-            item(mut v, "steps", "Drum steps", 170.0, false, Msg.DrumSteps)
-            item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
+            item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle }, h)
+            item(mut v, "notes", "Notes", 170.0, m.notepad.open, Msg.Notepad { msg: .Toggle }, h)
+            item(mut v, "play", "Play an instrument", 170.0, m.live_play.on, Msg.Live { msg: .Toggle }, h)
+            item(mut v, "steps", "Drum steps", 170.0, false, Msg.DrumSteps, h)
+            item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner, h)
             divider(mut v, 2, 170.0, gap)
-            item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
-            item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
-            item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
-            item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose })
-            item(mut v, "add-tracks", "Add tracks from a file…", 170.0, false, Msg.Tracks { msg: .Choose })
+            item(mut v, "import", "Import audio", 170.0, false, Msg.Import, h)
+            item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi, h)
+            item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet, h)
+            item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose }, h)
+            item(mut v, "add-tracks", "Add tracks from a file…", 170.0, false, Msg.Tracks { msg: .Choose }, h)
             divider(mut v, 3, 170.0, gap)
-            item(mut v, "export", "Export\u{2026}", 170.0, false, Msg.Export)
-            item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
-            item(mut v, "export-sheet", "Export sheet music", 170.0, false, Msg.ExportSheet { scope: .Song })
-            item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open })
-            item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
-            item(mut v, "check", "Check the mix", 170.0, false, Msg.CheckMix { action: .Open })
+            item(mut v, "export", "Export\u{2026}", 170.0, false, Msg.Export, h)
+            item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song }, h)
+            item(mut v, "export-sheet", "Export sheet music", 170.0, false, Msg.ExportSheet { scope: .Song }, h)
+            item(mut v, "finish", "Finish for release…", 170.0, false, Msg.Finish { action: .Open }, h)
+            item(mut v, "match", "Match a song…", 170.0, false, Msg.Match { action: .Open }, h)
+            item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send }, h)
+            item(mut v, "check", "Check the mix", 170.0, false, Msg.CheckMix { action: .Open }, h)
             divider(mut v, 4, 170.0, gap)
-            item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
-            item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })
-            item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
-            item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
+            item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer, h)
+            item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle }, h)
+            item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio }, h)
+            item(mut v, "guide", "Guide", 170.0, false, Msg.Guide, h)
         }
         .Versions => draw_versions(mut v, m)
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
-        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
+        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 150.0, 7.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
-                item(mut v, "beats", "${n}/4", 90.0, m.song.project().beats_per_bar.to_u64() == n, Msg.SetBeats { n: n.to_u32() })
+                item(mut v, "beats", "${n}/4", 150.0, m.bars().at(m.marker).to_u64() == n, Msg.SetBeats { n: n.to_u32() })
             } }
+            item(mut v, "changes", "Change within the song…", 150.0, false, Msg.Time { msg: .Open })
         }
         .Grid => panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
             let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
@@ -62,15 +67,17 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
         }
         .Repeat => repeat_menu(mut v, m)
+        .Time { x, y } => time_menu(mut v, m, x, y)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
         .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Motion { of, x, y } => motion_panel(mut v, m, of, x, y)
+        .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
-        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + 1).to_f64() * ITEM_H) { mut v =>
+        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (m.note_kinds() + catalog.EFFECTS.len() + 1).to_f64() * ITEM_H) { mut v =>
             item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose })
-            draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
+            draw_add_effect(mut v, m, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
         }
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
@@ -104,6 +111,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Normalise => normalise_panel(mut v, m)
         .Tune => tune_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
+        .Match => draw_match(mut v, m)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -125,6 +133,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
         .Slices => slices_panel(mut v, m)
+        .NewBeat => beat_panel(mut v, m)
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -197,13 +206,13 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
 }
 
 /// One line of a menu.
-pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
+pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg, h: f64 = ITEM_H) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
         font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
     })
-    v.button_box(key, label, px(w), px(ITEM_H), style, move msg)
+    v.button_box(key, label, px(w), px(h), style, move msg)
     if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
 }
 
@@ -215,9 +224,9 @@ priv fn divider(mut v: ui.View<Msg>, ix: u64, w: f64, h: f64) {
     }
 }
 
-pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, move msg: Msg) {
-    v.stack(label, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        item(mut v, "item", label, w, false, move msg)
+pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, move msg: Msg, h: f64 = ITEM_H) {
+    v.stack(label, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        item(mut v, "item", label, w, false, move msg, h)
         let style = v.style(ui.Style {
             font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)), pad: ui.Insets.xy(10.0, 0.0)
         })
@@ -263,7 +272,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let touching = m.touch_picked()
     if touching { count += 1.0 }
     if !m.picked.is_empty() { count += 2.0 }
-    if one_recording(m) { count += 8.0 }
+    if one_recording(m) { count += 9.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -290,6 +299,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             shortcut_item(mut v, "Delete", "Delete", w, Msg.Delete)
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if one_recording(m) { item(mut v, "slices", "Cut at hits…", w, false, Msg.Slices { msg: .Open }) }
+            if one_recording(m) { item(mut v, "beat", "New beat from this loop…", w, false, Msg.Beat { msg: .Open }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if can_web(m) { shortcut_item(mut v, "Web effect…", "", w, Msg.Web { action: .Choose { index: 0 } }) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }

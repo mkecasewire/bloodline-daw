@@ -112,7 +112,7 @@ pub struct Drag {
     pub row: i64
     pub left: f64
     pub zoom: f64
-    pub bpm: f64
+    pub bpm: session.Tempo
     pub copy: bool
     pub repeat: bool = false
     pub shift: bool
@@ -134,7 +134,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Songs, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Songs, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -221,6 +221,8 @@ pub enum Msg {
     /// For the panel that cuts a clip at its hits; see `on_slices`.
     Slices { msg: SliceMsg }
     Tune { edit: TuneEdit }
+    /// For the panel that turns a loop into a new beat; see `on_beat`.
+    Beat { msg: BeatMsg }
     CheckMix { action: CheckAction }
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
@@ -254,6 +256,7 @@ pub enum Msg {
     Demo
     OpenLiveSet
     Reaper { msg: ReaperMsg }
+    Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
     SaveFile
     OpenFile
@@ -284,9 +287,13 @@ pub enum Msg {
     MeasureFile
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
+    /// For the panel that matches a song; see `on_match`.
+    Match { action: MatchAction }
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
+    /// For MIDI clock sync; see `on_sync`.
+    Sync { msg: SyncMsg }
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
@@ -328,6 +335,10 @@ pub enum Msg {
     OpenMotion { of: session.Control, x: f64, y: f64 }
     SetMotion { of: session.Control, to: session.Motion }
     StopMotion { of: session.Control }
+    CopyMotion { of: session.Control }
+    PasteMotion { of: session.Control }
+    OpenFollowed { of: session.Control, x: f64, y: f64 }
+    FollowTrack { of: session.Control, track: u32, x: f64, y: f64 }
     ToggleMixer
     /// For the clip launcher; see `on_launcher` and `launcher_act`.
     Grid { msg: GridMsg }
@@ -353,6 +364,8 @@ pub enum Msg {
     Render { msg: RenderMsg }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For the Notes panel; see `on_notepad`.
+    Notepad { msg: NotepadMsg }
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
     /// For the named parts of the song; see `on_part`.
@@ -463,6 +476,7 @@ pub struct Model {
     pub clip_sound: ClipSound = ClipSound {}
     pub slicing: Slicing = Slicing {}
     pub cleanup: Cleanup = Cleanup {}
+    pub beat: NewBeat = NewBeat {}
     /// The targets last used to normalise a clip.
     pub normal: Normal = Normal {}
     pub tune: TunePanel = TunePanel {}
@@ -471,8 +485,11 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}
+    /// A motion to give to other controls.
+    pub copied_motion: Option<session.Motion> = .None
     pub notice: str
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
@@ -490,7 +507,9 @@ pub struct Model {
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
+    pub notepad: Notepad = Notepad {}
     pub finish: Finish = Finish {}
+    pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
     pub render: Option<Rendering> = .None
     pub live_play: LivePlay = LivePlay {}
@@ -515,7 +534,13 @@ pub fn Model.new(w: f64, h: f64) -> Model {
 /// Queues a request to the host; the numbers are in docs/architecture.md.
 pub fn Model.ask(mut m: Model, effect: u32, arg: f64) { m.effects.push((effect, arg)) }
 
-pub fn Model.bpm(m: Model) -> f64 { m.song.project().bpm }
+pub fn Model.bpm(m: Model) -> view session.Tempo { m.song.project().bpm }
+
+/// The tempo change in force at the start marker, which the tempo field shows and edits.
+pub fn Model.tempo_here(m: Model) -> session.TempoPoint { m.bpm().change(m.marker) }
+
+/// The time signatures of the song.
+pub fn Model.bars(m: Model) -> view session.Meter { m.song.project().beats_per_bar }
 
 pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x => x == clip }) }
 
@@ -528,8 +553,11 @@ pub fn Model.reset_view(mut m: Model) {
     close_listen(mut m)
     cancel_tool(mut m)
     close_ideas(mut m)
+    reset_notepad(mut m)
     m.clip_sound = ClipSound {}
     m.drop_finish()
+    m.drop_match()
+    m.match_song.added = [0; 3]
     m.own.goal = .None
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()
@@ -537,6 +565,7 @@ pub fn Model.reset_view(mut m: Model) {
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
+    m.copied_motion = .None
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone() }
     m.picked.clear()
     m.range = .None

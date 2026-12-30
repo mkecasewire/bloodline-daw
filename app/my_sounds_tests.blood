@@ -40,7 +40,7 @@ test "a changed synth is saved and used in another song, as one undo step" {
     let kept = std.json.encode(r.m.own.book)
     // Another song after a reload.
     let other = synth_rig()
-    assert other.m.load_sounds(std.bytes.of_str(kept), false)
+    assert other.m.load_sounds(std.bytes.of_str(kept))
     other.redraw()
     let before = other.m.song.save()
     press_on(mut other, "Bass", 0)
@@ -81,7 +81,7 @@ test "a sampler keeps its recording" {
     assert audio.name == "Bell" && audio.frames == 8000 && r.m.own.fresh == [(audio.id, song)]
     let s = r.m.own.book.sounds[0].clone()
     let other = synth_rig()
-    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)), false)
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
     let before = other.m.song.save()
     let _ = effect_now(mut other.m)
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
@@ -125,19 +125,13 @@ test "a chain takes the place of another in one undo step, and an effect shows i
     assert r.m.song.save() == before
 }
 
-test "sounds of a file are added once, and a damaged file changes nothing" {
+test "a damaged list changes nothing" {
     let r = synth_rig()
     save_as(mut r, "One", false)
     let file = std.json.encode(r.m.own.book)
-    assert r.m.load_sounds(std.bytes.of_str(file), true)
-    assert r.m.own.book.sounds.len() == 1 && r.m.notice == "You already have the sounds of this file."
-    assert r.m.load_sounds(std.bytes.of_str(file.replace("[1.0,", "[2.0,").replace("[0.0,", "[2.0,")), true)
-    assert r.m.own.book.sounds.len() == 2 && r.m.own.book.sounds[1].name == "One 2"
-    let kept = std.json.encode(r.m.own.book)
     for bad in ["", "{}", file.replace("\"version\":1", "\"version\":2"), file.replace("\"kind\":101", "\"kind\":999"),
             file.replace("\"kind\":101", "\"kind\":102"), file.replace("\"samples\":[]", "\"samples\":[7]"), file[0..file.len() / 2].clone()] {
-        assert !r.m.load_sounds(std.bytes.of_str(bad), true) && !r.m.notice.is_empty()
-        assert std.json.encode(r.m.own.book) == kept
+        assert !r.m.load_sounds(std.bytes.of_str(bad)) && std.json.encode(r.m.own.book) == file
     }
 }
 
@@ -156,4 +150,103 @@ test "all sounds are listed to rename and delete" {
     assert r.m.own.book.sounds.len() == 1
     press_on(mut r, "Delete", 0)
     assert r.m.own.book.sounds.is_empty()
+}
+
+// The sampled instrument of a test, open on its track, and what makes a copy of it in another song.
+priv fn sampled_book(mut r: Rig) -> OwnSound {
+    let a = add_tone(mut r.m, 4000)
+    let b = add_tone(mut r.m, 4100)
+    assert r.m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0)
+    assert r.m.add_sampled([a, b], [0.0, -1.0, -1.0, 0.0, -1.0, -1.0])
+    r.m.song.set_device_param(synth(r).id, catalog.SAMPLED_TUNE, 25.0)
+    r.redraw()
+    press_on(mut r, "Keys", 0)
+    press_on(mut r, "Save sound…", 0)
+    r.key(0, 13.0)
+    r.m.own.book.sounds[0].clone()
+}
+
+test "a sampled instrument is saved from its panel and used in another song with its zones and settings" {
+    let r = synth_rig()
+    let s = sampled_book(mut r)
+    assert s.name == "Keys" && s.devices[0].samples.len() == 2 && r.m.own.fresh.len() == 2
+    assert s.devices[0].params == synth(r).params && r.m.sound_place(synth(r)) == .Some(0)
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    let track = other.m.song.project().tracks[0].id
+    let (a, b) = (add_tone(mut other.m, 4000), add_tone(mut other.m, 4100))
+    let ids = s.devices[0].samples.clone()
+    let goal = SoundGoal { id: s.id, track, device: synth(other).id }
+    // The host may find the recordings in any order.
+    assert other.m.place_sound(s, goal, [(ids[1], b), (ids[0], a)]) && other.m.notice.is_empty()
+    assert synth(other).params == s.devices[0].params && synth(other).samples == [a, b]
+    assert other.m.sound_place(synth(other)) == .Some(0)
+    // It can take its own place, and one step takes each back.
+    let first = synth(other).id
+    assert other.m.place_sound(s, goal, [(ids[0], a), (ids[1], b)]) && synth(other).id != first
+    let _ = other.m.song.undo()
+    let _ = other.m.song.undo()
+    assert synth_kind(other) == catalog.SYNTH && other.m.song.project().tracks.len() == 1
+}
+
+test "a sampled sound plays without its missing recordings, and not without any" {
+    let r = synth_rig()
+    let s = sampled_book(mut r)
+    let track = r.m.song.project().tracks[0].id
+    let b = r.m.song.samples()[1].id
+    let goal = SoundGoal { id: s.id, track, device: 0 }
+    assert r.m.place_sound(s, goal, [(s.devices[0].samples[1], b)]) && r.m.notice.contains("missing")
+    assert synth(r).samples == [b] && synth(r).zones().len() == multisample.ZONE_WORDS && synth(r).zones()[0] == 0.0 && synth(r).zones()[1] == 60.0
+    let before = r.m.song.save()
+    assert !r.m.place_sound(s, goal, []) && r.m.notice.contains("not used") && r.m.song.save() == before
+}
+
+test "a list with damaged zones is refused" {
+    let r = synth_rig()
+    let _ = sampled_book(mut r)
+    let count = catalog.param_count(catalog.SAMPLED).to_u64()
+    for change in 0..4 {
+        let b = SoundBook { version: 1, sounds: r.m.own.book.sounds.clone(), samples: r.m.own.book.samples.clone() }
+        match change {
+            // A recording it does not have, half a zone, no zones, and a setting out of range.
+            0 => b.sounds[0].devices[0].params[count] = 2.0
+            1 => b.sounds[0].devices[0].params.truncate(count + multisample.ZONE_WORDS + 1)
+            2 => b.sounds[0].devices[0].params.truncate(count)
+            _ => b.sounds[0].devices[0].params[1] = 1.0e9
+        }
+        assert !r.m.load_sounds(std.bytes.of_str(std.json.encode(b))) && r.m.own.book.sounds.len() == 1
+    }
+}
+
+test "a sound keeps its motions, but not what follows a track of the song" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let drums = r.m.song.add_track("Drums") ?? 0
+    let cutoff = session.Control { track, target: synth(r).id, param: catalog.SYNTH_CUTOFF }
+    let level = session.Control { param: catalog.SYNTH_LEVEL, ..cutoff }
+    let wobble = session.Motion { param: 0, shape: catalog.DRAWN, beats: 1.0, depth: 0.5, points: [0.0, 1.0, 1.0, -1.0], notes: true }
+    assert r.m.song.set_motion(cutoff, wobble)
+    assert r.m.song.set_motion(level, session.Motion { param: 0, shape: catalog.FOLLOW, beats: 1.0, depth: -0.5, track: drums })
+    r.redraw()
+    save_as(mut r, "Wobble", false)
+    let kept = r.m.own.book.sounds[0].devices[0].motions.clone()
+    assert kept == [session.Motion { param: catalog.SYNTH_CUTOFF, ..wobble.clone() }] && r.m.sound_label(synth(r)) == "Wobble"
+    let json = std.json.encode(r.m.own.book)
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(json))
+    assert other.m.sound_label(synth(other)) == "Bass"
+    // What moved before the sound came is still again.
+    let at = session.Control { track: other.m.song.project().tracks[0].id, target: synth(other).id, param: catalog.SYNTH_RESONANCE }
+    assert other.m.song.set_motion(at, session.Motion { shape: 0, ..wobble.clone() })
+    let before = other.m.song.save()
+    other.redraw()
+    press_on(mut other, "Bass", 0)
+    press_on(mut other, "Wobble", 0)
+    assert synth(other).motions == kept && other.m.sound_label(synth(other)) == "Wobble"
+    let _ = other.m.song.undo()
+    assert other.m.song.save() == before
+    // Damaged motions: too deep, a setting that is not there, twice the same, following a track.
+    for (a, b) in [("\"depth\":0.5", "\"depth\":1.5"), ("\"param\":${catalog.SYNTH_CUTOFF}", "\"param\":99"), ("\"track\":0", "\"track\":1")] {
+        assert json.contains(a) && !other.m.load_sounds(std.bytes.of_str(json.replace(a, b)))
+    }
 }

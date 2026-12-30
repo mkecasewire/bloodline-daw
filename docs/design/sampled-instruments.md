@@ -26,6 +26,11 @@ chosen folder or ZIP is opened.
 A new recording that looks like one in the song (`app_sampled_twin`) is compared with it bit by bit. If they are equal, the old
 one is used. So the same instrument on two tracks is stored once.
 
+## In My sounds
+
+A person can keep a sampled instrument for other songs, like any other sound: its settings, its zones and its recordings. Using it
+again makes a new device. Zones whose recording is missing from storage are left out.
+
 ## The plan and the engine
 
 A whole plan carries the settings and zones as the device's parameters. A short plan, sent while a knob moves, carries only the

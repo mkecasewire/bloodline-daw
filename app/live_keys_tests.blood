@@ -259,3 +259,23 @@ test "a recording that was cut off comes back on a track of its own" {
     assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 2.0 && c.offset == 2.5
     assert !app_rescue(0, id, 1.0, 0.5, 0.0, 1, 0)
 }
+
+test "notes that were cut off come back where they were played" {
+    let (r, id) = keyed(120.0)
+    // From beat 4, or 2 s: a key and one that was still down, with a move of the wheel.
+    let events = [2.0f64, -1.0, 0.0, 0.5, 1.0, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 1.5, 64.0, 0.8]
+    assert !r.m.rescue_notes(id, std.f64.NAN, 2.0, false, events) && !r.m.rescue_notes(id, 2.0, 2.0, false, events[0..3])
+    let before = r.m.song.save()
+    assert r.m.rescue_notes(id, 2.0, 1.75, false, events)
+    assert sheet(r, id) == "4+4 1:1:60 3:0.5:64" && !r.m.taking() && r.m.rec.keys == .Some(id)
+    r.m.song.undo()
+    assert r.m.song.save() == before
+    // Round a loop of two seconds, and on a new track if the old one is gone.
+    assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
+    assert r.m.rescue_notes(99, 2.0, 3.0, true, [1.0, 0.5, 60.0, 0.8, 0.0, 1.0, 60.0, 0.0, 1.0, 2.5, 62.0, 0.8])
+    let made = r.m.track ?? 0
+    assert made != id && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes is .Some(t) && t.count == 2
+    // Nothing worth a clip.
+    assert !r.m.rescue_notes(id, 2.0, 1.0, false, []) && !r.m.taking()
+    assert !app_rescue_notes(0, id, 0.0, 1.0, false, [])
+}

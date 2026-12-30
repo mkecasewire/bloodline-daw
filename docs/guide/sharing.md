@@ -1,37 +1,31 @@
 # Swap tracks with a friend
 
-[First song and guide index](README.md) · [Saving and backups](storage.md) · [Mixing](mixing.md)
+[Your first song](README.md) · [Saving and backups](storage.md) · [Mixing](mixing.md)
 
-Send a friend some of your tracks as a file. They listen first, choose what to keep, and add
-it to their song. Nobody's own tracks change.
+Use a `.bloodtracks` file to share parts of a song. Your friend can try them with
+their own tracks before deciding what to add. A `.bloodline` file opens a whole project
+as a new song.
 
 ## Send tracks
 
-1. Click a track's name on the right. For several tracks, drag over their waveforms instead.
-2. Click the song's name at the top left and choose **Send tracks…**. You can also click the
-   small arrow beside a track's name and choose **Send as a file…**.
-3. Send the `.bloodtracks` file from your downloads to your friend, by mail or any other way.
+1. Click a track name on the right, or select clips on several tracks. Dragging a time range across several tracks works too. The file contains the **whole tracks**, even if you selected only a few bars.
+2. Click the project name and choose **Send tracks…**. For one track you can also open the arrow beside its name and choose **Send as a file…**.
+3. Find the `.bloodtracks` download. Check for a missing audio warning before you share it. Send the file yourself.
 
-The file holds the tracks with their clips, notes, effects, volume and recordings. A group brings the tracks
-inside it. A return comes along only if you select it too, and effects on **Main** stay behind.
+The file carries clips, notes, effects, volume and recordings. A group brings its
+members. Select a return too if you want to include it. Effects on **Main** stay behind.
 
-## Add a friend's tracks
+## Add tracks
 
-1. Drop the `.bloodtracks` file on Bloodline, or click the song's name and choose
-   **Add tracks from a file…**.
-2. Press **Listen alone**, or **Listen with the song**. You can change between the two while
-   it plays. Press the button again to stop.
-3. Click a track to leave it out. Click it again to take it back.
-4. Press **Add to song**. The tracks appear below yours. **Ctrl+Z** takes them back.
+1. Drop the `.bloodtracks` file on Bloodline or choose **Add tracks from a file…** in the project menu.
+2. Click **Listen alone** to hear the incoming tracks or **Listen with the song** to try them in your mix. Click the same button again to stop.
+3. Click a track to leave it out. Click again to include it. A group switches its members together. For a long list, scroll or use **Earlier** and **More**.
+4. Click **Add to song**. The new tracks appear below yours. **Undo** removes them together.
 
-Nothing in your song changes before step 4. **Cancel** or **Esc** closes the window.
+Until you add the tracks, **Cancel** or **Esc** leaves the song as it was.
 
-## If something does not fit
+## If the parts do not fit
 
-- **Another tempo:** clips start on the same beats as in your friend's song, and notes follow
-  your tempo. Recordings keep their own speed, so loops may drift. Agree on a tempo first.
-- **Recordings not in the file:** their clips are added but stay silent. Ask your friend to
-  send the tracks again.
-- **Too many tracks, clips or recordings:** choose fewer tracks.
-
-A `.bloodline` file is a whole song. It opens in place of yours, after a question.
+- Clips keep their positions in beats. Notes follow your tempo. Recordings keep their speed, so loops may drift. Agree on a tempo and beats per bar first.
+- Missing recordings leave silent clips. Ask your friend to send another copy with the audio.
+- If the whole file exceeds the project limits, you may not be able to listen first. Select fewer tracks to add.

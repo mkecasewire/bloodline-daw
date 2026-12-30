@@ -43,13 +43,22 @@ Any website can try to reach a program on this computer, so every connection pas
 Until a page is paired, `hello`, `pair` and `code` are the only requests answered. A page names a plugin by the id from the
 companion's own scan, never by a file.
 
+A paired page can also read **audio files** whose whole path it knows, so that an imported song finds its recordings. That
+is more than plugins need, so it is kept narrow:
+
+- Nothing is listed or written, and every refusal has the same words, so a page cannot learn which other files exist.
+- The name must have the ending of an audio format, and the file must begin like that format.
+- Only paths such as `D:\folder\name.wav` are taken: no network shares or drives, no `..`, no devices. After links are
+  followed, the file must still be on a drive of this computer.
+- If the file is not there, the same path is tried on the other drives, because drives come back with other letters.
+
 ## Protocol, version 1
 
 One WebSocket. Requests are text: a number chosen by the page, a word, then arguments separated by single spaces. The
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"wheels":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"wheels":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -61,6 +70,8 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 10 close 1                    {"re":10}
 11 settings 1                 {"re":11,"settings":[{"id","name","value"}]}    those that automation may move, values from 0 to 1
 12 text 1 <setting> <values>  {"re":12,"texts":["2.4 kHz"]}                   how the plugin writes up to 1,024 values, empty if it does not say
+13 look <path>                {"re":13,"size":1638860}       the bytes of an audio file. The path is the rest of the line, spaces included
+14 read <offset> <path>       a binary frame of kind 4       up to 256 KB of it from there on
 
 {"event":"edit","plugin":1,"count":17,"setting":5}           the user turned something; count grows by one each time. Without setting if it is not one knob
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
@@ -72,16 +83,16 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 A binary frame starts with 48 bytes, little-endian. The answer has the same `re` and `plugin`.
 
 ```
-u32 kind      1 audio, 2 state, 3 state saved by the VST2 version of the plugin
+u32 kind      1 audio, 2 state, 3 state saved by the VST2 version of the plugin, 4 part of a file
 u32 re
 u32 plugin
 u32 frames    audio: 1 to 65,536 per channel, always stereo. Otherwise 0
-f64 at        audio: position in frames from the start of the song. Otherwise 0
+f64 at        audio: position in frames from the start of the song. part of a file: its offset. Otherwise 0
 f64 bpm
 f64 beats_per_bar
-u32 count     in an audio answer: the newest edit that this audio already includes. In an audio request: the number of moves, up to 65,536
+u32 count     in an audio answer: the newest edit that this audio already includes. In an audio request: the number of moves, up to 65,536. part of a file: its bytes
 u32 extra     state 3: the VST2 id of the plugin. audio: the number of notes, up to 16,384. Otherwise 0
-then          audio: left, then right, f32 each, then the notes, then the moves. state: the bytes, up to 16 MB
+then          audio: left, then right, f32 each, then the notes, then the moves. state, part of a file: the bytes, up to 16 MB
 ```
 
 A note is 16 bytes: `u32` the frame in this audio, `u32` the key, `f32` the velocity and `u32` 0. Velocity 0 lets the key go.

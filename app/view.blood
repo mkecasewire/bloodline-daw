@@ -47,7 +47,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
-        if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m) }
+        if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_notepad(mut v, m) }
         draw_live(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
@@ -201,6 +201,7 @@ priv fn sound_text(h: Host) -> str {
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     if m.taking() { return m.take_text() }
+    if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.hint() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.hint() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
@@ -234,7 +235,7 @@ pub fn status_text(m: Model) -> str {
         .Device { .. } => "Drag a name to reorder. Delete removes the effect."
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
-        .Steps => "Drag across the steps to draw them."
+        .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .None => if m.launch.open { m.launcher_hint() } else if m.launched() { "The launcher plays instead of the song on some tracks. Press G, then All back, to return." } else if m.mixer { "Click a strip to select its track. M goes back to the arrangement." } else { "Space plays from the start marker. Ctrl+K finds any command. Press ? for all shortcuts." }
     }
 }

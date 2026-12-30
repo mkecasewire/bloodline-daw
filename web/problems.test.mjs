@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
-import { createProblems } from './problems.js'
+import { createProblems, createSession } from './problems.js'
 
 const bytes = Uint8Array.of(0, 1, 128, 255)
 const emit = (target, type, fields) => target.dispatchEvent(Object.assign(new Event(type), fields))
@@ -212,4 +212,28 @@ test('reports contain only safe context and the last twenty recognised steps', a
   assert.deepEqual(report.split('\n').filter((s) => steps.includes(s)), [...steps, ...steps].slice(-20))
   assert.doesNotMatch(report, /Sasha|Whisper|Night Sketch|Jordan|PrivateMachine|7401|VEVTVEFVRElP/)
   assert.equal(send.mock.callCount(), 0)
+})
+
+test('a page that ended without a word is noticed by the next one, with the time of its last save', () => {
+  const values = new Map()
+  const storage = () => ({
+    getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: (key) => values.delete(key),
+  })
+  let time = 1000
+  const page = () => createSession({ storage, now: () => time })
+  const first = page()
+  assert.equal(first.lost, undefined)
+  first.open()
+  time = 5000
+  first.open()
+  const second = page()
+  assert.equal(second.lost, 5000)
+  second.close()
+  assert.equal(page().lost, undefined)
+  const other = createSession({ storage, now: () => time, song: () => 2 })
+  other.open()
+  assert.equal(page().lost, undefined)
+  const refused = createSession({ storage: () => { throw Error('denied') } })
+  refused.open()
+  assert.equal(refused.lost, undefined)
 })

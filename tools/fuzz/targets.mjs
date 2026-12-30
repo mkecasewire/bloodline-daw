@@ -310,6 +310,9 @@ const CALLS = {
     bl_launches: ['h', 'out64'],
     bl_live: ['h', 'id', 'id', 'time', 'channel'],
     bl_wheels: ['h', 'id', 'time', 'time'],
+    bl_note_effects: ['h', 'words', 'out64'],
+    bl_note_key: ['h', 'id', 'time', 'channel'],
+    bl_note_keys: ['h', 'id', 'out64'],
     bl_latency: ['h'],
     bl_shed: ['h', 'level'],
     bl_hear: ['h', 'id'],
@@ -356,7 +359,9 @@ const CALLS = {
     app_idea_request: ['h', 'out8'],
     app_idea_place: ['h', 'ids'],
     app_beats: ['h', 'id', 'time', 'map'],
-    app_beats_bar: ['h'],
+    app_beats_hints: ['h', 'out64'],
+    app_beats_clicks: ['h', 'out64'],
+    app_beats_heard: ['h', 'time'],
     app_hear_mode: ['h'],
     app_hear_progress: ['h', 'time'],
     app_hear_place: ['h', 'map'],
@@ -400,10 +405,19 @@ const CALLS = {
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_template: ['h', 'channel'],
     app_companion: ['h', 'channel', 'frames', 'text'],
+    app_sync: ['h', 'channel', 'json'],
+    app_sync_config: ['h', 'out8'],
+    app_follow_tempo: ['h', 'bpm'],
+    app_transport_state: ['h', 'out64'],
     app_plugin_names: ['h', 'json'],
     app_sounds: ['h', 'out8'],
     app_sounds_audio: ['h', 'ids'],
-    app_sounds_load: ['h', 'json', 'channel'],
+    app_sounds_load: ['h', 'json'],
+    app_sounds_open: ['h', 'json'],
+    app_sounds_chosen: ['h', 'out8'],
+    app_sounds_hear: ['h', 'out64'],
+    app_sounds_heard: ['h'],
+    app_sounds_same: ['h', 'id', 'id'],
     app_sound_place: ['h', 'id', 'ids'],
     app_plugin_list: ['h', 'out8'],
     app_plugin_input: ['h', 'id', 'out64'],
@@ -421,11 +435,13 @@ const CALLS = {
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],
     app_live_track: ['h'],
+    app_note_effects: ['h', 'out64'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_live_midi: ['h', 'text'],
     app_input: ['h', 'channel'],
     app_finish: ['h', 'channel', 'out64', 'text'],
+    app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
@@ -436,6 +452,7 @@ const CALLS = {
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time'],
     app_take: ['h', 'id', 'time', 'time', 'channels', 'channel'],
+    app_rescue_notes: ['h', 'id', 'time', 'time', 'channel', 'out64'],
     app_rescue: ['h', 'id', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],
@@ -479,6 +496,8 @@ function argument(r, kind) {
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
+  // The first is a scale that moves each key up by one.
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
@@ -491,7 +510,7 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
@@ -553,7 +572,7 @@ function calls(name, modules, seeds) {
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|xml|midi|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          return /^(f32|out|text|xml|midi|map|json|plan|ids|words)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {
@@ -631,5 +650,12 @@ function startingPoints(modules) {
   check(apps[0].call('app_demo', apps[0].handle, Uint32Array.from(ids)), 'app_demo refuses its samples')
   apps[1].call('app_import_end', apps[1].handle, apps[1].sample('One', 1), -1, 0)
   const projects = apps.map((app) => new TextDecoder().decode(app.save()))
+  const changing = JSON.parse(projects[1])
+  changing.project.bpm = [{ beat: 0, bpm: 120 }, { beat: 2, bpm: 60 }, { beat: 6, bpm: 150, ramp: true }]
+  changing.project.beats_per_bar = [{ bar: 0, beats: 4 }, { bar: 1, beats: 3 }]
+  projects.push(JSON.stringify(changing))
+  apps.push(new App(modules, () => {}))
+  apps[2].sample('One', 1)
+  check(apps[2].load(new TextEncoder().encode(projects[2])), 'a song with tempo changes is refused')
   return { projects, plans: apps.map((app) => app.plan()) }
 }
