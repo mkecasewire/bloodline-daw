@@ -1,0 +1,93 @@
+namespace fx
+
+/// Every frame above -80 dB, as (frame, value).
+priv fn echoes(xs: [f32]) -> Vec<(u64, f32)> {
+    let found: Vec<(u64, f32)> = []
+    for i in 0..xs.len() { if xs[i].abs() > 1.0e-4 { found.push((i, xs[i])) } }
+    found
+}
+
+test "an echo lands on the exact frame, unchanged, at every rate" {
+    for rate in [8000.0f64, 44_100.0, 48_000.0, 96_000.0] {
+        for seconds in [0.001f64, 0.1, 0.33333, 2.0] {
+            let d = device(DELAY, rate.to_f32(), [(DELAY_TIME, seconds), (DELAY_FEEDBACK, 0.0), (DELAY_MIX, 100.0)])
+            let frame = std.f64.round(seconds * rate).to_u64()
+            let (l, r) = both(mut d, impulse(2 * frame + 100))
+            assert echoes(l) == [(frame, 1.0)]
+            assert echoes(r) == [(frame, 1.0)]
+        }
+    }
+}
+
+test "mix blends the dry sound and the echo" {
+    let d = device(DELAY, RATE, [(DELAY_TIME, 0.01), (DELAY_FEEDBACK, 0.0), (DELAY_MIX, 25.0)])
+    let (l, _) = both(mut d, impulse(1000))
+    assert echoes(l) == [(0, 0.75), (480, 0.25)]
+}
+
+/// A Butterworth cut of the second order, by the bilinear transform; `low` keeps the lows.
+priv fn butterworth(low: bool, cut: f64, hz: f64, rate: f64) -> f64 {
+    let x = std.f64.tan(TAU / 2.0 * hz / rate) / std.f64.tan(TAU / 2.0 * cut / rate)
+    let y = if low { x } else { 1.0 / x }
+    1.0 / std.f64.sqrt(1.0 + y * y * y * y)
+}
+
+test "each repeat loses the feedback gain and what the filters cut" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = device(DELAY, rate.to_f32(), [
+            (DELAY_TIME, 0.2), (DELAY_FEEDBACK, 60.0), (DELAY_LOW_CUT, 200.0), (DELAY_HIGH_CUT, 4000.0), (DELAY_MIX, 100.0),
+        ])
+        let gap = std.f64.round(0.2 * rate).to_u64()
+        let (l, _) = both(mut d, impulse(4 * gap))
+        for hz in [100.0f64, 200.0, 1000.0, 4000.0, 8000.0] {
+            let pass = 0.6 * butterworth(false, 200.0, hz, rate) * butterworth(true, 4000.0, hz, rate)
+            let second = spectrum_at(l[2 * gap..3 * gap], hz, rate)
+            let third = spectrum_at(l[3 * gap..4 * gap], hz, rate)
+            // 1%, or 0.09 dB: CytomicSvf places its cut-off within 0.15%.
+            assert (second / pass - 1.0).abs() < 0.01
+            assert (third / (pass * pass) - 1.0).abs() < 0.02
+        }
+    }
+}
+
+test "with the cuts off every repeat is an exact, quieter copy on the exact frame" {
+    let d = device(DELAY, RATE, [
+        (DELAY_TIME, 0.05), (DELAY_FEEDBACK, 50.0), (DELAY_LOW_CUT, 20.0), (DELAY_HIGH_CUT, 20_000.0), (DELAY_MIX, 100.0),
+    ])
+    let (l, _) = both(mut d, impulse(12_000))
+    assert echoes(l) == [(2400, 1.0), (4800, 0.5), (7200, 0.25), (9600, 0.125)]
+}
+
+test "ping-pong starts on the left and changes sides with every repeat" {
+    // Sound on the right only still starts on the left.
+    let d = device(DELAY, RATE, [
+        (DELAY_TIME, 0.05), (DELAY_FEEDBACK, 50.0), (DELAY_LOW_CUT, 20.0), (DELAY_HIGH_CUT, 20_000.0),
+        (DELAY_PING_PONG, 1.0), (DELAY_MIX, 100.0),
+    ])
+    let left = silence(12_000)
+    let right = impulse(12_000)
+    play(mut d, mut left, mut right, 128)
+    assert echoes(left) == [(2400, 0.5), (7200, 0.125)]
+    assert echoes(right) == [(4800, 0.25), (9600, 0.0625)]
+}
+
+test "without ping-pong the channels stay apart" {
+    let d = device(DELAY, RATE, [(DELAY_TIME, 0.05), (DELAY_FEEDBACK, 90.0), (DELAY_MIX, 100.0)])
+    let left = impulse(24_000)
+    let right = silence(24_000)
+    play(mut d, mut left, mut right, 128)
+    assert peak(left) == 1.0
+    assert peak(right) == 0.0
+}
+
+test "after a change of time the echo lands on the new frame" {
+    let d = device(DELAY, RATE, [(DELAY_TIME, 0.5), (DELAY_FEEDBACK, 0.0), (DELAY_MIX, 100.0)])
+    let _ = both(mut d, silence(1000))
+    // The second change arrives during the first crossfade and has to wait for it.
+    assert d.set(DELAY_TIME.to_u32(), 0.1)
+    let _ = both(mut d, silence(500))
+    assert d.set(DELAY_TIME.to_u32(), 0.02)
+    let _ = both(mut d, silence(2880))
+    let (l, _) = both(mut d, impulse(48_000))
+    assert echoes(l) == [(960, 1.0)]
+}
