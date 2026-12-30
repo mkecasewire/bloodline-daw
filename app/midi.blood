@@ -111,10 +111,10 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
             if p.beat - tempos[last].beat <= ONE_BEAT { tempos[last].bpm = p.bpm } else if p.bpm != tempos[last].bpm { tempos.push(p) }
         }
         if tempos.len() > session.MAX_CHANGES { tempos = fewer_tempos(tempos).points; joined = true }
-        let first = m.bars().at(0.0)
-        let changes: Vec<(f64, u32)> = []
+        let first = m.bars().change(0.0)
+        let changes: Vec<(f64, session.Signature)> = []
         for s in song.signatures {
-            let .Some(n) = beats_in_bar(s) else { continue }
+            let .Some(n) = signature_of(s) else { continue }
             if s.beat > 0.0 { changes.push((at + s.beat, n)) } else { first = n }
         }
         let (signatures, moved) = import_meter(first, changes)
@@ -123,7 +123,7 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
         if m.song.set_time(tempos, signatures) { off = moved } else {
             joined = false
             let _ = m.change_bpm(start)
-            m.song.set_beats_per_bar(first)
+            m.song.put_signature(session.Signature { bar: 0, ..first })
         }
     }
     // The reader rounds tempos to microseconds.
@@ -141,7 +141,7 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
     let other = false
     for s in song.signatures {
         let text = "${s.numerator}/${s.denominator}"
-        if beats_in_bar(s) is .Some(n) { if !empty && n != m.bars().at(place_of(s.beat, at, empty)) { other = true } } else if !odd.contains(text) { odd.push(text) }
+        if signature_of(s) is .Some(n) { if !empty && !n.same(m.bars().change(place_of(s.beat, at, empty))) { other = true } } else if !odd.contains(text) { odd.push(text) }
     }
     if off > 0 { left_out.push("the place of ${counted(off, "meter change")} within a bar") }
     if other && song.signatures.len() > 1 { left_out.push("meter changes") } else {
@@ -154,13 +154,8 @@ priv fn take_time(mut m: Model, song: midi.Song, at: f64, empty: bool, mut left_
 // the start.
 priv fn place_of(beat: f64, at: f64, empty: bool) -> f64 { if beat > 0.0 || !empty { at + beat } else { 0.0 } }
 
-// Our bars hold whole quarter notes. `.None` for any other meter.
-priv fn beats_in_bar(s: midi.Signature) -> Option<u32> {
-    let eighths = s.numerator.to_u32() * 4
-    if s.denominator == 0 || eighths % s.denominator != 0 { return .None }
-    let n = eighths / s.denominator
-    if n >= 1 && n <= session.MAX_BEATS_PER_BAR { .Some(n) } else { .None }
-}
+// `.None` for a meter that has no counterpart here.
+priv fn signature_of(s: midi.Signature) -> Option<session.Signature> { session.Signature.new(s.numerator.to_u32(), s.denominator) }
 
 // The part's own name. Channels of one track share theirs, so they are told apart by the channel.
 priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
@@ -255,7 +250,7 @@ priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
     }
     for x in p.beats_per_bar.signatures() {
         let at = p.beats_per_bar.beat_of(x.bar.to_f64())
-        let sign = midi.Signature { beat: std.f64.max(0.0, at - from), numerator: x.beats.to_u8(), denominator: 4 }
+        let sign = midi.Signature { beat: std.f64.max(0.0, at - from), numerator: x.beats.to_u8(), denominator: x.value }
         if at <= from { song.signatures = [sign] } else { song.signatures.push(sign) }
     }
 }

@@ -7,7 +7,6 @@ priv const STRIP_TITLE_H: f64 = 25.0
 pub const TITLE_END: f64 = RULER_Y + TOOLS_H + STRIP_TITLE_H
 priv const ROUTE_H: f64 = 30.0
 priv const EFFECTS_H: f64 = 124.0
-priv const EFFECT_ROWS: u64 = 5
 priv const SEND_H: f64 = 36.0
 priv const SENDS_BUTTON_H: f64 = 30.0
 priv const PAN_H: f64 = 22.0
@@ -17,7 +16,11 @@ priv const READOUT_H: f64 = 26.0
 priv const SWITCHES_H: f64 = 34.0
 priv const STRIP_MIN_W: f64 = 110.0
 priv const STRIP_MAX_W: f64 = 130.0
+/// A narrow strip, so that 40 of them fit beside Main on a screen 1920 pixels wide.
+priv const NARROW_W: f64 = 44.0
 priv const MAIN_W: f64 = 140.0
+/// The left edge of the button that chooses what the strips show.
+pub const SHOW_X: f64 = 297.0
 /// A lower window shows no effects, and the sends behind a button.
 priv const DESK_MIN_H: f64 = 640.0
 // So do strips that end higher than this, above an open effects panel.
@@ -72,14 +75,26 @@ pub fn Model.desk_end(m: Model) -> f64 { m.h - m.status_h() - if m.dock.is_some(
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
+/// The height of the curves and the lists of effects.
+pub fn Model.effects_h(m: Model) -> f64 {
+    if m.is_low() || !m.looks.shows(.Effects) { 0.0 } else { EFFECTS_H + if m.has_pictures() { PICTURE_H } else { 0.0 } }
+}
+
+/// Where the first effect of the lists stands.
+pub fn Model.list_top(m: Model) -> f64 { TITLE_END + ROUTE_H + m.effects_h() - EFFECTS_H + LIST_TOP }
+
+// In a narrow strip the level and its peak stand below each other. All strips keep that room, so that their faders are level.
+priv fn Model.readout_h(m: Model) -> f64 { if m.looks.narrow || !m.looks.others.is_empty() { 36.0 } else { READOUT_H } }
+
 // What a strip has below its title for the sends and the fader.
 priv fn Model.strip_room(m: Model) -> f64 {
-    let fixed = ROUTE_H + PAN_H + READOUT_H + SWITCHES_H + if m.is_low() { SENDS_BUTTON_H } else { EFFECTS_H }
+    let fixed = ROUTE_H + PAN_H + m.readout_h() + SWITCHES_H + m.effects_h() + if m.is_low() && m.looks.shows(.Sends) { SENDS_BUTTON_H } else { 0.0 }
     m.desk_end() - TITLE_END - fixed
 }
 
 // How many sends show at a time.
 priv fn Model.send_rows(m: Model) -> u64 {
+    if !m.looks.shows(.Sends) { return 0 }
     let room = if m.is_low() { m.h - 100.0 } else { m.strip_room() - FADER_MIN_H }
     std.num.min(m.returns().len(), std.f64.floor(std.f64.max(1.0, room / SEND_H)).to_u64())
 }
@@ -88,42 +103,113 @@ priv fn Model.fader_h(m: Model) -> f64 {
     std.f64.max(40.0, m.strip_room() - if m.is_low() { 0.0 } else { SEND_H * m.send_rows().to_f64() })
 }
 
-// How many strips show at a time, and how wide they are. Whole strips only, so that none is cut off.
-fn Model.strips(m: Model) -> (u64, f64) {
-    let room = std.f64.max(STRIP_MIN_W, m.w - MAIN_W)
-    let count = std.num.min(m.song.project().tracks.len(), std.f64.floor(room / STRIP_MIN_W).to_u64())
-    (count, std.f64.min(STRIP_MAX_W, std.f64.floor(room / std.num.max(1, count).to_f64())))
+/// A strip that shows: the place of its track in the song, its left edge and its width.
+@derive(Copy)
+pub struct Spot { pub ix: u64, pub x: f64, pub w: f64 }
+
+/// The places of the tracks that have a strip: all but those in folded groups.
+pub fn Model.desk_tracks(m: Model) -> Vec<u64> {
+    let closed: Vec<u32> = []
+    let out: Vec<u64> = []
+    let tracks = m.song.project().tracks.view_of()
+    // A group stands before its members.
+    for ix in 0..tracks.len() {
+        let t = tracks[ix]
+        let inside = t.group != 0 && closed.contains(t.group)
+        if !inside { out.push(ix) }
+        if t.kind == session.GROUP && (inside || m.is_folded(t.id)) { closed.push(t.id) }
+    }
+    out
 }
 
-/// The left edge of a track's strip.
-pub fn Model.strip_x(m: Model, ix: u64) -> f64 { (ix.to_f64() - m.desk_first.to_f64()) * m.strips().1 }
+// The room a strip needs at least.
+priv fn Model.least_w(m: Model, ix: u64) -> f64 { if m.looks.is_narrow(m.song.project().tracks[ix].id) { NARROW_W } else { STRIP_MIN_W } }
+
+priv fn Model.desk_room(m: Model) -> f64 { std.f64.max(STRIP_MIN_W, m.w - MAIN_W) }
+
+/// The strips that show. Whole ones only, so that none is cut off.
+pub fn Model.spots(m: Model) -> Vec<Spot> {
+    let all = m.desk_tracks()
+    let room = m.desk_room()
+    let out: Vec<Spot> = []
+    let used: f64 = 0.0
+    let wide: u64 = 0
+    for ix in all[std.num.min(m.desk_first, all.len())..] {
+        let w = m.least_w(ix)
+        if used + w > room { break }
+        used += w
+        if w > NARROW_W { wide += 1 }
+        out.push(Spot { ix, x: 0.0, w })
+    }
+    // The wide ones share what is left.
+    let each = if wide == 0 { STRIP_MIN_W } else { std.f64.min(STRIP_MAX_W, STRIP_MIN_W + std.f64.floor((room - used) / wide.to_f64())) }
+    let x: f64 = 0.0
+    for s in mut out {
+        if s.w > NARROW_W { s.w = each }
+        s.x = x
+        x += s.w
+    }
+    out
+}
+
+/// The left edge and the width of a track's strip.
+pub fn Model.strip_x(m: Model, ix: u64) -> f64 { if m.spots().find_index({ s => s.ix == ix }) is .Some(i) { m.spots()[i].x } else { 0.0 } }
+pub fn Model.strip_w(m: Model, ix: u64) -> f64 { if m.spots().find_index({ s => s.ix == ix }) is .Some(i) { m.spots()[i].w } else { 0.0 } }
+
+/// The track whose strip is there, 0 for the main track.
+pub fn Model.strip_at(m: Model, x: f64) -> Option<u32> {
+    if x >= m.w - MAIN_W { return .Some(0) }
+    for s in m.spots() { if x >= s.x && x < s.x + s.w { return .Some(m.song.project().tracks[s.ix].id) } }
+    .None
+}
+
+/// The place in a track's list of effects at a height of the screen; see `EffectDesk.place`.
+pub fn Model.place_on_strip(m: Model, track: u32, y: f64) -> Option<(u64, f64)> {
+    let top = m.list_top()
+    if m.effects_h() == 0.0 || y < top - LIST_TOP || y >= top - LIST_TOP + EFFECTS_H { return .None }
+    .Some(m.place_in_list(m.chain(track), y - top))
+}
+
+// The first of the strips that fit together with the one before `end` as the last.
+priv fn Model.first_before(m: Model, all: [u64], end: u64) -> u64 {
+    let room = m.desk_room()
+    let first = end
+    while first > 0 && room >= m.least_w(all[first - 1]) { first -= 1; room -= m.least_w(all[first]) }
+    first
+}
 
 /// Keeps the mixer from scrolling past its last strip and its last send.
 pub fn Model.clamp_desk(mut m: Model) {
-    m.desk_first = std.num.min(m.desk_first, m.song.project().tracks.len() - m.strips().0)
-    m.sends_first = std.num.min(m.sends_first, m.returns().len() - m.send_rows())
+    let all = m.desk_tracks()
+    m.desk_first = std.num.min(m.desk_first, m.first_before(all, all.len()))
+    m.sends_first = std.num.min(m.sends_first, m.returns().len() - std.num.min(m.returns().len(), m.send_rows()))
 }
 
-/// Scrolls the mixer to the selected track.
+/// Scrolls the mixer to the selected track, or to the folded group it is in.
 pub fn Model.reveal_strip(mut m: Model) {
-    let .Some(i) = m.song.project().tracks.find_index({ t => m.track == .Some(t.id) }) else { return }
-    let shown = m.strips().0
+    let tracks = m.song.project().tracks.view_of()
+    let .Some(at) = tracks.find_index({ t => m.track == .Some(t.id) }) else { return }
+    let all = m.desk_tracks()
+    // The folded group is the last strip before it.
+    let i: u64 = 0
+    for k in 0..all.len() { if all[k] <= at { i = k } }
     if i < m.desk_first { m.desk_first = i }
-    if i >= m.desk_first + shown { m.desk_first = i + 1 - shown }
+    m.desk_first = std.num.max(m.desk_first, m.first_before(all, i + 1))
+    m.clamp_desk()
 }
 
 /// The wheel over the mixer: through the sends where they do not all fit, otherwise through the strips.
 pub fn Model.wheel_desk(mut m: Model, y: f64, by: f64, mods: u32) -> bool {
     m.stale = true
     if mods & 9 != 0 { return true }
-    let from = TITLE_END + ROUTE_H + EFFECTS_H
+    let from = TITLE_END + ROUTE_H + m.effects_h()
     let rows = m.send_rows()
     let over_sends = if m.is_low() { m.menu is .Sends { .. } } else { y >= from && y < from + SEND_H * rows.to_f64() }
     if mods & 2 == 0 && over_sends && rows < m.returns().len() {
         let step = m.wheel_rows(by, SEND_H)
         m.sends_first = scrolled(m.sends_first, step)
     } else {
-        let step = m.wheel_rows(by, STRIP_MIN_W)
+        let step = m.wheel_rows(by, if m.looks.narrow { NARROW_W } else { STRIP_MIN_W })
         m.desk_first = scrolled(m.desk_first, step)
     }
     m.clamp_desk()
@@ -139,7 +225,7 @@ pub fn strip_path(id: u32) -> ui.Id {
 
 /// Selects the next or the previous strip.
 pub fn Model.step_strip(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
-    let tracks = [t.id for t in m.song.project().tracks]
+    let tracks = [m.song.project().tracks[ix].id for ix in m.desk_tracks()]
     let .Some(i) = tracks.find_index({ id => m.track == .Some(id) }) else { return }
     let next = tracks[if right { std.num.min(i + 1, tracks.len() - 1) } else { std.u64.saturating_sub(i, 1) }]
     choose_track(mut m, next)
@@ -178,12 +264,12 @@ pub fn Model.add_group(mut m: Model) {
 /// Draws the mixer in place of the arrangement.
 pub fn draw_mixer(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
-    let (shown, w) = m.strips()
+    let spots = m.spots()
     v.col("mixer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        draw_tools(mut v, m, shown)
+        draw_tools(mut v, m, spots.len())
         let clip = v.style(ui.Style { clip_children: true })
         v.row("desk", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-            for ix in m.desk_first..m.desk_first + shown { draw_strip(mut v, m, ix, w) }
+            for s in spots { draw_strip(mut v, m, s.ix, s.w) }
             if p.tracks.is_empty() {
                 v.stack("empty", ui.Box { w: px(400.0), h: px(40.0) }) { mut v =>
                     write(mut v, "Tracks appear here once the song has some.", 12.0, 12.0, 380.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -203,15 +289,22 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
         button(mut v, "group", "+ Group", .Plain, 86.0, 23.0, false, Msg.AddGroup)
         v.describe(0, "Puts the selected tracks into a new group.")
         button(mut v, "return", "+ Return", .Plain, 86.0, 23.0, false, Msg.AddReturn)
+        button(mut v, "show", "Show", .Plain, 46.0, 23.0, false, Msg.Open { menu: .Strips })
+        v.describe(0, "Chooses what the strips show")
+        button(mut v, "narrow", "Narrow", if m.looks.narrow { .On } else { .Plain }, 54.0, 23.0, false, Msg.Strips { msg: .Narrow })
+        v.describe(if m.looks.narrow { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Makes all strips narrow")
         if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
         draw_write(mut v, m, 23.0)
+        button(mut v, "mixes", "Mixes", if m.mixing.open { .On } else { .Plain }, 60.0, 23.0, false, Msg.Mixes { msg: .Toggle })
         v.space()
         let returns = m.returns().len()
         let strips = p.tracks.len() - returns
         let text = "$strips ${if strips == 1 { "strip" } else { "strips" }} / $returns ${if returns == 1 { "return" } else { "returns" }} / Main"
         // Says what the wheel can still bring into view.
-        if shown < p.tracks.len() { text = "Showing ${m.desk_first + 1} to ${m.desk_first + shown}, ${text}" }
-        if m.send_rows() < returns { text = "Sends ${m.sends_first + 1} to ${m.sends_first + m.send_rows()}. ${text}" }
+        let all = m.desk_tracks().len()
+        if all < p.tracks.len() { text = "${p.tracks.len() - all} in folded groups, ${text}" }
+        if shown < all { text = "Showing ${m.desk_first + 1} to ${m.desk_first + shown}, ${text}" }
+        if m.send_rows() < returns && m.looks.shows(.Sends) { text = "Sends ${m.sends_first + 1} to ${m.sends_first + m.send_rows()}. ${text}" }
         let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(DIM_TEXT)) })
         v.text("count", text, style)
     }
@@ -224,6 +317,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
     let chosen = m.shows_chosen(id)
     let sends = t.kind != session.RETURN
     let hue = track_colour(t.colour)
+    let narrow = m.looks.is_narrow(id)
     let bg = fill(mut v, if chosen { ROW_PICKED } else if sends { PANEL } else { MAIN })
     v.stack_at("strip", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ClipInks.of(hue, true).head })
@@ -245,27 +339,35 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                         2 => "Return"
                         _ => two_digits([x.id for x in p.tracks[0..ix + 1] if x.kind == session.TRACK].len())
                     }
-                    title(mut v, t.name, kind, w, chosen)
+                    if narrow { write(mut v, t.name, 3.0, 5.0, w - 5.0, 14.0, TEXT, ui.Font.sized(10.0, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
+                    else {
+                        title(mut v, t.name, "", w, chosen)
+                        v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                            if t.kind == session.GROUP { fold_button(mut v, m, t, m.is_folded(id)) }
+                            value_button(mut v, "narrow", "Make the strip of ${t.name} narrow", kind, .Bare, 40.0, STRIP_TITLE_H, ui.Font.aligned(10.0, 0, .Right), Msg.Strips { msg: .NarrowOne { id } })
+                        }
+                    }
                 }
             }
-            draw_route(mut v, m, t, w)
-            if !m.is_low() { strip_effects(mut v, m, id, t.name, w) }
-            draw_sends(mut v, m, t, w)
-            v.row("pan", ui.Box { h: px(PAN_H), gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                v.stack("label", ui.Box { w: px(24.0), h: .Fill }) { mut v => write(mut v, "Pan", 0.0, 2.0, 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-                bar_slider(mut v, m, "${t.name} pan", pan_text(t.pan), .Pan { id }, w - 47.0)
+            if narrow { draw_narrow_top(mut v, m, t, w) } else { draw_route(mut v, m, t, w) }
+            if m.effects_h() > 0.0 { strip_effects(mut v, m, id, t.name, t.effects, w, narrow) }
+            if m.looks.shows(.Sends) { draw_sends(mut v, m, t, w, narrow) }
+            v.row("pan", ui.Box { h: px(PAN_H), gap: 6.0, pad: ui.Insets { left: if narrow { 6.0 } else { 8.0 }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if !narrow { v.stack("label", ui.Box { w: px(24.0), h: .Fill }) { mut v => write(mut v, "Pan", 0.0, 2.0, 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } }
+                bar_slider(mut v, m, "${t.name} pan", pan_text(t.pan), .Pan { id }, if narrow { w - 13.0 } else { w - 47.0 })
             }
-            draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w)
-            draw_readout(mut v, m, "${t.name} level", .Volume { id }, w)
-            v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 7.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                // A track that can record has a third button.
-                let count = if t.kind == session.TRACK { 3.0 } else { 2.0 }
-                let half = std.f64.floor((w - 13.0 - 2.0 * count) / count)
-                if t.kind == session.TRACK {
+            draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w, narrow)
+            draw_readout(mut v, m, "${t.name} level", .Volume { id }, id, w, narrow)
+            v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: if narrow { 3.0 } else { 7.0 }, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                // A track that can record has a third button, for which a narrow strip has no room.
+                let arms = t.kind == session.TRACK && !narrow
+                let count = if arms { 3.0 } else { 2.0 }
+                let half = std.f64.floor((w - (if narrow { 3.0 } else { 13.0 }) - 2.0 * count) / count)
+                if arms {
                     let armed = m.is_armed(id)
                     letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id })
                 }
-                letter_button(mut v, "mute", "Mute ${t.name}", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
+                letter_button(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else if narrow { w - 7.0 } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
                 if sends {
                     letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id })
                 }
@@ -277,16 +379,28 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
 priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 priv fn title(mut v: ui.View<Msg>, name: str, kind: str, w: f64, chosen: bool) {
-    v.decorative()
-    write(mut v, name, 7.0, 4.0, w - 52.0, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }))
-    write(mut v, kind, w - 47.0, 5.0, 40.0, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
+    v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        write(mut v, name, 7.0, 4.0, w - 52.0, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }))
+        write(mut v, kind, w - 47.0, 5.0, 40.0, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+}
+
+// In place of the route a narrow strip has the buttons that a wide one has in its title.
+priv fn draw_narrow_top(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
+    let id = t.id
+    v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 3.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let folds = t.kind == session.GROUP
+        if folds { fold_button(mut v, m, t, m.is_folded(id)) }
+        value_button(mut v, "wide", "Make the strip of ${t.name} wide", "\u{2194}", .Bare, if folds { w - 25.0 } else { w - 7.0 }, 20.0, ui.Font.aligned(12.0, 0, .Center), Msg.Strips { msg: .NarrowOne { id } })
+    }
 }
 
 priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) {
     let id = t.id
     // A track that is heard earlier or later says so beside where it goes.
     let ms = m.delay_of(id)
-    let w = if ms == 0.0 { whole } else { whole - DELAY_MARK_W }
+    let w = if ms == 0.0 || !m.looks.shows(.Delay) { whole } else { whole - DELAY_MARK_W }
     v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 6.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let name = if m.song.track(t.group) is .Some(g) { g.name.clone() } else { "Main" }
         if t.kind == session.RETURN {
@@ -304,53 +418,25 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) 
     }
 }
 
-// The names of the track's effects, or of the main track's for 0. They open their panel.
-priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f64) {
-    let chain = m.chain(track)
-    v.col("effects", ui.Box { h: px(EFFECTS_H), pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        block(mut v, 5.0, 20.0, w - 11.0, 97.0, rgb(SOFT_RULE))
-        block(mut v, 6.0, 21.0, w - 13.0, 95.0, rgb(FIELD))
-        v.row("top", ui.Box { h: px(21.0) }) { mut v =>
-            v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
-            value_button(mut v, "add", "Add an effect to $name", "+ Add", .Link, 46.0, 18.0, ui.Font.aligned(11.0, 0, .Right), Msg.AddEffectTo { track })
-        }
-        // The last row counts the effects that do not fit; the panel shows them all.
-        let shown = if chain.len() > EFFECT_ROWS { EFFECT_ROWS - 1 } else { chain.len() }
-        for x in chain[0..shown] {
-            let id = x.id
-            let chosen = m.dock is .Some(d) && d.track == track && d.device == id
-            let kind = device_name(x)
-            v.stack_at("effect", id.to_u64(), ui.Box { w: px(w - 13.0), h: px(19.0) }) { mut v =>
-                if chosen { block(mut v, 0.0, 0.0, w - 13.0, 19.0, rgb(ON)) }
-                write(mut v, kind, 6.0, 2.0, w - 25.0, 14.0, if chosen { WHITE } else if x.on { TEXT } else { RULE }, ui.Font.sized(11.0, 0))
-                let clear = invisible(mut v)
-                v.button_box("press", "$kind of $name", .Fill, .Fill, clear, Msg.OpenEffect { track, id })
-                v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if x.on { "" } else { "Off" })
-            }
-        }
-        if shown < chain.len() {
-            button(mut v, "more", "${chain.len() - shown} more", .Link, w - 13.0, 19.0, false, Msg.OpenEffect { track, id: chain[shown].id })
-        }
-    }
-}
-
-priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
+priv fn draw_sends(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64, narrow: bool) {
     let id = t.id
     if m.is_low() {
         v.row("sends", ui.Box { h: px(SENDS_BUTTON_H), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             if m.returns().view_of().any({ x => x.0 != id }) {
                 let n = t.sends.len()
-                button(mut v, "open", "$n ${if n == 1 { "send" } else { "sends" }}", .Plain, w - 13.0, 22.0, false, Msg.Open { menu: .Sends { id } })
+                let text = "$n ${if n == 1 { "send" } else { "sends" }}"
+                if narrow { value_button(mut v, "open", "$text of ${t.name}", "$n", .Field, w - 13.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Sends { id } }) }
+                else { button(mut v, "open", text, .Plain, w - 13.0, 22.0, false, Msg.Open { menu: .Sends { id } }) }
             }
         }
         return
     }
-    v.col("sends", ui.Box { h: px(SEND_H * m.send_rows().to_f64()), pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    v.col("sends", ui.Box { h: px(SEND_H * m.send_rows().to_f64()), pad: ui.Insets { left: if narrow { 6.0 } else { 8.0 }, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         if t.kind == session.RETURN && m.returns().len() == 1 {
-            write(mut v, "No sends", 8.0, 2.0, w - 18.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            if !narrow { write(mut v, "No sends", 8.0, 2.0, w - 18.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
             return
         }
-        for (to, name) in shown_returns(m) { draw_send(mut v, m, t, to, name, w - 17.0, false) }
+        for (to, name) in shown_returns(m) { draw_send(mut v, m, t, to, name, if narrow { w - 13.0 } else { w - 17.0 }, false) }
     }
 }
 
@@ -374,14 +460,15 @@ priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name
                 edit_field(mut v, e, label, w, 18.0)
                 return
             }
-            v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+            let slim = w < 60.0
+            if !slim { v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
             if small && gain.is_some() {
                 button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
                 v.describe(if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
             }
             let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
-            let style = button_style(mut v, .Bare, true, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
-            v.button_box("level", send_text(gain), px(56.0), .Fill, style, move press)
+            let style = button_style(mut v, .Bare, true, ui.Font.aligned(if slim { 10.0 } else { 11.0 }, ui.FACE_SEMIBOLD, if slim { .Center } else { .Right }))
+            v.button_box("level", if slim { bare_level(send_text(gain)) } else { send_text(gain) }, px(if slim { w } else { 56.0 }), .Fill, style, move press)
             v.describe(0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
         }
         bar_slider(mut v, m, label, send_text(gain), knob, w)
@@ -406,15 +493,15 @@ priv fn bar_slider(mut v: ui.View<Msg>, m: Model, label: str, text: str, knob: K
 priv fn fader_y(long: f64, gain: f64) -> f64 { FADER_PAD + std.f64.round(long * (1.0 - fader_at(gain))) }
 
 // The fader, its scale and the meters, which share it. `id` is 0 for the main track.
-priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first: u64, id: u32, w: f64) {
+priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first: u64, id: u32, w: f64, narrow: bool) {
     let h = m.fader_h()
     let long = h - 2.0 * FADER_PAD
-    let rail = std.f64.round(w * 0.39)
-    let meters = 34.0
+    let rail = if narrow { 13.0 } else { std.f64.round(w * 0.39) }
+    let meters = if narrow { 17.0 } else { 34.0 }
     v.row("fader", ui.Box { h: px(h) }) { mut v =>
         v.stack("travel", ui.Box { w: px(w - meters), h: .Fill }) { mut v =>
             block(mut v, rail - 2.0, FADER_PAD, 4.0, long, rgb(FILL))
-            for i in 0..9 { block(mut v, rail + 7.0, FADER_PAD + std.f64.round(long * i.to_f64() / 8.0), 7.0, 1.0, rgb(SOFT_RULE)) }
+            if !narrow { for i in 0..9 { block(mut v, rail + 7.0, FADER_PAD + std.f64.round(long * i.to_f64() / 8.0), 7.0, 1.0, rgb(SOFT_RULE)) } }
             let y = fader_y(long, m.knob(knob))
             let swing = m.knob_swing(knob)
             if swing is .Some(x) { block(mut v, rail - 2.0, fader_y(long, x.high), 4.0, std.f64.max(1.0, fader_y(long, x.low) - fader_y(long, x.high)), rgb(ON)) }
@@ -424,14 +511,14 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             if swing is .Some(x) && x.now is .Some(t) { block(mut v, rail - 8.0, fader_y(long, t) - 1.0, 17.0, 3.0, rgb(RED)) }
             // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
-            for i in 0..9 {
+            for i in 0..if narrow { 0u64 } else { 9 } {
                 if i != 0 && (i + 1) % every != 0 { continue }
                 let text = if i == 0 { "\u{2212}\u{221E}" } else if i == 8 { "+6" } else if i == 7 { "0" } else { "\u{2212}${short_number(-MARKS[i - 1], 0)}" }
                 write(mut v, text, 0.0, FADER_PAD + long * (1.0 - i.to_f64() / 8.0) - 7.0, 24.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             }
             knob_input(mut v, m, knob, label, gain_text(m.knob(knob)), .Fader { knob })
         }
-        v.stack("meters", ui.Box { w: px(20.0), h: .Fill }) { mut v =>
+        v.stack("meters", ui.Box { w: px(meters - if narrow { 0.0 } else { 14.0 }), h: .Fill }) { mut v =>
             let over = m.overs.contains(id)
             for i in 0..2 {
                 let level = if first + i < m.levels.len() { m.levels[first + i] } else { Level {} }
@@ -439,9 +526,11 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
                 block(mut v, x, FADER_PAD, 6.0, long, rgb(METER))
                 let high = std.f64.round(long * fader_at(level.now))
                 block(mut v, x, FADER_PAD + long - high, 6.0, high, rgb(METER_LEVEL))
-                let peak = std.f64.round(long * fader_at(level.peak))
-                if peak >= 2.0 { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
             }
+            // The highest level since the last reset.
+            let held = m.looks.held.get_cloned(id) ?? 0.0
+            let peak = std.f64.round(long * fader_at(held))
+            if peak >= 2.0 { for x in [0.0f64, 8.0] { block(mut v, x, FADER_PAD + long - peak, 6.0, 2.0, rgb(if held > 1.0 { SIGNAL } else { METER_PEAK })) } }
             if over {
                 block(mut v, 0.0, 0.0, 14.0, FADER_PAD - 2.0, rgb(SIGNAL))
                 let clear = invisible(mut v)
@@ -451,14 +540,42 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
     }
 }
 
-priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, w: f64) {
-    v.row("readout", ui.Box { h: px(READOUT_H), pad: ui.Insets { left: 24.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+priv fn bare_level(text: str) -> str { text.replace(" dB", "") }
+
+// The level, and the highest peak since the last reset. In a narrow strip they stand below each other.
+priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, id: u32, w: f64, narrow: bool) {
+    let held = m.looks.held.get_cloned(id) ?? 0.0
+    let peak = if held < 0.001 { "\u{2212}\u{221E}" } else { bare_level(gain_text(held)) }
+    let name = "Highest peak, ${label.replace(" level", "")}"
+    if narrow {
+        v.col("readout", ui.Box { h: px(m.readout_h()), pad: ui.Insets { left: 2.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let what = Editing.Level { knob }
+            if m.edit is .Some(e) && e.what == what { edit_field(mut v, e, label, w - 5.0, 22.0); return }
+            value_button(mut v, "value", "Type the $label", bare_level(gain_text(m.knob(knob))), .Bare, w - 5.0, 18.0, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
+            peak_button(mut v, name, peak, held > 1.0, w - 5.0, 18.0, .Center)
+        }
+        return
+    }
+    let peak_w: f64 = 36.0
+    v.row("readout", ui.Box { h: px(m.readout_h()), pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let what = Editing.Level { knob }
         if m.edit is .Some(e) && e.what == what {
-            edit_field(mut v, e, label, w - 48.0, 22.0)
+            edit_field(mut v, e, label, w - 13.0 - peak_w, 22.0)
         } else {
-            value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 48.0, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
+            value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 13.0 - peak_w, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
         }
+        peak_button(mut v, name, peak, held > 1.0, peak_w, 22.0, .Right)
+    }
+}
+
+priv fn peak_button(mut v: ui.View<Msg>, name: str, text: str, over: bool, w: f64, h: f64, align: ui.TextAlign) {
+    v.stack("peak", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let clear = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, clear, Msg.Strips { msg: .ResetPeaks })
+        v.describe(0, "$text dB. Resets all peaks.")
+        let ink = v.style(ui.Style { color: .Some(rgb(if over { RED } else { DIM_TEXT })), font: ui.Font.aligned(10.0, if over { ui.FACE_BOLD } else { 0 }, align), pad: ui.Insets.zero() })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
     }
 }
 
@@ -472,10 +589,10 @@ priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
             v.stack("route", ui.Box { h: px(ROUTE_H) }) { mut v =>
                 write(mut v, "Stereo out", 0.0, 8.0, MAIN_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
             }
-            if !m.is_low() { strip_effects(mut v, m, 0, "Main", MAIN_W) }
-            v.stack("sends", ui.Box { h: px(PAN_H + if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
-            draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W)
-            draw_readout(mut v, m, "Main level", .Master, MAIN_W)
+            if m.effects_h() > 0.0 { strip_effects(mut v, m, 0, "Main", m.song.project().main_effects, MAIN_W, false) }
+            v.stack("sends", ui.Box { h: px(PAN_H + if !m.looks.shows(.Sends) { 0.0 } else if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
+            draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W, false)
+            draw_readout(mut v, m, "Main level", .Master, 0, MAIN_W, false)
         }
     }
 }
@@ -529,7 +646,7 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
     let row = (m.returns().find_index({ x => x.0 == to }) ?? 0).to_f64() - m.sends_first.to_f64()
     let w: f64 = 150.0
     let x = m.strip_x(row_of(m, track)) + 5.0
-    let y = TITLE_END + ROUTE_H + EFFECTS_H + SEND_H * row + 18.0
+    let y = TITLE_END + ROUTE_H + m.effects_h() + SEND_H * row + 18.0
     panel(mut v, m, x, y, w, (if m.control_of(knob) is .Some(of) { 5.0 + motion_lines(m, of) + macro_lines(m, of) } else { 4.0 }) * ITEM_H) { mut v =>
         item(mut v, "type", "Type its level", w, false, Msg.Edit { what: .Level { knob } })
         let before = m.song.track(track) is .Some(t) && t.sends.view_of().any({ x => x.to == to && x.before })

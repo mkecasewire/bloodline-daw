@@ -39,32 +39,50 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 
 ## Check your work
 
-Run checks in your own session, only those that your change touches, and each of them once when the work is finished. After a
-failure, repeat only what failed. Do not run a check again if nothing changed since it passed.
+Run only what your change can break, once, when the work is finished. This table is all that is expected:
 
-```sh
-blood test engine/ session/     # name the packages you changed
-blood check && blood lint engine/ session/
-node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
-node tools/engine_smoke.mjs     # drives the built engine
-node --test web/x.test.mjs      # name the test files your change touches; most need both files in dist/
-node tools/old_songs.mjs        # after a change to the saved file: opens a song of every saved version
-```
+| You changed | Run |
+|---|---|
+| words, documents, pictures | nothing; for `docs/guide/` `node --test tools/guide.test.mjs` |
+| a Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
+| `web/x.js` | `node --test web/x.test.mjs` |
+| the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
+| how something existing sounds | also `node tools/sound_check.mjs` |
+| the saved file | also `node tools/old_songs.mjs` |
+| a file reader or a wasm export | also `node tools/fuzz.mjs <target>`, that target only |
+| `ableton/` or `app/live_*.blood` | also `node tools/live_sets.mjs` |
+| a panel, or where things lie on the page | also `node tools/page_check.mjs` |
 
-A new version of the saved file needs a song of its own in `tools/old_songs/`, or that last check fails and says how to keep
+- **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
+  `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
+  repair. The maintainer runs the long ones once, on finished pull requests joined together.
+- **While you work,** run single tests: `blood test x/ -k "part of its name"`, or `node --test --test-name-pattern="…" web/x.test.mjs`.
+- **After a failure,** repeat only what failed (`blood test --failed`). Do not run a check again if nothing it reads has changed since it
+  passed. After taking in `main` without conflicts, `blood check` is enough.
+- **Leave Blood's cache on.** It runs again only the tests that a change can reach. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
+- **Tests in a brief** say what to prove. One short test for each is enough, and each measurement is made once unless the brief says
+  how often. If it takes over five minutes in all, leave the rest out and say so in the Result.
+- **Build** only for a check that needs `dist/`: `node tools/build.mjs engine` or `app` builds one part. Most tests in `web/` need both.
+
+A new version of the saved file needs a song of its own in `tools/old_songs/`, or `old_songs` fails and says how to keep
 one. Never change or replace the songs of versions that are in main: people have songs like them.
 
-What you ran must pass before you hand work back. Say in the pull request what you ran and what you could not run.
+What you ran must pass before you hand work back. Say in the pull request what you ran, on which commit, and what you could not run.
+
+**When you review,** read first. Do not repeat what the Result says has passed on the same commit. Build or run something only to
+prove a fault that you suspect.
 
 GitHub checks nothing by itself while the repository is private. The maintainer joins finished pull requests, tests them
 together and gives the one that carries them the label `round`, which adds what cannot run in a session: Firefox and
 Windows. The public copy gets every check.
 
+The sections below explain the tools. They are for the cases in the table, not a list to work through.
+
 ## Attack the file readers
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score` and `sampled`; without one, all run for 10 seconds each.
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
@@ -83,7 +101,7 @@ Never put anybody's set, or a part of one, in the repository.
 
 ## Measure performance
 
-After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+Only for work on speed. After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
 A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
 CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
 noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among
@@ -101,7 +119,7 @@ CI fails only for a reported increase of at least 25% at the median and at least
 
 ## Check the sound
 
-After building, run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
+After a change to how something sounds, build and run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
 within −120 dBFS across 64, 128 and 4096 frames. Run `node tools/sound_check.mjs --compare ../other`
 with a second built checkout to compare songs. Add `--save folder` for 24-bit WAVs of both mixes and
 their difference. The report gives the first changed frame, peak and average errors in dBFS, and
@@ -125,7 +143,7 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 
 ## Browser checks
 
-After building, run `node tools/page_check.mjs` with Chrome or Chromium installed.
+After a change to a panel or the layout, build and run `node tools/page_check.mjs` with Chrome or Chromium installed (two minutes).
 Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
 selects a different build. Add `--compare ../other/dist` to take both sets of
 pictures on this machine. Inspect `out/page-check/` for failures and marked
@@ -136,7 +154,10 @@ for the PNG and accessibility rules without launching Chrome.
 
 The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
 `out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
-is meant to be goes in `ACCEPTED` with its reason. Only `--panels` checks all themes and sizes (about five minutes).
+is meant to be goes in `ACCEPTED` with its reason. `--panels` checks all themes and sizes
+(about five minutes): only for a change to the themes.
+
+The maintainer runs the next two on joined pull requests.
 
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
@@ -148,6 +169,8 @@ or renamed on purpose, change the step that uses it.
 PulseAudio installed but not running, it then adds an output and waits for the sound.
 
 ## Let a robot use the app
+
+Only to look for faults, not to check a change.
 
 After building, `node tools/restless.mjs --minutes 10 --seed 1` clicks, drags, types, drops files, undoes, saves and
 reloads at random in Chrome. It looks for errors, a page that hangs, undo and redo that end in another song, a saved copy
