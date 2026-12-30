@@ -11,7 +11,6 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/eventfd.h>
-#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -240,7 +239,6 @@ std::unique_ptr<Process> Process::start (const std::vector<std::string>& argumen
 	for (auto& arg : arguments) argv.push_back (const_cast<char*> (arg.c_str ()));
 	argv.push_back (nullptr);
 
-	pid_t parent_pid = ::getpid ();
 	pid_t pid = ::fork ();
 	if (pid < 0) {
 		::close (to_child[0]); ::close (to_child[1]);
@@ -248,11 +246,6 @@ std::unique_ptr<Process> Process::start (const std::vector<std::string>& argumen
 		return nullptr;
 	}
 	if (pid == 0) {
-		// End the helper if the companion dies, even on kill -9.
-		::prctl (PR_SET_PDEATHSIG, SIGKILL);
-		// Close the fork-to-prctl race in case the parent died before prctl ran.
-		if (::getppid () != parent_pid) ::_exit (1);
-
 		::close (to_child[1]);
 		::close (from_child[0]);
 		place_child_fds (to_child[0], from_child[1]);

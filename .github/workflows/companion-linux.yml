@@ -59,6 +59,10 @@ jobs:
           }
           EOF
           out/companion/hash_test
+      - name: Test the files of the companion
+        run: node -e "import('./companion/test/linux.mjs').then((test) => test.runFilesTest())"
+      - name: Check
+        run: node companion/check.mjs out/companion/BloodlineCompanion
       - name: Check companion core and kill -9 orphan safety
         run: |
           node --input-type=module - <<'EOF'
@@ -156,6 +160,17 @@ jobs:
           await until(async () => !(await companion.list()).scanning)
           assert.notEqual(getStamp(), stampBefore, 'touching inner .so must change stamp')
 
+          // When a page leaves, its plugins get time to close: one that hangs is ended after 3 s, not at once.
+          const leaving = await connectCompanion({ Socket: page, key })
+          const stuck = await leaving.open(rude.id, 48000)
+          await leaving.setState(stuck.plugin, new TextEncoder().encode('hang'))
+          leaving.process(stuck.plugin, { left: noise.subarray(0, 512), right: noise.subarray(0, 512), at: 0, bpm: 120, beatsPerBar: 4 }).catch(() => {})
+          await pause(100)
+          leaving.end()
+          await pause(1000)
+          assert.equal(helperCount().length, 2, 'the helper was ended together with its page')
+          await until(() => helperCount().length === 1, 6_000)
+
           // kill -9 the companion while plugin p and a hung plugin are open: zero helpers may remain.
           const hung = await companion.open(rude.id, 48000)
           await companion.setState(hung.plugin, new TextEncoder().encode('hang'))
@@ -166,8 +181,9 @@ jobs:
           process.kill(app.pid, 'SIGKILL')
           await pause(500)
           for (const pid of liveHelpers) {
-            let alive = true
-            try { process.kill(Number(pid), 0) } catch { alive = false }
+            // One that has ended may still be listed as Z, until the system clears it away.
+            let alive = false
+            try { alive = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)[0] !== 'Z' } catch {}
             assert.equal(alive, false, `orphan helper ${pid} left after kill -9`)
           }
           console.log('ok  core checks, fd isolation, bundle stamp, and kill -9 orphan safety passed')

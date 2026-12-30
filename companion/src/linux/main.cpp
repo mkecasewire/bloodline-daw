@@ -4,7 +4,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <poll.h>
+#include <thread>
 #include <unistd.h>
+
+/** Each helper watches its pipe, so that none is left when the companion ends, however that happens and even if the plugin hangs.
+ * PR_SET_PDEATHSIG would do it too early: it counts the thread that started the helper, which ends when its page leaves. */
+static void end_with_companion (Stream in) {
+	std::thread ([in] {
+		pollfd pipe {static_cast<int> (in), 0, 0};
+		while (!(pipe.revents & (POLLHUP | POLLERR | POLLNVAL))) ::poll (&pipe, 1, 1000);
+		::_exit (1);
+	}).detach ();
+}
 
 int main (int argc, char** argv) {
 	::signal (SIGPIPE, SIG_IGN);
@@ -14,6 +26,7 @@ int main (int argc, char** argv) {
 		Pipe pipe;
 		pipe.in = static_cast<Stream> (strtoll (argv[2], nullptr, 10));
 		pipe.out = static_cast<Stream> (strtoll (argv[3], nullptr, 10));
+		end_with_companion (pipe.in);
 		std::vector<std::string> arguments;
 		for (int i = 4; i < argc; i++) arguments.emplace_back (argv[i]);
 		result = run_helper (pipe, arguments);
