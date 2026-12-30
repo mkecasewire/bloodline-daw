@@ -66,6 +66,7 @@ export const PANELS = [
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
+  panel('even out', audio, 'Even out…'),
   panel('upside down', audio, 'Turn upside down…'),
   panel('split into parts', audio, 'Split into parts…'),
   panel('web effect', audio, 'Web effect…'),
@@ -88,6 +89,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Even out the track…': 'the panel of "Even out…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',

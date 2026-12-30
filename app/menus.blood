@@ -82,6 +82,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
+        .Ride => ride_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Align => align_panel(mut v, m)

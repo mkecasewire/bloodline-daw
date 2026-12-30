@@ -42,6 +42,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
+| `ride/` | Blood package, builds `ride.wasm`, also used by the app | the loudness of a voice over time, its phrases, and the level lines that even them out |
 | `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
@@ -1131,6 +1132,14 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 0..1, and `app_align_apply` moves the target clips in one undo step without stretching, or none if one of them does not fit
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
+
+Even out: `237` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
+`238` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
+what it plays, in the same order (`app_ride_levels`). For the song it renders the plan twice, without the devices of the main track:
+the track alone after its fader, and everything else (`app_ride_song`, from the start of the song). `app_ride_progress` reports
+0..1, or −1 for a failure. The phrases and lines are made in the app by `ride.even_out`, again after every change of a setting, and
+drawn over the clips until `app/ride.blood` applies them with `Session.set_level_line`. A clip that needs more points than a line may
+have is split in pauses in the same undo step.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.

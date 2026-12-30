@@ -1,0 +1,203 @@
+/// Tests for the panel "Even out…".
+namespace app
+
+// Levels as `ride_levels` gives them: a quiet phrase, a loud one and a middle one, two seconds each, a second of room between.
+priv fn voice() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for (n, db) in [(50u64, -62.0f32), (100, -29.0), (50, -62.0), (100, -20.0), (50, -62.0), (100, -24.0), (50, -62.0)] { for _ in 0..n { out.push(db) } }
+    out
+}
+
+// A voice of ten seconds at beat 4, and a band. The voice is selected.
+priv fn singer() -> (Rig, u32) {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Lead", 12.0)
+    let track = r.m.song.add_track("Voice") ?? 0
+    let band = r.m.song.add_track("Band") ?? 0
+    let id = r.m.song.add_clip(track, audio, 4.0) ?? 0
+    assert r.m.song.trim_end(id, 24.0) && r.m.song.add_clip(band, audio, 0.0).is_some()
+    r.m.picked = [id]
+    r.redraw()
+    (move r, id)
+}
+
+priv fn ride_ask(mut r: Rig, msg: RideMsg) { let _ = on(mut r.m, .Ride { msg }, ui.Cmds.new()) }
+
+priv fn ridden_points(m: Model, id: u32) -> Vec<session.LevelPoint> { if m.song.clip(id) is .Some(c) { c.line.clone() } else { [] } }
+
+test "phrases come together in one undo step, and the line shows before it is applied" {
+    let (r, id) = singer()
+    let before = r.m.song.project().to_owned()
+    ride_ask(mut r, .Open { track: 0 })
+    assert asked(mut r) == "237:0" && r.m.menu is .Ride
+    // Nothing to apply yet.
+    ride_ask(mut r, .Apply)
+    assert r.m.song.project() == before && !take_levels(mut r.m, id + 9, voice())
+    assert take_levels(mut r.m, id, voice()) && !take_levels(mut r.m, id, voice())
+    let .Some(c) = r.m.song.clip(id) else { fail NotFound {} }
+    let .Some(shown) = r.m.ride_preview(c) else { fail NotFound {} }
+    assert shown.line.len() >= 4 && shown.line.len() <= 12 && r.m.song.project() == before
+    r.redraw()
+    r.press_button("Apply")
+    let made = ridden_points(r.m, id)
+    assert made == shown.line && r.m.menu is .None && r.m.level_lines && r.m.picked[..] == [id]
+    // The quiet phrase is louder than the loud one now, the pause between them is not.
+    let .Some(now) = r.m.song.clip(id) else { fail NotFound {} }
+    assert now.level_at(2.0) > 1.4 && now.level_at(5.0) < 0.75 && now.level_at(3.5) <= 1.0 && now.level_at(0.4) <= 1.0
+    assert r.m.notice.starts_with("Evened out. Phrases differ by 9.0 dB now")
+    assert r.m.song.undo() && r.m.song.project() == before && r.m.song.redo() && ridden_points(r.m, id) == made
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(r.m.song.save()))?
+    assert copy.project() == r.m.song.project()
+}
+
+test "the settings change the line at once, and stay for the next time" {
+    let (r, id) = singer()
+    ride_ask(mut r, .Open { track: 0 })
+    let bare = lanes_stamp(r.m, track_rows(r.m))
+    let _ = take_levels(mut r.m, id, voice())
+    let first = lanes_stamp(r.m, track_rows(r.m))
+    let after = if r.m.riding.result is .Some(x) { x.after } else { 0.0 }
+    r.redraw()
+    assert r.controls("Closeness").len() == 1 && r.controls("Replace the line").is_empty()
+    ride_ask(mut r, .Slide { knob: .Close, at: 1.0 })
+    assert r.m.riding.close == 1.0 && r.m.riding.result is .Some(x) && x.after < after
+    // The lanes are drawn again each time.
+    assert first != bare && lanes_stamp(r.m, track_rows(r.m)) != first
+    ride_ask(mut r, .Nudge { knob: .Most, up: false })
+    assert r.m.riding.most == 5.0
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    let _ = asked(mut r)
+    assert r.m.menu is .None && r.m.riding.of.is_empty() && ridden_points(r.m, id).is_empty() && asked(mut r) == ""
+    ride_ask(mut r, .Open { track: 0 })
+    assert r.m.riding.close == 1.0 && r.m.riding.most == 5.0
+    // Closed while it listens, the host stops, and a late answer goes nowhere.
+    let _ = asked(mut r)
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert asked(mut r) == "238:0" && !take_levels(mut r.m, id, voice())
+}
+
+test "an own line is replaced or kept" {
+    let (r, id) = singer()
+    assert r.m.song.add_level_point(id, 4.5, 0.5).is_some() && r.m.song.add_level_point(id, 6.0, 0.5).is_some()
+    ride_ask(mut r, .Open { track: 0 })
+    let _ = take_levels(mut r.m, id, voice())
+    r.redraw()
+    r.press_button("Keep it, add this")
+    let .Some(now) = r.m.song.clip(id) else { fail NotFound {} }
+    let c = now.to_owned()
+    let .Some(kept) = r.m.ride_preview(c) else { fail NotFound {} }
+    r.press_button("Replace the line")
+    let .Some(new) = r.m.ride_preview(c) else { fail NotFound {} }
+    assert (kept.level_at(5.0) - new.level_at(5.0) / 2.0).abs() < 0.02 && new.level_at(5.0) > 0.5
+}
+
+test "the voice is held above the other tracks, and follows them" {
+    let (r, id) = singer()
+    ride_ask(mut r, .Open { track: 0 })
+    let _ = take_levels(mut r.m, id, voice())
+    let _ = asked(mut r)
+    r.redraw()
+    r.press_button("Above the other tracks")
+    assert asked(mut r) == "237:1" && r.m.riding.listens
+    // The clip starts at second 2. The band is as uneven as the voice, so there is nothing to do.
+    let heard: Vec<f32> = [-120.0f32 for _ in 0..100u64]
+    heard.append_move(voice())
+    assert take_song(mut r.m, heard, [x - 6.0 for x in heard])
+    assert (r.m.riding.above - 6.0).abs() < 0.6 && r.m.riding.result is .Some(x) && x.before < 1.5
+    r.redraw()
+    assert r.controls("Above them").len() == 1
+    r.press_button("Among themselves")
+    assert !r.m.riding.follow && r.m.riding.result is .Some(x) && x.before > 8.0
+    // Heard once, the song need not be played through again.
+    r.press_button("Above the other tracks")
+    assert asked(mut r) == "" && r.m.riding.follow
+}
+
+test "without other tracks to follow it says so and goes on" {
+    let (r, id) = singer()
+    ride_ask(mut r, .Open { track: 0 })
+    let _ = take_levels(mut r.m, id, voice())
+    ride_ask(mut r, .Others { on: true })
+    let silence: Vec<f32> = [-120.0f32 for _ in 0..700u64]
+    assert take_song(mut r.m, voice(), silence) && !r.m.riding.follow && r.m.notice.contains("nothing to follow")
+    ride_ask(mut r, .Others { on: true })
+    assert take_song(mut r.m, silence, voice()) && !r.m.riding.follow && r.m.notice.contains("muted")
+    assert r.m.riding.result.is_some() && r.m.menu is .Ride
+    ride_ask(mut r, .Others { on: true })
+    ride_progress(mut r.m, -1.0)
+    assert r.m.menu is .Ride && !r.m.riding.follow && !r.m.riding.listens
+}
+
+test "a track is evened out with all its clips, also where a clip was split" {
+    let (r, id) = singer()
+    let .Some(right) = r.m.song.split(id, 14.0) else { fail NotFound {} }
+    let track = r.m.song.project().tracks[0].id
+    r.m.picked = []
+    ride_ask(mut r, .Open { track })
+    assert r.m.riding.of.len() == 2 && r.m.picked[..] == [id, right]
+    let all = voice()
+    assert take_levels(mut r.m, id, all[0..250]) && r.m.riding.result.is_none() && take_levels(mut r.m, right, all[250..])
+    ride_ask(mut r, .Apply)
+    let (.Some(a), .Some(b)) = (r.m.song.clip(id), r.m.song.clip(right)) else { fail NotFound {} }
+    // The cut is inside the loud phrase; its level is the same on both sides.
+    assert (a.level_at(5.0) - b.level_at(5.0)).abs() < 0.01 && a.level_at(5.0) < 0.75 && b.level_at(8.0) < 1.2
+}
+
+test "the menu of a track with audio offers it, and that of any other track says what the entry needs" {
+    let (r, id) = singer()
+    let track = r.m.song.project().tracks[0].id
+    let empty = r.m.song.add_track("Empty") ?? 0
+    r.m.picked = []
+    r.m.menu = .Track { id: empty }
+    assert [e.label.clone() for e in entries(r.m) if e.label == "Even out…" || e.label == "Split all drums" && !e.why.is_empty()][..] == ["Split all drums"]
+    r.m.menu = .Track { id: track }
+    r.redraw()
+    r.press_button("Even out…")
+    assert r.m.menu is .Ride && r.m.picked[..] == [id] && asked(mut r) == "237:0"
+}
+
+test "a long take is cut in pauses, so that every line keeps within its points" {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Take", 122.0)
+    let track = r.m.song.add_track("Voice") ?? 0
+    let id = r.m.song.add_clip(track, audio, 0.0) ?? 0
+    let levels: Vec<f32> = []
+    for i in 0..30u64 {
+        for _ in 0..50 { levels.push(-62.0) }
+        for _ in 0..150 { levels.push(if i % 2 == 0 { -28.0 } else { -19.0 }) }
+    }
+    r.m.picked = [id]
+    ride_ask(mut r, .Open { track: 0 })
+    assert take_levels(mut r.m, id, levels)
+    let before = r.m.song.project().to_owned()
+    ride_ask(mut r, .Apply)
+    let clips = r.m.song.project().clips.view_of()
+    assert clips.len() > 1 && clips.len() < 6 && r.m.picked.len() == clips.len()
+    assert clips.all({ c => c.line.len() <= session.MAX_LEVEL_POINTS && !c.line.is_empty() && (c.offset % 4.0 < 1.0) })
+    for i in 0..30u64 {
+        let t = i.to_f64() * 4.0 + 2.5
+        for c in clips { if c.offset <= t && c.offset + c.dur > t { assert if i % 2 == 0 { c.level_at(t) > 1.2 } else { c.level_at(t) < 0.9 } } }
+    }
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "what cannot be evened out is refused with a reason" {
+    let (r, id) = singer()
+    let track = r.m.song.project().tracks[0].id
+    let other = r.m.song.project().clips[1].id
+    let refused = [(vec_of([]), 0u32, "Select audio clips"), (vec_of([id, other]), 0, "one track"), (vec_of([]), 99, "no audio clips")]
+    for (picked, of, why) in refused {
+        r.m.picked = picked.clone()
+        ride_ask(mut r, .Open { track: of })
+        assert r.m.menu is .None && r.m.notice.contains(why) && asked(mut r) == ""
+    }
+    // A clip that changes under the panel closes it.
+    ride_ask(mut r, .Open { track })
+    assert r.m.menu is .Ride && r.m.song.set_clip_gain(id, 0.5)
+    assert !take_levels(mut r.m, id, voice()) || r.m.riding.result.is_some()
+    let _ = on(mut r.m, .EditDone, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.riding.of.is_empty()
+}
+
+priv fn vec_of(xs: [u32]) -> Vec<u32> { xs.to_vec() }

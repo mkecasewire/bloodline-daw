@@ -92,6 +92,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .Ride { msg: act } => on_ride(mut m, act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
@@ -205,6 +206,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.explain_frozen(outdated)
     check_tool(mut m)
     check_hearing(mut m)
+    check_ride(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_groove()

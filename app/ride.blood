@@ -1,0 +1,384 @@
+/// "Even out…": brings the phrases of a voice to one loudness with level lines. `web/ride-worker.js` measures the clips and,
+/// to stay above the other tracks, the song; `ride/` finds the phrases. The lines show over the clips before they are applied.
+namespace app
+
+// Requests to the host; see docs/architecture.md.
+priv const RIDE_LISTEN: u32 = 237
+priv const RIDE_STOP: u32 = 238
+
+priv const RIDE_W: f64 = 430.0
+priv const RIDE_SLIDE_W: f64 = 230.0
+
+/// The settings that slide.
+@derive(Copy, Eq)
+pub enum RideKnob { Close, Hold, Most, Above }
+
+/// What the panel and its menu entries ask for. Track 0 stands for the selected clips.
+@derive(Copy)
+pub enum RideMsg {
+    Open { track: u32 }
+    Slide { knob: RideKnob, at: f64 }
+    Nudge { knob: RideKnob, up: bool }
+    LetGo
+    Others { on: bool }
+    Keep { on: bool }
+    Apply
+}
+
+/// What the panel holds. The settings stay for the next time; nothing is saved or undone.
+pub struct Riding {
+    /// The clips as they were when the panel opened. None while it is closed.
+    of: Vec<session.Clip> = []
+    levels: Vec<Vec<f32>> = []
+    /// The track and the rest of the song, once they were asked for.
+    heard: Vec<f32> = []
+    others: Vec<f32> = []
+    listens: bool = false
+    progress: f64 = 0.0
+    result: Option<ride.Ridden> = .None
+    /// Grows with every result, so that the lanes are drawn again.
+    pub drawn: u64 = 0
+    held: Option<RideKnob> = .None
+    close: f64 = 0.8
+    hold: f64 = 4.0
+    most: f64 = 6.0
+    /// Whether to stay above the other tracks, and by how much.
+    follow: bool = false
+    above: f64 = 0.0
+    keep: bool = false
+}
+
+// The ends of a slider and one step on it.
+priv fn ride_scale(k: RideKnob) -> (f64, f64, f64) { match k { .Close => (0.0, 1.0, 0.05), .Hold => (2.0, 12.0, 1.0), .Most => (1.0, 12.0, 1.0), .Above => (-12.0, 18.0, 0.5) } }
+
+priv fn ride_value(x: Riding, k: RideKnob) -> f64 { match k { .Close => x.close, .Hold => x.hold, .Most => x.most, .Above => x.above } }
+
+priv fn ride_wish(x: Riding) -> ride.Wish {
+    ride.Wish { close: x.close, hold: x.hold, most: x.most, above: if x.follow { .Some(x.above) } else { .None }, keep: x.keep, points: session.MAX_LEVEL_POINTS }
+}
+
+priv fn on_ride(mut m: Model, msg: RideMsg) {
+    if msg is .Open { track } { if m.drag.is_none() { open_ride(mut m, track) }; return }
+    if !(m.menu is .Ride) || m.riding.of.is_empty() { return }
+    match msg {
+        .Open { .. } => ()
+        .Slide { knob, at } => {
+            let (low, high, _) = ride_scale(knob)
+            if at.is_finite() { set_ride(mut m, knob, low + std.f64.clamp(at, 0.0, 1.0) * (high - low)) }
+            m.riding.held = .Some(knob)
+        }
+        .Nudge { knob, up } => {
+            let step = ride_scale(knob).2
+            set_ride(mut m, knob, ride_value(m.riding, knob) + if up { step } else { -step })
+        }
+        .LetGo => m.riding.held = .None
+        .Others { on } => {
+            if on == m.riding.follow || m.riding.listens { return }
+            m.riding.follow = on
+            if on && m.riding.others.is_empty() { listen_ride(mut m, 1.0) } else { plan_ride(mut m) }
+        }
+        .Keep { on } => { m.riding.keep = on; plan_ride(mut m) }
+        .Apply => apply_ride(mut m)
+    }
+    m.stale = true
+}
+
+priv fn open_ride(mut m: Model, track: u32) {
+    m.finish_edit()
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("even out a voice"); return }
+    let ids = if track == 0 { picked_audio_clips(m) } else { [c.id for c in m.song.project().clips if c.track == track && m.song.sample(c.sample).is_some()] }
+    if ids.is_empty() { m.notice = if track == 0 { "Select audio clips first." } else { "This track has no audio clips." }; return }
+    let of: Vec<session.Clip> = []
+    for id in ids { if m.song.clip(id) is .Some(c) { of.push(c.to_owned()) } }
+    let home = of[0].track
+    if of.view_of().any({ c => c.track != home }) { m.notice = "Select clips of one track. Each voice is evened out by itself."; return }
+    if m.song.track(home) is .Some(t) && t.frozen.is_some() { m.notice = "Unfreeze the track first."; return }
+    m.riding = Riding { of, close: m.riding.close, hold: m.riding.hold, most: m.riding.most, keep: m.riding.keep }
+    m.picked = ids
+    m.reveal_picked()
+    m.menu = .Ride
+    listen_ride(mut m, 0.0)
+}
+
+priv fn listen_ride(mut m: Model, song: f64) {
+    m.riding.listens = true
+    m.riding.progress = 0.0
+    m.ask(RIDE_LISTEN, song)
+    m.stale = true
+}
+
+priv fn end_ride(mut m: Model) {
+    if m.riding.of.is_empty() { return }
+    if m.riding.listens { m.ask(RIDE_STOP, 0.0) }
+    m.riding = Riding { close: m.riding.close, hold: m.riding.hold, most: m.riding.most, keep: m.riding.keep }
+    if m.menu is .Ride { m.menu = .None }
+    m.stale = true
+}
+
+// Escape, a click beside the panel or a change of the clips ends it.
+priv fn check_ride(mut m: Model) {
+    if m.riding.of.is_empty() { return }
+    let same = m.menu is .Ride && !m.taking() && m.riding.of.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c == x })
+    if !same { end_ride(mut m) }
+}
+
+priv fn set_ride(mut m: Model, knob: RideKnob, value: f64) {
+    let (low, high, step) = ride_scale(knob)
+    let now = std.f64.clamp(std.f64.round(value / step) * step, low, high)
+    if now == ride_value(m.riding, knob) { return }
+    match knob { .Close => m.riding.close = now, .Hold => m.riding.hold = now, .Most => m.riding.most = now, .Above => m.riding.above = now }
+    plan_ride(mut m)
+}
+
+priv fn plan_ride(mut m: Model) {
+    let x: view Riding = m.riding
+    if x.levels.len() != x.of.len() || x.of.is_empty() { return }
+    let pieces: Vec<ride.Piece> = []
+    for i in 0..x.of.len() {
+        let c: view session.Clip = x.of[i]
+        pieces.push(ride.Piece {
+            start: session.beats_to_seconds(c.start, m.bpm()), pace: c.speed(m.bpm()), dur: c.dur, gain: c.gain
+            levels: x.levels[i].clone(), line: [(p.at - c.offset, p.level) for p in c.line]
+        })
+    }
+    let none: [f32] = []
+    m.riding.result = ride.even_out(pieces, if x.follow { x.heard.view_of() } else { none }, if x.follow { x.others.view_of() } else { none }, ride_wish(x))
+    m.riding.drawn += 1
+    m.stale = true
+}
+
+// The levels of one clip, in the order that `app_ride_clips` gives.
+priv fn take_levels(mut m: Model, clip: u32, levels: [f32]) -> bool {
+    let at = m.riding.levels.len()
+    if !m.riding.listens || at >= m.riding.of.len() || m.riding.of[at].id != clip { return false }
+    m.riding.levels.push(levels.to_vec())
+    m.riding.progress = m.riding.levels.len().to_f64() / m.riding.of.len().to_f64()
+    m.stale = true
+    if m.riding.levels.len() < m.riding.of.len() { return true }
+    m.riding.listens = false
+    plan_ride(mut m)
+    true
+}
+
+priv fn take_song(mut m: Model, heard: [f32], others: [f32]) -> bool {
+    if !m.riding.listens || !m.riding.follow { return false }
+    m.riding.listens = false
+    m.riding.heard = heard.to_vec()
+    m.riding.others = others.to_vec()
+    // First at the distance it usually has, so that the voice as a whole stays where it is.
+    m.riding.above = 0.0
+    plan_ride(mut m)
+    let usual = if m.riding.result is .Some(r) { r.above } else { Option<f64>.None }
+    if heard.any({ x => x > -70.0 }) && usual is .Some(db) { set_ride(mut m, .Above, db) } else {
+        m.notice = if usual.is_some() { "The track is silent in the song. Is it muted?" } else { "The other tracks are silent, so there is nothing to follow." }
+        m.riding.follow = false
+        m.riding.others.clear()
+        plan_ride(mut m)
+    }
+    m.stale = true
+    true
+}
+
+priv fn ride_progress(mut m: Model, value: f64) {
+    if !m.riding.listens { return }
+    if value >= 0.0 && value <= 1.0 { m.riding.progress = value; m.stale = true; return }
+    // The host has said why.
+    m.riding.listens = false
+    if m.riding.follow { m.riding.follow = false; plan_ride(mut m) } else { end_ride(mut m) }
+    m.stale = true
+}
+
+// The new line of a clip between two places of it, counted in the recording as `session` does.
+priv fn ride_line(c: session.Clip, line: [(f64, f64)]) -> Vec<session.LevelPoint> {
+    [session.LevelPoint { at: c.offset + p.0, level: p.1 } for p in line]
+}
+
+/// A clip with the line that "Even out…" would give it, while its panel is open.
+pub fn Model.ride_preview(m: Model, c: session.Clip) -> Option<session.Clip> {
+    if m.riding.of.is_empty() || m.is_folded(c.track) { return .None }
+    let .Some(r) = m.riding.result else { return .None }
+    let .Some(i) = m.riding.of.find_index({ x => x.id == c.id }) else { return .None }
+    .Some(session.Clip { line: ride_line(c, r.lines[i]), ..c.clone() })
+}
+
+// Whether applying would change anything.
+priv fn ride_changes(x: Riding) -> bool {
+    let .Some(r) = x.result else { return false }
+    for i in 0..x.of.len() { if ride_line(x.of[i], r.lines[i]) != x.of[i].line { return true } }
+    false
+}
+
+// Gives every clip its line, cut where one line is not enough. The ids of the new clips, or none if something did not fit.
+priv fn place_ride(mut song: session.Session, of: [session.Clip], r: ride.Ridden) -> Option<Vec<u32>> {
+    let made: Vec<u32> = []
+    for i in 0..of.len() {
+        let c: view session.Clip = of[i]
+        let id = c.id
+        let cuts = r.cuts[i].clone()
+        let from = 0.0f64
+        for k in 0..=cuts.len() {
+            let to = if k < cuts.len() { cuts[k] } else { c.dur }
+            let line = if cuts.is_empty() { ride_line(c, r.lines[i]) } else { ride_line(c, ride.line_within(r.lines[i], from, to)) }
+            let next = id
+            if k < cuts.len() {
+                next = song.split(id, c.beat_at(to, song.project().bpm)) ?? return .None
+                made.push(next)
+            }
+            if !song.set_level_line(id, line) { return .None }
+            id = next
+            from = to
+        }
+    }
+    .Some(made)
+}
+
+priv fn apply_ride(mut m: Model) {
+    if m.riding.listens || !ride_changes(m.riding) || m.song.in_gesture() { return }
+    let of = m.riding.of.clone()
+    let .Some(r) = m.riding.result.clone() else { return }
+    m.song.begin()
+    let made = place_ride(mut m.song, of, r)
+    if made.is_none() { m.song.cancel() } else { m.song.commit() }
+    end_ride(mut m)
+    if made is .Some(ids) {
+        for id in ids { m.picked.push(id) }
+        // Now the lines can be changed by hand.
+        m.level_lines = true
+        m.notice = "Evened out. ${ride_result(r, false)} Drag the points to change it."
+    } else { m.notice = "The level lines do not fit into this project. Nothing was changed." }
+}
+
+priv fn ride_result(r: ride.Ridden, follow: bool) -> str {
+    let (a, b) = (std.text.fmt_f64_fixed(r.before, 1), std.text.fmt_f64_fixed(r.after, 1))
+    if follow { "The distance to the other tracks moves by $a dB now, by $b dB after." } else { "Phrases differ by $a dB now, by $b dB after." }
+}
+
+// Drawing
+
+priv fn ride_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view Riding = m.riding
+    if x.of.is_empty() { return }
+    let lined = x.of.view_of().any({ c => !c.line.is_empty() })
+    let h = 262.0 + (if x.follow { 26.0 } else { 0.0 }) + (if lined { 32.0 } else { 0.0 })
+    // Where it does not hide the clips.
+    let low = if m.rows().find_index({ r => m.song.project().tracks[r.ix].id == x.of[0].track }) is .Some(i) { let r = m.rows()[i]; r.y + r.h / 2.0 > m.lanes_h() / 2.0 } else { false }
+    let y = if low { BAR_H + 6.0 } else { std.f64.max(0.0, m.h - m.status_h() - h - 6.0) }
+    panel(mut v, m, (m.w - RIDE_W) / 2.0, y, RIDE_W, h) { mut v =>
+        v.col("ride", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "title", "Even out", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "clip", if x.of.len() == 1 { x.of[0].name.clone() } else { "${x.of.len()} clips of ${if m.song.track(x.of[0].track) is .Some(t) { t.name.clone() } else { "" }}" }, 11.0, 0, DIM_TEXT)
+            ride_slider(mut v, x, .Close, "Closeness", "${short_number(x.close * 100.0, 0)}%")
+            ride_slider(mut v, x, .Hold, "New level every", "${short_number(x.hold, 0)} s")
+            ride_slider(mut v, x, .Most, "At most", "${short_number(x.most, 0)} dB")
+            v.row("follow", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                ride_choice(mut v, "alone", "Among themselves", 128.0, !x.follow, .Others { on: false })
+                ride_choice(mut v, "others", "Above the other tracks", 148.0, x.follow, .Others { on: true })
+            }
+            if x.follow { ride_slider(mut v, x, .Above, "Above them", "${if x.above < 0.0 { "\u{2212}" } else { "+" }}${short_number(x.above.abs(), 1)} dB") }
+            if lined { v.row("lines", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                ride_choice(mut v, "replace", "Replace the line", 128.0, !x.keep, .Keep { on: false })
+                ride_choice(mut v, "keep", "Keep it, add this", 148.0, x.keep, .Keep { on: true })
+            } }
+            let (first, second) = ride_words(m)
+            whole_line(mut v, "result", first, 11.0, 0, TEXT)
+            whole_line(mut v, "note", second, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                let ready = !x.listens && ride_changes(x)
+                button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.Ride { msg: .Apply })
+                v.describe(if ready { 0 } else { ui.DISABLED }, "$first $second")
+            }
+        }
+    }
+}
+
+// The two lines under the settings: what comes out, and what else there is to know.
+priv fn ride_words(m: Model) -> (str, str) {
+    let x: view Riding = m.riding
+    if x.listens { return ("Listening… ${(x.progress * 100.0).to_u32()}%", if x.follow { "The song is played through once for the voice and once for the rest." } else { "" }) }
+    let .Some(r) = x.result else { return ("No voice was found in these clips.", "") }
+    let cuts: u64 = 0
+    let points: u64 = 0
+    for c in r.cuts { cuts += c.len() }
+    for l in r.lines { points += l.len() }
+    let second = if cuts > 0 { "${counted(r.parts.len(), "phrase")}. Cuts the clips in ${counted(cuts, "place")}: a line has up to ${session.MAX_LEVEL_POINTS} points." }
+        else { "${counted(r.parts.len(), "phrase")}, ${counted(points, "point")}. Pauses and breaths are not raised." }
+    (ride_result(r, x.follow), second)
+}
+
+priv fn ride_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: RideMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.Ride { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn ride_slider(mut v: ui.View<Msg>, x: Riding, knob: RideKnob, name: str, text: str) {
+    let (low, high, _) = ride_scale(knob)
+    let at = (ride_value(x, knob) - low) / (high - low)
+    let held = x.held == .Some(knob)
+    let w = RIDE_SLIDE_W
+    v.row(name, ui.Box { h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("label", name, px(96.0), px(16.0), caption)
+        v.stack("slider", ui.Box { w: px(w), h: px(20.0) }) { mut v =>
+            block(mut v, 0.0, 7.0, w, 6.0, rgb(TROUGH))
+            block(mut v, 0.0, 7.0, w * at, 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", name, .Fill, .Fill, clear, Msg.Ride { msg: .LetGo })
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Ride { msg: .Nudge { knob, up } }) }
+            v.on_input(|move e| {
+                let slide = Msg.Ride { msg: .Slide { knob, at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(move slide)
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(Msg.Ride { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("value", text, px(56.0), px(16.0), caption)
+    }
+}
+
+/// Writes the track and then the clips that are to be measured, in this order. Returns how many numbers there are.
+@export("app_ride_clips")
+pub fn app_ride_clips(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let of: view Vec<session.Clip> = s.model.riding.of
+    if of.is_empty() { return 0 }
+    let words: Vec<f64> = [of[0].track.to_f64()]
+    for c in of { words.push(c.id.to_f64()) }
+    give_words(words, mut out)
+}
+
+/// Reports from 0 to 1 how much was measured, or −1 for a failure.
+@export("app_ride_progress")
+pub fn app_ride_progress(handle: u64, value: f64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    ride_progress(mut s.model, value)
+}
+
+/// Accepts what `ride_levels` said about the part of the recording that one clip plays.
+@export("app_ride_levels")
+pub fn app_ride_levels(handle: u64, clip: u32, levels: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    check_ride(mut s.model)
+    take_levels(mut s.model, clip, levels)
+}
+
+/// Accepts the levels of the rendered song: the track alone, after its fader, and everything else.
+@export("app_ride_song")
+pub fn app_ride_song(handle: u64, heard: [f32], others: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    check_ride(mut s.model)
+    take_song(mut s.model, heard, others)
+}
