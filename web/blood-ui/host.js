@@ -302,6 +302,10 @@ const isNavKey = key => typeof key === 'string' && (
   key === 'Tab' || key === 'Enter' || key === ' ' ||
   key.startsWith('Arrow') || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown'
 )
+// Bloodline: the cursors of `app_cursor`, by number, and those shown while the button is down.
+const CURSORS = ['', 'grab', 'ew-resize', 'col-resize', 'row-resize', 'text', 'grab', 'ns-resize']
+const HELD_CURSORS = { grab: 'grabbing' }
+
 // Bloodline: the keys the app uses that the stock host drops. Everything else stays with the browser.
 // Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
@@ -1025,6 +1029,9 @@ export async function start(opts = {}) {
       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
       timer = setTimeout(() => { timer = 0; send() }, waitMs)
     }
+    // Bloodline: the app says which mouse cursor fits.
+    const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
+    surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
     // Bloodline: the page drains effects after every step. It comes after scheduling so that `wake` works in it.
     try {
       opts.onFrame?.()
