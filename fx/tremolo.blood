@@ -1,0 +1,275 @@
+/// Tremolo and pan: level modulation, equal-power stereo panning, harmonic crossover and beat sync.
+///
+/// In time mode locks its phase directly to the song beat so seeks and loop wraps always land on the same place in
+/// the bar. Hard shapes slew over 1 ms so fast chops stay click-free, and Mix at 0% returns the dry input bit-exact.
+namespace fx
+
+/// Anti-click edge slew time for hard LFO shapes, in seconds.
+priv const TRM_SLEW_S: f64 = 0.001
+/// Crossover frequency for harmonic tremolo, in hertz.
+priv const TRM_CROSS_HZ: f64 = 700.0
+/// Critically damped Q for 2nd-order Linkwitz-Riley-style crossover (`lp + bp + hp == x`).
+priv const TRM_CROSS_Q: f64 = 0.5
+/// Square root of 2 so equal-power pan sits at unity (1.0, 1.0) in the centre.
+priv const TRM_SQRT2: f64 = 1.4142135623730951
+/// ln(2) * 1.5 for dynamics rate modulation (±1.5 octaves at full dynamics and full level).
+priv const TRM_DYN_LN: f64 = 1.0397207708399179
+
+priv struct Tremolo {
+    rate: f64
+    glide_frames: u64
+    mode: u64 = 0
+    sync: bool = false
+    shape: u64 = 0
+    beats: f64 = 1.0
+    level_on: Glide = Glide { now: 1.0, target: 1.0 }
+    pan_on: Glide = Glide { now: 0.0, target: 0.0 }
+    depth: Glide = Glide { now: 0.6, target: 0.6 }
+    rate_hz: Glide = Glide { now: 4.0, target: 4.0 }
+    hardness: Glide = Glide { now: 0.0, target: 0.0 }
+    offset: Glide = Glide { now: 0.0, target: 0.0 }
+    harmonic: Glide = Glide { now: 0.0, target: 0.0 }
+    dynamics: Glide = Glide { now: 0.0, target: 0.0 }
+    mix: Glide = Glide { now: 1.0, target: 1.0 }
+    svf_l: Svf64
+    svf_r: Svf64
+    phase: f64 = 0.0
+    dyn_phase: f64 = 0.0
+    env: f64 = 0.0
+    env_att: f64
+    env_rel: f64
+    dyn_leak: f64
+    lfo_l: f64 = 0.5
+    lfo_r: f64 = 0.5
+    max_slew: f64
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+    frame: u64 = 0
+}
+
+priv fn new_tremolo(rate: f64) -> Tremolo {
+    let svf_l = svf64_new()
+    svf64_tune(mut svf_l, rate, TRM_CROSS_HZ, TRM_CROSS_Q)
+    let svf_r = svf64_new()
+    svf64_tune(mut svf_r, rate, TRM_CROSS_HZ, TRM_CROSS_Q)
+    let env_att = 1.0 - std.f64.exp(-1.0 / (0.005 * rate))
+    let env_rel = 1.0 - std.f64.exp(-1.0 / (0.080 * rate))
+    let dyn_leak = std.f64.exp(-1.0 / (0.5 * rate))
+    let max_slew = 1.0 / std.f64.max(1.0, TRM_SLEW_S * rate)
+    Tremolo {
+        rate,
+        glide_frames: frames_in(GLIDE_S, rate),
+        svf_l,
+        svf_r,
+        env_att,
+        env_rel,
+        dyn_leak,
+        max_slew,
+    }
+}
+
+/// The beat of the next frame, and the tempo (for `Device.process` when called without an explicit beat).
+priv fn tremolo_place(u: Tremolo) -> (f64, f64) { (u.next * u.bpm / (60.0 * u.rate), u.bpm) }
+
+@budget(max_heap_allocs: 0)
+priv fn tremolo_set(mut u: Tremolo, index: u64, value: f64, snap: bool) {
+    let frames: u64 = if snap { 0 } else { u.glide_frames }
+    match index {
+        0 => {
+            // TRM_MODE: 0 Level, 1 Pan, 2 Both
+            let m = value.to_u64()
+            u.mode = m
+            let want_level = if m == 1 { 0.0 } else { 1.0 }
+            let want_pan = if m == 0 { 0.0 } else { 1.0 }
+            glide_to(mut u.level_on, want_level, frames)
+            glide_to(mut u.pan_on, want_pan, frames)
+        }
+        1 => glide_to(mut u.depth, value / 100.0, frames)
+        2 => u.sync = value >= 0.5
+        3 => exp_glide_to(mut u.rate_hz, value, frames)
+        4 => {
+            let div = value.to_u64()
+            if div < 20 { u.beats = catalog.TRM_BEATS[div] }
+        }
+        5 => u.shape = value.to_u64()
+        6 => glide_to(mut u.hardness, value / 100.0, frames)
+        7 => glide_to(mut u.offset, value / 360.0, frames)
+        8 => glide_to(mut u.harmonic, value / 100.0, frames)
+        9 => glide_to(mut u.dynamics, value / 100.0, frames)
+        _ => glide_to(mut u.mix, value / 100.0, frames)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tremolo_set_tempo(mut u: Tremolo, bpm: f64, _snap: bool) {
+    u.next = std.f64.round(u.next * u.bpm / bpm)
+    u.bpm = bpm
+}
+
+/// Evaluates the unipolar `[0.0, 1.0]` LFO shape at phase `p` (wrapped into `[0.0, 1.0)`).
+@inline
+priv fn trm_shape(shape: u64, p_raw: f64, hardness: f64) -> f64 {
+    let p = p_raw - std.f64.floor(p_raw)
+    match shape {
+        0 => 0.5 * (1.0 + std.f64.sin(TAU_F64 * p))
+        1 => if p < 0.5 { 2.0 * p } else { 2.0 * (1.0 - p) }
+        2 => p
+        3 => 1.0 - p
+        4 => if p < 0.5 { 1.0 } else { 0.0 }
+        _ => {
+            let soft = 0.5 * (1.0 + std.f64.sin(TAU_F64 * p))
+            let hard = if p < 0.5 { 1.0 } else { 0.0 }
+            soft + hardness * (hard - soft)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tremolo_process_at(mut u: Tremolo, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+    let safe_bpm = if bpm > 0.0 && std.f64.is_finite(bpm) { std.num.clamp(bpm, MIN_BPM, MAX_BPM) } else { DEFAULT_BPM }
+    let safe_beat = if std.f64.is_finite(beat) && std.f64.abs(beat) < 1.0e12 { beat } else { 0.0 }
+    let first = std.f64.round(safe_beat * 60.0 * u.rate / safe_bpm)
+    let beat_per_frame = safe_bpm / (60.0 * u.rate)
+    let n = left.len()
+    let slew = u.max_slew
+    let sr = u.rate
+    let beats = u.beats
+    let sync = u.sync
+    let shape = u.shape
+    let att = u.env_att
+    let rel = u.env_rel
+    let leak = u.dyn_leak
+    let quiet_f32 = 0.0f32
+
+    for i in 0..n {
+        let level_on = glide_next(mut u.level_on)
+        let pan_on = glide_next(mut u.pan_on)
+        let depth = glide_next(mut u.depth)
+        let rate_hz = exp_glide_next(mut u.rate_hz)
+        let hardness = glide_next(mut u.hardness)
+        let offset = glide_next(mut u.offset)
+        let harm = glide_next(mut u.harmonic)
+        let dyn = glide_next(mut u.dynamics)
+        let mix = glide_next(mut u.mix)
+
+        let in_l = left[i]
+        let in_r = right[i]
+        let xl = within(in_l, LOUDEST).to_f64()
+        let xr = within(in_r, LOUDEST).to_f64()
+
+        // Envelope follower for dynamics rate modulation.
+        let abs_in = std.f64.max(std.f64.abs(xl), std.f64.abs(xr))
+        let coeff = if abs_in > u.env { att } else { rel }
+        u.env += coeff * (abs_in - u.env)
+        let env_clamped = std.num.clamp(u.env, 0.0, 1.0)
+
+        let p_l: f64 = if sync {
+            let cur_beat = (first + i.to_f64()) * beat_per_frame
+            let base_p = cur_beat / beats
+            if dyn != 0.0 {
+                let factor = std.f64.exp(dyn * TRM_DYN_LN * env_clamped)
+                u.dyn_phase += (factor - 1.0) * (beat_per_frame / beats)
+                u.dyn_phase *= leak
+            } else {
+                u.dyn_phase = 0.0
+            }
+            let raw = base_p + u.dyn_phase
+            raw - std.f64.floor(raw)
+        } else {
+            let cur = u.phase
+            let eff_rate = if dyn != 0.0 {
+                std.num.clamp(rate_hz * std.f64.exp(dyn * TRM_DYN_LN * env_clamped), 0.05, 40.0)
+            } else {
+                rate_hz
+            }
+            let next_p = cur + eff_rate / sr
+            u.phase = next_p - std.f64.floor(next_p)
+            cur
+        }
+
+        let p_r = p_l + offset
+        let raw_l = trm_shape(shape, p_l, hardness)
+        let raw_r = trm_shape(shape, p_r, hardness)
+        u.lfo_l = std.f64.clamp(raw_l, u.lfo_l - slew, u.lfo_l + slew)
+        u.lfo_r = std.f64.clamp(raw_r, u.lfo_r - slew, u.lfo_r + slew)
+
+        // Advance crossover filters even when Mix is 0 so tails never pop when Mix comes back up.
+        let (lp_l, bp_l, hp_l) = svf64_step(mut u.svf_l, xl)
+        let (lp_r, bp_r, hp_r) = svf64_step(mut u.svf_r, xr)
+
+        if mix == 0.0 {
+            left[i] = in_l
+            right[i] = in_r
+        } else {
+            let d_lvl = depth * level_on
+            let g_full_l = 1.0 - d_lvl * (1.0 - u.lfo_l)
+            let g_full_r = 1.0 - d_lvl * (1.0 - u.lfo_r)
+
+            let mod_l: f64 = if harm > 0.0 {
+                let g_hi_l = 1.0 - d_lvl * u.lfo_l
+                let g_mid_l = 0.5 * (g_full_l + g_hi_l)
+                let harm_l = g_full_l * lp_l + g_mid_l * bp_l + g_hi_l * hp_l
+                let full_l = g_full_l * xl
+                full_l + harm * (harm_l - full_l)
+            } else {
+                g_full_l * xl
+            }
+
+            let mod_r: f64 = if harm > 0.0 {
+                let g_hi_r = 1.0 - d_lvl * u.lfo_r
+                let g_mid_r = 0.5 * (g_full_r + g_hi_r)
+                let harm_r = g_full_r * lp_r + g_mid_r * bp_r + g_hi_r * hp_r
+                let full_r = g_full_r * xr
+                full_r + harm * (harm_r - full_r)
+            } else {
+                g_full_r * xr
+            }
+
+            let (wet_l, wet_r): (f64, f64) = if pan_on > 0.0 {
+                let bipolar = 2.0 * u.lfo_l - 1.0
+                let theta = 0.25 * PI_F64 * (1.0 + depth * pan_on * bipolar)
+                let (s, c) = std.f64.sin_cos(theta)
+                (mod_l * (TRM_SQRT2 * c), mod_r * (TRM_SQRT2 * s))
+            } else {
+                (mod_l, mod_r)
+            }
+
+            let out_l = in_l * (1.0 - mix).to_f32() + wet_l.to_f32() * mix.to_f32()
+            let out_r = in_r * (1.0 - mix).to_f32() + wet_r.to_f32() * mix.to_f32()
+            left[i] = if out_l.abs() <= LARGEST_F32 { out_l } else { quiet_f32 }
+            right[i] = if out_r.abs() <= LARGEST_F32 { out_r } else { quiet_f32 }
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            svf64_flush(mut u.svf_l)
+            svf64_flush(mut u.svf_r)
+            u.env = settle_f64(u.env)
+            u.dyn_phase = settle_f64(u.dyn_phase)
+        }
+    }
+    u.next = first + n.to_f64()
+    u.bpm = safe_bpm
+}
+
+@budget(max_heap_allocs: 0)
+priv fn tremolo_reset(mut u: Tremolo) {
+    glide_to(mut u.level_on, u.level_on.target, 0)
+    glide_to(mut u.pan_on, u.pan_on.target, 0)
+    glide_to(mut u.depth, u.depth.target, 0)
+    exp_glide_to(mut u.rate_hz, u.rate_hz.target, 0)
+    glide_to(mut u.hardness, u.hardness.target, 0)
+    glide_to(mut u.offset, u.offset.target, 0)
+    glide_to(mut u.harmonic, u.harmonic.target, 0)
+    glide_to(mut u.dynamics, u.dynamics.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    svf64_reset(mut u.svf_l)
+    svf64_reset(mut u.svf_r)
+    u.phase = 0.0
+    u.dyn_phase = 0.0
+    u.env = 0.0
+    u.lfo_l = 0.5
+    u.lfo_r = 0.5
+    u.next = 0.0
+    u.frame = 0
+}

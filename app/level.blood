@@ -24,11 +24,11 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
     let tall = wave_h(m, c.track)
     let down = y - CLIP_HEAD_H
     if line {
-        let level = c.level_at(c.offset + c.inside(m.beat_at(x + TIMELINE_X), m.bpm()))
+        let level = c.level_at(c.offset + c.inside(m.beat_at(x + m.timeline_x()), m.bpm()))
         return if std.f64.abs(down - level_y(level, tall)) <= LINE_PX { .Some(.AddLevel { clip: c.id }) } else { .None }
     }
     let best: Option<Grab> = .None
-    let least = DOT_PX
+    let least = m.reach(DOT_PX, 18.0)
     for i in 0..c.line.len() {
         let (at, level) = (c.line[i].at - c.offset, c.line[i].level)
         if at < 0.0 || at > c.dur { continue }

@@ -101,7 +101,7 @@ priv fn paint(mut peak: [f64], edges: [f64], mut out: [f32], x: u64, width: u64)
         if peak[i - 1] + peak[i + 1] > 1.4 * centre { continue }
         let d = 2.0 * (peak[i + 1] - peak[i - 1]) / (peak[i - 1] + 2.0 * centre + peak[i + 1])
         let bin = i.to_f64() + d
-        if bin < edges[0] { continue }
+        if bin < edges[0] || bin > edges[edges.len() - 1] { continue }
         while row + 2 < edges.len() && edges[row + 1] <= bin { row += 1 }
         let z = std.f64.PI * d
         let correction = if d.abs() < 0.00001 { 1.0 } else { z * (1.0 - d * d) / std.f64.sin(z) }
@@ -117,14 +117,19 @@ pub fn levels(samples: [f32], v: View, mut out: [f32]) -> bool {
     if v.rate < 8000 || v.rate > 192000 || width == 0 || height == 0 || height > 16384 ||
         width * height > out.len() || !(v.origin >= 0.0 && v.origin < samples.len().to_f64()) ||
         !(v.step > 0.0 && v.step <= samples.len().to_f64()) { return false }
-    let n = window_size(v)
+    let edges = Vec.filled<f64>(height + 1, 0.0)
+    for i in 0..=height { edges[i] = frequency(v.scale, v.rate.to_f64() * 0.5, i.to_f64() / height.to_f64()) }
+    edges[height] = v.rate.to_f64() * 0.5
+    draw(samples, v, window_size(v), edges, mut out)
+    true
+}
+
+// Draws rows between these frequencies, up to half the rate, with windows of `n` frames.
+priv fn draw(samples: [f32], v: View, n: u64, move edges: Vec<f64>, mut out: [f32]) {
+    let width = v.columns.to_u64()
     let half = n / 2
     let high = v.rate.to_f64() * 0.5
-    let edges = Vec.filled<f64>(height + 1, 0.0)
-    for i in 0..height {
-        edges[i] = frequency(v.scale, high, i.to_f64() / height.to_f64()) * half.to_f64() / high
-    }
-    edges[height] = half.to_f64()
+    for x in mut edges { x = std.f64.min(half.to_f64(), x * half.to_f64() / high) }
     let s = spectrum(n)
     // At least half overlap so every sample is near a window centre. Take the
     // per-bin maximum before mapping frequency rows, including on the last partial column.
@@ -141,7 +146,6 @@ pub fn levels(samples: [f32], v: View, mut out: [f32]) -> bool {
         }
         paint(mut s.peak, edges, mut out, x, width)
     }
-    true
 }
 
 /// The worker passes 0 for linear frequency, 1 for log and 2 for mel.
