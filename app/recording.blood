@@ -121,6 +121,7 @@ pub fn Model.record(mut m: Model) {
     }
     if !m.song.begin_take(track, m.marker) { return }
     if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
     m.rec.stage = .CountIn
     m.rec.from = m.marker
     m.rec.since = m.clock.now
@@ -208,6 +209,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .MarkerHome => "move the playhead"
         .NewProject | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .MeasureFile => "export"
+        .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
         .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
         _ => return .None

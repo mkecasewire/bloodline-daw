@@ -94,3 +94,15 @@ test('missing audio reports a problem and clears the playing state', async () =>
   assert.match(problems[0], /missing from storage/)
   assert.equal(sources.length, 0)
 })
+
+test('a sample that asks for it repeats without a fade at its end, until it is stopped', async () => {
+  const { player, ctx, sources, levels } = setup(async () => ({ ...sample, loop: true }))
+  await player.select(-3)
+  player.play()
+  assert.equal(sources[0].loop, true)
+  assert.deepEqual(levels[0], [['setValueAtTime', 0, 0], ['linearRampToValueAtTime', 1, 0.005]])
+  ctx.currentTime = 7.5
+  player.stop()
+  assert.deepEqual(levels[0].slice(-2), [['setValueAtTime', 1, 7.5], ['linearRampToValueAtTime', 0, 7.505]])
+  assert.equal(sources[0].stopAt, 7.505)
+})

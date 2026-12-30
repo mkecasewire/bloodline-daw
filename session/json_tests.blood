@@ -80,9 +80,9 @@ test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
     let cases: Vec<(str, str, str)> = [
-        ("\"version\":5", "\"version\":6", "made by a different version of Bloodline"),
-        ("\"version\":5", "\"version\":0", "made by a different version of Bloodline"),
-        ("\"version\":5", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"version\":7", "\"version\":8", "made by a different version of Bloodline"),
+        ("\"version\":7", "\"version\":0", "made by a different version of Bloodline"),
+        ("\"version\":7", "\"version\":\"1\"", "not a Bloodline project"),
         ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
         ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
         ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),

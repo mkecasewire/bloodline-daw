@@ -15,7 +15,7 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.song.plan(material, mut out[0..len]).to_u32()
+    s.model.plan(material, mut out[0..len]).to_u32()
 }
 
 /// Takes the oldest request to the host; 0 when there is none.
@@ -203,6 +203,28 @@ pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32) -> boo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.take(id, offset, pass, takes)
+}
+
+/// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
+/// says what came in, or why not.
+@export("app_midi_import")
+pub fn app_midi_import(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.import_midi(text, file, x.to_f64(), y.to_f64())
+}
+
+/// Writes the MIDI file made last if `out` is long enough; returns the bytes it needs, 0 before the first.
+@export("app_midi_file")
+pub fn app_midi_file(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = s.model.midi_file.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = s.model.midi_file[i] }
+    }
+    need.to_u32()
 }
 
 /// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).

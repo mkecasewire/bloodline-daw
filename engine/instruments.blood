@@ -30,6 +30,9 @@ struct Player {
     ends: [u64; 128] = [0; 128]
     /// The first of those ends.
     soonest: u64 = NEVER
+    /// The keys held by hand, and how many.
+    live: [bool; 128] = [false; 128]
+    live_keys: u32 = 0
     /// Must be emptied before it is heard again.
     stale: bool = false
     instrument: synth.Instrument
@@ -166,10 +169,10 @@ priv fn Player.find_soonest(mut p: Player) {
     for end in p.ends { if end > 0 && end < p.soonest { p.soonest = end } }
 }
 
-/// Lets go of one key. A drum hit rings out, however short its note.
+/// Ends the written note of one key. A drum hit rings out, however short its note, and a hand on the key holds it.
 priv fn Player.let_go(mut p: Player, key: u64) {
     p.ends[key] = 0
-    if p.kind != synth.DRUMS { p.instrument.note_off(key.to_u32()) }
+    if p.kind != synth.DRUMS && !p.live[key] { p.instrument.note_off(key.to_u32()) }
 }
 
 /// Releases the keys whose time has come.
@@ -182,9 +185,14 @@ priv fn Player.release_due(mut p: Player, now: u64) {
     p.find_soonest()
 }
 
-/// Releases every key and every drum hit that still rings; what is left is the instrument's own release.
+/// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 fn Player.release_all(mut p: Player) {
     if p.soonest == NEVER && p.kind != synth.DRUMS { return }
+    if p.live_keys > 0 {
+        for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
+        p.soonest = NEVER
+        return
+    }
     p.ends = [0; 128]
     p.soonest = NEVER
     p.instrument.release_all()
@@ -194,11 +202,12 @@ fn Player.release_all(mut p: Player) {
 priv fn Player.silence(mut p: Player) {
     p.ends = [0; 128]
     p.soonest = NEVER
+    p.forget_live()
     p.instrument.silence()
 }
 
 /// Empties an instrument that nobody hears.
-priv fn Player.drain(mut p: Player) {
+fn Player.drain(mut p: Player) {
     p.stale = false
     p.silence()
     let left = [0.0f32; 64]
@@ -319,9 +328,12 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
         return
     }
     let leaving = e.jump is .Some(_)
-    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..e.current.plan.note_rows[i + 1]]
-    if e.moved || e.landed || woke {
-        let late = (e.landed || woke) && !leaving
+    // While a cell plays, the notes of the song are silent and its held keys are let go.
+    let turned = e.take_turned(i)
+    let last = if e.on_song(i) { e.current.plan.note_rows[i + 1] } else { e.current.plan.note_rows[i] }
+    let notes = e.current.plan.notes[e.current.plan.note_rows[i]..last]
+    if e.moved || e.landed || woke || turned {
+        let late = (e.landed || woke || turned) && !leaving
         e.players[slot].compare(notes, e.pos, late, to_frame(LATE_S, e.rate))
     }
     e.players[slot].play(notes, e.pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])

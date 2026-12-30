@@ -65,8 +65,8 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
     [(t.id, t.name.clone()) for t in m.song.project().tracks if t.kind == session.RETURN]
 }
 
-// Where the strips end: at the status bar, or at the effects panel.
-priv fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
+/// Where the strips end: at the status bar, or at the effects panel.
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else { 0.0 } }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
@@ -306,7 +306,7 @@ priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f
         for x in chain[0..shown] {
             let id = x.id
             let chosen = m.dock is .Some(d) && d.track == track && d.device == id
-            let kind = catalog.kind_name(x.kind) ?? "Effect"
+            let kind = device_name(x)
             v.stack_at("effect", id.to_u64(), ui.Box { w: px(w - 13.0), h: px(19.0) }) { mut v =>
                 if chosen { block(mut v, 0.0, 0.0, w - 13.0, 19.0, rgb(ON)) }
                 write(mut v, kind, 6.0, 2.0, w - 25.0, 14.0, if chosen { WHITE } else if x.on { TEXT } else { RULE }, ui.Font.sized(11.0, 0))

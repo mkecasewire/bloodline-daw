@@ -43,36 +43,65 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
     }
 }
 
-// The values of the selected notes.
+// The clips in view, the values of the selected notes, and the button for another clip.
 priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, FIELD)
-    v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, gap: 3.0, pad: ui.Insets { left: 10.0, top: 66.0, right: 10.0, bottom: 0.0 } }) { mut v =>
-        block(mut v, 0.0, 0.0, FILES_W, ROLL_TOOLS_H, track_colour(r.colour))
+    v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, pad: ui.Insets { left: 10.0, top: 30.0, right: 10.0, bottom: 8.0 } }) { mut v =>
         block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
-        write(mut v, r.name, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        let mine = r.chosen()
-        let title = if mine.is_empty() { "${r.list.len()} ${if r.list.len() == 1 { "note" } else { "notes" }}" } else if mine.len() == 1 { "Selected note" } else { "${mine.len()} notes selected" }
-        write(mut v, title, 10.0, 42.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        let .Some(n) = r.lead() else { return }
-        if mine.len() > 2 {
-            let chord = notes.name_chord(mine) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => .None }
-            if chord is .Some(c) { write(mut v, "Chord: ${c.text()}", 10.0, 178.0, FILES_W - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
-        }
-        let fields: [(str, NoteField); 4] = [("Pitch", .Pitch), ("Start", .Start), ("Length", .Length), ("Velocity", .Velocity)]
-        for (name, field) in fields {
-            v.row_at("field", field_ix(field), ui.Box { h: px(23.0), align: .Center, justify: .SpaceBetween }) { mut v =>
-                write(mut v, name, 0.0, 4.0, 90.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-                v.space()
-                if r.typing is .Some(x) && x.field == field {
-                    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-                    let spec = ui.FieldSpec { w: px(84.0), h: px(23.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
-                    v.text_field("edit", name, x.text, spec, |move change| ask(.Typed { change }))
-                    v.on_key(.Enter, ui.Mods {}, ask(.EditDone))
-                    v.on_key(.Escape, ui.Mods {}, ask(.Escape))
-                } else {
-                    group(mut v, "box") { mut v =>
-                        value_button(mut v, "value", name, r.field_text(n, field), .Field, 82.0, 21.0, ui.Font.aligned(11.0, ui.FACE_MONO, .Center), ask(.Edit { field }))
-                    }
+        let shared = r.clips.len() > 1
+        write(mut v, if shared { "Clips in view" } else { r.name }, 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        let down = if shared { std.num.min(r.rows(), r.clips.len()).to_f64() * CLIP_ROW_H } else { 0.0 }
+        draw_titles(mut v, r, down)
+        v.col("clips", ui.Box { h: px(36.0 + down), gap: 2.0 }) { mut v => if shared { draw_clip_rows(mut v, r) } }
+        draw_values(mut v, r)
+        v.space()
+        button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 })
+    }
+}
+
+// A button for each clip, which makes it the one being edited. If not all fit, the last one goes on to the others.
+priv fn draw_clip_rows(mut v: ui.View<Msg>, r: Roll) {
+    let all = r.clips.len()
+    let fits = r.rows()
+    let from = if all > fits { std.num.min(r.first, all - 1) } else { 0 }
+    let to = if all > fits { std.num.min(all, from + std.num.max(1, fits - 1)) } else { all }
+    for i in from..to { v.row_ix(i, ui.Box { h: px(CLIP_ROW_H - 2.0) }) { mut v =>
+        let c = r.clips[i]
+        let on = c.id == r.clip
+        button(mut v, "clip", "${c.name}, bar ${ruler_label(c.from, r.beats_per_bar)}", if on { .On } else { .Plain }, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, Msg.EditNotes { clip: c.id })
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+    } }
+    if all > fits { button(mut v, "more", "${all - (to - from)} more clips", .Plain, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, ask(.MoreClips)) }
+}
+
+// What is selected, `down` pixels lower than for a clip alone.
+priv fn draw_titles(mut v: ui.View<Msg>, r: Roll, down: f64) {
+    let mine = r.chosen()
+    let title = if mine.is_empty() { "${r.list.len()} ${if r.list.len() == 1 { "note" } else { "notes" }}" } else if mine.len() == 1 { "Selected note" } else { "${mine.len()} notes selected" }
+    write(mut v, title, 10.0, 42.0 + down, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if mine.len() > 2 {
+        let chord = notes.name_chord(mine) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => .None }
+        if chord is .Some(c) { write(mut v, "Chord: ${c.text()}", 10.0, 178.0 + down, FILES_W - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+    }
+}
+
+// The values of the selected notes.
+priv fn draw_values(mut v: ui.View<Msg>, r: Roll) {
+    let .Some(n) = r.lead() else { return }
+    let fields: [(str, NoteField); 4] = [("Pitch", .Pitch), ("Start", .Start), ("Length", .Length), ("Velocity", .Velocity)]
+    for (name, field) in fields {
+        v.row_at("field", field_ix(field), ui.Box { h: px(26.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            write(mut v, name, 0.0, 4.0, 90.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            v.space()
+            if r.typing is .Some(x) && x.field == field {
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: px(84.0), h: px(23.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
+                v.text_field("edit", name, x.text, spec, |move change| ask(.Typed { change }))
+                v.on_key(.Enter, ui.Mods {}, ask(.EditDone))
+                v.on_key(.Escape, ui.Mods {}, ask(.Escape))
+            } else {
+                group(mut v, "box") { mut v =>
+                    value_button(mut v, "value", name, r.field_text(n, field), .Field, 82.0, 21.0, ui.Font.aligned(11.0, ui.FACE_MONO, .Center), ask(.Edit { field }))
                 }
             }
         }
@@ -122,6 +151,12 @@ priv fn draw_roll_ruler(mut v: ui.View<Msg>, r: Roll) {
             write(mut v, ruler_label(beat, r.beats_per_bar), KEYS_W + std.f64.floor(r.x_of(beat)) + 4.0, 4.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
     }
+    v.on_input(|move e| {
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(ask(.Mark { x: e.x.to_f64() - KEYS_W, free: e.mods.opt }))
+            _ => .Pass
+        }
+    })
 }
 
 priv fn is_black(pitch: i32) -> bool { match pitch % 12 { 1 | 3 | 6 | 8 | 10 => true, _ => false } }
@@ -160,6 +195,9 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
     v.on_key(.Char { ch: 'v' }, plain, ask(.Tool { drawing: false }))
     v.on_key(.Char { ch: 'd' }, ctrl, ask(.Duplicate))
     v.on_key(.Char { ch: 'a' }, ctrl, ask(.SelectAll))
+    v.on_key(.Char { ch: 'c' }, ctrl, ask(.Copy { cut: false }))
+    v.on_key(.Char { ch: 'x' }, ctrl, ask(.Copy { cut: true }))
+    v.on_key(.Char { ch: 'v' }, ctrl, ask(.Paste))
     // Otherwise it is left to whatever the editor is in.
     if r.busy() { v.on_key(.Escape, plain, ask(.Escape)) }
 }
@@ -168,7 +206,7 @@ priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("grid", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         if v.begin_memo("notes", r.revision) is .Some(memo) {
-            v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_notes(mut v, r) }
+            v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_roll(mut v, r) }
             v.end_memo(move memo)
         }
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -202,7 +240,9 @@ priv fn spoken(r: Roll) -> str {
 }
 
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
-    if r.playhead is .Some(at) && at >= r.from && at < r.to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(RED)) }
+    let (from, to) = r.span()
+    paint_dashes(mut v, r.x_of(r.marker), r.grid_w(), 0.0, h)
+    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(RED)) }
 }
 
 // The lines of the grid's steps, beats and bars, none closer than 8 pixels.
@@ -215,10 +255,12 @@ priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
     // What lies outside the clip is not heard.
     let shade = rgb(LANE).with_alpha(0.6)
     let end = r.x_of(r.to)
-    if end < r.grid_w() { block(mut v, end, 0.0, r.grid_w() - end, h, shade) }
+    if end < r.grid_w() { block(mut v, std.f64.max(0.0, end), 0.0, r.grid_w() - std.f64.max(0.0, end), h, shade) }
+    let start = std.f64.min(r.grid_w(), r.x_of(r.from))
+    if start > 0.0 { block(mut v, 0.0, 0.0, start, h, shade) }
 }
 
-priv fn paint_notes(mut v: ui.View<Msg>, r: Roll) {
+priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     let (w, h) = (r.grid_w(), r.grid_h())
     let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
     let tones = r.in_scale()
@@ -228,6 +270,7 @@ priv fn paint_notes(mut v: ui.View<Msg>, r: Roll) {
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
     paint_lines(mut v, r, h)
+    for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c) } }
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
     let pale = ui.Color.mix_srgb(hue, rgb(PAPER), 0.7)
@@ -251,6 +294,25 @@ priv fn paint_notes(mut v: ui.View<Msg>, r: Roll) {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0
         let room = r.x_of(mine[0].start + mine[0].length + r.origin) - x
         if room >= 20.0 { write(mut v, pitch_text(mine[0].pitch), x, r.y_of(mine[0].pitch) + 1.0, room, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD)) }
+    }
+}
+
+// The notes of a clip that is not being edited, as far as they are heard.
+priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip) {
+    let hue = track_colour(c.colour)
+    let edge = ClipInks.of(hue, false).edge
+    let (w, h) = (r.grid_w(), r.grid_h())
+    for n in c.list {
+        let from = n.start + c.origin
+        if from < c.from || from >= c.to { continue }
+        let x0 = std.f64.floor(r.x_of(from))
+        let x1 = std.f64.max(x0 + 3.0, std.f64.floor(r.x_of(std.f64.min(c.to, from + n.length))))
+        let y = r.y_of(n.pitch)
+        if x1 <= 0.0 || x0 >= w || y <= -PITCH_H || y >= h { continue }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), (PITCH_H - 1.0).to_f32())
+            fill: hue.with_alpha(0.4), border_w: 1.0, border_color: edge.with_alpha(0.6)
+        })
     }
 }
 

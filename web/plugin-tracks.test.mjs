@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { Engine } from './engine.js'
+import { STATUS, createPluginTracks, toBase64 } from './plugin-tracks.js'
+
+const RATE = 8000
+const FIRST = 2 ** 30
+const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
+const noise = Float32Array.from({ length: RATE * 2 }, (_, i) => Math.sin(i * i) * 0.5)
+
+/** One track with one clip of a sample over `seconds`. */
+const input = (sample, seconds) => {
+  const head = [2, 120, 4, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0]
+  return Float64Array.from([...head, 1, 1, 0, 1, 0, 1, 0, sample, 0, 0, seconds, 1, 0, 0, 1, 0])
+}
+
+/** A companion whose plugins multiply by the first byte of their settings, `latency` frames late. */
+function fakeCompanion(latency = 0) {
+  const open = new Map()
+  let last = 0
+  return {
+    open_: open,
+    calls: [],
+    async open(id) {
+      open.set(++last, { id, gain: 1, late: Array.from({ length: latency }, () => [0, 0]) })
+      return { plugin: last, latency, window: true }
+    },
+    async state(n) { return Uint8Array.of(open.get(n).gain) },
+    async setState(n, bytes) { open.get(n).gain = bytes[0] },
+    async reset(n) { open.get(n).late = Array.from({ length: latency }, () => [0, 0]) },
+    async show(n) { this.calls.push(['show', n]) },
+    async close(n) { open.delete(n) },
+    async process(n, { left, right }) {
+      const plugin = open.get(n)
+      if (!plugin) throw Error('The plugin crashed.')
+      const all = [...plugin.late, ...Array.from(left, (x, i) => [x * plugin.gain, right[i] * plugin.gain])]
+      plugin.late = all.slice(left.length)
+      const out = all.slice(0, left.length)
+      return { left: Float32Array.from(out, (x) => x[0]), right: Float32Array.from(out, (x) => x[1]), count: 0 }
+    },
+  }
+}
+
+/** Stored results in memory. */
+function memory() {
+  const all = new Map()
+  return { all, get: async (key) => all.get(key), put: async (key, sound) => all.set(key, sound), drop: async (key) => all.delete(key) }
+}
+
+function rig({ rows, kept = memory(), playhead = { position: 0, playing: false } }) {
+  const states = new Map()
+  const log = { sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [] }
+  const stamp = (device) => states.get(device) ?? ''
+  const app = {
+    list: () => rows.map((row) => ({ track: 1, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
+    input: (device) => {
+      const place = rows.findIndex((row) => row.device === device)
+      return place ? input(FIRST, 12) : input(7, 2)
+    },
+    state: (device) => states.get(device) ?? '',
+    keep: (device, text) => (states.set(device, text), log.kept.push(device), true),
+    sound: (device, id, seconds) => (seconds ? log.sounds.set(device, [id, seconds]) : log.sounds.delete(device), true),
+    status: (device, status) => log.status.set(device, status),
+  }
+  const audio = {
+    sampleRate: () => RATE,
+    load: async () => ({ rate: RATE, channels: [noise] }),
+    playhead: () => playhead,
+    provide: async () => {},
+    patch: async (id, at, parts) => void log.patches.push([id, at, parts[0].length]),
+    dropSample: (id) => log.dropped.push(id),
+  }
+  const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
+  const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
+  return { tracks, log, states, heard }
+}
+
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} is not ${b}`)
+const list = [{ id: 'A' }, { id: 'B' }]
+
+test('a track is processed whole, in time despite the delay of its plugins', async () => {
+  const { tracks, log, states, heard } = rig({ rows: [{ device: 5 }, { device: 6, plugin: 'B' }] })
+  states.set(5, toBase64(Uint8Array.of(3)))
+  tracks.sync()
+  assert.equal(log.status.get(5), STATUS.offline)
+  tracks.use(fakeCompanion(700), list)
+  await tracks.settled()
+  assert.deepEqual([...log.sounds.keys()], [6])
+  assert.deepEqual([log.status.get(5), log.status.get(6)], [STATUS.ready, STATUS.ready])
+  for (const i of [100, 5000, 15900]) close(heard(6)[i], noise[i] * 3)
+  close(heard(6)[RATE * 2 + 100], 0)
+  assert.ok(log.sounds.get(6)[1] >= 2 && log.sounds.get(6)[1] < 2.1)
+  assert.deepEqual([tracks.unheard(), log.reports], [[], []])
+})
+
+test('a turned knob is heard from just after the playhead, and its settings are kept', async () => {
+  const { tracks, log, heard } = rig({ rows: [{ device: 5 }], playhead: { position: 1, playing: true } })
+  const companion = fakeCompanion(64)
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  const [id] = log.sounds.get(5)
+  companion.open_.get(1).gain = 2
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await tracks.settled()
+  assert.deepEqual(log.patches[0].slice(0, 2), [id, RATE * 1.01])
+  assert.equal(log.sounds.get(5)[0], id)
+  for (const i of [100, 12000]) close(heard(5)[i], noise[i] * 2)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.deepEqual(log.kept, [5])
+  // The settings that were just kept are not sent back.
+  const before = log.patches.length
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.patches.length, before)
+})
+
+test('undone settings go back to the plugin', async () => {
+  const { tracks, states, heard } = rig({ rows: [{ device: 5 }] })
+  const companion = fakeCompanion()
+  states.set(5, toBase64(Uint8Array.of(4)))
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[500], noise[500] * 4)
+  states.delete(5)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[500], noise[500])
+})
+
+test('missing and crashed plugins say so, and a removed one is closed', async () => {
+  const rows = [{ device: 5, plugin: 'Z' }, { device: 6 }]
+  const { tracks, log, heard } = rig({ rows })
+  const companion = fakeCompanion()
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), log.status.get(6)], [STATUS.missing, STATUS.ready])
+  close(heard(6)[500], noise[500])
+  // The last sound stays after a crash, until the user starts the plugin again.
+  companion.open_.delete(1)
+  tracks.onEvent({ event: 'gone', plugin: 1 })
+  assert.equal(log.status.get(6), STATUS.stopped)
+  assert.ok(heard(6))
+  tracks.show(6)
+  await tracks.settled()
+  assert.deepEqual([log.status.get(6), companion.calls], [STATUS.ready, [['show', 2]]])
+  rows.length = 0
+  tracks.sync()
+  assert.deepEqual([companion.open_.size, log.sounds.size], [0, 0])
+})
+
+test('a stored result plays without the companion, until the track changes', async () => {
+  const kept = memory()
+  const rows = [{ device: 5 }]
+  const first = rig({ rows, kept })
+  first.states.set(5, toBase64(Uint8Array.of(3)))
+  first.tracks.sync()
+  first.tracks.use(fakeCompanion(), list)
+  await first.tracks.settled()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(kept.all.size, 1)
+
+  const { tracks, log, states, heard } = rig({ rows, kept })
+  states.set(5, toBase64(Uint8Array.of(3)))
+  tracks.sync()
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.stored)
+  assert.deepEqual(tracks.unheard(), [])
+  close(heard(5)[500], noise[500] * 3)
+  // Connecting later uses it as well.
+  const companion = fakeCompanion()
+  let processed = 0
+  const { process } = companion
+  companion.process = (...args) => (processed++, process(...args))
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), processed], [STATUS.ready, 0])
+  tracks.use(null)
+  assert.equal(log.status.get(5), STATUS.stored)
+  states.set(5, toBase64(Uint8Array.of(9)))
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([log.status.get(5), log.sounds.size], [STATUS.offline, 0])
+})
+
+test('every step of a turn is heard, although the plugin is slow to start afresh', async () => {
+  const start = performance.now()
+  const playhead = { playing: true, get position() { return 0.3 + (performance.now() - start) / 1000 } }
+  const { tracks, heard } = rig({ rows: [{ device: 5 }], playhead })
+  const companion = fakeCompanion()
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  const { reset } = companion
+  companion.reset = async (n) => (await new Promise((resolve) => setTimeout(resolve, 60)), reset(n))
+  const plugin = companion.open_.get(1)
+  const steps = new Set()
+  for (let turn = 1; turn <= 40; turn++) {
+    plugin.gain = 1 + turn / 10
+    tracks.onEvent({ event: 'edit', plugin: 1, count: turn })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    let i = Math.floor(playhead.position * RATE)
+    while (Math.abs(noise[i]) < 0.2) i++
+    steps.add(Math.round((heard(5)[i] / noise[i]) * 10))
+  }
+  assert.ok(steps.size > 6, `${steps.size} of 40 steps were heard`)
+  await tracks.settled()
+  for (const i of [100, 12000]) close(heard(5)[i], noise[i] * 5)
+})

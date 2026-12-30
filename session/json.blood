@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 5
+priv const VERSION: u64 = 7
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -186,11 +186,13 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         if t.instrument is .Some(d) {
             check(t.kind == TRACK, "an instrument is on a group or return")?
             check(catalog.is_instrument(d.kind), "unknown instrument")?
+            check(d.plugin.is_none(), "unknown instrument")?
             check_device(d, samples)?
         }
-        check_effects(t.effects, samples)?
+        check_effects(t.effects, samples, t.kind == TRACK)?
     }
-    check_effects(p.main_effects, samples)?
+    check_effects(p.main_effects, samples, false)?
+    check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
         let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
         check(kind == TRACK, "a clip is on a group or return")?
@@ -203,5 +205,6 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }
     check(notes_fit(lists, p), "too many notes")?
+    check_automation(p)?
     check_grid(p, samples)?
 }
