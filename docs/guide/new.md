@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
+  [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
