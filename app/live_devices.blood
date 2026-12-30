@@ -46,7 +46,7 @@ pub struct LiveSide { pub effect: u64, pub track: str, pub before: bool }
 
 /// A plugin of another maker, with `at` effects in front of it. `rack` for one in a rack whose chains run side by side.
 @derive(Eq)
-pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64, pub rack: bool = false, pub plugin: Option<ableton.Plugin> = .None }
+pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64, pub rack: bool = false, pub plugin: Option<ableton.Plugin> = .None, pub side: str = "", pub side_before: bool = false }
 
 /// The key that a note plays now.
 pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
@@ -498,7 +498,7 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         let active = on && d.on
         let name = live_name(d)
         if d.kind.contains("PluginDevice") {
-            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone() })
+            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone(), side: d.side.clone(), side_before: d.side_before })
             continue
         }
         let switched = !d.switches.is_empty()

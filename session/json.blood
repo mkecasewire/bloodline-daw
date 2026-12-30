@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 51
+priv const VERSION: u64 = 52
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -256,6 +256,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             check(t.kind == TRACK, "an instrument is on a group or return")?
             check_kind(d, catalog.is_instrument(d.kind) || d.kind == catalog.HARDWARE, "unknown instrument")?
             check_device(d, samples)?
+            check(d.key == 0, "an effect has an invalid key")?
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {

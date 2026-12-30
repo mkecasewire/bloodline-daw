@@ -226,7 +226,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 51, and versions 1 to 50 still open. The number must rise with every new stored field, because
+- Saved files have version 52, and versions 1 to 51 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -250,7 +250,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
-- `set_device_key` lets a compressor or a vocoder follow another track (`Device.key`), before or after the effects there. An edit that
+- `set_device_key` lets a compressor, a vocoder or a plugin that is an effect (since version 52) follow another track (`Device.key`), before or after the effects there. An edit that
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder then lets the sound through.
 
@@ -909,8 +909,10 @@ app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion ap
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
+app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
+app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
@@ -1819,7 +1821,8 @@ plugin `id` and `state` stay the original ones; the companion gets the other two
 Since version 46, `Device.original` holds a plugin that this device stands in for: the plugin with its settings, whether it was
 on, and the automation of its settings, which moves along when time is inserted or removed. `replace_plugins` puts it there and
 gives the device the kind and the usual settings of the stand-in; the device keeps its id and its place, so a full chain is no
-obstacle. `use_original` swaps them back. Replacing a stand-in keeps the first original. `Plugin.was_off` tells a plugin that was
+obstacle. `use_original` swaps them back. The track that the plugin listened to is in there too (`Original.key`, since version 52); a stand-in
+that can follow a track takes it over. Replacing a stand-in keeps the first original. `Plugin.was_off` tells a plugin that was
 off in Live from one that is off only because it cannot run here. An import puts a missing instrument behind our own one in the
 same way. `app/missing_plugins.blood` groups the places by plugin id for the list, and remembers choices under that key.
 
@@ -1922,6 +1925,16 @@ What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
 place of the lane, and nothing is kept in the settings of the plugin. The release writes the lane before it returns, so the new lane
 follows without a gap. A plugin that never says when a hand comes and goes has let go after half a second without a move.
+
+A plugin with a second input can listen to a track. `Session.plugin_key_input` gives the plan of that track, before or after its
+effects, with the results of the plugins in it, and with its and our track delay. An engine of its own plays it (`stage.side`), started earlier
+by the delay of the effects there, so both sounds reach the plugin on the frame they have in the song. The level of a track is the number
+of tracks that must be done before it, by routes and by what plugins listen to, so the other track is always ready first. A change
+in it makes only the plugins work again that hear it. When a cell or live keys go through the plugin, the second input gets silence. Nothing is stored
+while the companion is too old for it. A compressor of ours in front of a plugin hears its track too.
+
+Where the tempo or the signature of the song changes, the page sends the clock along (`web/plugin-clock.js`), in all these ways, and
+starts again after a change of it. See "The clock" in [companion.md](design/companion.md).
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in

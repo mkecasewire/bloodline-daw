@@ -212,7 +212,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     // The id of each effect, 0 for one that does not fit.
     let named: Vec<u32> = []
     let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
-    let (plugins, player_plugin, missing) = b.plugins_of(made, on, kind == session.TRACK, mut lanes)
+    let (plugins, player_plugin, missing) = b.plugins_of(set, made, on, kind == session.TRACK, mut lanes)
     for d in made.effects {
         for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
         named.push(b.place_device())
@@ -281,7 +281,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
 
 // The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
 // Last comes the missing plugin that a synth of ours stands in for. Those in racks come last, so that they take no room from the ones that run.
-fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
+fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
     let effects: Vec<(u64, session.Device)> = []
     let player: Option<session.Device> = .None
     let missing: Option<session.Original> = .None
@@ -324,6 +324,11 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool, m
             if away { missing = .Some(session.Original { on: !plugin.active_id().is_empty(), plugin: move plugin, lanes: move moved }) } else {
                 lanes.append_move(move moved)
                 let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
+                if !sits && !x.side.is_empty() {
+                    device.key = strip_named(set, x.side)
+                    device.key_before = device.key != 0 && x.side_before
+                    if device.key == 0 { b.sides += 1 }
+                }
                 if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
             }
             if p.damaged { tell_of(mut b.plugins, "The settings of $name, ${if p.large { "because those of the whole set take more than ${session.MAX_PLUGIN_TEXT / 4 * 3 / 1000000} MB" } else { "which are damaged" }}", on) }
@@ -711,7 +716,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.full_lanes > 0 { b.report.left_out.push("${ableton.count(b.full_lanes, "automation lane")}, because the project is full.") }
     if b.full_devices > 0 { b.report.left_out.push("${ableton.count(b.full_devices, "device")}, because the project is full.") }
     if b.at_rest > 0 { b.report.left_out.push("The movement of ${ableton.count(b.at_rest, "effect")}, because the project is full.") }
-    if b.sides > 0 { b.report.left_out.push("The track that ${ableton.count(b.sides, "compressor")} should listen to.") }
+    if b.sides > 0 { b.report.left_out.push("The track that ${ableton.count(b.sides, "effect")} should listen to.") }
     for (name, on) in b.plugins { b.report.left_out.push("${some_names(on)}: $name.") }
     for (text, on) in b.device_losses { b.report.left_out.push("${some_names(on)}: $text") }
 }

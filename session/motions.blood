@@ -121,9 +121,10 @@ priv fn edit_motions(mut t: Track, f: (mut Vec<Motion>) -> ()) {
     for d in mut t.effects { f(mut d.motions) }
 }
 
-// Has the motions of a track follow the same tracks under their new ids.
+// Has the motions of a track, and the plugins that others stand in for, follow the same tracks under their new ids.
 priv fn rename_followed(mut t: Track, ids: [(u32, u32)]) {
     edit_motions(mut t) { mut all => for x in mut all { x.track = renamed(ids, x.track) } }
+    for d in mut t.effects { change_original(mut d) { mut x => rename_key(mut x, ids) } }
 }
 
 /// Whether a motion of this control can start with each note.

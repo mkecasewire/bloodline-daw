@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, and Ableton sets bring that along.
+  Select the plugin on a track and choose the track beside **Listens to**. Plugins also follow every tempo change now. This needs the
+  newest companion. Read more in [Plugins](plugins.md).
 - **Record straight into the launcher.** Arm a track and press the round button in an empty cell. Press it again, and what you
   played goes on as a loop without a gap. Read more in [Launching loops](launcher.md).
 - **Turn several settings with one knob.** Right-click a slider and choose **Move with a macro…**, then do the same with others.

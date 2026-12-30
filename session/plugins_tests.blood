@@ -497,3 +497,67 @@ test "a clip takes a plugin's automation only to a track with the same plugin" {
     let l = s.lane(Control { track: to, target: right, param: 7 }) ?? return
     assert l.value_at(0.25) == 0.5
 }
+
+priv fn key_input_of(s: Session, device: u32) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.plugin_key_input(device, mut none[..]), 0.0)
+    let _ = s.plugin_key_input(device, mut out)
+    out
+}
+
+priv fn rows_of(s: Session) -> Vec<PluginRow> {
+    std.json.decode<Vec<PluginRow>>(s.plugin_list()) catch { std.json.Bad { .. } => [] }
+}
+
+test "a plugin listens to another track, which is worked out alone, at full level and up to where it listens" {
+    let (s, a, b) = plugged()
+    let ducked = s.add_plugin(2, ID, "Pro-C 2", "FabFilter", 99) ?? 0
+    assert key_input_of(s, ducked).is_empty() && s.key_choices(ducked) == [1u32, 3]
+    s.set_track_gain(1, 0.25)
+    s.set_track_solo(2, true)
+    assert s.set_device_key(ducked, 1, true)
+    let before = key_input_of(s, ducked)
+    assert before[8] == 1.0 && before[21] == 1.0 && plan_kinds(before).is_empty()
+    assert plan_clips(before) == [(0.0, c.sample.to_f64()) for c in s.project().clips if c.track == 1]
+    // After its effects, the last plugin there stands for all that comes before.
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
+    assert s.set_device_key(ducked, 1, false)
+    let after = key_input_of(s, ducked)
+    assert plan_kinds(after) == [catalog.REVERB.to_f64()] && plan_clips(after) == [(0.0, FIRST_RENDER.to_f64() + 6.0)]
+    let rows = rows_of(s)
+    assert [r.device for r in rows] == [a, b, ducked] && [r.key for r in rows] == [0, 0, 1]
+    // The other track comes first.
+    assert rows[2].level > rows[0].level && rows[0].level == rows[1].level && !rows[2].bus
+    // The sound that goes through the plugin itself does not change.
+    assert !plan_clips(input_of(s, ducked)).is_empty() && input_of(s, ducked)[8] == 1.0
+    assert !s.set_device_key(a, 2, false)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && rows_of(copy)[2].key == 1
+    s.delete_track(1)
+    assert rows_of(s)[0].key == 0 && key_input_of(s, ducked).is_empty()
+}
+
+test "a plugin on a group or Main can listen, an instrument cannot" {
+    let s = fixture()
+    let main = s.add_plugin(0, ID, "Pro-C 2", "", 99) ?? 0
+    let keys = s.set_plugin_instrument(1, ID, "Keys", "") ?? 0
+    assert s.set_device_key(main, 2, false) && key_input_of(s, main)[8] == 1.0
+    assert !s.set_device_key(keys, 2, false) && s.key_choices(keys).is_empty()
+}
+
+test "an own effect in front of a plugin follows its track there too, unheard" {
+    let s = fixture()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(2, 1, 0.0).is_some()
+    let own = s.add_effect(1, catalog.COMPRESSOR, 99) ?? 0
+    let plugin = s.add_plugin(1, ID, "Pro-Q 3", "", 99) ?? 0
+    let other = s.add_plugin(2, ID, "Pro-Q 3", "", 99) ?? 0
+    let alone = input_of(s, plugin)
+    assert s.set_device_key(own, 2, false)
+    let both = input_of(s, plugin)
+    // The track, a silent group and the other one in it.
+    assert alone[8] == 1.0 && both[8] == 3.0 && plan_clips(both).len() == 2
+    assert s.set_render(other, FIRST_RENDER + 9, 1.0)
+    assert [c.1 for c in plan_clips(input_of(s, plugin))] == [1.0, FIRST_RENDER.to_f64() + 9.0]
+    assert rows_of(s)[0].level > rows_of(s)[1].level
+}

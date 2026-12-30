@@ -1,7 +1,7 @@
 /// Tests for "Key of the song…", driven through the search, the menus and the panel.
 namespace app;
 
-priv fn key_of(tonic: u32, scale: u32) -> session.SongKey { session.SongKey { tonic, scale } }
+priv fn song_key(tonic: u32, scale: u32) -> session.SongKey { session.SongKey { tonic, scale } }
 
 // The keys of Ideas, "Correct pitch…", the loops and the note editor, in this order.
 priv fn keys_of_places(m: Model) -> str {
@@ -42,13 +42,13 @@ test "four places begin with the key of the song, and each may go on to another"
     r.press_button("dorian")
     assert r.m.song.save() == before && keys_of_places(r.m) == "0/1 0/0 own 0/0"
     r.press_button("Use F dorian")
-    assert r.m.song.song_key() == .Some(key_of(5, 4)) && keys_of_places(r.m) == "5/2 5/5 F 5/4" && r.m.song_key_text() == "F dorian"
+    assert r.m.song.song_key() == .Some(song_key(5, 4)) && keys_of_places(r.m) == "5/2 5/5 F 5/4" && r.m.song_key_text() == "F dorian"
     r.press_button("Close")
     // Another key in one place changes only that one, and no other edit takes it back.
     let _ = on(mut r.m, .Idea { action: .Toggle }, ui.Cmds.new())
     let _ = on(mut r.m, .Idea { action: .Key { tonic: 9 } }, ui.Cmds.new())
     let _ = on(mut r.m, .ToggleMetronome, ui.Cmds.new())
-    assert keys_of_places(r.m) == "9/2 5/5 F 5/4" && r.m.song.song_key() == .Some(key_of(5, 4))
+    assert keys_of_places(r.m) == "9/2 5/5 F 5/4" && r.m.song.song_key() == .Some(song_key(5, 4))
     let _ = on(mut r.m, .Builtin { msg: .Key { tonic: .Some(2) } }, ui.Cmds.new())
     let _ = on(mut r.m, .Roll { msg: .Tonic { tonic: 7 } }, ui.Cmds.new())
     assert keys_of_places(r.m) == "9/2 5/5 D 7/4"
@@ -62,7 +62,7 @@ test "four places begin with the key of the song, and each may go on to another"
 test "a song that is opened brings its key, and a new song has none" {
     let (r, id) = tuned_rig()
     let plain = r.m.song.save()
-    assert r.m.song.set_song_key(.Some(key_of(9, 1)))
+    assert r.m.song.set_song_key(.Some(song_key(9, 1)))
     let minor = r.m.song.save()
     assert r.m.load(plain) && keys_of_places(r.m) == "0/1 0/0 own closed"
     assert r.m.load(minor) && keys_of_places(r.m) == "9/1 9/2 A closed"
@@ -77,7 +77,7 @@ test "a song that is opened brings its key, and a new song has none" {
 test "notes follow a new key only when asked, as a step of its own" {
     let (r, id) = tuned_rig()
     ask_key(mut r, .Open)
-    ask_key(mut r, .Pick { key: key_of(0, 0) })
+    ask_key(mut r, .Pick { key: song_key(0, 0) })
     r.press_button("Use C major")
     // There was no key to come from.
     assert r.controls("Move the notes too…").is_empty()

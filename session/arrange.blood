@@ -219,7 +219,10 @@ priv fn place_keys(mut p: Project, old: [u32]) {
 priv fn place_followed(mut p: Project, old: [u32]) {
     let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
     for t in mut p.tracks { rename_followed(mut t, ids) }
-    for d in mut p.main_effects { for x in mut d.motions { x.track = renamed(ids, x.track) } }
+    for d in mut p.main_effects {
+        for x in mut d.motions { x.track = renamed(ids, x.track) }
+        change_original(mut d) { mut x => rename_key(mut x, ids) }
+    }
     for t in p.tracks { if heard_by(t).view_of().any({ id => has(fed_by(p, t.id), id) }) { drop_followed(mut p); return } }
 }
 

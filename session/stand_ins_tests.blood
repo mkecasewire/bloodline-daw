@@ -95,3 +95,19 @@ test "a VST2 plugin that could not run gets a stand-in that is on, unless it was
     assert s.replace_plugins([a, b], stand()) && s.device(a) is .Some(d) && d.on && s.device(b) is .Some(e) && !e.on
     assert s.use_original([a, b]) && s.save() == before
 }
+
+test "what a missing plugin listened to goes to its stand-in, and comes back with it" {
+    let s = fixture()
+    let id = s.add_plugin(1, "72C4DB717A4D459AB97E51745D84B39D", "Pro-C 2", "", 99) ?? 0
+    assert s.set_device_key(id, 2, true)
+    assert s.replace_plugins([id], .Own { kind: catalog.COMPRESSOR }) && s.device(id) is .Some(d) && d.key == 2 && d.key_before
+    assert s.replace_plugins([id], .Own { kind: catalog.DELAY }) && s.device(id) is .Some(d) && d.key == 0
+    let copy = s.duplicate_track(2)
+    assert s.use_original([id]) && s.device(id) is .Some(d) && d.key == 2 && d.key_before
+    assert copy.is_some()
+    // The other track may listen the other way round by now.
+    assert s.replace_plugins([id], .Own { kind: catalog.DELAY })
+    let back = s.add_effect(2, catalog.COMPRESSOR, 99) ?? 0
+    assert s.set_device_key(back, 1, false) && s.use_original([id]) && s.device(id) is .Some(d) && d.key == 0
+    assert s.undo() && s.set_device_key(back, 0, false) && s.delete_track(2) && s.use_original([id]) && s.device(id) is .Some(d) && d.key == 0
+}

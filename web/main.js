@@ -1369,6 +1369,7 @@ function pluginCalls() {
   return {
     list: () => JSON.parse(text(read('app_plugin_list', Uint8Array)) || '[]'),
     input: (device) => read('app_plugin_input', Float64Array, device),
+    keyInput: (device) => read('app_plugin_key_input', Float64Array, device),
     state: (device) => text(read('app_plugin_state', Uint8Array, device)),
     keep: (device, state) =>
       woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),
@@ -1380,6 +1381,7 @@ function pluginCalls() {
     writes: () => !!ui.exports.app_plugin_writes(ui.handle),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
+    listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
     cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
