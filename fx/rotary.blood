@@ -1,0 +1,314 @@
+/// Rotating speaker effect: soft drive, 2nd-order Linkwitz-Riley crossover, independent horn and drum rotors,
+/// fractional modulated delay lines, and two virtual microphones with configurable angle and distance.
+namespace fx
+
+priv const ROTARY_SPEED: u64 = 0
+priv const ROTARY_MIX: u64 = 1
+priv const ROTARY_DRIVE: u64 = 2
+priv const ROTARY_BALANCE: u64 = 3
+priv const ROTARY_MIC_ANGLE: u64 = 4
+priv const ROTARY_MIC_DIST: u64 = 5
+priv const ROTARY_HORN_SLOW: u64 = 6
+priv const ROTARY_HORN_FAST: u64 = 7
+priv const ROTARY_DRUM_SLOW: u64 = 8
+priv const ROTARY_DRUM_FAST: u64 = 9
+priv const ROTARY_HORN_TIME: u64 = 10
+priv const ROTARY_DRUM_TIME: u64 = 11
+
+priv const ROTARY_MODE_SLOW: u32 = 0
+priv const ROTARY_MODE_FAST: u32 = 1
+priv const ROTARY_MODE_STOP: u32 = 2
+
+priv const ROTARY_XOVER_HZ: f64 = 800.0
+priv const ROTARY_HORN_CENTER_S: f64 = 0.003
+priv const ROTARY_HORN_SWEEP_S: f64 = 0.0015
+priv const ROTARY_DRUM_CENTER_S: f64 = 0.004
+priv const ROTARY_DRUM_SWEEP_S: f64 = 0.0009
+priv const ROTARY_BUF_S: f64 = 0.012
+priv const ROTARY_ANGLE_GLIDE_S: f64 = 0.04
+priv const ROTARY_DIST_GLIDE_S: f64 = 0.04
+
+priv struct Rotary {
+    rate: f64
+    speed_mode: u32 = ROTARY_MODE_SLOW
+    horn_slow: f64 = 0.8
+    horn_fast: f64 = 6.7
+    drum_slow: f64 = 0.65
+    drum_fast: f64 = 5.7
+    horn_time: f64 = 1.0
+    drum_time: f64 = 2.8
+    horn_phase: f64 = 0.0
+    drum_phase: f64 = 0.0
+    horn_speed: f64 = 0.8
+    drum_speed: f64 = 0.65
+    xover: Svf64
+    horn_buf: Vec<f64>
+    drum_buf: Vec<f64>
+    mask: u64
+    pos: u64 = 0
+    horn_lp_l: f64 = 0.0
+    horn_lp_r: f64 = 0.0
+    frame: u64 = 0
+    mix: Glide
+    drive: Glide
+    balance: Glide
+    mic_angle: Glide
+    mic_dist: Glide
+}
+
+priv fn new_rotary(rate: f64) -> Rotary {
+    let sr = if rate >= 1000.0 && std.f64.is_finite(rate) { rate } else { 48_000.0 }
+    let cap = pow2_ring_cap(frames_in(ROTARY_BUF_S, sr) + 8)
+    let xover = svf64_new()
+    // Q = 0.5 yields two coincident real poles (2nd-order Linkwitz-Riley); lp and -hp sum flat.
+    svf64_tune(mut xover, sr, ROTARY_XOVER_HZ, 0.5)
+    Rotary {
+        rate: sr
+        xover
+        horn_buf: Vec.filled(cap, 0.0)
+        drum_buf: Vec.filled(cap, 0.0)
+        mask: cap - 1
+        mix: Glide { now: 1.0, target: 1.0 }
+        drive: Glide { now: 0.15, target: 0.15 }
+        balance: Glide {}
+        mic_angle: Glide { now: 120.0, target: 120.0 }
+        mic_dist: Glide { now: 0.35, target: 0.35 }
+    }
+}
+
+@inline
+priv fn rotary_goal(mode: u32, slow: f64, fast: f64) -> f64 {
+    match mode {
+        ROTARY_MODE_FAST => fast
+        ROTARY_MODE_STOP => 0.0
+        _ => slow
+    }
+}
+
+@inline
+priv fn rotary_soft_tanh(x: f64) -> f64 {
+    std.f64.tanh(std.num.clamp(x, -20.0, 20.0))
+}
+
+/// Four-point Catmull-Rom / Hermite fractional tap from a power-of-two ring buffer (`pos` is next write slot).
+@inline
+priv fn rotary_hermite(buf: [f64], pos: u64, mask: u64, delay: f64) -> f64 {
+    let cap = mask + 1
+    let d = std.num.clamp(delay, 2.0, (cap - 4).to_f64())
+    let whole = std.f64.floor(d).to_u64()
+    let t = d - whole.to_f64()
+    let base = pos + cap - whole
+    let y0 = buf[(base + 1) & mask]
+    let y1 = buf[base & mask]
+    let y2 = buf[(base - 1) & mask]
+    let y3 = buf[(base - 2) & mask]
+    let c0 = y1
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * t + c2) * t + c1) * t + c0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rotary_set(mut u: Rotary, index: u64, value: f64, snap: bool) {
+    if !std.f64.is_finite(value) { return }
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        ROTARY_SPEED => {
+            let v = std.num.clamp(std.f64.round(value), 0.0, 2.0).to_u32()
+            u.speed_mode = v
+            if snap {
+                u.horn_speed = rotary_goal(u.speed_mode, u.horn_slow, u.horn_fast)
+                u.drum_speed = rotary_goal(u.speed_mode, u.drum_slow, u.drum_fast)
+            }
+        }
+        ROTARY_MIX => glide_to(mut u.mix, std.num.clamp(value, 0.0, 100.0) / 100.0, n)
+        ROTARY_DRIVE => glide_to(mut u.drive, std.num.clamp(value, 0.0, 100.0) / 100.0, n)
+        ROTARY_BALANCE => glide_to(mut u.balance, std.num.clamp(value, -100.0, 100.0) / 100.0, n)
+        ROTARY_MIC_ANGLE => {
+            let n_ang: u64 = if snap { 0 } else { frames_in(ROTARY_ANGLE_GLIDE_S, u.rate) }
+            glide_to(mut u.mic_angle, std.num.clamp(value, 0.0, 180.0), n_ang)
+        }
+        ROTARY_MIC_DIST => {
+            let n_dist: u64 = if snap { 0 } else { frames_in(ROTARY_DIST_GLIDE_S, u.rate) }
+            glide_to(mut u.mic_dist, std.num.clamp(value, 0.0, 100.0) / 100.0, n_dist)
+        }
+        ROTARY_HORN_SLOW => {
+            u.horn_slow = std.num.clamp(value, 0.1, 2.5)
+            if snap && u.speed_mode == ROTARY_MODE_SLOW { u.horn_speed = u.horn_slow }
+        }
+        ROTARY_HORN_FAST => {
+            u.horn_fast = std.num.clamp(value, 3.0, 10.0)
+            if snap && u.speed_mode == ROTARY_MODE_FAST { u.horn_speed = u.horn_fast }
+        }
+        ROTARY_DRUM_SLOW => {
+            u.drum_slow = std.num.clamp(value, 0.1, 2.5)
+            if snap && u.speed_mode == ROTARY_MODE_SLOW { u.drum_speed = u.drum_slow }
+        }
+        ROTARY_DRUM_FAST => {
+            u.drum_fast = std.num.clamp(value, 2.5, 9.0)
+            if snap && u.speed_mode == ROTARY_MODE_FAST { u.drum_speed = u.drum_fast }
+        }
+        ROTARY_HORN_TIME => u.horn_time = std.num.clamp(value, 0.1, 6.0)
+        ROTARY_DRUM_TIME => u.drum_time = std.num.clamp(value, 0.1, 8.0)
+        _ => {}
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rotary_reset(mut u: Rotary) {
+    std.slice.fill(mut u.horn_buf, 0.0)
+    std.slice.fill(mut u.drum_buf, 0.0)
+    svf64_reset(mut u.xover)
+    u.pos = 0
+    u.horn_lp_l = 0.0
+    u.horn_lp_r = 0.0
+    u.frame = 0
+    u.horn_phase = 0.0
+    u.drum_phase = 0.0
+    u.horn_speed = rotary_goal(u.speed_mode, u.horn_slow, u.horn_fast)
+    u.drum_speed = rotary_goal(u.speed_mode, u.drum_slow, u.drum_fast)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.drive, u.drive.target, 0)
+    glide_to(mut u.balance, u.balance.target, 0)
+    glide_to(mut u.mic_angle, u.mic_angle.target, 0)
+    glide_to(mut u.mic_dist, u.mic_dist.target, 0)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rotary_process(mut u: Rotary, mut left: [f32], mut right: [f32]) {
+    let sr = u.rate
+    let inv_rate = 1.0 / sr
+    let horn_center = ROTARY_HORN_CENTER_S * sr
+    let horn_sweep = ROTARY_HORN_SWEEP_S * sr
+    let drum_center = ROTARY_DRUM_CENTER_S * sr
+    let drum_sweep = ROTARY_DRUM_SWEEP_S * sr
+    let max_fc = 0.45 * sr
+    let mask = u.mask
+    let out_lim = LARGEST_F32.to_f64()
+    let deg_to_half_rad = 0.5 * PI_F64 / 180.0
+
+    let horn_goal = rotary_goal(u.speed_mode, u.horn_slow, u.horn_fast)
+    let drum_goal = rotary_goal(u.speed_mode, u.drum_slow, u.drum_fast)
+    let horn_span = std.num.max(0.1, std.f64.abs(u.horn_fast - u.horn_slow))
+    let drum_span = std.num.max(0.1, std.f64.abs(u.drum_fast - u.drum_slow))
+    let horn_step = horn_span / (sr * std.num.max(0.1, u.horn_time))
+    let drum_step = drum_span / (sr * std.num.max(0.1, u.drum_time))
+
+    for i in 0..left.len() {
+        let mix = glide_next(mut u.mix)
+        let drive = glide_next(mut u.drive)
+        let bal = glide_next(mut u.balance)
+        let mic_angle_deg = glide_next(mut u.mic_angle)
+        let dist = glide_next(mut u.mic_dist)
+
+        // Independent linear speed ramps toward Slow, Fast or Stop.
+        if u.horn_speed != horn_goal {
+            u.horn_speed += std.num.clamp(horn_goal - u.horn_speed, -horn_step, horn_step)
+            if u.speed_mode == ROTARY_MODE_STOP && std.f64.abs(u.horn_speed) <= 1.0e-12 {
+                u.horn_speed = 0.0
+            }
+        }
+        if u.drum_speed != drum_goal {
+            u.drum_speed += std.num.clamp(drum_goal - u.drum_speed, -drum_step, drum_step)
+            if u.speed_mode == ROTARY_MODE_STOP && std.f64.abs(u.drum_speed) <= 1.0e-12 {
+                u.drum_speed = 0.0
+            }
+        }
+
+        let half_angle = mic_angle_deg * deg_to_half_rad
+        let horn_ang = TAU_F64 * u.horn_phase
+        let drum_ang = TAU_F64 * u.drum_phase
+        let horn_dir_l = std.f64.cos(horn_ang - half_angle)
+        let drum_dir_l = std.f64.cos(drum_ang - half_angle)
+        let horn_dir_r = if half_angle == 0.0 { horn_dir_l } else { std.f64.cos(horn_ang + half_angle) }
+        let drum_dir_r = if half_angle == 0.0 { drum_dir_l } else { std.f64.cos(drum_ang + half_angle) }
+
+        let l = within(left[i], LOUDEST).to_f64()
+        let r = within(right[i], LOUDEST).to_f64()
+        let mono = 0.5 * (l + r)
+
+        // Soft drive stage before crossover; approaches exact unity continuously as drive -> 0.
+        let driven: f64 = if drive <= 0.0 {
+            mono
+        } else {
+            let d = drive * 6.0
+            let makeup = 1.0 + drive * 2.0
+            rotary_soft_tanh(mono * d) * (makeup / d)
+        }
+
+        // 2nd-order Linkwitz-Riley crossover (~800 Hz): lp and -hp sum with flat magnitude.
+        let (drum_in, _, horn_hp) = svf64_step(mut u.xover, driven)
+        let horn_in = -horn_hp
+
+        let doppler_scale = 0.35 + 0.65 * dist
+        let horn_delay_l = horn_center + horn_sweep * doppler_scale * horn_dir_l
+        let drum_delay_l = drum_center + drum_sweep * doppler_scale * drum_dir_l
+        let horn_delay_r = if half_angle == 0.0 { horn_delay_l } else { horn_center + horn_sweep * doppler_scale * horn_dir_r }
+        let drum_delay_r = if half_angle == 0.0 { drum_delay_l } else { drum_center + drum_sweep * doppler_scale * drum_dir_r }
+
+        let horn_tap_l = settle_f64(rotary_hermite(u.horn_buf, u.pos, mask, horn_delay_l))
+        let drum_tap_l = settle_f64(rotary_hermite(u.drum_buf, u.pos, mask, drum_delay_l))
+        let horn_tap_r = if half_angle == 0.0 { horn_tap_l } else { settle_f64(rotary_hermite(u.horn_buf, u.pos, mask, horn_delay_r)) }
+        let drum_tap_r = if half_angle == 0.0 { drum_tap_l } else { settle_f64(rotary_hermite(u.drum_buf, u.pos, mask, drum_delay_r)) }
+
+        // Gentle directional air damping on the horn scaled by mic distance.
+        let fc_base = 8000.0 - 3000.0 * dist
+        let fc_mod = 3500.0 - 1500.0 * dist
+        let fc_l = std.num.clamp(fc_base + fc_mod * horn_dir_l, 500.0, max_fc)
+        let alpha_l = std.num.clamp(1.0 - std.f64.exp(-TAU_F64 * fc_l * inv_rate), 0.05, 1.0)
+        u.horn_lp_l += alpha_l * (horn_tap_l - u.horn_lp_l)
+
+        let horn_filt_r: f64 = if half_angle == 0.0 {
+            u.horn_lp_r = u.horn_lp_l
+            u.horn_lp_l
+        } else {
+            let fc_r = std.num.clamp(fc_base + fc_mod * horn_dir_r, 500.0, max_fc)
+            let alpha_r = std.num.clamp(1.0 - std.f64.exp(-TAU_F64 * fc_r * inv_rate), 0.05, 1.0)
+            u.horn_lp_r += alpha_r * (horn_tap_r - u.horn_lp_r)
+            u.horn_lp_r
+        }
+
+        // Write current band samples after reading delayed taps.
+        u.horn_buf[u.pos] = settle_f64(horn_in)
+        u.drum_buf[u.pos] = settle_f64(drum_in)
+        u.pos = (u.pos + 1) & mask
+
+        // Horn carries stronger directional amplitude modulation than the drum.
+        let horn_am = 0.55 - 0.25 * dist
+        let drum_am = 0.22 - 0.10 * dist
+        let horn_gain_l = 1.0 + horn_am * horn_dir_l
+        let drum_gain_l = 1.0 + drum_am * drum_dir_l
+        let horn_gain_r = if half_angle == 0.0 { horn_gain_l } else { 1.0 + horn_am * horn_dir_r }
+        let drum_gain_r = if half_angle == 0.0 { drum_gain_l } else { 1.0 + drum_am * drum_dir_r }
+
+        let drum_mix = std.num.clamp(1.0 - bal, 0.0, 1.0)
+        let horn_mix = std.num.clamp(1.0 + bal, 0.0, 1.0)
+
+        let wet_l = drum_tap_l * drum_gain_l * drum_mix + u.horn_lp_l * horn_gain_l * horn_mix
+        let wet_r = drum_tap_r * drum_gain_r * drum_mix + horn_filt_r * horn_gain_r * horn_mix
+
+        if mix != 0.0 {
+            let out_l = l * (1.0 - mix) + wet_l * mix
+            let out_r = r * (1.0 - mix) + wet_r * mix
+            left[i] = std.num.clamp(out_l, -out_lim, out_lim).to_f32()
+            right[i] = std.num.clamp(out_r, -out_lim, out_lim).to_f32()
+        }
+
+        if u.horn_speed != 0.0 {
+            u.horn_phase += u.horn_speed * inv_rate
+            u.horn_phase -= std.f64.floor(u.horn_phase)
+        }
+        if u.drum_speed != 0.0 {
+            u.drum_phase += u.drum_speed * inv_rate
+            u.drum_phase -= std.f64.floor(u.drum_phase)
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            svf64_flush(mut u.xover)
+            u.horn_lp_l = settle_f64(u.horn_lp_l)
+            u.horn_lp_r = settle_f64(u.horn_lp_r)
+        }
+    }
+}

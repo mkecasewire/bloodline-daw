@@ -38,6 +38,8 @@ pub enum BuiltinGoal {
     Slot { dock: Dock }
     /// The pads of a kit that play it; see drum_kits.blood.
     Kit { device: u32, kit: u32 }
+    /// The song that is made from a loop; see `song_sound`.
+    Song
 }
 
 /// A sound on its way into the song. `sample` is 0 until the host has it, made as `made` says.
@@ -263,6 +265,12 @@ pub fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
     m.ask(PLACE_BUILTIN, m.builtin.last.to_f64())
 }
 
+/// Asks for a sound that a song made from a loop needs, and returns the id of the wish.
+pub fn Model.wish_song_sound(mut m: Model, index: u64) -> u32 {
+    m.wish_builtin(index, .Song)
+    m.builtin.last
+}
+
 /// Adds a sound where `add_file` adds a file.
 pub fn Model.add_builtin(mut m: Model, index: u64) {
     if m.launch.open {
@@ -304,6 +312,11 @@ pub fn Model.drop_builtin(mut m: Model, d: Drag, index: u64) {
 /// Takes the finished sample of a wish; 0 gives the wish up. False if nobody waits for it any more.
 pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
     let .Some(i) = m.builtin.wishes.find_index({ w => w.id == wish }) else { return false }
+    if m.builtin.wishes[i].goal is .Song {
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.song_sound(wish, sample)
+        return true
+    }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
     // A kit is chosen already, so nothing has to wait for its sounds.
@@ -345,6 +358,7 @@ pub fn Model.place_builtins(mut m: Model) {
                 if line is .Some(r) && lane is .Some(t) { m.ask_fill(.File { sample, bpm: m.loop_tempo(index) }, Place { row: r, track: t }); true }
                 else { m.fill_beside(sample, line, lane, m.loop_tempo(index)) }
             }
+            .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
             .Kit { .. } => false
         }
@@ -357,7 +371,7 @@ pub fn Model.place_builtins(mut m: Model) {
 
 priv fn has_clips(m: Model, track: u32) -> bool { m.song.project().clips.view_of().any({ c => c.track == track }) }
 
-/// Drops a recording that the song does not use after all.
+/// Drops a sample that nothing uses and nobody waits for.
 pub fn Model.forget_unused(mut m: Model, sample: u32) {
     if !m.builtin.wishes.view_of().any({ w => w.sample == sample }) && m.song.drop_sample(sample) { m.ask(23, sample.to_f64()) }
 }
