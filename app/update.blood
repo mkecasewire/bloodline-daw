@@ -25,6 +25,7 @@ priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
 priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
+priv const USE_LANGUAGE: u32 = 231
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -36,7 +37,7 @@ priv const EXPORT_PICTURE: u32 = 226
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
-    if m.menu is .Versions && m.versions.busy { return cmds }
+    if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
     if m.end_trial(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -47,6 +48,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action)
+        .Song { action } => m.on_songs(move action, mut cmds)
         .Filter { change } => {
             let _ = m.filter.apply_change(change)
             m.files_of = .None
@@ -541,6 +543,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Appearance }
             m.ask(USE_SIZE, percent.to_f64())
         }
+        .UseLanguage { lang } => {
+            m.menu = .Preferences { page: .Appearance }
+            if m.set_language(lang) { m.ask(USE_LANGUAGE, lang.to_f64()) }
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())
@@ -557,11 +563,11 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
             m.ask(FIND_COMPANION, 0.0)
-            m.ask(FIND_COMPANION, 1.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 1.0) }
         }
         .GetCompanion => {
             m.menu = .Preferences { page: .Plugins }
-            m.ask(FIND_COMPANION, 2.0)
+            if m.companion_ready() { m.ask(FIND_COMPANION, 2.0) }
         }
         .ShowCode => {
             m.menu = .Preferences { page: .Plugins }
@@ -597,7 +603,7 @@ pub fn app_file_ready(handle: u64) {
     }
     let empty = s.model.song.project().tracks.is_empty() && s.model.song.samples().is_empty()
     s.model.menu = .None
-    if empty || s.model.filed == .Some(s.model.song.revision()) { s.model.ask(OPEN_FILE, 0.0) } else { s.model.menu = .OpenFile }
+    if empty || s.model.kept() || s.model.filed == .Some(s.model.song.revision()) { s.model.ask(OPEN_FILE, 0.0) } else { s.model.menu = .OpenFile }
     s.model.stale = true
 }
 
@@ -624,27 +630,18 @@ priv fn stop(mut m: Model, at: f64) {
     m.place(at, false)
 }
 
-// Replacement clears the undo stack. Earlier versions are kept separately.
+// The next song takes the place of this one on the screen only, unless the browser could not save it.
+fn Model.kept(m: Model) -> bool { m.host.save < 2 }
+
 priv fn replace(mut m: Model, demo: bool) {
-    if m.song.project().tracks.is_empty() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
+    if m.song.project().tracks.is_empty() || m.kept() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
-    if demo {
-        stop(mut m, 0.0)
-        // The project stays until the demo's loops are ready; see `app_demo`.
-        m.ask(LOAD_DEMO, 0.0)
-        return
-    }
-    clear_project(mut m)
-}
-
-// The host drops the stored audio.
-priv fn clear_project(mut m: Model) {
     stop(mut m, 0.0)
-    m.song.reset([])
-    m.reset_view()
-    m.ask(NEW_PROJECT, 0.0)
+    // The project stays until the host has saved it and has a new song.
+    m.menu = .None
+    m.ask(if demo { LOAD_DEMO } else { NEW_PROJECT }, 0.0)
 }
 
 /// Selects a track by its header or strip.

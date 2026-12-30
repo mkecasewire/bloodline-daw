@@ -552,8 +552,19 @@ bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64           streaming FLA
 bl_flac_write(h, samples: [i32]) -> bool                           interleaved signed samples; appends finished blocks
 bl_flac_finish(h) -> bool                                          flushes final block and prepares the 42-byte header
 bl_flac_take(h, mut out: [u8]) -> u32                              bytes waiting; copies and clears only if `out` holds them
+bl_flac_take_sizes(h, mut out: [u32]) -> u32                       frame byte lengths waiting; copies and clears only if `out` holds them
 bl_flac_header(h, mut out: [u8]) -> u32                            42 once finished (0 before); writes only if `out` holds it
 bl_flac_close(h) -> bool
+bl_flac_dec_open() -> u64                                          streaming FLAC decoder; non-zero handle
+bl_flac_dec_push(h, data: [u8]) -> bool                            feeds FLAC bytes when the decoder needs more input (up to 16 MB)
+bl_flac_dec_finish(h) -> bool                                      marks end of input so trailing blocks and MD5 are checked
+bl_flac_dec_step(h) -> u32                                         0 needs more input, 1 audio ready, 2 end (MD5 verified), 3 error
+bl_flac_dec_info(h, mut out: [u32]) -> u32                         5 once STREAMINFO is read (`rate, channels, bits, frames_lo, frames_hi`)
+bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved signed samples waiting; copies and clears if `out` holds them
+bl_flac_dec_close(h) -> bool
+bl_flac_fdec_open(header: [u8]) -> u64                             frame-indexed FLAC decoder from a 42-byte header (16 or 24 bits), 0 on failure
+bl_flac_fdec_frame_f32(h, packet: [u8], scale: u32, mut out: [f32]) -> i32   decodes one known-length frame to interleaved f32 (0 pow2, 1 asym), -1 on failure
+bl_flac_fdec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
 bl_dither_close(h) -> bool
@@ -948,12 +959,16 @@ app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes 
 app_sheet_file(h, mut out: [u8]) -> u32          the MusicXML file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
+app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
+app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
+app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
+app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish; other values query without changing
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
@@ -1050,7 +1065,7 @@ app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effe
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
 app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
-app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
+app_file_ready(h)                                the host has a project file; asks first if the open one is not saved, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
@@ -1074,7 +1089,7 @@ choose the folder with its audio (arg 0) or take the files that have only the ri
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` look whether the song's video can be exported (answered with `app_export_film`), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
+storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -1241,6 +1256,43 @@ arrangement, by its button or the G key, and closes the mixer.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and
   `hold_pointer` keeps an empty element with the id of the one that was pressed, since that one has the pointer.
 
+## Several songs
+
+`web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
+versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
+nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was
+used last. The database has version 3 only to shut out older pages, which would delete the audio of the other songs.
+
+The update to version 3 first puts a copy of the old song, its history and its versions under `before-songs`. The audio it
+uses is not deleted while it is there. It goes once a changed first song was saved, read back the same and found with all
+its audio. Nothing in the app opens it: it is there for a repair.
+
+- One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
+  over a reload in `sessionStorage`.
+- A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio.
+- A new project, the demo, a project file, a Live set and a REAPER project each get a song of their own, unless the open
+  one is empty. `switchSong` in `web/main.js` saves the open song, and stays with it if that or the next one fails.
+- Effect `158` asks for the list, `159` opens a song, `160` copies, `161` renames to `app_song_name` and `162` deletes one,
+  each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
+  bytes }] }`, the last changed first; opening a song closes the panel instead.
+- The app asks before it leaves a project only when the host says it is not saved.
+
+## Backups
+
+`web/backup.js` writes and reads `.bloodbackup`, a tar archive: `bloodline-backup.json` with the format and time,
+`sounds.bloodsounds`, `settings.json`, for each song `songs/N.json` (name, date, length, size) and `songs/N.bloodline`, and
+`end.json` with the number of songs. A file without the end was cut off; the songs before that point can still be read.
+`web/backup-panel.js` is the panel, and `web/main.js` joins both to the store.
+
+- One song at a time is read (`store.wholeSong`) and written, so only the largest song needs memory. With a save dialog the
+  file goes straight to its place. Otherwise files of about 1 GB are built in the private storage of the page, or of 400 MB in
+  memory, and downloaded. A song is never split, and each file can be read without the others.
+- `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
+- A backup is untrusted. A song passes the same checks as a `.bloodline` file and is stored in one step under a new number.
+  To replace one, the new song is stored first and only then the old one deleted.
+- Effect `197` opens the panel. `app_backup` gives the app the line about the last backup. The setting `backup` holds
+  `{ last, since, remind }`.
+
 ## Earlier versions
 
 Effect `50` requests the list, `51` keeps the current project with the name from `app_version_name`, `52` restores
@@ -1248,10 +1300,7 @@ a version and `53` deletes one after confirmation. Restore and delete take the v
 `app_versions` with `{ writable, rows: [{ id, time, name, tracks, clips, seconds }] }` in newest-first order.
 The host formats the local date and time. A read-only tab shows the list without controls for changing it.
 
-In a writable tab, save pending edits and keep a version before naming, loading the demo or importing a Live set.
-Do so right before the project is replaced, not when the demo or import starts: changes made meanwhile belong in it.
-While a project file is stored, `store.openProject` asks for the old project again at the end for the same reason.
-If saving fails, stop. In read-only tabs the demo and Live sets still open in memory without saving.
+In a writable tab, save pending edits before naming a version. If saving fails, stop.
 Refuse restoration during a take. Otherwise, validate the saved bytes on a temporary surface, save the current
 project, stop playback, cancel the clip tool and drop cached samples. The store keeps the outgoing version while switching the project and its audio links together.
 Only load the new project after the transaction succeeds. Send a whole plan even on failure so the engine fetches
@@ -1990,7 +2039,8 @@ app](design/companion.md) and gives the engine the result as a sample.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
 4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
-   together, step by step, each after those that go into it. In the first pass each level waits for the one before.
+   together, step by step, each after those that go into it. In the first pass each level waits for the one before, but the
+   tracks of one level do not wait for each other. Up to four plugins open at a time.
 5. While the user turns a knob, or moves a fader in front of a plugin, and the song plays, processing goes on without a
    new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
    heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's
@@ -2028,8 +2078,8 @@ plugins do not keep wheels among their settings.
 
 A finished track plays from its sound, so its plugins get nothing while the song plays. While one of them shows its window, the
 track goes through them again just ahead of the playhead (`watch`), only for the meters in that window: what comes out is
-dropped. Any other work goes first. At the same pace the page moves the knobs in open windows to where the lanes have them at
-the playhead (`showLanes`).
+dropped. Other tracks may be processed meanwhile, and work on the track itself goes first. At the same pace the page moves the
+knobs in open windows to where the lanes have them at the playhead (`showLanes`).
 
 What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and the song plays, the app keeps the course at
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
@@ -2196,7 +2246,16 @@ times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
-yet also go to `localStorage` at that moment (`store.leave`), and the next page moves them to IndexedDB before it opens the song.
+yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
+`web/store.js` always writes raw 32-bit float audio immediately so saving
+is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
+24-bit recordings with `bl_flac_*` (recording per-frame byte lengths via `bl_flac_take_sizes`), verify them back with the
+full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
+bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
+on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
+workers, while `web/audio.js` prefetches upcoming samples ahead of `upload()`. Older FLAC entries without `frameSizes` fall
+back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
+converted when idle.
 
 ### Large songs
 

@@ -386,6 +386,15 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> boo
     true
 }
 
+/// Gets or sets the interface language: 0 English, 1 German, 2 Spanish. Other values query without changing.
+@export("app_language")
+pub fn app_language(handle: u64, code: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let _ = s.model.set_language(code)
+    language_to_code(s.model.prefs.lang)
+}
+
 /// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
 /// 4 ready, 5 looking for plugins. See `set_companion` for `text`. False changes nothing.
 @export("app_companion")
@@ -394,6 +403,14 @@ pub fn app_companion(handle: u64, state: u32, plugins: u32, text: [u8]) -> bool 
     defer { std.hot.box_put<State>(handle, move s) }
     let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
     s.model.set_companion(state, plugins, words)
+}
+
+/// Tells the app which system the browser runs on: 0 unknown, 1 Windows, 2 macOS, 3 Linux. False changes nothing.
+@export("app_system")
+pub fn app_system(handle: u64, system: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_system(system)
 }
 
 /// Shows a message in the status bar until the next action; an empty one clears it.
