@@ -4,7 +4,7 @@ namespace app;
 priv const USE_KEYS: u32 = 169
 priv const USE_MIDI: u32 = 170
 /// How many beats apart held keys repeat, 0 for not at all.
-priv const REPEAT: u32 = 243
+priv const REPEAT: u32 = 253
 
 priv const PLAY_W: f64 = 420.0
 priv const PLAY_H: f64 = 208.0

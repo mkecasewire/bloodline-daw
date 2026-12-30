@@ -3,7 +3,7 @@ namespace app
 
 priv fn asked_step(mut r: Rig) -> f64 {
     let x = r.m.effects[r.m.effects.len() - 1]
-    assert x.0 == 243
+    assert x.0 == 253
     x.1
 }
 
@@ -11,7 +11,7 @@ test "the panel, the number keys and a controller set how fast held keys repeat"
     let r = Rig.new()
     let song = r.m.song.save()
     r.key(0, 51.0)
-    assert !r.m.effects.view_of().any({ e => e.0 == 243 })
+    assert !r.m.effects.view_of().any({ e => e.0 == 253 })
     r.click_on(0, "Keyboard: play an instrument")
     r.click_on(0, "Repeat")
     assert asked_step(mut r) == 0.25

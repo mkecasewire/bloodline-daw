@@ -1,0 +1,331 @@
+/// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
+///
+/// The shift splits the sound into two copies a quarter of a turn apart, with two chains of all-pass filters, and turns
+/// that pair at the speed of the shift (single-sideband modulation). The chains come from an elliptic half-band filter
+/// moved by a quarter of the sample rate. Their coefficients follow from theta series, as in Valenzuela and
+/// Constantinides, "Digital signal processing schemes for efficient interpolation and decimation" (1983).
+/// What goes round again passes a low and a high cut, which keeps the loop below 1 where the two copies stop being a quarter apart.
+namespace fx
+
+/// Filters in both chains together. With 12 the unwanted side is 60 dB down from 20 Hz on, up to a rate of 96 kHz.
+priv const SPLIT_COUNT: u64 = 12
+/// The split is right from here up to the same distance below half the sample rate.
+priv const SPLIT_FROM_HZ: f64 = 20.0
+priv const SHIFT_MAX_DELAY_S: f64 = 0.25
+priv const SHIFT_LOW_CUT_HZ: f64 = 40.0
+priv const SHIFT_HIGH_CUT_HZ: f64 = 14_000.0
+/// Ceiling on what goes round, for input far beyond full scale.
+priv const SHIFT_STATE_LIMIT: f64 = 5.0e6
+/// The level that counts as silence for the loudness, in dB.
+priv const SHIFT_QUIET_DB: f64 = 48.0
+priv const SHIFT_RISE_S: f64 = 0.005
+priv const SHIFT_FALL_S: f64 = 0.15
+
+/// What each channel keeps.
+@derive(Copy)
+priv struct ShiftSide {
+    /// Each filter's last two inputs and outputs, as input 1, input 2, output 1, output 2.
+    split: [[f64; 4]; 12]
+    /// The second chain hears everything one frame later.
+    before: f64 = 0.0
+    /// Places in the round of the shift and of the wave, 0 to 1.
+    turn: f64 = 0.0
+    ring: f64 = 0.0
+    low: f64 = 0.0
+    high: f64 = 0.0
+}
+
+priv struct Shifter {
+    rate: f64
+    split: [f64; 12]
+    low_cut: f64
+    high_cut: f64
+    rise: f64
+    fall: f64
+    sides: [ShiftSide; 2]
+    line_l: Vec<f32>
+    line_r: Vec<f32>
+    pos: u64 = 0
+    frame: u64 = 0
+    delay: Tap = Tap {}
+    fade: u64
+    ringing: Glide = Glide {}
+    by: Glide = Glide {}
+    fine: Glide = Glide {}
+    ring_hz: Glide = Glide {}
+    waves: [Glide; 3]
+    /// 1 up, -1 down, 0 both.
+    way: Glide = Glide {}
+    width: Glide = Glide {}
+    feedback: Glide = Glide {}
+    mix: Glide = Glide {}
+    /// How much of the LFO and of the loudness there is.
+    moves: [Glide; 2]
+    amount: Glide = Glide {}
+    lfo_hz: Glide = Glide {}
+    lfo: f64 = 0.0
+    loud: f64 = 0.0
+    time: u64 = 0
+    feel: u64 = 0
+    /// The frame of the song that comes next, and the tempo.
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+/// The complete elliptic integral for this complementary modulus, by the arithmetic-geometric mean.
+priv fn elliptic(rest: f64) -> f64 {
+    let (a, b) = (1.0f64, rest)
+    for _ in 0..40u64 {
+        let middle = (a + b) / 2.0
+        b = std.f64.sqrt(a * b)
+        a = middle
+    }
+    PI_F64 / 2.0 / a
+}
+
+/// The coefficients of both chains in turn, the first chain first.
+priv fn split_filters(rate: f64) -> [f64; 12] {
+    let edge = std.f64.tan(PI_F64 / 4.0 * (1.0 - 4.0 * SPLIT_FROM_HZ / rate))
+    let k = edge * edge
+    let q = std.f64.exp(-PI_F64 * elliptic(k) / elliptic(std.f64.sqrt(1.0 - k * k)))
+    let out: [f64; 12] = [0.0; 12]
+    for i in 0..SPLIT_COUNT {
+        let at = (i + 1).to_f64() * PI_F64 / (2 * SPLIT_COUNT + 1).to_f64()
+        let above: f64 = 0.0
+        let below: f64 = 0.5
+        let sign: f64 = 1.0
+        for j in 0..32u64 {
+            let n = j.to_f64()
+            above += sign * std.f64.pow(q, n * (n + 1.0)) * std.f64.sin((2.0 * n + 1.0) * at)
+            if j > 0 { below += sign * std.f64.pow(q, n * n) * std.f64.cos(2.0 * n * at) }
+            sign = -sign
+        }
+        let w = std.f64.sqrt(q) * (above / below) * (above / below)
+        let x = std.f64.sqrt((1.0 - w * k) * (1.0 - w / k)) / (1.0 + w)
+        out[i] = (1.0 - x) / (1.0 + x)
+    }
+    out
+}
+
+priv fn new_shifter(rate: f64) -> Shifter {
+    let size = frames_in(SHIFT_MAX_DELAY_S, rate) + 1
+    let side = ShiftSide { split: [[0.0; 4]; 12] }
+    let low = std.f64.tan(PI_F64 * SHIFT_LOW_CUT_HZ / rate)
+    let high = std.f64.tan(PI_F64 * std.f64.min(SHIFT_HIGH_CUT_HZ, 0.4 * rate) / rate)
+    Shifter {
+        rate
+        split: split_filters(rate)
+        low_cut: low / (1.0 + low)
+        high_cut: high / (1.0 + high)
+        rise: 1.0 - std.f64.exp(-1.0 / (SHIFT_RISE_S * rate))
+        fall: std.f64.exp(-1.0 / (SHIFT_FALL_S * rate))
+        sides: [side, side]
+        line_l: Vec.filled(size, 0.0)
+        line_r: Vec.filled(size, 0.0)
+        fade: frames_in(TAP_FADE_S, rate)
+        waves: [Glide {}; 3]
+        moves: [Glide {}; 2]
+    }
+}
+
+priv fn shifter_set(mut u: Shifter, index: u64, value: f64, snap: bool) {
+    let n = if snap { 0u64 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.SHIFT_MODE => glide_to(mut u.ringing, value, n)
+        catalog.SHIFT_BY => glide_to(mut u.by, value, n)
+        catalog.SHIFT_FINE => glide_to(mut u.fine, value, n)
+        catalog.SHIFT_RING => exp_glide_to(mut u.ring_hz, value, n)
+        catalog.SHIFT_WAVE => { for k in 0..3u64 { glide_to(mut u.waves[k], if k == value.to_u64() { 1.0 } else { 0.0 }, n) } }
+        catalog.SHIFT_WAY => glide_to(mut u.way, [1.0f64, -1.0, 0.0][value.to_u64()], n)
+        catalog.SHIFT_WIDTH => glide_to(mut u.width, value / 100.0, n)
+        catalog.SHIFT_FEEDBACK => glide_to(mut u.feedback, value / 100.0, n)
+        catalog.SHIFT_DELAY => tap_to(mut u.delay, std.num.max(1, frames_in(value / 1000.0, u.rate)), snap)
+        catalog.SHIFT_MIX => glide_to(mut u.mix, value / 100.0, n)
+        catalog.SHIFT_MOVE => { for k in 0..2u64 { glide_to(mut u.moves[k], if k + 1 == value.to_u64() { 1.0 } else { 0.0 }, n) } }
+        catalog.SHIFT_AMOUNT => glide_to(mut u.amount, value / 100.0, n)
+        catalog.SHIFT_RATE => exp_glide_to(mut u.lfo_hz, value, n)
+        catalog.SHIFT_TIME => { u.time = value.to_u64() }
+        _ => { u.feel = value.to_u64() }
+    }
+}
+
+/// Keeps the beat it is at.
+priv fn shifter_set_tempo(mut u: Shifter, bpm: f64) {
+    u.next = std.f64.round(u.next * u.bpm / bpm)
+    u.bpm = bpm
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn shifter_place(u: Shifter) -> (f64, f64) { (u.next * u.bpm / (60.0 * u.rate), u.bpm) }
+
+priv fn shifter_reset(mut u: Shifter) {
+    let side = ShiftSide { split: [[0.0; 4]; 12] }
+    u.sides = [side, side]
+    std.slice.fill(mut u.line_l, 0.0)
+    std.slice.fill(mut u.line_r, 0.0)
+    u.pos = 0
+    u.frame = 0
+    u.lfo = 0.0
+    u.loud = 0.0
+    u.next = 0.0
+    u.bpm = DEFAULT_BPM
+    tap_to(mut u.delay, u.delay.want, true)
+    for g in mut u.waves { glide_to(mut g, g.target, 0) }
+    for g in mut u.moves { glide_to(mut g, g.target, 0) }
+    glide_to(mut u.ringing, u.ringing.target, 0)
+    glide_to(mut u.by, u.by.target, 0)
+    glide_to(mut u.fine, u.fine.target, 0)
+    glide_to(mut u.ring_hz, u.ring_hz.target, 0)
+    glide_to(mut u.way, u.way.target, 0)
+    glide_to(mut u.width, u.width.target, 0)
+    glide_to(mut u.feedback, u.feedback.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.amount, u.amount.target, 0)
+    glide_to(mut u.lfo_hz, u.lfo_hz.target, 0)
+}
+
+/// The same sound twice, the second a quarter of a turn behind the first.
+@inline
+priv fn split_step(mut s: ShiftSide, filters: [f64; 12], input: f64) -> (f64, f64) {
+    let a = input
+    let b = s.before
+    s.before = input
+    for i in 0..SPLIT_COUNT {
+        let x = if i % 2 == 0 { a } else { b }
+        let y = filters[i] * (x + s.split[i][3]) - s.split[i][1]
+        s.split[i] = [x, s.split[i][0], y, s.split[i][2]]
+        if i % 2 == 0 { a = y } else { b = y }
+    }
+    (a, b)
+}
+
+@inline
+priv fn fraction(x: f64) -> f64 { x - std.f64.floor(x) }
+
+/// How far a place in the round is from a corner of the wave, in frames, and at most 1.
+@inline
+priv fn from_corner(place: f64, corner: f64, step: f64) -> f64 {
+    let away = fraction(place - corner + 0.5) - 0.5
+    std.num.clamp(away / step, -1.0, 1.0)
+}
+
+/// The wave for a ring at a place in its round. Its corners are rounded by a polynomial over two frames.
+@inline
+priv fn ring_wave(place: f64, hz: f64, rate: f64, sine: f64, triangle: f64, pulse: f64) -> f64 {
+    let sum: f64 = 0.0
+    if sine != 0.0 { sum += sine * std.f64.sin(TAU_F64 * place) }
+    if triangle == 0.0 && pulse == 0.0 { return sum }
+    let step = std.num.max(std.f64.abs(hz) / rate, 1.0e-9)
+    let first = from_corner(place, 0.0, step)
+    let second = from_corner(place, 0.5, step)
+    if triangle != 0.0 {
+        let (p, q) = (1.0 - std.f64.abs(first), 1.0 - std.f64.abs(second))
+        sum += triangle * (4.0 * std.f64.abs(place - 0.5) - 1.0 - 8.0 * step * (p * p * p - q * q * q) / 6.0)
+    }
+    if pulse != 0.0 {
+        // What a jump of 2 is off by, just before and just after it.
+        let p = if first >= 0.0 { -(1.0 - first) * (1.0 - first) } else { (1.0 + first) * (1.0 + first) }
+        let q = if second >= 0.0 { -(1.0 - second) * (1.0 - second) } else { (1.0 + second) * (1.0 + second) }
+        sum += pulse * (if place < 0.5 { 1.0 } else { -1.0 } + p - q)
+    }
+    sum
+}
+
+/// Cuts what goes round below 40 Hz and towards half the sample rate.
+@inline
+priv fn round_again(mut s: ShiftSide, x: f64, low_cut: f64, high_cut: f64) -> f32 {
+    let v = (x - s.low) * low_cut
+    let low = v + s.low
+    s.low = low + v
+    let w = (x - low - s.high) * high_cut
+    let high = w + s.high
+    s.high = high + w
+    settle_f64(std.num.clamp(high, -SHIFT_STATE_LIMIT, SHIFT_STATE_LIMIT)).to_f32()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn shifter_process(mut u: Shifter, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    // Counted in whole frames, so that the size of a block changes nothing.
+    let first = std.f64.round(beat * 60.0 * u.rate / bpm)
+    let rounds = if u.time == 0 { 0.0 } else { bpm / (60.0 * u.rate * catalog.SHIFT_BEATS[u.time - 1] * catalog.SHIFT_FEELS[u.feel]) }
+    let size = u.line_l.len()
+    let highest = 0.45 * u.rate
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let ringing = glide_next(mut u.ringing)
+        let shift = glide_next(mut u.by) + glide_next(mut u.fine)
+        let ring_hz = std.num.min(exp_glide_next(mut u.ring_hz), highest)
+        let sine = glide_next(mut u.waves[0])
+        let triangle = glide_next(mut u.waves[1])
+        let pulse = glide_next(mut u.waves[2])
+        let way = glide_next(mut u.way)
+        let width = glide_next(mut u.width)
+        let feedback = glide_next(mut u.feedback).to_f32()
+        let mix = glide_next(mut u.mix)
+        let with_lfo = glide_next(mut u.moves[0])
+        let with_loud = glide_next(mut u.moves[1])
+        let amount = glide_next(mut u.amount)
+        let lfo_hz = exp_glide_next(mut u.lfo_hz)
+
+        let l = within(left[i], LOUDEST)
+        let r = within(right[i], LOUDEST)
+        let level = std.num.max(l.abs(), r.abs()).to_f64()
+        u.loud = if level > u.loud { u.loud + (level - u.loud) * u.rise } else { std.num.max(level, u.loud * u.fall) }
+
+        // From standing still to the full frequency, or with the LFO to the same frequency the other way.
+        let share: f64 = 1.0
+        if with_lfo != 0.0 || with_loud != 0.0 {
+            let depth = std.f64.abs(amount)
+            let place = if u.time == 0 { u.lfo } else { fraction((first + i.to_f64()) * rounds + 1.0e-9) }
+            let swing = std.f64.sin(TAU_F64 * place)
+            let loudness = std.num.clamp(1.0 + 20.0 * std.f64.log10(std.num.max(u.loud, 1.0e-9)) / SHIFT_QUIET_DB, 0.0, 1.0)
+            let by = if amount < 0.0 { with_loud * (1.0 - loudness) - with_lfo * swing } else { with_loud * loudness + with_lfo * swing }
+            share = 1.0 - depth * (with_lfo + with_loud) + depth * by
+        }
+        u.lfo = fraction(u.lfo + lfo_hz / u.rate)
+
+        let blend = tap_blend(mut u.delay, u.fade)
+        let now = back(u.pos, u.delay.now, size)
+        let new = back(u.pos, u.delay.next, size)
+        for side in 0..2u64 {
+            let echo = if side == 0 { mixed(u.line_l[now], u.line_l[new], blend) } else { mixed(u.line_r[now], u.line_r[new], blend) }
+            let input = (if side == 0 { l } else { r } + feedback * echo).to_f64()
+            let against = if side == 0 { 1.0 } else { 1.0 - 2.0 * width }
+            let wet: f64 = 0.0
+            let (a, b) = split_step(mut u.sides[side], u.split, input)
+            if ringing != 1.0 {
+                let (sin, cos) = std.f64.sin_cos(TAU_F64 * u.sides[side].turn)
+                wet += (1.0 - ringing) * (a * cos - way * b * sin)
+            }
+            if ringing != 0.0 {
+                // A quarter of a round later on the right at most, so that nothing is lost in mono.
+                let place = if side == 0 { u.sides[side].ring } else { fraction(u.sides[side].ring + 0.25 * width) }
+                wet += ringing * input * ring_wave(place, ring_hz * share, u.rate, sine, triangle, pulse)
+            }
+            u.sides[side].turn = fraction(u.sides[side].turn + shift * share * against / u.rate)
+            u.sides[side].ring = fraction(u.sides[side].ring + ring_hz * share / u.rate)
+            let again = round_again(mut u.sides[side], wet, u.low_cut, u.high_cut)
+            if side == 0 { u.line_l[u.pos] = again } else { u.line_r[u.pos] = again }
+            if mix != 0.0 {
+                let dry = (if side == 0 { left[i] } else { right[i] }).to_f64()
+                let out = std.num.clamp(dry * (1.0 - mix) + settle_f64(wet * mix), -limit, limit).to_f32()
+                if side == 0 { left[i] = out } else { right[i] = out }
+            }
+        }
+        tap_advance(mut u.delay)
+        u.pos = if u.pos + 1 == size { 0 } else { u.pos + 1 }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            u.loud = settle_f64(u.loud)
+            for side in 0..2u64 {
+                for k in 0..SPLIT_COUNT { for j in 0..4u64 { u.sides[side].split[k][j] = settle_f64(u.sides[side].split[k][j]) } }
+                u.sides[side].low = settle_f64(u.sides[side].low)
+                u.sides[side].high = settle_f64(u.sides[side].high)
+            }
+        }
+    }
+    u.next = first + left.len().to_f64()
+    u.bpm = bpm
+}

@@ -165,6 +165,17 @@ fn Notes.leave_alone(mut n: Notes, slot: u64) {
     }
 }
 
+/// Lets the weakest notes go until so many are left, and keeps to that many from now on.
+fn Notes.limit(mut n: Notes, voices: u64) {
+    n.voices = voices
+    let sounding = 0u64
+    for s in n.slots { if s.used && !s.fading { sounding += 1 } }
+    while sounding > voices {
+        n.slots[n.weakest()].fade_out()
+        sounding -= 1
+    }
+}
+
 /// The note to steal.
 priv fn Notes.weakest(n: Notes) -> u64 {
     let best: u64 = 0

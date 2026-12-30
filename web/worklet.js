@@ -2,6 +2,7 @@
 import { createEars } from './ears.js'
 import { Engine } from './engine.js'
 import { HeardInputs } from './heard-inputs.js'
+import { createLayerKeys } from './layers.js'
 import { createLoad } from './load.js'
 import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
@@ -51,6 +52,9 @@ class Player extends AudioWorkletProcessor {
     // The track whose keys repeat.
     this.repeating = 0
     this.repeats = false
+    // The track whose keys other tracks play too, or 0, and what they play.
+    this.layered = 0
+    this.layers = createLayerKeys()
     // How many outlets of the engine are on.
     this.outlets = 0
     this.port.onmessage = ({ data }) => {
@@ -184,6 +188,11 @@ class Player extends AudioWorkletProcessor {
         this.changeEffects(message.words)
         this.turned = message.words.length ? message.track : 0
         return
+      case 'layers':
+        this.turn(1)
+        this.layered = message.words.length ? message.track : 0
+        this.layers.set(message.words)
+        return
       case 'played':
         this.endPlayed()
         this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
@@ -195,6 +204,7 @@ class Player extends AudioWorkletProcessor {
         // Do not let a bad id wrap to another track at the u32 boundary.
         if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation) && Number.isFinite(pressure)) {
           x.bl_wheels(handle, track, bend, modulation, pressure)
+          if (this.layered === track) for (const id of this.layers.tracks()) x.bl_wheels(handle, id, bend, modulation, pressure)
           this.wheels = message
           this.turnPlayed()
         }
@@ -240,8 +250,15 @@ class Player extends AudioWorkletProcessor {
     this.port.postMessage({ type: 'hits', track, hits: rows.map(([frame, pitch, velocity]) => ({ pitch, velocity, time: (late + frame) / sampleRate })) })
   }
 
-  /** Starts or ends a note of an instrument, here or in the companion, at a frame of the next block. */
+  /** Starts or ends a note of a track, and of those that play its notes, at a frame of the next block. */
   key(track, pitch, velocity, on, frame = 0) {
+    this.sound(track, pitch, velocity, on, frame)
+    // A held key also ends after its track has lost its layers.
+    if (this.layered === track || !on) for (const note of this.layers.key(pitch, velocity, on)) this.sound(...note, frame)
+  }
+
+  /** Starts or ends a note of an instrument, here or in the companion. */
+  sound(track, pitch, velocity, on, frame) {
     if (this.played?.track === track) this.played.stream.note(pitch, velocity, on, frame)
     else if (frame) {
       if (this.engine.x.bl_live_at(this.engine.handle, frame, track, pitch, velocity, on)) this.quiet = false
@@ -372,6 +389,8 @@ class Player extends AudioWorkletProcessor {
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
+    const cuts = pull(x, Float64Array, (ptr, length) => x.bl_cuts(handle, ptr, length))
+    if (cuts.length) state.cuts = cuts
     this.port.postMessage(state, [peaks.buffer])
   }
 
@@ -384,7 +403,7 @@ class Player extends AudioWorkletProcessor {
       if (this.count) {
         const { x, handle } = this.engine
         const { at, beats, seq } = this.count
-        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats >= 0 && beats <= 0xffffffff
+        const valid = Number.isFinite(at) && Number.isInteger(beats * 4) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
         this.seq = seq

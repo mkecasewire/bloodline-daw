@@ -178,6 +178,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The last message about effects on notes, for the next engine.
   let turning = null
   let repeating = null
+  let layering = null
   let streams = 0
   let lead = 0
   let failed = false
@@ -297,6 +298,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
     if (repeating) port.postMessage(repeating)
+    if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
@@ -590,6 +592,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
+    /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
+    layers(track, words) {
+      layering = { type: 'layers', track, words }
+      port?.postMessage(layering)
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
@@ -780,7 +788,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
-    async bounce(words) {
+    async bounce(words, span) {
       try {
         const rate = ensureContext().sampleRate
         const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
@@ -799,7 +807,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
             await breathe()
           }
         }
-        const mix = await renderMix(engine, words, rate)
+        const mix = await renderMix(engine, words, rate, span)
         return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
       } catch (error) {
         // This engine is separate from playback. Keep the live worklet running.

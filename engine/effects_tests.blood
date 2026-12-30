@@ -292,7 +292,7 @@ priv fn busy_effects(block: u64) -> Vec<f32> {
             1 => { assert e.seek(0.02) }
             2 => { e.stop() }
             3 => { assert e.set_plan(first) == PLAN_OK }
-            4 => { assert e.count_in(0.0, 1) == 4000 }
+            4 => { assert e.count_in(0.0, 1.0) == 4000 }
             5 => {
                 // Sleep for real, wake up inside a step.
                 let (rest, _) = render(mut e, 90_000, block)
@@ -353,4 +353,47 @@ test "rendering effects allocates nothing through dips, mutes, sleep, stops and 
     e.stop()
     assert render_without_heap(mut e, 20) == 2560
     assert !e.is_ringing()
+}
+
+/// Two tracks that play the same sample, the first through pitch and harmony with one voice at its own pitch.
+priv fn harmony_mix(frames: f64, way: f64) -> Vec<f64> {
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, frames), clip(1.0, 1.0, 0.0, 0.0, frames)]), [(9.0, 0.0, catalog.PITCHER)])
+    harmony_settings(mut words, way)
+    words
+}
+
+priv fn harmony_settings(mut words: Vec<f64>, way: f64) {
+    let first = 20 + 6 * 2 + 6
+    words[first + catalog.PITCHER_VOICE_1] = 0.0
+    words[first + catalog.PITCHER_WAY] = way
+}
+
+test "a voice of pitch and harmony is in time with another track to the frame, at both of its ways" {
+    for (way, late) in [(0.0f64, 88u32), (1.0, 248)] { for block in [1u64, 100, 4096] {
+        let e = open()
+        add_impulse(mut e)
+        assert e.set_plan(harmony_mix(200.0, way)) == PLAN_OK && e.latency() == late && e.play(0.0)
+        let (l, _) = render(mut e, 2500, block)
+        for i in 0..l.len() { assert (l[i] != 0.0) == (i == 100 + late.to_u64()) }
+    } }
+}
+
+test "choosing the other way while it plays needs the whole plan, makes no click and stays in time" {
+    let e = open()
+    add_constant(mut e, 1, 48_000, 0.25)
+    assert e.set_plan(harmony_mix(48_000.0, 0.0)) == PLAN_OK && e.play(0.0)
+    let heard: Vec<f32> = []
+    let (l, _) = render(mut e, 4000, 128)
+    heard.append_copy(l)
+    let short = with_devices(controls([1.0, 2.0], 1.0), [(9.0, 0.0, catalog.PITCHER)])
+    harmony_settings(mut short, 0.0)
+    assert e.set_plan(short) == PLAN_OK
+    harmony_settings(mut short, 1.0)
+    assert e.set_plan(short) == PLAN_MATERIAL && e.latency() == 88
+    assert e.set_plan(harmony_mix(48_000.0, 1.0)) == PLAN_OK
+    let (l, _) = render(mut e, 6000, 128)
+    heard.append_copy(l)
+    assert e.latency() == 248 && near(heard[3999], 0.5) && near(heard[9999], 0.5)
+    // The clip itself begins at once. Fades take 24 frames.
+    assert largest_step(heard[200..]) < 0.5 / 24.0 + 0.001
 }

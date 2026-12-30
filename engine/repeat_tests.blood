@@ -124,7 +124,7 @@ test "stop ends the hits until a key is pressed again, and a start or a seek tak
 test "the count-in has the lines that lead to the song" {
     let e = open()
     assert e.set_plan(plan([], [])) == PLAN_OK && e.set_repeat(0.75)
-    assert e.count_in(0.5, 2) == 8000
+    assert e.count_in(0.5, 2.0) == 8000
     hold(mut e, 42, 1.0)
     // Beat 1 is at frame 8000, so beats -0.75, 0 and 0.75 before it, and then 1.5.
     assert starts(hits(mut e, 11000, 128), 42) == [1000, 4000, 7000, 10000]

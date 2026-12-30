@@ -201,7 +201,7 @@ fn Model.cell_request(m: Model) -> [f64; 11] {
     let bars = m.bars()
     // Launches go by the bars of the song, so it starts on one.
     let from = bars.beat_of(std.f64.floor(bars.bars(m.marker) + 0.000001))
-    let beats = bars.at(if m.clock.playing { m.playhead() } else { from }).to_f64()
+    let beats = bars.at(if m.clock.playing { m.playhead() } else { from })
     let beat = 60.0 / t.bpm
     let track: u32 = if t.keys is .Some(p) { p.track } else { 0 }
     [
