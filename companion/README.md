@@ -12,8 +12,8 @@ cmake -S companion -B out/companion                      # on Windows, with Visu
 cmake --build out/companion --config Release
 ```
 
-On a Mac this makes `Bloodline Companion.app`. It finds plugins and plays through them, but has no windows yet, neither its own nor those of
-plugins, and does not read files. Plugins for Intel only are listed as failed.
+On a Mac this makes `Bloodline Companion.app`. It finds plugins, plays through them and shows their windows, but has no window of its
+own yet, and does not read files. Plugins for Intel only are listed as failed.
 
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
 that, Linux builds a program of its own, which only says that it is not ready yet.

@@ -5,9 +5,10 @@ set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
 endif()
-set(system_sources main.mm platform.mm files.cpp)
+set(system_sources main.mm platform.mm plugin_window.mm files.cpp)
 set(system_kit public.sdk/source/vst/hosting/module_mac.mm public.sdk/source/common/threadchecker_mac.mm)
-set_source_files_properties(${SDK}/public.sdk/source/vst/hosting/module_mac.mm src/mac/main.mm src/mac/platform.mm test/rude.cpp
+set_source_files_properties(${SDK}/public.sdk/source/vst/hosting/module_mac.mm src/mac/main.mm src/mac/platform.mm
+  src/mac/plugin_window.mm test/rude.cpp
   PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 set(system_definitions)
 set(system_libraries "-framework Cocoa")

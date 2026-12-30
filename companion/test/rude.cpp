@@ -5,7 +5,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <dispatch/dispatch.h>
+#import <Cocoa/Cocoa.h>
 #include <unistd.h>
 #endif
 #include <algorithm>
@@ -72,6 +72,62 @@ struct Window : CPluginView {
 		return inside ? kResultOk : kResultFalse;
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
+};
+#else
+/** The same on a Mac. It can also be resized, in steps of 20 points. */
+@interface RudeView : NSView
+@property (nonatomic) SingleComponentEffect* of;
+@end
+@implementation RudeView
+- (void)turn:(NSEvent*)event {
+	auto value = std::clamp ([self convertPoint:event.locationInWindow fromView:nil].x / self.bounds.size.width, 0.0, 1.0);
+	self.of->setParamNormalized (1, value);
+	self.of->performEdit (1, value);
+	self.needsDisplay = YES;
+}
+- (void)mouseDown:(NSEvent*)event { self.of->beginEdit (1); [self turn:event]; }
+- (void)mouseDragged:(NSEvent*)event { [self turn:event]; }
+- (void)mouseUp:(NSEvent*)event { (void) event; self.of->endEdit (1); }
+- (void)look:(NSTimer*)timer { (void) timer; self.needsDisplay = YES; }
+- (void)drawRect:(NSRect)part {
+	(void) part;
+	auto value = self.of->getParamNormalized (1);
+	auto size = self.bounds.size;
+	[NSColor.whiteColor setFill];
+	NSRectFill (self.bounds);
+	[NSColor.systemTealColor setFill];
+	NSRectFill (NSMakeRect (0, 0, size.width * value, size.height / 2));
+	[[NSString stringWithFormat:@"Knob %.3f", value] drawAtPoint:NSMakePoint (16, size.height - 40) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:20], NSForegroundColorAttributeName: NSColor.blackColor}];
+}
+@end
+struct Window : CPluginView {
+	SingleComponentEffect& of;
+	RudeView* inside {nil};
+	NSTimer* timer {nil};
+	explicit Window (SingleComponentEffect& of) : of (of) { rect = ViewRect (0, 0, 420, 240); }
+	tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override { return strcmp (type, kPlatformTypeNSView) ? kResultFalse : kResultTrue; }
+	tresult PLUGIN_API attached (void* parent, FIDString) override {
+		inside = [[RudeView alloc] initWithFrame:NSMakeRect (0, 0, rect.getWidth (), rect.getHeight ())];
+		inside.of = &of;
+		[(__bridge NSView*) parent addSubview:inside];
+		timer = [NSTimer scheduledTimerWithTimeInterval:0.03 target:inside selector:@selector (look:) userInfo:nil repeats:YES];
+		return kResultOk;
+	}
+	tresult PLUGIN_API removed () override {
+		[timer invalidate];
+		[inside removeFromSuperview];
+		return kResultOk;
+	}
+	tresult PLUGIN_API canResize () override { return kResultTrue; }
+	tresult PLUGIN_API checkSizeConstraint (ViewRect* size) override {
+		size->right = size->left + std::max<int32> (300, size->getWidth () / 20 * 20);
+		size->bottom = size->top + std::max<int32> (200, size->getHeight () / 20 * 20);
+		return kResultTrue;
+	}
+	tresult PLUGIN_API onSize (ViewRect* size) override {
+		inside.frame = NSMakeRect (0, 0, size->getWidth (), size->getHeight ());
+		return CPluginView::onSize (size);
+	}
 };
 #endif
 
@@ -156,9 +212,7 @@ public:
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
-#ifdef _WIN32
 	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
-#endif
 
 private:
 	char word[8] {"polite"};

@@ -271,10 +271,3 @@ void prepare_sound_thread () {
 #endif
 	pthread_set_qos_class_self_np (QOS_CLASS_USER_INITIATED, 0);
 }
-
-// ---- The window of a plugin
-
-// There is none yet. No plugin knows a view of this type, so the page is told that none has a window.
-const char* const VIEW_TYPE = "";
-std::unique_ptr<PluginWindow> PluginWindow::make (const std::string&, bool, PluginWindowEvents) { return nullptr; }
-void* frame_interface (const char*) { return nullptr; }
