@@ -509,20 +509,11 @@ async function importSample(name, { rate, channels }) {
   return id
 }
 
-function addSteps(sample, bpm, meter) {
-  const done = jobs.then(async () => {
-    const id = await importSample('Drum steps', sample)
-    ui.exports.app_import_tempo(ui.handle, id, bpm)
-    if (!ui.exports.app_steps_add(ui.handle, id, bpm, meter)) {
-      ui.exports.app_import_cancel(ui.handle, id)
-      throw Error('Check tempo, recording and available tracks and try again.')
-    }
-    store.putSample(id, sample)
-    ui.wake()
-  })
-  // The panel shows the failure. Keep the rest of the import queue running.
-  jobs = done.catch(() => {})
-  return done
+function addSteps({ steps, bars, meter, swing, grid }) {
+  const placed = lend(ui.exports, [grid], (ptr, n) =>
+    ui.exports.app_steps_add(ui.handle, steps, bars, meter, swing, ptr, n))
+  if (!placed) throw Error('Check the meter, recording and available tracks and try again.')
+  ui.wake()
 }
 
 /** Imports files and places them at a point of the surface; a negative x means at the playhead. */

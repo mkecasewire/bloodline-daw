@@ -1,4 +1,4 @@
-// The page keeps the editable pattern. Only the rendered loop goes into a project.
+// The page keeps the editable pattern. Add to song stores only the notes and their instrument.
 import { loadLab, styleNames } from './lab.js'
 import { alloc, instantiate, lend } from './wasm.js'
 
@@ -14,7 +14,7 @@ function render(x, { steps, bars, meter, swing, bpm, rate, style, grid }) {
   if (!handle) throw Error('Cannot render this length or tempo.')
   try {
     const n = x.lab_read(handle, 0, 0, 0, 0) >>> 0
-    if (x.lab_run(handle, n + 1) !== 1) throw Error('Could not finish the drum loop.')
+    if (x.lab_run(handle, n + rate * 11) !== 1) throw Error('Could not finish the drum loop.')
     const ptr = alloc(x, n * 8)
     try {
       x.lab_read(handle, ptr, n, ptr + n * 4, n)
@@ -102,7 +102,7 @@ export function createSteps({ audio, readPlan, add }) {
     const get = (name) => panel.querySelector('[data-' + name + ']')
     const worker = new Worker(new URL('./steps.js', import.meta.url), { type: 'module' })
     let bpm, meter, samples, active, frame, column
-    let running = true, busy = true, pending = false, fill = 0, adding = false
+    let running = true, busy = true, pending = false, fill = 0
 
     function stop() {
       if (!active) return
@@ -181,7 +181,7 @@ export function createSteps({ audio, readPlan, add }) {
 
     // During a drag keep at most one outstanding render and one pending change.
     function request() {
-      get('add').disabled = true
+      updateAdd()
       if (busy) { pending = true; return }
       busy = true
       pending = false
@@ -189,7 +189,7 @@ export function createSteps({ audio, readPlan, add }) {
     }
 
     function updateAdd() {
-      get('add').disabled = adding || busy || !samples || !grid.some(Boolean)
+      get('add').disabled = Boolean(fill) || !grid.some(Boolean)
     }
 
     worker.onmessage = ({ data }) => {
@@ -341,17 +341,12 @@ export function createSteps({ audio, readPlan, add }) {
       if (running) listen()
       else stop()
     }
-    get('add').onclick = async () => {
-      adding = true
-      updateAdd()
+    get('add').onclick = () => {
       try {
-        await add({ rate, channels: [samples] }, bpm, meter)
-        get('status').textContent = 'Added a track'
+        add({ steps, bars, meter, swing, grid })
+        get('status').textContent = 'Added a note clip'
       } catch (error) {
         get('status').textContent = error.message
-      } finally {
-        adding = false
-        updateAdd()
       }
     }
     refresh = () => {

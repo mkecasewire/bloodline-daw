@@ -329,7 +329,7 @@ const CALLS = {
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_end: ['h', 'id', 'px', 'px'],
     app_import_cancel: ['h', 'id'],
-    app_steps_add: ['h', 'id', 'bpm', 'channel'],
+    app_steps_add: ['h', 'frames', 'id', 'beats', 'time', 'map'],
     app_clip_source: ['h', 'id', 'out64'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
     app_clip_trim: ['h', 'id', 'time', 'time'],

@@ -257,7 +257,7 @@ app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; u
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
-app_steps_add(h, id: u32, bpm: f64, meter: u32) -> bool    place a finished loop on a new track at the start marker
+app_steps_add(h, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool    add a Drum machine note clip
 app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
@@ -424,12 +424,12 @@ The grid has eight rows of `bars × steps` strengths from 0 (silent) to 1. The r
 open hats, low and high toms, and cymbal. Each of 1–4 bars spans `meter` quarter notes and has 16 or 32 steps.
 Swing delays the second step of each pair by 0–0.5 of a step. Style 0 reads the grid. A one-based style number fills
 it from `patterns` before rendering. The result is a job for `lab_run`, `lab_read` and `lab_close`, or 0 on failure.
-Both channels are identical. The host uses one for the looping preview and the clip.
+Both channels are identical. The host uses one for the looping preview.
 
 The previous loop plays until an edit or tempo change has rendered. During playback the preview follows the song
-relative to the marker where the panel opened. Add to song feeds a recording with the usual import calls, then
-`app_steps_add` checks the current tempo and meter and adds the track and clip together at the current marker.
-Only the audio enters project storage.
+relative to the marker where the panel opened. Both the preview and Add to song use `patterns.step_notes` for
+pad keys, timing and strengths. The host gives `app_steps_add` the grid directly. It adds a Drum machine track and
+an editable note clip at the current marker in one undo step. The project stores neither the grid nor preview audio.
 
 ## Ideas
 

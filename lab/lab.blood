@@ -177,24 +177,13 @@ pub fn lab_steps(steps: u32, bars: u32, meter: u32, swing: f64, bpm: f64, rate: 
     let t = Timing { rate, bpm, beats: (bars * meter).to_f64() }
     let .Some(frames) = t.frames() else { return 0 }
     if style > 0 && !fill_style(mut grid, steps, bars, style - 1, seed) { return 0 }
-    let events: Vec<Event> = []
-    let used = [false; 8]
-    for col in 0..columns {
-        let phase = col.to_f64() + if col % 2 == 1 { swing } else { 0.0 }
-        let at = t.frame(phase * meter.to_f64() / steps.to_f64())
-        for row in 0..8u64 {
-            let velocity = grid[row * columns + col]
-            if !(velocity >= 0.0 && velocity <= 1.0) { return 0 }
-            if velocity == 0.0 { continue }
-            used[row] = true
-            events.push(Event { at, pitch: PAD_KEYS[row], velocity })
-        }
+    let .Some(notes) = patterns.step_notes(steps, bars, meter, swing, grid) else { return 0 }
+    let .Some(events) = schedule(notes, t, frames) else { return 0 }
+    let .Some(kit) = synth.Instrument.new(synth.DRUMS, rate.to_f32()) else { return 0 }
+    for (key, pitch) in patterns.TOM_TUNING {
+        kit.set((key - synth.DRUM_FIRST) * synth.PAD_PARAMS + 1, pitch)
     }
-    let hits: Vec<Hit> = []
-    for row in 0..8u64 {
-        if !used[row] { continue }
-        let .Some(h) = step_hit(PAD_KEYS[row], rate) else { return 0 }
-        hits.push(move h)
-    }
-    keep(.Some(Job.new(frames, rate, move events, [], move hits)))
+    let players: Vec<synth.Instrument> = []
+    players.push(move kit)
+    keep(.Some(Job.new(frames, rate, move events, move players, [])))
 }

@@ -3,7 +3,7 @@ namespace lab
 priv fn play_steps(handle: u64) -> Vec<f32> {
     assert handle != 0
     let .Some(job) = std.hot.try_box_take<Job>(handle) else { return [] }
-    assert job.run(job.left.len().to_u32() + 1) == 1.0
+    assert job.run(1_000_000) == 1.0
     assert job.left == job.right
     let out = job.left.clone()
     std.hot.box_put<Job>(handle, move job)
