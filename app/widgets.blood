@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -113,6 +113,11 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
                 block(mut v, x + 7.0, y + 1.0, 3.0, 10.0, rgb(ink))
             }
             .Stop => block(mut v, x, y, 10.0, 10.0, rgb(ink))
+            .Record => for i in 0..20 {
+                let off = (i.to_f64() - 9.5) / 10.0
+                let half = 5.0 * std.f64.sqrt(1.0 - off * off)
+                block(mut v, x + 5.0 - half, y + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(if ink == TEXT { RED } else { ink }))
+            }
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
             .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
             .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
@@ -125,7 +130,7 @@ priv fn icon_size(icon: Icon) -> (f64, f64) {
     match icon {
         .Undo | .Redo | .Metronome => (14.0, 14.0)
         .Play | .Pause | .Tick => (12.0, 12.0)
-        .Stop | .Plus => (10.0, 10.0)
+        .Stop | .Plus | .Record => (10.0, 10.0)
         .Loop => (16.0, 14.0)
         .Follow => (16.0, 12.0)
         .Caret | .Fold => (8.0, 6.0)
@@ -225,8 +230,8 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
     }
 }
 
-// Sliders and meters share a scale: the square root of the gain, with 0 dB at `UNITY`.
-priv fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
+/// Sliders and meters share a scale: the square root of the gain, with 0 dB at `UNITY`.
+pub fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
 
 /// A number with at most `decimals` decimals and no trailing zeros.
 pub fn short_number(x: f64, decimals: u8) -> str {

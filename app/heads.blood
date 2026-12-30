@@ -57,16 +57,22 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                 v.row("top", ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
                     fold_button(mut v, m, t, folded)
                     if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
-                        edit_field(mut v, e, "Track name", 132.0, 22.0)
+                        edit_field(mut v, e, "Track name", if t.kind == session.TRACK { 104.0 } else { 132.0 }, 22.0)
                     } else {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let status = if t.mute { "Muted" } else if p.audible(t) { "" } else { "Silent" }
-                            let room = if status.is_empty() { 112.0 } else { 70.0 }
+                            let wide = if t.kind == session.TRACK { 84.0 } else { 112.0 }
+                            let room = if status.is_empty() { wide } else { wide - 42.0 }
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
-                            write(mut v, status, 74.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
+                            write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
                         }
                         icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
+                    }
+                    if t.kind == session.TRACK {
+                        let armed = m.rec.armed == .Some(id)
+                        button(mut v, "arm", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, false, Msg.Arm { id })
+                        v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
                     }
                     button(mut v, "mute", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, false, Msg.ToggleMute { id })
                     v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")

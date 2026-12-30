@@ -640,3 +640,28 @@ export function createRecorder({ context, onLevel, onProblem }) {
     },
   }
 }
+
+/**
+ * Records a take of the song: starts `recorder` at once, then the song through `count()`, which resolves to the context's
+ * `{ frame, latency }` of its first frame (see `count` in audio.js). `delay()` is the time in seconds from playing a sound
+ * to having it recorded.
+ */
+export function startTake(recorder, rate, count, delay) {
+  recorder.start()
+  // When the song's first frame, as the player heard it, is in the recording.
+  let played = Infinity
+  const started = count().then(({ frame, latency }) => {
+    if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
+    played = (frame + latency) / rate + delay()
+  })
+  return {
+    /** Resolves once the song is counted in; rejects if it cannot start. */
+    started,
+
+    /** Resolves to the recording with `offset`, the second in it where the take starts. Past its end, there is no take. */
+    async stop() {
+      const recording = await recorder.stop()
+      return { ...recording, offset: played - recording.startTime }
+    },
+  }
+}

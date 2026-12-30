@@ -3,7 +3,7 @@ namespace app;
 
 /// Draws the interface.
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
-    shortcuts(mut v)
+    shortcuts(mut v, m)
     let base = fill(mut v, BASE)
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -15,6 +15,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                     draw_ruler(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
+                        draw_take(mut v, m)
                         if m.song.project().tracks.is_empty() { draw_empty(mut v) }
                     }
                     v.on_input(|move e| { pointer(m, e, .Lanes) })
@@ -30,7 +31,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn shortcuts(mut v: ui.View<Msg>) {
+priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Space, ui.Mods {}, Msg.PlayStop)
     v.key(.Space, ui.Mods { shift: true }, Msg.Continue)
@@ -58,6 +59,7 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
     v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
     v.key(.Char { ch: 'w' }, ui.Mods {}, Msg.FitSong)
+    if m.rec.open { v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Record) }
     v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
 }
 
@@ -123,6 +125,7 @@ priv fn sound_text(h: Host) -> str {
 /// The left side of the status bar: a message, or what the pointer can do here.
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
+    if m.taking() { return m.take_text() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
         .MapEnd { .. } => "Drag to show more or less of the song."

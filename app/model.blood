@@ -95,7 +95,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Inputs, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -169,6 +169,15 @@ pub enum Msg {
     OpenLiveSet
     FindAudio
     BuildLiveSet
+    Arm { id: u32 }
+    /// Starts or ends a take.
+    Record
+    CloseRecorder
+    OpenInput
+    ChooseInput { device: u64 }
+    ChooseChannel { channel: u32 }
+    CountIn { bars: u32 }
+    MeasureDelay
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
 }
@@ -231,6 +240,7 @@ pub struct Model {
     pub menu: Menu
     pub edit: Option<Edit>
     pub host: Host
+    pub rec: Recorder = Recorder {}
     pub notice: str
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
@@ -260,6 +270,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    m.disarm()
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()
@@ -290,4 +301,5 @@ pub fn Model.prune(mut m: Model) {
         m.track = .None
         m.on_track = false
     }
+    if m.rec.armed is .Some(id) && m.song.track(id).is_none() { m.disarm() }
 }

@@ -2,10 +2,11 @@
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
+import { createRecorder, startTake } from './recorder.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, input: 8, record: 9, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23, chooseInput: 85, countIn: 86, measureDelay: 87 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -126,7 +127,18 @@ function perform(effect, argument) {
     case EFFECT.play:
       return audio.play(argument)
     case EFFECT.stop:
-      return audio.stop()
+      audio.stop()
+      return keepTake()
+    case EFFECT.input:
+      return openInput(argument)
+    case EFFECT.chooseInput:
+      return rememberInput({ id: inputs[argument]?.id })
+    case EFFECT.countIn:
+      return void (countIn = argument)
+    case EFFECT.record:
+      return record(argument)
+    case EFFECT.measureDelay:
+      return measureDelay()
     case EFFECT.seek:
       return audio.seek(argument)
     case EFFECT.chooseFiles:
@@ -228,6 +240,142 @@ async function importFiles(files, x, y) {
       status('')
       show(`${file.name} was not imported: ${error.message}.`)
     }
+  }
+}
+
+// Recording. The recorder is made when a track is armed for the first time.
+const INPUT = { closed: 0, open: 1, refused: 2 }
+// What `EFFECT.input` asks for: nothing, one channel, or both.
+const CHANNELS = [null, 1, 2, 'stereo']
+const INPUT_KEY = 'bloodline.input'
+let recorder = null
+let inputs = []
+// The name of the open input. Measured delays are kept by it.
+let inputName = ''
+let inputRequest = 0
+let countIn = 4
+let take = null
+
+/** The input used last and the measured delays by name. They belong to this computer, not to the project. */
+function inputSettings() {
+  try {
+    return { id: '', delays: {}, ...JSON.parse(localStorage.getItem(INPUT_KEY)) }
+  } catch {
+    return { id: '', delays: {} }
+  }
+}
+
+function rememberInput(change) {
+  try {
+    localStorage.setItem(INPUT_KEY, JSON.stringify({ ...inputSettings(), ...change }))
+  } catch (error) {
+    console.warn('The input is not remembered.', error)
+  }
+}
+
+function inputState(state) {
+  ui.exports.app_input(ui.handle, state)
+  ui.wake()
+}
+
+function onLevel(peaks) {
+  // Empty once the input is closed.
+  if (peaks.length) ui.exports.app_input_level(ui.handle, Math.max(...peaks))
+  else ui.exports.app_input(ui.handle, INPUT.closed)
+  ui.wake()
+}
+
+function onRecordingProblem(text, ended) {
+  show(text)
+  if (!ended) return
+  audio.stop()
+  keepTake()
+}
+
+/** Opens the chosen input, or closes it for 0. */
+async function openInput(channels) {
+  const mine = ++inputRequest
+  if (!channels) return recorder?.close()
+  let state = INPUT.refused
+  try {
+    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem })
+    const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
+    inputName = label
+    state = INPUT.open
+  } catch (error) {
+    // A newer request, or closing, ended this one.
+    if (mine === inputRequest) show(error.message)
+  }
+  // Browsers tell the names only once an input has been opened.
+  const found = (await recorder?.inputs().catch(() => null)) ?? []
+  if (mine !== inputRequest) return
+  inputs = found
+  const { id } = inputSettings()
+  const used = inputs.findIndex((one) => (state === INPUT.open ? one.label === inputName : one.id === id))
+  const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
+  lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
+  inputState(state)
+}
+
+/** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
+const recordingDelay = () => inputSettings().delays[inputName] ?? recorder.latency().total
+
+async function measureDelay() {
+  status('Measuring the delay…')
+  try {
+    const delay = await recorder.measureLatency()
+    rememberInput({ delays: { ...inputSettings().delays, [inputName]: delay } })
+    status(`The delay is ${(delay * 1000).toFixed(1)} ms. New recordings are moved back by that much.`)
+  } catch (error) {
+    status('')
+    show(error.message)
+  }
+}
+
+function record(at) {
+  try {
+    take = startTake(recorder, audio.sampleRate(), () => audio.count(at, countIn), recordingDelay)
+  } catch (error) {
+    show(error.message)
+    return endTake(0, 0)
+  }
+  take.started.catch((error) => {
+    show(error.message)
+    audio.stop()
+    keepTake()
+  })
+}
+
+function endTake(id, offset) {
+  take = null
+  const placed = ui.exports.app_take(ui.handle, id, offset, 0, 1)
+  ui.wake()
+  return placed
+}
+
+/** Hands the recording to the app. Does nothing if there is none, or if it is already on its way. */
+async function keepTake() {
+  if (!take || take.keeping) return
+  const mine = take
+  mine.keeping = true
+  let recording
+  try {
+    recording = await mine.stop()
+  } catch (error) {
+    // Out of memory. The recorder still has everything, and Stop tries again.
+    mine.keeping = false
+    return show(error.message)
+  }
+  const { rate, channels, offset } = recording
+  // Stopped during the count-in.
+  if (channels[0].length <= offset * rate) return endTake(0, 0)
+  try {
+    const id = await importSample(`Recording ${new Date().toLocaleTimeString()}`, { rate, channels })
+    if (!endTake(id, offset)) show('The recording did not fit on the track. You find it under Project audio.')
+    store.putSample(id, { rate, channels })
+  } catch (error) {
+    endTake(0, 0)
+    show(`The recording was not kept: ${error.message}.`)
   }
 }
 

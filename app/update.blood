@@ -35,7 +35,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
-            if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
+            if m.drag.is_some() { m.cancel_drag() }
+            else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
+            else if m.rec.stage is .CountIn { m.finish_take() }
+            else { m.rec.open = false }
         }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -57,6 +60,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 }
 
 priv fn command(mut m: Model, move msg: Msg) {
+    if m.taking() {
+        if msg is .PlayStop | .Continue | .Stop { m.finish_take(); return }
+        if refusal(msg) is .Some(why) { m.notice = why; return }
+    }
     match move msg {
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
@@ -142,7 +149,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             } else if !m.picked.is_empty() {
                 let _ = m.song.delete_clips(m.picked)
             } else if m.on_track && m.track is .Some(id) {
-                let _ = m.song.delete_track(id)
+                delete_track(mut m, id)
             }
         }
         .AddTrack => {
@@ -161,7 +168,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleAuto => m.preview.auto = !m.preview.auto
         .RemoveUnused => m.remove_unused()
         .DuplicateTrack { id } => duplicate_track(mut m, id)
-        .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
+        .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
         .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
@@ -187,8 +194,23 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .Arm { id } => m.arm(id)
+        .Record => m.record()
+        .CloseRecorder => m.rec.open = false
+        .OpenInput => m.open_input()
+        .ChooseInput { device } => m.choose_input(device)
+        .ChooseChannel { channel } => {
+            m.rec.channel = channel
+            m.open_input()
+        }
+        .CountIn { bars } => m.rec.bars = bars
+        .MeasureDelay => m.measure_delay()
         _ => ()
     }
+}
+
+priv fn delete_track(mut m: Model, id: u32) {
+    if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this track") }
 }
 
 priv fn play(mut m: Model, at: f64) {

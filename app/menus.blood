@@ -31,6 +31,16 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Keys => keys_help(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .Inputs => {
+            let names = m.rec.names
+            let h = std.num.max(1, names.len()).to_f64() * ITEM_H
+            panel(mut v, m, 10.0, m.h - STATUS_H - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
+                if names.is_empty() { item(mut v, "none", "The browser's input", 300.0, true, Msg.OpenInput) }
+                for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "input", names[i], 300.0, m.rec.device == i, Msg.ChooseInput { device: i })
+                } }
+            }
+        }
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -162,12 +172,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 31] = [
+    let rows: [(str, str); 32] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
         ("Ctrl+L", "Loop the selection"),
         ("Alt+T", "Add a track"),
+        ("R", "Record or stop, while the Recording panel is open"),
         ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
         ("Ctrl+C / X / V", "Copy, cut or paste clips or selected time"),

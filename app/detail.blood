@@ -13,14 +13,14 @@ pub enum ClipField { Start, End, Length, Gain, FadeIn, FadeOut }
 /// The clip the detail shows: the one selected last. None on a low window, and while a press that began without a
 /// selection lasts, so that the lanes do not move under the pointer.
 pub fn Model.detail_clip(m: Model) -> Option<u32> {
-    if m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
+    if m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
     if m.drag is .Some(d) && d.picked.is_empty() { return .None }
     let id = m.picked[m.picked.len() - 1]
     if m.song.clip(id).is_some() { .Some(id) } else { .None }
 }
 
-/// The height of the detail; 0 when it is hidden.
-pub fn Model.detail_h(m: Model) -> f64 { if m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
+/// The height of the detail or the recording panel; 0 when both are hidden.
+pub fn Model.detail_h(m: Model) -> f64 { if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
 priv fn Model.detail_w(m: Model) -> f64 { std.f64.max(1.0, m.w - DETAIL_X) }
 
@@ -117,6 +117,7 @@ priv fn parse_gain(text: str) -> Option<f64> {
 
 /// Draws the detail, if it shows.
 pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
+    if m.rec.open { draw_recording(mut v, m); return }
     let .Some(id) = m.detail_clip() else { return }
     let .Some(c) = m.song.clip(id) else { return }
     let .Some(t) = m.song.track(c.track) else { return }

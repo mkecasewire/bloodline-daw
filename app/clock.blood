@@ -41,6 +41,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
 pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     m.stale = true
+    if m.follow_take(at, playing) { return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
     } else {

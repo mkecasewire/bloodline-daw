@@ -107,6 +107,10 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
+    if m.taking() && grab is .Tempo | .LoopBar | .LoopEnd { .. } {
+        m.notice = stop_first(if grab is .Tempo { "change the tempo" } else { "change the loop" })
+        return
+    }
     if grab is .MapBox { m.jump_map(t.x) }
     if grab.clip().is_some() { m.preview.clip = 0 }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
@@ -421,6 +425,7 @@ priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
 }
 
 priv fn seek(mut m: Model, d: Drag, t: Touch) {
+    if m.taking() { m.notice = stop_first("move the playhead"); return }
     m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())

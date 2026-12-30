@@ -163,6 +163,40 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
+/// Reports the state of the recording input: 0 closed, 1 open, 2 refused.
+@export("app_input")
+pub fn app_input(handle: u64, state: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.input_state(state)
+}
+
+/// Lists the names of the inputs, one per line; `device` is the place of the one in use.
+@export("app_inputs")
+pub fn app_inputs(handle: u64, names: [u8], device: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return }
+    s.model.input_names(text, device)
+}
+
+/// Reports the highest level of the input since the last report.
+@export("app_input_level")
+pub fn app_input_level(handle: u64, level: f32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.input_level(level)
+}
+
+/// Ends a take with a complete sample, or with id 0 when nothing was recorded. `offset` is the second in it that was
+/// played where the take starts. Only one take is accepted for now, so `pass` has no effect. True if a clip was placed.
+@export("app_take")
+pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take(id, offset, pass, takes)
+}
+
 /// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
 @export("app_host_state")
 pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
