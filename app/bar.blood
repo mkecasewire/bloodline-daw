@@ -13,6 +13,8 @@ priv const BAR_MIXER: f64 = 1090.0
 priv const BAR_LAUNCH: f64 = 1240.0
 /// Below this width the preferences and playing by hand are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 905.0
+/// Below this width Tap and the list of shortcuts are left out, and the position shows only bars.
+priv const BAR_TIGHT: f64 = 900.0
 // Below this width a long project name is cut sooner.
 priv const BAR_NAME: f64 = 1465.0
 
@@ -45,15 +47,35 @@ priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Cent
 pub fn draw_bar(mut v: ui.View<Msg>, m: Model) {
     v.col("bar", ui.Box { h: px(BAR_H) }) { mut v =>
         let pad = ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }
-        v.row("row", ui.Box { h: px(BAR_H - 1.0), align: .Center, justify: .SpaceBetween, pad }) { mut v =>
+        if m.reduced() { draw_reduced_bar(mut v, m) } else { v.row("row", ui.Box { h: px(BAR_H - 1.0), align: .Center, justify: .SpaceBetween, pad }) { mut v =>
             bar_project(mut v, m)
             bar_transport(mut v, m)
             bar_tools(mut v, m)
-        }
+        } }
         let rule = fill(mut v, RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
     }
 }
+
+// Only what is needed to listen.
+priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
+    let lang = m.prefs.lang
+    let playing = m.clock.playing
+    v.row("row", ui.Box { h: px(BAR_H - 1.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        v.row("transport", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            icon_button(mut v, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 48.0, 34.0, false, Msg.PlayStop)
+            icon_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 40.0, 34.0, false, Msg.Stop)
+            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.project().loop_on { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
+            let can = m.song.can_undo()
+            icon_button(mut v, "undo", tr(lang, "bar.undo"), .Undo, if can { .Plain } else { .Off }, 40.0, 34.0, false, Msg.Undo)
+        }
+        v.space()
+        v.stack("place", ui.Box { w: px(66.0), h: .Fill }) { mut v => write(mut v, session.position_text(m.playhead(), m.bars()), 0.0, 11.0, 64.0, 16.0, TEXT, ui.Font.aligned(12.0, FACE_DIGITS, .Right)) }
+        menu_button(mut v, "name", tr(lang, "bar.project_menu"), m.song.project().name, std.f64.clamp(m.w - 280.0, 60.0, 180.0), .Project, m.menu, lang)
+    }
+}
+
+priv fn Model.tight(m: Model) -> bool { m.w < BAR_TIGHT }
 
 priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
@@ -115,11 +137,13 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                     v.decorative()
                 }
             }
-            button(mut v, "tap", tr(lang, "bar.tap"), .Plain, 34.0, 24.0, true, Msg.Tap)
-            // The press counts, not the release. The button itself is for the keyboard and screen readers.
-            v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
-            v.describe(0, tr(lang, "bar.tap_hint"))
-            value_button(mut v, "signature", tr(lang, "bar.beats_per_bar"), "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
+            if !m.tight() {
+                button(mut v, "tap", tr(lang, "bar.tap"), .Plain, 34.0, 24.0, true, Msg.Tap)
+                // The press counts, not the release. The button itself is for the keyboard and screen readers.
+                v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
+                v.describe(0, tr(lang, "bar.tap_hint"))
+            }
+            value_button(mut v, "signature", tr(lang, "bar.beats_per_bar"), m.bars().change(m.marker).text(), .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
             metronome_button(mut v, p.metronome)
         }
         group(mut v, "play") { mut v =>
@@ -130,9 +154,9 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             transport_button(mut v, "record", if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, .Record, if (m.taking() || m.cell_taking()) { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
         }
         if m.edit is .Some(e) && e.what is .Position {
-            edit_field(mut v, e, "Go to time or bar", 155.0, 26.0)
+            edit_field(mut v, e, "Go to time or bar", position_w(m), 26.0)
         } else {
-            v.stack("position", ui.Box { w: px(155.0), h: px(26.0) }) { mut v =>
+            v.stack("position", ui.Box { w: px(position_w(m)), h: px(26.0) }) { mut v =>
                 let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
                 let bar_text = session.position_text(m.playhead(), p.beats_per_bar)
                 let sec_text = clock_text(m.position(), 1)
@@ -141,6 +165,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
                 v.on_key(.Space, ui.Mods {}, Msg.Edit { what: .Position })
                 v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
+                    if m.tight() { write(mut v, bar_text, 1.0, 6.0, 82.0, 14.0, TEXT, mono(11.5, FACE_DIGITS)); return }
                     block(mut v, 85.0, 2.0, 1.0, 11.0, rgb(SOFT_RULE))
                     write(mut v, bar_text, 1.0, 1.0, 84.0, 13.0, TEXT, mono(11.5, FACE_DIGITS))
                     write(mut v, sec_text, 86.0, 1.0, 68.0, 13.0, DIM_TEXT, mono(10.5, ui.FACE_MONO))
@@ -185,12 +210,14 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "mixer", tr(lang, "bar.mixer"), if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
             v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
-        button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
+        if !m.tight() { button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys }) }
         if m.bar_w() >= BAR_PREFERENCES {
             icon_button(mut v, "preferences", tr(lang, "bar.preferences"), .Gear, .Plain, 24.0, 24.0, false, Msg.Preferences { page: .Audio })
         }
     }
 }
+
+priv fn position_w(m: Model) -> f64 { if m.tight() { 84.0 } else { 155.0 } }
 
 // "Not saved" always shows.
 priv fn shows_saved(m: Model) -> bool { m.shows_extras() || m.host.save > 1 }
@@ -202,15 +229,15 @@ priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
 
 /// The width of the group on the right.
 pub fn tools_w(m: Model) -> f64 {
-    181.0 + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.bar_w() >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+    (if m.tight() { 147.0 } else { 181.0 }) + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.bar_w() >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
-/// Where the button for beats per bar begins.
+/// Where the button for the time signature begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
     let project = name_w(mut v, m) + 63.0 + if m.bar_w() >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
-    let transport = if m.shows_extras() { 512.0 } else { 472.0 }
+    let transport = if m.shows_extras() { 512.0 } else if m.tight() { 366.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
-    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m)) / 2.0 + 98.0
+    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m)) / 2.0 + if m.tight() { 63.0 } else { 98.0 }
 }
 
 // A button with a small arrow that opens a menu, or closes it when it is open.

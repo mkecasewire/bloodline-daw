@@ -65,7 +65,7 @@ priv fn bend_key(name: str, keys: str, move msg: LaneMsg) -> Command {
     Command { name: "Point: $name", keys: keys.clone(), msg: .LaneRange { msg }, reach: .Line, needs: .AutoLane, lanes: true }
 }
 
-/// The keys of a line. `keys_of` says which ones a command has: two at most.
+/// The keys of a line. `keys_of` says which ones a command has.
 pub fn line_keys(keys_of: |Command| -> Vec<str>) -> Vec<LineKey> {
     let out: Vec<LineKey> = []
     let all = line_commands()

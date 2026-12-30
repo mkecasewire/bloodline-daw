@@ -266,6 +266,7 @@ void run_main () {
 	MSG next;
 	while (GetMessageW (&next, nullptr, 0, 0) > 0) {
 		if (own_window && IsDialogMessageW (own_window, &next)) continue;
+		if (took_space (next)) continue;
 		TranslateMessage (&next);
 		DispatchMessageW (&next);
 	}

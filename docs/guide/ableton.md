@@ -13,7 +13,7 @@ and the one you had open stays under **Songs…** in the project menu.
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
-3. Click **Import**. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+3. Click **Import**. A turning wheel with **Loading your track…** shows that Bloodline is working, also while it opens a large set in step 1. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
    Click a line that names a track to go to it. The song keeps the list: open it again at any time with
    **What the import changed…** under **Import** in the project menu. **Copy as text** puts it on the clipboard, to send it to somebody.
 
@@ -115,7 +115,7 @@ instead, with every beat within 5 ms of its place. The list after the import say
 
 - The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
   than four times faster or slower than its recording somewhere in the song is left out.
-- Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
+- A bar here holds up to 16 notes. In place of 17/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
 ## Racks

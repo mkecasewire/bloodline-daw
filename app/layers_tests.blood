@@ -1,0 +1,125 @@
+/// Tests for "Notes from…" and "Add a layer", with real events.
+namespace app;
+
+// Track A has a synth and four notes, and B has nothing.
+priv fn layer_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(t, catalog.SYNTH)
+    r.m.song.add_note_clip(t, "Tune", 16.0, 4.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch: 60 + i.to_i32() } for i in 0..4u64])
+    r.redraw()
+    (r, t)
+}
+
+priv fn layer_text(r: Rig, id: u32) -> str {
+    if r.m.song.track(id) is .Some(t) && t.layer is .Some(l) { "${l.of} ${l.low}-${l.high} ${l.soft}-${l.loud} ${l.transpose}" } else { "" }
+}
+
+test "one click in the instrument panel adds a layer and asks for its instrument" {
+    let (r, t) = layer_rig()
+    let before = r.m.song.save()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Instrument")
+    r.click_on(0, "Add a layer")
+    let names = [x.name.clone() for x in r.m.song.project().tracks]
+    assert names == ["A layers", "A", "Instrument 2", "B"]
+    let id = r.m.song.project().tracks[2].id
+    assert layer_text(r, id) == "$t 0-127 1-127 0" && r.m.track == .Some(id) && r.m.menu is .Instrument { menu: .Kinds }
+    r.click_on(0, "FM synth")
+    assert r.m.song.track(id) is .Some(x) && x.instrument is .Some(d) && d.kind == catalog.FM
+    let _ = r.m.song.undo()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "a track takes the notes of another one within limits, from its menu" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.click_on(0, "B menu")
+    r.click_on(0, "Notes from…")
+    let (x, y) = (r.m.w / 2.0 - 60.0, r.m.h / 2.0)
+    assert r.m.menu is .Layers && r.controls("Lowest key +1").is_empty() && x > 0.0 && y > 0.0
+    r.m.menu = .Layers
+    r.redraw()
+    r.press_button("A")
+    assert layer_text(r, b) == "$t 0-127 1-127 0"
+    for step in ["Lowest key +12", "Lowest key +1", "Highest key \u{2212}12", "Softest +10", "Loudest \u{2212}1", "Transpose \u{2212}12", "Transpose +1"] { r.press_button(step) }
+    assert layer_text(r, b) == "$t 13-115 11-126 -11" && r.m.menu is .Layers
+    // No limit crosses the other one or leaves the keyboard.
+    for _ in 0..12 { r.press_button("Lowest key +12") }
+    assert layer_text(r, b) == "$t 115-115 11-126 -11"
+    r.press_button("All notes as they are")
+    assert layer_text(r, b) == "$t 0-127 1-127 0" && r.controls("All notes as they are").is_empty()
+    r.press_button("Only its own notes")
+    assert layer_text(r, b).is_empty()
+    let _ = r.m.song.undo()
+    assert layer_text(r, b) == "$t 0-127 1-127 0"
+}
+
+test "a circle is refused with a sentence, and deleting a source says who loses notes" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_layer(b, .Some(session.Layer { of: t }))
+    on_layers(mut r.m, .Open { track: t })
+    on_layers(mut r.m, .From { of: b })
+    assert layer_text(r, t).is_empty() && r.m.notice == "“B” already plays the notes of “A”. They would go round in a circle."
+    r.m.menu = .None
+    r.redraw()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Delete")
+    assert layer_text(r, b).is_empty() && r.m.notice == "The notes for B went with it. Undo brings them back."
+    let _ = r.m.song.undo()
+    assert layer_text(r, b) == "$t 0-127 1-127 0"
+    r.m.delete_tracks([t])
+    assert r.m.notice == "Deleted 1 tracks. Undo brings them back. The notes for B went with it. Undo brings them back."
+}
+
+test "a group, a full project and a recording under way get no layer" {
+    let (r, t) = layer_rig()
+    let group = r.m.song.add_group("Band") ?? 0
+    for id in [group, 0, 999] {
+        let before = r.m.song.save()
+        on_layers(mut r.m, .Add { track: id })
+        on_layers(mut r.m, .Open { track: id })
+        assert r.m.song.save() == before && !(r.m.menu is .Layers)
+    }
+    while r.m.song.add_track("More").is_some() {}
+    on_layers(mut r.m, .Add { track: t })
+    assert r.m.notice == "The project is full."
+}
+
+test "the host hears which tracks sound with the keys" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.m.song.set_layer(b, .Some(session.Layer { of: t, low: 48, high: 60, soft: 20, loud: 100, transpose: 12 }))
+    choose_track(mut r.m, t)
+    // Without an instrument it makes no sound.
+    assert r.m.layer_words().is_empty()
+    r.m.song.set_instrument(b, catalog.FM)
+    assert r.m.layer_words() == [b.to_f64(), 48.0, 60.0, 20.0, 100.0, 12.0]
+    choose_track(mut r.m, b)
+    assert r.m.layer_words().is_empty()
+    let _ = r.m.song.set_plugin_instrument(b, "72C4DB717A4D459AB97E51745D84B39D", "Serum", "Xfer")
+    choose_track(mut r.m, t)
+    assert r.m.layer_words().is_empty()
+}
+
+test "a cell takes the layers of its track along, and so do stop and back" {
+    let (r, t) = layer_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.m.song.set_instrument(b, catalog.FM)
+    r.m.song.set_layer(b, .Some(session.Layer { of: t }))
+    let row = r.m.song.add_row("One") ?? 0
+    let two = r.m.song.add_row("Two") ?? 0
+    let cell = r.m.song.set_cell_notes(row, t, "Loop", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) ?? 0
+    let made = r.m.song.layer_cells(cell)
+    assert made.len() == 1 && made[0].0 == b && made[0].1 >= session.LAYER_CELL.to_u32()
+    assert r.m.launch_cell(cell) && launches(mut r) == "0 $cell 2 0, 0 ${made[0].1} 2 0"
+    // Both play, and both stop.
+    assert r.m.set_playing([t.to_f64(), cell.to_f64(), 0.0, 0.0, 0.0, 0.0, b.to_f64(), made[0].1.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    assert r.m.stop_track(t) && launches(mut r) == "2 $t 2 0, 2 $b 2 0"
+    // A layer with a cell of its own goes its own way.
+    let own = r.m.song.set_cell_notes(two, b, "Own", 4.0, []) ?? 0
+    assert r.m.set_playing([t.to_f64(), cell.to_f64(), 0.0, 0.0, 0.0, 0.0, b.to_f64(), own.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    assert r.m.stop_track(t) && launches(mut r) == "2 $t 2 0"
+}
