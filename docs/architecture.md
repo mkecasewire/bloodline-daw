@@ -786,6 +786,7 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
+app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
 app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effect 144) or to add (146); bytes needed
@@ -1454,7 +1455,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
    those paths, so the [companion app](design/companion.md) hands over those it finds there (`look`, `read`). For the
-   rest the user picks folders, one after the other, and `web/live-set.js` matches files by the end of their path.
+   rest the user picks folders, one after the other, and `web/live-set.js` matches files by the end of their path. `fit` there is the one rule for the import and for the list of
+   sets: folders that every Live project has, such as `Samples/Imported`, prove nothing outside the folder of the set.
 3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
    file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
    straightened once in `web/warp-worker.js`, by `bl_warp` or, at one speed, by `bl_stretch`; the result has the tempo of the set, so it follows later changes
@@ -1471,8 +1473,7 @@ thrown away after a trap or a very large set. A set that takes a minute is given
 page: only names, sizes and handles of files stay there. News goes to `app_live_sets` a few times a second, as
 `{ rows: [{ at, row }], waiting, looking, stopped, places }`; `app/live_sets.blood` sorts, filters and draws, and only the rows
 that can be seen. All audio files of the folders are kept by name, which answers thousands of questions without reading a
-folder again. A file counts as found if its folder fits; every project has a `Samples/Imported`, so a match in such
-folders alone must be in the folder of the set or have the right size.
+folder again. `fit` in `web/live-set.js` says whether a file is the right one.
 
 ### What comes in
 

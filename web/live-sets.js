@@ -1,13 +1,11 @@
 // Finds all Ableton Live sets below a folder or on the computer, reads them one after the other and tells the app what is
 // there and what is missing. See "Looking through many sets" in docs/architecture.md.
-import { unpackSet } from './live-set.js'
+import { byFit, fit, foldersOf, projectOf, unpackSet } from './live-set.js'
 import { lend } from './wasm.js'
 
 const AUDIO = /\.(wav|wave|bwf|aif|aiff|aifc|flac|mp3|ogg|oga|opus|m4a|m4b|mp4)$/i
 // Live keeps `Backup/Song [2021-03-04 123456].als` beside `Song.als`.
 const COPY = /^(.*) \[\d{4}-\d\d-\d\d \d{6}\]$/
-// The folders that Live makes in every project.
-const COMMON = new Set(['samples', 'imported', 'recorded', 'processed', 'consolidate', 'crop', 'freeze', 'reverse', 'warp', 'stretch', 'slice', 'waveforms', 'audio files'])
 const NEWS_MS = 150
 // Rows in one message to the app.
 const NEWS_ROWS = 500
@@ -68,27 +66,23 @@ export class FileIndex {
     else this.#byName.set(key, [{ folder, source }])
   }
 
-  /**
-   * The file whose path ends most like the wanted one. All projects have a `Samples/Imported`, so a file that only matches in
-   * such folders must lie in `home`, the folder of the set, or have the right size.
-   */
-  async find({ path, size }, home) {
-    const names = split(path.toLowerCase())
-    const found = (this.#byName.get(names.pop()) ?? []).map((entry) => {
-      const own = split(entry.folder.toLowerCase())
-      let matched = 0
-      while (matched < own.length && matched < names.length && own.at(-1 - matched) === names.at(-1 - matched)) matched++
-      const root = own.slice(0, own.length - matched).join('/')
-      const beside = home !== undefined && root === split(home.toLowerCase()).join('/')
-      return { entry, matched, sure: beside || own.slice(own.length - matched).some((name) => !COMMON.has(name)) }
-    })
-    found.sort((a, b) => b.sure - a.sure || b.matched - a.matched)
-    for (const { entry, sure } of found) {
+  /** The file that fits best by `fit`, which also explains `home`. `onUnsure` gets the folder of one that has only the name. */
+  async find({ path, size }, home, onUnsure = () => {}) {
+    const wanted = foldersOf(path)
+    const own = home === undefined ? undefined : foldersOf(projectOf(home))
+    const found = (this.#byName.get(wanted.pop()) ?? []).map((entry) => ({ entry, ...fit(foldersOf(entry.folder), wanted, own) }))
+    found.sort(byFit)
+    // Among those that fit equally well the size decides.
+    const equal = size ? found.filter((one) => one.sure && one.matched === found[0].matched) : []
+    if (equal.length > 1) for (const { entry } of equal) entry.size ??= (await fileOf(entry.source).catch(() => undefined))?.size
+    const right = equal.length > 1 && equal.find(({ entry }) => entry.size === size)
+    for (const { entry, sure } of right ? [right, ...found] : found) {
       if (!sure && (!size || (entry.size ?? size) !== size)) continue
       const file = await fileOf(entry.source).catch(() => undefined)
       entry.size = file?.size
       if (file && (sure || file.size === size)) return file
     }
+    if (found.length) onUnsure(found[0].entry.folder)
   }
 }
 
@@ -118,10 +112,11 @@ export function* listed(files) {
   }
 }
 
-/** Where a file would be if the folder of its project was moved as a whole. */
+/** Where a file would be if the folder of its project was moved as a whole, also under another name. */
 function movedWith(path, folder) {
   const names = path.split(/[\\/]/)
-  const at = names.lastIndexOf(split(folder).at(-1))
+  const last = names.lastIndexOf(split(folder).at(-1))
+  const at = last >= 0 ? last : names.lastIndexOf('Samples') - 1
   return at >= 0 && at < names.length - 1 ? [folder, ...names.slice(at + 1)].join('/') : undefined
 }
 
@@ -282,14 +277,18 @@ export function createLiveSets({ send, onAsk, companion = () => undefined, plugi
   })
 
   /** A search for the import of one set: beside the set if it was moved with its files, then in all folders. */
-  const searchFor = (entry) => (wanted) =>
-    Promise.all(
+  const searchFor = (from) => (wanted, { set, onUnsure = () => {} } = {}) => {
+    const same = from ? [from] : rows.filter((one) => set && `${one.name}.als` === set.name && one.size === set.size)
+    // Two copies of the set could both be the one.
+    const entry = same.length === 1 ? same[0] : undefined
+    return Promise.all(
       wanted.map(async (file) => {
         const app = entry?.source.path && companion()
-        const path = app?.files && movedWith(file.path, entry.folder)
-        return (path && (await app.file(path).catch(() => undefined))) || index.find(file, entry?.folder)
+        const path = app?.files && movedWith(file.path, projectOf(entry.folder))
+        return (path && (await app.file(path).catch(() => undefined))) || index.find(file, entry?.folder, (place) => onUnsure(file, place))
       }),
     )
+  }
 
   function isThere(file, entry) {
     const app = companion()

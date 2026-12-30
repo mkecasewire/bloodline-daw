@@ -6,6 +6,8 @@ pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
     pub found: Vec<bool>
+    /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
+    pub unsure: Vec<str> = []
     pub conversions: Vec<LiveConversion> = []
     pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
@@ -58,6 +60,22 @@ pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
     ok
 }
 
+/// Says where files lie that only share the name of a missing one: a JSON list with a folder or nothing for each file of the set.
+/// False if it does not fit.
+pub fn Model.live_unsure(mut m: Model, json: [u8]) -> bool {
+    if json.len() > 16777216 { return false }
+    let places = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
+    let held = std.mem.replace(mut m.live, .None)
+    let .Some(x) = move held else { return false }
+    let ok = places.len() == x.found.len()
+    if ok { x.unsure = places }
+    m.live = .Some(x)
+    m.stale = true
+    ok
+}
+
+priv fn LiveImport.unsure_at(x: LiveImport, i: u64) -> str { if i < x.unsure.len() && !x.found[i] { x.unsure[i].clone() } else { "" } }
+
 /// Replaces the project with the set and shows what became of it. `ids` are the samples of its sources, 0 for none.
 pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     let held = std.mem.replace(mut m.live, .None)
@@ -72,6 +90,11 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         }
         if !lost.is_empty() {
             let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
+            let same = [i for i in 0..x.set.files.len() if !x.unsure_at(i).is_empty()]
+            if !same.is_empty() {
+                let more = if same.len() == 1 { "" } else { " The same goes for ${same.len() - 1} more." }
+                lines.push("${file_name(x.set.files[same[0]].path)}: there is one in ${x.unsure[same[0]]}, but it may belong to another song.$more")
+            }
             lines.append_move(std.mem.replace(mut x.report.left_out, []))
             x.report.left_out = lines
         }
@@ -102,6 +125,11 @@ priv fn file_name(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
+priv fn in_every_project(folder: str) -> bool {
+    let name = std.text.lower(folder)
+    ["samples", "imported", "recorded", "processed", "consolidate", "crop", "freeze", "reverse"].any({ x => name == x })
+}
+
 /// The folders that hold the files not found yet, one for each place on the computer, and how many files each holds. The
 /// one with the most comes first. They are written so that they can be pasted into the window of the browser.
 pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
@@ -118,6 +146,12 @@ pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
             places[k].0.truncate(n)
             places[k].1 += 1
         } else { places.push((parts, 1)) }
+    }
+    // The folder of the project shows that the files are those of this song; every project has a `Samples/Imported`.
+    for k in 0..places.len() {
+        while places[k].0.len() > 2 && in_every_project(places[k].0[places[k].0.len() - 1]) {
+            places[k].0.truncate(places[k].0.len() - 1)
+        }
     }
     places.sort_by { p, q => q.1.cmp(p.1) }
     [(std.text.join(p.0, if p.0.len() > 0 && p.0[0].len() == 2 && p.0[0].byte(1) == ':' { "\\" } else { "/" }), p.1) for p in places]
@@ -168,7 +202,9 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                     break
                 }
                 let i = order[k]
-                write(mut v, file_name(x.set.files[i].path), 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
+                let place = x.unsure_at(i)
+                let name = if place.is_empty() { file_name(x.set.files[i].path) } else { "${file_name(x.set.files[i].path)} (not sure: one is in $place)" }
+                write(mut v, name, 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
                 write(mut v, if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if !m.song.project().tracks.is_empty() {

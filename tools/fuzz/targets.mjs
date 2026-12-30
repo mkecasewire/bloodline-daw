@@ -222,6 +222,7 @@ function ableton(modules, seeds) {
       app.call('app_live_needs', app.handle, json)
       const { files, sources } = JSON.parse(new TextDecoder().decode(json))
       check(app.call('app_live_found', app.handle, new Uint8Array(files.length).fill(1)), 'app_live_found: refuses one flag per file')
+      check(app.call('app_live_unsure', app.handle, text.encode(JSON.stringify(files.map(() => 'B Project/Samples')))), 'app_live_unsure: refuses one place per file')
       app.step()
       // The page leaves out a file that it cannot convert; here that is one that lasts too long.
       const ids = sources.map(({ file, map }, i) => {
@@ -393,6 +394,7 @@ const CALLS = {
     app_live_open: ['h', 'text', 'xml'],
     app_live_needs: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
+    app_live_unsure: ['h', 'json'],
     app_live_converted: ['h', 'id', 'text'],
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
