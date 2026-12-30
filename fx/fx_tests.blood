@@ -158,7 +158,7 @@ test "the kinds and their parameters keep their numbers" {
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
-        "26 Shifter: Mode, Shift Hz, Fine Hz, Ring Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
+        "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
     ]
     assert KINDS.len() == want.len()

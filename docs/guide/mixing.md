@@ -184,7 +184,7 @@ In a narrow window some of the numbers are left out.
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
-| **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or choose **Ring** for robots and bells. |
+| **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,

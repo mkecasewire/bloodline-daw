@@ -1,7 +1,7 @@
 /// Settings of the shifter, the names of its choices and sounds to start from.
 namespace catalog
 
-/// 0 moves all frequencies by the same number of Hz, 1 multiplies the sound with a wave.
+/// Off moves all frequencies by the same number of Hz, on multiplies the sound with a wave.
 pub const SHIFT_MODE: u64 = 0
 /// How far the frequencies move.
 pub const SHIFT_BY: u64 = 1
@@ -41,10 +41,10 @@ pub const SHIFT_FEELS: [f64; 3] = [1.0, 1.5, 2.0 / 3.0]
 
 priv fn shifter_param(index: u32) -> Option<Param> {
     match index.to_u64() {
-        SHIFT_MODE => .Some(choice("Mode", 1.0, 0.0))
+        SHIFT_MODE => .Some(choice("Ring", 1.0, 0.0))
         SHIFT_BY => .Some(knob("Shift", "Hz", -2000.0, 2000.0, 100.0))
         SHIFT_FINE => .Some(knob("Fine", "Hz", -10.0, 10.0, 0.0))
-        SHIFT_RING => .Some(knob("Ring", "Hz", 1.0, 8000.0, 440.0))
+        SHIFT_RING => .Some(knob("Ring at", "Hz", 1.0, 8000.0, 440.0))
         SHIFT_WAVE => .Some(choice("Ring wave", 2.0, 0.0))
         SHIFT_WAY => .Some(choice("Direction", 2.0, 0.0))
         SHIFT_WIDTH => .Some(knob("Width", "%", 0.0, 100.0, 0.0))
@@ -60,10 +60,9 @@ priv fn shifter_param(index: u32) -> Option<Param> {
     }
 }
 
-/// What the choices of a setting are called, empty if it has none.
+/// What the choices of a setting are called, empty if it has none or is a switch.
 pub fn shifter_choices(index: u32) -> Vec<str> {
     match index.to_u64() {
-        SHIFT_MODE => ["Shift", "Ring"]
         SHIFT_WAVE => ["Sine", "Triangle", "Pulse"]
         SHIFT_WAY => ["Up", "Down", "Both"]
         SHIFT_MOVE => ["Nothing", "LFO", "Loudness"]
