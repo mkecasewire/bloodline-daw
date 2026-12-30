@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { afterEach, test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { collection } from './collection.js'
-import { processClip } from './worker.js'
+import { collection } from './effects/collection.js'
+import { processClip } from './effects/worker.js'
 
 // Supply the browser worker API while compiling and rendering the shipped bytes on separate threads.
 const bridge = new URL('data:text/javascript,' + encodeURIComponent(`
@@ -18,7 +18,7 @@ const bridge = new URL('data:text/javascript,' + encodeURIComponent(`
 const active = new Set()
 class Worker extends Thread {
   constructor(url) {
-    assert.equal(url.href, new URL('./daisy.js', import.meta.url).href)
+    assert.equal(url.href, new URL('./effects/daisy.js', import.meta.url).href)
     super(bridge, { workerData: url.href })
     active.add(this)
     this.on('message', data => this.onmessage?.({ data }))
