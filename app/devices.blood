@@ -307,6 +307,7 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
+    if value < 0.0 { return "\u{2212}${short_number(-value, 0)}" }
     if kind == catalog.AMP {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }
@@ -846,8 +847,8 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in p.min.to_u64()..p.max.to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = i.to_f64()
+    for i in 0..(p.max - p.min).to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
+        let x = p.min + i.to_f64()
         item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
     } }
 }

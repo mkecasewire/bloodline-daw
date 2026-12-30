@@ -189,7 +189,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 25, and versions 1 to 24 still open. The number must rise with every new stored field, because
+- Saved files have version 29, and versions 1 to 28 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -248,10 +248,12 @@ Effects with the kinds of `catalog.NOTE_EFFECTS` change notes on their way to th
 stand in front of all others in `Track.effects`, on tracks only; an insert or a move keeps them there. `session/note_effects.blood`
 runs the notes of the song and of launcher cells through them, so the plan, exports, frozen tracks and VST3 instruments get what
 comes out, and the plan names no such device. Clips, copies, recordings and MIDI files keep the notes as written.
-They have no automation or motion yet.
+Their settings follow lanes, but have no motions. `notefx.Effect.follow` takes the points in beats: a note takes the settings
+that hold when it starts, and an arpeggio those of its step, so a new rate counts from the next step on. A launcher cell can
+play at any time, so its notes are made with the set values. While **Write** holds such a setting, each move makes a whole plan.
 
 An echo or a fixed length may go on after the last note of a track; a launcher cell is cut at its end. A plan keeps the first
-200,000 notes. Live arpeggios follow the beat of the song while it plays and end with it.
+200,000 notes, and the app says when that leaves some out. Live arpeggios follow the beat of the song while it plays and end with it.
 
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
@@ -479,7 +481,8 @@ shortcut. The app names the track after each step (`app_live_track`), and a chan
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.
 The page sends the effects on notes of that track (`app_note_effects`) as `{ type: 'noteEffects', track, words }` when they change.
 Its keys then go through `bl_note_key` and `bl_note_keys`, block by block, before they reach `bl_live` or the companion. `bl_note_effects`
-keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
+takes for each effect its kind, the number of settings and the settings, then the number of its lanes, and for each lane the
+setting, the number of points and a beat and a value for each. It keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
 The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation }`
 in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. The most recent
 keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
@@ -695,7 +698,7 @@ app_sounds_heard(h)                              that sound has ended
 app_sounds_same(h, id: u32, known: u32) -> bool  the own recording `id` is the same as `known`, which takes its place
 app_sound_place(h, id: u32, pairs: [u32]) -> bool    puts the sound of effect 175 on its track; pairs of a recording's id there and in the song
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
-app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track: kind, number of settings and settings of each; words needed
+app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line

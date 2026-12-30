@@ -78,6 +78,7 @@ pub fn NoteTool.params(t: NoteTool) -> Vec<catalog.Param> {
 pub fn note_choice_name(setting: str, value: f64) -> Option<str> {
     let names: Vec<str> = match setting {
         "Order" => ["Up", "Down", "Up and down", "As played", "Random", "Down and up", "Outside in", "Inside out", "All at once"]
+        "Repeats" => ["Endless"]
         "Restart" => ["New chord", "New key", "In the song"]
         "Restart every" => ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats", "16 beats", "32 beats", "64 beats"]
         "Groove" => ["Straight", "Swing 1/8", "Swing 1/16", "Swing 1/32"]

@@ -16,15 +16,7 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let need = s.model.plan(material, mut out[0..len])
-    // Only a whole plan has notes.
-    if need <= len && len > 16 && out[14] != 0.0 {
-        let full = out[16] >= session.MAX_NOTES.to_f64()
-        if full && !s.model.notes_full {
-            s.model.notice = "The effects on notes make more than ${session.MAX_NOTES} notes, so some are left out. Use longer steps or fewer notes."
-            s.model.stale = true
-        }
-        s.model.notes_full = full
-    }
+    if need <= len { s.model.tell_full(out[0..need]) }
     need.to_u32()
 }
 

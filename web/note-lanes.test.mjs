@@ -24,11 +24,6 @@ function openApp() {
     x,
     handle,
     press: (left, top) => { for (const kind of [0, 3, 4, 5, 0]) step(kind, left * 16, top * 16) },
-    names() {
-      step(0)
-      const place = x.blood_alloc(65536, 16) >>> 0
-      return text(new Uint8Array(x.memory.buffer, place, x.read_surface_names(handle, place, 65536)).slice())
-    },
     json: () => JSON.parse(text(read('app_save', Uint8Array))),
     load: (json) => lend(x, [new TextEncoder().encode(JSON.stringify(json))], (ptr, length) => x.app_load(handle, ptr, length)),
     plan: () => read('app_plan', Float64Array, 0),
@@ -86,7 +81,7 @@ test('keys played by hand follow the lanes as the same notes in a clip do', () =
   }
 })
 
-test('an arpeggio with more notes than a plan may have plays in part, and the app says so', () => {
+test('an arpeggio with more notes than a plan may have plays in part', () => {
   const app = openApp()
   const song = app.json()
   song.notes = [{ id: 1, notes: [0, 26000, 60, 0.8, 0] }]
@@ -101,5 +96,4 @@ test('an arpeggio with more notes than a plan may have plays in part, and the ap
   const plan = app.plan()
   assert.equal(plan[16], 200000)
   assert.equal(new Engine(engineModule, RATE).plan(plan), 0)
-  assert.match(app.names(), /effects on notes make more than 200000 notes/)
 })

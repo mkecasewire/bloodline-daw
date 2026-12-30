@@ -418,6 +418,18 @@ pub fn Model.tell_left_behind(mut m: Model) {
     }
 }
 
+/// Says once that effects on notes, such as an arpeggio with short steps, make more notes than a plan may have.
+pub fn Model.tell_full(mut m: Model, plan: [f64]) {
+    // Only a whole plan has notes.
+    if plan.len < 20 || plan[14] == 0.0 { return }
+    let full = plan[16] >= session.MAX_NOTES.to_f64()
+    if full && !m.notes_full {
+        m.notice = "The effects on notes make too many notes, so the last ones are left out. Use longer steps or fewer notes."
+        m.stale = true
+    }
+    m.notes_full = full
+}
+
 /// Whether automation goes along with clips, for the host to keep with the person's settings. `set` is 1 for yes, 0 for no
 /// and anything else to only ask. False for an unknown handle.
 @export("app_carry")
