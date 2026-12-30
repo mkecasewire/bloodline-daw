@@ -61,6 +61,7 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)
+      if (data.message) report(data.message)
       job.resolve(true)
       progress(1)
     }

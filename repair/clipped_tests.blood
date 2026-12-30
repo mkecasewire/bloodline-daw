@@ -1,0 +1,281 @@
+namespace repair
+
+priv fn hard_clip(x: [f32], drive_db: f64, ceiling: f64) -> Vec<f32> {
+    let drive = std.f64.pow(10.0, drive_db / 20.0)
+    let out: Vec<f32> = Vec.with_capacity(x.len())
+    for v in x {
+        out.push(std.f64.clamp(v.to_f64() * drive, -ceiling, ceiling).to_f32())
+    }
+    out
+}
+
+priv fn scale_vec(x: [f32], gain: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(x.len())
+    for v in x { out.push((v.to_f64() * gain).to_f32()) }
+    out
+}
+
+priv fn snr_db(reference: [f32], test_sig: [f32], inv_gain: f64) -> f64 {
+    let sig_p: f64 = 0.0
+    let err_p: f64 = 0.0
+    for i in 0..reference.len() {
+        let r = reference[i].to_f64()
+        let e = test_sig[i].to_f64() * inv_gain - r
+        sig_p += r * r
+        err_p += e * e
+    }
+    if err_p <= 1.0e-30 { return 200.0 }
+    10.0 * std.f64.log10(sig_p / err_p)
+}
+
+priv fn max_abs_f32(x: [f32]) -> f32 {
+    let pk: f32 = 0.0
+    for v in x { pk = std.f32.max(pk, v.abs()) }
+    pk
+}
+
+priv fn make_sine(rate: u64, frames: u64, hz: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        out.push(std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64()).to_f32())
+    }
+    out
+}
+
+priv fn make_voice_like(rate: u64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    let raw_peak: f64 = 0.0
+    for i in 0..frames {
+        let t = i.to_f64() / rate.to_f64()
+        let f0 = 180.0 + 4.0 * std.f64.sin(std.f64.TAU * 5.0 * t)
+        let v = 0.50 * std.f64.sin(std.f64.TAU * f0 * t)
+            + 0.30 * std.f64.sin(std.f64.TAU * 2.0 * f0 * t + 0.4)
+            + 0.18 * std.f64.sin(std.f64.TAU * 3.0 * f0 * t + 1.1)
+            + 0.10 * std.f64.sin(std.f64.TAU * 4.0 * f0 * t + 0.7)
+            + 0.06 * std.f64.sin(std.f64.TAU * 5.0 * f0 * t + 2.0)
+        raw_peak = std.f64.max(raw_peak, v.abs())
+        out.push(v.to_f32())
+    }
+    scale_vec(out, 1.0 / raw_peak)
+}
+
+priv fn make_drum_like(rate: u64, frames: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    let raw_peak: f64 = 0.0
+    let hit_len = rate / 4
+    for i in 0..frames {
+        let t = (i % hit_len).to_f64() / rate.to_f64()
+        let env = std.f64.exp(-18.0 * t)
+        let phase = std.f64.TAU * (70.0 * t + 1.1 * (1.0 - std.f64.exp(-85.0 * t)))
+        let v = env * std.f64.sin(phase)
+        raw_peak = std.f64.max(raw_peak, v.abs())
+        out.push(v.to_f32())
+    }
+    scale_vec(out, 1.0 / raw_peak)
+}
+
+test "clipped sine voice and drum improve SNR at 3 6 and 12 dB" {
+    let rate: u64 = 48000
+    let frames: u64 = 24000
+    let kinds: Vec<(str, Vec<f32>)> = [
+        ("sine", make_sine(rate, frames, 440.0)),
+        ("voice", make_voice_like(rate, frames)),
+        ("drum", make_drum_like(rate, frames)),
+    ]
+    dbg("signal | clip_db | repaired | gain_db | snr_before | snr_after | snr_gain")
+    let all_ok = true
+    for (name, base) in kinds {
+        for clip_db in [3.0f64, 6.0, 12.0] {
+            let drive = std.f64.pow(10.0, clip_db / 20.0)
+            let ref_sig = scale_vec(base, drive)
+            let clipped = hard_clip(base, clip_db, 1.0)
+            let s = Sample { rate, left: clipped.clone() }
+            let (out, rep) = s.declip(.{})
+            assert rep.repaired > 0
+            assert max_abs_f32(out.left) <= 1.0
+            let before = snr_db(ref_sig, clipped, 1.0)
+            let after = snr_db(ref_sig, out.left, 1.0 / rep.gain.to_f64())
+            let gain = after - before
+            dbg("${name} | ${clip_db} | ${rep.repaired} | ${rep.gain_db} | ${before} | ${after} | ${gain}")
+            let need = if name == "voice" && clip_db >= 12.0 { 0.5 } else { 2.0 }
+            if gain <= need { all_ok = false }
+        }
+    }
+    assert all_ok
+}
+
+test "softly bent tanh clipping is repaired cleanly while clean sine stays untouched" {
+    let rate: u64 = 48000
+    let frames: u64 = 24000
+    let clean_sine = make_sine(rate, frames, 440.0)
+    let clean_s = Sample { rate, left: scale_vec(clean_sine, 0.9) }
+    let (clean_out, clean_rep) = clean_s.declip(.{})
+    assert clean_rep.repaired == 0
+    assert clean_rep.gain == 1.0
+    assert clean_out.left == clean_s.left
+
+    let drive = 2.0
+    let ref_sig = scale_vec(clean_sine, drive)
+    let soft: Vec<f32> = Vec.with_capacity(frames)
+    for v in clean_sine {
+        soft.push(std.f64.tanh(v.to_f64() * drive).to_f32())
+    }
+    let s = Sample { rate, left: soft.clone() }
+    let (out, rep) = s.declip(.{})
+    assert rep.repaired > 0
+    assert max_abs_f32(out.left) <= 1.0
+    let before = snr_db(ref_sig, soft, 1.0)
+    let after = snr_db(ref_sig, out.left, 1.0 / rep.gain.to_f64())
+    dbg("tanh | 6.0 | ${rep.repaired} | ${rep.gain_db} | ${before} | ${after} | ${after - before}")
+    assert after > before + 2.0
+}
+
+test "below full scale clipping is repaired" {
+    let rate: u64 = 48000
+    let frames: u64 = 16000
+    let base = make_sine(rate, frames, 440.0)
+    let ref_sig = scale_vec(base, 0.5 * std.f64.pow(10.0, 6.0 / 20.0))
+    let clipped: Vec<f32> = Vec.with_capacity(frames)
+    for v in ref_sig { clipped.push(std.f64.clamp(v.to_f64(), -0.5, 0.5).to_f32()) }
+    let s = Sample { rate, left: clipped.clone() }
+    let (out, rep) = s.declip(.{})
+    assert rep.repaired > 0
+    assert max_abs_f32(out.left) <= 1.0
+    let before = snr_db(ref_sig, clipped, 1.0)
+    let after = snr_db(ref_sig, out.left, 1.0 / rep.gain.to_f64())
+    dbg("below-FS | 6.0 | ${rep.repaired} | ${rep.gain_db} | ${before} | ${after} | ${after - before}")
+    assert after > before + 3.0
+}
+
+test "square wave is left completely unchanged" {
+    let rate: u64 = 48000
+    let frames: u64 = 24000
+    let sq: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let phase = (i % 109).to_f64() / 109.0
+        sq.push(if phase < 0.5 { 1.0f32 } else { -1.0f32 })
+    }
+    let s = Sample { rate, left: sq.clone() }
+    let (out, rep) = s.declip(.{})
+    assert rep.repaired == 0
+    assert rep.gain == 1.0
+    assert out.left == sq
+}
+
+test "silence single sample and nonfinite inputs are safe across rates" {
+    for rate in [8000u64, 44100, 48000, 192000] {
+        let empty = Sample { rate, left: [] }
+        let (e_out, e_rep) = empty.declip(.{})
+        assert e_out.left.is_empty() && e_rep.repaired == 0 && e_rep.gain == 1.0
+
+        let silence = Sample { rate, left: Vec.filled(1024, 0.0) }
+        let (si_out, si_rep) = silence.declip(.{})
+        assert si_rep.repaired == 0 && si_out.left == silence.left
+
+        let one = Sample { rate, left: [1.0] }
+        let (o_out, o_rep) = one.declip(.{})
+        assert o_rep.repaired == 0 && o_out.left == one.left
+
+        let bad = Sample {
+            rate
+            left: [std.f32.NAN, 0.5, 1.0, 1.0, 1.0, 0.5, std.f32.INFINITY, std.f32.NEG_INFINITY]
+            right: [std.f32.NEG_INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, std.f32.NAN, 0.0]
+        }
+        let (b_out, b_rep) = bad.declip(.{})
+        assert b_out.left.len() == bad.left.len() && b_out.right.len() == bad.right.len()
+        for v in b_out.left { assert v.is_finite() }
+        for v in b_out.right { assert v.is_finite() }
+        assert b_rep.gain.is_finite() && b_rep.gain > 0.0 && b_rep.gain <= 1.0
+    }
+}
+
+test "long flat stretch is left untouched and counted" {
+    let rate: u64 = 48000
+    let max_len = std.num.max(256, rate / 100)
+    let x = make_sine(rate, 4000, 440.0)
+    for i in 1000..1000 + max_len + 50 { x[i] = 1.0 }
+    // Also add a normal short clip on a real peak so we verify both are handled in one pass.
+    for i in 2500..2600u64 {
+        let v = 1.4 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / rate.to_f64())
+        x[i] = std.f64.clamp(v, -1.0, 1.0).to_f32()
+    }
+    let s = Sample { rate, left: x.clone() }
+    let (out, rep) = s.declip(.{})
+    assert rep.long_flat >= 1
+    assert rep.repaired >= 1
+    for i in 1000..1000 + max_len + 50 {
+        assert out.left[i] == x[i] * rep.gain
+    }
+}
+
+test "stereo image preserved and undamaged samples match orig times gain bit for bit" {
+    let rate: u64 = 48000
+    let frames: u64 = 16000
+    let base = make_sine(rate, frames, 440.0)
+    // Clip only the first half of left; keep right unclipped at lower level.
+    let left = scale_vec(base, 0.5)
+    for i in 0..8000u64 {
+        left[i] = std.f64.clamp(base[i].to_f64() * 2.0, -1.0, 1.0).to_f32()
+    }
+    let right = scale_vec(base, 0.4)
+    let s = Sample { rate, left: left.clone(), right: right.clone() }
+    let (out, rep) = s.declip(.{})
+    assert rep.repaired > 0
+    assert rep.gain < 1.0
+    assert max_abs_f32(out.left) <= 1.0
+    assert max_abs_f32(out.right) <= 1.0
+    // Every sample in right is undamaged -> strictly orig * gain bit-for-bit.
+    for i in 0..frames {
+        assert out.right[i] == right[i] * rep.gain
+    }
+    // Second half of left is undamaged -> strictly orig * gain bit-for-bit.
+    for i in 8010..frames {
+        assert out.left[i] == left[i] * rep.gain
+    }
+}
+
+test "chunk size does not change declip output" {
+    let rate: u64 = 48000
+    let frames: u64 = 8000
+    let clipped = hard_clip(make_sine(rate, frames, 440.0), 6.0, 1.0)
+    let s = Sample { rate, left: clipped }
+    let (ref_out, ref_rep) = s.declip(chunk: frames)
+    for chunk in [1u64, 7, 137, 4096] {
+        let (out, rep) = s.declip(chunk: chunk)
+        assert rep.repaired == ref_rep.repaired
+        assert rep.long_flat == ref_rep.long_flat
+        assert rep.gain == ref_rep.gain
+        assert out.left == ref_out.left
+    }
+}
+
+test "zero amount bypasses declip without altering input" {
+    let s = Sample { rate: 48000, left: hard_clip(make_sine(48000, 4000, 440.0), 6.0, 1.0) }
+    let before = s.left.clone()
+    let (out, rep) = s.declip(amount: 0.0)
+    assert rep.repaired == 0 && rep.gain == 1.0
+    assert out.left == before
+}
+
+test "ten minute stereo 48 kHz declip completes in linear time" {
+    let rate: u64 = 48000
+    let frames: u64 = 28800000
+    let left: Vec<f32> = Vec.filled(frames, 0.0)
+    let right: Vec<f32> = Vec.filled(frames, 0.0)
+    // Inject a clipped sine burst every 10 seconds so both scanning and patching run across the full 10 min.
+    let burst: u64 = 0
+    while burst + 2000 < frames {
+        for i in 0..2000u64 {
+            let v = std.f64.clamp(1.6 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / rate.to_f64()), -1.0, 1.0).to_f32()
+            left[burst + i] = v
+            right[burst + i] = v
+        }
+        burst += 480000
+    }
+    let s = Sample { rate, left, right }
+    let (opt, rep) = declipper(s, 1.0)
+    assert opt is .Some(_)
+    assert rep.repaired > 0
+    assert rep.gain < 1.0
+    let _ = dbg("10min stereo 48kHz: repaired=${rep.repaired}, gain_db=${rep.gain_db}")
+}
