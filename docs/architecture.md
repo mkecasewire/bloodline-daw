@@ -192,6 +192,22 @@ successful autosave removes unreferenced files from IndexedDB.
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
 
+## The note editor
+
+`app/roll.blood` and `app/roll_view.blood` hold the piano grid. It is **not connected to clips yet**, so nothing opens it.
+`Roll` keeps the view, the selection and a copy of one list of `notes.Note`, but no project state:
+
+- `Roll.show(list, start, offset, dur)` shows the list of a clip at beat `start` that is a window of `dur` beats on it from
+  `offset` on. The ruler and the grid are the song's. False for invalid notes, which changes nothing.
+- `draw_roll` draws it inside the element `Roll.home`. Its messages are `Msg.Roll`, and go to `on_roll`.
+- `Roll.take()` gives the new list once after each gesture, key or typed value that changed it: one undo step. A drag
+  shows its result before that. To take it back, the caller shows the older list.
+- `Roll.wheel`, `Roll.hint` and `Roll.cursor` answer `app_wheel`, the status bar and `app_cursor`.
+
+Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
+elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
+and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
