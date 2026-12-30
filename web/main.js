@@ -4,6 +4,7 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
+import { collection as webEffects } from './effects/collection.js'
 import { createGuide } from './help.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
@@ -116,6 +117,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
