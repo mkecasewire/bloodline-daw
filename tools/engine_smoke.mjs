@@ -81,6 +81,9 @@ for (const [index, bars] of [2, 4, 4, 4].entries()) {
   const loudest = new Float32Array(x.memory.buffer, l, frames).reduce((a, b) => Math.max(a, Math.abs(b)), 0)
   assert.ok(loudest > 0.05 && loudest < 0.36)
   console.log(`demo ${index}: ${frames} frames in ${ms.toFixed(0)} ms`)
+  // The drums must be recognised; the rest may be unclear, or half or double.
+  const found = x.bl_tempo(l, frames, r, frames, RATE)
+  assert.ok(index === 0 ? found === 120 : [0, 60, 120, 240].includes(found), `demo ${index}: ${found} bpm`)
   x.blood_free(l, frames * 4)
   x.blood_free(r, frames * 4)
 }
