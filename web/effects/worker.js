@@ -7,7 +7,8 @@ function DaisyWorker() {
   return new Worker(new URL('./daisy.js', import.meta.url), { type: 'module' })
 }
 
-export async function processClip({ channels, rate, offset, dur, settings }, options) {
+export async function processClip({ channels, rate, offset, dur, settings }, progress) {
+  const options = { Worker: DaisyWorker, progress }
   const { effect, values } = settings
   const item = Number.isInteger(effect) && collection[effect]
   if (!item || !Array.isArray(values) || values.length !== item.settings.length) throw Error('Unknown web effect or settings')
@@ -23,8 +24,9 @@ export async function processClip({ channels, rate, offset, dur, settings }, opt
   const handle = await checkPlugin(bytes, { ...item, channels: channels.length }, options)
 
   // Start the filter and oscillator at the clip boundary, even on a trimmed recording.
-  const start = Math.floor(offset * rate)
-  const end = start + Math.ceil(dur * rate)
+  const frames = Math.ceil(dur * rate)
+  const start = Math.min(Math.round(offset * rate), Math.max(0, channels[0].length - frames))
+  const end = start + frames
   const input = channels.map((channel) => channel.slice(start, end))
   return runPlugin(handle, { rate, channels: input, offset: 0, dur, settings: params }, options)
 }
@@ -32,9 +34,8 @@ export async function processClip({ channels, rate, offset, dur, settings }, opt
 if (typeof WorkerGlobalScope !== 'undefined') {
   globalThis.onmessage = async ({ data }) => {
     try {
-      const result = await processClip(data, {
-        Worker: DaisyWorker,
-        progress: (progress) => { if (progress < 1) postMessage({ progress }) },
+      const result = await processClip(data, progress => {
+        if (progress < 1) postMessage({ progress })
       })
       postMessage(result, result.channels.map((channel) => channel.buffer))
     } catch (error) {

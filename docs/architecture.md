@@ -428,6 +428,21 @@ clip plays is edited, and the new recording holds nothing else. Normalise has a 
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
 
+### Web effects on a clip
+
+`app/plugins.blood` lists the five approved DaisySP effects for one audio clip. These use the clip tool
+panel and requests 67–69. They run independently of VST3 and the live device chain. Changing a setting
+cancels the old job. Apply keeps the source and adds an ordinary recording with no plugin dependency.
+
+`web/effects/collection.js` fixes the revision, sizes, SHA-256 digests, parameters and math imports.
+`web/effects/worker.js` fetches only the selected local module. The shared runner in `web/web-effects.js`
+checks the bytes before compilation, validates settings and audio and stops a worker after five seconds
+without progress. The approved binaries have a fixed two-page memory and a different interface from
+Faust, so the runner uses `web/effects/daisy.js` for compilation and rendering. Each channel starts
+with a fresh instance at the clip boundary and ends at the end of the clip, including the resonator.
+A timeout, a different file or unsafe output fails the job before Apply can import a recording.
+The [collection notes](design/web-plugins-collection.md) give the exact build recipe and credits.
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
