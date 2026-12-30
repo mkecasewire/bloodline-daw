@@ -227,7 +227,7 @@ pub fn Session.plugin_cells(s: Session) -> str {
         if last_plugin(s.p, c.track).is_none() { continue }
         let sound = if cell_render(s.p, s.renders, c) is .Some(r) { r.sample } else { 0u32 }
         let moves: Vec<MoveRow> = []
-        let notes = Clip { id: x.id, track: c.track, sample: x.sample, name: "", start: 0.0, offset: x.offset, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: x.tempo }
+        let notes = as_clip(x)
         if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
             for param in 0..2u64 {
                 let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, notes, s.p.bpm)
@@ -275,8 +275,8 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     if !runs(chain[at]) { return 0 }
     let (from, after) = plugin_before(chain, at)
     let alone = empty_project()
-    alone.bpm = s.p.bpm
-    alone.beats_per_bar = s.p.beats_per_bar
+    alone.bpm = s.p.bpm.clone()
+    alone.beats_per_bar = s.p.beats_per_bar.clone()
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
@@ -337,7 +337,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
 }
 
 // A wheel's lane for the companion: the curves one after the other, each `length` seconds after the one before.
-priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: f64) -> MoveRow {
+priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: Tempo) -> MoveRow {
     let points: Vec<f64> = []
     for k in 0..curves.len() {
         for x in curves[k] {
@@ -385,8 +385,8 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let own: view Vec<Lane> = if track == 0 { s.p.main_lanes } else { s.p.tracks[track_index(s.p, track) ?? return 0].lanes }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
-    alone.bpm = s.p.bpm
-    alone.beats_per_bar = s.p.beats_per_bar
+    alone.bpm = s.p.bpm.clone()
+    alone.beats_per_bar = s.p.beats_per_bar.clone()
     if after is .Some(id) {
         // Its sound stands in for everything before it, so nothing else is needed.
         let t = plain_track(FIRST_RENDER, TRACK, move effects)
@@ -449,14 +449,14 @@ priv fn render_of(chain: Vec<Device>, renders: Vec<Render>) -> Option<(Render, u
     found
 }
 
-// The devices that the engine runs: those after the last plugin with a sound. With `outer` also those before, each plugin as the
-// place where sound leaves for the companion.
+// The devices that the engine runs: those after the last plugin with a sound, without the effects on notes. With `outer` also
+// those before, each plugin as the place where sound leaves for the companion.
 priv fn chain_devices(chain: Vec<Device>, render: Option<(Render, u64)>, outer: bool) -> Vec<Device> {
     let first = if render is .Some((_, k)) { k } else { 0u64 }
     let made: Vec<Device> = []
     for k in 0..chain.len() {
         let d = chain[k].clone()
-        if !d.on || (k < first && !outer) { continue }
+        if !d.on || catalog.is_note_effect(d.kind) || (k < first && !outer) { continue }
         if d.kind != PLUGIN { made.push(move d) }
         else if k < first && runs(d) { made.push(Device { id: d.id, kind: PLUGIN, on: true, params: [] }) }
     }

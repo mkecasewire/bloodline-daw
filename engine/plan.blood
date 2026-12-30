@@ -142,8 +142,11 @@ priv struct Plan {
     /// The settings as they are now.
     params: Vec<f64> = []
     motions: Vec<Motion> = []
-    /// The values of the motions in steps.
+    /// The values of the motions.
     steps: Vec<f64> = []
+    followers: Vec<Follower> = []
+    /// What moves with each note on each device. Once the plan plays, the instruments have it.
+    note_moves: Vec<Vec<synth.NoteMove>> = []
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
@@ -160,6 +163,15 @@ priv struct Plan {
     points: Vec<Point> = []
     /// Where the notes of the cells begin in the words.
     cell_notes_at: u64 = 0
+    /// Tempos and time signatures, at least one of each and the first on beat 0.
+    paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
+    bars: Vec<Bars> = [Bars { beat: 0, beats: 4 }]
+}
+
+/// After taking the material of another plan: a song without changes keeps them in the head, which every plan has.
+priv fn settle(mut p: Plan) {
+    if p.paces.len() == 1 { p.paces[0].bpm = p.bpm }
+    if p.bars.len() == 1 { p.bars[0].beats = p.beats_per_bar }
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -199,7 +211,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     // Each send needs a source and a distinct return.
     if send_count > 0 && track_count < 2 { return .Err(PLAN_ROUTING) }
     let .Some(material) = whole(words[13], 9_007_199_254_740_991) else { return .Err(PLAN_HEADER) }
-    let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
+    // 1 for a whole plan, and 1 more for each word of the changes of the tempo at its end.
+    let .Some(whole_words) = whole(words[14], 1 + MAX_CHANGE_WORDS) else { return .Err(PLAN_HEADER) }
+    let full = whole_words > 0
+    // Two counts and one row are the shortest changes.
+    if whole_words > 1 && whole_words < 3 + BAR_WORDS { return .Err(PLAN_HEADER) }
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     // Each clip may have a line, with a point more at both ends than the project counts.
@@ -219,10 +235,14 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let lanes_at = notes_at + note_count * NOTE_WORDS
     let points_at = lanes_at + lane_count * LANE_WORDS
     let motions_at = points_at + point_count * POINT_WORDS
-    if words.len() < motions_at + cell_count * CELL_WORDS { return .Err(PLAN_LENGTH) }
-    // The cells come last and say how many notes there are before them.
-    let cells_at = words.len() - cell_count * CELL_WORDS
-    let .Some(cell_notes) = count_cell_notes(words[cells_at..]) else { return .Err(PLAN_CELL) }
+    // Changes of the tempo or the signature end a plan. They need a song without cells: the launcher has one of each.
+    let changes = if full { whole_words - 1 } else { 0 }
+    if changes > 0 && cell_count > 0 { return .Err(PLAN_LENGTH) }
+    if words.len() < motions_at + cell_count * CELL_WORDS + changes { return .Err(PLAN_LENGTH) }
+    let changes_at = words.len() - changes
+    // Otherwise the cells come last. They say how many notes there are before them.
+    let cells_at = changes_at - cell_count * CELL_WORDS
+    let .Some(cell_notes) = count_cell_notes(words[cells_at..changes_at]) else { return .Err(PLAN_CELL) }
     if cell_notes * NOTE_WORDS > cells_at - motions_at { return .Err(PLAN_LENGTH) }
     // Motions have no count of their own: they fill the space that is left.
     let cell_notes_at = cells_at - cell_notes * NOTE_WORDS
@@ -237,6 +257,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         return .Err(PLAN_HEADER)
     }
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
+    let (paces, bars) = match read_changes(words[changes_at..], words[1], beats_per_bar) { .Ok(x) => x, .Err(why) => return .Err(why) }
 
     let ids = std.Set.with_capacity<u64>(track_count + device_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
@@ -360,7 +381,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             speed: c[8].to_f32()
         })
     }
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, clip_count)
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, cell_count, clip_count)
         else { return .Err(PLAN_AUTOMATION) }
     // The lines over clips come last. From here on their points count in frames.
     while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
@@ -400,6 +421,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         note_rows: move note_rows
         lanes: move lanes
         points: move points
+        paces: move paces
+        bars: move bars
         cell_notes_at
     }
     let code = read_motions(mut made, words[motions_at..cell_notes_at])

@@ -21,12 +21,14 @@ import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpackSet } from './live-set.js'
-import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
+import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
+import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
-import { createProblems } from './problems.js'
+import { createProblems, createSession } from './problems.js'
+import { watchSound } from './devices.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -35,9 +37,11 @@ import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
-import { openStore, savedSampleIds } from './store.js'
+import { SOUNDS_FILE } from './sound-file.js'
+import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
+import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
@@ -82,8 +86,13 @@ const EFFECT = {
   scanPlugins: 47,
   pluginWindow: 48,
   findBeats: 112,
+  hearBeats: 113,
+  adaptBeats: 114,
   pluginSettings: 195,
   pluginTexts: 196,
+  syncOff: 95,
+  syncOn: 96,
+  syncApply: 97,
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
@@ -114,6 +123,9 @@ const EFFECT = {
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
+  match: 165,
+  listenMatch: 166,
+  matchControl: 167,
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
@@ -133,6 +145,8 @@ const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
+// Edits that never pause for that long, such as a drag, are saved this long after the first.
+const SAVE_WITHIN_MS = 1500
 const LINE_PIXELS = 24
 // The 24-bit stereo files `bounce` makes, and the most frames `bl_measure_audio` takes.
 const WAV_HEADER = 44
@@ -164,6 +178,10 @@ let ui = null
 let revision = 0n
 let planFrame = 0
 let saveTimer = 0
+let saveBy = 0
+// The revision of the project that is stored, and how much other work has begun and is not yet stored.
+let storedRevision = 0n
+let working = 0
 // The project file to open once the app agrees, and a token while its contents replace the stored project.
 let projectFile = null
 let opening = null
@@ -176,6 +194,8 @@ let forceWhole = false
 let updateText = ''
 let switchVersion
 let songPlaying = false
+// The recording that runs. Declared here because timers ask for it while the editor still starts.
+let take = null
 let previewPlaying = false
 // Recordings on their way into storage.
 let storing = 0
@@ -228,6 +248,19 @@ function inform(text) {
     lines.delete(text)
     drawNotice()
   }, 15_000))
+}
+// What is wrong with the devices, one sentence for each `part`. An empty one takes it back.
+const troubles = new Map()
+function trouble(part, text, passing = false) {
+  takeBack(troubles.get(part))
+  troubles.set(part, text)
+  if (text) (passing ? inform : show)(text)
+}
+function takeBack(text) {
+  if (!lines.delete(text)) return
+  clearTimeout(brief.get(text))
+  brief.delete(text)
+  drawNotice()
 }
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
@@ -313,7 +346,7 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
@@ -324,6 +357,7 @@ const audio = createAudio({
     sendHostState()
   },
   onEngineError: error => problems.notice('engine', error),
+  onRenew: renewed,
 })
 const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
 
@@ -386,7 +420,7 @@ function storageProblem(error) {
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
-const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
@@ -402,15 +436,34 @@ const finish = createFinish({
   report: show,
   download,
 })
+const matcher = createMatch({
+  context: audio.context,
+  sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
+  readPlan: finishedPlan,
+  send: sendMatch,
+  position: () => songPosition,
+  pickFile: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+    input.onchange = () => resolve(input.files?.[0] ?? null)
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  decodeAudio: (bytes, name) => audio.decode(new Blob([bytes], { name })),
+  report: show,
+})
 const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
     fresh: () => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_sounds_audio(ui.handle, ptr, length)),
-    load(json, add) {
-      const taken = lend(ui.exports, [json], (ptr, length) => ui.exports.app_sounds_load(ui.handle, ptr, length, add))
+    load: (json) => giveSounds('app_sounds_load', json),
+    open: (json) => giveSounds('app_sounds_open', json),
+    chosen: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds_chosen(ui.handle, ptr, length)),
+    plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sounds_hear(ui.handle, ptr, length)),
+    heard() {
+      ui.exports.app_sounds_heard(ui.handle)
       ui.wake()
-      return !!taken
     },
+    same: (id, known) => ui.exports.app_sounds_same(ui.handle, id, known),
   },
   recording: (id) => store.sample(id),
   song: (id) => songRecordings((json, pairs) => lend(ui.exports, [Uint32Array.from(pairs.flat())], (...args) => ui.exports.app_sound_place(ui.handle, id, ...args))),
@@ -418,12 +471,16 @@ const mySounds = createMySounds({
   status,
   report: show,
   download,
+  make: renderPart,
+  rate: () => audio.sampleRate(),
+  preview: () => audio.preview,
+  select: selectPreview,
 })
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
-  make: async (job, transfer) => ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+  make: renderPart,
   ready: async () => {
     syncPlugins()
     await pluginTracks.settled()
@@ -436,10 +493,13 @@ const freezer = createFreezer({
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
 let liveCompanion
+let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
+  now: () => audio.context().currentTime,
+  keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
@@ -456,6 +516,7 @@ const livePlay = createLivePlay({
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
   },
+  onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
   onDevices(names) {
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
@@ -468,20 +529,66 @@ const output = createOutput({
   settings,
   onChange: sendOutputs,
   report: show,
+  missing: (text) => trouble('output', text),
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
+const session = createSession()
+const syncPanel = createSyncPanel({
+  settings,
+  audio,
+  getUi: () => ui,
+  report: show,
+})
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  syncPanel.dispose()
   problems.playing(false)
   saveBeforeLeaving()
+  if (store.writable()) session.close()
   if (event.persisted) return
   pageClosed = true
   problems.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
 })
-navigator.mediaDevices?.addEventListener('devicechange', () => problems.playing(false))
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  problems.playing(false)
+  audio.resume()
+  if (ui) settle(reopenInput())
+})
+watchSound({
+  context: () => audio.opened(),
+  active: () => songPlaying || !!take,
+  onQuiet() {
+    // This is said here, in one sentence and without a dialog.
+    problems.playing(false)
+    trouble('sound', 'The sound stands still. Bloodline is waiting for the audio device. If it stays silent, click the page.')
+    // The playhead waits too. A take ends only if it goes on like this.
+    if (!take) ui?.exports.app_transport(ui.handle, songPosition, false)
+    ui?.wake()
+  },
+  onStuck: () => recorder?.interrupt('Recording stopped because the audio device stopped.'),
+  renew: audio.renew,
+  onSlept() {
+    livePlay.releaseAll()
+    if (!songPlaying && !take) return
+    trouble('sound', SLEPT, true)
+    recorder?.interrupt('Recording stopped because the computer slept.')
+    audio.stop()
+    ui?.exports.app_transport(ui.handle, songPosition, false)
+    ui?.wake()
+  },
+  onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
+})
+// The browser asks only when the page says so.
+addEventListener('beforeunload', (event) => {
+  if (appFailed || !ui) return
+  const lost = take || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  if (!lost) return
+  saveNow()
+  event.preventDefault()
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     problems.playing(false)
@@ -504,7 +611,7 @@ try {
   ui = opened
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
-    show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
+    show(`The saved project could not be opened. ${whyRefused(saved, projectJson(opened.handle))} It is kept, but changes are not saved until you start a new project.`)
   } else if (saved) {
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
@@ -527,6 +634,7 @@ try {
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
   settle(resumeMidi())
+  settle(syncPanel.resume())
   settle(mySounds.start())
   available()
     .then((formats) => {
@@ -536,13 +644,18 @@ try {
       ui.wake()
     })
     .catch(() => {})
-  enqueue(rescueRecording)
+  storedRevision = opened.exports.app_revision(opened.handle)
+  if (store.writable()) session.open()
+  enqueue(recover)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
 }
 
 if (openingError) storageProblem(openingError)
+
+// The effects on notes that the audio engine knows, as text.
+let noteEffects = ''
 
 /** Runs after every step of the interface. */
 function onFrame() {
@@ -557,7 +670,8 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (appFailed) return
-  if (builtin.onPreview(id, seconds, playing)) return
+  if (mySounds.onPreview(id, playing)) return
+  if (beats.onPreview(id, seconds, playing) || builtin.onPreview(id, seconds, playing)) return
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   previewPlaying = playing
   refreshReload()
@@ -566,7 +680,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 function update() {
@@ -574,7 +688,10 @@ function update() {
   selectPreview()
   spectrum(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  livePlay.setTrack(ui.exports.app_live_track(ui.handle))
+  const track = ui.exports.app_live_track(ui.handle)
+  // The notes on the track before end first, through its own effects.
+  livePlay.setTrack(track)
+  changeNotes(track)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
   problems.step('edit')
@@ -587,10 +704,20 @@ function update() {
     syncPlugins()
     audio.planChanged()
   })
+  if (!saveTimer) saveBy = performance.now() + SAVE_WITHIN_MS
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
+  saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
+}
+
+/** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
+function changeNotes(track) {
+  const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
+  const key = words.length ? `${track}:${words}` : ''
+  if (key === noteEffects) return
+  noteEffects = key
+  audio.noteEffects(track, words)
 }
 
 function perform(effect, argument) {
@@ -620,6 +747,10 @@ function perform(effect, argument) {
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      if (liveTake.active() && !take) {
+        // The app has placed the notes already.
+        saveNow(true).then((ok) => ok && store.rescue.end())
+      }
       liveTake.end()
       return keepTake()
     case EFFECT.input:
@@ -713,10 +844,12 @@ function perform(effect, argument) {
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
-    case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
+    case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
-    case EFFECT.findBeats: return findBeats(argument)
+    case EFFECT.findBeats: return beats.find(argument)
+    case EFFECT.hearBeats: return beats.hear(argument)
+    case EFFECT.adaptBeats: return beats.adapt(argument)
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
@@ -735,6 +868,12 @@ function perform(effect, argument) {
     case EFFECT.listenFinished:
     case EFFECT.finishedFile:
       return finish.perform(effect, argument)
+    case EFFECT.match:
+      saveNow()
+      return matcher.perform(effect, argument)
+    case EFFECT.listenMatch:
+    case EFFECT.matchControl:
+      return matcher.perform(effect, argument)
     case EFFECT.trackFile:
       return argument ? projectPicker.click() : sendTracks()
     case EFFECT.tryTracks:
@@ -775,6 +914,12 @@ function perform(effect, argument) {
     case EFFECT.pluginTexts:
       // The device, and above it the place of the setting in the list.
       return pluginTracks.word(argument % 2 ** 31, Math.floor(argument / 2 ** 31))
+    case EFFECT.syncOff:
+      return syncPanel.disable()
+    case EFFECT.syncOn:
+      return settle(syncPanel.enable())
+    case EFFECT.syncApply:
+      return syncPanel.applyConfig()
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
@@ -814,6 +959,20 @@ async function resumeMidi() {
   if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
+const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there.'
+const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there.'
+
+/** There is a new output. The recorder belongs to the old one. */
+function renewed() {
+  recorder?.interrupt('Recording stopped because the audio device stopped.')
+  recorder?.close()
+  recorder = null
+  songPlaying = false
+  trouble('sound', AGAIN, true)
+  settle(output.refresh())
+  if (inputWanted) settle(openInput(inputWanted))
+}
+
 function sendOutputs({ state, chosen, names }) {
   if (!ui || appFailed) return
   const { exports, handle } = ui
@@ -832,6 +991,12 @@ function sendCompanion({ state, count = 0, text = '' }) {
 function sendFinish(state, values, text = '') {
   const { exports, handle } = ui
   lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_finish(handle, state, ...slices))
+  ui.wake()
+}
+
+function sendMatch(state, values, text = '') {
+  const { exports, handle } = ui
+  lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_match(handle, state, ...slices))
   ui.wake()
 }
 
@@ -900,9 +1065,12 @@ function stretchCalls() {
 }
 
 function useCompanion(companion, list = []) {
+  const had = liveCompanion
   liveCompanion = companion
   pluginTracks.use(companion, list)
   if (!ui) return
+  if (companion) trouble('companion', '')
+  else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
@@ -995,7 +1163,8 @@ async function keepStorage() {
 
 /** Imports, exports and the demo take a while and run one after another. */
 function enqueue(job) {
-  jobs = settle(jobs.then(job))
+  working++
+  jobs = settle(jobs.then(job)).then(() => working--)
 }
 
 function readPlan(material = 0) {
@@ -1024,6 +1193,8 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || opening || !store.writable()) return
   const { exports, handle } = ui
+  const json = projectJson(handle)
+  if (json.length) store.leave(json)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
@@ -1038,6 +1209,7 @@ async function saveNow(force = false) {
   saveTimer = 0
   problems.step('save')
   let json
+  const saving = ui.exports.app_revision(ui.handle)
   try {
     json = projectJson(ui.handle)
   } catch (error) {
@@ -1050,6 +1222,10 @@ async function saveNow(force = false) {
   const ok = await store.saveProject(json)
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
+  if (ok) {
+    storedRevision = saving
+    if (!pageClosed) session.open()
+  }
   if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
   return ok
 }
@@ -1150,12 +1326,15 @@ const INPUT = { closed: 0, open: 1, refused: 2 }
 const CHANNELS = [null, 1, 2, 'stereo']
 const INPUT_KEY = 'bloodline.input'
 let recorder = null
+let lastProblem = ''
 let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
+// The channels that the app asked for, and what was said when they went away by themselves.
+let inputWanted = 0
+let inputLost = ''
 let countIn = 4
-let take = null
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
 let takeNotes = 0
 // Where the loop ends that the next take goes round, in seconds; null if it does not.
@@ -1191,6 +1370,7 @@ function onLevel(peaks) {
 }
 
 function onRecordingProblem(text, ended, passing) {
+  lastProblem = text
   if (passing) inform(text)
   else show(text)
   if (!ended) return
@@ -1200,11 +1380,17 @@ function onRecordingProblem(text, ended, passing) {
 
 /** Opens the chosen input, or closes it for 0. */
 async function openInput(channels) {
+  inputWanted = channels
+  inputLost = ''
   const mine = ++inputRequest
   if (!channels) return recorder?.close()
   let state = INPUT.refused
   try {
-    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput })
+    recorder ??= createRecorder({
+      context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
+      onSolved: takeBack,
+      onLost: () => (inputLost = lastProblem),
+    })
     const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
     inputName = label
     state = INPUT.open
@@ -1221,6 +1407,17 @@ async function openInput(channels) {
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
   inputState(state)
+}
+
+/** Opens the input again that went away by itself, once it is back. */
+async function reopenInput() {
+  const said = inputLost
+  if (!said || take) return
+  const found = (await recorder.inputs()).map((one) => one.id)
+  const { id } = inputSettings()
+  if (inputLost !== said || take || !(id ? found.includes(id) : found.length)) return
+  await openInput(inputWanted)
+  if (recorder?.opened()) takeBack(said)
 }
 
 /** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
@@ -1255,8 +1452,11 @@ function record(at) {
   takeNotes = 0
   loopEnd = null
   const count = () => audio.count(at, countIn)
+  const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
-    liveTake.begin(count()).catch((error) => {
+    const counted = count()
+    counted.then(({ frame }) => frame >= 0 && store.rescue.begin({ at, track, loop }), () => {})
+    liveTake.begin(counted).catch((error) => {
       show(error.message)
       audio.stop()
       liveTake.end()
@@ -1273,7 +1473,7 @@ function record(at) {
   try {
     take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
       loop,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at }), piece: store.rescue.piece },
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track }), piece: store.rescue.piece },
     })
     refreshReload()
   } catch (error) {
@@ -1292,6 +1492,7 @@ function endTake(id, { offset, pass, takes, take: chosen } = { offset: 0, pass: 
   refreshReload()
   const placed = ui.exports.app_take(ui.handle, id, offset, pass, takes, chosen)
   ui.wake()
+  settle(reopenInput())
   return placed
 }
 
@@ -1333,26 +1534,50 @@ async function keepRecording(id, sample) {
   if (await saveNow(true)) store.rescue.end()
 }
 
-/** Brings back a recording that a crash or a reload cut off, on a track of its own. */
-async function rescueRecording() {
-  const { rate, played, loop, at, from, channels } = (await store.rescue.read()) ?? {}
-  if (!channels) return
-  const found = findTakes({ from, end: from + channels[0].length, played, loop, rate })
-  if (played >= from + channels[0].length) return store.rescue.end()
-  // The last round of a loop is filled up with silence.
-  const sound = channels.map((data) => {
-    const whole = new Float32Array(found.end - from)
-    whole.set(data.subarray(0, whole.length))
-    return whole
-  })
+/** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
+async function recover() {
+  const { rate, played, loop, at, from, channels, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const last = channels ? from + channels[0].length : 0
+  const sounds = channels && played < last
+  if (!sounds && !notes.length) {
+    if (at !== undefined) store.rescue.end()
+    if (saved && session.lost && store.writable()) {
+      const time = new Date(session.lost).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      inform(`Bloodline closed unexpectedly, and your song is back as it was at ${time}.`)
+    }
+    return
+  }
+  const back = []
   try {
-    const id = await importSample('Rescued recording', { rate, channels: sound })
-    if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
-      ui.exports.app_import_cancel(ui.handle, id)
-      throw Error('there is no room for it in the project')
+    let id = 0
+    let sound = null
+    if (sounds) {
+      const found = findTakes({ from, end: last, played, loop, rate })
+      // The last round of a loop is filled up with silence.
+      sound = channels.map((data) => {
+        const whole = new Float32Array(found.end - from)
+        whole.set(data.subarray(0, whole.length))
+        return whole
+      })
+      id = await importSample('Rescued recording', { rate, channels: sound })
+      if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
+        ui.exports.app_import_cancel(ui.handle, id)
+        throw Error('there is no room for it in the project')
+      }
+      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound`)
+    }
+    if (notes.length) {
+      const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
+      const whole = Math.max(sounds ? (last - played) / rate : 0, notes.at(-1).seconds)
+      const placed = lend(ui.exports, [events], (ptr, length) =>
+        ui.exports.app_rescue_notes(ui.handle, track, at, whole, loop ? 1 : 0, ptr, length))
+      if (placed) back.push('the notes you played')
+      else if (!sounds) return store.rescue.end()
     }
     ui.wake()
-    await keepRecording(id, { rate, channels: sound })
+    inform(`Your recording was cut off, and ${back.join(' and ')} are back in the song.`)
+    if (id) await keepRecording(id, { rate, channels: sound })
+    else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     show(`A recording that was cut off could not be brought back: ${error.message}.`)
@@ -1698,6 +1923,16 @@ async function findTempo({ rate, channels }) {
 }
 
 /** Starts a worker for one question and returns its answer. */
+async function renderPart(job, transfer) {
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+}
+
+function giveSounds(name, json) {
+  const taken = lend(ui.exports, [json], (ptr, length) => ui.exports[name](ui.handle, ptr, length))
+  ui.wake()
+  return !!taken
+}
+
 async function ask(url, question, transfer = []) {
   const worker = new Worker(url, { type: 'module' })
   const detach = problems.worker(worker)
@@ -1835,7 +2070,7 @@ async function openProjectFile(file) {
       throw Error(`${file.name} was not opened. ${error.message}`)
     })
     const json = withHiddenApp((app) => loadInto(app, unpacked.json) && projectJson(app))
-    if (!json) throw Error(`${file.name} was not opened. It is damaged, or made by a different version of Bloodline.`)
+    if (!json) throw Error(`${file.name} was not opened. ${whyRefused(unpacked.json, withHiddenApp(projectJson))}`)
     const ids = [...savedSampleIds(json)]
     const samples = new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)]))
     saveNow()
@@ -1855,6 +2090,8 @@ async function openProjectFile(file) {
     // engine would not get its audio back.
     loadInto(ui.handle, withHiddenApp(projectJson))
     loadInto(ui.handle, json)
+    // Before the engine asks for the stretched audio that the song names, which no file holds.
+    stretches.sync()
     ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
     const missing = ids.length - samples.size
     if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
@@ -2271,16 +2508,18 @@ async function restore(id) {
   try {
     audio.stop()
     audio.seek(0)
+    beats.adapt(-1)
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()
     audio.dropSamples()
     if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
-    revision = ui.exports.app_revision(ui.handle)
+    revision = storedRevision = ui.exports.app_revision(ui.handle)
   } finally {
     restoring = false
     forceWhole = true
+    stretches.sync()
     syncPlugins()
     audio.planChanged()
     ui.wake()

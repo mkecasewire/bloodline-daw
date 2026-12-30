@@ -6,7 +6,7 @@ const BLOCK = 1 << 19
 // Blocks copied between pauses when a recording is put together.
 const BLOCKS_PER_SLICE = 4
 // How much of a recording is handed over at a time for safe keeping.
-const PIECE_SECONDS = 4
+const PIECE_SECONDS = 0.5
 // Rounds of a loop: the most a clip can have, and the shortest last one that counts.
 const MAX_TAKES = 999
 const LEAST_TAKE_SECONDS = 0.25
@@ -304,10 +304,11 @@ export function findDelay(channels, rate) {
  * `context` is the running AudioContext; all times are in its `currentTime`. `onLevel(peaks)` hears the peak of each
  * channel about 30 times a second while an input is open. `onProblem(text, ended, passing)` tells the user about problems;
  * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
+ * `onSolved(text)` hears that a problem is over, and `onLost()` that the input went away by itself.
  * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
  * anything done to it on the way there.
  */
-export function createRecorder({ context, onLevel, onProblem, listen = (node) => node.connect(context.destination) }) {
+export function createRecorder({ context, onLevel, onProblem, onSolved = () => {}, onLost = () => {}, listen = (node) => node.connect(context.destination) }) {
   const rate = context.sampleRate
   let worklet = null
   // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
@@ -410,6 +411,7 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     track.onmute = () => {
       if (recording()) onProblem(MUTED, false)
     }
+    track.onunmute = () => onSolved(MUTED)
     return opened
   }
 
@@ -419,6 +421,7 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
     close()
+    onLost()
   }
 
   function close() {
@@ -612,6 +615,9 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
      */
     open: (deviceId = '', use = 'mono') => open(deviceId, use),
 
+    /** Whether an input is open. */
+    opened: () => !!input,
+
     /** Lets go of the input. A recording in progress ends, and `stop` still returns it. */
     close,
 
@@ -639,6 +645,9 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
 
     /** Whether sound is being recorded or waiting for its start time. */
     recording,
+
+    /** Ends a recording because the sound is gone, for the reason `text`. `stop` returns what there is. */
+    interrupt,
 
     /** Lets the input be heard, where `listen` sends it. Off at first: a microphone near speakers howls. */
     monitor(on) {

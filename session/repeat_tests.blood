@@ -19,10 +19,10 @@ test "500 repeats stay within one frame with and without whole-beat correction" 
         for i in 0..made.len() {
             let .Some(c) = s.clip(made[i]) else { fail NotFound {} }
             let expected = start + (i + 1).to_f64() * step
-            assert beats_to_seconds(c.start - expected, bpm).abs() * 192000.0 < 1.0
+            assert beats_to_seconds(c.start - expected, Tempo.steady(bpm)).abs() * 192000.0 < 1.0
             // The next paste cuts any excess. Only the last copy can ring past the next beat.
             let span = if i + 1 == made.len() { length } else { std.f64.min(length, step) }
-            assert (c.end(bpm) - c.start - span).abs() < 1.0e-9
+            assert (c.end(Tempo.steady(bpm)) - c.start - span).abs() < 1.0e-9
         }
         assert s.undo() && s.project() == before
     }

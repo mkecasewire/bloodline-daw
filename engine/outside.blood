@@ -155,7 +155,7 @@ fn Engine.run_front(mut e: Engine, slot: u64, c: Chain, covered: bool, clock: Ef
         if e.current.plan.devices[i].kind != OUTSIDE { continue }
         if from < i {
             // Never asleep, for the rest of the way goes on without the engine.
-            let _ = run_chain(mut Chain { first: from, limit: i, asleep: false }, e.current.slots, mut e.units, rest, clock,
+            let _ = run_chain(mut Chain { first: from, limit: i, asleep: false }, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
                               e.current.keys, e.current.key_of, e.current.late,
                               mut e.current.buses[slot].left[0..n], mut e.current.buses[slot].right[0..n])
         }

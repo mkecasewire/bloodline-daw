@@ -78,7 +78,7 @@ pub fn draw_parts(mut v: ui.View<Msg>, m: Model, names: [(u64, f64, f64)]) {
             if typing && m.edit is .Some(e) { edit_field(mut v, e, "Name of the part", EDIT_W, 21.0); return }
             let clear = invisible(mut v)
             v.button_box("name", x.name, px(to - left), px(NAME_H), clear, Msg.Edit { what: .Part { id } })
-            v.describe(0, "Part of the song at ${ruler_label(x.beat, p.beats_per_bar)}. Enter renames it, Delete removes it.")
+            v.describe(0, "Part of the song at ${ruler_label(x.beat, m.bars())}. Enter renames it, Delete removes it.")
             v.on_key(.Delete, ui.Mods {}, Msg.Part { msg: .Delete { id } })
             v.on_input(|move e| { pointer(m, e, .Ruler) })
         }
@@ -88,7 +88,7 @@ pub fn draw_parts(mut v: ui.View<Msg>, m: Model, names: [(u64, f64, f64)]) {
 /// What the status bar says about a name on the ruler.
 pub fn Model.part_hint(m: Model, id: u32) -> str {
     let .Some(x) = m.song.marker(id) else { return "" }
-    "${x.name}, at ${ruler_label(x.beat, m.song.project().beats_per_bar)}. Click to go there, drag to move it, double-click to rename. Double-click beside it to loop the part."
+    "${x.name}, at ${ruler_label(x.beat, m.bars())}. Click to go there, drag to move it, double-click to rename. Double-click beside it to loop the part."
 }
 
 /// Does what a key or a menu asks for.
@@ -122,7 +122,7 @@ pub fn Model.go_to_part(mut m: Model, id: u32) {
 
 priv fn step_part(mut m: Model, next: bool) {
     let at = if m.clock.playing { m.playhead() } else { m.marker }
-    let slack = if m.clock.playing && !next { std.f64.max(0.001, session.seconds_to_beats(PART_BACK_S, m.bpm())) } else { 0.001 }
+    let slack = if m.clock.playing && !next { std.f64.max(0.001, at - m.bpm().after(at, -PART_BACK_S)) } else { 0.001 }
     let to: Option<f64> = .None
     for x in m.song.project().markers {
         if next && x.beat > at + slack { to = .Some(x.beat); break }
@@ -192,9 +192,10 @@ pub fn Model.part_context(mut m: Model, x: f64, y: f64) {
 pub fn ruler_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
     let w = 200.0
     let part = part_around(m, m.marker)
-    panel(mut v, m, x, LANES_Y, w, (if part.is_some() { 2.0 } else { 1.0 }) * ITEM_H) { mut v =>
+    panel(mut v, m, x, LANES_Y, w, (if part.is_some() { 3.0 } else { 2.0 }) * ITEM_H) { mut v =>
         shortcut_item(mut v, "Name this part", "Shift+M", w, Msg.Part { msg: .Add })
         if part.is_some() { item(mut v, "loop", "Loop this part", w, false, Msg.Part { msg: .Loop { beat: .None } }) }
+        item(mut v, "time", "Tempo and time signature…", w, false, Msg.Time { msg: .Open })
     }
 }
 

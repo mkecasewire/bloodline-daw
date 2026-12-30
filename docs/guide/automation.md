@@ -98,6 +98,17 @@ itself**. It swings up and down in time with the song, without a lane. In the pa
 - **Length:** how long one round takes, from a sixteenth note to eight bars. For **Random**, how
   long each value stays.
 - **Amount:** how far it goes to either side.
+- **Drawn:** click in the drawing to add a point and drag it. Double-click a point to remove it. Points
+  hold on to sixteenths of the round. Hold **Alt** to place them freely.
+- **Follow track:** the setting moves with the loudness of a track you choose, for example a filter
+  that opens with the drums. **Attack** and **Release** say how fast it comes and goes. An amount
+  with a minus moves it down. The track still counts while it is muted.
+- **Start with each note:** offered for settings of an instrument that every note has for itself,
+  such as the cutoff of the synth. Each note then begins its own round.
+
+To move another setting the same way, right-click this one and choose **Copy motion**, then
+right-click the other and choose **Paste motion**. **Save sound…** keeps the motions of an effect or
+instrument, except for those that follow a track.
 
 The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click

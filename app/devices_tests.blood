@@ -275,3 +275,23 @@ test "a vocoder asks for the track with the voice, and has sounds and named chor
     press_on(mut r, "Suspended", 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.VOC_BUILT_IN.to_u64()] == 1.0 && d.params[catalog.VOC_CHORD.to_u64()] == 2.0
 }
+
+test "a scale goes in front, and one of one's own begins with the notes of the scale before it" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    add_named(mut r, "Notes: Scale")
+    assert kinds(r) == [catalog.NOTE_SCALE, catalog.DELAY]
+    let id = edited(r)
+    assert r.controls("C plays").is_empty()
+    let _ = r.m.song.set_device_param(id, catalog.SCALE_TONIC, 9.0)
+    press_on(mut r, "Scale", r.controls("Scale").len() - 1)
+    press_on(mut r, "Own notes", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SCALE_MAP.to_u64()..] == notefx.scale_map(0)
+    assert r.controls("A plays").len() == 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(e) && e.params[1] == 0.0
+    // Effects on notes have no lanes, and Main has no notes.
+    assert r.m.note_kinds() == 1
+    press_on(mut r, "Effects of Main", 0)
+    assert r.m.note_kinds() == 0
+}

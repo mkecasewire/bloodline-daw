@@ -189,7 +189,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
             let count = m.sound_total(dev)
             let end = std.num.min(first + 10, count)
             let rows = 2 + end - first + (if first > 0 { 1 } else { 0 }) + (if end < count { 1 } else { 0 })
-            let anchor = if !d.instrument { m.w - 222.0 } else if voice_grid(m, kind) { left } else { left + 248.0 }
+            let anchor = if !d.instrument { m.w - 222.0 } else if voice_grid(m, kind) { left } else if kind == catalog.SAMPLED { left + 172.0 } else { left + 248.0 }
             panel(mut v, m, anchor, y, 210.0, rows.to_f64() * ITEM_H) { mut v =>
                 if first > 0 { item(mut v, "earlier", "Earlier sounds", 210.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: first - 10 } } }) }
                 for index in first..end { v.col_ix(index.to_u64(), ui.Box {}) { mut v =>

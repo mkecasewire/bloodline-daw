@@ -43,7 +43,7 @@ priv fn LaneRig.new() -> LaneRig { LaneRig.with(.Pan, [lane_point(4.0, 0.0), lan
 priv fn LaneRig.with(knob: LaneKnob, xs: [session.Point]) -> LaneRig {
     let home = ui.Id.root().child("desk").child("both")
     let lane = AutoLane.new(7, home.child("paper"), home.child("side"), "Track / Pan", knob, 0.0)
-    lane.place(PAPER_W, LANE_BEAT, 0.0, 4, 1.0, 2.0)
+    lane.place(PAPER_W, LANE_BEAT, 0.0, session.Lines { grid: .Quarter, meter: session.Meter.steady(4) }, 2.0)
     assert lane.show(xs)
     let r = LaneRig { d: LaneDesk { lane, now: xs.to_vec(), past: [] }, s: ui.web.Surface.open<Msg>((PAPER_W + HEADS_W).to_f32(), DESK_H.to_f32(), false), t: 0 }
     r.send(0, 0, 0.0, 0.0)
@@ -370,7 +370,7 @@ test "5,000 points stay whole, and are drawn with few shapes" {
     let xs = [lane_point(i.to_f64() / 4.0, std.f64.sin(i.to_f64() * 0.7) * 0.9) for i in 0..5000]
     let r = LaneRig.with(.Pan, xs)
     for (zoom, left) in [(0.64f64, 0.0f64), (25.0, 600.0), (200.0, 1200.0)] {
-        r.d.lane.place(PAPER_W, zoom, left, 4, 0.25, left)
+        r.d.lane.place(PAPER_W, zoom, left, session.Lines { grid: .Sixteenth, meter: session.Meter.steady(4) }, left)
         let line = curve_line(r.d.lane, .None)
         let shapes = if line.len() > LINE_MAX { columns(line, PAPER_W).len() } else { line.len() }
         assert shapes <= PAPER_W.to_u64() / 2

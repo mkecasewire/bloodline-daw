@@ -101,14 +101,11 @@ priv fn hear_progress(mut m: Model, value: f64) {
     m.stale = true
 }
 
-// The tempo at which seconds of its recording are beats of the song, for a clip that is played faster or slower.
-priv fn own_bpm(c: session.Clip, bpm: f64) -> f64 { bpm / c.speed(bpm) }
-
 // The worker reports seconds from the beginning of the trimmed window. Snap absolute
 // onsets to the song grid, then return them to the note clip's own beat coordinates.
-priv fn heard_rows(data: [f64], c: session.Clip, bpm: f64, step: f64) -> Option<Vec<notes.Note>> {
+priv fn heard_rows(data: [f64], c: session.Clip, bpm: session.Tempo, lines: session.Lines) -> Option<Vec<notes.Note>> {
     if data.len() % 4 != 0 || data.len() / 4 > session.MAX_NOTES { return .None }
-    let beats = session.seconds_to_beats(c.dur, bpm)
+    let beats = c.end(bpm) - c.start
     let out: Vec<notes.Note> = []
     for i in 0..data.len() / 4 {
         let at = data[i * 4]
@@ -118,13 +115,15 @@ priv fn heard_rows(data: [f64], c: session.Clip, bpm: f64, step: f64) -> Option<
         if !(at >= 0.0 && at < c.dur && dur > 0.0 && dur.is_finite()
             && pitch >= 0.0 && pitch <= 127.0 && pitch == std.f64.floor(pitch)
             && velocity >= 1.0 && velocity <= 127.0) { return .None }
-        let start = session.seconds_to_beats(at, bpm)
+        let start = c.beat_at(at, bpm) - c.start
+        let length = c.beat_at(std.f64.min(c.dur, at + dur), bpm) - c.start - start
+        let step = lines.step(c.start + start)
         if step > 0.0 {
-            let snapped = session.snap(c.start + start, step) - c.start
+            let snapped = lines.near(c.start + start) - c.start
             // A start at the end of the window would never sound.
             start = std.f64.max(0.0, if snapped >= beats { snapped - step } else { snapped })
         }
-        let length = std.f64.min(beats - start, session.seconds_to_beats(std.f64.min(c.dur, dur), bpm))
+        length = std.f64.min(beats - start, length)
         if length >= notes.MIN_LENGTH {
             out.push(notes.Note { start, length, pitch: pitch.to_i32(), velocity: velocity / 127.0 })
         }
@@ -141,7 +140,7 @@ priv fn add_heard(mut m: Model, c: session.Clip, xs: [notes.Note]) -> Option<u32
     if parent != 0 && !m.song.set_track_group(id, parent) { return .None }
     if !m.song.reorder_track(id, row + 1) { return .None }
     if m.song.set_instrument(id, if drums { catalog.DRUMS } else { catalog.SYNTH }).is_none() { return .None }
-    m.song.add_note_clip(id, c.name, c.start, session.seconds_to_beats(c.dur, own_bpm(c, m.bpm())), xs)
+    m.song.add_note_clip(id, c.name, c.start, c.end(m.bpm()) - c.start, xs)
 }
 
 priv fn place_heard(mut m: Model, data: [f64]) -> bool {
@@ -149,8 +148,9 @@ priv fn place_heard(mut m: Model, data: [f64]) -> bool {
     if !hearing_current(m) { check_hearing(mut m); return false }
     let .Some(source) = m.song.clip(m.hearing.clip) else { return false }
     let c = source.to_owned()
-    let step: f64 = if !m.hearing.grid { 0.0 } else if m.step() > 0.0 { m.step() } else { 0.25 }
-    let .Some(xs) = heard_rows(data, c, own_bpm(c, m.bpm()), step) else {
+    let lines = m.fine_lines()
+    if !m.hearing.grid { lines.grid = .Off }
+    let .Some(xs) = heard_rows(data, c, m.bpm(), lines) else {
         end_hearing(mut m, "Could not read the detected notes.")
         return false
     }

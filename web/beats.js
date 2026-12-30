@@ -1,52 +1,170 @@
-// Looks for the beats of one clip at a time, for the Beats panel. A new search or a closed panel ends the one before.
+// The host's part of the Beats panel: looks for the beats of one clip at a time, looks again around beats that were set by
+// hand, and plays the clip with clicks on its beats. See "The Beats panel" in docs/architecture.md.
 import { lend, pull } from './wasm.js'
 
 const WORKER = new URL('./beats-worker.js', import.meta.url)
+// The ids of what is heard go down from here: below those of the ideas, above those of the built-in sounds.
+const FIRST_ID = -(2 ** 29)
+const LAST_ID = -(2 ** 30)
+/** The most seconds to hear at once. */
+const LONGEST_S = 120
 
-/** Lets the clip jobs find the tool that makes beats even, and gives back the search: a function of the clip's id. */
-export function connectBeats({ ui, store, jobs, report }) {
+/**
+ * The recording from second `from` on with short clicks: `clicks` holds the second of each and 1 if it begins a bar, else 0.
+ * They are as loud as the recording, and both together stay below its peak.
+ */
+export function withClicks({ rate, channels }, clicks, from) {
+  const at = Math.round(from * rate)
+  const out = channels.map((data) => data.slice(at, at + LONGEST_S * rate))
+  let peak = 0
+  for (const data of out) for (const v of data) peak = Math.max(peak, Math.abs(v))
+  const level = 0.5 * Math.max(0.1, peak)
+  for (const data of out) {
+    for (let i = 0; i < data.length; i++) data[i] *= 0.5
+    for (let k = 0; k < clicks.length; k += 2) {
+      const start = Math.round(clicks[k] * rate) - at
+      if (start < 0) continue
+      const step = 2 * Math.PI * (clicks[k + 1] ? 2000 : 1000) / rate
+      for (let i = 0; i < 0.03 * rate && start + i < data.length; i++) {
+        data[start + i] += level * Math.exp(-i / (0.006 * rate)) * Math.sin(step * i)
+      }
+    }
+  }
+  return { rate, channels: out }
+}
+
+/**
+ * `jobs` learns the tool that makes beats even. `select()` lets the preview player go back to the chosen file. `start` makes
+ * the worker.
+ */
+export function connectBeats({ ui, store, jobs, report, preview, select, start = () => new Worker(WORKER, { type: 'module' }) }) {
   jobs.register('Straighten', WORKER)
   let worker
+  // The clip that the worker has heard, and the number of the search that the app waits for.
+  let known = 0
+  let turn = 0
+  let lastId = FIRST_ID
+  // What the preview player has, and which press it belongs to.
+  let heard = null
+  let press = 0
 
-  return async (clip) => {
+  async function recording(clip) {
+    const { exports: x, handle } = ui()
+    const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+    const audio = sample && await store.sample(sample)
+    if (!audio) throw Error('The recording for this clip is missing.')
+    const from = Math.round(offset * audio.rate)
+    return { rate: audio.rate, channels: audio.channels.map((data) => data.slice(from, from + Math.round(dur * audio.rate))) }
+  }
+
+  function end() {
     worker?.terminate()
-    const mine = worker = new Worker(WORKER, { type: 'module' })
+    worker = undefined
+    known = 0
+    turn++
+  }
+
+  /** Looks for the beats of a clip, from the start or, if the worker knows it already, with what a person has set by now. */
+  async function find(clip) {
+    if (known !== clip) end()
+    const mine = ++turn
     const { exports: x, handle, wake } = ui()
 
     function reply(progress, words = []) {
-      if (worker !== mine) return false
+      if (turn !== mine) return
+      // The app refuses what it no longer waits for. When the panel closes it says so itself.
       const wanted = lend(x, [Float64Array.from(words)], (ptr, n) => x.app_beats(handle, clip, progress, ptr, n))
-      if (!wanted || progress === 1) stop()
       wake()
       return wanted
     }
-    function stop() {
-      mine.terminate()
-      if (worker === mine) worker = undefined
-    }
     function fail(message) {
+      if (turn !== mine) return
       if (reply(-1)) report(message)
-      stop()
+      end()
     }
 
-    mine.onerror = (event) => fail(event.message || 'The search for beats failed')
-    mine.onmessage = ({ data }) => {
-      if (data.error) fail(data.error)
-      else if (data.words) {
-        if (worker === mine && !reply(1, data.words)) stop()
-      } else reply(Math.min(0.99, data.progress))
-    }
+    const hints = pull(x, Float64Array, (ptr, n) => x.app_beats_hints(handle, ptr, n))
     try {
-      const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
-      const audio = sample && await store.sample(sample)
-      if (worker !== mine) return
-      if (!audio) throw Error('The recording for this clip is missing.')
-      const { rate, channels } = audio
-      const from = Math.round(offset * rate)
-      const parts = channels.map((data) => data.slice(from, from + Math.round(dur * rate)))
-      mine.postMessage({ rate, channels: parts, bar: x.app_beats_bar(handle) }, parts.map((data) => data.buffer))
+      if (known !== clip) {
+        worker = start()
+        known = clip
+        const fresh = worker
+        const { rate, channels } = await recording(clip)
+        // The panel was closed, or another one opened, meanwhile.
+        if (worker !== fresh) return
+        fresh.postMessage({ rate, channels }, channels.map((data) => data.buffer))
+      }
+      worker.onerror = (event) => fail(event.message || 'The search for beats failed')
+      worker.onmessage = ({ data }) => {
+        if (data.error) fail(data.error)
+        else if (data.words) data.turn === mine && reply(1, data.words)
+        else reply(Math.min(0.99, data.progress))
+      }
+      worker.postMessage({ hints, turn: mine })
     } catch (error) {
       fail(error.message)
     }
+  }
+
+  function tell(seconds) {
+    const { exports: x, handle, wake } = ui()
+    x.app_beats_heard(handle, seconds)
+    wake()
+  }
+
+  function hush() {
+    press++
+    if (!heard) return
+    heard = null
+    preview().stop()
+    select()
+  }
+
+  /** Plays the panel's clip from second `from` on, with its clicks. */
+  async function hear(clip, from) {
+    hush()
+    const mine = press
+    try {
+      const audio = await recording(clip)
+      if (mine !== press) return
+      const { exports: x, handle } = ui()
+      const clicks = pull(x, Float64Array, (ptr, n) => x.app_beats_clicks(handle, ptr, n))
+      heard = { ...withClicks(audio, clicks, from), id: --lastId, from }
+      preview().select(heard.id)
+      preview().play()
+    } catch (error) {
+      if (mine !== press) return
+      hush()
+      tell(-1)
+      report(error.message)
+    }
+  }
+
+  let clip = 0
+  return {
+    find(id) {
+      clip = id
+      return find(id)
+    },
+    /** Looks again around the beats that were set, or ends everything for −1. */
+    adapt(id) {
+      if (id > 0) return find(id)
+      hush()
+      end()
+    },
+    /** Plays the clip from this second on, or stops for a negative one. */
+    hear: (seconds) => (seconds < 0 ? hush() : hear(clip, seconds)),
+    /** The id of what is heard for the preview player, or 0. */
+    playing: () => heard?.id ?? 0,
+    sample: (id) => (heard?.id === id ? heard : undefined),
+    /** Takes what the preview player reports. False if the sound is not one of these. */
+    onPreview(id, seconds, playing) {
+      if (id >= FIRST_ID || id <= LAST_ID) return false
+      if (heard?.id !== id) return true
+      const { from } = heard
+      if (!playing) heard = null
+      tell(playing ? from + seconds : -1)
+      return true
+    },
   }
 }

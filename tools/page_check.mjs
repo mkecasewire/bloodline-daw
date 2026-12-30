@@ -19,9 +19,14 @@ async function healthy(page) {
 async function until(page, expected, probe) {
   const end = Date.now() + 30000
   do {
-    await healthy(page)
-    const value = await probe()
-    if (value) return value
+    try {
+      await healthy(page)
+      const value = await probe()
+      if (value) return value
+    } catch (error) {
+      // A question that is on its way while the page reloads gets no answer.
+      if (!/navigated or closed/.test(error.message)) throw error
+    }
     await delay(50)
   } while (Date.now() < end)
   throw Error('Expected ' + expected + ' within 30 seconds')
@@ -50,6 +55,20 @@ async function startup(page) {
   const { rgba } = readPng(await page.picture())
   assert(rgba.some((v, i) => v !== rgba[i % 4]), 'Expected a painted page, got a solid colour')
   assert.equal(await page.run('document.querySelector("#error")?.textContent'), '', 'Expected an empty #error on startup')
+}
+
+// A slow computer: what runs on a timer must not need what the page sets up after the editor has started.
+async function slowStart(page) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const { instantiate } = WebAssembly
+    WebAssembly.instantiate = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      window.startedLate = true
+      return instantiate.apply(WebAssembly, args)
+    }` })
+  await page.send('Page.reload')
+  await until(page, 'the late start', () => page.run('window.startedLate').catch(() => false))
+  await button(page, 'Load the demo song')
 }
 
 export function hasDemoTracks(controls) {
@@ -274,6 +293,7 @@ async function main(args) {
   if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist]')
   const images = await withSite(args[0] ?? 'dist', async url => {
     await check(url, 'startup', startup)
+    await check(url, 'slowStart', slowStart)
     await check(url, 'firstClick', firstClick)
     const tests = { playback, roundTrip, accessibility, pictures }
     const results = await Promise.allSettled(Object.entries(tests).map(([name, test]) => check(url, name, test)))

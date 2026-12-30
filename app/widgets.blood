@@ -219,7 +219,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         block(mut v, 1.0, 17.0, w - 2.0, 4.0, rgb(TROUGH))
         let from = if pan { std.f64.min(at, 0.5) } else { 0.0 }
         let to = if pan { std.f64.max(at, 0.5) } else { at }
-        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), slider_at(knob, x.now), slider_at(knob, x.high), w, 16.0) }
+        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), x.now.map({ move t => slider_at(knob, t) }), slider_at(knob, x.high), w, 16.0) }
         else { block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))

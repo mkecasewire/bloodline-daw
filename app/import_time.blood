@@ -1,0 +1,233 @@
+/// Tempos and time signatures that come from the files of other programs.
+namespace app
+
+// The most by which a tempo that goes in steps may put a beat off its place, in seconds.
+priv const STEP_ERROR_S: f64 = 0.005
+// Points closer than this are a jump. A slide that ends in a jump arrives this much before it, in beats.
+priv const JUMP_BEATS: f64 = 0.002
+priv const ARRIVES_BEFORE: f64 = 0.001
+
+// The tempos of a song made elsewhere.
+priv struct ImportedTempo {
+    points: Vec<session.TempoPoint>
+    // Whether slides became steps, and how far a beat can be off its place then.
+    stepped: bool = false
+    off: f64 = 0.0
+}
+
+// Even tempos between beats whose time is known: as few as keep every one of these beats within `off` seconds of its time.
+// `marks` holds each beat with its second, both rising. The last beat only ends the tempo before it.
+priv fn even_tempos(marks: [(f64, f64)], off: f64) -> Vec<session.TempoPoint> {
+    let out: Vec<session.TempoPoint> = []
+    let from: u64 = 0
+    while from + 1 < marks.len() {
+        let (beat, second) = marks[from]
+        // Seconds in a beat that keep all marks so far within reach.
+        let (low, high) = (0.0f64, std.f64.INFINITY)
+        let to = from + 1
+        for i in from + 1..marks.len() {
+            let long = marks[i].0 - beat
+            let each = (marks[i].1 - second) / long
+            if each >= low && each <= high { to = i }
+            low = std.f64.max(low, each - off / long)
+            high = std.f64.min(high, each + off / long)
+            if low > high { break }
+        }
+        let bpm = 60.0 * (marks[to].0 - beat) / (marks[to].1 - second)
+        out.push(session.TempoPoint { beat, bpm: std.f64.clamp(bpm, session.MIN_BPM, session.MAX_BPM) })
+        from = to
+    }
+    out
+}
+
+// Every whole beat between two points of the tempo, and both ends, each with its second when the first is at `second`.
+priv fn beats_between(a: session.TempoPoint, b: session.TempoPoint, second: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = [(a.beat, second)]
+    let .Some(way) = session.Tempo.new([session.TempoPoint { beat: 0.0, bpm: a.bpm }, session.TempoPoint { beat: b.beat - a.beat, ..b }]) else { return out }
+    if b.ramp {
+        let beat = std.f64.floor(a.beat) + 1.0
+        while beat < b.beat - ARRIVES_BEFORE {
+            if beat > a.beat + ARRIVES_BEFORE { out.push((beat, second + way.between(0.0, beat - a.beat))) }
+            beat += 1.0
+        }
+    }
+    out.push((b.beat, second + way.between(0.0, b.beat - a.beat)))
+    out
+}
+
+// The points of a course as tempos: straight lines are slides, and two points on one beat a jump.
+priv fn tempo_course(course: [ableton.Point]) -> Vec<session.TempoPoint> {
+    let out: Vec<session.TempoPoint> = []
+    for i in 0..course.len() {
+        let (beat, bpm) = (course[i].time, std.f64.clamp(course[i].value, session.MIN_BPM, session.MAX_BPM))
+        if out.is_empty() { out.push(session.TempoPoint { beat: 0.0, bpm }) }
+        let k = out.len() - 1
+        let last = out[k]
+        if beat > session.MAX_BEATS { break }
+        if beat - last.beat > JUMP_BEATS {
+            out.push(session.TempoPoint { beat, bpm, ramp: bpm != last.bpm })
+        } else if last.ramp {
+            out[k].beat = beat - ARRIVES_BEFORE
+            out.push(session.TempoPoint { beat, bpm })
+        } else { out[k].bpm = bpm }
+    }
+    // Without the points that change nothing. One from which a slide leaves counts.
+    let kept: Vec<session.TempoPoint> = []
+    for i in 0..out.len() {
+        let leaves = i + 1 < out.len() && out[i + 1].ramp
+        if kept.is_empty() || leaves || out[i].bpm != kept[kept.len() - 1].bpm { kept.push(out[i]) }
+    }
+    kept
+}
+
+// The tempos of a course. A slide becomes steps where something in `stays`, stretches of the song in beats, needs an even
+// tempo. If there are more tempos than a song can have, all of them are drawn closer together, as little as it takes.
+priv fn import_tempo(course: [ableton.Point], stays: [(f64, f64)]) -> ImportedTempo {
+    let all = tempo_course(course)
+    let made = ImportedTempo { points: [] }
+    for i in 0..all.len() {
+        let p = all[i]
+        if i == 0 { made.points.push(p); continue }
+        let before = all[i - 1]
+        if !p.ramp || !stays.any({ x => x.0 < p.beat && x.1 > before.beat }) { made.points.push(p); continue }
+        let steps = even_tempos(beats_between(before, p, 0.0), STEP_ERROR_S)
+        // The tempo that was there first gives way to the first step.
+        let k = made.points.len() - 1
+        if (made.points[k].beat - before.beat).abs() < NEAR && !made.points[k].ramp { made.points[k].bpm = steps[0].bpm } else {
+            made.points[k].beat -= ARRIVES_BEFORE
+            made.points.push(steps[0])
+        }
+        for x in steps[1..] { made.points.push(x) }
+        made.points.push(session.TempoPoint { beat: p.beat, bpm: p.bpm })
+        made.stepped = true
+        made.off = STEP_ERROR_S
+    }
+    // Where a slide that became steps ended in a jump, the last step lasts until the jump.
+    let kept: Vec<session.TempoPoint> = []
+    for i in 0..made.points.len() {
+        let next = i + 1
+        let brief = i > 0 && next < made.points.len() && !made.points[i].ramp && !made.points[next].ramp && made.points[next].beat - made.points[i].beat < JUMP_BEATS
+        if !brief { kept.push(made.points[i]) }
+    }
+    made.points = kept
+    if made.points.len() <= session.MAX_CHANGES { return made }
+    fewer_tempos(all)
+}
+
+// At most as many even tempos as a song can have, in place of any number of tempos and slides.
+priv fn fewer_tempos(all: [session.TempoPoint]) -> ImportedTempo {
+    let marks: Vec<(f64, f64)> = [(0.0, 0.0)]
+    for i in 1..all.len() {
+        let second = marks[marks.len() - 1].1
+        for x in beats_between(all[i - 1], all[i], second)[1..] { marks.push(x) }
+    }
+    let end = all[all.len() - 1]
+    let off = STEP_ERROR_S
+    loop {
+        let points = even_tempos(marks, off)
+        if points.len() < session.MAX_CHANGES {
+            points.push(session.TempoPoint { beat: end.beat, bpm: end.bpm })
+            return ImportedTempo { points, stepped: true, off }
+        }
+        off *= 2.0
+    }
+}
+
+// The signatures of a song by bar, from the beats they come on, and how many of them had to go to the nearest bar line or do
+// not fit. One that cuts a bar short after whole beats makes that a bar of its own.
+priv fn import_meter(first: u32, changes: [(f64, u32)]) -> (Vec<session.Signature>, u64) {
+    let out: Vec<session.Signature> = [session.Signature { bar: 0, beats: first }]
+    let start: f64 = 0.0
+    let off: u64 = 0
+    for (at, beats) in changes {
+        let last = out[out.len() - 1]
+        let beat = std.f64.max(at, start)
+        if beat > session.MAX_BEATS || out.len() + 2 > session.MAX_CHANGES { off += 1; continue }
+        let bars = std.f64.floor((beat - start) / last.beats.to_f64() + NEAR)
+        let rest = beat - start - bars * last.beats.to_f64()
+        let cut = std.f64.round(rest)
+        if (rest - cut).abs() > ARRIVES_BEFORE {
+            off += 1
+            cut = 0.0
+            bars = std.f64.round((beat - start) / last.beats.to_f64())
+        }
+        start += bars * last.beats.to_f64()
+        let bar = last.bar + bars.to_u32()
+        if cut >= 1.0 {
+            if bars < 1.0 { out.truncate(out.len() - 1) }
+            out.push(session.Signature { bar, beats: cut.to_u32() })
+            start += cut
+            bar += 1
+        } else if bars < 1.0 { out.truncate(out.len() - 1) }
+        out.push(session.Signature { bar, beats })
+    }
+    // Without those that change nothing.
+    let kept: Vec<session.Signature> = []
+    for x in out { if kept.is_empty() || x.beats != kept[kept.len() - 1].beats { kept.push(x) } }
+    (kept, off)
+}
+
+// Gives the song the changes of tempo and signature of a Live set. The clip launcher needs one of each, so where there are
+// clips for both, the arrangement keeps its tempos and the Session View stays behind. Returns whether the launcher can be used.
+fn Builder.time(mut b: Builder, set: ableton.Set) -> bool {
+    if set.tempos.is_empty() && set.signatures.is_empty() { return true }
+    let launched = set.tracks.view_of().any({ t => t.slots.view_of().any({ s => !(s.held is .Nothing) }) })
+    let arranged = set.tracks.view_of().any({ t => !t.clips.is_empty() || !t.note_clips.is_empty() })
+    if launched && (set.tempos.is_empty() || !arranged) {
+        let what = if set.tempos.is_empty() { "time signature" } else if set.signatures.is_empty() { "tempo" } else { "tempo and time signature" }
+        b.report.left_out.push("Changes of the $what, because the launcher, which holds the Session View, needs one for the whole song.")
+        return true
+    }
+    if !set.tempos.is_empty() {
+        let stays: Vec<(f64, f64)> = []
+        for t in set.tracks { for c in t.clips { if c.tempo != 0.0 { stays.push((c.start, c.start + c.dur * c.tempo / 60.0)) } } }
+        let made = import_tempo(set.tempos, stays)
+        if made.stepped {
+            b.report.changed.push("The tempo slides in small steps where stretched clips play, with every beat within ${std.f64.ceil(made.off * 1000.0).to_u64()} ms of its place.")
+        }
+        b.report.came.push("The tempo with its changes: ${made.points.len()}.")
+        b.song.bpm = made.points[0].bpm
+        b.song.tempos = made.points
+        b.tempo = session.Tempo.new(b.song.tempos.clone())
+    }
+    if !set.signatures.is_empty() {
+        let (list, off) = import_meter(set.beats_per_bar, set.signatures)
+        b.report.came.push("The time signature with its changes: ${list.len()}.")
+        if off > 0 { b.report.changed.push("${ableton.count(off, "change")} of the time signature away from a bar line: now on the nearest one.") }
+        b.song.signatures = list
+    }
+    if launched { b.report.left_out.push("The Session View, because the launcher needs one tempo for the whole song, and the tempo of this one changes.") }
+    !launched
+}
+
+// A clip as it lies in a song whose tempo changes. One that follows the tempo is cut where the tempo changes, because each
+// piece is stretched by one speed. Counts the pieces that would have to play too fast or too slow, which are left out.
+priv fn through_changes(c: session.Clip, window: Option<(f64, f64)>, tempo: session.Tempo, mut lost: u64) -> Vec<session.Clip> {
+    if c.tempo == 0.0 {
+        let made = c.clone()
+        if window is .Some((from, to)) {
+            // The seconds of silence before the recording, which were counted at the first tempo.
+            made.start = tempo.after(from, (c.start - from) * 60.0 / tempo.start())
+            made.dur = tempo.between(made.start, to)
+        }
+        return [made]
+    }
+    let end = c.start + c.dur * c.tempo / 60.0
+    let cuts: Vec<f64> = [c.start]
+    for p in tempo.points() { if p.beat > c.start + NEAR && p.beat < end - NEAR && !tempo.holds(cuts[cuts.len() - 1], p.beat + JUMP_BEATS) { cuts.push(p.beat) } }
+    cuts.push(end)
+    let out: Vec<session.Clip> = []
+    for i in 0..cuts.len() - 1 {
+        let (from, to) = (cuts[i], cuts[i + 1])
+        let made = c.clone()
+        made.start = from
+        made.offset = c.offset + (from - c.start) * 60.0 / c.tempo
+        made.dur = if i + 2 == cuts.len() { c.dur - (made.offset - c.offset) } else { (to - from) * 60.0 / c.tempo }
+        if i > 0 { made.fade_in = 0.0 }
+        if i + 2 < cuts.len() { made.fade_out = 0.0 }
+        let speed = tempo.change(from).bpm / c.tempo
+        if speed < session.MIN_SPEED || speed > session.MAX_SPEED { lost += 1; continue }
+        out.push(made)
+    }
+    out
+}

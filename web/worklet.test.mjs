@@ -530,3 +530,20 @@ test('while a cell plays the main track goes through its plugins outside, and th
   p.send({ type: 'closeBus', device: 50 })
   assert.ok(port.closed)
 })
+
+test('keys played by hand go through the effects on notes, and end when those go', () => {
+  // Scale: C major, all keys. 18 settings.
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1)])
+  const press = (p, pitch, on = true) => p.send({ type: 'live', track: 1, pitch, velocity: on ? 0.8 : 0, on })
+  const turned = withSynth()
+  const plain = withSynth()
+  turned.send({ type: 'noteEffects', track: 1, words: scale })
+  // C sharp plays C.
+  press(turned, 61)
+  press(plain, 60)
+  assert.deepEqual(turned.render(20), plain.render(20))
+  // Without the effect the key would never hear of its end.
+  turned.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
+  press(plain, 60, false)
+  assert.deepEqual(turned.render(20), plain.render(20))
+})

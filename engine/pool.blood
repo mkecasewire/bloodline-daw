@@ -168,7 +168,7 @@ priv fn tidy(mut units: Vec<Unit>) {
 
 // Frame position before the chain skips any leading silence.
 @derive(Copy)
-struct EffectClock { frame: u64, rate: f64, bpm: f64, last_wrap: u64, wrapped_at: u64 }
+struct EffectClock { frame: u64, rate: f64, last_wrap: u64, wrapped_at: u64 }
 
 /// The place in the song of what left the timeline `late` frames before frame `at` of this run, perhaps before a loop
 /// went round, and how many frames go on from there.
@@ -183,7 +183,7 @@ fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
 /// Runs a chain in place. False if everything in `left` and `right` is silent because the chain rests.
 /// Falling asleep and waking up happen on the exact frame, so the block size makes no difference.
 priv fn run_chain(
-    mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock,
+    mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock, paces: Vec<Pace>,
     keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
@@ -201,7 +201,7 @@ priv fn run_chain(
         heard = true
         let to = std.num.min(n, at + (rest - c.quiet))
         let last = std.num.max(sound_end(left[at..to], right[at..to], 0.0), keys_end(keys, key_of, c, at, to))
-        let beat = (clock.frame + at).to_f64() * clock.bpm / (60.0 * clock.rate)
+        let (beat, bpm) = beat_at(paces, (clock.frame + at).to_f64(), clock.rate)
         for i in c.first..c.limit {
             let slot = slots[i]
             if slot == NO_UNIT { continue }
@@ -214,11 +214,12 @@ priv fn run_chain(
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
                     let end = from + std.num.min(run, to - from)
-                    units[slot].device.process_at(mut left[from..end], mut right[from..end], frame * clock.bpm / (60.0 * clock.rate), clock.bpm)
+                    let (heard_beat, heard_bpm) = beat_at(paces, frame, clock.rate)
+                    units[slot].device.process_at(mut left[from..end], mut right[from..end], heard_beat, heard_bpm)
                     from = end
                 }
             } else {
-                units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, clock.bpm)
+                units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, bpm)
             }
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
         }
