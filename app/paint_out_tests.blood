@@ -1,0 +1,138 @@
+/// Drives "Remove a sound…" with real events. The test plays the host's part.
+namespace app
+
+@derive(std.Json)
+priv struct PaintStepAsked { partials: f64, gain: f64, points: Vec<f64> }
+@derive(std.Json)
+priv struct PaintAsked { name: str, hear: Vec<f64>, steps: Vec<PaintStepAsked> }
+@derive(std.Json)
+priv struct PaintRequest { tool: str, clip: u32, settings: PaintAsked }
+
+priv fn paint_steps(r: Rig) -> Vec<PaintStepAsked> {
+    let none = PaintRequest { tool: "", clip: 0, settings: PaintAsked { name: "", hear: [], steps: [] } }
+    let q = try { std.json.decode_bytes<PaintRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "paint" && q.settings.hear.len() == 2 && q.settings.hear[0] >= 0.0 && q.settings.hear[1] <= r.m.tool.dur
+    q.settings.steps.clone()
+}
+
+priv fn paint_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Remove a sound…", 0)
+    r
+}
+
+// Drags in the picture between parts of its width and height.
+priv fn draw_over(mut r: Rig, from: (f64, f64), to: (f64, f64)) {
+    let (x, y, w, h) = r.control("Spectrum of the clip")
+    r.drag(0, (x + w * from.0, y + h * from.1), (x + w * to.0, y + h * to.1))
+}
+
+test "a box asks for its place in time and pitch, and one undo takes one shape back" {
+    let r = paint_rig()
+    assert r.m.menu is .PaintOut && r.m.tool.idle && job_request(r.m) == ""
+    let dur = r.m.tool.dur
+    r.m.effects.clear()
+    draw_over(mut r, (0.25, 0.5), (0.5, 0.25))
+    assert r.m.effects.view_of().any({ e => e == (67, 0.0) })
+    let steps = paint_steps(r)
+    assert steps.len() == 1 && steps[0].partials == 0.0 && steps[0].gain == -1.0 && steps[0].points.len() == 8
+    let top = r.m.paint.high
+    let (from, to, low, high) = (steps[0].points[0], steps[0].points[2], steps[0].points[1], steps[0].points[5])
+    assert std.f64.abs(from - dur / 4.0) < dur / 100.0 && std.f64.abs(to - dur / 2.0) < dur / 100.0
+    assert std.f64.abs(std.f64.ln(low / std.f64.sqrt(20.0 * top))) < 0.05 && high > low * 3.0
+
+    // Turning down counts for the last shape and the next.
+    press_on(mut r, "Turn down", 0)
+    assert std.f64.abs(paint_steps(r)[0].gain - 0.0631) < 0.001
+    draw_over(mut r, (0.6, 0.9), (0.7, 1.0))
+    assert paint_steps(r).len() == 2 && paint_steps(r)[1].points[1] == 0.0
+    press_on(mut r, "Undo shape", 0)
+    assert paint_steps(r).len() == 1
+    press_on(mut r, "Redo shape", 0)
+    assert paint_steps(r).len() == 2
+    press_on(mut r, "Undo shape", 0)
+    press_on(mut r, "Undo shape", 0)
+    // Without a shape there is nothing to apply, and the panel stays.
+    assert job_request(r.m) == "" && r.m.menu is .PaintOut
+    r.m.effects.clear()
+    tool_action(mut r.m, .Apply)
+    assert r.m.effects.is_empty()
+    // A click is no box.
+    let (x, y, w, h) = r.control("Spectrum of the clip")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert job_request(r.m) == "" && !r.m.paint.note.is_empty()
+}
+
+test "zooming keeps what is under the pointer, and shapes keep their place" {
+    let r = paint_rig()
+    let (x, y, w, h) = paint_box(r.m)
+    let before = paint_place(r.m, 0.75, 0.25)
+    assert r.m.wheel(x + w * 0.75, y + h * 0.25, 0.0, -300.0, 8)
+    assert r.m.wheel(x + w * 0.75, y + h * 0.25, 0.0, -300.0, 12)
+    let after = paint_place(r.m, 0.75, 0.25)
+    assert r.m.paint.span < r.m.tool.dur * 0.6 && r.m.paint.high < paint_top_hz(r.m)
+    assert std.f64.abs(after.0 - before.0) < 1.0e-9 && std.f64.abs(after.1 / before.1 - 1.0) < 1.0e-9
+    r.redraw()
+    draw_over(mut r, (0.1, 0.9), (0.8, 0.2))
+    let words = paint_words(r.m)
+    assert words.len() == 13 + 3 + 8 && words[12] == 1.0 && words[13] == 1.0 && words[14] == 1.0 && words[15] == 4.0
+    // Its first corner is the lower left one, where the pointer went down.
+    assert std.f64.abs(words[16] - 0.1 * w) < 1.0 && std.f64.abs(words[17] - 0.9 * h) < 1.0
+    for _ in 0..40 { let _ = r.m.wheel(x, y, 500.0, 5000.0, 8); let _ = r.m.wheel(x, y, 500.0, 5000.0, 12); let _ = r.m.wheel(x, y, 500.0, 0.0, 0) }
+    assert r.m.paint.left == 0.0 && r.m.paint.span == r.m.tool.dur && r.m.paint.low == 20.0 && std.f64.abs(r.m.paint.high / paint_top_hz(r.m) - 1.0) < 1.0e-9
+}
+
+test "a click on a tone takes the way that was found, and forgets a place without one" {
+    let r = paint_rig()
+    press_on(mut r, "Tone", 0)
+    let (x, y, w, h) = r.control("Spectrum of the clip")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert paint_steps(r)[0].partials == -1.0 && paint_steps(r)[0].points.len() == 2
+    let clip = r.m.tool.clip
+    let nan = std.f64.NAN
+    for bad in [[5.0f64, 0.1, 440.0, nan, 440.0], [0.0, 0.1, 440.0, 0.2, 440.0], [5.0, 0.1, 440.0, 0.2, -1.0], [1.5, 0.1, 440.0, 0.2, 440.0]] { assert !take_paint_found(mut r.m, clip, bad) }
+    assert !take_paint_found(mut r.m, clip, []) && !take_paint_found(mut r.m, clip, [3.0]) && !take_paint_found(mut r.m, clip + 1, [0.0])
+    assert take_paint_found(mut r.m, clip, [5.0, 0.1, 440.0, 0.2, 450.0])
+    assert r.m.paint.steps[0].partials == 5.0 && r.m.paint.steps[0].points.len() == 2
+    // The tone and its third partial are drawn.
+    assert paint_words(r.m).len() == 13 + 2 * (3 + 4)
+    r.redraw()
+    r.click(0, x + w / 4.0, y + h / 4.0)
+    assert take_paint_found(mut r.m, clip, [0.0]) && r.m.paint.steps.len() == 1 && r.m.paint.note.contains("tone")
+    press_on(mut r, "Undo shape", 0)
+    r.click(0, x + w / 4.0, y + h / 4.0)
+    assert take_paint_found(mut r.m, clip, [0.0]) && r.m.paint.steps.is_empty() && job_request(r.m) == ""
+}
+
+test "applying is one undo step, and Stop and Escape leave nothing behind" {
+    let r = paint_rig()
+    let clip = r.m.tool.clip
+    let before = r.m.song.project().clips.clone()
+    draw_over(mut r, (0.2, 0.6), (0.3, 0.2))
+    draw_over(mut r, (0.5, 0.6), (0.6, 0.2))
+    job_progress(mut r.m, 0.4)
+    r.redraw()
+    r.m.effects.clear()
+    press_on(mut r, "Stop", 0)
+    assert r.m.effects == [(68, 0.0)] && r.m.paint.steps.len() == 2 && r.m.menu is .PaintOut
+    press_on(mut r, "Retry", 0)
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    r.m.effects.clear()
+    press_on(mut r, "Hear what was removed", 0)
+    assert r.m.effects == [(69, 3.0)]
+    press_on(mut r, "Apply", 0)
+    let dur = r.m.tool.dur
+    let made = sample(mut r.m, "Sound removed", dur)
+    assert r.m.song.replace_audio(clip, made, 0.0, dur)
+    assert r.m.song.undo() && r.m.song.project().clips == before
+    on(mut r.m, .PaintOut { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    assert r.m.menu is .PaintOut && r.m.paint.steps.is_empty()
+    draw_over(mut r, (0.2, 0.6), (0.3, 0.2))
+    r.key(0, 27.0)
+    assert r.m.menu is .None && job_request(r.m) == "" && paint_words(r.m).is_empty() && r.m.song.project().clips == before
+}
