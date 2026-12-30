@@ -224,6 +224,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     let done: Vec<(u32, u32, u64)> = []
     let old = if x.goals.is_empty() { sampled_track(m) } else { Option<u32>.None }
     let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
+    let before: Option<session.Device> = if m.song.track(old ?? 0) is .Some(t) { t.instrument.clone() } else { .None }
     if x.goals.is_empty() {
         let track = old ?? m.song.add_track(x.name) ?? 0
         if track != 0 && m.song.set_sampled(track, made[0].words, made[0].samples) is .Some(id) { done.push((track, id, 0)) }
@@ -238,6 +239,10 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         m.song.cancel()
         m.notice = "There is no room for this instrument in the project."
         return false
+    }
+    // The same sound with more of its file keeps what was set by hand.
+    if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
+        for i in [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL] { let _ = m.song.set_device_param(done[0].1, i, d.params[i.to_u64()]) }
     }
     if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
@@ -273,15 +278,17 @@ priv fn place_zones(m: Model, loaded: multisample.Loaded, ids: [u32], about: [f6
         places.push(samples.find_index({ k => k == id }) ?? samples.len())
         if id != 0 && !samples.contains(id) { samples.push(id) }
     }
-    let words: Vec<f64> = []
+    let words = multisample.choice_words(loaded.instrument.choices)
+    let none = words.len()
     for z in loaded.instrument.zones {
         let id = ids[z.recording]
         let own = about[3 * z.recording..3 * z.recording + 3]
         let rate = if own[0] > 0.0 { own[0] } else if m.song.sample(id) is .Some(s) { s.rate } else { continue }
         if id == 0 { continue }
         let looped: Option<(f64, f64)> = if own[1] >= 0.0 && own[2] > own[1] { .Some((own[1] / rate, own[2] / rate)) } else { .None }
-        for w in multisample.zone_words(multisample.Zone { recording: places[z.recording], ..z.clone() }, rate, looped) { words.push(w) }
+        multisample.push_zone(mut words, multisample.Zone { recording: places[z.recording], ..z.clone() }, rate, looped)
     }
+    if words.len() == none { words.clear() }
     PlacedSound { words, samples }
 }
 
@@ -366,19 +373,67 @@ priv fn sampled_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let small = ui.Font.sized(11.0, 0)
     v.stack("sound", ui.Box { h: .Fill }) { mut v =>
         write(mut v, sampled_name(m, x), 10.0, 8.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        let zones = x.zones().len() / multisample.ZONE_WORDS
+        let zones = multisample.zone_count(x.zones())
         write(mut v, "$zones ${if zones == 1 { "zone" } else { "zones" }}, ${x.samples.len()} ${if x.samples.len() == 1 { "recording" } else { "recordings" }}", 10.0, 28.0, w, 14.0, DIM_TEXT, small)
         let gone = [id for id in x.samples if !(m.song.sample(id) is .Some(s) && s.complete())].len()
         if gone > 0 { write(mut v, "$gone missing", 10.0, 45.0, w, 14.0, RED, small) }
+        if !multisample.choices_of(x.zones()).whole {
+            write(mut v, "Vibrato, playing styles and more", 10.0, 64.0, w, 14.0, DIM_TEXT, small)
+            write(mut v, "of the file are not in use.", 10.0, 79.0, w, 14.0, DIM_TEXT, small)
+            v.row("whole", ui.Box { h: px(130.0), align: .End, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                button(mut v, "all", "Use everything the file has…", .Plain, w - 10.0, 23.0, false, Msg.Sampled { msg: .Open })
+            }
+            return
+        }
         if m.sampled.left_out.find_index({ l => l.device == x.id }) is .Some(k) {
             write(mut v, "In the file, but not played:", 10.0, 64.0, w, 14.0, DIM_TEXT, small)
             let y: f64 = 80.0
             for text in lines_of(m.sampled.left_out[k].text, 30) {
-                if y + 15.0 > m.dock_h() - TABS_H { break }
+                if y + 15.0 > m.editor_h() - TABS_H { break }
                 write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
                 y += 15.0
             }
         }
+    }
+}
+
+// The settings that an instrument has: its own, and the sliders of its file.
+priv fn sampled_settings(x: session.Device) -> Vec<u32> {
+    let out = [catalog.SAMPLED_TUNE, catalog.SAMPLED_RELEASE, catalog.SAMPLED_VELOCITY, catalog.SAMPLED_LEVEL].to_vec()
+    for i in 0..multisample.choices_of(x.zones()).sliders.len() { out.push(catalog.SAMPLED_SLIDER + i.to_u32()) }
+    out
+}
+
+priv fn slider_name(x: session.Device, index: u32) -> Option<str> {
+    let sliders = multisample.choices_of(x.zones()).sliders
+    let i = (index - catalog.SAMPLED_SLIDER).to_u64()
+    if i < sliders.len() && !sliders[i].name.is_empty() { .Some(sliders[i].name.clone()) } else { .None }
+}
+
+// The name of a playing style, or what there is instead.
+priv fn style_name(s: multisample.Style, place: u64) -> str { if s.name.is_empty() { "Style ${place + 1}" } else { s.name.clone() } }
+
+/// The keys that choose a playing style, with its name.
+priv fn style_keys(x: session.Device) -> Vec<(i32, str)> {
+    let styles = multisample.choices_of(x.zones()).styles
+    [(styles[i].key.to_i32(), style_name(styles[i], i)) for i in 0..styles.len()]
+}
+
+priv const STYLE_ROWS: u64 = 12
+
+priv fn style_menu(mut v: ui.View<Msg>, m: Model, d: Dock, x: f64, y: f64, first: u64) {
+    let .Some(device) = m.song.device(d.device) else { return }
+    let all = style_keys(device)
+    let end = std.num.min(first + STYLE_ROWS, all.len())
+    if first >= end { return }
+    let rows = end - first + (if first > 0 { 1 } else { 0 }) + (if end < all.len() { 1 } else { 0 })
+    panel(mut v, m, x, y, 210.0, rows.to_f64() * ITEM_H) { mut v =>
+        if first > 0 { item(mut v, "earlier", "Earlier styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: std.u64.saturating_sub(first, STYLE_ROWS) } } }) }
+        for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
+            let on = device.params[catalog.SAMPLED_STYLE.to_u64()] == i.to_f64()
+            item(mut v, "style", "${pitch_text(all[i].0)}  ${all[i].1}", 210.0, on, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
+        } }
+        if end < all.len() { item(mut v, "more", "More styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: end } } }) }
     }
 }
 
@@ -400,6 +455,12 @@ priv fn draw_sampled(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
         button(mut v, "sound", m.sound_label(x), .Field, 192.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         button(mut v, "file", "SF2 or SFZ file…", .Plain, 116.0, 23.0, false, Msg.Sampled { msg: .Open })
+        let styles = style_keys(x)
+        if !styles.is_empty() {
+            let at = std.num.min(x.params[catalog.SAMPLED_STYLE.to_u64()].to_u64(), styles.len() - 1)
+            button(mut v, "style", styles[at].1, .Field, 140.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: at / STYLE_ROWS * STYLE_ROWS } } })
+            v.describe(0, "Playing style: ${styles[at].1}")
+        }
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
     }
     draw_fields(mut v, m, d, x)

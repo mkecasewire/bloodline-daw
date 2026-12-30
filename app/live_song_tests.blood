@@ -96,6 +96,12 @@ test "looped note clips are written out and share their notes" {
     assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
 }
 
+test "a note clip too short to play is named" {
+    let clips = "${riff("8", "8.000015", "4", event("0", ""))}${riff("12", "16", "4", event("0", ""))}"
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 1, -1, "Keys", [], "", clips, "")))?
+    assert s.project().clips.view_of().all({ c => c.start >= 12.0 }) && says(report.left_out, "1 clip of notes, too short to play.") && report.left_out.len() == 1
+}
+
 test "automation of a Live set becomes lanes, with its jumps" {
     let volume = curve("9", [("-63072000", "1"), ("4", "1"), ("4", "0.5"), ("8", "0")])
     let still = curve("8", [("-63072000", "-1"), ("4", "-1")])
@@ -173,7 +179,24 @@ test "a compressor listens to the track it names" {
     let t = s.project().tracks.clone()
     let heard = [d.clone() for d in t[0].effects if d.key != 0]
     assert heard.len() == 1 && heard[0].key == t[1].id && heard[0].key_before
-    assert says(report.left_out, "The track that 1 compressor should listen to.")
+    assert says(report.left_out, "The track that 1 effect should listen to.")
+}
+
+// Live writes a sidechain into every plugin, switched on also without a track.
+priv fn hearing(name: str, id: str, target: str) -> str {
+    let side = "<SideChain><OnOff>${val("Manual", "true")}</OnOff><RoutedInput><Routable>${val("Target", target)}</Routable></RoutedInput></SideChain>"
+    "<PluginDevice>$side<PluginDesc><Vst3PluginInfo>${val("Name", name)}<Uid><Fields.0 Value=\"$id\"/><Fields.1 Value=\"2\"/><Fields.2 Value=\"3\"/><Fields.3 Value=\"4\"/></Uid></Vst3PluginInfo></PluginDesc></PluginDevice>"
+}
+
+test "a plugin listens to the track it names, and a circle is left out" {
+    let plugins = "${hearing("Ducker", "1", "AudioIn/Track.4/PostFxOut")}${hearing("Plain", "2", "AudioIn/None")}${hearing("Lost", "3", "AudioIn/Track.99/TrackOut")}"
+    let bass = live_strip("MidiTrack", 3, -1, "Bass", [], "", "", plugins)
+    let kick = live_strip("MidiTrack", 4, -1, "Kick", [], "", "", hearing("Back", "4", "AudioIn/Track.3/PostFxOut"))
+    let (s, report) = imported(set_from("$bass$kick"))?
+    let t = s.project().tracks.clone()
+    assert [(d.kind, d.key, d.key_before) for d in t[0].effects] == [(session.PLUGIN, t[1].id, false), (session.PLUGIN, 0, false), (session.PLUGIN, 0, false)]
+    assert [d.key for d in t[1].effects] == [0]
+    assert says(report.left_out, "The track that 1 effect should listen to.")
 }
 
 priv fn slots_of(strip: str, slots: [str]) -> str {
@@ -237,6 +260,26 @@ test "a delay in beats keeps time where the tempo of the set changes" {
     let t = s.project().tracks[0].clone()
     assert t.lanes.len() == 1 && t.lanes[0].target == t.effects[0].id && t.lanes[0].param == catalog.DELAY_TIME.to_u32()
     assert steps(t.lanes[0].points) == "0.0:0.375 8.0:0.375 8.0:0.75"
+}
+
+test "the report of an import can be read to its end, long sentences too" {
+    let r = Rig.empty()
+    let long = std.text.join(["word$i" for i in 0..60u32], " ")
+    let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
+    r.m.song.keep_import("Song", report.lines([]))
+    let .Some(kept) = r.m.song.imported() else { assert false; return }
+    let lines = report_lines(kept)
+    assert lines[0].title && lines[0].text == "Imported" && lines[82].title && lines[82].text == "Left out"
+    let told = std.text.join([x.text.trim().clone() for x in lines[83..]], " ")
+    assert told == long && !lines.view_of().any({ x => x.text.len() > 104 })
+    r.m.open_imported()
+    r.redraw()
+    assert r.controls("Close").len() == 1
+    assert r.controls("More").len() == 1 && report_fit(r.m) < 60
+    for _ in 0..9 { if r.m.report_top + report_fit(r.m) < lines.len() { r.press_button("More") } }
+    assert r.m.report_top + report_fit(r.m) == lines.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < lines.len() - report_fit(r.m)
+    r.press_button("Close")
+    assert r.m.menu is .None
 }
 
 priv fn painted(start: str, end: str, tag: str, colour: str) -> str {

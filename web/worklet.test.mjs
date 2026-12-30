@@ -264,7 +264,7 @@ test('a stop before the next process cancels the pending count', () => {
 
 /** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
 function withCell(material = 2) {
-  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0])
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0])
   words[13] = material
   words[19] = 1
   return words
@@ -283,8 +283,8 @@ test('a launch is answered with the frame and the beat of the bar, and heard fro
   p.render(1)
   const beat = RATE / 2
   assert.deepEqual(posted.slice(0, 2), [
-    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000 },
-    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000 },
+    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000, latency: 0 },
+    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000, latency: 0 },
   ])
   assert.deepEqual([...posted[2].launches], [1, 0, 0, 1, 20, 1])
   // The switch falls inside the last of these blocks.
@@ -313,7 +313,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   posted = []
   p.send({ type: 'launch', seq: 2, action: 5, id: 0, expected: 0, grid: 0, at: 0 })
   p.send({ type: 'stop', seq: 3 })
-  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000 })
+  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000, latency: 0 })
   p.render(20)
   assert.equal(posted.at(-1).launches, undefined)
 })
@@ -321,7 +321,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
 test('switches that come by themselves are reported once, with their frame on the clock of the context', () => {
   const p = loaded()
   // Two cells of half a second, each followed by the next one, and the second row at 60 bpm.
-  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0]
+  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0, 0]
   const words = Float64Array.from([...PLAN, ...cells, 2, 2, 0, 10, 0, 0, 0, 0, 0, 0, 11, 60, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 1, 1, 2, 0, 0])
   words[14] = 1 + 3 + 14 + 12
   words[19] = 2
@@ -348,10 +348,12 @@ test('switches that come by themselves are reported once, with their frame on th
   assert.equal(posted.find((x) => x.switches)?.switches[0], 60)
 })
 
+// Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
-  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
+  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2, ...REST]
   const words = [...PLAN.slice(0, 26), 9, 0, 1, 101, params.length, 0, ...params, 0]
   words[9] = 1
   words[10] = params.length
@@ -454,19 +456,48 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   const bent = withSynth()
   const modulated = withSynth()
   const reference = withSynth()
-  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0 })
+  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0, pressure: 0 })
   for (const player of [bent, modulated, reference]) {
     player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
   }
-  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity })
+  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity, pressure: 0 })
   const plain = reference.render(20)
   assert.deepEqual(modulated.render(20), plain)
   assert.notDeepEqual(bent.render(20), plain)
-  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1, pressure: 0 })
   assert.notDeepEqual(modulated.render(40), reference.render(40))
+  const pressed = withSynth()
+  const loose = withSynth()
+  for (const player of [pressed, loose]) player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: NaN })
+  assert.deepEqual(pressed.render(20), loose.render(20))
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: 1 })
+  assert.notDeepEqual(pressed.render(40), loose.render(40))
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
+})
+
+test('reports carry what the watched effect does, and nothing once none is watched', () => {
+  const p = loaded()
+  // The plan with a limiter, device 9, on its track.
+  const words = Float64Array.from([...PLAN.slice(0, 26), 9, 0, 0, 6, 5, 0, 0, 12, 20000, 0, 100, ...PLAN.slice(26)])
+  words[9] = 1
+  words[10] = 5
+  p.send({ type: 'plan', words })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(40)
+  assert.ok(posted.every((message) => message.effect === undefined))
+  p.send({ type: 'watch', device: 9 })
+  p.render(40)
+  const { effect } = posted.at(-1)
+  assert.equal(effect.device, 9)
+  assert.equal(effect.values.length, 68)
+  assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
+  p.send({ type: 'watch', device: 0 })
+  assert.equal(posted.at(-1).effect, undefined)
+  p.send({ type: 'watch', device: 'x' })
+  assert.equal(posted.at(-1).effect, undefined)
 })
 
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
@@ -527,7 +558,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
     50, 2, 0, 1000, 0, 0,
     0, 5, 0, 0, 1, 1, 0, 0, 1, 2, 7, 0, 0, 1, 1, 0, 0, 1,
     0, 0,
-    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0,
+    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0, 0,
   ])
   const p = player()
   p.send({ type: 'reach', list: [{ device: 50, frames: LATE }] })

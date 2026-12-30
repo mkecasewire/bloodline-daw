@@ -183,7 +183,7 @@ priv fn sweep_wheels(kind: u32, block: u64, modulation: f64) -> Vec<f32> {
     press(mut e, if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 })
     let out: Vec<f32> = []
     for (bend, depth) in [(0.0f64, 0.0f64), (1.0, 0.0), (-1.0, 0.0), (0.0, modulation), (0.0, 0.0)] {
-        assert e.wheels(1, bend, depth)
+        assert e.wheels(1, bend, depth, 0.0)
         let (l, r) = render(mut e, HOLD, block)
         assert l == r
         out.append_copy(l)
@@ -218,7 +218,7 @@ test "moving both wheels leaves written playback sample for sample unchanged on 
         let moving = wheel_player(kind, score)
         assert plain.play(0.0) && moving.play(0.0)
         for bend in [1.0f64, -1.0, 0.0] {
-            assert moving.wheels(1, bend, 1.0)
+            assert moving.wheels(1, bend, 1.0, 0.0)
             let (l, r) = render(mut plain, 1901, 128)
             let (a, b) = render(mut moving, 1901, 128)
             assert loudest(l) > 0.001 && a == l && b == r
@@ -245,7 +245,7 @@ test "the wheels bend both live keys but leave written notes alone including a l
     press(mut e, 57)
     press(mut e, 64)
     let _ = render(mut e, 501, 64)
-    assert e.wheels(1, 1.0, 0.0)
+    assert e.wheels(1, 1.0, 0.0, 0.0)
     let (before, _) = render(mut e, 3499, 128)
     let chord = before[1000..]
     for hz in [246.94165f64, 369.99442, 440.0] { assert wheel_level(chord, hz) > 0.03 }
@@ -263,10 +263,10 @@ test "lifting a live key leaves its written holder at the written pitch as the w
         assert e.play(0.0)
         let _ = render(mut e, 512, 128)
         press(mut e, 57)
-        assert e.wheels(1, -1.0, 0.0)
+        assert e.wheels(1, -1.0, 0.0, 0.0)
         let _ = render(mut e, 512, 128)
         lift(mut e, 57)
-        assert e.wheels(1, 1.0, 0.0)
+        assert e.wheels(1, 1.0, 0.0, 0.0)
         let (l, _) = render(mut e, 4096, 128)
         let slice = if kind == catalog.GRANULAR { l[1024..3300] } else { l[1024..] }
         assert (wheel_pitch(slice) - 220.0).abs() < 0.2
@@ -280,7 +280,7 @@ test "a held live key follows the wheels again after the written attack ends" {
         assert e.play(0.0)
         press(mut e, 57)
         let _ = render(mut e, 2304, 128)
-        assert e.wheels(1, 1.0, 0.0)
+        assert e.wheels(1, 1.0, 0.0, 0.0)
         let (l, _) = render(mut e, 4096, 128)
         let slice = if kind == catalog.GRANULAR { l[2400..] } else { l[1024..] }
         assert (wheel_pitch(slice) - 246.94165).abs() < 0.2
@@ -289,15 +289,15 @@ test "a held live key follows the wheels again after the written attack ends" {
 
 test "hostile wheel values leave a held bend unchanged and render allocates nothing" {
     let e = wheel_player(catalog.SYNTH, [])
-    assert e.wheels(1, 1.0, 0.0)
+    assert e.wheels(1, 1.0, 0.0, 0.0)
     press(mut e, 57)
     assert render_without_heap(mut e, 10) == 1280
     for bad in [std.f64.NAN, std.f64.INFINITY, -1.01, 1.01] {
-        assert !e.wheels(1, bad, 1.0) && !e.wheels(1, 0.0, bad)
+        assert !e.wheels(1, bad, 1.0, 0.0) && !e.wheels(1, 0.0, bad, 0.0) && !e.wheels(1, 0.0, 0.0, bad)
     }
-    assert !e.wheels(1, 0.0, -0.001)
-    for id in [0u32, 2, 4_000_000_000] { assert !e.wheels(id, 0.0, 0.0) }
+    assert !e.wheels(1, 0.0, -0.001, 0.0)
+    for id in [0u32, 2, 4_000_000_000] { assert !e.wheels(id, 0.0, 0.0, 0.0) }
     let (l, _) = render(mut e, 3000, 7)
     assert (wheel_pitch(l) - 246.94165).abs() < 0.2
-    assert e.wheels(1, -1.0, 1.0) && render_without_heap(mut e, 50) == 6400
+    assert e.wheels(1, -1.0, 1.0, 0.0) && render_without_heap(mut e, 50) == 6400
 }

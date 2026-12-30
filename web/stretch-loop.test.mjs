@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
-import { stretchPart } from './stretch-loop.js'
-import { createStretches } from './stretches.js'
+import { openStretch } from './stretch-loop.js'
+import { createStretches, stretchRows } from './stretches.js'
 import { chunks, instantiate, lend, planSamples, pull } from './wasm.js'
 
 const RATE = 48000
@@ -12,7 +12,7 @@ const BEATS = 4
 const BEAT = (60 / OWN) * RATE
 const wasm = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
 const module = await wasm('engine')
-const one = instantiate(module)
+const stretchModule = await wasm('stretch')
 const x = instantiate(await wasm('app'))
 const encode = (value) => new TextEncoder().encode(value)
 
@@ -46,19 +46,16 @@ function launcher(sample, pitch = 0) {
   const stretches = createStretches({
     app: {
       ready: () => read('app_stretches', Uint32Array),
-      next() {
-        const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
-        return id && { id, sample, speed, semitones, from, dur }
-      },
+      next: () => stretchRows(read('app_stretch_next', Float64Array)),
       done: (id, frames) => !!x.app_stretch_done(h, id, frames),
       drop: (id) => !!x.app_stretch_drop(h, id),
     },
     store: { has: (id) => samples.has(id), sample: async (id) => samples.get(id), putSample: async (id, made) => void samples.set(id, made) },
     audio: { provide: async () => {}, dropSample() {} },
-    wasm: async () => {},
+    wasm: async () => stretchModule,
     report: assert.fail,
     later: (run) => run(),
-    work: ({ change, sample }) => ({ answer: Promise.resolve(stretchPart(one, change, sample)), stop() {} }),
+    work: (question) => ({ step: async (channels) => (question.run ??= openStretch(question))(channels), stop() {} }),
   })
   return {
     samples,

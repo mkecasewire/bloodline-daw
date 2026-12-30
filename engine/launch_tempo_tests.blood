@@ -1,0 +1,97 @@
+/// Cells in a song whose tempo changes, as they sound. At 8 kHz and 120 bpm a beat is 4,000 frames.
+namespace engine
+
+// A cell of four beats on row 10 whose sample 8 counts the frames it was made of, and another tempo from a beat on.
+priv fn counted_cell(beat: f64, bpm: f64, ramp: f64, variants: [[f64; 6]]) -> Vec<f64> {
+    let words = with_rules(with_cells(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)]), [beats(10.0, 20.0, 8.0)]), [plain(10.0)], [], variants)
+    words.append_copy([1.0, 0.0, beat, bpm, ramp])
+    words[14] += 5.0
+    words
+}
+
+priv fn counting_engine(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.5)
+    add_constant(mut e, 7, 40000, -0.7)
+    assert e.begin_sample(8, 1, 16000) && e.write_sample(8, 0, 0, [i.to_f32() / 16000.0 for i in 0..16000u64])
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+priv fn counts(a: f32, b: f64) -> bool { (a.to_f64() - b).abs() < 0.0005 }
+
+test "a cell plays at the tempo that the song has, through a jump" {
+    let first: Vec<f32> = []
+    for size in [64u64, 1000, 4096] {
+        // 60 bpm from beat 2 on, so the last two beats take 16,000 frames.
+        let e = counting_engine(counted_cell(2.0, 60.0, 0.0, []))
+        assert send(mut e, 1, GO, 20, 0) == [0.0, 0.0]
+        let (l, _) = render(mut e, 40000, size)
+        assert counts(l[4000], 0.25) && counts(l[7990], 7990.0 / 16000.0)
+        assert counts(l[16000], 0.75) && counts(l[23900], (8000.0 + 15900.0 / 2.0) / 16000.0)
+        // The next round starts over, at 60 all through.
+        assert counts(l[24000 + 8000], 0.25)
+        if first.is_empty() { first = move l } else { assert l == first }
+    }
+}
+
+test "a cell has every beat in its place while the tempo slides" {
+    // From 120 to 60 over 4 beats, 15 less with each beat: beat 8 (1 - e^(-s / 4)) at second s.
+    let e = counting_engine(counted_cell(4.0, 60.0, 1.0, []))
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 22000, 512)
+    for at in [3000u64, 9000, 15000, 21000] {
+        let beat = -8.0 * std.f64.expm1(-15.0 * at.to_f64() / 8000.0 / 60.0)
+        assert counts(l[at], beat / 4.0)
+    }
+}
+
+test "audio made for the other tempo takes over there, and Back finds the song in its place" {
+    let e = counting_engine(counted_cell(2.0, 60.0, 0.0, [[0.0, 60.0, 7.0, 0.0, 1.0, 0.0]]))
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 12000, 128)
+    assert counts(l[7000], 7000.0 / 16000.0) && near(l[8100], -0.7)
+    // The next beat is the third, two seconds in.
+    assert send(mut e, 2, 3, 1, 1) == [4000.0, 3.0]
+    let (m, _) = render(mut e, 5000, 128)
+    assert near(m[3000], -0.7) && near(m[4100], 0.5) && e.position() == 17000.0 / 8000.0
+}
+
+test "tables that do not add up are refused" {
+    let good = counted_cell(2.0, 60.0, 0.0, [])
+    let e = open()
+    assert e.set_plan(good) == PLAN_OK
+    for (at, x) in [(5u64, 2.0f64), (4, 1.0), (3, 0.0), (2, 1000.0), (1, 2.0)] {
+        let bad = good.clone()
+        bad[good.len() - at] = x
+        assert e.set_plan(bad) != PLAN_OK
+    }
+}
+
+test "a key that is held through a change of tempo ends with its note" {
+    // Two beats long, and past 1.5 of them the tempo changes. Before that a beat takes 4,000 frames.
+    let words = with_note_cells(plan([1.0], []), [([0.0, 10.0, 20.0, 4.0, 0.0], [[0.0, 2.0, 72.0]])])
+    let song = with_rules(with_devices(words, [(9.0, 0.0, catalog.SYNTH)]), [plain(10.0)], [], [])
+    song.append_copy([1.0, 0.0, 1.5, 60.0, 0.0])
+    song[14] += 5.0
+    for (bpm, end) in [(60.0f64, 10000u64), (240.0, 7000)] {
+        song[song.len() - 2] = bpm
+        let e = open()
+        assert e.set_plan(song) == PLAN_OK && send(mut e, 1, GO, 20, 0) == [0.0, 0.0]
+        let _ = render(mut e, end - 2, 128)
+        assert held(e) == [72]
+        let _ = render(mut e, 4, 128)
+        assert held(e).is_empty()
+        // The same change brought by an empty row.
+        let rows = with_note_cells(plan([1.0, 2.0], []), [([0.0, 10.0, 20.0, 4.0, 0.0], [[0.0, 2.0, 72.0]]), ([1.0, 11.0, 21.0, 4.0, 0.0], [])])
+        let other = open()
+        assert other.set_plan(with_devices(with_rules(rows, [plain(10.0), [11.0, bpm, 0.0, 0.0, 0.0, 0.0, 0.0]], [], []), [(9.0, 0.0, catalog.SYNTH)])) == PLAN_OK
+        let _ = send(mut other, 1, GO, 20, 0)
+        let _ = render(mut other, 6000, 128)
+        assert send(mut other, 2, ROW, 11, 0)[0] == 0.0
+        let _ = render(mut other, end - 6002, 128)
+        assert held(other) == [72]
+        let _ = render(mut other, 4, 128)
+        assert held(other).is_empty()
+    }
+}

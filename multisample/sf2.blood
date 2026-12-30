@@ -144,12 +144,16 @@ priv const INSTRUMENT: u64 = 41
 priv const SAMPLE: u64 = 53
 priv const FILTER_DECAY: u64 = 28
 priv const ROOT: u64 = 58
+/// What the modulation wheel can move: both LFOs on pitch, the cutoff, and an LFO on the cutoff and level.
+priv const WHEELED: [u64; 5] = [5, 6, 8, 10, 13]
 
 /// The settings of one zone, by generator number, on top of those of the global zone.
 priv struct Layer {
     amounts: [i64; 64]
     keys: (u8, u8)
     velocities: (u8, u8)
+    /// How far the modulation wheel moves each of `WHEELED`.
+    wheel: [i64; 5]
     /// How much velocity lowers the level, in centibels.
     velocity: i64
     /// The instrument or recording.
@@ -172,7 +176,10 @@ priv fn range_of(id: u64) -> (i64, i64) {
     match id {
         8 => (1500, 13500)
         9 => (0, 960)
-        11 => (-12000, 12000)
+        5 | 6 | 7 | 10 | 11 => (-12000, 12000)
+        13 => (-960, 960)
+        21 | 23 => (-12000, 5000)
+        22 | 24 => (-16000, 4500)
         17 => (-500, 500)
         25 | 27 | 33 | 35 => (-12000, 5000)
         26 | 28 | 30 | 34 | 36 | 38 => (-12000, 8000)
@@ -193,11 +200,6 @@ priv fn only_lower(id: u64) -> bool {
 /// Settings without a place in the model. The rest of the 60 are used.
 priv fn unused_name(id: u64) -> Option<str> {
     let name = match id {
-        5 => "vibrato and LFO to pitch"
-        6 => "vibrato and LFO to pitch"
-        7 => "envelope to pitch"
-        10 => "LFO to filter"
-        13 => "LFO to volume"
         15 => "chorus"
         16 => "reverb"
         31 | 32 | 39 | 40 => "key to envelope times"
@@ -251,6 +253,10 @@ priv fn Walk.layer(mut w: Walk, bytes: [u8], t: Tables, bag: u64, base: Layer, l
         // Velocity, falling and concave, to level: the one that every instrument has unless it says otherwise.
         if u16_at(bytes, at) == 0x0502 && u16_at(bytes, at + 2) == 48 && u16_at(bytes, at + 6) == 0 && u16_at(bytes, at + 8) == 0 {
             l.velocity = amount
+        } else if u16_at(bytes, at) == 0x0081 && u16_at(bytes, at + 6) == 0 && u16_at(bytes, at + 8) == 0
+            && WHEELED.find_index({ x => x == u16_at(bytes, at + 2) }) is .Some(k) {
+            // The modulation wheel, in a straight line.
+            l.wheel[k] = amount
         } else if amount != 0 {
             w.left_out.add("modulator")
         }
@@ -260,20 +266,21 @@ priv fn Walk.layer(mut w: Walk, bytes: [u8], t: Tables, bag: u64, base: Layer, l
 
 /// Reads one preset as an instrument. `preset` is an index into `file.presets`.
 ///
-/// Built-in modulation other than velocity to level is not applied: controllers belong to the player.
+/// Of the built-in modulation, that of level by velocity and of vibrato by the modulation wheel is applied. The rest belongs
+/// to the player.
 pub fn read_sf2(bytes: [u8], file: Sf2, preset: u64) -> Result<Loaded, Error> { try load_sf2(bytes, file, preset) }
 
 priv fn load_sf2(bytes: [u8], file: Sf2, preset: u64) -> Loaded fails { Error } {
     if bytes.len() != file.size { fail .Damaged }
     if preset >= file.presets.len() { fail .NoPreset }
     let w = Walk {}
-    let instrument = Instrument {}
+    let instrument = Instrument { choices: Choices { whole: true } }
     let numbers = Map.new<u64, u64>()
-    let defaults = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), velocity: 960 }
+    let defaults = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), wheel: [0, 50, 0, 0, 0], velocity: 960 }
     for id in 0..64u64 { defaults.amounts[id] = default_amount(id) }
 
     let bags = span(bytes, file.upper.heads, 38, 24, preset, file.upper.bags)?
-    let upper_base = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), velocity: 0 }
+    let upper_base = Layer { amounts: [0; 64], keys: (0, 127), velocities: (0, 127), wheel: [0; 5], velocity: 0 }
     for bag in bags.0..bags.1 {
         let upper = w.layer(bytes, file.upper, bag, upper_base, INSTRUMENT)?
         let .Some(target) = upper.target else {
@@ -312,7 +319,7 @@ priv fn load_sf2(bytes: [u8], file: Sf2, preset: u64) -> Loaded fails { Error } 
             z.key_high = keys.1
             z.velocity_low = velocities.0
             z.velocity_high = velocities.1
-            instrument.zones.push(z)
+            instrument.zones.push(move z)
         }
     }
     if instrument.zones.is_empty() { fail .Empty }
@@ -347,6 +354,14 @@ priv fn Sf2.samples_at(file: Sf2, bytes: [u8], head: u64) -> Option<Samples> {
 
 /// Seconds from the format's logarithmic times.
 priv fn seconds(amount: i64) -> f64 { if amount <= -12000 { 0.0 } else { std.f64.exp2(amount.to_f64() / 1200.0) } }
+
+/// Its rate is in cents above 8.176 Hz, the volume in centibels.
+priv fn lfo_of(delay: i64, rate: i64, pitch: i64, cutoff: i64, volume: i64) -> Lfo {
+    Lfo {
+        rate: 8.175798915643707 * std.f64.exp2(rate.to_f64() / 1200.0), delay: seconds(delay), shape: .Triangle
+        pitch: pitch.to_f64(), cutoff: cutoff.to_f64(), volume: volume.to_f64() / 10.0
+    }
+}
 
 priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer) -> Zone {
     let sum: [i64; 64] = [0; 64]
@@ -395,19 +410,36 @@ priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer)
         z.loop_start = .Some(loop_start.to_u64())
         z.loop_end = .Some(loop_end.to_u64())
     }
-    if sum[8] < 13500 || sum[9] > 0 || sum[11] < 0 {
+    let envelope = Envelope {
+        delay: seconds(sum[25])
+        attack: seconds(sum[26])
+        hold: seconds(sum[27])
+        decay: seconds(sum[FILTER_DECAY])
+        sustain: 1.0 - sum[29].to_f64() / 1000.0
+        release: seconds(sum[30])
+    }
+    if sum[7] != 0 {
+        z.pitch_depth = sum[7].to_f64()
+        z.pitch_envelope = envelope
+    }
+    let wheel = [0.0f64; 5]
+    for k in 0..5u64 { wheel[k] = std.num.clamp(lower.wheel[k] + upper.wheel[k], -12000, 12000).to_f64() }
+    // Centibels.
+    wheel[4] /= 10.0
+    let targets: [Target; 5] = [.LfoPitch, .LfoPitch, .Cutoff, .LfoCutoff, .LfoVolume]
+    // The first LFO moves everything, the second only the pitch.
+    let first = sum[5] != 0 || sum[10] != 0 || sum[13] != 0 || wheel[0] != 0.0 || wheel[3] != 0.0 || wheel[4] != 0.0
+    if first { z.lfos.push(lfo_of(sum[21], sum[22], sum[5], sum[10], sum[13])) }
+    if sum[6] != 0 || wheel[1] != 0.0 { z.lfos.push(lfo_of(sum[23], sum[24], sum[6], 0, 0)) }
+    for k in 0..5u64 {
+        if wheel[k] != 0.0 { z.routes.push(Route { target: targets[k], lfo: if k == 1 && first { 1 } else { 0 }, amount: wheel[k] }) }
+    }
+    if sum[8] < 13500 || sum[9] > 0 || sum[11] < 0 || sum[10] != 0 || wheel[2] < 0.0 || wheel[3] != 0.0 {
         z.filter = .Some(Filter {
             cutoff: 8.175798915643707 * std.f64.exp2(sum[8].to_f64() / 1200.0)
             resonance: sum[9].to_f64() / 10.0
             depth: sum[11].to_f64()
-            envelope: Envelope {
-                delay: seconds(sum[25])
-                attack: seconds(sum[26])
-                hold: seconds(sum[27])
-                decay: seconds(sum[FILTER_DECAY])
-                sustain: 1.0 - sum[29].to_f64() / 1000.0
-                release: seconds(sum[30])
-            }
+            envelope
         })
     }
     z

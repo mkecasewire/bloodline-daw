@@ -196,7 +196,7 @@ test "a sampled sound plays without its missing recordings, and not without any"
     let b = r.m.song.samples()[1].id
     let goal = SoundGoal { id: s.id, track, device: 0 }
     assert r.m.place_sound(s, goal, [(s.devices[0].samples[1], b)]) && r.m.notice.contains("missing")
-    assert synth(r).samples == [b] && synth(r).zones().len() == multisample.ZONE_WORDS && synth(r).zones()[0] == 0.0 && synth(r).zones()[1] == 60.0
+    assert synth(r).samples == [b] && multisample.zone_count(synth(r).zones()) == 1 && synth(r).zones()[38] == 0.0 && synth(r).zones()[39] == 60.0
     let before = r.m.song.save()
     assert !r.m.place_sound(s, goal, []) && r.m.notice.contains("not used") && r.m.song.save() == before
 }

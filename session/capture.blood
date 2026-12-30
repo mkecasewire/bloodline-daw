@@ -24,11 +24,10 @@ pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
         let .Some(x) = span.clip else { continue }
         let known = s.has_notes(x) || sample_index(s.samples, x.sample).is_some()
         if !known || !(x.seconds(bpm) >= MIN_CELL_S) { return .None }
-        let step = x.beats(bpm)
         let n: u64 = 0
         while true {
             // Measured from the launch, as the engine does, so that long loops do not drift.
-            let start = span.from + step * n.to_f64()
+            let start = if x.tempo == 0.0 { bpm.after(span.from, x.dur * n.to_f64()) } else { span.from + x.beats(bpm) * n.to_f64() }
             if start >= span.to - TOUCH || (x.once && n > 0) { break }
             let c = clip_of(x, span.track, start)
             if c.end(bpm) > span.to + TOUCH { keep_head(mut c, span.to, bpm) }

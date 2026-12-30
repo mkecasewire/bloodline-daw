@@ -94,7 +94,8 @@ pub fn clip_sound_text(field: ClipField, tempo: f64, pitch: f64) -> str {
 /// Applies a typed value. False, changing nothing, if it cannot be read.
 pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -> bool {
     if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
-        if clip_sound_text(field, x.tempo, x.pitch) == text.trim() { return true }
+        if m.cell_text(x, field) == text.trim() { return true }
+        if field is .Start | .Length { return m.set_window_text(x.clone(), field, text) }
         let (row, track) = (c.row, c.track)
         let .Some(value) = parse_sound(field, text) else { return false }
         return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }

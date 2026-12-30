@@ -70,7 +70,7 @@ pub fn Model.toggle_follow(mut m: Model, clip: u32) {
     let new = if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else if m.song.clip(clip) is .Some(c) { m.bpm().change(c.start).bpm } else { m.bpm().start() }
     if !(if place is .Some((row, track)) { m.song.set_cell_tempo(row, track, new) } else { m.song.set_clip_tempo(clip, new) }) {
         m.notice = if m.song.clip(clip) is .Some(c) && !m.bpm().holds(c.start, c.end(m.bpm())) {
-            "This clip cannot follow the tempo, because the tempo changes while it plays."
+            "This clip cannot follow the tempo, because the tempo slides while it plays."
         } else { "The song's tempo is too far from that of the clip." }
     }
 }
@@ -144,8 +144,11 @@ pub fn Model.load(mut m: Model, json: str) -> bool {
 pub fn Model.demo(mut m: Model, ids: [u32]) -> bool {
     if ids.len() != 4 || m.taking() { return false }
     for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let heard = m.preview
     m.song.reset(ids)
     m.reset_view()
+    // A loop can be chosen and heard while the others are still being made.
+    if ids.any({ id => id == heard.sample }) { m.preview = heard }
     m.song.begin()
     m.song.set_name("Demo song")
     m.song.set_bpm(DEMO_BPM)

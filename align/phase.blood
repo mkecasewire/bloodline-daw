@@ -12,8 +12,11 @@ pub struct Phase {
     pub likeness: f64
 }
 
+/// Peaks that differ by less than this say nothing about which is right.
+priv const AS_GOOD: f64 = 0.95
+
 /// The shift within `reach_ms` (up to 20) either way, and the polarity, that make the sum of two microphones fullest: the
-/// one with the most energy. Both recordings start together; one may be longer.
+/// one with the most energy, or the nearest of several that are as good. Both recordings start together; one may be longer.
 pub fn phase(
     left: [f32], right: [f32], second_left: [f32], second_right: [f32], rate: f64, reach_ms: f64
 ) -> Option<Phase> {
@@ -44,15 +47,20 @@ pub fn phase(
     if !(largest > 0.0) { return .None }
     let r = [(x / largest).to_f32() for x in re]
     let i = [(x / largest).to_f32() for x in im]
+    let fits: Vec<f64> = [fit_at(r, i, s.to_f64()) for s in 0..=2 * reach]
+    let fullest = 0.0f64
+    for f in fits { fullest = std.f64.max(fullest, f.abs()) }
+    if fullest == 0.0 { return .None }
+    // A steady tone fits as well one round later: of peaks that are about as high, the one with the least shift counts.
     let (best, top) = (0u64, 0.0f64)
     for s in 0..=2 * reach {
-        let fit = fit_at(r, i, s.to_f64())
-        if fit.abs() > top.abs() {
+        let f = fits[s].abs()
+        if f < AS_GOOD * fullest || (s > 0 && fits[s - 1].abs() > f) || (s < 2 * reach && fits[s + 1].abs() > f) { continue }
+        if top == 0.0 || std.num.max(s, reach) - std.num.min(s, reach) < std.num.max(best, reach) - std.num.min(best, reach) {
             best = s
-            top = fit
+            top = fits[s]
         }
     }
-    if top == 0.0 { return .None }
     let flip = top < 0.0
     let sign: f32 = if flip { -1.0 } else { 1.0 }
     let (r, i) = ([x * sign for x in r], [x * sign for x in i])

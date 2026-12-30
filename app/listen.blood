@@ -23,11 +23,6 @@ priv fn listenable(m: Model) -> bool {
     m.song.sample(c.sample).is_some()
 }
 
-priv fn listen_items(mut v: ui.View<Msg>, w: f64) {
-    item(mut v, "harmony", "Find key and chords", w, false, Msg.Listen { action: .Harmony })
-    item(mut v, "parts", "Split into parts…", w, false, Msg.Listen { action: .Choose })
-}
-
 priv fn listen_valid(m: Model) -> bool {
     let .Some(original) = m.listening.source else { return false }
     let .Some(c) = m.song.clip(original.id) else { return false }
@@ -174,7 +169,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
                 if choosing {
                     for (action, label, hint) in [
                         (ListenAction.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),

@@ -183,3 +183,48 @@ test "an open gesture ends before tracks are added" {
     b.add_tracks(file, [])?
     assert !b.in_gesture() && b.undo() && b.project().tracks.len() == 3 && b.project().tracks[0].gain == 0.5
 }
+
+test "an empty song takes over the tempo and the bars in one step, a song with clips does not" {
+    let a = sender()
+    assert a.set_bpm(75.0) && a.set_signature(2, 7) && a.set_tempo(20.0, 90.0, true)
+    let file = std.bytes.of_str(a.export_tracks([1, 2]) ?? "")
+    let b = Session.new()
+    b.add_track("Mine")
+    let before = b.project().to_owned()
+    b.add_tracks_in_time(file, [])?
+    assert b.project().bpm == a.project().bpm && b.project().beats_per_bar == a.project().beats_per_bar && b.project().tracks[0] == before.tracks[0]
+    let again = Session.new()
+    again.load(std.bytes.of_str(b.save()))?
+    assert b.undo() && b.project() == before && b.redo()
+    let kept = b.save()
+    assert try { b.add_tracks_in_time(file, [])?; "" } catch { LoadError { reason } => reason.clone() } == "this song has clips already"
+    assert b.save() == kept
+}
+
+test "a clip far outside the possible speeds, or across a change of tempo, is refused by name until it is freed" {
+    let a = Session.new()
+    let id = a.begin_sample("loop", 8000.0, 1, 16000) ?? 0
+    a.feed_sample(id, Vec.filled<f32>(16000, 0.25), [])
+    let track = a.add_track("Bass") ?? 0
+    let clip = a.add_clip(track, id, 0.0) ?? 0
+    assert a.set_bpm(30.0) && a.set_clip_tempo(clip, 25.0)
+    let json = a.export_tracks([track]) ?? ""
+    let fast = Session.new()
+    fast.set_bpm(200.0)
+    let turning = Session.new()
+    turning.set_bpm(30.0)
+    turning.set_tempo(0.5, 40.0, false)
+    let songs = [fast, turning]
+    for b in mut songs {
+        let seen = b.preview_tracks(std.bytes.of_str(json), [id])?
+        assert seen.cannot_follow == [Unfit { name: "loop", track: "Bass", speed: b.project().bpm.start() / 25.0 }]
+        assert refusal(mut b, std.bytes.of_str(json), []) == "“loop” cannot follow the tempo of this song"
+        let freed = Session.new()
+        freed.load(std.bytes.of_str(json))?
+        freed.free_clips(b.project().bpm)
+        b.add_tracks(std.bytes.of_str(freed.save()), [])?
+        assert b.project().clips[0].tempo == 0.0 && b.project().clips[0].dur == 2.0
+        let again = Session.new()
+        again.load(std.bytes.of_str(b.save()))?
+    }
+}

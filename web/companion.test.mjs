@@ -69,6 +69,28 @@ test('audio crosses with its place in the song', async () => {
   assert.deepEqual([[...out.left], [...out.right], out.count], [[1, 2], [3, 0.5], 7])
 })
 
+test('a second input crosses behind the first, and only stereo comes back', async () => {
+  const sent = []
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      const [re, word] = typeof message === 'string' ? message.split(' ') : []
+      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, sides: true }))
+      if (word) return sent.push(message.slice(re.length + 1)), reply(JSON.stringify({ re: Number(re), side: true }))
+      sent.push(new DataView(message.slice(0)))
+      reply(message.slice(0, 48 + 16))
+    }),
+  })
+  assert.equal(companion.sides, true)
+  await companion.listen(3, true)
+  const side = [new Float32Array([5, 6]), new Float32Array([7, 8])]
+  const out = await companion.process(3, { left: new Float32Array([1, 2]), right: new Float32Array([3, 4]), side, at: 0, bpm: 120, beatsPerBar: 4, moves: [{ at: 1, setting: 9, value: 0.5 }] })
+  assert.equal(sent[0], 'listen 3 1')
+  assert.equal(sent[1].getUint32(0, true), 5)
+  assert.deepEqual([...new Float32Array(sent[1].buffer, 48, 8)], [1, 2, 3, 4, 5, 6, 7, 8])
+  assert.deepEqual([sent[1].getUint32(80, true), sent[1].getUint32(84, true), sent[1].getFloat64(88, true)], [1, 9, 0.5])
+  assert.deepEqual([[...out.left], [...out.right]], [[1, 2], [3, 4]])
+})
+
 test('settings from a VST2 plugin carry its id', async () => {
   const sent = []
   const companion = await connectCompanion({

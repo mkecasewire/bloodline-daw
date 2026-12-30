@@ -2,12 +2,13 @@
 
 // How long a note waits at most until `keep` gets it.
 const KEEP_MS = 250
+const REST = { bend: 0, modulation: 0, pressure: 0 }
 
 /**
  * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on)` gets each one, in seconds from
- * when the player heard that beat; notes of the count-in come before 0. `turn(seconds, bend, modulation)` gets the wheels. `rate()` is the sample rate of the audio clock.
+ * when the player heard that beat; notes of the count-in come before 0. `turn(seconds, bend, modulation, pressure)` gets the wheels and the pressure. `rate()` is the sample rate of the audio clock.
  * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
- * that goes up, 1 for one that goes down (pitch, velocity) and 2 for the wheels (bend, modulation); `seconds` is how far
+ * that goes up, 1 for one that goes down (pitch, velocity) 2 for the wheels (bend, modulation) and 3 for the pressure (pressure, 0); `seconds` is how far
  * the take was.
  */
 export function createLiveTake({ rate, send, turn, now, keep }) {
@@ -15,6 +16,9 @@ export function createLiveTake({ rate, send, turn, now, keep }) {
   let take = null
   // Where the wheels are, which a take that begins has to know.
   let wheels = null
+
+  // Where the wheels and the pressure are as far as `keep` knows. A take begins with them at rest.
+  let kept = REST
 
   let fresh = []
   let timer = 0
@@ -26,12 +30,17 @@ export function createLiveTake({ rate, send, turn, now, keep }) {
     fresh = []
   }
 
-  function pass(from, { type, pitch, velocity, time, bend, modulation }) {
+  function pass(from, { type, pitch, velocity, time, bend, modulation, pressure }) {
     const at = time - from
     const wheels = type === 'wheels'
-    if (wheels) turn(at, bend, modulation)
+    if (wheels) turn(at, bend, modulation, pressure)
     else send(at, pitch, velocity, type === 'on')
-    fresh.push(wheels ? [2, at, bend, modulation] : [type === 'on' ? 1 : 0, at, pitch, velocity ?? 0])
+    if (!wheels) fresh.push([type === 'on' ? 1 : 0, at, pitch, velocity ?? 0])
+    else {
+      if (bend !== kept.bend || modulation !== kept.modulation) fresh.push([2, at, bend, modulation])
+      if (pressure !== kept.pressure) fresh.push([3, at, pressure, 0])
+      kept = { bend, modulation, pressure }
+    }
     timer ||= setTimeout(hand, KEEP_MS)
   }
 
@@ -47,6 +56,7 @@ export function createLiveTake({ rate, send, turn, now, keep }) {
      * audio.js). Resolves once the song is counted in; rejects if it cannot start.
      */
     async begin(counted) {
+      kept = REST
       const mine = (take = { from: null, early: wheels ? [wheels] : [] })
       const { frame, latency } = await counted
       if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
@@ -59,8 +69,8 @@ export function createLiveTake({ rate, send, turn, now, keep }) {
     note: hear,
 
     /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */
-    wheels({ bend, modulation, time }) {
-      wheels = { type: 'wheels', bend, modulation, time }
+    wheels({ bend, modulation, pressure, time }) {
+      wheels = { type: 'wheels', bend, modulation, pressure, time }
       hear(wheels)
     },
 

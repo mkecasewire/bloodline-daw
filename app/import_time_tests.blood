@@ -97,10 +97,17 @@ priv fn launched(clip: str) -> str { "<ClipSlotList><ClipSlot><ClipSlot><Value>$
 test "changes of tempo and the Session View" {
     let moves = [("0", "120"), ("8", "120"), ("8", "60")]
     let (song, report) = live_song("Song", timed_set(moves, tape("0", "4", "true"), launched(tape("0", "4", "true"))), [1], Vst {}, [])
-    assert song.tempos.len() == 2 && song.rows.is_empty() && song.cells.is_empty() && says(report.left_out, "The Session View")
-    // Without an arrangement, the launcher is what the set is about.
+    assert song.tempos.len() == 2 && song.rows.len() == 1 && song.cells.len() == 1 && !says(report.left_out, "The Session View")
+    let s = session.Session.new()
+    let id = s.begin_sample("tape", 8000.0, 1, 80000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(80000, 0.5), [])
+    assert id == 1 && s.arrange(song) && s.project().cells.len() == 1 && s.project().bpm.points().len() == 2
+    // Also without an arrangement.
     let (other, told) = live_song("Song", timed_set(moves, "", launched(tape("0", "4", "true"))), [1], Vst {}, [])
-    assert other.tempos.is_empty() && other.cells.len() == 1 && says(told.left_out, "Changes of the tempo")
+    assert other.tempos.len() == 2 && other.cells.len() == 1 && !says(told.left_out, "Changes of the tempo")
+    // 20 is a sixth of the tempo of the recording.
+    let (far, said) = live_song("Song", timed_set([("0", "120"), ("8", "120"), ("8", "20")], "", launched(tape("0", "4", "true"))), [1], Vst {}, [])
+    assert far.cells.is_empty() && says(said.left_out, "1 clip of the Session View, at a tempo")
 }
 
 test "a tempo too far from a recording, and tempos that make no sense" {

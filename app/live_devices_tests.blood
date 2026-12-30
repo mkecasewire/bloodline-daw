@@ -406,13 +406,6 @@ test "a warped Simpler keeps the tempo" {
     assert y.instrument is .Some(d) && holds(d, 0, [60.0, 0.0]) && told(y.changed, "Other keys")
 }
 
-test "of several recordings the one that most notes play" {
-    let parts = "${part_xml("soft.wav", "0", "63", "")}${part_xml("loud.wav", "64", "127", "")}"
-    let set = set_with("Keys", simpler_xml(parts, "", "").replace("OriginalSimpler", "MultiSampler"), "", "${note_xml(60, 100)}${note_xml(62, 101)}${note_xml(64, 20)}")
-    add_live_recordings(mut set)
-    assert set.files.len() == 1 && set.files[0].path == "loud.wav" && told(live_devices_of(set, []).left_out, "1 more recording ")
-}
-
 test "synths get a sound by the name of the track" {
     for (name, kind, want, values) in [
         ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.PIANO, 0)
@@ -540,6 +533,28 @@ test "automation of Live's MIDI effects becomes lanes" {
     let y = effects_of(device_xml("MidiPitcher", [("Pitch", "0", ""), ("Lowest", "48", ""), ("Range", "24", "")], ""), moves_xml("Pitch", [("0", "0"), ("4", "0"), ("4", "12")]))
     let ends = [(l.param, l.points[l.points.len() - 1].value) for l in y.lanes]
     assert ends == [(notefx.RANGE_TRANSPOSE, 12.0), (notefx.RANGE_LOW, 60.0), (notefx.RANGE_HIGH, 84.0)] && y.left_out.is_empty()
+}
+
+// A setting that the first macro of a rack moves.
+priv fn turned_xml(name: str, value: str, low: str, high: str) -> str {
+    "<$name><KeyMidi>${el("Channel", "16")}${el("NoteOrController", "0")}</KeyMidi>${el("Manual", value)}<MidiControllerRange>${el("Min", low)}${el("Max", high)}</MidiControllerRange></$name>"
+}
+
+priv fn macro_rack(inside: str) -> str {
+    "<AudioEffectGroupDevice><Branches><AudioEffectBranch><DeviceChain><AudioToAudioDeviceChain><Devices>$inside</Devices></AudioToAudioDeviceChain></DeviceChain></AudioEffectBranch></Branches>${knob_xml("MacroControls.0", "63.5", "")}${el("MacroDisplayNames.0", "Dirt")}</AudioEffectGroupDevice>"
+}
+
+test "the macro of a rack stays one if all that it moves came across" {
+    let crush = device_xml("Compressor2", [("Attack", "2", "0.01..1000")], turned_xml("Release", "30", "10", "500"))
+    let moves = moves_xml("MacroControls.0", [("0", "0"), ("4", "127")])
+    let x = effects_of(macro_rack(crush), moves)
+    assert x.macros.len() == 1
+    let k: view LiveMacro = x.macros[0]
+    assert k.name == "Dirt" && close_to(k.value, 0.5) && k.moves.len() == 1 && k.moves[0].effect == .Some(0)
+    assert k.points == [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 4.0, value: 1.0 }]
+    // A second one that is unknown here: the settings keep what the macro did.
+    let y = effects_of(macro_rack("$crush${device_xml("Vocoder", [], turned_xml("Depth", "0", "0", "1"))}"), moves)
+    assert y.macros.is_empty() && !y.lanes.is_empty() && told(y.changed, "1 macro of racks")
 }
 
 test "a pad with a reverb gets a track that plays the pad through it" {

@@ -1,0 +1,8 @@
+<control> label_cc20=Air set_cc20=40
+<global> sw_lokey=24 sw_hikey=25 sw_default=24 ampeg_release=0.1 loop_mode=loop_continuous loop_start=100 loop_end=4000
+pitchlfo_freq=6 pitchlfo_depth=40 amplfo_freq=3 amplfo_depth=3 lfo01_freq=2 lfo01_cutoff=900 lfo01_fade=0.1
+fil_type=bpf_2p cutoff=900 resonance=9 cutoff_cc20=2400 fileg_depth=1200 fileg_attack=0.1 pitcheg_depth=300 pitcheg_decay=0.2 bend_up=700
+<region> sample=a.wav key=60 lokey=0 hikey=127 sw_last=24 sw_label=Long
+<region> sample=b.wav key=60 lokey=0 hikey=127 sw_last=25 sw_label=Short xfin_locc1=0 xfin_hicc1=127
+<region> sample=c.wav trigger=release rt_decay=6
+<region> sample=d.wav trigger=legato

@@ -39,7 +39,7 @@ priv struct HardwareRow {
 
 @derive(std.Json)
 priv struct HardwareMove {
-    // 0 bend, 1 modulation, 2 and up the controllers.
+    // 0 bend, 1 modulation, 2 to 9 the controllers, 10 the pressure of the keys.
     what: u32
     // Time and value by turns.
     points: Vec<f64>
@@ -79,6 +79,9 @@ pub fn Session.set_outlet(mut s: Session, id: u32, outlet: Outlet) -> bool {
     edit_device(mut s, id) { mut d => d.outlet = .Some(Outlet { port: port.clone(), names: names.clone() }) }
 }
 
+// The place of a curve of `Wheels` among the moves: the pressure stands behind the controllers.
+priv fn wheel_move(param: u32) -> u32 { if param == 2 { 2 + catalog.HARDWARE_CONTROLLERS } else { param } }
+
 priv fn flat(rows: [[f64; 4]]) -> Vec<f64> {
     let all = Vec.with_capacity<f64>(rows.len * 4)
     for r in rows { for x in r { all.push(x) } }
@@ -96,7 +99,7 @@ pub fn Session.hardware(s: Session) -> str {
     p.bpm = s.p.bpm.clone()
     p.beats_per_bar = s.p.beats_per_bar.clone()
     p.throws = s.p.throws
-    p.tracks = [t.clone() for t in s.p.tracks if has(played, t.id)]
+    p.tracks = [Track { lanes: track_heard_lanes(t), ..t.clone() } for t in s.p.tracks if has(played, t.id)]
     p.clips = [c.clone() for c in s.p.clips if has(played, c.track)]
     p.cells = [c.clone() for c in s.p.cells if has(played, c.track)]
     let take = s.take.clone() ?? Take {}
@@ -109,7 +112,7 @@ pub fn Session.hardware(s: Session) -> str {
         let t: view Track = p.tracks[i]
         let .Some(d) = t.instrument else { continue }
         let moves: Vec<HardwareMove> = []
-        for w in wheels { if w.track == i { moves.push(HardwareMove { what: w.param.to_u32(), points: seconds_of(w.points, p.bpm) }) } }
+        for w in wheels { if w.track == i { moves.push(HardwareMove { what: wheel_move(w.param.to_u32()), points: seconds_of(w.points, p.bpm) }) } }
         for l in t.lanes { if l.target == d.id { moves.push(HardwareMove { what: 2 + l.param - catalog.HARDWARE_VALUES, points: seconds_of(l.points, p.bpm) }) } }
         let cells: Vec<HardwareCell> = []
         let place: u64 = 0
@@ -120,7 +123,7 @@ pub fn Session.hardware(s: Session) -> str {
             let .Some(x) = c.clip else { continue }
             if list_index(s.lists, x.sample).is_none() { continue }
             let turns: Vec<HardwareMove> = []
-            for (at, param, points) in cell_wheels { if at == place - 1 { turns.push(HardwareMove { what: param.to_u32(), points: beats_of(points) }) } }
+            for (at, param, points) in cell_wheels { if at == place - 1 { turns.push(HardwareMove { what: wheel_move(param.to_u32()), points: beats_of(points) }) } }
             cells.push(HardwareCell { cell: x.id, beats: x.dur, once: x.once, notes: flat(cell_notes[place - 1]), moves: turns })
         }
         rows.push(HardwareRow {

@@ -64,9 +64,31 @@ test "an Operator whose operators modulate each other becomes our FM" {
         (catalog.FM_ROUTE, 2.0), (catalog.FM_LEVEL, 0.2), (catalog.FM_OP, 2.0), (catalog.FM_OP + 1, 1.0), (catalog.FM_OP + 4, 0.5), (catalog.FM_OP + 6, 1.0)
         (catalog.FM_OP + 7, 0.2), (catalog.FM_OP + 9, 0.3), (catalog.FM_OP + 10, 0.25), (catalog.FM_OP + 13, 0.0), (catalog.FM_OP + 19, 0.0)
     ]) == ""
-    assert told(x.changed, "the filter") && told(x.changed, "the glide")
+    assert wrong(x, catalog.FM, [(catalog.FM_FILTER, 1.0), (catalog.FM_CUTOFF, 150.0), (catalog.FM_RESONANCE, 0.4), (catalog.FM_GLIDE, 0.15), (catalog.FM_UNISON, 1.0)]) == ""
+    assert told(x.changed, "the envelope of the filter") && !told(x.changed, "the glide")
     // All an octave lower.
     assert x.effects.len() == 1 && x.effects[0].kind == catalog.NOTE_PITCH && x.effects[0].params[0] == -12.0
+}
+
+test "one voice, Spread, the pitch envelope and another filter come along from Operator" {
+    let more: Vec<(str, str)> = [
+        ("Globals.NumVoices", "0"), ("Globals.SpreadAmount", "40"), ("Filter.Type", "1"), ("Filter.Slope", "true"), ("PitchEnv.PitchEnvOn", "true"), ("Operator.0.PitchEnvOn", "true")
+        ("PitchEnv.PitchEnv.EnvelopeAmount", "-0.5"), ("PitchEnv.PitchEnv.AttackTime", "0.1"), ("PitchEnv.PitchEnv.AttackLevel", "12"), ("PitchEnv.PitchEnv.DecayTime", "250")
+        ("PitchEnv.PitchEnv.DecayLevel", "24"), ("PitchEnv.PitchEnv.SustainLevel", "6"), ("PitchEnv.PitchEnv.ReleaseTime", "50"), ("Lfo.LfoOn", "true"), ("Lfo.LfoAmount", "0.1")
+    ]
+    let x = synth_of("Operator", SINE, more, "")
+    // Half of 24 semitones, downwards, and a quarter of that stays. 40 of 100 for 25 cents.
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_UNISON, 2.0), (catalog.SYNTH_SPREAD, 10.0), (catalog.SYNTH_STEREO, 1.0), (catalog.SYNTH_FILTER, 2.0), (catalog.SYNTH_STEEP, 1.0)
+        (catalog.SYNTH_PITCH_AMOUNT, -12.0), (catalog.SYNTH_PITCH_ATTACK, 0.0001), (catalog.SYNTH_PITCH_DECAY, 0.25), (catalog.SYNTH_PITCH_SUSTAIN, 0.25), (catalog.SYNTH_PITCH_RELEASE, 0.05)
+    ]) == ""
+    assert told(x.changed, "the LFO") && !told(x.changed, "pitch envelope")
+    more.push(("Operator.1.Volume", "0.5"))
+    let fm = synth_of("Operator", SINE, more, "")
+    assert wrong(fm, catalog.FM, [
+        (catalog.FM_ONE_VOICE, 1.0), (catalog.FM_UNISON, 2.0), (catalog.FM_SPREAD, 10.0), (catalog.FM_FILTER, 3.0), (catalog.FM_STEEP, 1.0), (catalog.FM_PITCH_AMOUNT, -12.0)
+        (catalog.FM_PITCH_DECAY, 0.25), (catalog.FM_PITCH_SUSTAIN, 0.25)
+    ]) == ""
 }
 
 priv const TWO_SAWS: [(str, str); 21] = [
@@ -92,16 +114,34 @@ test "Analog becomes the Synth with both oscillators" {
     assert wrong(one, catalog.SYNTH, [(catalog.SYNTH_WAVE_2, 0.0), (catalog.SYNTH_MIX, 1.0), (catalog.SYNTH_DETUNE, -1200.0)]) == "" && one.effects.is_empty()
 }
 
+test "the LFO, vibrato, unison and sub of Analog come along" {
+    let x = synth_of("UltraAnalog", TWO_SAWS, [
+        ("SignalChain1.LFOToggle", "true"), ("SignalChain1.LFOSpeed", "0.5"), ("SignalChain1.OscillatorLFOModPitch", "0.015625"), ("SignalChain1.OscillatorLFOModPW", "-0.125")
+        ("SignalChain1.FilterLFOCutoffMod", "0.5"), ("SignalChain1.AmplifierLFOAmpMod", "0.25"), ("SignalChain1.AmplifierLFOPanMod", "0.75"), ("SignalChain1.LFOSyncToggle", "1")
+        ("VibratoToggle", "true"), ("VibratoSpeed", "1"), ("VibratoAmount", "0.35"), ("KeyboardUnisonToggle", "true"), ("KeyboardUnison", "1"), ("KeyboardDetune", "0.4")
+        ("Polyphony", "0"), ("SignalChain1.OscillatorSubAmount", "0.5"), ("SignalChain1.FilterType", "5")
+    ], "")
+    // Half way from 0.05 to 20 Hz in even ratios is 1 Hz. A 64th of an octave, half of six octaves, half of the level 0.6.
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_LFO_RATE, 1.0), (catalog.SYNTH_LFO_PITCH, 18.75), (catalog.SYNTH_LFO_WIDTH, 0.125), (catalog.SYNTH_LFO_FILTER, 3.0), (catalog.SYNTH_LFO_LEVEL, 0.25)
+        (catalog.SYNTH_LFO_PAN, 0.75), (catalog.SYNTH_LFO_2_RATE, 20.0), (catalog.SYNTH_LFO_2_PITCH, 35.0), (catalog.SYNTH_UNISON, 4.0), (catalog.SYNTH_SPREAD, 20.0)
+        (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_SUB, 0.3), (catalog.SYNTH_FILTER, 3.0), (catalog.SYNTH_STEEP, 1.0)
+    ]) == ""
+    assert told(x.changed, "the length of the LFO in beats") && !told(x.changed, "Unison")
+}
+
 test "Wavetable becomes ours and says that the tables are not Live's" {
     let x = synth_of("InstrumentVector", [
         ("Voice_Oscillator1_On", "true"), ("Voice_Oscillator1_Gain", "1"), ("Voice_Oscillator1_Pitch_Transpose", "-12"), ("Voice_Oscillator1_Wavetables_WavePosition", "0.25")
         ("Voice_Oscillator2_On", "true"), ("Voice_Oscillator2_Gain", "0.5"), ("Voice_Oscillator2_Pitch_Detune", "0.1"), ("Voice_Filter1_On", "true"), ("Voice_Filter1_Type", "0")
         ("Voice_Filter1_Frequency", "1300"), ("Voice_Filter1_Resonance", "0.25"), ("Voice_Modulators_AmpEnvelope_Times_Attack", "0.1")
         ("Voice_Modulators_AmpEnvelope_Times_Decay", "6"), ("Voice_Modulators_AmpEnvelope_Times_Release", "1.5"), ("Voice_Modulators_AmpEnvelope_Sustain", "0.9"), ("Volume", "0.2")
+        ("MonoPoly", "0"), ("Voice_Global_Glide", "0.05"), ("Voice_Unison_Mode", "1"), ("Voice_Unison_VoiceCount", "3"), ("Voice_Unison_Amount", "0.2"), ("Voice_Filter1_Slope", "1")
     ], [], "")
     assert wrong(x, catalog.WAVETABLE, [
         (catalog.WT_POSITION_A, 0.25), (catalog.WT_TUNE_A, -1200.0), (catalog.WT_TUNE_B, 10.0), (catalog.WT_MIX, 1.0 / 3.0), (catalog.WT_CUTOFF, 1300.0), (catalog.WT_RESONANCE, 0.2)
         (catalog.WT_ATTACK, 0.1), (catalog.WT_DECAY, 6.0), (catalog.WT_SUSTAIN, 0.9), (catalog.WT_RELEASE, 1.5), (catalog.WT_LEVEL, 0.3)
+        (catalog.WT_ONE_VOICE, 1.0), (catalog.WT_GLIDE, 0.05), (catalog.WT_UNISON, 3.0), (catalog.WT_DETUNE, 10.0), (catalog.WT_STEREO, 1.0), (catalog.WT_STEEP, 1.0), (catalog.WT_FILTER, 0.0)
     ]) == ""
     assert x.changed.len() == 1 && told(x.changed, "its tables")
 }
