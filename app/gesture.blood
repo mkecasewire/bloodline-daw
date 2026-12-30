@@ -124,6 +124,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
+        repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
     })
@@ -180,8 +181,14 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Edge { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             let edge = if right { c.end(d.bpm) } else { c.start }
-            let to = magnet(m, d, [clip], edge + by, 0.0, edge, t.alt)
-            let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
+            // Alt is part of the repeat shortcut, so the edge still snaps.
+            let to = magnet(m, d, [clip], edge + by, 0.0, edge, t.alt && !d.repeat)
+            if d.repeat {
+                let made = m.song.repeat_clips([clip], .Until { beat: to })
+                m.picked = if made.is_empty() { [clip] } else { made }
+            } else {
+                let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
+            }
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
@@ -303,8 +310,9 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     let (left, top) = (m.left, m.top)
     if sideways {
         let by = pace(d.at.x, TIMELINE_X, m.w - HEADS_W) * s / m.zoom
-        // What is dragged may make the song longer, so it stops where the song ended at first.
-        left = std.f64.clamp(left + by, 0.0, std.f64.max(left, d.end))
+        // Only repeating can keep extending a short song as the pointer scrolls.
+        let end = if d.repeat { m.end() } else { d.end }
+        left = std.f64.clamp(left + by, 0.0, std.f64.max(left, end))
     }
     if updown {
         let by = pace(d.at.y, LANES_Y, LANES_Y + m.lanes_h()) * s

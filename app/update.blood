@@ -48,6 +48,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.touch(area, t)
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
+        .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
         .Tool { action } => tool_action(mut m, action)
         .Escape => {
@@ -162,6 +164,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .UseTempo { bpm } => m.use_tempo(bpm)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
+        .Repeat { how } => apply_repeat(mut m, how)
         .Duplicate => {
             if m.range is .Some(r) {
                 let made = m.song.duplicate_range(r.tracks, r.from, r.to)
