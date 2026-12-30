@@ -276,8 +276,10 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    let cells_at = words.len() - words[19].to_u64() * CELL_WORDS
-    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..], e.rate) else { return PLAN_CELL }
+    // Without cells, what follows is changes of the tempo.
+    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() }
+    let cells_at = last - words[19].to_u64() * CELL_WORDS
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], e.rate) else { return PLAN_CELL }
     e.sweep_units()
     read_controls(mut plan, e.pos, e.clock(), e.rate)
     // Before the first frame the incoming side can be replaced outright.

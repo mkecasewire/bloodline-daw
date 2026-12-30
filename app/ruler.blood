@@ -104,6 +104,7 @@ pub fn draw_seconds(mut v: ui.View<Msg>, m: Model) {
         let last = -std.f64.INFINITY
         for i in 0..count {
             let s = (first + i.to_f64()) * each
+            if second_x(m, s) >= w { break }
             if second_x(m, s) < last + 56.0 { continue }
             last = second_x(m, s)
             write(mut v, clock_text(s, 0), last + 4.0, 26.0, 56.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))

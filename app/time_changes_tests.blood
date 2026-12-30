@@ -22,6 +22,7 @@ test "a right click on the ruler changes the tempo and the signature there, and 
     r.m.grid = .Quarter
     on(mut r.m, .Context { area: .Ruler, x: at(8.1), y: RULER_Y + 20.0 }, ui.Cmds.new())
     r.redraw()
+    r.press_button("Tempo and time signature…")
     r.press_button("Change the tempo at 3.1.1…")
     enter(mut r, "90")
     assert tempos(r) == "0:120 8:90"

@@ -276,7 +276,7 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
         let (left, right) = detail_handles(m, c)
         if !m.has_notes(c) { for x in [left, right] { grip(mut v, std.f64.round(x - GRIP / 2.0), top + 1.0, GRIP + 1.0) } }
         for (beat, named) in ticks {
-            if !named || beat < c.start { continue }
+            if !named || beat < c.start || beat >= c.start + w / zoom { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor((beat - c.start) * zoom) + 4.0, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
     }

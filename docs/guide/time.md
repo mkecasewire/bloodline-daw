@@ -25,8 +25,8 @@ comes back whole when you slow down again.
 
 ## Change the tempo within a song
 
-Right-click the numbered ruler where the change should come and choose **Change the tempo
-at…**, then type the new tempo. It holds until the next change. For a gradual change, open
+Right-click the numbered ruler where the change should come and choose **Tempo and time
+signature…**, then **Change the tempo at…**, and type the new tempo. It holds until the next change. For a gradual change, open
 the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
 the change before.
 
