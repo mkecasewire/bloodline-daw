@@ -1,0 +1,94 @@
+/// Lines of a lane that bend. The pan lane of `LaneRig` goes from 0 at beat 4 to 0.5 at 8 and -0.5 at 16.
+namespace app;
+
+priv fn lane_bows(r: LaneRig) -> str { std.text.join([short_number(p.bend, 2) for p in r.d.now], " ") }
+
+// The course of the lane between two beats is that of `was`, `by` beats earlier.
+priv fn same_course(now: [session.Point], was: [session.Point], from: f64, to: f64, by: f64) -> bool {
+    for i in 0..1000 {
+        let beat = from + (to - from) * (i.to_f64() + 0.5) / 1000.0
+        if std.f64.abs(curve_at(now, beat, true) - curve_at(was, beat - by, true)) > 0.000001 { return false }
+    }
+    true
+}
+
+// The lane with its first line bent, and the time between two beats selected.
+priv fn bent_lane(from: f64, to: f64) -> LaneRig {
+    let r = LaneRig.with(.Pan, [session.Point { bend: 0.6, ..lane_point(4.0, 0.0) }, lane_point(8.0, 0.5), session.Point { bend: -0.3, ..lane_point(8.0, -0.2) }, lane_point(16.0, -0.5)])
+    r.select(from, to)
+    r
+}
+
+test "the middle of a line bends it, a double click makes it straight, and elsewhere a click adds a point as before" {
+    let r = LaneRig.new()
+    // Near the middle of the line from 4 to 8 its handle shows.
+    r.send(3, 0, spot(6.0, 0.25).0 + 20.0, spot(6.0, 0.25).1)
+    assert r.d.lane.near == .Some(0) && r.d.lane.hover is .Empty
+    r.drag(0, spot(6.0, 0.25), spot(6.0, 0.05))
+    assert r.d.now.len() == 3 && std.f64.abs(curve_at(r.d.now, 6.0, true) - 0.05) < 0.01 && r.d.now[0].bend > 0.3 && r.d.past.len() == 1
+    // On a bent line one click there does nothing.
+    r.click(0, spot(6.0, 0.05))
+    assert r.d.now.len() == 3 && r.d.past.len() == 1
+    r.twice(spot(6.0, 0.05))
+    assert fine(r.d.now) == THREE && lane_bows(r) == "0 0 0" && r.d.past.len() == 2
+    // As far as it goes, and back in one undo step.
+    r.drag(0, spot(12.0, 0.0), spot(12.0, 0.9))
+    assert r.d.now[1].bend == 1.0 && curve_at(r.d.now, 12.0, true) > 0.49
+    r.key(CTRL, 122.0)
+    assert lane_bows(r) == "0 0 0"
+    r.click(0, spot(12.0, 0.0))
+    assert fine(r.d.now) == "4:0 8:0.5 12:0 16:-0.5"
+}
+
+test "a point on a bend splits it, and keys bend the line after a point up and down" {
+    let r = bent_lane(20.0, 21.0)
+    let was = r.d.now.clone()
+    r.key(0, 27.0)
+    r.d.lane.here = 6.0
+    r.key(0, 110.0)
+    assert r.d.now.len() == 5 && same_course(r.d.now, was, 0.0, 20.0, 0.0)
+    r.key(CTRL, 63232.0)
+    r.key(CTRL, 63232.0)
+    assert std.f64.abs(r.d.now[1].bend - 0.2) < 0.000001 && curve_at(r.d.now, 7.0, true) > curve_at(was, 7.0, true)
+    // From the second point of the jump the line goes down, and up is up there too.
+    r.click(0, spot(8.0, -0.2))
+    let before = curve_at(r.d.now, 12.0, true)
+    r.key(CTRL, 63233.0)
+    assert curve_at(r.d.now, 12.0, true) < before
+    r.click(0, spot(16.0, -0.5))
+    r.key(CTRL, 63233.0)
+    assert r.d.lane.notice.starts_with("After this point")
+}
+
+test "each action on a range keeps bends or mirrors them" {
+    let was = bent_lane(5.0, 7.0).d.now
+    for key in [100.0f64, 120.0] {
+        let r = bent_lane(5.0, 7.0)
+        r.key(CTRL, key)
+        assert same_course(r.d.now, was, 0.0, 5.0, 0.0) && same_course(r.d.now, was, 9.0, 20.0, 0.0)
+        if key == 100.0 { assert same_course(r.d.now, was, 7.0, 9.0, 2.0) && same_course(r.d.now, was, 5.0, 7.0, 0.0) }
+    }
+    // Backwards twice, upside down twice, and up and down again.
+    for (mods, one, two) in [(0u32, 98.0f64, 98.0f64), (0, 102.0, 102.0), (0, 63232.0, 63233.0)] {
+        let r = bent_lane(5.0, 14.0)
+        r.key(mods, one)
+        assert !same_course(r.d.now, was, 5.0, 14.0, 0.0) && same_course(r.d.now, was, 0.0, 5.0, 0.0) && same_course(r.d.now, was, 14.0, 20.0, 0.0)
+        r.key(mods, two)
+        assert same_course(r.d.now, was, 0.0, 20.0, 0.0)
+    }
+    let r = bent_lane(5.0, 7.0)
+    r.key(0, 98.0)
+    for i in 1..20 { let x = i.to_f64() / 10.0; assert std.f64.abs(curve_at(r.d.now, 5.0 + x, true) - curve_at(was, 7.0 - x, true)) < 0.000001 }
+}
+
+test "lines of choices do not bend, and the curve is drawn through its bend" {
+    let r = LaneRig.with(.Modulation, [lane_point(4.0, 0.0), lane_point(12.0, 1.0)])
+    r.send(3, 0, 8.0 * LANE_BEAT, 51.0)
+    assert r.d.lane.near.is_none()
+    let l = bent_lane(20.0, 21.0).d.lane
+    let line = line_between(l, .None, l.list, 5.0, 14.0)
+    for q in line {
+        let beat = q.0 / LANE_BEAT
+        if std.f64.abs(beat - 8.0) > 0.001 { assert std.f64.abs(q.1 - l.y_of(.None, curve_at(l.list, beat, true))) < 0.001 }
+    }
+}
