@@ -87,12 +87,13 @@ test('each kind of loop is as loud as those of the first sets', () => {
 
 test('no loop takes more than a second to make', () => {
   for (const id of NEW.flatMap(loopsOf)) {
-    // The slowest tempo is the longest loop. Another program can hold up one run, but not three.
+    // The slowest tempo is the longest loop. Processor time does not count the waiting for other programs.
     let best = Infinity
     for (let i = 0; i < 3 && best > 1000; i++) {
-      const start = performance.now()
+      const start = process.cpuUsage()
       make(id, TEMPOS[0])
-      best = Math.min(best, performance.now() - start)
+      const { user, system } = process.cpuUsage(start)
+      best = Math.min(best, (user + system) / 1000)
     }
     assert.ok(best < 1000, `${id}: ${Math.round(best)} ms`)
   }

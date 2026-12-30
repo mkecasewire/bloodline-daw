@@ -242,7 +242,7 @@ pub const SOUNDS: [Sound; 130] = [
         timing: .Some(Loop { set: "Lagoon", tempo: 104.0, beats: 16, key: "A minor" }), recipe: .Loop(.Lagoon, .Texture)
     },
     Sound {
-        id: "skyline-drums", name: "Skyline Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun driving fourfloor gated toms", stereo: true
+        id: "skyline-drums", name: "Skyline Drums", category: .DrumLoop, tags: "synthwave retro eighties outrun driving gated toms", stereo: true
         timing: .Some(Loop { set: "Skyline", tempo: 118.0, beats: 8, key: "C# minor" }), recipe: .Loop(.Skyline, .Drums)
     },
     Sound {

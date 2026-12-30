@@ -70,7 +70,7 @@ to open it, or type a name or a style, such as "house", above the list.
   texture of one set fit at any tempo.
 
 | Set | Style |
-|---|---|
+| --- | --- |
 | **Attic** | Lo-fi and hip-hop |
 | **Harbour** | House |
 | **Undertow** | Trap |

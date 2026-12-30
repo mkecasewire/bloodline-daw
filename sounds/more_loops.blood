@@ -125,10 +125,10 @@ priv fn more_drums(set: Set, calm: bool, mut b: Bus, g: Grid) {
         }
         // Synthwave: a straight driving beat with electronic toms that fall into the next bar.
         (.Skyline, false) => {
-            b.lane(g, .KickPunch, "9...9...9...9...", gain: 0.95)
+            b.lane(g, .KickPunch, "9.....7.9.......|9.....7.9...7...", gain: 0.95)
             b.lane(g, .SnareGated, "....9.......9...", gain: 0.8)
-            b.lane(g, .HatClosed, "5.7.5.7.5.7.5.7.|5.7.5.7.5.7.5.77", gain: 0.42, pan: 0.2)
-            b.lane(g, .HatTight, ".3.3.3.3.3.3.3.3", gain: 0.36, pan: -0.25)
+            b.lane(g, .HatClosed, "8.5.8.5.8.5.8.5.|8.5.8.5.8.5.8.55", gain: 0.42, pan: 0.2)
+            b.lane(g, .HatTight, ".4.4.4.4.4.4.4.4", gain: 0.36, pan: -0.25)
             b.lane(g, .TomDrop, "................|..........7..86.", gain: 0.6, pan: -0.3)
             b.lane(g, .Tambourine, "................|....6...........", gain: 0.3, pan: 0.4)
         }
@@ -305,11 +305,11 @@ priv fn more_chords(set: Set, mut b: Bus, g: Grid) {
             b.reverb(1.6, 0.35, 0.25)
         }
         .Glacier => {
-            let bows = Saw { detune: 15.0, width: 0.95, cut: 800.0, open: 0.9, open_ms: 3000.0, res: 0.05, attack_ms: 700.0, release_ms: 1100.0 }
-            b.comp(g, .Saw(bows), GLACIER_CHORDS, [(0.0, 14.0, 0.7)], 0)
-            // A soft piano-like voice climbs through each chord.
-            b.arp(g, .Fm(Fm { bright: 0.1, tight: 0.0, warm: 0.4, decay: 4.0, release_ms: 500.0 }), GLACIER_CHORDS, [(0.0, 0, 0.5), (4.0, 2, 0.35), (8.0, 1, 0.4), (12.0, 3, 0.3)], 5.0, 12.0)
-            b.reverb(2.8, 0.45, 0.4)
+            let bows = Saw { detune: 15.0, width: 0.95, cut: 800.0, open: 0.9, open_ms: 3000.0, res: 0.05, attack_ms: 700.0, release_ms: 800.0 }
+            // Three notes are bowed, and a soft piano-like voice climbs through all four.
+            b.arp(g, .Saw(bows), GLACIER_CHORDS, [(0.0, 0, 0.45), (0.0, 1, 0.45), (0.0, 3, 0.45)], 13.0, 0.0)
+            b.arp(g, .Fm(Fm { bright: 0.1, tight: 0.0, warm: 0.4, decay: 4.0, release_ms: 300.0 }), GLACIER_CHORDS, [(0.0, 0, 0.5), (4.0, 2, 0.35), (8.0, 1, 0.4), (12.0, 3, 0.3)], 5.0, 12.0)
+            b.reverb(2.4, 0.45, 0.45)
         }
         _ => {
             b.comp(g, .Fm(Fm { bright: 0.2, tight: 0.1, warm: 0.5, decay: 2.5, release_ms: 70.0 }), MIRROR_CHORDS, [(0.0, 2.6, 0.7), (7.0, 1.2, 0.55), (9.0, 2.0, 0.5)], 90)
