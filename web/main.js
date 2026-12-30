@@ -10,6 +10,7 @@ import { createGuide } from './help.js'
 import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createFinish } from './master.js'
+import { startOffline } from './offline.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -69,6 +70,7 @@ const EFFECT = {
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
+  reload: 147,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -106,14 +108,53 @@ let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
 
+// Keep one update offer in the existing notice, without stealing keyboard focus.
+let updateText = ''
+let switchVersion
+let songPlaying = false
+let previewPlaying = false
+// Recordings on their way into storage.
+let storing = 0
+let pendingSaves = 0
+const reload = document.createElement('button')
+reload.type = 'button'
+reload.textContent = 'Reload'
+reload.hidden = true
+reload.onclick = () => perform(EFFECT.reload)
+notice.after(reload)
+
+function canReload() {
+  return !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
+}
+
+function refreshReload() {
+  if (!updateText) return
+  const disabled = !canReload()
+  if (reload.disabled !== disabled) reload.disabled = disabled
+}
+
+function updateNotice(text) {
+  updateText = text
+  if (!text) switchVersion = undefined
+  reload.hidden = !text
+  refreshReload()
+  drawNotice()
+}
+
+function offerUpdate(update) {
+  switchVersion = update
+  updateNotice('A new version of Bloodline is ready.')
+}
+
 const lines = new Set()
 function show(text) {
   lines.add(text)
   drawNotice()
 }
 function drawNotice() {
-  notice.textContent = [...lines].join('\n')
-  notice.hidden = !lines.size
+  notice.setAttribute('role', lines.size ? 'alert' : 'status')
+  notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
+  notice.hidden = !notice.textContent
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
@@ -127,6 +168,7 @@ const SAVE = { saved: 0, saving: 1, failed: 2 }
 let saveState = SAVE.saved
 function sendHostState(save = saveState) {
   saveState = save
+  refreshReload()
   if (!ui) return
   ui.exports.app_host_state(ui.handle, save, audio.running() ? 1 : 0, audio.sampleRate())
   ui.wake()
@@ -134,7 +176,7 @@ function sendHostState(save = saveState) {
 
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
-  drawNotice()
+  updateNotice('')
 })
 
 const store = await openStore(show)
@@ -208,6 +250,7 @@ try {
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
+  startOffline(offerUpdate, updateNotice)
 } catch (error) {
   show(`Bloodline could not start: ${error.message}`)
 }
@@ -224,6 +267,8 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
+  previewPlaying = playing
+  refreshReload()
   ui.exports.app_preview_state(ui.handle, id, seconds, playing)
   ui.wake()
 }
@@ -266,6 +311,8 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
+      songPlaying = true
+      refreshReload()
       return audio.play(argument)
     case EFFECT.stop:
       audio.stop()
@@ -357,6 +404,10 @@ function perform(effect, argument) {
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
       return settle(plugins.find())
+    case EFFECT.reload:
+      // Playback or an autosave can start between the click and worker activation.
+      if (canReload()) switchVersion?.(canReload)
+      return
   }
 }
 
@@ -495,14 +546,18 @@ function saveNow() {
   saveTimer = 0
   const json = projectJson(ui.handle)
   if (!json.length) return
+  pendingSaves++
   store.saveProject(json).then((ok) => {
-    // A newer change is still waiting to be saved.
-    if (!saveTimer) sendHostState(ok ? SAVE.saved : SAVE.failed)
+    // A newer save can be queued in the store even after its timer fired.
+    pendingSaves--
+    if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
   })
 }
 
 function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
   if (!ui) return
+  songPlaying = playing
+  refreshReload()
   songPosition = position
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
@@ -664,6 +719,7 @@ async function measureDelay() {
 function record(at) {
   try {
     take = startTake(recorder, audio.sampleRate(), () => audio.count(at, countIn), recordingDelay)
+    refreshReload()
   } catch (error) {
     show(error.message)
     return endTake(0, 0)
@@ -677,6 +733,7 @@ function record(at) {
 
 function endTake(id, offset) {
   take = null
+  refreshReload()
   const placed = ui.exports.app_take(ui.handle, id, offset, 0, 1)
   ui.wake()
   return placed
@@ -701,7 +758,11 @@ async function keepTake() {
   try {
     const id = await importSample(`Recording ${new Date().toLocaleTimeString()}`, { rate, channels })
     if (!endTake(id, offset)) show('The recording did not fit on the track. You find it under Project audio.')
-    store.putSample(id, { rate, channels })
+    storing++
+    store.putSample(id, { rate, channels }).finally(() => {
+      storing--
+      refreshReload()
+    })
   } catch (error) {
     endTake(0, 0)
     show(`The recording was not kept: ${error.message}.`)

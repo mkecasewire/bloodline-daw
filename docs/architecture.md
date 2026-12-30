@@ -608,6 +608,19 @@ open the reports carry `measured` too; the page sends `{ type: 'measure', action
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
 
+### Offline startup and updates
+
+After the UI opens and the stored project has been read, `web/main.js` starts `startOffline` without
+waiting for it. The app can still run online if registration is unavailable or refused. The production
+worker caches the files listed by `tools/build.mjs` together, checking their hashes before installation.
+The development server substitutes a worker that clears the site's caches and never handles fetches.
+
+A waiting version gets one notice in the page. The Reload button sends request `147` to the host to switch workers. Other open
+Bloodline tabs block that switch and the notice asks the user to close them and try again.
+The host checks song playback, file preview, recording and pending or failed saves both at the click
+and when the new controller takes over. If the app becomes busy during activation, the page stays put
+until another click. A take blocks the switch until its audio is stored.
+
 ## Listening without the editor
 
 Serve `dist/` over HTTPS or localhost. Open `/player/` and drop or select a file, or put a project on
