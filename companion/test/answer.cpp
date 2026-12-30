@@ -39,11 +39,12 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
 				HWND field = nullptr;
 				EnumChildWindows (dialog, find_field, reinterpret_cast<LPARAM> (&field));
 				bool cancel = !wcscmp (what, L"cancel");
-				if (!cancel && field) SendMessageW (field, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (what));
+				// Windows only goes to the folder at first, and then takes the one it shows if no name stands there.
+				if (!cancel && field) SendMessageW (field, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (again % 2 ? L"" : what));
 				if (cancel || field) PostMessageW (dialog, WM_COMMAND, cancel ? IDCANCEL : IDOK, 0);
 				for (int wait = 0; wait < 10 && IsWindow (dialog); wait++) Sleep (100);
 				printf ("    %ls: %d %s\n", what, again, IsWindow (dialog) ? "still open" : "closed");
-				if (again == 1 && IsWindow (dialog)) EnumChildWindows (dialog, tell, 0);
+				if (again == 2 && IsWindow (dialog)) EnumChildWindows (dialog, tell, 0);
 			}
 			return IsWindow (dialog) ? 3 : 0;
 		} else if (HWND question = FindWindowW (L"#32770", name)) {
