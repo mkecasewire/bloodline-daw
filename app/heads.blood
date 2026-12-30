@@ -10,12 +10,14 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
         let pad = ui.Insets { left: 11.0, top: 0.0, right: 10.0, bottom: 0.0 }
         v.row("title", ui.Box { h: px(RULER_H - 1.0), align: .Center, justify: .SpaceBetween, pad, style: panel }) { mut v =>
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-            v.text("text", "Tracks", title)
-            if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
+            // There is no room for both.
+            if !p.tracks.view_of().any({ t => t.solo }) { v.text("text", "Tracks", title) } else { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
             if !p.tracks.is_empty() {
                 let on = !m.autos.heights.is_empty()
                 button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
+                draw_carry(mut v, m)
+                draw_write(mut v, m, 22.0)
             }
         }
         let rule = fill(mut v, RULE)

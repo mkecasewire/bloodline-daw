@@ -241,12 +241,22 @@ pub fn app_input_level(handle: u64, level: f32) {
 }
 
 /// Ends a take with a complete sample, or with id 0 when nothing was recorded. `offset` is the second in it that was
-/// played where the take starts. Only one take is accepted for now, so `pass` has no effect. True if a clip was placed.
+/// played where the take starts. A recording that went round the loop has `takes` rounds of `pass` seconds, and the clip plays
+/// round `take`, counted from 0. True if a clip was placed.
 @export("app_take")
-pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32) -> bool {
+pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(id, offset, pass, takes)
+    s.model.take(id, offset, pass, takes, take)
+}
+
+/// Places a complete sample, whose recording was cut off, on a new track. It began at second `at` of the song; the rest is
+/// as for `app_take`. False if nothing was placed.
+@export("app_rescue")
+pub fn app_rescue(handle: u64, id: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rescue(id, at, offset, pass, takes, take)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
