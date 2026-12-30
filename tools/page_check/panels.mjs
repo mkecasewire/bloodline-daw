@@ -98,6 +98,7 @@ export const PANELS = [
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Noise remover', 'Clipper'].map((name) => effect(name)),
+  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -189,7 +190,7 @@ async function step(page, what) {
       dt.items.add(new File([new Uint8Array(${JSON.stringify([...content])})], ${JSON.stringify(name)}))
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
-  } else if (what.click) await page.click(...await find(page, what.click))
+  } else if (what.click) await page.click(...await find(page, what.click, what.about))
   else {
     const { name, about } = what.name ? what : { name: what }
     await page.press('k', 2)

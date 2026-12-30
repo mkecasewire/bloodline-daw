@@ -172,7 +172,7 @@ test "the kinds and their parameters keep their numbers" {
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
         "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
-        "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Overtones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
+        "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Tones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
     ]
     assert KINDS.len() == want.len()

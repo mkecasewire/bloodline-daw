@@ -272,7 +272,7 @@ which takes a moment after you press Play. That suits a voice. For music with lo
 - **Amount** is how far down the noise goes. **Care** keeps quiet parts of the voice, and with less of it more noise goes.
 - **Floor** is the level below which nothing is taken away, so that the pauses do not sound dead.
 - **Hum** takes away the hum of the mains: **50 Hz** in Europe and most of the world, **60 Hz** in North America.
-  **Overtones** says how many of its higher tones go too.
+  **Tones** says how many of its higher tones go too.
 - **Quick** has no delay at all, for hearing yourself while you record. It is less exact. Turn it off for the mix.
 
 A recording stays as it came in, so you can change all of this later.

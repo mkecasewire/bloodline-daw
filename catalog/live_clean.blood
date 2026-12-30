@@ -50,7 +50,7 @@ priv fn live_clean_param(index: u32) -> Option<Param> {
         CLEAN_CARE => .Some(knob("Care", "%", 0.0, 100.0, 60.0))
         CLEAN_FLOOR => .Some(knob("Floor", "dB", -100.0, -30.0, -80.0))
         CLEAN_HUM => .Some(choice("Hum", 2.0, 0.0))
-        CLEAN_OVERTONES => .Some(choice("Overtones", 15.0, 7.0))
+        CLEAN_OVERTONES => .Some(choice("Tones", 15.0, 7.0))
         CLEAN_QUICK => .Some(choice("Quick", 1.0, 0.0))
         CLEAN_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
         _ => if index < CLEAN_PARAMS { .Some(knob(CLEAN_NAMES[(index - CLEAN_NOISE).to_u64()], "dB", CLEAN_NONE, 0.0, CLEAN_NONE)) } else { .None }
