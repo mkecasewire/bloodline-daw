@@ -66,7 +66,7 @@ import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
-import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runMixJob } from './mixes.js'
 import { melody } from './listen.js'
@@ -3256,7 +3256,7 @@ async function startExport(settings) {
     const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
     const samples = []
     // Every track on its own asks for its audio when its turn comes.
-    for (const id of stems ? [] : planSamples(plan)) {
+    for (const id of stems ? [] : planSamples(mixPlan(plan))) {
       controller.signal.throwIfAborted()
       const sample = await copy(id)
       if (sample) samples.push(sample)
