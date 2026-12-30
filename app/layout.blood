@@ -29,6 +29,7 @@ pub fn Model.height(m: Model, id: u32) -> f64 {
     if m.heights.get_view(id) is .Some(x) { if x.now < OPEN_H { FOLD_H } else { std.f64.round(x.now) } } else { ROW_H }
 }
 
+/// Whether the row shows just its name strip.
 pub fn Model.is_folded(m: Model, id: u32) -> bool { m.height(id) < OPEN_H }
 
 /// Changes how high a track's row is.
@@ -77,8 +78,10 @@ pub fn Model.row_y(m: Model, row: u64) -> f64 {
     // Whole pixels keep lines and text sharp.
     let y = -std.f64.floor(m.top)
     let tracks = m.song.project().tracks.view_of()
-    for t in tracks[0..std.num.min(row, tracks.len())] { y += m.height(t.id) }
-    y
+    let existing = std.num.min(row, tracks.len())
+    for t in tracks[0..existing] { y += m.height(t.id) }
+    // Like row_at, count rows beyond the project at their default height.
+    y + (row - existing).to_f64() * ROW_H
 }
 
 /// A row on the screen: its track's place in the list, and its top and height in the lanes.

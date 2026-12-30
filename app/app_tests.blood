@@ -1146,3 +1146,13 @@ test "a high row fills with the waveform, and is shown from its top" {
     r.redraw()
     assert r.m.grab_lane(at(1.0), LANES_Y + 250.0) is .Body { .. } && r.m.track_at(LANES_Y + 265.0) == .Some(tracks[1])
 }
+
+test "row positions stay invertible below the last track after folding" {
+    let r = Rig.new()
+    r.m.fold(r.m.song.project().tracks[0].id, false)
+    for i in 0..5u64 {
+        let y = LANES_Y + r.m.row_y(i)
+        assert r.m.row_at(y) == i.to_i64()
+        assert r.m.track_at(y).is_some() == (i < 2)
+    }
+}
