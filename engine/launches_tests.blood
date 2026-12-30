@@ -156,7 +156,7 @@ test "a cell can start a song at rest or during a count, exactly on its first fr
     assert code(mut e, 2, GO, 20) == LAUNCH_LATER
     let _ = render(mut e, 200, 128)
     assert state(e, 0) == [0.0; 5]
-    let wait = e.count_in(0.1, 1)
+    let wait = e.count_in(0.1, 1.0)
     assert send(mut e, 3, GO, 20, 2) == [wait.to_f64(), 0.2]
     let _ = render(mut e, wait.to_u64(), 128)
     let (l, _) = render(mut e, 100, 128)

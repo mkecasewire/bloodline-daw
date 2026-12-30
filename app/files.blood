@@ -86,9 +86,10 @@ pub fn Model.list_files(mut m: Model) {
     m.files_of = .Some(stamp)
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
+    let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) { found.push((name, s.id)) }
+        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]

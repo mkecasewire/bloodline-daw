@@ -1,22 +1,23 @@
 /// The bar ruler with the loop bar, and the time scale of the Main row.
 namespace app;
 
-/// Beats between labels and between ticks. Labels need about 40 pixels, longer ones 70.
-pub fn ruler_steps(beats_per_bar: u32, zoom: f64) -> (f64, f64) {
+/// Beats between labels and between ticks, which count the notes of the signature. Labels need about 40 pixels, longer ones 70.
+pub fn ruler_steps(sign: session.Signature, zoom: f64) -> (f64, f64) {
     if zoom >= 280.0 { return (0.25, 0.25) }
-    if zoom >= 70.0 { return (1.0, 0.25) }
-    let bar = beats_per_bar.to_f64()
+    let note = sign.note()
+    if zoom * note >= 70.0 { return (note, 0.25) }
+    let bar = sign.long()
     let label = bar
     while label * zoom < 40.0 { label *= 2.0 }
-    (label, if label > bar { label / 2.0 } else if zoom >= 8.0 { 1.0 } else { bar })
+    (label, if label > bar { label / 2.0 } else if zoom * note >= 8.0 { note } else { bar })
 }
 
 /// The lines of a grid between two beats, none closer than 8 pixels, each with whether it is a strong one.
 pub fn grid_lines(l: session.Lines, from: f64, to: f64) -> Vec<(f64, bool)> {
-    l.meter.lines(from, to) { beats =>
-        let bar = beats.to_f64()
-        let step = l.grid.step(beats, l.px_per_beat)
-        if step * l.px_per_beat < 8.0 { step = session.Grid.Adaptive.step(beats, l.px_per_beat) }
+    l.meter.lines(from, to) { sign =>
+        let bar = sign.long()
+        let step = l.grid.step(sign, l.px_per_beat)
+        if step * l.px_per_beat < 8.0 { step = session.Grid.Adaptive.step(sign, l.px_per_beat) }
         (step, if step < bar { bar } else { 4.0 * std.f64.max(bar, step / 2.0) })
     }
 }
@@ -24,7 +25,7 @@ pub fn grid_lines(l: session.Lines, from: f64, to: f64) -> Vec<(f64, bool)> {
 /// The ticks of a ruler between two beats, each with whether it has a label. A label just before a new signature is left
 /// out, because the first bar of that has one.
 pub fn ruler_lines(meter: session.Meter, zoom: f64, from: f64, to: f64) -> Vec<(f64, bool)> {
-    let out = meter.lines(from, to) { beats => let (label, tick) = ruler_steps(beats, zoom); (tick, label) }
+    let out = meter.lines(from, to) { sign => let (label, tick) = ruler_steps(sign, zoom); (tick, label) }
     let next = std.f64.INFINITY
     for i in 0..out.len() {
         let k = out.len() - 1 - i
