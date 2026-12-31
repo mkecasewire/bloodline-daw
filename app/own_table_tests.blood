@@ -103,3 +103,39 @@ test "a file dropped over the wavetable goes to the oscillator under the pointer
     let other = instrument_rig(catalog.FM)
     assert !other.m.table_over(400.0, other.m.dock_top() + 100.0)
 }
+
+test "a table of one's own goes along in My sounds and with a sent track" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 1) && r.m.table_sound("Soft", 44_100.0, 2048, table_waves(3))
+    r.redraw()
+    r.press_button("Use")
+    let old = device_now(r).samples[1]
+    save_as(mut r, "My voice", false)
+    let audio = r.m.own.book.samples[0].clone()
+    assert audio.rate == 65_535.0 && audio.frames == 3 * 2048 && r.m.own.fresh == [(audio.id, old)]
+    let s = r.m.own.book.sounds[0].clone()
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    other.m.on_my_sound(.Use { id: s.id, here: false }, mut cmds)
+    let mine = own_table_arrives(mut other.m)
+    let .Some(goal) = other.m.own.goal else { assert false; return }
+    assert other.m.place_sound(s, goal, [(audio.id, mine)])
+    let placed = synth(other)
+    assert placed.kind == catalog.WAVETABLE && placed.samples == [0, mine] && placed.params[catalog.WT_TABLE_B.to_u64()] == 20.0
+    // The same track sent to another song.
+    let track = [t.id for t in r.m.song.project().tracks if t.instrument is .Some(d) && d.id == edited(r)][0]
+    let file = r.m.song.export_tracks([track]) ?? ""
+    let third = synth_rig()
+    let there = own_table_arrives(mut third.m)
+    let ids = try { third.m.song.add_tracks(std.bytes.of_str(file), [(old, there)])? } catch { session.LoadError { .. } => [] }
+    assert ids.len() == 1 && third.m.song.track(ids[0]) is .Some(t) && t.instrument is .Some(d) && d.samples == [0, there]
+}
+
+// The audio of that table as the host brings it into another song.
+priv fn own_table_arrives(mut m: Model) -> u32 {
+    let waves = table_waves(3)
+    let id = m.song.begin_sample("Soft", 65_535.0, 1, waves.len()) ?? 0
+    let _ = m.song.feed_sample(id, waves, waves)
+    id
+}
