@@ -350,7 +350,7 @@ export async function available() {
 export async function encode(mix, rate, { format, bitrate = 128000, title = '', tags = { title } }, onProgress = () => {}, signal) {
   signal?.throwIfAborted()
   if (format !== 'mp3' && format !== 'opus' && format !== 'aac') throw Error('Choose MP3, Opus or AAC')
-  if (format !== 'mp3' && typeof AudioEncoder === 'undefined') throw Error('This browser cannot encode compressed audio')
+  if (format !== 'mp3' && typeof AudioEncoder === 'undefined') throw Error('Bloodline cannot encode compressed audio')
   if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || !Number.isSafeInteger(mix.frames) ||
       mix.frames <= 0 || !Number.isFinite(mix.peak)) throw Error('Invalid mix or sample rate')
   if (mix.blocks.some(([left, right]) => !left.length || left.length !== right.length) ||
@@ -374,7 +374,7 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '', 
   }
   const { sampleRate } = config
   if (!(await AudioEncoder.isConfigSupported(config)).supported) {
-    throw Error('This browser cannot encode ' + format + ' at this bit rate')
+    throw Error('Bloodline cannot encode ' + format + ' at this bit rate')
   }
   const frames = Math.max(1, Math.round((mix.frames * sampleRate) / rate))
   if (frames > 0xffffffff - 5120) throw Error('The mix is too long')

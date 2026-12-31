@@ -216,7 +216,7 @@ priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
             bytes += s.frames.to_f64() * s.channels.to_f64() * 4.0
         }
         let text = if count == 0 { "No files yet" } else {
-            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB in this browser"
+            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB here"
         }
         write(mut v, text, 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
     }

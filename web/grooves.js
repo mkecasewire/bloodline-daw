@@ -108,7 +108,7 @@ function openGrooves(current, download, use) {
     try {
       savedGrooves(localStorage).keep(x)
       list()
-      say('Kept in this browser for all your songs.')
+      say('Kept here for all your songs.')
     } catch { say('Could not keep this groove here. Save a file instead.') }
   })
   find('#save').onclick = () => named(x => download(new Blob([JSON.stringify(x)], { type: 'application/json' }), x.name + '.bloodgroove'))

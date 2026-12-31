@@ -284,7 +284,7 @@ pub fn Model.launch_answer(mut m: Model, code: u32) {
     }
     m.notice = match code {
         4 => "That is not ready to play yet. Try again."
-        5 => "A recording is still loading, or missing from this browser. Try again in a moment."
+        5 => "A recording is still loading, or missing here. Try again in a moment."
         6 => "Too late to cancel: it has already started."
         7 => "Nothing is playing. Press Go on a cell or a row to start."
         // 0 shows in the grid, 2 gave way to a newer command, and the host reports a stopped engine itself.

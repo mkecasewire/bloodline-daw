@@ -1,4 +1,5 @@
 // Recording from a microphone or line input. Uses the app's AudioContext, whose clock numbers every recorded frame.
+import { desktop, wording } from './desktop.js'
 import { whyPaused } from './no-sound.js'
 import { outputDelay } from './output-time.js'
 import { breathe } from './wasm.js'
@@ -50,8 +51,8 @@ const CHUNK = 1024
 const SPARE_SECONDS = 2
 
 const NOT_SECURE = 'Recording needs a secure address: use https or localhost.'
-const NO_INPUT = 'This browser cannot record from a microphone here. Record in another app, then choose Import audio.'
-const NOT_LOADED = 'The recorder could not be loaded. Check your internet connection, then try again.'
+const NO_INPUT = 'Bloodline cannot record from a microphone here. Record in another app, then choose Import audio.'
+const NOT_LOADED = wording('The recorder could not be loaded. Check your internet connection, then try again.', 'The recorder could not be loaded. Restart Bloodline and try again.')
 const MUTED = 'The system muted the input. Until it comes back, you are recording silence.'
 const NOT_HEARD =
   'The test sound was not heard clearly, so the delay is still unknown. Turn the speakers up, or connect the output ' +
@@ -63,8 +64,8 @@ export function explain(error) {
     case 'NotAllowedError':
     case 'SecurityError':
       return /system/i.test(error.message)
-        ? "Your system does not let this browser use the microphone. Allow it in its privacy settings, then try again."
-        : "Bloodline may not use the microphone. Allow it in the browser's settings for this site, then try again."
+        ? "Your system does not let Bloodline use the microphone. Allow it in its privacy settings, then try again."
+        : wording("Bloodline may not use the microphone. Allow it in the browser's settings for this site, then try again.", 'Allow microphone access for Bloodline in your privacy settings, then try again.')
     case 'NotFoundError':
       return 'No microphone or line input was found. Connect one, then try again.'
     case 'NotSupportedError':
@@ -209,7 +210,7 @@ export class Take {
         whole = new Float32Array(frames)
       } catch {
         throw Error(
-          'There is not enough memory to finish the recording. It is not lost: close other tabs, then stop it again.',
+          'There is not enough memory to finish the recording. It is not lost: close other programs, then stop it again.',
         )
       }
       for (let index = 0; index * BLOCK < frames; index++) {
@@ -348,7 +349,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   let retrySong = false
 
   context.addEventListener('statechange', () => {
-    if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
+    if (context.state !== 'running') interrupt('Recording stopped because the system paused the sound.')
   })
   // Keeps the screen on while something is recorded, because a phone that locks itself stops the sound.
   let awake = null
@@ -361,7 +362,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   document.addEventListener('visibilitychange', () => {
     // The browser lets go of it whenever the page is hidden.
     if (!document.hidden && recording()) stayAwake(true)
-    if (!document.hidden || !recording() || measuring) return
+    if (desktop || !document.hidden || !recording() || measuring) return
     onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false, true)
   })
 
@@ -415,7 +416,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     const { label } = input.track
     const { echoCancellation, noiseSuppression, autoGainControl } = input.track.getSettings()
     if (echoCancellation || noiseSuppression || autoGainControl) {
-      onProblem('The browser still changes the sound of this input, so recordings may sound thin or uneven.', false, true)
+      onProblem('Processing still changes the sound of this input, so recordings may sound thin or uneven.', false, true)
     }
     return { label, channels: input.channels }
   }
@@ -665,7 +666,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (!input) throw Error('Choose an input before you record.')
     if (measuring) throw Error('Wait until the delay is measured.')
     if (take && !(take.waits && take.over)) throw Error('Stop the last recording first.')
-    if (context.state !== 'running') throw Error(whyPaused(context) || 'The browser has paused the sound. Click the page, then try again.')
+    if (context.state !== 'running') throw Error(whyPaused(context) || 'Sound is paused. Click inside the window, then try again.')
   }
 
   function setMonitor(on) {
@@ -768,7 +769,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       if (retrySong && use?.every((channel) => channel >= SONG)) connectSong()
       requireReady()
       const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
-      if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
+      if (missing !== undefined) throw Error(`There is no input ${missing + 1} of this device, only ${input.channels}.`)
       begin(frameOf(at), onPiece, use, { sound, wait, onBegin, onEnd })
       if (input.track?.muted) onProblem(MUTED, false)
       const mine = take
