@@ -28,6 +28,8 @@ pub struct Controllers {
     /// Paired Mackie Control input and output, counted from 1; 0 means none.
     pub pair_in: u32 = 0
     pub pair_out: u32 = 0
+    /// How many desks have been paired, including any unplugged ones.
+    pub desks: u32 = 0
     /// Draft input and output choice shown before clicking Pair.
     pub draft_in: u32 = 0
     pub draft_out: u32 = 0
@@ -207,9 +209,9 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
                 }
             }
             y += 8.0
-            write(mut v, "Mackie Control desk", text_x, y, content_w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            let title = if c.desks == 2 { "Two Mackie Control desks paired" } else if c.desks == 1 { "One desk paired. Add a second desk here." } else { "Mackie Control desk" }
+            write(mut v, title, text_x, y, content_w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             y += 18.0
-            let paired = c.pair_in > 0 && c.pair_out > 0
             let in_label = if c.draft_in > 0 && (c.draft_in - 1).to_u64() < c.inputs.len() { c.inputs[(c.draft_in - 1).to_u64()] } else { "Pick input" }
             let out_label = if c.draft_out > 0 && (c.draft_out - 1).to_u64() < c.outputs.len() { c.outputs[(c.draft_out - 1).to_u64()] } else { "Pick output" }
             // Text painted after a control does not show.
@@ -221,10 +223,12 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             }
             placed(mut v, "desk", text_x, y) { mut v =>
                 v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                    button(mut v, "in", in_label, .Plain, 118.0, 24.0, false, Msg.Controllers { msg: .PickIn })
-                    button(mut v, "out", out_label, .Plain, 118.0, 24.0, false, Msg.Controllers { msg: .PickOut })
-                    button(mut v, "pair", "Pair", .On, 56.0, 24.0, false, Msg.Controllers { msg: .Pair })
-                    if paired { button(mut v, "unpair", "Clear", .Plain, 56.0, 24.0, false, Msg.Controllers { msg: .Unpair }) }
+                    if c.desks < 2 {
+                        button(mut v, "in", in_label, .Plain, 118.0, 24.0, false, Msg.Controllers { msg: .PickIn })
+                        button(mut v, "out", out_label, .Plain, 118.0, 24.0, false, Msg.Controllers { msg: .PickOut })
+                        button(mut v, "pair", if c.desks == 0 { "Pair" } else { "Add" }, .On, 56.0, 24.0, false, Msg.Controllers { msg: .Pair })
+                    }
+                    if c.desks > 0 { button(mut v, "unpair", "Clear", .Plain, 56.0, 24.0, false, Msg.Controllers { msg: .Unpair }) }
                 }
             }
             y += 32.0
@@ -287,6 +291,8 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     let learning: str = ""
     let pair_in: u32 = 0
     let pair_out: u32 = 0
+    let desks: u32 = 0
+    let suggested = (0u32, 0u32)
     if !text.is_empty() {
         for raw in text.split("\n") {
             let line = raw.clone()
@@ -300,6 +306,13 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
             else if tag == 79 { outputs.push(body) }  // 'O'
             else if tag == 65 { assigned.push(body) } // 'A'
             else if tag == 70 { if !m.set_follow_knobs(body) { return false } } // 'F'
+            else if tag == 66 {                       // 'B'
+                desks = match body { "0" => 0, "1" => 1, "2" => 2, _ => return false }
+            }
+            else if tag == 78 {                       // 'N'
+                let .Some(pair) = parse_pair(body) else { return false }
+                suggested = pair
+            }
             else if tag == 80 {                       // 'P'
                 if parse_pair(body) is .Some((i, o)) { pair_in = i; pair_out = o }
                 else { return false }
@@ -307,6 +320,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
         }
     }
     if pair_in.to_u64() > inputs.len() || pair_out.to_u64() > outputs.len() { return false }
+    if suggested.0.to_u64() > inputs.len() || suggested.1.to_u64() > outputs.len() { return false }
     let pads = m.controllers.state is .Learning && m.controllers.learn_key.starts_with("pad.")
     m.controllers.state = next
     m.controllers.error = error
@@ -316,14 +330,15 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
         m.notice = if !m.controllers.error.is_empty() { m.controllers.error.clone() } else if next is .Learning { pad_notice(m) } else { "Assigned. Preferences, Controllers lists what is assigned." }
     }
     if !(next is .Learning) { m.controllers.learn_key = "" }
+    if m.controllers.desks != desks || inputs != m.controllers.inputs || outputs != m.controllers.outputs {
+        m.controllers.draft_in = suggested.0
+        m.controllers.draft_out = suggested.1
+    }
+    m.controllers.desks = desks
     m.controllers.inputs = inputs
     m.controllers.outputs = outputs
     m.controllers.pair_in = pair_in
     m.controllers.pair_out = pair_out
-    if pair_in > 0 { m.controllers.draft_in = pair_in }
-    else if m.controllers.draft_in.to_u64() > m.controllers.inputs.len() { m.controllers.draft_in = 0 }
-    if pair_out > 0 { m.controllers.draft_out = pair_out }
-    else if m.controllers.draft_out.to_u64() > m.controllers.outputs.len() { m.controllers.draft_out = 0 }
     m.controllers.assigned = assigned
     m.controllers.pad_box = pad_box
     m.stale = true
@@ -359,14 +374,20 @@ pub fn Model.control_snapshot(m: Model) -> str {
     let playing: u32 = if m.clock.playing { 1 } else { 0 }
     let looping: u32 = if m.song.loops() { 1 } else { 0 }
     let recording: u32 = if m.taking() { 1 } else { 0 }
-    let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
+    let out: str = "M\t${norm_gain(m.knob(.Master))}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
     for i in 0..p.tracks.len() {
         let t = p.tracks[i]
         let mute: u32 = if t.mute { 1 } else { 0 }
         let solo: u32 = if t.solo { 1 } else { 0 }
         let armed: u32 = if m.is_armed(t.id) { 1 } else { 0 }
         let selected: u32 = if m.shows_chosen(t.id) { 1 } else { 0 }
-        out.push("\nT\t${t.id}\t${norm_gain(t.gain)}\t${norm_pan(t.pan)}\t${mute}\t${solo}\t${armed}\t${selected}\t${meter_norm(m, 2 + 2 * i)}\t${clean_name(t.name)}")
+        out.push("\nT\t${t.id}\t${norm_gain(m.knob(.Volume { id: t.id }))}\t${norm_pan(m.knob(.Pan { id: t.id }))}\t${mute}\t${solo}\t${armed}\t${selected}\t${meter_norm(m, 2 + 2 * i)}\t${clean_name(t.name)}")
+        if m.hides(t.id) { out.push("\nH\t${t.id}") }
+        if t.kind == session.RETURN { out.push("\nR\t${t.id}") }
+        for send in t.sends {
+            let level = m.knob(.Send { track: t.id, to: send.to })
+            out.push("\nS\t${t.id}\t${send.to}\t${norm_gain(level)}")
+        }
     }
     if !p.rows.is_empty() { out.push(m.pad_lamps()) }
     if p.has_sides() { out.push("\nX\t${m.knob(.Crossfader)}") }
@@ -413,6 +434,27 @@ priv fn Model.end_tries(mut m: Model) {
     m.stale = true
 }
 
+// Send knobs follow the mixer rows. The host uses 34 for the first return, 35 for the second and so on.
+priv const SEND_KIND: u32 = 34
+
+priv fn Model.send_gesture(mut m: Model, op: u32, kind: u32, track: u32, value: f64) -> bool {
+    let row = (kind - SEND_KIND).to_u64()
+    if row >= session.MAX_TRACKS { return false }
+    // The return may have been deleted since the last turn.
+    if op == 2 { m.song.commit(); return true }
+    let returns = [t.id for t in m.song.project().tracks if t.kind == session.RETURN]
+    if row >= returns.len() { return false }
+    let to = returns[row]
+    if op == 0 {
+        if !m.song.can_send(track, to) { return false }
+        m.song.begin()
+        return true
+    }
+    let ok = m.song.set_send(track, to, gain_from_norm(value))
+    if ok { m.stale = true }
+    ok
+}
+
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
@@ -422,6 +464,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
     // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
     if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
+    if kind >= SEND_KIND && op < 3 { return m.send_gesture(op, kind, track_id, value) }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {

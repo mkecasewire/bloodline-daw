@@ -104,7 +104,7 @@ const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).p
 const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes))
 
 // A plugin can have several MB of settings. Avoid building an array of individual characters.
-function fromBase64(text) {
+export function fromBase64(text) {
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text)
   const raw = atob(text)
   const bytes = new Uint8Array(raw.length)
