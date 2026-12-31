@@ -592,3 +592,13 @@ priv fn join_crossfades(mut r: Reader, track: u64) {
     }
     r.project.tracks[track].audio_clips = clips
 }
+
+/// Which clip supplies the recording for this stretch, both in the file list and in the XML. A crossfade can need sound
+/// beyond the clip, and two copies played at different tempos need different recordings.
+pub fn stretched_source(mut seen: Map<str, u32>, c: session.Clip, seconds: f64, early: f64, late: f64) -> u32 {
+    let .Some(link) = c.link else { return c.id }
+    let key = "$link ${c.sample} ${c.offset} ${c.dur} ${c.tempo} ${c.pitch} ${c.stretch_mode} $seconds $early $late"
+    if seen.get_cloned(key) is .Some(id) { return id }
+    let _ = seen.insert(key, c.id)
+    c.id
+}

@@ -70,3 +70,9 @@ test "more notes than a tune can have stay plain" {
     let t = one("X:1\nL:1/4\nQ:1/4=1\nK:C\n$music|\n")?
     assert t.song.tracks[0].notes.len() <= MAX_NOTES && !t.left_out.is_empty()
 }
+
+// MuseScore Studio Handbook, Jumps and markers: https://handbook.musescore.org/notation/repeats/jumps-and-markers
+test "with two jumps only al Fine stops at Fine, so a plain D.C. reaches the second jump" {
+    assert played("C|D!fine!|E!D.C.!|F!D.C.alfine!|")? == "CDECDEFCD"
+    assert played("C|D!fine!|E!D.C.alfine!|F!D.C.!|")? == "CDECD"
+}

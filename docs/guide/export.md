@@ -352,7 +352,8 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - Crossfades keep their place and length. DAWproject has no curves for fades, so if you chose another curve for one, the message names it.
-- Linked clips stay linked. Those that follow the tempo or change pitch each get a recording of their own, so they no longer change together.
+- Linked clips stay linked when they use the same recording. Copies stretched or shifted in pitch the same way share
+  one recording unless they need different lengths, for example at a crossfade.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.

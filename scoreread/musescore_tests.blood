@@ -102,3 +102,16 @@ test "damaged files of MuseScore are refused" {
     assert why("<museScore version=\"2.06\"><Score/></museScore>") == "it lists no parts"
     assert why("<museScore version=\"3.01\"/>") == "it lists no parts" && why("<museScore version=\"3.01\"><Score>") == DAMAGED
 }
+
+test "a tremolo over a bar line keeps the strokes of both chords in time" {
+    let a = "<Chord><durationType>whole</durationType><Tremolo><subtype>c8</subtype></Tremolo><Note><pitch>60</pitch></Note><Note><pitch>64</pitch></Note></Chord>"
+    let b = "<Chord><durationType>whole</durationType><Note><pitch>67</pitch></Note><Note><pitch>71</pitch></Note></Chord>"
+    let m = muse_music("${muse_measure("", [a])}${muse_measure("", [b])}")?
+    let notes = m.song.tracks[0].notes
+    assert notes.len() == 32 && m.ornaments == 1 && m.left_out.is_empty()
+    for i in 0..16u64 {
+        assert notes[2 * i].start == i.to_f64() / 2.0
+        assert notes[2 * i].pitch == (if i % 2 == 0 { 60u8 } else { 67 })
+        assert notes[2 * i + 1].pitch == (if i % 2 == 0 { 64u8 } else { 71 })
+    }
+}
