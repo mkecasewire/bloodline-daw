@@ -528,6 +528,7 @@ To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
+**Find similar…** and **Try the next one** there [look for other sounds like it](files.md).
 
 Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.

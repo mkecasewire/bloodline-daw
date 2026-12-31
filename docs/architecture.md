@@ -43,6 +43,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `phrases/` | pure Blood package, used by the app | chords, bass lines, arpeggios, melodies and drums as steps of a scale |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
+| `alike/` | Blood package, builds `alike.wasm` | what a sound is like in twenty numbers, and which others are nearest |
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
@@ -169,6 +170,8 @@ For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main tr
 `param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
 or earlier below 0, up to 1 either way. The header's count of lanes has them too, up to one for each track more.
 `param` 3 of a track, from 0 to 100, multiplies its volume, whatever lane or motion that has. The header counts these too, one at most for each track.
+`param` 4 of the main track has the chords of the song, for effects of role 3 below, and is there only if one has it. From each
+point on holds a whole number: a bit for each pitch class, C = 1, plus 4096 times the bass plus 65536, or 0 for no chord.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -235,7 +238,9 @@ slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for 
 other motions than the one before. [The design](design/modulators.md) has the reasons.
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
-to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. One in branch `b`
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may.
+Kinds with `catalog.takes_notes` get notes instead: with role `2 + 2k` those of track row `k`, with role 3 the chords of the song. 1024 more says that the last notes go on
+until others come; otherwise the effect does what its settings say while no note is held. One in branch `b`
 of a Split has `65536 b` added to its role, with `b` from 1 to 4. The whole number below 0 says that no one may hear track `k`
 itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Devices in a branch stand directly behind their Split (kind 55), branch by
 branch, and can be neither a Split nor an instrument. `owner` is a track index, or `track_count` for the main track.
@@ -298,7 +303,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 128, and versions 1 to 127 still open. The number must rise with every new stored field, because
+- Saved files have version 130, and versions 1 to 129 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -1004,6 +1009,22 @@ the last key that was let go.
   instrument ends them.
 - Exports use an engine of their own, so they never hold a live note.
 
+A note also plays the effects that take the notes of its track, and for these it counts on tracks that are muted or have no
+instrument in the engine. The page sends the notes of synths outside the computer with `lead`, and those of the companion go to both.
+
+### Notes that play an effect
+
+`engine/leads.blood` writes down what a track plays when its notes leave the timeline: those of the song, of cells and by hand.
+They reach the effect when the sound of the same moment gets there, with the latency of the effects before it and the delays of
+both tracks, and split the block there. So they are on their exact frame with any block size, also round a loop. The notes come
+with the pitch that they have at their start, tuned as the song is, and with their strength; later bends do not count. `Device.play_keys` hands the effect up to 16
+keys, the newest last. Resonators tune the six newest and set their levels by the strength. Filter moves its cutoff by the
+newest, as far as that is from middle C. Pitch and harmony moves its voices to the two newest, at most two octaves from the sung note.
+
+In `session` the track is `Device.key`, as for a sidechain, so deleted tracks, copies and circles are treated the same, and
+`Device.played` (since version 108) says whether it is the chords instead and whether the last notes go on. Only ordinary tracks can
+be the source. A track that plays its frozen sound, or the sound of a plugin, keeps its notes in the plan if an effect needs them.
+
 When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
 `getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
 
@@ -1522,6 +1543,8 @@ app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for t
 app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
 app_samples_shift(h, file: u32) -> i32    semitones to move a file that is about to be heard
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
+app_similar_ask(h, mut out: [u8]) -> u32         JSON of the search that is wanted; bytes needed, writes only if `out` is large enough, 0 for none
+app_similar_found(h, turn: u32, words: [f64]) -> bool    news of a search; false if it is no longer wanted or the words are damaged
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_save_apart(h, mut out: [u8]) -> u32          the same with keys for very long settings of plugins, see “Several songs”; `app_load` refuses it if it has any
@@ -1882,6 +1905,8 @@ while its panel is open, as "First balance…" does, on a copy of the good clip'
 
 Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
 See “Supporting a recorded drum”.
+
+Similar sounds: `400` starts the search with the number in its argument, as `app_similar_ask` describes it, or stops (0). See “Similar sounds”.
 
 Turn into drums: `390` listens to the clip in its argument (0 stops and forgets it); `391` plays the group in its argument, counted from 1.
 See “Drums from the mouth”.
@@ -2945,6 +2970,32 @@ until a sound is placed.
   app keeps the folder (`folder`, `samples`, `sample` and `piece` in [its design](design/companion.md)), or the names stay and
   the person chooses the folder again. A folder is read again at each start and compared with what was kept.
 - Stars and the sounds used last are kept by path, such as `Packs/Kicks/Boom.wav`, or `built-in:` and the id.
+
+### Similar sounds
+
+`app/similar_sounds.blood` holds the panel "Find similar", `web/similar.js` the search, `web/similar-worker.js` its workers and
+`alike/` the comparison:
+
+```
+alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32    writes 20 numbers; 0 for silence or a refusal
+alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  places of the nearest rows of `all`, the nearest first
+```
+
+- The numbers say how long a sound is, how fast it begins and fades, how bright it is over time, how much is noise, its pitch and its low end.
+  They do not depend on loudness. `alike_nearest` divides each by its spread among all sounds. A row with no numbers in it is passed over.
+- Request 400 reads `app_similar_ask`: `{ of, sounds: [{ index, id, stereo }], first }`. `of` is a sound of the list (`sound`), a part of
+  a recording (`sample`, `offset`, `dur`), or the plan of a song that plays a calculated drum once (`plan`, `bpm`, `beats`).
+  `sounds` are the built-in ones, the likely ones first. `first` plus the number of a file is its number as a sound.
+- News go to `app_similar_found`: how many are known, how many there are, 1 at the end, then the nearest thirty by their numbers. None at all
+  ends a search that failed.
+- Three workers: one makes and describes built-in sounds at 48,000 Hz, one describes files, two of which are read at a time, and one ranks. The
+  page itself only decodes. Closing the panel stops after the files under way.
+- Descriptions stay in the database `bloodline-alike-1`, a file by its path with size and date. It is described anew if those have changed,
+  which is looked at once after its folder was read. Files of the companion app come whole, so what is kept for them stays.
+  **Raise the number in the name of the database when `alike/` describes sounds differently.**
+- On a pad each choice is a wish with the goal `Similar`. Its recording goes on the pad in a trial (`Session.begin_trial`) that restarts for each,
+  so "Keep it" makes one undo step, and closing the panel or moving something on a controller cancels. `Model.saved` leaves out what is
+  being tried. After a sound that could not be had, the one on the pad is the chosen one again.
 
 ### Kits from a folder
 

@@ -614,6 +614,35 @@ test('an instrument in the companion is heard through its track until it falls s
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('a note that sounds outside the engine still tunes the resonators of another track', () => {
+  // The second track has the sample and the resonators, which take the notes of the first.
+  const notes = [48, 55, 60, 64, 67, 72].flatMap((note) => [note, 0, 100, 0])
+  const settings = [0, 1, 48, 0, 1.5, 50, 20, 100, ...notes]
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 2, 1, settings.length, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    1, 1, 0, 1, 0, 2, 2, 1, 0, 1, 0, 2,
+    9, 1, 2, 27, settings.length, 0, ...settings,
+    1, 5, 0, 0, 1, 1, 0, 0, 1,
+    0, 0,
+  ])
+  const heard = (...messages) => {
+    posted = []
+    const p = loaded()
+    p.send({ type: 'plan', words: plan })
+    for (const message of messages) p.send(message)
+    p.send({ type: 'play', at: 0, seq: 1 })
+    return [...p.render(40)[0]]
+  }
+  const plain = heard()
+  assert.ok(plain.some((x) => Math.abs(x) > 1e-4))
+  const key = { track: 1, pitch: 57, velocity: 1, on: true }
+  const tuned = heard({ type: 'live', ...key })
+  assert.notDeepEqual(tuned, plain)
+  assert.deepEqual(heard({ type: 'lead', ...key }), tuned)
+  const played = { type: 'played', id: 3, track: 1, port: { postMessage() {}, close() {} }, lead: 2, bpm: 120, beatsPerBar: 4, held: [] }
+  assert.deepEqual(heard(played, { type: 'live', ...key }), tuned)
+})
+
 test('Stop releases the pedal and a key lifted between blocks even while the song plays', () => {
   const p = loaded()
   const blocks = []
