@@ -115,3 +115,24 @@ test "our eight sounds are heard and end" {
         assert !s.active()
     }
 }
+
+test "two operators at the same pitch leave no offset, and a note that is let go at once ends without a step" {
+    // The operators of the brass bend others at their own pitch, which gives the wave a constant part.
+    let brass = catalog.preset(catalog.SIX, 3) ?? catalog.Preset { name: "", values: [] }
+    let s = six([(k.to_u32(), brass.values[k]) for k in 0..brass.values.len()])
+    for op in 0..6u32 { assert s.set(catalog.six_op(op) + catalog.SIX_RATE + 3, 99.0) }
+    for key in [48u32, 60, 64, 67] { assert s.press(key, key.to_f64(), 0.8, false) }
+    let xs = hear(mut s, 96000, 512)
+    // Means over humps of a second, in which the notes themselves do not count.
+    for from in [0u64, 24000, 48000] {
+        let sum = 0.0f64
+        for i in 0..48000u64 { sum += xs[from + i].to_f64() * (1.0 - std.f64.cos(6.283185307179586 * i.to_f64() / 48000.0)) / 48000.0 }
+        assert sum.abs() < 0.005
+    }
+    s.release_all()
+    let ys = hear(mut s, 48000, 512)
+    assert !s.active()
+    let last = 0u64
+    for i in 0..ys.len() { if ys[i] != 0.0 { last = i } }
+    assert ys[last].abs() < 0.001
+}

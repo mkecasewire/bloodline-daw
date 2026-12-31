@@ -55,6 +55,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         DRONE => if index < preset_count(DRONE) { "Moving" } else { "" }
         BLOODSYNTH => bloodsynth_group(index)
         SIX => placed(IN_SIX, index)
+        VECTOR => placed(IN_VECTOR, index)
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => ""

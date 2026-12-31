@@ -46,9 +46,10 @@ fn Model.open_live_clip(mut m: Model, name: str, xml: [u8], x: f64, y: f64) -> b
         set.unpack_racks(session.MAX_TRACKS)
         add_live_recordings(mut set)
     }
+    let way: Option<(bool, Option<ableton.Follow>)> = if spot is .Cell { .. } { set.way_of_cell() } else { .None }
     set.on_timeline(if m.on_lanes(x, y) { m.snapped(m.beat_at(x), false) } else { m.marker })
     let found = [false for _ in set.files]
-    let pending = LiveImport { name: name.clone(), set, found, spot: .Some(spot) }
+    let pending = LiveImport { name: name.clone(), set, found, spot: .Some(spot), way }
     pending.prepare_plugins(m.vst)
     m.live = .Some(move pending)
     m.menu = .LiveSet
@@ -107,6 +108,13 @@ priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u
         .Below => (0, 0)
     }
     let ok = if spot is .Lane { start, .. } { m.put_live_clips(song, track, start) } else { row != 0 && m.song.put_cell_of(song, row, track) is .Some(_) }
+    let jumps = false
+    if ok && x.way is .Some((once, follow)) {
+        if once { let _ = m.song.set_cell_once(row, track, true) }
+        // The number of a scene means another row in this song.
+        jumps = follow is .Some(f) && (f.first is .Jump(_) || f.second is .Jump(_))
+        if !jumps && follow.is_some() { let _ = m.song.set_cell_then(row, track, then_of(follow)) }
+    }
     if ok { m.song.commit() } else {
         m.song.cancel()
         for i in 0..all.len() { if ids[i] == 0 && all[i] != 0 { m.song.drop_sample(all[i]) } }
@@ -116,6 +124,7 @@ priv fn place_live_clip(mut m: Model, mut x: LiveImport, spot: LiveSpot, ids: [u
     if spot is .Cell { .. } { m.select_cell(Place { row, track }) }
     let on = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
     x.report = LiveReport { came: ["The clip “${x.name}” on ${on}."], changed: report.changed.clone(), left_out: report.left_out.clone() }
+    if jumps { x.report.left_out.push("The follow action of the clip, which goes to a scene of its own set.") }
     if !song.tracks.is_empty() && !song.tracks[0].lanes.is_empty() { x.report.left_out.push("Envelopes of the clip that would move the volume or pan of the track.") }
     true
 }

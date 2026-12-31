@@ -49,8 +49,10 @@ pub const TRANSITIONS: u32 = catalog.TRANSITIONS
 pub const BLOODSYNTH: u32 = catalog.BLOODSYNTH
 /// Six sine operators as in the keyboards of 1983, 16 voices.
 pub const SIX: u32 = catalog.SIX
+/// Four waves mixed by a point in a square, 16 voices.
+pub const VECTOR: u32 = catalog.VECTOR
 /// Every kind of instrument.
-pub const KINDS: [u32; 24] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 25] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -96,6 +98,7 @@ pub struct Instrument {
     priv choirs: Vec<Choir>
     priv winds: Vec<Winds>
     priv reedboxes: Vec<Reedbox>
+    priv vectors: Vec<Vector>
     priv basses: Vec<BassLine>
     priv chips: Vec<Chip>
     /// Like the keyboards, it handles its own voices.
@@ -141,6 +144,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let choirs: Vec<Choir> = []
     let winds: Vec<Winds> = []
     let reedboxes: Vec<Reedbox> = []
+    let vectors: Vec<Vector> = []
     let basses: Vec<BassLine> = []
     let chips: Vec<Chip> = []
     let sampled: Vec<Sampled> = []
@@ -199,6 +203,11 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == REEDBOX {
         reedboxes.push(Reedbox.new(hz))
         voices = REEDBOX_VOICES
+    } else if kind == VECTOR {
+        let cutoff = smoothed(kind, catalog.VECTOR_CUTOFF, values.target(catalog.VECTOR_CUTOFF))
+        values.all[catalog.VECTOR_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
+        vectors.push(new_vector(hz, values))
+        voices = VECTOR_VOICES
     } else if kind == ACID {
         basses.push(BassLine.new(hz, mut values))
         voices = ACID_VOICES
@@ -247,6 +256,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         choirs: move choirs
         winds: move winds
         reedboxes: move reedboxes
+        vectors: move vectors
         basses: move basses
         chips: move chips
         sampled: move sampled
@@ -425,6 +435,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
     for w in mut i.winds { w.start(slot, n, i.values) }
     for r in mut i.reedboxes { r.start(slot, n, i.values) }
+    for q in mut i.vectors { q.start(slot, n, i.values) }
     for b in mut i.basses { b.start(slot, n, i.values) }
     for c in mut i.chips { c.start(slot, n, i.values) }
     if one { i.notes.leave_alone(slot) }
@@ -536,12 +547,13 @@ pub fn Instrument.silence(mut i: Instrument) {
     for g in mut i.grains_inst { g.silence(); return }
     for s in mut i.sampled { s.silence() }
     for a in mut i.acoustic { a.going = true }
+    for q in mut i.vectors { q.hushed = true }
     i.notes.silence()
 }
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.vectors.any({ q => q.tail > 0 }) || i.acoustic.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
         i.struck_inst.any({ s => s.active() }) || i.bloodsynths.any({ b => b.active() }) || i.sixes.any({ s => s.active() }) || i.sampled.any({ s => s.active() })
 }
@@ -552,6 +564,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     i.at = 0
     for a in mut i.analogs { a.settle(i.values) }
     for b in mut i.basses { b.settle(i.values) }
+    for q in mut i.vectors { q.settle(i.values) }
     for a in mut i.acoustic { kit_settle(mut a) }
     for f in mut i.fm { f.sub.aim(i.values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), true) }
     for s in mut i.samplers { s.settle(i.values) }
@@ -567,6 +580,7 @@ priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
     if kind == PHASEBEND { return (values.now(catalog.PHASE_VELOCITY), values.now(catalog.PHASE_LEVEL)) }
     if kind == REEDBOX { return (values.now(catalog.REEDBOX_VELOCITY), values.now(catalog.REEDBOX_LEVEL)) }
+    if kind == VECTOR { return (values.now(catalog.VECTOR_VELOCITY), values.now(catalog.VECTOR_LEVEL)) }
     if kind == TRANSITIONS { return (0.7, values.now(catalog.TRANSITION_LEVEL)) }
     if kind == WINDS { return (values.now(catalog.WINDS_VELOCITY), values.now(catalog.WINDS_LEVEL)) }
     if kind == CHIP { return (values.now(catalog.CHIP_VELOCITY), values.now(catalog.CHIP_LEVEL)) }
@@ -720,6 +734,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         for p in mut i.phase_bends { p.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for s in mut i.transitions { s.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for c in mut i.choirs { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for q in mut i.vectors { q.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for r in mut i.reedboxes { r.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.winds { w.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for c in mut i.chips { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
@@ -747,6 +762,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     }
     for c in mut i.choirs { c.tick(i.notes, i.values) }
     for r in mut i.reedboxes { r.tick(mut i.notes, mut i.values) }
+    for q in mut i.vectors { q.tick(mut i.notes, mut i.values) }
     for w in mut i.winds { w.tick(mut i.notes, mut i.values) }
     for a in mut i.acoustic { kit_tick(mut a, i.notes) }
     for c in mut i.chips {
