@@ -126,7 +126,7 @@ test "an idea that was cut off has no empty track beside it, but a track with a 
     let saved = r.m.song.save()
     for (name, count) in [("Idea", 1u64), ("Guitar", 2)] {
         let again = Rig.empty()
-        assert try { again.m.song.load(std.bytes.of_str(saved))?; true } catch { _ => false }
+        assert try { again.m.song.load(std.bytes.of_str(saved))?; true } catch { session.LoadError { .. } => false }
         let _ = again.m.song.rename_track(track, name)
         let id = sample(mut again.m, "take", 4.0)
         assert again.m.rescue([id], 0.0, 0.0, 0.0, 1, 0, track) && again.m.song.project().tracks.len() == count
