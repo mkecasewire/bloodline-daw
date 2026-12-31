@@ -101,13 +101,13 @@ pub fn letter_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, 
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(if look is .Plain { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
+        more(mut v)
         if look is .Muted | .Record | .On {
             v.stack("underline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
                 block(mut v, (w - 12.0) / 2.0, h - 5.0, 12.0, 2.0, rgb(if look is .Muted { TEXT } else { CHALK }))
             }
         }
-        more(mut v)
         let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
         let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)
@@ -363,6 +363,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
                 .Pattern { id, ways } => .Pattern { id, ways }
+                .Taps { id, lane } => .Taps { id, lane }
                 .Steps => .Steps
                 .NotePattern => .NotePattern
                 .Columns { id, first, count } => .Columns { id, first, count }

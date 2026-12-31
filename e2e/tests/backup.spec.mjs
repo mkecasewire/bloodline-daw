@@ -2,7 +2,7 @@
 // measures the memory of the browser, which takes a few minutes and several times as much disk space.
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -222,6 +222,61 @@ test('20 songs come back in an empty browser, equal by checksum', async ({ brows
   await expect(to.page.locator('#backup [data-status]')).toContainText('Brought back 1 of 1 songs')
   expect((await to.songs()).filter(({ audio }) => audio.length)).toEqual(before)
   await Promise.all([from.context.close(), to.context.close()])
+})
+
+test('a backup is checked without changing anything, and one song of it comes in alone', async ({ browser }) => {
+  const user = await visitor(browser)
+  await fill(user, 3, 2)
+  const before = await user.songs()
+  await user.app()
+  await user.panel()
+  const { page } = user
+  const button = (name) => page.locator('#backup').getByRole('button', { name, exact: true })
+  const status = page.locator('#backup [data-status]')
+  const choose = async (name, path) => {
+    const chooser = page.waitForEvent('filechooser')
+    await button(name).click()
+    await (await chooser).setFiles(path)
+  }
+  const waiting = page.waitForEvent('download')
+  await button('Back up').click()
+  const path = test.info().outputPath('all.bloodbackup')
+  await (await waiting).saveAs(path)
+  await expect(page.locator('#backup')).toContainText('choose the file that was just saved')
+  await page.screenshot({ path: test.info().outputPath('saved.png') })
+  await choose('Check this backup…', path)
+  await expect(status).toContainText('Everything was read and can be opened: 3 songs.')
+  await expect(page.locator('#backup li', { hasText: 'Complete' })).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath('good.png') })
+  expect(await user.songs()).toEqual(before)
+
+  // One byte of the audio of Song 2 changes, and the end is cut off.
+  const bytes = readFileSync(path)
+  const song = [1, 2, 3].find((n) => bytes.subarray(bytes.indexOf(`songs/${n}.json`)).subarray(512, 700).toString().includes('Song 2'))
+  bytes[bytes.indexOf(`songs/${song}.bloodline`) + 100_000] ^= 1
+  const bad = test.info().outputPath('bad.bloodbackup')
+  writeFileSync(bad, bytes.subarray(0, bytes.length - 3000))
+  await user.app()
+  await user.panel()
+  await choose('Check a backup…', bad)
+  await expect(status).toContainText(/of 3 songs (has|have) a fault/)
+  const row = page.locator('#backup li', { hasText: 'Song 2' })
+  await expect(row).toContainText('Damaged recordings: “tone')
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('bad.png') })
+
+  await button('Back').click()
+  await choose('Check a backup…', path)
+  await button('Bring in Song 2').click()
+  await expect(status).toContainText('Brought back 1 of 1 songs')
+  await expect(page.locator('#backup li')).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath('brought.png') })
+  const second = before.find(({ name }) => name === 'Song 2')
+  const after = await user.songs()
+  expect(after.filter(({ name }) => name === 'Song 2')).toEqual([second, second])
+  expect(after.filter(({ name }) => name !== 'Song 2')).toEqual(before.filter(({ name }) => name !== 'Song 2'))
+  expect(user.errors).toEqual([])
+  await user.context.close()
 })
 
 /** Gives the open song two versions of 40 days ago with other tempos, one of them with other audio under the same id. */

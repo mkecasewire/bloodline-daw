@@ -497,6 +497,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
 
   await command(page, 'Put together an album…')
   const album = page.locator('#album-panel')
+  await expect(album.getByLabel('Artist')).toBeEnabled()
   await album.getByLabel('Artist').pressSequentially('Somebody')
   await album.getByLabel('Cover').setInputFiles(cover)
   await expect(album.getByRole('button', { name: 'Remove cover' })).toBeVisible()
@@ -509,4 +510,125 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
     await holds(zip[`01 Again.${format}`], 'Again', 'Somebody')
     await holds(zip[`02 Untitled.${format}`], 'Untitled', 'Somebody')
   }
+})
+
+test('an MP3 and the versions of a song hold its sound', async ({ page }) => {
+  const tone = (hz) => wav(2, 1, (i) => 0.25 * Math.sin((2 * Math.PI * hz * i) / RATE))
+  await choose(page, () => press(page, 'Import audio'), [['Band', 440], ['Singer', 880]].map(([name, hz]) => ({ name: `${name}.wav`, mimeType: 'audio/wav', buffer: tone(hz) })))
+  await stored(page, (p) => p.clips.length === 2)
+  /** The level of both tones in a file, in dB, as this browser decodes it. */
+  const levels = (file) => page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    const audio = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer)
+    // Half a second, in which both tones have whole waves.
+    const side = audio.getChannelData(0).subarray(24000, 48000)
+    return [440, 880].map((hz) => {
+      let [x, y] = [0, 0]
+      side.forEach((value, i) => {
+        x += value * Math.cos((2 * Math.PI * hz * i) / 48000)
+        y += value * Math.sin((2 * Math.PI * hz * i) / 48000)
+      })
+      return 20 * Math.log10((2 * Math.hypot(x, y)) / side.length + 1e-9)
+    })
+  }, file.toString('base64'))
+  const save = async (button) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), press(page, button)])
+    return [download.suggestedFilename(), readFileSync(await download.path())]
+  }
+
+  await command(page, 'Export song or tracks as WAV…')
+  await press(page, 'MP3')
+  const [name, mp3] = await save('Export')
+  expect(name).toMatch(/\.mp3$/)
+  const whole = await levels(mp3)
+  expect(Math.min(...whole)).toBeGreaterThan(-25)
+
+  await press(page, 'Versions…')
+  await press(page, 'Lead voice: Singer')
+  await expect(control(page, 'Instrumental')).toBeEnabled()
+  for (const version of ['Complete', 'Instrumental', 'Voices only']) {
+    if ((await control(page, version).getAttribute('aria-pressed')) !== 'true') await press(page, version)
+  }
+  const [zipped, zip] = await save('Export versions')
+  expect(zipped).toMatch(/\.zip$/)
+  const files = unzip(zip)
+  const version = (part) => levels(files[Object.keys(files).find((name) => name.includes(part))])
+  const [music, voice] = [await version('Instrumental'), await version('Voices only')]
+  expect(Object.keys(files)).toHaveLength(3)
+  // Each has its own tone as loud as the song, and nothing of the other.
+  expect(Math.abs(music[0] - whole[0])).toBeLessThan(0.5)
+  expect(music[1]).toBeLessThan(-60)
+  expect(Math.abs(voice[1] - whole[1])).toBeLessThan(0.5)
+  expect(voice[0]).toBeLessThan(-60)
+})
+
+/** Puts an ear on what goes to the speakers: `ear(from, to)` gives the loudest tone between two frequencies, in Hz, and its level in dB. */
+function listen() {
+  const { connect } = AudioNode.prototype
+  let tap
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to instanceof AudioDestinationNode && to.context instanceof AudioContext) {
+      tap = new AnalyserNode(to.context, { fftSize: 16384, smoothingTimeConstant: 0 })
+      connect.call(this, tap)
+    }
+    return connect.call(this, to, ...rest)
+  }
+  globalThis.ear = (from, to) => {
+    if (!tap) return { hz: 0, level: -Infinity }
+    const bins = new Float32Array(tap.frequencyBinCount)
+    tap.getFloatFrequencyData(bins)
+    const width = tap.context.sampleRate / tap.fftSize
+    let best = Math.ceil(from / width)
+    for (let i = best; i * width < to; i++) if (bins[i] > bins[best]) best = i
+    return { hz: best * width, level: bins[best] }
+  }
+}
+
+test('Bloodsynth sounds while a key is held, and a slide on the surface bends its note', async ({ page }) => {
+  await page.addInitScript(listen)
+  await page.reload()
+  await press(page, 'Instrument track')
+  await press(page, 'Synth')
+  await press(page, 'Bloodsynth')
+  await press(page, 'Winds')
+  await press(page, 'Keyboard: play an instrument')
+  await expect(control(page, 'Surface')).toBeAttached()
+  // The strongest tone around C4, or 0 while it is quiet.
+  const tone = () => page.evaluate(() => { const { hz, level } = ear(240, 320); return level > -70 ? Math.round(hz) : 0 })
+  const [C, D] = [262, 294]
+  await page.keyboard.down('a')
+  await expect.poll(async () => Math.abs((await tone()) - C)).toBeLessThan(5)
+  await page.keyboard.up('a')
+  await expect.poll(tone).toBe(0)
+
+  await press(page, 'Surface')
+  // The rows of keys lie above the button, and C4 begins the third key of the middle one.
+  const { x, y } = await control(page, 'Octave down').boundingBox()
+  await page.mouse.move(x + 117, y - 135)
+  await page.mouse.down()
+  await expect.poll(async () => Math.abs((await tone()) - C)).toBeLessThan(5)
+  await page.mouse.move(x + 117 + 93, y - 135, { steps: 10 })
+  await expect.poll(async () => Math.abs((await tone()) - D)).toBeLessThan(5)
+  await page.mouse.up()
+  await expect.poll(tone).toBe(0)
+})
+
+test('the keys of FL Studio work, also those that a browser uses, and stay after a reload', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
+  await stored(page, (p) => p.clips.length === 1)
+  await command(page, 'Preferences: Keyboard')
+  await press(page, 'Start from the keys of…')
+  await press(page, 'FL Studio')
+  await press(page, 'Use these keys')
+  await page.keyboard.press('Escape')
+  await expect(control(page, 'Use these keys')).toHaveCount(0)
+  await page.keyboard.press('Control+a')
+  // Firefox opens its bookmarks with these.
+  await page.keyboard.press('Control+b')
+  await stored(page, (p) => p.clips.length === 2)
+  await page.reload()
+  await control(page, 'Play (Space)').waitFor({ state: 'attached' })
+  await expect(control(page, 'Metronome')).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Control+m')
+  await expect(control(page, 'Metronome')).toHaveAttribute('aria-pressed', 'true')
 })

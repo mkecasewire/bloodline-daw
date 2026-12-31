@@ -6,10 +6,9 @@ namespace catalog
 pub fn effect_cost(kind: u32) -> u32 {
     match kind {
         ROOM => 93
-        LIVE_CLEAN => 88
         SATURATOR => 83
         SPECTRAL => 80
-        SOFTEN => 78
+        SOFTEN => 71
         AMP => 65
         LIVE_TUNE => 50
         MAKE_ROOM => 48
@@ -18,6 +17,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         SURROUND_WIDTH => 28
         PITCHER => 25
         PHASER => 40
+        LIVE_CLEAN => 40
         REVERB => 23
         FLANGER => 23
         ECHO => 22
@@ -53,6 +53,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIMITER => 6
         STEP_FX => 5
         VOLUME_SHAPE => 5
+        TAPS => 11
         BITCRUSHER => 6
         DYNAMIC_EQ => 2
         _ => 1

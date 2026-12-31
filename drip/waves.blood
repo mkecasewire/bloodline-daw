@@ -170,8 +170,8 @@ struct Strand {
     zone: i32 = 0,
     env: f32 = 0.0,
     stage: i32 = 0,
-    /// Seconds until it starts or strikes again.
-    wait: f32 = 0.0,
+    /// Seconds until it starts, and then sixteenths until it strikes again.
+    wait: f64 = 0.0,
     strikes: u32 = 0,
     since: f32 = 0.0,
     gain: f32 = 0.0,
@@ -544,19 +544,19 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
         let kind = kind_of(layer.wave.to_u64())
         let s = v.waves.strands[i]
         if s.strikes == 0u32 {
-            if s.wait < 0.0 { s.wait = layer.late }
+            if s.wait < 0.0 { s.wait = layer.late.to_f64() }
             if s.wait > 0.0 {
-                s.wait = std.f32.max(s.wait - b.dt, 0.0)
+                s.wait = std.f32.max(s.wait.to_f32() - b.dt, 0.0).to_f64()
                 v.waves.strands[i] = s
                 if v.held == 1 { coming = true }
                 continue
             }
-            s.wait = layer.again * step
+            s.wait = layer.again.to_f64()
             s.strike(kind, v.vel, layer.wave, layer.again > 0.0)
         } else if layer.again > 0.0 {
-            s.wait -= b.dt
+            s.wait -= (b.dt / step).to_f64()
             if s.wait <= 0.0 {
-                s.wait += std.f32.max(layer.again * step, 0.02)
+                s.wait += layer.again.to_f64()
                 s.strike(kind, v.vel, layer.wave, true)
             }
         }
