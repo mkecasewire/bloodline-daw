@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
+  with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
@@ -30,6 +32,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you built the
+  companion yourself, build it again. Read more in [Plugins](plugins.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
 - **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
@@ -52,6 +56,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in
+  My sounds. They play on the FM synth. Read more in [Instruments](instruments.md).
 - **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
   Read more in [Launching loops](launcher.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).

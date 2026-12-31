@@ -95,6 +95,7 @@ import { watchSound } from './devices.js'
 import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
+import { createSecondOutput } from './second-output.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -130,7 +131,7 @@ import { createMidiIn } from './midi-in.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, instantiate } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon, withoutTracks, instantiate } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
 import { runSongFilesJob } from './song-files.js'
@@ -207,6 +208,8 @@ const EFFECT = {
   hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
+  useSecond: 301,
+  secondHas: 302,
   keepStorage: 43,
   folderCopies: 299,
   controllers: 92,
@@ -845,6 +848,7 @@ const audio = createAudio({
   onCells: (any) => pluginTracks.launcher(any),
   onSound() {
     if (!audio.running()) problems.playing(false)
+    else secondOutput.resume()
     sendHostState()
   },
   onEngineError(error) {
@@ -1122,7 +1126,7 @@ let songSeen = 0
 const finish = createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: finishedPlan,
+  readPlan: (options) => exportPlan(options),
   send: sendFinish,
   position: () => songPosition,
   name: () => fileName(projectJson(ui.handle)),
@@ -1541,9 +1545,16 @@ const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
   settings,
-  onChange: sendOutputs,
+  onChange(outputs) {
+    sendOutputs(outputs)
+    settle(secondOutput.refresh())
+  },
   report: show,
   missing: (text) => trouble('output', text),
+  leaving: () => secondOutput.leave(),
+})
+const secondOutput = createSecondOutput({
+  audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
@@ -2095,7 +2106,7 @@ function perform(effect, argument) {
     case EFFECT.listenAs:
       return audio.listenAs(argument)
     case EFFECT.measureFile:
-      return enqueue(async () => measureFile(await finishedPlan()))
+      return enqueue(async () => measureFile(await exportPlan()))
     case EFFECT.mixJob:
       return enqueue(async () => (await import('./mixes.js')).runMixJob(mixHost))
     case EFFECT.bloodsynthPage:
@@ -2365,6 +2376,12 @@ function perform(effect, argument) {
       return settle(output.allow())
     case EFFECT.useOutput:
       return settle(output.use(argument))
+    case EFFECT.useSecond:
+      return settle(secondOutput.use(argument))
+    case EFFECT.secondHas: {
+      const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
+      return secondOutput.hold(marks, !!whole)
+    }
     case EFFECT.space:
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
@@ -2477,6 +2494,14 @@ function sendOutputs({ state, chosen, names }) {
   const { exports, handle } = ui
   const text = new TextEncoder().encode(names.join('\n'))
   lend(exports, [text], (ptr, length) => exports.app_outputs(handle, state, chosen, ptr, length))
+  ui.wake()
+}
+
+function sendSecond({ names, chosen, whole }) {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  const text = new TextEncoder().encode(names.join('\n'))
+  lend(exports, [text], (ptr, length) => exports.app_seconds(handle, chosen, whole ? 1 : 0, ptr, length))
   ui.wake()
 }
 
@@ -2672,6 +2697,9 @@ async function finishedPlan({ silent = false } = {}) {
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
   return readPlan()
 }
+
+/** The same for a file that others get: without the tracks that only the second output has. */
+const exportPlan = async (options) => withoutTracks(await finishedPlan(options), secondOutput.only())
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
 // `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
@@ -3002,7 +3030,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openFmBanks, openVital, openTracker, openVideo: (file) => film.open(file), openTuning, importMidi, importScore, importGuitarPro, importLyrics, importFile,
   offerSong(files) {
     lend(ui.exports, [new TextEncoder().encode(JSON.stringify(files))], (ptr, length) => ui.exports.app_song_files(ui.handle, ptr, length))
     ui.wake()
@@ -4378,6 +4406,21 @@ async function openPresets(presets, point, signal) {
   if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
 }
 
+// The limit of `sysex.read`.
+const MAX_SYSEX_BYTES = 4 * 2 ** 20
+
+/** Shows the voices in files of a DX7. Such files are messages one after another, so several make one. */
+async function openFmBanks(files, point) {
+  const size = files.reduce((sum, file) => sum + file.size, 0)
+  if (size > MAX_SYSEX_BYTES) throw Error('These sounds of a DX7 are larger than 4 MB. Drop fewer files at a time.')
+  const { exports, handle } = ui
+  const bytes = new Uint8Array(await new Blob(files).arrayBuffer())
+  if (handle !== ui.handle) return
+  const name = new TextEncoder().encode(files.length === 1 ? files[0].name : `${files.length} files`)
+  if (lend(exports, [name, bytes], (...slices) => exports.app_fm_bank_open(handle, ...slices, ...point))) mySounds.offered()
+  ui.wake()
+}
+
 /** `beside` looks where the list of sets found the set. A drop point means a preset or a clip. */
 async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
@@ -5116,7 +5159,7 @@ async function startVersions(settings) {
       job: () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_versions_job(handle, ptr, length))),
       show: (place) => { const shown = exports.app_versions_show(handle, place); ui.wake(); return !!shown },
       done: () => { exports.app_versions_done(handle); ui.wake() },
-      plan: finishedPlan,
+      plan: exportPlan,
       progress: tell,
       async render(plan, each, report) {
         signal.throwIfAborted()
@@ -5164,7 +5207,7 @@ async function startExport(settings, progress = null) {
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
-    const plan = await finishedPlan({ silent: !!settings.stems })
+    const plan = await exportPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const { stems } = settings
     const answer = await renderExport(job, plan, settings, progress ?? ((value, stage) => sendExportState(1, value * 0.95, -200, -200, 0, stage || 'Exporting…')))
@@ -5245,7 +5288,7 @@ const mixHost = {
     lend(ui.exports, [Float32Array.from(loud)], (ptr, length) => ui.exports.app_mix_done(ui.handle, ptr, length))
     ui.wake()
   },
-  plan: finishedPlan,
+  plan: () => exportPlan(),
   bounce: (plan, span) => audio.bounce(plan, span),
   loudness: async (wav) => (await measureWav(wav))[4],
   zip: zipFiles,
