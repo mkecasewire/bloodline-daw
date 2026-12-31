@@ -170,10 +170,13 @@ async function load(engine, id, sample) {
 }
 
 /** Run on a private snapshot. The caller may terminate this worker at any point. */
-export async function checkMix({ plan, rate, wasm, analyser, sample, progress }) {
+export async function checkMix({ plan, rate, wasm, analyser, sample, progress, onClashes }) {
   if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Mix checks need a whole plan')
   const frames = Math.round(planSeconds(plan) * rate)
-  if (!frames) return new TextEncoder().encode('[]')
+  if (!frames) {
+    if (onClashes) onClashes('[]')
+    return new TextEncoder().encode('[]')
+  }
   const mix = mixPlan(plan)
   const tracks = streams(mix)
   const engine = new Engine(new WebAssembly.Module(wasm), rate)
@@ -220,7 +223,12 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
       }
       if (!x.advice_finish(h)) throw Error('Could not finish a mix check')
     }
-    return pull(x, Uint8Array, (p, n) => x.advice_report(h, p, n))
+    const report = pull(x, Uint8Array, (p, n) => x.advice_report(h, p, n))
+    if (onClashes && x.advice_clashes) {
+      const clashBytes = pull(x, Uint8Array, (p, n) => x.advice_clashes(h, p, n))
+      onClashes(new TextDecoder().decode(clashBytes))
+    }
+    return report
   } finally {
     x.advice_close(h)
     engine.x.bl_close(engine.handle)
@@ -234,16 +242,18 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     try {
       const response = await fetch(new URL('./advice.wasm', import.meta.url))
       if (!response.ok) throw Error('Could not load the mix analyser')
+      let clashes = '[]'
       const result = await checkMix({
         ...data,
         analyser: await WebAssembly.compile(await response.arrayBuffer()),
         progress: (progress) => self.postMessage({ progress }),
+        onClashes: (json) => { clashes = json },
         sample: (id) => new Promise((resolve) => {
           deliver = resolve
           self.postMessage({ id })
         }),
       })
-      self.postMessage({ result }, [result.buffer])
+      self.postMessage({ result, clashes }, [result.buffer])
     } catch (error) {
       self.postMessage({ error: error.message })
     }

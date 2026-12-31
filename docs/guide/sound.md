@@ -48,6 +48,8 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 
 ## Choose where sound goes
 
+![The gear to the right of the question mark opens Preferences.](sound.png)
+
 Click the gear at the top right, or choose **Preferences** in the project menu.
 Under **Audio**, choose a device or **The computer's default output**.
 

@@ -34,7 +34,7 @@ export function newsLine(entries, seen) {
   return `${fresh[0]}, and ${fresh.length - 1} more`
 }
 
-/** The build puts the pages and their pictures in the document. Opening the guide needs no network. `run` gets the name of a command in the app. */
+/** Index the articles once the guide has loaded. `run` gets the name of a command in the app. */
 export function createGuide(guide, surface, run) {
   const search = guide.querySelector('#guide-search')
   const index = guide.querySelector('details')
