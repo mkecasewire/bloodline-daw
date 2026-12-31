@@ -373,15 +373,6 @@ pub fn entries(m: Model) -> Vec<Entry> {
         for e in out { if e.group != "Stretch" && e.label != "New note clip" { first.push(e.clone()) } }
         out = first
     }
-    // With the lanes in sight there are quicker ways to another take, and a long list is easier there.
-    if kind is .Clip && !(m.takes_track() is .Some(id) && m.shows_takes(id)) { for (clip, take, name) in other_takes(m) {
-        // In a full group, a line that cannot be used now makes way.
-        if members(out, "Takes").len() == MOST_LINES {
-            let idle = out.find_index({ e => e.group == "Takes" && !e.why.is_empty() }) ?? break
-            let _ = out.remove(idle) ?? break
-        }
-        out.push(Entry { group: "Takes", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
-    } }
     out
 }
 
@@ -409,7 +400,11 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
-        "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
+        // Keeping the comp needs open lanes. When they are closed, the same line offers the list of takes.
+        "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) {
+            if other_takes(m).is_empty() { e.why = "Show the takes of a clip first." }
+            else { e.label = "Other takes…"; e.msg = .Find { msg: .OtherTakes }; e.keys = ""; e.why = "" }
+        }
         "Mark as good" | "Mark as bad" | "Use the best" | "Names, order and cuts" => if m.takes_track().is_none() { e.why = "Select a clip with several takes first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
         "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
@@ -422,7 +417,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
             if e.why.is_empty() && alike_others(m, good).is_empty() { e.why = ALIKE_HOW }
         }
         "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
-        "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
+        "Paste" => if m.clipboard.is_none() && !(m.launch.copied is .Clip { .. }) { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
         "Colour…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipColour { x, y } } }

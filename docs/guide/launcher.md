@@ -45,6 +45,9 @@ there are some, the tempo and the beat. [Large view for the stage](app)
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
   right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
+- Copy one whole clip or cell with **Ctrl+C**, then switch views with **G**. Choose a cell or set the
+  start marker on the destination track and press **Ctrl+V**. Keep the original until you paste.
+- Press **Alt+M** to mute the selected cell or let it sound again.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.

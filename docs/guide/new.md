@@ -753,6 +753,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Copy between the song and the launcher.** Copy one clip with **Ctrl+C**, switch views with **G** and
+  press **Ctrl+V** to paste it. **Alt+M** mutes the selected cell. See [The launcher](launcher.md).
 - **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
   layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
   a loop that you did not keep. See [Each effect in detail](each-effect.md).

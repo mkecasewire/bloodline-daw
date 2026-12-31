@@ -29,6 +29,17 @@ priv fn pieces_of(r: Rig, track: u32) -> str {
 // The middle of the lane of a take, counted from 1, on the first track.
 priv fn lane_y(take: f64) -> f64 { LANES_Y + ROW_H + (take - 0.5) * TAKE_H }
 
+test "review993 one line lists every other take and plays even a distant one" {
+    let (r, a) = take_rig()
+    r.m.menu = .Lane { x: 500.0, y: 200.0 }
+    r.redraw()
+    assert r.listed("Other takes…") && members(entries(r.m), "Takes").len() <= MOST_LINES
+    r.click_on(0, "Other takes…")
+    assert found(r) == ["Play take 1 of 4", "Play take 2 of 4", "Play take 3 of 4"]
+    r.click_on(0, "Play take 1 of 4")
+    assert pieces_of(r, a) == "0-8:1"
+}
+
 test "takes are shown, dragged over, stepped through and kept" {
     let (r, a) = take_rig()
     r.click_on(0, "Show takes")
