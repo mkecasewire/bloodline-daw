@@ -126,8 +126,20 @@ priv struct RollDrag {
 priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool> }
 
 /// A clip shown in the editor: the one being edited, or another whose notes are pale behind it. `from` and `to` are its
-/// ends and `origin` is where beat 0 of its list lies, in beats of the song.
-pub struct RollClip { pub id: u32, pub name: str, pub colour: u32, pub from: f64, pub to: f64, pub origin: f64, pub list: Vec<notes.Note>, pub track: u32 }
+/// ends and `origin` is where beat 0 of its list lies, in beats of the song. `picked` has an entry for each note of a clip
+/// that can be changed, and `link` is that of linked copies, or 0. Of the clip being edited, `Roll` itself has the notes.
+pub struct RollClip {
+    pub id: u32
+    pub name: str
+    pub colour: u32
+    pub from: f64
+    pub to: f64
+    pub origin: f64
+    pub list: Vec<notes.Note>
+    pub track: u32
+    pub picked: Vec<bool> = []
+    pub link: u32 = 0
+}
 
 priv struct Typing { field: NoteField, text: ui.TextField, focused: bool }
 
@@ -187,6 +199,8 @@ pub struct Roll {
     pub chords: Vec<session.SongChord> = []
     /// The notes copied or cut last, from the start of the first one on.
     pub copied: Vec<notes.Note> = []
+    /// The clip of each copied note, if they came from several.
+    pub copied_from: Vec<u32> = []
     // The first clip listed beside the grid.
     priv first: u64 = 0
     /// The clip's ends, and where beat 0 of the list lies.
@@ -197,6 +211,11 @@ pub struct Roll {
     priv list: Vec<notes.Note> = []
     priv picked: Vec<bool> = []
     priv made: Option<Vec<notes.Note>> = .None
+    // The clip it belongs to, which need not be the active one any more.
+    priv made_clip: u32 = 0
+    // New lists of the other clips, and all clips as they were before a drag or a quantising that shows; see `roll_clips.blood`.
+    priv made_rest: Vec<(u32, Vec<notes.Note>)> = []
+    priv rest: Vec<RollClip> = []
     priv zoom: f64 = 0.0
     priv left: f64 = 0.0
     // Pixels between the top of the highest pitch and that of the grid.
@@ -246,6 +265,7 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     }
     let .Some((list, picked, _)) = settled([(n, false) for n in xs]) else { return false }
     let moved = start - offset - r.origin
+    r.restore_rest()
     r.list = list
     r.picked = picked
     r.from = start
@@ -278,22 +298,11 @@ pub fn Roll.forget_view(mut r: Roll) { r.zoom = 0.0 }
 
 /// Makes another of the shown clips the one being edited; `show` follows. The view stays if the clip is in it.
 pub fn Roll.turn_to(mut r: Roll, id: u32) {
-    let .Some(i) = r.clips.find_index({ c => c.id == id }) else {
+    if !r.go_to(id) {
         r.forget_view()
         return
     }
-    r.clip = id
-    r.from = r.clips[i].from
-    r.to = r.clips[i].to
-    r.origin = r.clips[i].origin
-    r.list = r.clips[i].list.clone()
-    r.picked = Vec.filled(r.list.len(), false)
-    r.drag = .None
-    r.line = .None
-    r.quantising = .None
-    r.changing = .None
-    r.typing = .None
-    r.hover = .None
+    r.pick_none()
     if r.from >= r.beat_at(r.grid_w()) || r.to <= r.left { r.left = r.from }
     let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
     if !r.list.is_empty() && !(r.list.any({ n => n.pitch > low && n.pitch < high })) { r.centre() }
@@ -511,7 +520,7 @@ pub fn Roll.scroll_drag(mut r: Roll, s: f64) -> bool {
 
 // What a press here would take hold of, also in the clip beside.
 priv fn roll_under(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
-    if r.beside(part, x) is .Some(i) { r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) } else { roll_hit(r, part, x, y) }
+    if r.other_at(part, x, y) is .Some(i) && part is .Grid { r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) } else { roll_hit(r, part, x, y) }
 }
 
 priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
@@ -621,7 +630,7 @@ pub fn Roll.in_scale(r: Roll) -> Vec<bool> {
 }
 
 // Moves up or down by semitones, or by steps of the scale while it is locked, as far as all notes stay in range.
-priv fn Roll.moved(r: Roll, xs: [notes.Note], by: i32) -> Vec<notes.Note> {
+fn Roll.moved(r: Roll, xs: [notes.Note], by: i32) -> Vec<notes.Note> {
     if by == 0 || xs.len == 0 { return xs.to_vec() }
     if !(r.fold is .Off) { return r.moved_rows(xs, by) }
     let (low, high) = reach(xs)
@@ -690,7 +699,7 @@ priv fn Roll.before(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is 
 priv fn Roll.after(r: Roll, beat: f64, step: f64) -> f64 { if r.lines(step) is .Some(l) { l.after(beat) } else { line_after(beat, step) } }
 
 // `by`, limited so that the notes stay inside the clip. Notes that were outside may stay there.
-priv fn Roll.within(r: Roll, xs: [notes.Note], by: f64) -> f64 {
+fn Roll.within(r: Roll, xs: [notes.Note], by: f64) -> f64 {
     let first = std.f64.INFINITY
     let last = -std.f64.INFINITY
     for n in xs {
@@ -720,7 +729,7 @@ priv fn settled(move xs: Vec<(notes.Note, bool)>) -> Option<(Vec<notes.Note>, Ve
 }
 
 // Shows a list while it is being made. False if two notes start at the same place.
-priv fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
+fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
     let .Some((list, picked, dropped)) = settled(move xs) else { return false }
     r.list = list
     r.picked = picked
@@ -728,7 +737,12 @@ priv fn Roll.preview(mut r: Roll, move xs: Vec<(notes.Note, bool)>) -> bool {
 }
 
 // Hands the shown list over if it differs from the one before.
-fn Roll.finish(mut r: Roll, before: Vec<notes.Note>) { if r.list != before { r.made = .Some(r.list.clone()) } }
+fn Roll.finish(mut r: Roll, before: Vec<notes.Note>) {
+    if r.list == before { return }
+    if r.made_clip != r.clip && r.made.is_some() { r.made_rest = r.take_rest() }
+    r.made = .Some(r.list.clone())
+    r.made_clip = r.clip
+}
 
 // Replaces the selected notes, or adds to them, as one change.
 priv fn Roll.change(mut r: Roll, move changed: Vec<notes.Note>, keep: bool) {
@@ -751,7 +765,7 @@ pub fn Roll.chosen(r: Roll) -> Vec<notes.Note> { [r.list[i] for i in 0..r.list.l
 priv fn shifted(xs: [notes.Note], by: f64) -> Vec<notes.Note> { [notes.Note { start: std.f64.max(0.0, n.start + by), ..n } for n in xs] }
 
 // Longer or shorter by the same amount, up to the clip's end.
-priv fn Roll.stretched(r: Roll, xs: [notes.Note], by: f64) -> Vec<notes.Note> {
+fn Roll.stretched(r: Roll, xs: [notes.Note], by: f64) -> Vec<notes.Note> {
     [notes.Note {
         length: std.f64.clamp(n.length + by, notes.MIN_LENGTH, std.f64.max(n.length, r.to - r.origin - n.start)), ..n
     } for n in xs]
@@ -781,6 +795,7 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
         return
     }
     let was_picked = if held is .Some(ix) { r.picked[ix] } else { false }
+    r.keep_rest()
     r.drag = .Some(RollDrag {
         grab, from: t, at: t, beat, pitch: r.pitch_at(t.y), list: r.list.clone(), picked: r.picked.clone()
         was_picked, drawing, moved: drawing || (r.drawing && grab is .Ramp), clash: false
@@ -798,7 +813,10 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
     if drawing || (r.drawing && grab is .Ramp) { drag_roll(mut r, t) }
 }
 
-priv fn Roll.pick_none(mut r: Roll) { for x in mut r.picked { x = false } }
+fn Roll.pick_none(mut r: Roll) {
+    for x in mut r.picked { x = false }
+    for c in mut r.clips { for x in mut c.picked { x = false } }
+}
 
 priv fn drag_roll(mut r: Roll, t: Touch) {
     let held = std.mem.replace(mut r.drag, .None)
@@ -814,9 +832,12 @@ priv fn drag_roll(mut r: Roll, t: Touch) {
         if d.moved { r.pull_line(t) }
     } else if d.grab is .Ramp {
         // Drawn by hand it follows the pointer, and otherwise it is one line from the press on.
-        if !r.drawing { r.list = d.list.clone() }
+        if !r.drawing {
+            r.list = d.list.clone()
+            r.show_rest()
+        }
         let from = if r.drawing { (last.x, last.y) } else { (r.x_of(d.beat), d.from.y) }
-        if d.moved { draw_columns(mut r, d.picked, from, (t.x, t.y)) }
+        if d.moved { draw_all_columns(mut r, d.picked, from, (t.x, t.y)) }
     } else if d.moved { d.clash = !follow(mut r, d, seen) }
     r.drag = .Some(move d)
 }
@@ -831,7 +852,8 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
     match d.grab {
         .Empty => {
             if !d.drawing {
-                select_box(mut r, d, t)
+                select_box(mut r, d, d.picked, t)
+                box_rest(mut r, d, t)
                 return true
             }
             let start = std.f64.max(r.from, r.before(d.beat, r.unit(d.from.alt)))
@@ -847,18 +869,21 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
         .Note { ix } => {
             let n = d.list[ix]
             let mine = [d.list[i] for i in 0..d.list.len() if owns(d, i, ix)]
+            let others = r.taken_along(d)
             let at = n.start + r.origin
             // A drag straight up leaves a note off the grid where it is.
             let sideways = std.f64.abs(t.x - d.from.x) >= CLICK_PX
-            let shift = if sideways { r.within(mine, r.near(at + by, unit) - at) } else { 0.0 }
-            let moved = shifted(r.moved(mine, r.climb(n.pitch, r.pitch_at(t.y))), shift)
+            let shift = if sideways { r.within_all(mine, others, r.near(at + by, unit) - at) } else { 0.0 }
+            let risen = r.moved_all(mine, others, r.climb(n.pitch, r.pitch_at(t.y)))
+            let moved = shifted(risen[0], shift)
             // `moved` has the notes of the drag in their order.
             let own = [i for i in 0..ix if owns(d, i, ix)].len()
             r.held = .Some((moved[own].pitch, n.velocity))
             let copy = d.from.cmd
             let xs = [(d.list[i], false) for i in 0..d.list.len() if copy || !owns(d, i, ix)]
             for m in if copy { notes.regroup(moved, d.list) } else { moved } { xs.push((m, true)) }
-            r.preview(move xs)
+            let ok = r.preview(move xs)
+            r.follow_rest(others, copy) { _, k, _ => shifted(risen[k + 1], shift) } && ok
         }
         .End { ix } => {
             let n = d.list[ix]
@@ -868,19 +893,20 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let mine = [d.list[i] for i in 0..d.list.len() if owns(d, i, ix)]
             let xs = [(d.list[i], false) for i in 0..d.list.len() if !owns(d, i, ix)]
             for m in r.stretched(mine, end - start - n.length) { xs.push((m, true)) }
-            r.preview(move xs)
+            let ok = r.preview(move xs)
+            r.follow_rest(r.taken_along(d), false) { c, _, them => c.stretched(them, end - start - n.length) } && ok
         }
         .Velocity { ix } => {
             let up = (d.from.y - t.y) / COLUMN_H
             r.list = [if owns(d, i, ix) { r.levelled(d.list[i], r.level(d.list[i]) + up) } else { d.list[i] } for i in 0..d.list.len()]
-            true
+            r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
         .Ramp | .Line { .. } | .None => true
     }
 }
 
-// Selects the notes touched by the box from the press to the pointer; with Shift, besides those selected before.
-priv fn select_box(mut r: Roll, d: RollDrag, t: Touch) {
+// Selects the notes touched by the box from the press to the pointer; with Shift, besides `before`, those selected then.
+priv fn select_box(mut r: Roll, d: RollDrag, before: [bool], t: Touch) {
     let beat = r.beat_at(t.x) - r.origin
     let press = d.beat - r.origin
     let (from, to) = (std.f64.min(press, beat), std.f64.max(press, beat))
@@ -889,7 +915,7 @@ priv fn select_box(mut r: Roll, d: RollDrag, t: Touch) {
     for i in 0..r.list.len() {
         let n = r.list[i]
         let inside = n.pitch >= low && n.pitch <= high && n.start < to && n.start + n.length > from
-        r.picked[i] = inside || (d.from.shift && d.picked[i])
+        r.picked[i] = inside || (d.from.shift && before[i])
     }
 }
 
@@ -902,15 +928,19 @@ priv fn release_roll(mut r: Roll) {
     }
     if d.moved {
         if d.clash {
+            r.restore_rest()
             r.list = d.list
             r.picked = d.picked
             r.notice = TAKEN
         } else {
             r.drew = d.drawing
             r.finish(d.list)
+            r.finish_rest()
+            if d.grab is .Empty && !d.drawing { r.follow_choice() }
         }
         return
     }
+    r.rest = []
     if d.grab is .Ramp && !d.from.shift { r.pick_none() }
     if d.was_picked {
         let ix: u64 = match d.grab { .Note { ix } => ix, .End { ix } => ix, _ => return }
@@ -922,6 +952,7 @@ priv fn cancel_roll(mut r: Roll) {
     let held = std.mem.replace(mut r.drag, .None)
     r.line = .None
     let .Some(d) = move held else { return }
+    r.restore_rest()
     r.list = d.list
     r.picked = d.picked
 }
@@ -936,12 +967,24 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
         return
     }
     let (list, picked) = (r.list.clone(), r.picked.clone())
-    // Without a selection, all notes.
-    let all = !(picked.any { x => x })
+    // Without a selection, all notes of the clip.
+    let .Some((changed, dropped)) = quantise_list(mut r, percent, r.others().is_empty() && !(picked.any { x => x })) else { return }
+    r.keep_rest()
+    for k in r.others() { r.in_clip(k) { mut c => if quantise_list(mut c, percent, false) is .Some(x) {
+        changed += x.0
+        dropped += x.1
+    } } }
+    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked })
+}
+
+// Quantises the selected notes of the clip being edited, or all. How many it changes, and how many are left out.
+priv fn quantise_list(mut r: Roll, percent: f64, all: bool) -> Option<(u64, u64)> {
+    let step = r.unit(false)
+    let (list, picked) = (r.list.clone(), r.picked.clone())
     // The grid is the song's, and the list may begin between its lines.
     let off = std.f64.rem_euclid(r.origin, step)
     let mine = shifted([list[i] for i in 0..list.len() if all || picked[i]], off)
-    let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return }
+    let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return .None }
     let xs = Vec.with_capacity<(notes.Note, bool)>(list.len())
     let changed: u64 = 0
     let k: u64 = 0
@@ -963,10 +1006,10 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
         }
         xs.push((n, picked[i]))
     }
-    let .Some((shown, chosen, dropped)) = settled(move xs) else { return }
+    let .Some((shown, chosen, dropped)) = settled(move xs) else { return .None }
     r.list = shown
     r.picked = chosen
-    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked })
+    .Some((changed, dropped))
 }
 
 // Takes back what shows without being applied: quantising or a change.
@@ -978,6 +1021,7 @@ priv fn drop_quantise(mut r: Roll) {
     }
     let held = std.mem.replace(mut r.quantising, .None)
     let .Some(q) = move held else { return }
+    r.restore_rest()
     r.list = q.list
     r.picked = q.picked
 }
@@ -1020,18 +1064,37 @@ priv fn finish_typing(mut r: Roll) {
     let text = x.text.value.trim()
     // The text may be rounded, so leaving it as it is must not move anything.
     if text == r.field_text(n, x.field) { return }
-    let xs = r.chosen()
-    let done: Option<Vec<notes.Note>> = match x.field {
-        .Pitch => if parse_pitch(text) is .Some(p) { .Some(typed_pitch(xs, p - n.pitch)) } else { .None }
-        .Start => if session.parse_position(text, r.meter) is .Some(at) { .Some(shifted(xs, r.within(xs, at - r.origin - n.start))) } else { .None }
+    let (xs, others) = (r.chosen(), r.chosen_beside())
+    let done = false
+    match x.field {
+        .Pitch => if parse_pitch(text) is .Some(p) {
+            done = true
+            let by = typed_climb(r.chosen_all(), p - n.pitch)
+            r.change_each(false) { _, _, them => [notes.Note { pitch: m.pitch + by, ..m } for m in them] }
+        }
+        .Start => if session.parse_position(text, r.meter) is .Some(at) {
+            done = true
+            let by = r.within_all(xs, others, at - r.origin - n.start)
+            r.change_each(false) { _, _, them => shifted(them, by) }
+        }
         .Length => if session.parse_length(text, r.meter.change(n.start + r.origin)) is .Some(by) && by >= notes.MIN_LENGTH {
-            .Some([r.stretched([m], by - m.length)[0] for m in xs])
-        } else { .None }
-        .Velocity => if parse_velocity(text) is .Some(v) { .Some([notes.Note { velocity: v, ..m } for m in xs]) } else { .None }
-        .Chance => if parse_between(text.replace("%", ""), 0.0, 100.0) is .Some(x) { .Some([notes.Note { chance: x / 100.0, ..m } for m in xs]) } else { .None }
-        .Range => if parse_between(text.replace("\u{2212}", "-").replace("+", ""), -127.0, 127.0) is .Some(x) { .Some([notes.Note { range: x / 127.0, ..m } for m in xs]) } else { .None }
+            done = true
+            r.change_each(false) { c, _, them => [c.stretched([m], by - m.length)[0] for m in them] }
+        }
+        .Velocity => if parse_velocity(text) is .Some(v) {
+            done = true
+            r.change_each(false) { _, _, them => [notes.Note { velocity: v, ..m } for m in them] }
+        }
+        .Chance => if parse_between(text.replace("%", ""), 0.0, 100.0) is .Some(x) {
+            done = true
+            r.change_each(false) { _, _, them => [notes.Note { chance: x / 100.0, ..m } for m in them] }
+        }
+        .Range => if parse_between(text.replace("\u{2212}", "-").replace("+", ""), -127.0, 127.0) is .Some(x) {
+            done = true
+            r.change_each(false) { _, _, them => [notes.Note { range: x / 127.0, ..m } for m in them] }
+        }
     }
-    if done is .Some(made) { r.change(made, false) } else {
+    if !done {
         r.notice = match x.field {
             .Pitch => "Type a pitch from C-1 to G9, such as F#3."
             .Start => "Type a position as bar.beat.sixteenth, such as 17.3.1."
@@ -1044,10 +1107,9 @@ priv fn finish_typing(mut r: Roll) {
 }
 
 // A typed pitch is meant exactly, so the scale does not change it. The others move along as far as they can.
-priv fn typed_pitch(xs: [notes.Note], by: i32) -> Vec<notes.Note> {
+priv fn typed_climb(xs: [notes.Note], by: i32) -> i32 {
     let (low, high) = reach(xs)
-    let steps = std.num.clamp(by, -low, PITCHES - 1 - high)
-    [notes.Note { pitch: n.pitch + steps, ..n } for n in xs]
+    std.num.clamp(by, -low, PITCHES - 1 - high)
 }
 
 priv fn parse_velocity(text: str) -> Option<f64> {
@@ -1126,6 +1188,7 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
         cmds.focus(r.field_id(x.field))
         r.typing = .Some(Typing { field: x.field, text: x.text.clone(), focused: true })
     }
+    r.gather()
     r.refit()
     r.revision += 1
     cmds
@@ -1138,7 +1201,10 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
     match msg {
         .Apply => {
             let held = std.mem.replace(mut r.quantising, .None)
-            if move held is .Some(q) { r.finish(q.list) }
+            if move held is .Some(q) {
+                r.finish(q.list)
+                r.finish_rest()
+            }
             let changing = std.mem.replace(mut r.changing, .None)
             if move changing is .Some(c) { r.finish(c.list) }
             return
@@ -1178,27 +1244,29 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         }
         .Fold { to } => r.fold_to(if r.fold == to { .Off } else { to })
         .Quantise => if r.list.is_empty() { r.notice = "There are no notes to quantise." } else { show_quantise(mut r, 100.0) }
-        .Nudge { later } => if !mine.is_empty() {
-            let by = r.within(mine, if later { r.some_unit() } else { -r.some_unit() })
-            r.change(shifted(mine, by), false)
+        .Nudge { later } => {
+            let by = r.within_all(mine, r.chosen_beside(), if later { r.some_unit() } else { -r.some_unit() })
+            r.change_each(false) { _, _, them => shifted(them, by) }
         }
-        .Shift { up } => if !mine.is_empty() { r.change(r.moved(mine, if up { 1 } else { -1 }), false) }
-        .Stretch { longer } => if !mine.is_empty() {
+        .Shift { up } => {
+            let made = r.moved_all(mine, r.chosen_beside(), if up { 1 } else { -1 })
+            r.change_each(false) { _, k, _ => made[k].clone() }
+        }
+        .Stretch { longer } => {
             let unit = r.some_unit()
             // Shorter by a step only where that leaves something.
-            let made = [if longer { r.stretched([n], unit)[0] } else if n.length - unit < notes.MIN_LENGTH { n } else { r.stretched([n], -unit)[0] } for n in mine]
-            r.change(made, false)
+            r.change_each(false) { c, _, them => [if longer { c.stretched([n], unit)[0] } else if n.length - unit < notes.MIN_LENGTH { n } else { c.stretched([n], -unit)[0] } for n in them] }
         }
         .Place => place_note(mut r)
         .Pick { later } => pick_note(mut r, later)
-        .Louder { up } => if !mine.is_empty() { r.change([r.levelled(n, r.level(n) + if up { 0.05 } else { -0.05 }) for n in mine], false) }
-        .Delete => r.change([], false)
+        .Louder { up } => r.change_each(false) { c, _, them => [c.levelled(n, c.level(n) + if up { 0.05 } else { -0.05 }) for n in them] }
+        .Delete => r.change_each(false) { _, _, _ => [] }
         .Duplicate => duplicate_notes(mut r, mine)
-        .SelectAll => for x in mut r.picked { x = true }
-        .Copy { cut } => if mine.is_empty() { r.notice = "Select the notes to copy first." } else {
-            r.copied = shifted(mine, -mine[0].start)
-            if cut { r.change([], false) }
+        .SelectAll => {
+            for x in mut r.picked { x = true }
+            r.pick_rest()
         }
+        .Copy { cut } => if !r.copy_notes() { r.notice = "Select the notes to copy first." } else if cut { r.change_each(false) { _, _, _ => [] } }
         .Paste => paste_notes(mut r)
         .MoreClips => {
             r.first += std.num.max(1, r.rows() - 1)
@@ -1220,14 +1288,21 @@ priv fn place_note(mut r: Roll) {
     }
     let room = r.to - r.origin - made.start
     if room < notes.MIN_LENGTH { r.notice = "The clip ends here. Make it longer to add more notes."; return }
-    let picked = r.picked.clone()
+    let (picked, clips) = (r.picked.clone(), r.clips.clone())
     r.pick_none()
     r.change([notes.Note { length: std.f64.min(made.length, room), ..made }], true)
-    if r.notice == TAKEN { r.picked = picked }
+    if r.notice == TAKEN {
+        r.picked = picked
+        r.clips = clips
+    }
     r.reveal()
 }
 
 priv fn pick_note(mut r: Roll, later: bool) {
+    if r.clips.len() > 1 && r.pick_beside(later) {
+        r.reveal()
+        return
+    }
     let n = r.list.len()
     if n == 0 { r.notice = "There are no notes yet. Press N to add one."; return }
     let first = r.picked.find_index({ on => on }) ?? n
@@ -1251,31 +1326,42 @@ priv fn Roll.reveal(mut r: Roll) {
 /// What an announcement says about the selected notes.
 pub fn Roll.spoken_notes(r: Roll) -> str {
     if !r.notice.is_empty() { return r.notice.clone() }
-    let mine = r.chosen()
-    if mine.len() > 1 { return "${mine.len()} notes selected" }
+    let mine = r.chosen_all()
+    if mine.len() > 1 { return "${mine.len()} notes selected${r.spoken_clip()}" }
     let .Some(n) = r.lead() else { return "No note selected" }
     let chance = if n.chance < 1.0 { ", chance ${short_number(n.chance * 100.0, 0)} percent" } else { "" }
-    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance"
+    "${pitch_text(n.pitch)}, ${spoken_beat(n.start + r.origin, r.meter)}, length ${r.field_text(n, .Length)}, velocity ${r.field_text(n, .Velocity)}$chance${r.spoken_clip()}"
 }
 
 // Puts a copy after the selection, on the next grid line after its end.
 priv fn duplicate_notes(mut r: Roll, mine: [notes.Note]) {
-    if mine.len == 0 { return }
+    let others = r.chosen_beside()
+    if mine.len == 0 && others.is_empty() { return }
     let first = std.f64.INFINITY
-    let end = 0.0f64
-    let last = 0.0f64
+    let end = -std.f64.INFINITY
+    // How far the last start of each clip is from its end.
+    let left = r.to - r.origin
+    let room = std.f64.INFINITY
     for n in mine {
         first = std.f64.min(first, n.start)
-        last = std.f64.max(last, n.start)
+        room = std.f64.min(room, left - n.start)
         end = std.f64.max(end, n.start + n.length)
     }
+    for (k, xs) in others { for n in xs {
+        let at = n.start + r.clips[k].origin - r.origin
+        first = std.f64.min(first, at)
+        room = std.f64.min(room, r.clips[k].to - r.clips[k].origin - n.start)
+        end = std.f64.max(end, at + n.length)
+    } }
     let by = line_after(end - first, r.unit(false))
-    if last + by + r.origin >= r.to {
+    if by >= room {
         r.notice = "There is no room for a copy before the end of the clip."
         return
     }
-    let room = r.to - r.origin
-    r.change([notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(mine, by), r.list)], true)
+    r.change_each(true) { c, _, them =>
+        let room = c.to - c.origin
+        [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(them, by), c.list)]
+    }
 }
 
 // Puts the first copied note at the start marker, or during playback at the playhead, if that is in view and inside the
@@ -1293,9 +1379,10 @@ priv fn paste_notes(mut r: Roll) {
         at = r.near(p, unit)
         if at < r.from || at >= r.to { at = p }
     }
+    if r.paste_each(at) { return }
     let room = r.to - r.origin
-    let made = [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(r.copied, at - r.origin), r.list) if n.start < room]
-    let left_out = r.copied.len() - made.len()
+    let made = [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in notes.regroup(shifted(r.copied_once(), at - r.origin), r.list) if n.start < room]
+    let left_out = r.copied_once().len() - made.len()
     let (list, picked) = (r.list.clone(), r.picked.clone())
     let xs = [(n, false) for n in list if !(made.any({ x => x.pitch == n.pitch && std.f64.abs(x.start - n.start) < notes.MIN_LENGTH }))]
     for n in made { xs.push((n, true)) }
@@ -1306,8 +1393,10 @@ priv fn paste_notes(mut r: Roll) {
         return
     }
     r.finish(list)
-    if left_out > 0 { r.notice = "$left_out ${if left_out == 1 { "note" } else { "notes" }} would start after the end of the clip and ${if left_out == 1 { "was" } else { "were" }} left out." }
+    r.tell_left_out(left_out)
 }
+
+fn Roll.tell_left_out(mut r: Roll, n: u64) { if n > 0 { r.notice = "$n ${if n == 1 { "note" } else { "notes" }} would start after the end of the clip and ${if n == 1 { "was" } else { "were" }} left out." } }
 
 // Makes the selected notes one group, of which exactly one plays, or parts the one they are.
 priv fn group_notes(mut r: Roll) {

@@ -334,12 +334,25 @@ it to write a bass line against the chords. You cannot select or change them by 
   that track, or click a name to go over to its notes.
 - If the other parts are higher or lower than what you see, scroll up or down.
 
-## Compare clips and switch panels
+## Edit several clips together
 
-Shift+click several note clips' name strips. Press **Enter** or right-click and choose
-**Notes › Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
-appear faintly. Use **more clips** to cycle through a long list. Clips of the same track stand
-in a row: click in any of them to change its notes.
+A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
+their place in the song.
+
+- **Clips in view** lists them. The lit one is active: new notes go there, and its notes are solid while the others are
+  faint. Click another name, or a note of that clip, to make it active. **more clips** goes through a long list.
+- **Shift+click**, a box or **Ctrl+A** selects notes of all clips. Move them, copy them, delete them, quantise them, or change their
+  length and velocity: every clip changes, and one **Ctrl+Z** takes it all back. Notes stop at the ends of their clips.
+- Copied notes go back into the clips they came from, at the start marker. If one of those is not open, all go
+  into the active clip.
+- With **Draw** on, you can write over the notes of a clip on another track.
+- **Ctrl+Left** and **Ctrl+Right** go from note to note through all clips. A screen reader says which clip a note is in.
+- [Linked copies](arrangement.md) change together. Only one of them shows what is selected.
+
+**Change notes…**, the wheels and **Play only one** work on the active clip.
+
+## Switch panels
 
 **+ New note clip** starts a clip at the marker if there's room. You can also
 right-click a track name and choose **New note clip** there.
