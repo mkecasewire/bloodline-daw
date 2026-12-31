@@ -265,7 +265,7 @@ test "two mono recordings under a stereo effect become one stereo clip" {
     assert p.tracks[1].pan == -1.0 && p.tracks[2].pan == 1.0
 }
 
-test "a muted clip beside the gap that is heard is named" {
+test "a muted clip beside the gap that is heard comes in muted" {
     let m = made_session(5)
     let top = m.mob(0, 0x35, 1, "Reel", ["Dialog"], Fields {})
     let path = "$top/Slots{0}/S"
@@ -279,7 +279,7 @@ test "a muted clip beside the gap that is heard is named" {
     m.clip("$path/C{0}/Other{0}", 2, 0, 48000)
     m.clip("$path/C{1}", 2, 0, 48000)
     let p = read(m.b.bytes())?
-    assert p.tracks[0].clips.len() == 1 && p.left_out == ["Muted clips."]
+    assert p.left_out.is_empty() && [(c.mute, c.start, c.dur) for c in p.tracks[0].clips] == [(true, 0.0, 1.0), (false, 1.0, 1.0)]
 }
 
 test "clips that name each other end in a refusal" {

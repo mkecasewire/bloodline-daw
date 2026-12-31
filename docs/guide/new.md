@@ -784,6 +784,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   chords of Guitar Pro sound string by string. [Import sheet music…](app) See [Open songs from other programs](import.md).
 - **Bring in more of an Ardour session.** Automation of volume and pan, level lines, muted and combined regions come along, and layers that sound
   together get tracks side by side. [Import Ardour session…](app) Read more in [Open songs from other programs](import.md).
+- **Keep muted clips from other programs.** Clips that are switched off in an AAF session, an Ardour session or a DAWproject come in muted,
+  so **Alt+M** makes them heard. Saved as AAF or DAWproject, muted clips stay muted there too. Read more in
+  [Open songs from other programs](import.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Open songs from other programs](import.md).
 - **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics

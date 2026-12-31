@@ -328,6 +328,7 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
+- [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
@@ -351,6 +352,9 @@ finished sound, and so do clips that follow the tempo or play at another pitch, 
 what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
 and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
 its effects. Muted tracks come along and are heard in the other program; turn **Muted tracks** off to leave them out.
+
+[Muted clips](arrangement.md) are written as Media Composer does it: a gap, with the clip kept beside it. A program that does not know this shows
+only the gap.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
 to 2 GB of audio.
