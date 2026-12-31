@@ -81,12 +81,13 @@ test "a stretch of time is bounced, a part of a track with a plugin is not, and 
     r.m.song.delete_clips(gone)
     assert r.m.finish_render([sample(mut r.m, "made", 12.0)]) == 0 && r.m.notice.starts_with("The track changed")
 
-    let device = r.m.song.add_plugin(id, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    // A CLAP plugin, by its id.
+    let device = r.m.song.add_plugin(id, "434C41500123456789ABCDEF01234567", "Pro-Q 3", "FabFilter", 0) ?? 0
     r.m.effects.clear()
     r.m.range = .Some(Range { from: 1.0, to: 9.0, tracks: [id] })
     r.m.picked.clear()
     r.m.on_render(.Bounce)
-    assert r.m.render.is_none() && r.m.notice.contains("VST3")
+    assert r.m.render.is_none() && r.m.notice.ends_with(" has a plugin, so only all of its clips together can be bounced.")
     // The whole track can, once the plugin's sound is there.
     r.m.on_render(.Freeze { id })
     let none: [f64; 0] = []

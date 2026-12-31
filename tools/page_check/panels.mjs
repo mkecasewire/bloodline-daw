@@ -461,7 +461,7 @@ export const LEFT_OUT = {
   'Launcher: Row: next and tempo…': 'a menu',
   'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
-  'Add effect: VST3 plugin…': 'needs the companion app',
+  'Add effect: Plugin…': 'needs the companion app',
   'Plugin outputs…': 'needs the companion app and a plugin that runs',
   'Put velocities on a line…': 'the panel of "Stretch notes…" with other settings',
   'Put velocities on a curve…': 'the panel of "Stretch notes…" with other settings',

@@ -51,3 +51,16 @@ test "a plugin preset with a macro asks first and undo restores both state and m
     assert r.m.song.mover(setting) == .Some(macro_control(track, 1)) && r.m.song.mover(other) == .Some(old)
     assert r.m.song.undo() && r.m.song.save() == before
 }
+
+test "a sound of a missing plugin says whether it is a CLAP or a VST3 one" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    for (id, name, kind) in [("434C41500123456789ABCDEF01234567", "Surge XT", "CLAP"), ("AB13", "Diva", "VST3")] {
+        let device = r.m.song.set_plugin_instrument(track, id, name, "") ?? 0
+        r.m.check_dock()
+        assert r.m.song.set_plugin_state(device, "QUJD")
+        r.m.save_sound(name, false, 0)
+        r.m.use_sound(r.m.own.picked, true)
+        assert r.m.notice.starts_with("“$name” needs the $kind plugin $name.")
+    }
+}
