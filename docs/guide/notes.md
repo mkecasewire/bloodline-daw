@@ -242,6 +242,21 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 To have all notes of a track fit the chords of the song while it plays, use the effect
 **Follow the chords**. See [Chords of the song](chords.md).
 
+## Write a second voice
+
+1. Select the notes of a melody, or none for the whole clip, and choose **Change notes…**, then **Second voice**.
+   [Write a second voice…](app)
+2. Drag **Place** to put it **Above** or **Below** the melody. **Slow line** holds notes of the chords, and **Bass line** moves
+   from chord to chord. It keeps to thirds and sixths near the melody; **Wide** puts it further away.
+3. Press **Space** to hear it with the song. Click **Another** for a different one; drag **Try** back to find an earlier one.
+4. Choose **Apply**. The new notes come selected, so you can go on with them.
+
+The voice keeps to the [chords of the song](chords.md). Where there are none, it keeps to the key of the song, or to the key that the
+melody seems to have. **New voices** writes up to three at once, for a choir or strings. Of notes that start together, the
+highest one counts as the melody. Switch on **On a new track** to have the voices below on a track of their own, with the
+same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
+For a cell of the launcher they always stay in the cell.
+
 ## Let a melody answer itself
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
@@ -491,6 +506,7 @@ their place in the song.
 
 - **Change notes…** takes the selected notes of all clips, and you hear all of them before you choose **Apply**. Each clip is
   changed for itself: an arpeggio starts anew in each, and **Reverse** turns each around on its own.
+  A **Second voice** set to **On a new track** gets one new track for each track with a melody.
 - With nothing selected, the buttons say **Quantise all** and **Change all…** and take every note of all open clips.
 - **Play only one** makes one group in each clip that has two or more selected notes.
 - The strip under the notes shows the velocities, chances, bends and pressure of the other clips fainter. Draw where another clip

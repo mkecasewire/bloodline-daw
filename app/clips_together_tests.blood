@@ -139,3 +139,20 @@ test "drawing under the notes works on the clip at that place" {
 }
 
 priv fn under_notes(mut r: Rig) -> f64 { r.control("Velocities").1 }
+
+test "a second voice over clips of two tracks makes a new track for each, in one undo step" {
+    let (r, ids) = three_clips()
+    for id in [ids[0], ids[2]] { assert r.m.song.set_instrument((r.m.song.clip(id) ?? return).track, catalog.SYNTH).is_some() }
+    r.redraw()
+    let (before, saved, tracks) = (listing(r, ids), r.m.song.save(), r.m.song.project().tracks.len())
+    r.pick("Change all…")
+    r.pick("Second voice")
+    assert arpeggio(r) == 5
+    r.pick("On a new track")
+    r.pick("Apply")
+    let names = [t.name.clone() for t in r.m.song.project().tracks if t.name.ends_with(", second voice")]
+    assert names.len() == 2 && r.m.song.project().tracks.len() == tracks + 2 && listing(r, ids) == before
+    assert [c.id for c in r.m.song.project().clips if c.name == "Second voice"].len() == 3
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == saved
+}
