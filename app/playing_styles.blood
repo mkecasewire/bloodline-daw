@@ -250,9 +250,9 @@ fn Roll.turn_styles(mut r: Roll) {
     if r.play.top == before { r.play.top = 0 }
 }
 
-/// What a press in the strip takes hold of; `y` counts from its top.
+/// What a press on the rows takes hold of; `y` counts from the first.
 fn Roll.style_under(r: Roll, y: f64) -> RollGrab {
-    let row = std.f64.floor((y - STYLE_HEAD_H) / STYLE_ROW_H)
+    let row = std.f64.floor(y / STYLE_ROW_H)
     if !(row >= 0.0 && row < r.style_rows().to_f64()) { return .None }
     let at = r.play.top + row.to_u64()
     if at < r.play.list.len() { .Style { row: at } } else { .None }
@@ -292,24 +292,11 @@ priv fn style_row_name(name: str) -> str {
     "${out.trim()}…"
 }
 
-/// Draws the rows with the notes in their styles.
+/// Draws the button and the sentence, and under them the rows with the notes in their styles.
 priv fn draw_style_rows(mut v: ui.View<Msg>, r: Roll) {
-    let h = r.styles_h()
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
-    v.stack("styles", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
-        if v.begin_memo("rows", r.revision) is .Some(memo) {
-            v.stack("rows", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_style_rows(mut v, r) }
-            v.end_memo(move memo)
-        }
-        v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.decorative()
-            let (from, to) = r.span()
-            if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, STYLE_HEAD_H, 2.0, h, rgb(SIGNAL)) }
-        }
-        let clear = invisible(mut v)
-        v.button_box("press", "Styles of the notes", .Fill, .Fill, clear, Msg.Roll { msg: .StyleMenu { x: -1.0, y: -1.0 } })
-        roll_keys(mut v, r)
-        v.on_input(|move e| { roll_pointer(r, e, .Styles) })
+    v.col("styles", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
         v.row("head", ui.Box { w: .Fill, h: px(STYLE_HEAD_H), gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             button(mut v, "list", "Playing styles…", if r.play.device == 0 { .Off } else { .Plain }, 104.0, 20.0, false, Msg.PlayingStyles)
             if r.play.list.len() > r.style_rows() { button(mut v, "more", "More rows", .Plain, 72.0, 20.0, false, Msg.Roll { msg: .MoreStyles }) }
@@ -318,6 +305,21 @@ priv fn draw_style_rows(mut v: ui.View<Msg>, r: Roll) {
             let style = v.style(ui.Style { font: ui.Font.sized(11.0, if wrong.is_empty() { 0 } else { ui.FACE_SEMIBOLD }), color: .Some(rgb(TEXT)) })
             if !text.is_empty() { v.text("about", text, style) }
         }
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("rows", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            if v.begin_memo("notes", r.revision) is .Some(memo) {
+                v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_style_rows(mut v, r) }
+                v.end_memo(move memo)
+            }
+            v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                paint_playhead(mut v, r, r.styles_h())
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "Styles of the notes", .Fill, .Fill, clear, Msg.Roll { msg: .StyleMenu { x: -1.0, y: -1.0 } })
+            roll_keys(mut v, r)
+            v.on_input(|move e| { roll_pointer(r, e, .Styles) })
+        }
     }
 }
 
@@ -325,10 +327,8 @@ priv fn paint_style_rows(mut v: ui.View<Msg>, r: Roll) {
     let w = r.grid_w()
     let h = r.styles_h()
     let rows = std.num.min(r.style_rows(), r.play.list.len() - r.play.top)
-    for i in 0..rows { block(mut v, 0.0, STYLE_HEAD_H + i.to_f64() * STYLE_ROW_H, w, STYLE_ROW_H - 1.0, rgb(if i % 2 == 0 { PAPER } else { PAPER_DARK })) }
+    for i in 0..rows { block(mut v, 0.0, i.to_f64() * STYLE_ROW_H, w, STYLE_ROW_H - 1.0, rgb(if i % 2 == 0 { PAPER } else { PAPER_DARK })) }
     paint_lines(mut v, r, h)
-    block(mut v, 0.0, 0.0, w, STYLE_HEAD_H, rgb(PANEL))
-    block(mut v, 0.0, 0.0, w, 1.0, rgb(RULE))
     if r.play.list.is_empty() { return }
     let clashes = r.style_clashes()
     let hue = track_colour(r.colour)
@@ -342,7 +342,7 @@ priv fn paint_style_rows(mut v: ui.View<Msg>, r: Roll) {
             let x0 = std.f64.floor(r.x_of(n.start + r.origin))
             let x1 = std.f64.max(x0 + 3.0, std.f64.floor(r.x_of(n.start + n.length + r.origin)))
             if x1 <= 0.0 || x0 >= w { continue }
-            let y = STYLE_HEAD_H + (place - r.play.top).to_f64() * STYLE_ROW_H + 2.0
+            let y = (place - r.play.top).to_f64() * STYLE_ROW_H + 2.0
             // One that names no style is paler: it goes along when another style comes first.
             let own = r.play.list[place].id == n.style
             let _ = v.paint_rect(ui.PaintRect {

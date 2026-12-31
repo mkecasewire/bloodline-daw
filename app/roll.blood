@@ -658,7 +658,7 @@ pub fn Roll.holds(r: Roll, x: f64, y: f64) -> bool {
     if grid < 0.0 { return false }
     if r.drawing { return true }
     if grid < r.grid_h() { return !(roll_under(r, .Grid, x, grid) is .Empty) }
-    if r.lane is .Styles { return r.style_under(grid - r.grid_h()) is .Style { .. } }
+    if r.lane is .Styles { return r.style_under(grid - r.grid_h() - STYLE_HEAD_H) is .Style { .. } }
     if r.on_curve() { r.curve.holds(x, grid - r.grid_h()) } else { roll_hit(r, .Velocity, x, grid - r.grid_h()) is .Velocity { .. } }
 }
 

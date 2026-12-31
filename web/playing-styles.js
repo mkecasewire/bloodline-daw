@@ -11,6 +11,9 @@ export const KINDS = {
   Channel: { label: 'Channel', numbers: [['number', 1, 16, 1]], outside: true },
 }
 
+/** The key a new style starts with: the one above the highest in the list. */
+export const nextKey = (styles) => Math.min(127, Math.max(23, ...styles.flatMap((x) => x.sends).map((x) => x.Key?.key ?? 0).filter((x) => x >= 0)) + 1)
+
 /** A list with the styles of `marked` that it does not have yet, by the first key that they send. */
 export function withMarked(styles, marked) {
   const key = (style) => style.sends.find((x) => x.Key)?.Key.key
@@ -120,7 +123,7 @@ export function openPlayingStyles({ exports: x, handle, wake }, keep) {
   }
 
   find('#add').onclick = () => {
-    styles.push({ id: 0, name: '', sends: [{ Key: { key: 24 } }], held: false })
+    styles.push({ id: 0, name: '', sends: [{ Key: { key: nextKey(styles) } }], held: false })
     show()
     const name = [...panel.querySelectorAll('.name')].at(-1)
     name.scrollIntoView({ block: 'nearest' })
