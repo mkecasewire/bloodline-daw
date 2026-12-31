@@ -1768,6 +1768,9 @@ app_capture_made(h, id: u32, mut out: [f32]) -> u32    numbers of the capture th
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
+app_swap_pair(h, mut out: [u32]) -> bool          the old and the new recording of "Replace a recording everywhere…"; see “Another recording in all places”
+app_swap_file(h, sample: u32) -> bool             the sample of the chosen file, 0 for none
+app_swap_shift(h, old: u32, new: u32, from: f64, flipped: bool) -> bool   the second of the old one at which the new one begins; not a number if unknown
 app_swell_request(h, mut out: [u8]) -> u32        JSON bytes needed, 0 while the panel for a swell before clips is closed
 app_swell(h, progress: f64, samples: [u32]) -> bool   progress of the swells; see “A swell before a clip”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
@@ -3698,6 +3701,19 @@ tags and the name of a chosen file, and guesses only without one. It finds the b
 the second of the first bar, how loud each beat of each part is and how loud those of the voice before the first bar are, so that
 they are not lost. The app chooses pitch, tempo and starts in `plan_voice`. A negative
 progress means a failure. The recordings are strays, and trying a start works as for a swell.
+
+### Another recording in all places
+
+`Session.swap_recording` puts one recording in the place of another in clips, cells, devices, the settings that wait in `others` and
+those of kept mixes, as one undo step, and `swap_report` says before what it would do. Windows, lines, zones and the start, end and loop
+of samplers count in seconds of the recording; `from` is where the new one begins in the old one. A clip or cell with nothing
+of the new one in its window keeps the old one. Takes stay only with a recording that is as long and not shifted, because their marks count
+in it. A frozen track with the old recording in its sound is thawed in the same step. Tables of waves and captures are refused.
+
+`app/swap_recording.blood` holds "Replace a recording everywhere…" and `web/swap-recording.js` the work on the page. Effect `979` ends at 0,
+asks for a file at 1, whose sample goes to `app_swap_file` (0 for none), and at 2 to compare the two of `app_swap_pair` with
+`align_line_up`; `app_swap_shift` takes the answer. Samples from files are strays until the panel closes, and listening works as for a
+voice over other music.
 
 ### Web effects on a clip
 

@@ -295,6 +295,7 @@ const EFFECT = {
   makeSwells: 346,
   stopSwells: 347,
   twoSongs: 395,
+  swapSound: 979,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -1005,15 +1006,23 @@ const harmonies = tool(show, async () => (await import('./harmonies.js')).create
 const whatChanged = tool(show, async () => (await import('./what-changed.js')).createWhatChanged({ ui: () => ui, store, readSong: readSongFile, offer: offerTracks }))
 const lineUpWords = tool(show, async () => (await import('./line-up-words.js')).createLineUpWords({ ui: () => ui, store, importSample, report: show }), 'stop')
 const swells = tool(show, async () => (await import('./swell-before.js')).createSwells({ ui: () => ui, store, strays, report: show }), 'stop')
+const pickSound = () => new Promise((resolve) => {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
+  input.onchange = () => resolve(input.files[0] ?? null)
+  input.oncancel = () => resolve(null)
+  input.click()
+})
 const twoSongs = tool(show, async () => {
   const perform = (await import('./two-songs.js')).createTwoSongs({
     ui: () => ui, store, strays, report: show, decode: (file) => audio.decode(file),
-    pick: () => new Promise((resolve) => {
-      const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*' })
-      input.onchange = () => resolve(input.files[0] ?? null)
-      input.oncancel = () => resolve(null)
-      input.click()
-    }),
+    pick: pickSound,
+  })
+  return { perform, stop: () => perform(0) }
+}, 'stop')
+const swapSound = tool(show, async () => {
+  const perform = (await import('./swap-recording.js')).createSwapRecording({
+    ui: () => ui, store, strays, report: show, pick: pickSound, decode: (file) => audio.decode(file),
+    tempo: async (file, sample) => resolveImportTempo(file, sample, { readTags: (await import('./tags.js')).readTags, findTempo }),
   })
   return { perform, stop: () => perform(0) }
 }, 'stop')
@@ -2738,6 +2747,7 @@ function perform(effect, argument) {
     case EFFECT.makeSwells: return swells.start()
     case EFFECT.stopSwells: return swells.stop()
     case EFFECT.twoSongs: return settle(Promise.resolve(twoSongs.perform(argument)))
+    case EFFECT.swapSound: return settle(Promise.resolve(swapSound.perform(argument)))
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -6689,6 +6699,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     // Its recordings belong to the song that goes. In the next one their ids can be other audio.
     swells.stop()
     twoSongs.stop()
+    swapSound.stop()
     copied.leave()
     if (store.writable()) { session.close(); faults.clear() }
     releaseHardware()
