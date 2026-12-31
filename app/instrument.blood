@@ -168,7 +168,7 @@ priv fn unnamed(name: str) -> bool {
 }
 
 priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
-    let .Some(p) = sound(kind, index) else { return }
+    let .Some(p) = m.start_of(kind, index) else { return }
     let same = m.song.device(d.device) is .Some(x) && x.kind == kind
     m.song.begin()
     let old = if !same && m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
@@ -287,6 +287,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
             } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
+            } else if x.kind == catalog.FM {
+                fm_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.ACID {
                 bass_strip(mut v, m, d)
             } else if x.kind == catalog.GRANULAR {
@@ -327,7 +329,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if catalog.is_drums(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else { rows_of(total, page_size(m, x.kind)) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -342,7 +344,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         if pages > 1 { setting_pages(mut v, page, pages) }
     }
     if x.kind == catalog.ACID && d.page == BASS_STEPS_PAGE { draw_bass_steps(mut v, m, d, x); return }
-    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
+    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) } else { draw_fields(mut v, m, d, x) }
 }
 
 /// Turns the pages of an instrument with more settings than fit.

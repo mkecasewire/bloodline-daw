@@ -334,7 +334,7 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
         if a > at {
             let x0 = std.f64.floor((at - c.offset) / c.dur * w)
             let x1 = std.f64.floor((a - c.offset) / c.dur * w)
-            if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, ui.Color.from_rgb(PANEL, 0.65)) }
+            if x1 > x0 { block(mut v, x0, 0.0, x1 - x0, h, rgb(PANEL).with_alpha(0.65)) }
         }
         let ex = std.f64.floor((b - c.offset) / c.dur * w)
         if a > c.offset { block(mut v, std.f64.floor((a - c.offset) / c.dur * w), 0.0, 1.0, h, rgb(ON)) }
@@ -343,7 +343,7 @@ priv fn paint_pauses(mut v: ui.View<Msg>, m: Model, c: session.Clip, kept: [sess
     }
     if at < end {
         let x0 = std.f64.floor((at - c.offset) / c.dur * w)
-        if w > x0 { block(mut v, x0, 0.0, w - x0, h, ui.Color.from_rgb(PANEL, 0.65)) }
+        if w > x0 { block(mut v, x0, 0.0, w - x0, h, rgb(PANEL).with_alpha(0.65)) }
     }
 }
 

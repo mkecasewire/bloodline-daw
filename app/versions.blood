@@ -24,11 +24,12 @@ pub struct Versions {
 
 /// Controls of the earlier versions panel.
 pub enum VersionAction {
-    Open, Name { change: ui.FieldChange }, Keep, Restore { id: u64 }, Ask { id: u64 }, Delete, Cancel, Older, Newer
+    Open, Variants, Name { change: ui.FieldChange }, Keep, Restore { id: u64 }, Ask { id: u64 }, Delete, Cancel, Older, Newer
 }
 
 /// Only send one change at a time, and keep the song still until the host answers.
 pub fn Model.version(mut m: Model, move action: VersionAction) {
+    if action is .Variants { m.open_variants(); return }
     if action is .Open {
         m.menu = .Versions
         m.versions = Versions {}
@@ -58,7 +59,7 @@ pub fn Model.version(mut m: Model, move action: VersionAction) {
             m.versions.busy = true
             m.ask(DELETE_VERSION, id.to_f64())
         }
-        .Open => ()
+        .Open | .Variants => ()
     }
 }
 
@@ -182,6 +183,7 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
                         button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Version { action: .Older })
                     }
                     v.space()
+                    button(mut v, "variants", "Try a variant…", .Plain, 104.0, 26.0, false, Msg.Version { action: .Variants })
                     button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
                 }
             }

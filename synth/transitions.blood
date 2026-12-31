@@ -1,0 +1,174 @@
+/// A sweep follows a note's span in the plan, after tempo changes have been applied.
+namespace synth
+
+priv const TRANSITION_VOICES: u64 = 16
+
+priv struct Sweep {
+    kind: u32 = 0
+    frame: u64 = 0
+    length: u64 = 1
+    live_length: u64 = 1
+    written: bool = false
+    random: u64 = 1
+    phase: f64 = 0.0
+    speed: f64 = 0.0
+    low: f32 = 0.0
+    side: f32 = 0.0
+    filter: f32 = 0.0
+    grit: f32 = 0.0
+    width: f32 = 0.0
+    body: f32 = 0.0
+    noise: f32 = 0.0
+    strike: f64 = 0.0
+    roll: f64 = 0.0
+    decay: f64 = 0.0
+    drum: f64 = 1.0
+    age: u64 = 0
+}
+
+struct Transitions {
+    rate: f64
+    loop_end: u64 = 0
+    voices: Vec<Sweep>
+}
+
+fn Transitions.new(rate: f64) -> Transitions {
+    Transitions { rate, voices: Vec.from_fn(2 * TRANSITION_VOICES) { _ => Sweep {} } }
+}
+
+/// Where this pass will wrap. A launcher cell has its own timing.
+pub fn Instrument.transition_loop(mut i: Instrument, end: u64) {
+    for s in mut i.transitions { s.loop_end = end }
+}
+
+/// Gives the attack its duration, or places a held sweep after a seek or a change of plan.
+pub fn Instrument.transition_span(mut i: Instrument, pitch: u32, start: u64, now: u64, end: u64) {
+    for s in mut i.transitions {
+        let stop = if s.loop_end > now { std.num.min(end, s.loop_end) } else { end }
+        if start > now || now >= stop { return }
+        for k in 0..i.notes.slots.len() {
+            let n = i.notes.slots[k]
+            if n.used && n.held && !n.live && n.pitch == pitch {
+                s.voices[k].frame = now - start
+                s.voices[k].length = stop - start
+                s.voices[k].written = true
+                s.voices[k].aim(n, i.values, s.rate)
+            }
+        }
+    }
+}
+
+fn Transitions.start(mut s: Transitions, k: u64, n: Note, v: Values) {
+    let live_length = std.f64.round(v.target(catalog.TRANSITION_TIME) * s.rate).to_u64()
+    s.voices[k] = Sweep {
+        kind: v.target(catalog.TRANSITION_KIND).to_u32()
+        random: audio.hash_event_seed(NOISE_SEED, 0, n.pitch)
+        length: live_length
+        live_length
+    }
+    s.voices[k].aim(n, v, s.rate)
+}
+
+// The note advances a sample at a time. Tune the oscillator and the two one-pole filters on the control clock.
+priv fn Sweep.aim(mut t: Sweep, n: Note, v: Values, rate: f64) {
+    let x = std.num.min(1.0, t.frame.to_f64() / t.length.to_f64())
+    let start = v.now(catalog.TRANSITION_START)
+    let bright = start + (v.now(catalog.TRANSITION_END) - start) * x
+    let tail = v.now(catalog.TRANSITION_TAIL)
+    let range = v.now(catalog.TRANSITION_SPAN)
+    let rough = v.now(catalog.TRANSITION_ROUGH)
+    let pitch = n.place + n.bend(v)
+    let semitones = range * x
+    let amp = 0.22 + 0.78 * x * (tail + x * (1.0 - tail))
+    let tone = 1.0f64
+    let air = rough
+    match t.kind {
+        1 => { tone = 0.07 * rough; air = 1.4 + rough }
+        2 => {
+            semitones = -range * x
+            amp = 1.0 - x * (1.0 - 0.65 * tail)
+        }
+        3 | 4 => {
+            let distance = if t.kind == 3 { x } else { 1.0 - x }
+            let hit = std.f64.exp2(-32.0 * distance)
+            semitones = -24.0 + range * hit
+            amp = std.f64.exp2(-(5.0 - 4.0 * tail) * distance)
+            air = rough * (0.15 + 2.0 * hit)
+        }
+        5 => {
+            // The centre passes quickly, leaving a longer wake at high Tail.
+            let d = (x - 0.52) / (0.06 + 0.19 * tail)
+            amp = 1.0 / (1.0 + d * d)
+            semitones = (0.5 - x) * range
+            tone = 0.28
+            air = 1.2 + rough
+        }
+        6 => {
+            // Integrating 4 + 28 x² strikes per second makes the spacing shrink continuously.
+            t.roll = (4.0 + 28.0 * x * x) / rate
+            t.decay = std.f64.exp(-1.0 / (rate * (0.012 + 0.065 * tail)))
+            semitones = -6.0 + x * range
+            tone = 0.55
+            air = 1.0 + 1.5 * rough
+            amp = 0.36 + 0.64 * x
+        }
+        _ => ()
+    }
+    let hz = 440.0 * std.f64.exp2((pitch + semitones - 69.0) / 12.0)
+    t.speed = std.f64.clamp(hz / rate, 0.000001, 0.45)
+    let cutoff = 130.0 * std.f64.exp2(6.5 * bright + (pitch - 60.0) / 24.0)
+    t.filter = (1.0 - std.f64.exp(-std.f64.TAU * cutoff / rate)).to_f32()
+    t.body = (tone * amp).to_f32()
+    t.noise = (air * amp).to_f32()
+    t.width = v.now(catalog.TRANSITION_WIDTH).to_f32()
+    t.grit = (rough * bright * std.f64.clamp(2.0 - 9.0 * t.speed, 0.0, 1.0)).to_f32()
+}
+
+fn Transitions.tick(mut s: Transitions, notes: Notes, v: Values) {
+    for k in 0..notes.slots.len() {
+        if notes.slots[k].used { s.voices[k].aim(notes.slots[k], v, s.rate) }
+    }
+}
+
+priv fn Sweep.sound(mut t: Sweep, mut n: Note, at: u64, rate: f64, fade: f64, mut left: [f32], mut right: [f32]) {
+    if !n.held && !n.fading { n.fade_out() }
+    // A hand can keep the same key down after its written note ends.
+    if n.live && t.written { t.written = false; t.frame = 0; t.age = 0; t.length = t.live_length }
+    let ramp = 1.0 / (rate * 0.003)
+    for j in 0..left.len() {
+        if t.frame >= t.length { n.used = false; break }
+        if n.fading {
+            n.fade -= fade
+            if n.fade <= 0.0 { n.used = false; break }
+        }
+        if t.kind == 6 {
+            t.strike += t.roll
+            if t.strike >= 1.0 { t.strike -= 1.0; t.drum = 1.0 }
+            t.drum *= t.decay
+        }
+        let a = audio.fast_sin01(t.phase.to_f32())
+        let harmonic = audio.fast_sin01(std.f64.fract(2.0 * t.phase).to_f32())
+        t.phase += t.speed
+        if t.phase >= 1.0 { t.phase -= 1.0 }
+        t.low += t.filter * (audio.rng_bipolar(mut t.random) - t.low)
+        t.side += t.filter * (audio.rng_bipolar(mut t.random) - t.side)
+        let centre = t.body * (a + 0.45 * t.grit * harmonic) + t.noise * t.low
+        let side = t.width * (t.noise * t.side + 0.28 * t.body * t.grit * harmonic)
+        // Both ramps are inside the span. A note-off or a stolen voice can also end the sweep early.
+        let edge = std.num.min(1.0, std.num.min(t.age + 1, t.length - t.frame).to_f64() * ramp)
+        n.envelope.level = edge * t.drum
+        let gain = (n.envelope.level * n.fade * (n.gain + n.gain_step * (at + j).to_f64())).to_f32()
+        left[j] += gain * (centre + side)
+        right[j] += gain * (centre - side)
+        t.frame += 1
+        t.age += 1
+    }
+    if !t.written && t.frame == t.length { n.used = false }
+    if n.held && t.age > 0 { n.envelope.stage = .Decay }
+}
+
+fn Transitions.render(mut s: Transitions, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for k in 0..notes.slots.len() {
+        if notes.slots[k].used { s.voices[k].sound(mut notes.slots[k], at, s.rate, notes.fade_step, mut left, mut right) }
+    }
+}

@@ -13,7 +13,7 @@ priv fn supporting() -> (Rig, u32) {
     r.redraw()
     r.press_button("Notes")
     r.press_button("Support with a sound…")
-    assert asked(mut r) == "279:1" && r.m.menu is .Support
+    assert asked(mut r) == "291:1" && r.m.menu is .Support
     (r, id)
 }
 
@@ -23,7 +23,7 @@ priv fn with_sound(mut r: Rig, fit: [f64]) -> u32 {
     let wish = r.m.builtin.wishes[0].id
     assert asked(mut r).contains("77:$wish")
     let made = sample(mut r.m, "Round Kick", 1.0)
-    assert r.m.builtin_made(wish, made) && asked(mut r) == "280:$made"
+    assert r.m.builtin_made(wish, made) && asked(mut r) == "292:$made"
     assert take_support_fit(mut r.m, made, fit)
     r.redraw()
     made
@@ -32,7 +32,7 @@ priv fn with_sound(mut r: Rig, fit: [f64]) -> u32 {
 priv const HELPS: [f64; 12] = [0.1, 1.0, 0.5, 1.0, 0.0, 1.0, 0.5, 1.0, -9.0, 9.0, 0.5, 1.0]
 priv const CANCELS: [f64; 12] = [0.1, 1.0, -0.5, 1.0, 9.0, 9.0, -0.5, 1.0, 9.0, 9.0, -0.5, 1.0]
 
-priv fn about(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+priv fn support_near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
 
 priv fn last_notes(m: Model) -> Vec<notes.Note> { if m.song.clip_notes(m.picked[0]) is .Some(xs) { xs.to_vec() } else { [] } }
 
@@ -50,12 +50,12 @@ test "a sound goes under the kicks, in time and as loud as each, as one undo ste
     let .Some(kit) = p.tracks[1].instrument else { assert false; return }
     assert kit.kind == catalog.DRUMS && kit.samples[0] == made
     // It leaves out the silence before the sound, and the hardest note is as loud as the loudest kick.
-    assert about(kit.params[2], 0.1) && about(kit.params[3], 0.9) && about(kit.params[6], 0.5)
+    assert support_near(kit.params[2], 0.1) && support_near(kit.params[3], 0.9) && support_near(kit.params[6], 0.5)
     let xs = last_notes(r.m)
     assert xs.len() == 3 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 8.0
     // A second is two beats.
     for (n, beat, velocity) in [(xs[0], 0.0f64, 1.0f64), (xs[1], 1.0026, 0.05), (xs[2], 3.0, 0.5)] {
-        assert about(n.start, beat) && about(n.velocity, velocity) && n.pitch == 36
+        assert support_near(n.start, beat) && support_near(n.velocity, velocity) && n.pitch == 36
     }
     r.key(CTRL, 122.0)
     assert r.m.song.project() == before
@@ -92,7 +92,7 @@ test "the sliders and the kind of drum choose the hits and how much their loudne
     on_support(mut r.m, .Slide { knob: .Loudness, at: 0.0 })
     assert support_notes(r.m, 8.0).view_of().all({ n => n.velocity == 1.0 })
     on_support(mut r.m, .Slide { knob: .Loudness, at: 0.5 })
-    assert about(support_notes(r.m, 8.0)[2].velocity, std.f64.sqrt(0.5))
+    assert support_near(support_notes(r.m, 8.0)[2].velocity, std.f64.sqrt(0.5))
 }
 
 test "replacing mutes the track, or silences the chosen clips, and turns nothing over" {
@@ -114,7 +114,7 @@ test "replacing mutes the track, or silences the chosen clips, and turns nothing
     assert take_support_fit(mut r.m, made, [0.0, 1.0, 0.5, 1.0, 0.5, 1.0])
     on_support(mut r.m, .Apply)
     assert r.m.song.project().tracks[0].mute && r.m.notice.contains("muted")
-    assert last_notes(r.m).len() == 2 && about(last_notes(r.m)[1].start, 9.0)
+    assert last_notes(r.m).len() == 2 && support_near(last_notes(r.m)[1].start, 9.0)
 }
 
 test "closing the panel leaves nothing behind, and bad or late answers change nothing" {

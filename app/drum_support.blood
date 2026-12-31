@@ -3,8 +3,8 @@
 namespace app
 
 // Requests to the host; see docs/architecture.md.
-priv const SUPPORT_LISTEN: u32 = 279
-priv const SUPPORT_SOUND: u32 = 280
+priv const SUPPORT_LISTEN: u32 = 291
+priv const SUPPORT_SOUND: u32 = 292
 
 priv const SUPPORT_W: f64 = 560.0
 priv const SUPPORT_H: f64 = 352.0
