@@ -192,7 +192,7 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
         let b: view Bound = m.shortcuts.bound[at]
         if b.reach is .Line { continue }
         if b.lanes && m.launch.open || m.gives_way(b) { continue }
-        if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
+        if b.lanes && m.mixer && b.name != "To do: add a note here" && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
         if m.edit.is_some() && b.key is .Char { .. } | .PageUp | .PageDown && !b.mods.cmd && !b.mods.opt { continue }
         if b.key is .Enter && !b.mods.shift && !noted { continue }
@@ -212,6 +212,10 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
 pub fn Model.shortcut(mut m: Model, at: u64) -> Option<Msg> {
     if at >= m.shortcuts.bound.len() { return .None }
     let name = m.shortcuts.bound[at].name.clone()
+    if m.mixer && name == "To do: add a note here" {
+        m.notice = "Shift+Enter adds a note at a time in the arrangement. Press M to return there."
+        return .None
+    }
     if m.mixer && m.track is .Some(id) {
         match name {
             "Delete the selection" => return .Some(.DeleteTrack { id })

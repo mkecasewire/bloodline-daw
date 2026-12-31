@@ -1,0 +1,18 @@
+namespace app
+
+test "mix evening enabling a loop after its end seeks back while playing" {
+    let r = Rig.new()
+    let _ = r.m.song.set_loop(2.0, 6.0)
+    let _ = r.m.song.set_loop_on(false)
+    r.m.place(90.0, true)
+    let _ = on(mut r.m, .ToggleLoop, ui.Cmds.new())
+    assert r.m.song.loops() && r.m.clock.playing
+    assert r.m.effects.contains((3, session.beats_to_seconds(2.0, r.m.bpm())))
+}
+
+test "mix evening right click on Main opens the volume menu" {
+    let r = Rig.new()
+    let (x, y, w, h) = r.control("Main volume menu")
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    assert r.m.menu is .Control { of, .. } && of.track == 0 && of.param == session.VOLUME
+}

@@ -6189,6 +6189,7 @@ addEventListener('drop', (event) => {
   // Taken now, because dropped data is gone after the event.
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
+  if (ui.exports.app_reference_takes(ui.handle)) return settle(matcher.references(1, files))
   if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)

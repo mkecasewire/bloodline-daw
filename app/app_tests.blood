@@ -3130,7 +3130,7 @@ test "small windows keep every fader above the buttons, and many sends scroll to
         let (_, below, _, high) = small.control("Mute A")
         assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
         if h < 640.0 {
-            hit(mut small, "0 sends", 0.5, 0.5)
+            hit(mut small, "Sends…", 0.5, 0.5)
             hit(mut small, "Off", 0.5, 0.5)
             assert small.m.send(id_of(small, "A"), id_of(small, "Room")) == .Some(1.0)
             // The list stays open.
