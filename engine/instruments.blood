@@ -6,6 +6,8 @@ priv const MAX_NOTES: u64 = 200_000
 /// Notes at least this long start late when playback lands inside them. A late drum hit would only be off the beat.
 priv const LATE_S: f64 = 1.0
 priv const NEVER: u64 = std.u64.MAX
+// The strength of a key switch for a plugin or a synth outside, as `session.SWITCH`.
+priv const SWITCH: f64 = 2.0
 
 /// One note in frames.
 @derive(Copy, Eq)
@@ -21,6 +23,9 @@ priv struct Note {
     /// One more than the place of its curves, or 0 without any.
     own: u32 = 0
 }
+
+/// Whether it sounds here in this round. A key switch for something outside never does.
+fn sounds_in(n: Note, round: u64) -> bool { n.velocity <= 1.0 && notes.plays(n.odds, round) }
 
 /// One instrument, its settings and the keys it holds.
 struct Player {
@@ -75,7 +80,7 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
             let .Some(odds) = whole(w[2], notes.MAX_ODDS) else { return .None }
             if !notes.valid_odds(odds) { return .None }
             if !in_range(w[0], latest, MAX_SECONDS) || !in_range(w[1], w[0], MAX_SECONDS) { return .None }
-            if !in_range(w[3], 0.0, 1.0) { return .None }
+            if !in_range(w[3], 0.0, 1.0) && w[3] != SWITCH { return .None }
             latest = w[0]
             let start = to_frame(w[0], rate)
             let end = std.num.max(start + 1, to_frame(w[1], rate))
@@ -300,7 +305,7 @@ priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u6
     let i = first_note(xs, now)
     while i > 0 && xs[i - 1].reach > now {
         i -= 1
-        if !notes.plays(xs[i].odds, round) { continue }
+        if !sounds_in(xs[i], round) { continue }
         // The last note to start on a key is the one that holds it.
         let key = xs[i].pitch.to_u64()
         if seen[key] { continue }
@@ -330,7 +335,7 @@ priv fn Player.find_style(mut p: Player, xs: [Note], now: u64, round: u64) {
     let i = first_note(xs, now)
     while i > 0 {
         i -= 1
-        if notes.plays(xs[i].odds, round) && p.instrument.is_switch(xs[i].pitch) { p.instrument.switch_to(xs[i].pitch); return }
+        if sounds_in(xs[i], round) && p.instrument.is_switch(xs[i].pitch) { p.instrument.switch_to(xs[i].pitch); return }
     }
 }
 
@@ -355,7 +360,7 @@ fn Player.play(
     let next = if leaving { xs.len() } else { first_note(xs, pos) }
     while now < end {
         while next < xs.len() && xs[next].start == now {
-            if notes.plays(xs[next].odds, round) {
+            if sounds_in(xs[next], round) {
                 if p.stale { p.drain() }
                 p.press(xs[next], round, curves, now)
             }

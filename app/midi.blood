@@ -333,14 +333,16 @@ pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.S
         for c in p.clips {
             if c.track != t.id || c.mute.is_some() || (scope is .Clips && !m.is_picked(c.id)) { continue }
             shown.push(c.clone())
-            for n in notes.likely(m.song.placed_notes(c)) {
+            // Other programs know no playing styles, and a sheet has no key switches.
+            let xs = notes.likely(m.song.placed_notes(c))
+            for n in if whole_bars { xs } else { m.song.with_switches(c.track, xs) } {
                 out.push(midi_note(n, from))
             }
         }
         // A layer has what it plays, from the plan. Sheet music has the source only.
         if t.layer.is_some() && !whole_bars && !(scope is .Clips) {
             out.clear()
-            for n in m.song.layer_notes(t.id) { out.push(midi_note(n, 0.0)) }
+            for n in m.song.with_switches(t.id, m.song.layer_notes(t.id)) { out.push(midi_note(n, 0.0)) }
             let sources = m.song.taken_from(t.id)
             while !sources.is_empty() && !shown.any({ c => !m.song.placed_wheels(c).is_empty() }) {
                 let id = sources[0]

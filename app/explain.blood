@@ -31,7 +31,7 @@ pub enum Topic {
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch
+    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart
 }
 
 @derive(Copy)
@@ -128,6 +128,7 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .NotePattern => .Some(.NoteSteps)
         .Source { .. } => .Some(.Source)
         .PadBorder { .. } => .Some(.LayerBorder)
+        .Cable { .. } => .Some(.PatchBox)
         _ => .None
     }
 }
@@ -147,6 +148,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
         .NotePattern => .Some(.NoteSteps)
         .Source { .. } => .Some(.Source)
         .PadBorder { .. } => .Some(.LayerBorder)
+        .Cable { .. } => .Some(.PatchBox)
         .DetailFade { right, .. } => .Some(.Field { field: if right { .FadeOut } else { .FadeIn } })
         _ => .None
     }
@@ -181,7 +183,7 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
         .Setting { id, index } => {
             let .Some(d) = m.song.device(id) else { return .None }
-            let text = catalog.explain(d.kind, index).map({ move t => m.prefs.notes.in_text(t) })
+            let text = (if knob_explained(d, index) is .Some(own) { Option.Some(own) } else { catalog.explain(d.kind, index) }).map({ move t => m.prefs.notes.in_text(t) })
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
         }
         .Pair { id, across, up } => {
@@ -280,6 +282,8 @@ priv fn control_text(topic: Topic) -> str {
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
+        .PatchBox => "A part of the sound. Click it for its knobs. Drag from the socket on its right to the left side of another box to draw a cable."
+        .PatchStart => "Puts a small patch here that shows one idea. Press it, hold a note, and try what stands below."
         .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }

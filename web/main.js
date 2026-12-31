@@ -51,6 +51,7 @@ import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
+import { createHandStyles } from './hand-styles.js'
 import { createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { apart as layersApart } from './loop-layers.js'
@@ -1300,7 +1301,7 @@ const songListen = tool(show, async () => (await import('./song-listen.js')).cre
 const matcher = tool(show, async () => (await import('./match.js')).createMatch({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
-  readPlan: finishedPlan,
+  readPlan: () => songReady(false).then(() => planNow(false, 'app_match_plan')),
   readSpan: exportSpan,
   send: sendMatch,
   monitor: audio.reference,
@@ -1555,7 +1556,8 @@ let effected = new Set()
 
 /** A note of a layer: on a hardware synth, or else in the engine if the track that is played is `outside`. */
 function playLayer(note, outside = false, time) {
-  if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
+  const [layerTrack, layerPitch, layerVelocity, layerOn] = note
+  if (effected.has(layerTrack) || !midiOut.play(layerTrack, handStyles.place(layerTrack, layerPitch, layerOn), layerVelocity, layerOn, time)) outside && audio.live(...note)
 }
 const playedTrack = createPlayedTrack(settings)
 
@@ -1582,11 +1584,22 @@ function heardHits(track, hits) {
   ui.wake()
 }
 
+const handStyles = createHandStyles({
+  read: (track) => !ui || appFailed ? '' : new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_hand_style(ui.handle, track, ptr, length))),
+  playing: () => songPlaying,
+  key: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
+  moves(track, list) {
+    if (midiOut.style(track, list)) return
+    for (let i = 0; i < list.length; i += 2) pluginTracks.control(track, 2 ** 31 + list[i] - 128, list[i + 1] / 127)
+  },
+})
+
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
   if (on) pluginTracks.join(layerTracks)
+  if (on) for (const id of [track, ...layerTracks]) handStyles.before(id)
   if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
-  const outside = midiOut.play(track, pitch, velocity, on)
+  const outside = midiOut.play(track, handStyles.place(track, pitch, on), velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
   for (const note of layerKeys.key(pitch, velocity, on)) playLayer(note, outside)
   if (outside) audio.lead(track, pitch, velocity, on)
@@ -1642,7 +1655,10 @@ const livePlay = createLivePlay({
   repeat: {
     step: audio.repeat,
     key(...key) {
-      if (key.at(-1)) pluginTracks.join(layerTracks)
+      if (key.at(-1)) {
+        pluginTracks.join(layerTracks)
+        for (const id of [key[0], ...layerTracks]) handStyles.before(id)
+      }
       pluginTracks.play(...key, audio.repeatKey) || audio.repeatKey(...key)
     },
     press: audio.repeatPress,
@@ -2290,6 +2306,7 @@ function perform(effect, argument) {
     case EFFECT.input:
       return openInput(argument > 0)
     case EFFECT.chooseInput:
+      if (recorder?.driver) return
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
       return void (countIn = argument)
@@ -2965,6 +2982,8 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 /** There is a new output. The recorder belongs to the old one. */
 function renewed(switching) {
   matcher.resetReferences()
+  // Switching away from the driver must not silently open a browser microphone.
+  const leftDriver = recorder?.driver && !audio.driver?.()
   recorder?.interrupt('Recording stopped because the audio device stopped.')
   recorder?.song(0)
   recorder?.close()
@@ -2972,7 +2991,7 @@ function renewed(switching) {
   songPlaying = false
   if (!switching) trouble('sound', AGAIN, true)
   settle(output.refresh())
-  if (inputWanted) settle(openInput(inputWanted))
+  if (inputWanted && !leftDriver) settle(openInput(inputWanted))
   songSources()
 }
 
@@ -3314,10 +3333,10 @@ async function finishedPlan({ silent = false } = {}) {
 }
 
 /** The same plan as the song is now, for one who has waited with `songReady`. */
-function planNow(silent) {
+function planNow(silent, name) {
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
-  return silent ? readPlan() : withoutClicks(readPlan(), clicks())
+  return silent ? readPlan() : withoutClicks(readPlan(0, name), clicks())
 }
 
 /** Resolves once all that `finishedPlan` waits for is there. What is read of the song before anything else is awaited belongs together. */
@@ -3505,11 +3524,11 @@ function importSong(job, forget) {
   })
 }
 
-function readPlan(material = 0) {
+function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
+    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error
@@ -3897,7 +3916,7 @@ function onRecordingProblem(text, ended, passing) {
 
 function makeRecorder() {
   recorder ??= createRecorder({
-    context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
+    context: audio.context(), driver: audio.driver?.(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
     beforeRecord: talkback.record,
     onSolved: takeBack,
     onLost: () => (inputLost = lastProblem),
@@ -3938,8 +3957,10 @@ async function openInput(wanted) {
   inputs = found
   const { id } = inputSettings()
   const used = inputs.findIndex((one) => (state === INPUT.open ? one.label === inputName : one.id === id))
-  const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
-  lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
+  const labels = inputs.map((one) => one.label)
+  if (recorder?.driver) labels.push(...recorder.channelNames)
+  const names = new TextEncoder().encode(labels.map((name) => name.replaceAll('\n', ' ')).join('\n'))
+  lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, recorder?.channelNames.length ? 0xffffffff : Math.max(0, used)))
   inputState(state, channels)
 }
 
@@ -3969,8 +3990,8 @@ async function reopenInput() {
   if (recorder?.opened()) takeBack(said)
 }
 
-/** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
-const recordingDelay = () => inputSettings().delays[inputName] ?? recorder.latency().total
+/** The driver reports the trip in frames. A saved browser measurement belongs only to the browser input. */
+const recordingDelay = () => recorder.driver ? recorder.latency().total : inputSettings().delays[inputName] ?? recorder.latency().total
 
 /**
  * Tells the app how late you hear yourself: a sound takes as long from the input to the output as from the output to the
@@ -3980,7 +4001,7 @@ let delayTold = 0
 function sendDelay(latency) {
   if (!recorder || performance.now() - delayTold < 500) return
   delayTold = performance.now()
-  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), inputName in inputSettings().delays)
+  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), !!recorder.driver || inputName in inputSettings().delays)
 }
 
 async function measureDelay() {

@@ -1077,7 +1077,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
-        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(m.prefs.notes, p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { if m.song.device(id) is .Some(x) && patch_text(m.prefs.notes, x, index, value) is .Some(text) { text } else { setting_text(m.prefs.notes, p, value) } } else { return }
         .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}

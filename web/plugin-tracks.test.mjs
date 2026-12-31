@@ -626,6 +626,27 @@ test('an instrument plays the notes and the clips of its track, in time and afte
   assert.deepEqual(log.reports, [])
 })
 
+test('the key switch of a playing style goes to the plugin before its note, and again from the middle', async () => {
+  const words = song([[0.1, 0.12, 24, 2], [0.11, 0.3, 60, 0.5], [0.4, 0.42, 26, 2], [0.41, 1.9, 64, 0.5]])
+  const playhead = { position: 0, playing: false }
+  const { tracks } = rig({ rows: [{ device: 5, instrument: true, words }], playhead })
+  const companion = fakeKeys()
+  const got = []
+  const { process } = companion
+  companion.process = (n, block) => {
+    got.push(...block.notes.filter(({ velocity }) => velocity).map(({ at, key, velocity }) => [block.at + at, key, velocity]))
+    return process(n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(got.splice(0), [[800, 24, 1], [880, 60, 0.5], [3200, 26, 1], [3280, 64, 0.5]])
+  Object.assign(playhead, { position: 1.5, playing: true })
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await tracks.settled()
+  assert.deepEqual(got.slice(0, 2).map(([, key]) => key), [26, 64])
+})
+
 test('a companion from before instruments says that it is too old', async () => {
   const { tracks, log } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 1, 60, 1]]) }] })
   tracks.use(fakeCompanion(), list)

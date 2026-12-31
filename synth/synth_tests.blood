@@ -106,6 +106,7 @@ priv fn pure(kind: u32) -> Instrument {
     if kind == SIX { return make(SIX, 48_000.0) }
     if kind == VECTOR { return vector_still(48_000.0, []) }
     if kind == EKEYS { return make(EKEYS, 48_000.0) }
+    if kind == PATCHWORK { return patch_still(48_000.0) }
     if kind == PIANOFORTE { return piano_still(48_000.0) }
     if kind == STRUMMED {
         let i = make(kind, 48_000.0)
@@ -161,6 +162,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == DRIP { return catalog.DRIP_LEVEL }
     if kind == VECTOR { return catalog.VECTOR_LEVEL }
     if kind == EKEYS { return catalog.EK_LEVEL }
+    if kind == PATCHWORK { return catalog.PATCH_LEVEL }
     if kind == PIANOFORTE { return catalog.PF_LEVEL }
     if kind == STRUMMED { return catalog.STRUM_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }

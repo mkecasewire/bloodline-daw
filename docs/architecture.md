@@ -218,6 +218,7 @@ The engine reads lanes at the end of each timeline step of up to 64 frames, or a
 It ramps stereo gains and sends to the new values over the step. Devices smooth their own changes, with
 whole settings rounded after interpolation. A lane overrides the stored control until a whole plan removes it.
 
+A note of velocity 2 is a key switch of a playing style, for a plugin or a synth outside; the engine lets it be silent.
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track. A muted clip or cell (`mute`, since version 134) of audio has gain 0, and one of notes sends neither notes nor
 wheels. Linked copies share it, as they share the gain.
@@ -332,7 +333,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 143, and versions 1 to 142 still open. The number must rise with every new stored field, because
+- Saved files have version 144, and versions 1 to 143 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -500,6 +501,7 @@ without new project fields or a new plan version.
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
 | 130 | Strummed guitar | Pattern, strum at once, strum time, strings (six, twelve, ukulele), pick, struck at, brightness, ring, release, palm mute, finger noise, body, body size, capo, swing, looseness, out of tune, width, velocity, level |
 | 131 | String section | Way of playing, players, group (0 by key), divide, bow, brightness, vibrato, its rate and delay, detune, timing, slide, one line, what chooses the way, length of short notes, ring of plucked ones, strokes a second, rosin, body, width, attack, release, velocity, level |
+| 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -789,6 +791,25 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 what four fingers can hold, and sorts by a cost in fingers. A capo only moves the open strings. `app/chord_shapes.blood` is the panel for
 guitar, ukulele and piano; its choices belong to the window and are not saved. Request `331` renders the plan of `app_grip_plan`, a song of
 its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
+
+## Playing styles in `session`
+
+`session/styles.blood` has the list of an instrument (`Device.styles`, since version 144) and [the design](design/playing-styles.md) its reasons.
+A note names a style by its number in `notes.Note.style`; 0 and a number that is not in the list are the first one.
+In a file, a list of notes has `styles`: the place of a note and its style by turns, only for those that are not 0.
+
+- `put_switches` puts the key switches among the notes of a plan, after the effects on notes and for each layer by its own list. What effects make has the
+  style of the note it was made from. Without a list the plan is the one it always was.
+- For plugins and synths outside, a key switch has the velocity `SWITCH`, 2. The engine reads that as a silent note, and the page as a full one that
+  is sent once more after a jump (`styleBefore` in `web/played-stream.js`, `styleAt` in `web/midi-out.js`). A sampled instrument gets plain notes, and `Player.find_style` does the rest.
+- Controllers are steps that each hold until the next: for a plugin a row in `moves` of `app_plugin_list` or a cell, for a synth outside a row in `moves` of `app_hardware` with
+  128 and the number of the controller. There 256 is the program. A style with a channel of its own has 512 more for each channel in `what` and 1024 more in its keys.
+  Programs and channels do not reach plugins, because the companion takes neither.
+- A key switch that is written as a note still counts: notes behind it that name no style send nothing.
+- `switches_to_styles` and `styles_to_switches` turn the written keys of a track into styles and back; `styles_from_keys` makes a list of the marked ones.
+  Exports of notes call `with_switches`; a sheet does not.
+- `web/hand-styles.js` asks `app_hand_style` before each key that is pressed by hand and sends the style if the instrument may have another one by then.
+  `choose_hand_style` says which; without it that is the first.
 
 ## Notes to oneself in `session`
 
@@ -1273,7 +1294,7 @@ tracks resets them all.
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers the range of the track
 either way, two semitones unless `Track.bend_range` says otherwise (`Session.set_bend_range`; a layer has that of its source). The engine takes
 it from the plan, and a change of it takes 10 ms too. Zones of a sampled instrument with a range of their own keep it while the track has the usual one. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds and the Bass line
+sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds, Patchwork and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds and Accordion take it as more air.
 The String section takes the modulation wheel and the pressure as a stronger bow, without vibrato.
@@ -1706,6 +1727,7 @@ The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `c
 ```
 app_revision(h) -> u64                           changes when the plan or anything saved changes
 app_plan(h, material: f64, mut out: [f64]) -> u32    words needed, writes only if out is large enough
+app_match_plan(h, material: f64, mut out: [f64]) -> u32    the same without the effects that Match a song replaces, and with Main at 0 dB unless it moves by itself
 app_effect(h) -> u32                             next request to the host, 0 when there are none
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
@@ -1780,7 +1802,7 @@ app_key_list(text: [u8], mut out: [u8]) -> u32  a list such as "36 Kick" read as
 app_key_names_set(h, text: [u8]) -> bool         names the keys as in a list, one undo step
 app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
-app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
+app_support_fit(h, sample: u32, words: [f64]) -> bool   what `fitSound` found for the chosen sound and the hits of all clips; none if it is unusable
 app_support_failed(h)                            closes the panel, the clips could not be listened to
 app_table_sound(h, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool    opens "Own table…" with a mono recording; `wave` is the length of its waves if it is a table, else 0
 app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here becomes a table, of which app_table_sound then has the audio
@@ -2869,12 +2891,18 @@ within 21 ms and `stretch_hits` does not say which drum it is and begins up to 5
 after what a clip plays, and leaves out hits there.
 
 `support_fit` compares the first 20 ms of a sound, from where it begins, with the recording at each time. It writes that beginning in seconds and the
-peak, then for each time the sum of the products and the most this could be. The app adds up those of the chosen hits, and turns
-the sound over if less than −0.1 of the most is left. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
+peak, then for each time the sum of the products and the most this could be. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
 
 A chosen sound comes into the project at once through a built-in wish with the goal `Support`, and goes again if it is not used.
+`fitSound` in `web/support.js` asks for 33 places around each hit, 0.125 ms apart, so up to 2 ms each way but never before the clip. It gives
+`app_support_fit` the beginning and the peak, then five numbers for each hit: by how many seconds to move the sound so that it adds most and how
+much that is, both again for the sound upside down, and the most this could be at the hit. The app adds up those of the chosen hits, and turns
+the sound over if it then adds more by 0.1 of the most.
+
 Apply makes everything in one undo step: a track with a drum machine whose first pad starts where the sound begins, the gain, pan and delay
-of the original, a Stereo tool that inverts both channels if needed, and one note clip. The lines over the clips come from `Model.support_marks`.
+of the original, a Stereo tool that inverts both channels if needed, and one note clip. The move is in the start of each note, which the engine
+plays to the frame. A note cannot turn its sound over, so hits that only lose with the way of the others get a second such track.
+The lines over the clips come from `Model.support_marks`, the picture in the panel from `app/support_wave.blood`.
 
 ## Drums from the mouth
 
@@ -3835,6 +3863,8 @@ Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` bef
 (`0` stop/discard, `1` choose reference file). The host reports back through `app_match(h, state, values, text)`:
 `0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
 `reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
+The host measures the plan of `app_match_plan`: what the three effects will hear, in front of the fader of Main. So **Add to Main** sets that
+fader to 0 dB, or lower where the result asks for it, unless automation moves it.
 
 ## Comparing with references and earlier exports
 
@@ -4262,9 +4292,25 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 - `synth/string_section.blood` works out at most four players of a note. The others are three echoes of the whole instrument that wander, so
   their cost does not grow with the notes. The bodies belong to the four groups, one lane each. Keys 12 to 15 choose the way of playing through
   `Instrument.is_switch`, like the playing styles of a sampled instrument, so a song that starts in the middle finds the right one.
+- `app/patchwork.blood` is the panel of Patchwork, also through `newer_sections`. `Area.Cable` is a socket: 1 to 20 give something, numbered as in the
+  saved cables, and those from 32 on take something, three for each box. While a cable is dragged the song already has it, so it is heard at once.
 - `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
   operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
+
+## Patchwork
+
+`catalog/patchwork.blood` says what each kind of box has: its knobs with their ranges, its sockets, and the sounds. A knob is saved as its way from 0 to 1,
+so a setting keeps one range whatever its box is. A cable is the number of what it comes from: 1 to 16 for a box, 17 to 20 for the height of the
+key, its strength, the wheel and the pressure. On a cable, 1 is full level for a sound, four octaves for a pitch and six for a cutoff.
+
+`synth/patchwork.blood` works out one box after the other for eight frames. `catalog.patch_order` puts each box behind those it hears. A loop is opened
+at its lowest box: the cables that lead back there bring what their box gave one step earlier, which is 8 frames at 44.1 and 48 kHz and as long
+at higher rates. All others have no delay. Each box stays within a fixed level and nothing that is not finite gets past one, so no loop can run away; the
+sum of all voices bends from 0.7 on and never passes full level. A cable, a kind or a choice that changes fades out for 5 ms, changes, and fades in.
+All memory, also that of the four delays of each voice, is made with the instrument.
+
+A file whose numbers are no patch (`catalog.is_patch`) opens with an empty one, and `Session.emptied_patches` names the tracks for the message.
 
 ## Freezing and bouncing
 

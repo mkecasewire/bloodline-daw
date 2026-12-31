@@ -441,6 +441,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
     if a.pad_borders != b.pad_borders && a.samples == b.samples && same_borders(a, b) { return "Balance the layers of $what on $of" }
     if a.pad_borders != b.pad_borders && a.samples == b.samples { return "Change when the layers of $what on $of play" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }
+    if a.styles != b.styles || a.style_lead != b.style_lead { return "Change the playing styles of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
     if (a.key != b.key || a.played != b.played) && catalog.takes_notes(b.kind) { return "Change the notes that play $what on $of" }
     if a.key != b.key || a.key_before != b.key_before { return "Change the sidechain of $what on $of" }

@@ -203,6 +203,8 @@ pub const STRINGS_SECTION: u32 = 131
 pub const BASSGUITAR: u32 = 132
 /// A church pipe organ with 12 stops, chiff, wind sag, tremulant and swell box; see `pipe_organ.blood`.
 pub const PIPES: u32 = 135
+/// Up to sixteen boxes that one connects with cables.
+pub const PATCHWORK: u32 = 133
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
@@ -211,7 +213,7 @@ pub const INSTRUMENTS: [u32; 33] = [
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
     ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, STRUCK, DRONE, PHASEBEND,
     REEDBOX, BLOODSYNTH, DRIP, SIX, KICK, VECTOR, PIANOFORTE,
-    STRINGS_SECTION, BASSGUITAR, EKEYS, STRUMMED, PIPES,
+    STRINGS_SECTION, BASSGUITAR, PATCHWORK, EKEYS, STRUMMED, PIPES,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -352,6 +354,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         VECTOR => .Some("Four sounds")
         STRUMMED => .Some("Strummed guitar")
         STRINGS_SECTION => .Some("String section")
+        PATCHWORK => .Some("Patchwork")
         ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
@@ -448,6 +451,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         BLOODSYNTH => if index.to_u64() < BLOODSYNTH_PARAMS.len() { .Some(BLOODSYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         SIX => six_param(index)
         EKEYS => if index.to_u64() < EKEYS_PARAMS.len() { .Some(EKEYS_PARAMS[index.to_u64()].clone()) } else { .None }
+        PATCHWORK => patchwork_param(index)
         PIANOFORTE => if index.to_u64() < PIANOFORTE_PARAMS.len() { .Some(PIANOFORTE_PARAMS[index.to_u64()].clone()) } else { .None }
         BASSGUITAR => bass_guitar_param(index)
         PIPES => if index.to_u64() < PIPES_PARAMS.len() { .Some(PIPES_PARAMS[index.to_u64()].clone()) } else { .None }

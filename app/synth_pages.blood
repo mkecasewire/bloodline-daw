@@ -59,5 +59,6 @@ priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
     if kind == catalog.KICK { return index == catalog.KICK_TAIL && p[catalog.KICK_FOLLOW.to_u64()] == 1.0 }
     if kind == catalog.VECTOR { return vector_idle(index, p) }
     if kind == catalog.STRUMMED { return strummed_idle(index, p) }
+    if kind == catalog.PATCHWORK { return patch_idle(index, p) }
     kind == catalog.CHIP && chip_idle(index, p)
 }

@@ -756,7 +756,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         if frozen_ids.any({ id => id == t.id }) { continue }
         if t.layer.is_none() { continue }
         layered.push(t.id)
-        let xs = song.layer_notes(t.id)
+        let xs = song.with_switches(t.id, song.layer_notes(t.id))
         if xs.is_empty() { continue }
         let start = std.f64.floor(xs[0].start)
         let end = start
@@ -779,7 +779,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         }
         if idx >= tracks.len() { continue }
         if song.clip_notes(c.id) is .Some(xs) {
-            let notes = [dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in xs]
+            let notes = [dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in song.with_switches(c.track, xs)]
             tracks[idx].note_clips.push(dawproject.NoteClip {
                 name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes, link: c.link ?? 0, mute: c.mute.is_some()
             })

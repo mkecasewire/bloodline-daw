@@ -114,13 +114,16 @@ pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     let count = if playing { "$left ${if left == 1 { "bar" } else { "bars" }} left" } else { "${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}" }
     block(mut v, 629.0, 11.0, 151.0, 24.0, rgb(0x071522))
-    block(mut v, 639.0, 18.0, 10.0, 10.0, rgb(if playing { SWEEP_LEVEL } else { 0x415868 }))
+    picture(mut v, "jewel-4", if playing { 3 } else { 0 }, 633.0, 12.0, 22.0, 22.0)
     write(mut v, count, 654.0, 15.0, 114.0, 16.0, SWEEP_LEVEL, ui.Font.aligned(12.0, ui.FACE_BOLD, .Right))
-    at_place(mut v, 1, 20.0, 45.0) { mut v => sweep_chart(mut v, m, x, from, seconds, bars, progress) }
     write(mut v, "Drag the squares to shape the sound.", 20.0, 274.0, 390.0, 16.0, SWEEP_INK, ui.Font.sized(11.0, 0))
     let source = if note.is_some() { "Note" } else { "Live length" }
     write(mut v, "$source  ·  ${short_number(seconds, 2)} s", 495.0, 274.0, 285.0, 16.0, SWEEP_INK, ui.Font.aligned(11.0, 0, .Right))
     block(mut v, 0.0, 298.0, 800.0, 142.0, rgb(0x1c3041))
+    for i in 0..4 {
+        picture(mut v, "case-felt-1", 0, 212.0 + 147.0 * i.to_f64(), 315.0, 147.0, 18.0)
+    }
+    at_place(mut v, 1, 20.0, 45.0) { mut v => sweep_chart(mut v, m, x, from, seconds, bars, progress) }
     at_place(mut v, 2, 20.0, 316.0) { mut v => transition_kinds(mut v, m, x) }
     let knobs = [
         (catalog.TRANSITION_SPAN, "Sweep"), (catalog.TRANSITION_TAIL, "Tail"), (catalog.TRANSITION_TIME, "Live length")
@@ -130,7 +133,7 @@ pub fn draw_transitions_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
         let big = i < 3 || index == catalog.TRANSITION_LEVEL
-        at_place(mut v, 10 + i, 216.0 + 71.0 * i.to_f64(), if big { 320.0 } else { 330.0 }) { mut v =>
+        at_place(mut v, 10 + i, 216.0 + 71.0 * i.to_f64(), 320.0) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 60.0 } else { 40.0 }, 71.0, SWEEP_INK)
         }
     }

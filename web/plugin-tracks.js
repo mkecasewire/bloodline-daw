@@ -1,7 +1,7 @@
 // Runs tracks through plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
 import { rememberFailures } from './plugin-list.js'
 import { portablePlan } from './plugin-sounds.js'
-import { BEND, MODULATION, PEDAL, PRESSURE, movesIn } from './played-stream.js'
+import { BEND, MODULATION, PEDAL, PRESSURE, movesIn, styleBefore } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
 import { breathe, chunks, firstMovedClip, firstNotes, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
@@ -116,7 +116,7 @@ const sameWords = (a, b) => a?.length === b.length && a.every((x, i) => x === b[
 /**
  * The notes of an instrument's plan as key presses in order of frame: `{ at, key, velocity }`, velocity 0 to let go. Only those of the
  * first track are its own; a layer has the tracks that it takes notes from behind it. As in the engine, a later note takes over its
- * key. A key is let go before anything is pressed on the same frame.
+ * key. A key is let go before anything is pressed on the same frame. The key switches of playing styles are marked with `style`.
  */
 export function pressesOf(words, rate) {
   const all = []
@@ -128,10 +128,14 @@ export function pressesOf(words, rate) {
     if (held && held.at > at) held.at = at
     last.set(key, off)
     // Velocity 0 would let go.
-    all.push({ at, key, velocity: Math.max(velocity, 1 / 127) }, off)
+    all.push(velocity === SWITCH ? { at, key, velocity: 1, style: true } : { at, key, velocity: Math.max(velocity, 1 / 127) }, off)
   }
   return all.sort((a, b) => a.at - b.at || Math.sign(a.velocity) - Math.sign(b.velocity))
 }
+
+// `session.SWITCH`, the velocity of a key switch, and for how many frames one is down that is sent again after a jump.
+const SWITCH = 2
+const SWITCH_FRAMES = 480
 
 // `TEXTS` of app/plugin_lanes.blood.
 const TEXTS = Array.from({ length: 1001 }, (_, i) => i / 1000)
@@ -1141,9 +1145,17 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       for (const key of stage.held ?? []) list.push({ at: 0, key, velocity: 0 })
       const under = new Map()
       for (next = 0; next < stage.presses.length && stage.presses[next].at < at; next++) under.set(stage.presses[next].key, stage.presses[next])
+      for (const { key, velocity, held } of styleBefore(stage.presses, at)) {
+        if (!held) list.push({ at: 0, key, velocity }, { at: Math.min(frames - 1, SWITCH_FRAMES), key, velocity: 0 })
+        else {
+          list.push({ at: 0, key, velocity })
+          under.delete(key)
+        }
+      }
       for (const { key, velocity } of under.values()) if (velocity) list.push({ at: 0, key, velocity })
     }
     for (; next < stage.presses.length && stage.presses[next].at < at + frames; next++) list.push({ ...stage.presses[next], at: stage.presses[next].at - at })
+    list.sort((a, b) => a.at - b.at)
     stage.next = next
     stage.held ??= new Set()
     for (const { key, velocity } of list) velocity ? stage.held.add(key) : stage.held.delete(key)
@@ -2026,6 +2038,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
       if (!track?.stages[0]?.instrument) return false
       if (on) reachFor(id)
       if (track.live) send(id, pitch, velocity, on)
+      return true
+    },
+
+    /** Moves a controller of the instrument on a track by hand, from 0 to 1. False as for `play`. */
+    control(id, setting, value) {
+      const track = tracks.get(id)
+      if (!track?.stages[0]?.instrument) return false
+      mixByHand()
+      reachFor(id)
+      if (track.live) audio.control(id, setting, value)
       return true
     },
 
