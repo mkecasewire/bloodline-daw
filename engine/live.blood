@@ -2,18 +2,20 @@
 namespace engine
 
 /// Starts or ends a note on a track, heard from the next block on, also while the song is stopped. `velocity` is over 0
-/// and up to 1; an end ignores it. False, and no change, for a track that is unknown, silent or without an instrument.
+/// and up to 1; an end ignores it. The effects that the notes of the track
+/// play get it too. False, and no change, for a track that is unknown, or if it is silent or without an instrument and plays none.
 /// The end of a note that no longer sounds is accepted.
 pub fn Engine.play_live(mut e: Engine, track: u32, key: u32, velocity: f64, on: bool) -> bool {
     if key > 127 || (on && !(velocity > 0.0 && velocity <= 1.0)) { return false }
     let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let led = e.play_leads(i, key, velocity, on)
     let slot = e.current.players[i]
-    if slot == NO_UNIT { return false }
+    if slot == NO_UNIT { return led }
     if !on {
         e.players[slot].lift(key.to_u64())
         return true
     }
-    if !e.current.plan.tracks[i].audible { return false }
+    if !e.current.plan.tracks[i].audible { return led }
     e.players[slot].strike(key.to_u64(), velocity)
     if !e.live() {
         e.ring()
