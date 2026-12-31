@@ -1,0 +1,101 @@
+/// The panels of the newer instruments: every setting is on them, their pictures show what the engine plays, and a drag on a
+/// picture changes what it shows.
+namespace app;
+
+// Every setting that is not at rest is on one of the pages with its own name, inside the window.
+priv fn newer_all_there(mut r: Rig, w: f64, h: f64) {
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let device = x.to_owned()
+    let found: Vec<u32> = []
+    for page in 0..r.m.section_count(newer_sections(device)) {
+        instrument_command(mut r.m, .Page { page })
+        r.redraw()
+        for i in 0..catalog.param_count(device.kind) {
+            let .Some(p) = catalog.param(device.kind, i) else { continue }
+            for (x, y, cw, ch) in r.controls(p.name) {
+                if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
+                assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H
+                if !found.contains(i) { found.push(i) }
+            }
+        }
+    }
+    for i in 0..catalog.param_count(device.kind) { assert found.contains(i) || setting_idle(device, i) }
+}
+
+priv fn newer_everywhere(kind: u32) {
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (960.0, 600.0)] {
+        let r = instrument_rig(kind)
+        newer_all_there(mut r, w, h)
+    }
+}
+
+// What the engine plays while a key is held, in frames of the left side, past the first 1024.
+priv fn newer_sound(kind: u32, p: [f64], rate: f32, pitch: u32, frames: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let .Some(i) = synth.Instrument.new(kind, rate) else { assert false; return out }
+    for k in 0..p.len() { assert i.set(k.to_u32(), p[k]) }
+    assert i.note_on(pitch, 1.0)
+    let block = 0u64
+    while out.len() < frames {
+        let left = Vec.filled(128, 0.0f32)
+        let right = Vec.filled(128, 0.0f32)
+        assert i.render(mut left, mut right, [], [])
+        if block >= 8 { for x in left { out.push(x.to_f64()) } }
+        block += 1
+    }
+    out
+}
+
+// How strong a frequency is, `at` in cycles per frame.
+priv fn newer_strength(sound: [f64], at: f64) -> f64 {
+    let (re, im) = (0.0f64, 0.0f64)
+    let n = sound.len().to_f64()
+    for k in 0..sound.len() {
+        let x = sound[k] * (1.0 - std.f64.cos(std.f64.TAU * k.to_f64() / n))
+        re += x * std.f64.cos(std.f64.TAU * at * k.to_f64())
+        im += x * std.f64.sin(std.f64.TAU * at * k.to_f64())
+    }
+    std.f64.sqrt(re * re + im * im)
+}
+
+test "every setting of Harmonics is on its panel" { newer_everywhere(catalog.ADDITIVE) }
+
+test "the bars of Harmonics are the tones that the engine plays" {
+    let .Some(sound) = catalog.preset(catalog.ADDITIVE, 0) else { assert false; return }
+    let p = sound.values.clone()
+    for (index, value) in [(catalog.ADDITIVE_MOTION, 0.0f64), (catalog.ADDITIVE_NOISE_A, 0.0), (catalog.ADDITIVE_NOISE_B, 0.0), (catalog.ADDITIVE_ATTACK, 0.001)] { p[index.to_u64()] = value }
+    for colour in 0..2u32 {
+        p[catalog.ADDITIVE_MIX.to_u64()] = colour.to_f64()
+        let heard = newer_sound(catalog.ADDITIVE, p, 48000.0, 45, 16384)
+        let own = newer_strength(heard, 110.0 / 48000.0)
+        for h in [2u64, 3, 4, 5, 6, 7, 10, 13] {
+            let (place, level) = harmonics_tone(p, colour, h)
+            assert std.f64.abs(newer_strength(heard, place * 110.0 / 48000.0) / own - level) < 0.02
+        }
+    }
+}
+
+test "a drag on the bars of a colour makes it brighter and changes odd to even, as one undo step" {
+    let r = instrument_rig(catalog.ADDITIVE)
+    for colour in 0..2u32 {
+        let (bright, even) = (catalog.ADDITIVE_BRIGHT_A + 5 * colour, catalog.ADDITIVE_EVEN_A + 5 * colour)
+        r.m.song.set_device_param(edited(r), bright, 0.5)
+        r.m.song.set_device_param(edited(r), even, 0.5)
+        r.redraw()
+        let before = r.m.song.save()
+        let h = r.m.harmonics_h()
+        let name = if catalog.param(catalog.ADDITIVE, bright) is .Some(p) { p.name } else { "" }
+        let (left, top, _, _) = r.control(name)
+        let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+        let (sx, sy) = r.m.harmonics_square(x, colour, h)
+        // On the square, and on the bars beside it.
+        for from in [(left + sx, top - 6.0 - h + sy), (left + 30.0, top - 20.0)] {
+            r.drag(0, from, (from.0 + 46.0, from.1 - 0.2 * (h - 20.0)))
+            assert std.f64.abs(turned_to(r, bright) - 0.7) < 0.001 && std.f64.abs(turned_to(r, even) - 0.7) < 0.001
+            one_step(mut r, before)
+        }
+    }
+}

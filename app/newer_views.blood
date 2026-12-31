@@ -1,0 +1,128 @@
+/// The panels of the newer instruments: their settings in titled sections, the important ones first, each with a picture of
+/// what makes the instrument special. The pictures are drawn from the settings as `synth/` uses them.
+namespace app;
+
+priv const NEWER_KNOB_W: f64 = 70.0
+priv const NEWER_ENVELOPE_W: f64 = 216.0
+// The edge of a picture that its handles stay out of.
+priv const NEWER_EDGE: f64 = 10.0
+priv const NEWER_TALLEST: f64 = 240.0
+
+/// The sections of an instrument that has its panel in this file, and none for any other.
+priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
+    match x.kind {
+        catalog.ADDITIVE => harmonics_sections()
+        _ => []
+    }
+}
+
+/// Draws that panel.
+priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let x = m.heard(stored)
+    draw_sections(mut v, m, d, newer_sections(x)) { mut v, i =>
+        match x.kind {
+            catalog.ADDITIVE => harmonics_section(mut v, m, x, i)
+            _ => ()
+        }
+    }
+}
+
+// The parts they share
+
+// Lets a drag that begins anywhere on the picture just painted move two settings over their whole range in `wide` and `high`
+// pixels, and marks where they are with a square.
+priv fn newer_pad(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64, at: (f64, f64), across: Option<u32>, up: Option<u32>, wide: f64, high: f64) {
+    newer_hold(mut v, m, x.id, 0.0, 0.0, w, h, across, up, wide, high)
+    picture_handle(mut v, m, x.id, 0, at.0, at.1, across, up, wide, high)
+}
+
+// A part of a picture that can be dragged, without a mark.
+priv fn newer_hold(mut v: ui.View<Msg>, m: Model, id: u32, left: f64, top: f64, w: f64, h: f64, across: Option<u32>, up: Option<u32>, wide: f64, high: f64) {
+    let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at("hold", (top * 10_000.0 + left).to_u64(), ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.decorative()
+        v.stack("area", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            v.on_input(|move e| {
+                e.rect.w = wide.to_f32()
+                e.rect.h = high.to_f32()
+                pointer(m, e, .Handle { id, across, up })
+            })
+        }
+    }
+}
+
+// Where a picture has a level from 0 to 1.
+priv fn newer_y(level: f64, h: f64) -> f64 { NEWER_EDGE + (h - 2.0 * NEWER_EDGE) * (1.0 - level) }
+
+// Harmonics
+
+priv const HARMONICS_W: f64 = 250.0
+/// Tones in the picture, counted from the note itself. The instrument has up to 128.
+priv const HARMONICS_SHOWN: u64 = 32
+// What is this much quieter than the note itself has no bar.
+priv const HARMONICS_RANGE: f64 = 54.0
+
+priv fn harmonics_sections() -> Vec<(str, f64)> {
+    let colour = section_w(HARMONICS_W)
+    [("Colour A", colour), ("From A to B", section_w(2.0 * NEWER_KNOB_W)), ("Colour B", colour), ("Envelope", section_w(NEWER_ENVELOPE_W)), ("Output", section_w(NEWER_KNOB_W))]
+}
+
+/// One tone of a colour (0 is A, 1 is B) as `Additive` in `synth/additive.blood` plays it at the start of a low note: how many
+/// times higher than the note it is, and its share of the note's own level. `h` counts from 1, the note itself.
+priv fn harmonics_tone(p: [f64], colour: u32, h: u64) -> (f64, f64) {
+    if h < 2 { return (1.0, 1.0) }
+    let base = (5 * colour).to_u64()
+    let octave = 0.0f64
+    let first = h
+    while first > 1 { first /= 2; octave += 1.0 }
+    let spread = p[base + catalog.ADDITIVE_SPREAD_A.to_u64()]
+    let place = h.to_f64() * (1.0 + spread * spread * octave * (0.095 + 0.016 * octave))
+    let even = p[base + catalog.ADDITIVE_EVEN_A.to_u64()]
+    let side = std.f64.min(1.0, 2.0 * if h % 2 == 0 { even } else { 1.0 - even })
+    let comb = p[base + catalog.ADDITIVE_COMB_A.to_u64()]
+    let gap = 0.5 + 0.5 * std.f64.cos(std.f64.TAU * (h - 1).to_f64() / 5.0)
+    (place, std.f64.pow(1.18 * p[base + catalog.ADDITIVE_BRIGHT_A.to_u64()], octave) / h.to_f64() * side * (1.0 - comb + comb * gap))
+}
+
+priv fn harmonics_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    match i {
+        0 | 2 => harmonics_colour(mut v, m, x, if i == 0 { 0 } else { 1 })
+        1 => {
+            knob_row(mut v, m, x, [(catalog.ADDITIVE_MIX, "A to B"), (catalog.ADDITIVE_MOTION, "Movement")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.ADDITIVE_RATE, "Speed"), (catalog.ADDITIVE_DAMP, "Damping")], NEWER_KNOB_W)
+        }
+        3 => envelope_box(mut v, m, x, Envelope { attack: .Some(catalog.ADDITIVE_ATTACK), release: .Some(catalog.ADDITIVE_RELEASE) }, NEWER_ENVELOPE_W, std.f64.min(NEWER_TALLEST, m.section_room()))
+        _ => {
+            knob_row(mut v, m, x, [(catalog.ADDITIVE_LEVEL, "Level")], NEWER_KNOB_W)
+            knob_row(mut v, m, x, [(catalog.ADDITIVE_VELOCITY, "Velocity")], NEWER_KNOB_W)
+        }
+    }
+}
+
+// The height of the bars above the knobs of a colour.
+fn Model.harmonics_h(m: Model) -> f64 { std.f64.min(NEWER_TALLEST, m.section_room() - KNOB_H - 6.0) }
+
+// The square of a colour: sideways from odd to even, up for brighter.
+fn Model.harmonics_square(m: Model, x: session.Device, colour: u32, h: f64) -> (f64, f64) {
+    (NEWER_EDGE + (HARMONICS_W - 2.0 * NEWER_EDGE) * m.travel_now(x, catalog.ADDITIVE_EVEN_A + 5 * colour), newer_y(m.travel_now(x, catalog.ADDITIVE_BRIGHT_A + 5 * colour), h))
+}
+
+// The tones of a colour as bars, the higher ones further to the right, and its five knobs.
+priv fn harmonics_colour(mut v: ui.View<Msg>, m: Model, x: session.Device, colour: u32) {
+    let h = m.harmonics_h()
+    let base = 5 * colour
+    v.stack_at("bars", colour.to_u64(), ui.Box { w: px(HARMONICS_W), h: px(h) }) { mut v =>
+        paper(mut v, HARMONICS_W, h)
+        let each = (HARMONICS_W - 2.0) / (HARMONICS_SHOWN + 1).to_f64()
+        for n in 1..HARMONICS_SHOWN + 1 {
+            let (place, level) = harmonics_tone(x.params, colour, n)
+            let left = 1.0 + each * (place - 0.5)
+            let tall = (h - 6.0) * (1.0 + 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / HARMONICS_RANGE)
+            if left + each > HARMONICS_W - 1.0 || tall < 1.0 { continue }
+            block(mut v, left, h - 1.0 - tall, std.f64.floor(each) - 2.0, tall, rgb(if !x.on { RULE } else if n % 2 == 1 { ON } else { FILL }))
+        }
+        newer_pad(mut v, m, x, HARMONICS_W, h, m.harmonics_square(x, colour, h), .Some(catalog.ADDITIVE_EVEN_A + base), .Some(catalog.ADDITIVE_BRIGHT_A + base), HARMONICS_W - 2.0 * NEWER_EDGE, h - 2.0 * NEWER_EDGE)
+    }
+    knob_row(mut v, m, x, [(catalog.ADDITIVE_BRIGHT_A + base, "Bright"), (catalog.ADDITIVE_EVEN_A + base, "Even"), (catalog.ADDITIVE_COMB_A + base, "Comb"), (catalog.ADDITIVE_SPREAD_A + base, "Spread"), (catalog.ADDITIVE_NOISE_A + base, "Noise")], HARMONICS_W / 5.0)
+}
