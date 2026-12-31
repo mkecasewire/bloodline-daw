@@ -50,7 +50,7 @@ test "MuseScore: chord names, words of a song, jumps, loudness and graces" {
     let jump = "<Jump><text>D.C. al Coda</text><jumpTo>start</jumpTo><playUntil>coda</playUntil><continueAt>codab</continueAt></Jump>"
     let staff = "${muse_measure("<Marker><label>coda</label></Marker>", [first])}${muse_measure(jump, [second])}${muse_measure("<Marker><label>codab</label></Marker>", [muse_notes("65 whole")])}"
     let m = muse_music(staff)?
-    assert [n.pitch for n in m.song.tracks[0].notes] == [60, 62, 63, 64, 60, 62, 65] && m.words == "Hal" && loudness(m)[0..4] == [42, 67, 90, 92]
+    assert [n.pitch for n in m.song.tracks[0].notes] == [60, 62, 63, 64, 60, 62, 65] && m.words == "Hal" && loudness(m)[0..4] == [42, 67, 92, 92]
     assert named(m) == "0+2:A#m7/D 2+6:C7 8+2:A#m7/D 10+6:C7" && m.left_out == ["1 chord symbol's added notes"]
     assert [(t.beat, t.bpm) for t in m.song.tempos] == [(0.0, 120.0), (4.0, 60.0), (8.0, 120.0)]
 }
@@ -75,6 +75,15 @@ test "MuseScore: notes that are set not to play stay silent and keep their time"
     let silent = "<Chord><durationType>quarter</durationType><Note><play>0</play><pitch>65</pitch></Note></Chord>"
     let m = muse_music(muse_measure("", ["$mixed$silent${muse_notes("67 half")}"]))?
     assert shown(m, 0) == "0+1:60 2+2:67" && m.left_out == ["2 notes set not to play"]
+}
+
+test "MuseScore: tremolos, slides and the two kinds of grace notes" {
+    let chord = "<Chord><durationType>quarter</durationType><TremoloSingleChord><subtype>r16</subtype></TremoloSingleChord><Note><pitch>60</pitch></Note><Note><pitch>64</pitch></Note></Chord>"
+    let slide = "<Chord><durationType>quarter</durationType><Note><Spanner type=\"Glissando\"><Glissando/><next/></Spanner><pitch>60</pitch></Note></Chord><Chord><durationType>quarter</durationType><Note><Spanner type=\"Glissando\"><prev/></Spanner><pitch>63</pitch></Note></Chord>"
+    let after = "<Chord><grace16after/><durationType>16th</durationType><Note><pitch>69</pitch></Note></Chord>${muse_notes("67 quarter")}"
+    let m = muse_music(muse_measure("", ["<Tempo><tempo>1</tempo></Tempo>$chord$slide$after"]))?
+    assert shown(m, 0) == "0+0.25:60 0+0.25:64 0.25+0.25:60 0.25+0.25:64 0.5+0.25:60 0.5+0.25:64 0.75+0.25:60 0.75+0.25:64 1+0.9:60 1.9+0.05:61 1.95+0.05:62 2+1:63 3+0.93:67 3.93+0.07:69"
+    assert m.left_out.is_empty() && m.ornaments == 3
 }
 
 test "old and damaged files of MuseScore are refused" {

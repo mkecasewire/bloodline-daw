@@ -121,16 +121,16 @@ test "transposing instruments sound as they are heard" {
 
 test "loudness, pedal and grace notes" {
     let accent = "<notations><articulations><accent/><staccato/></articulations></notations>"
-    // The second voice goes back to before the mark. The grace notes are the first two and lead into the last.
+    // The second voice goes back to before the mark. The grace notes are the first two of the second bar and take the time of the last.
     let first = "<measure>$IN_FOUR${mark("p")}<direction><direction-type><pedal type=\"start\"/></direction-type></direction>${note("C4 4", "")}${mark("ff")}${note("D4 4", accent)}<backup><duration>8</duration></backup>${note("C3 2", "")}</measure>"
     let grace = "<note><grace/><pitch><step>B</step><octave>4</octave></pitch></note>"
     let second = "<measure>$grace$grace${note("E4 8", "")}<direction><direction-type><pedal type=\"stop\"/></direction-type></direction></measure>"
     let m = music(score(FLUTE, ["$first$second"]))?
-    assert shown(m, 0) == "0+1:48 0+2:60 2+1:62 3.75+0.13:71 3.88+0.13:71 4+4:64"
+    assert shown(m, 0) == "0+1:48 0+2:60 2+1:62 4+0.14:71 4.14+0.14:71 4.28+3.72:64"
     assert [n.velocity for n in m.song.tracks[0].notes] == [42, 42, 127, 112, 112, 112]
     assert [(c.beat, c.number, c.value) for c in m.song.tracks[0].controls] == [(0.0, 64, 127), (8.0, 64, 0)]
-    // Before the first beat there is no time.
-    assert shown(music(score(FLUTE, ["<measure>$IN_FOUR$grace${note("E4 8", "")}</measure>"]))?, 0) == "0+4:64 0+0.13:71"
+    // A single one without a stroke is long, also at the very start.
+    assert shown(music(score(FLUTE, ["<measure>$IN_FOUR$grace${note("E4 8", "")}</measure>"]))?, 0) == "0+2:71 2+2:64"
 }
 
 test "drums by their instruments, or by the line" {
@@ -167,10 +167,10 @@ test "sixty parts, the volume of each, and a score by bars" {
 
 test "what is left out is named" {
     let extra = "<harmony/><figured-bass/><direction><direction-type><wedge type=\"crescendo\"/></direction-type></direction><direction><direction-type><words>rit.</words></direction-type></direction>"
-    let trill = "<notations><ornaments><tremolo>3</tremolo></ornaments></notations>"
+    let trill = "<notations><ornaments><tremolo type=\"start\">3</tremolo></ornaments></notations>"
     let half = "<note><pitch><step>C</step><alter>0.5</alter><octave>4</octave></pitch><duration>1</duration></note>"
     let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}<barline><fermata/></barline></measure>"]))?
-    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 figured bass sign; 1 crescendo or diminuendo without an end; 1 tremolo or other ornament; 1 fermata over a bar line; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
+    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 figured bass sign; 1 crescendo or diminuendo without an end; 1 ornament; 1 fermata over a bar line; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
 }
 
 test "damaged and hostile files are refused with a reason" {

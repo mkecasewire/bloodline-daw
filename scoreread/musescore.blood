@@ -355,6 +355,8 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
     let early = is_early_grace(d, c)
     let grace = early || is_late_grace(d, c)
     if !grace && length <= 0.0 { return "" }
+    let quick = ["acciaccatura", "grace16", "grace32"].any({ x => d.has(c, x) })
+    let mark = if !early { "<grace steal-time-previous=\"50\"/>" } else if quick { "<grace slash=\"yes\"/>" } else { "<grace/>" }
     let (signs, shape) = ("", "")
     let child = d.first(c)
     while child != 0 {
@@ -369,7 +371,10 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
             if kind.contains("Accent") { shape.push("<accent/>") }
             if kind.contains("Marcato") { shape.push("<strong-accent/>") }
             if kind.contains("taccat") { shape.push("<staccato/>") }
-        } else if d.name(child).starts_with("Tremolo") { signs.push("<tremolo/>") }
+        } else if d.name(child).starts_with("Tremolo") {
+            // "c8" stands between two notes.
+            signs.push(match kind { "r8" => "<tremolo>1</tremolo>", "r16" => "<tremolo>2</tremolo>", "r32" => "<tremolo>3</tremolo>", "r64" => "<tremolo>4</tremolo>", "buzzroll" => "<tremolo/>", _ => "<tremolo type=\"start\"/>" })
+        }
         child = d.next(child)
     }
     if !grace && signs.is_empty() && s.trills.view_of().any({ x => x.has(bar, at) }) { signs = "<trill-mark/>" }
@@ -392,7 +397,7 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
         if d.text(n, "play") == "0" { silent += 1; continue }
         let pitch = height.to_i32()
         let loud = if d.text(n, "veloType") == "user" && d.num(n, "velocity") is .Some(x) { " dynamics=\"${x / 0.9}\"" } else { "" }
-        out.push("<note$loud>${if index > 0 { "<chord/>" } else { "" }}${if grace { "<grace/>" } else { "<duration>$length</duration>" }}")
+        out.push("<note$loud>${if index > 0 { "<chord/>" } else { "" }}${if grace { mark } else { "<duration>$length</duration>" }}")
         if p.drums { out.push("<unpitched/><instrument id=\"D$pitch\"/>") } else { out.push(muse_pitch(pitch, d.num(n, "tpc"), octave)) }
         let slides = ""
         for x in d.all(n, "Spanner") {
@@ -400,7 +405,11 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
             if kind == "Tie" {
                 if d.has(x, "prev") { out.push("<tie type=\"stop\"/>") }
                 if d.has(x, "next") { out.push("<tie type=\"start\"/>") }
-            } else if kind == "Glissando" && d.has(x, "next") { slides = "<slide/>" }
+            } else if kind == "Glissando" {
+                let number = std.num.min(index + 1, 16)
+                if d.has(x, "prev") { slides.push("<slide type=\"stop\" number=\"$number\"/>") }
+                if d.has(x, "next") { slides.push("<slide type=\"start\" number=\"$number\"/>") }
+            }
         }
         if tuplet { out.push("<time-modification/>") }
         let own = if index == 0 { "${if signs.is_empty() { "" } else { "<ornaments>$signs</ornaments>" }}${if held && !grace { "<fermata/>" } else { "" }}" } else { "" }

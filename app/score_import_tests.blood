@@ -27,6 +27,26 @@ test "sheet music shows a preview, and Import adds its parts" {
     assert r.m.song.chords().len() == 1 && r.m.notice.contains("2 chord symbols, as the song has chords there")
 }
 
+test "the preview of a score with ornaments can leave them out, and one without them has no button for it" {
+    let r = Rig.empty()
+    let text = SONG_XML.replace("<lyric>", "<notations><ornaments><mordent/></ornaments></notations><lyric>")
+    assert r.m.open_score("tune", std.bytes.of_str(text), -1.0, -1.0)
+    r.redraw()
+    let notes = preview_notes(r)
+    r.press_button("Play the ornaments")
+    r.redraw()
+    assert notes == 6 && preview_notes(r) == 2 && r.m.menu is .Score
+    r.press_button("Play the ornaments")
+    r.redraw()
+    r.press_button("Import")
+    assert (r.m.song.clip_notes(r.m.song.project().clips[0].id) ?? []).len() == 6
+    assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0)
+    r.redraw()
+    assert r.controls("Play the ornaments").is_empty()
+}
+
+priv fn preview_notes(r: Rig) -> u64 { if r.m.score is .Some(x) { x.music.parts[0].notes } else { 0 } }
+
 test "Escape leaves the song alone, and damaged sheet music is refused with a sentence" {
     let r = Rig.empty()
     assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0)
