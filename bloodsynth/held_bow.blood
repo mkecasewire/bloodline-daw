@@ -1,0 +1,96 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic_bow.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// A bowed string, `AcousticGuide` in the original. The bow splits it into a long way to the nut and a short one to the
+/// bridge, and each ring holds the speed that leaves the bow.
+@derive(Copy)
+struct HeldBow {
+    // Frames since the start, which is as far as the rings are filled.
+    frames: u64 = 0
+    position: f64 = 0.0
+    air: Band = Band {}
+    back: Band = Band {}
+    hill: Band = Band {}
+    rosin: Band = Band {}
+    grit: f64 = 0.0
+    finger: f64 = 0.0
+}
+
+fn HeldBow.new(p: HeldPlayer, edge: f64, pick: f64, rate: f64) -> HeldBow {
+    HeldBow {
+        // A firm stroke lies nearer to the bridge.
+        position: (0.094 + p.centers[0] / 5400.0) * (1.0 - 0.17 * edge + 0.055 * pick)
+        air: Band.new(p.centers[0], 5.6, rate), back: Band.new(p.centers[1], 6.8, rate)
+        hill: Band.new(1240.0 + p.centers[2] * 0.64, 2.3, rate), rosin: Band.new(1880.0 + p.centers[2] * 1.19, 1.4, rate)
+    }
+}
+
+/// How many numbers a ring needs: one period of 8 Hz, rounded up to a power of two.
+fn held_ring(rate: f64) -> u64 {
+    let n = 1024u64
+    while n.to_f64() < rate / 8.0 + 4.0 { n *= 2 }
+    n
+}
+
+// What left the bow `frames` ago. The ring is silent before the note.
+@inline
+priv fn HeldBow.before(b: HeldBow, ring: [f32], frames: f64) -> f64 {
+    let i = frames.to_u64()
+    if i + 1 > b.frames { return 0.0 }
+    let u = frames - i.to_f64()
+    let mask = ring.len() - 1
+    let a = ring[(b.frames - i) & mask].to_f64()
+    let z = if i + 1 > b.frames { 0.0 } else { ring[(b.frames - i - 1) & mask].to_f64() }
+    a + (z - a) * u
+}
+
+/// How quickly the slow parts of a held note follow, worked out once for a rate.
+@derive(Copy)
+struct HeldPace {
+    rate: f64
+    /// Frames that last as long as one of the original, which plays at 48,000 Hz.
+    frame: f64
+    /// White noise spreads over the whole range of a rate. This makes it as loud in a band at any rate.
+    white: f64
+    pressure: f64
+    vibration: f64
+    grit: f64
+    finger: f64
+    wheel: f64
+}
+
+// A share per frame at 48,000 Hz as one per frame of the rate.
+priv fn held_share(x: f64, frame: f64) -> f64 { 1.0 - std.f64.pow(1.0 - x, 1.0 / frame) }
+
+fn HeldPace.new(rate: f64) -> HeldPace {
+    let frame = rate / 48000.0
+    HeldPace {
+        rate, frame, white: std.f64.sqrt(frame)
+        pressure: held_share(0.0018, frame), vibration: held_share(0.0016, frame), grit: held_share(0.27, frame), finger: held_share(0.006, frame), wheel: 1.0 - std.f64.exp(-1.0 / (0.002 * rate))
+    }
+}
+
+/// The next frame of the string. The hair holds it until it slips; `pressure` sets how early that happens.
+@inline
+fn HeldBow.next(mut b: HeldBow, t: HeldPace, mut nut: [f32], mut bridge: [f32], hz: f64, speed: f64, pressure: f64, noise: f64) -> f64 {
+    let length = std.num.min(t.rate / hz, nut.len().to_f64() - 4.0)
+    // The bridge takes the mean of two moments, one frame of the original apart, which softens the high harmonics.
+    let short = std.num.max(1.0, length * b.position - 0.5 * t.frame)
+    let near = b.before(bridge, short)
+    let reflected = -0.489 * (near + b.before(bridge, short + t.frame))
+    let returned = -0.997 * b.before(nut, std.num.max(1.0, length - short - 0.5 * t.frame))
+    b.grit += t.grit * (noise - b.grit)
+    let delta = speed * (1.0 + 0.041 * b.grit) - reflected - returned
+    let x = std.num.max(1.0, 0.748 + delta.abs() * (5.55 - 2.56 * pressure))
+    let stick = delta / (x * x * x * x)
+    let at = b.frames & (nut.len() - 1)
+    bridge[at] = (returned + stick).to_f32()
+    nut[at] = (reflected + stick).to_f32()
+    b.frames += 1
+    let radiation = near + stick * 0.18
+    b.finger += t.finger * (radiation - b.finger)
+    let signal = radiation - b.finger
+    signal * 1.2 + b.air.next(signal) * 0.6 + b.back.next(signal) * 0.51 + b.hill.next(signal) * (1.7 + pressure * 2.6)
+        + b.rosin.next((0.15 * speed + stick.abs()) * noise)
+}

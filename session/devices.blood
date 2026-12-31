@@ -28,6 +28,9 @@ pub struct Device {
     pub motions: Vec<Motion> = []
     /// The missing plugin that this device stands in for.
     pub original: Option<Original> = .None
+    /// Names given to the pads of a drum machine, one each and empty for a pad without; or none at all.
+    @std.Json(omit_empty)
+    pub pad_names: Vec<str> = []
 }
 
 // A new device with the default settings.
@@ -342,6 +345,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     check(sampled || d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
     check(multisample.valid_zones(d.zones(), if sampled { d.samples.len() } else { 0 }), "a sampled instrument has invalid zones")?
     check(valid_outlet(d), "a hardware synth has invalid names")?
+    check(d.pad_names.is_empty() || d.kind == catalog.DRUMS && d.pad_names.len() == catalog.DRUM_PADS.to_u64() && d.pad_names.view_of().all({ x => x.len() <= MAX_NAME }), "a drum machine has invalid names")?
     check(d.key == 0 && !d.key_before || d.key != 0 && kind_listens(d.kind), "an effect has an invalid key")?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
