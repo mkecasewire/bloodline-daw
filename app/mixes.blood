@@ -344,8 +344,9 @@ priv fn mix_bar(mut v: ui.View<Msg>, m: Model) {
                 group(mut v, "heard") { mut v =>
                     for other in [false, true] {
                         let on = x.hears == other
-                        value_button(mut v, if other { "other" } else { "now" }, if other { "Hear $name" } else { "Hear the song as it is" }, if other { name } else { "The song now" }, if on { .On } else { .Plain }, if other { 150.0 } else { 100.0 }, 24.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask_mix(.Hear { other }))
-                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        value_button_with(mut v, if other { "other" } else { "now" }, if other { "Hear $name" } else { "Hear the song as it is" }, if other { name } else { "The song now" }, if on { .On } else { .Plain }, if other { 150.0 } else { 100.0 }, 24.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask_mix(.Hear { other })) { mut v =>
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
                     }
                 }
             }

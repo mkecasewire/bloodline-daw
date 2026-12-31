@@ -339,8 +339,9 @@ priv fn draw_chord_pad(mut v: ui.View<Msg>, m: Model, index: u64, left: f64, top
 
 // One of several choices in a row.
 priv fn pad_choice(mut v: ui.View<Msg>, label: str, text: str, on: bool, w: f64, move msg: PadsMsg) {
-    value_button(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.ChordPads { msg })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    value_button_with(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.ChordPads { msg }) { mut v =>
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
 }
 
 priv fn draw_shape(mut v: ui.View<Msg>, s: PadShape) {

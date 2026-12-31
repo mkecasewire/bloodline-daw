@@ -47,6 +47,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         if old.find_index({ x => x == c.track }) is .Some(k) { clips.push(Clip { track: new[k], link: .None, ..c.clone() }) }
     }
     for c in mut clips { c.id = new_id(mut s.p) }
+    own_boxes(mut s.p, mut clips)
     s.p.clips.append_move(move clips)
     copy_columns(mut s.p, old, new, parts)
     copy_links(mut s.p, old, new)

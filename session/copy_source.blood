@@ -11,7 +11,7 @@ pub fn Session.source_of(s: Session, track: u32, effects: bool) -> Option<Sessio
     if !(t.instrument is .Some(d) && d.on) || t.frozen.is_some() || t.plays_outside() { return .None }
     let made = Session.new()
     made.p.bpm = Tempo.steady(s.p.bpm.at(0.0))
-    let one = Track { id: track, instrument: t.instrument.clone(), ..plain_track(track, TRACK, []) }
+    let one = Track { id: track, instrument: t.instrument.clone(), bend_range: chosen_range(s.p, track), ..plain_track(track, TRACK, []) }
     if effects { one.effects = [d.clone() for d in used_devices(t.effects) if !catalog.is_note_effect(d.kind)] }
     for d in mut one.effects { let_go(mut d) }
     edit_motions(mut one) { mut all => all.retain { x => x.track == 0 } }

@@ -170,6 +170,21 @@ test "the arrow keys on a pad go through the sounds of its kind, also when press
     for pad in 0..16u64 { if pad != 3 { assert new[pad] == old[pad] } }
 }
 
+test "a new sound on a pad comes at its own pitch, not tuned like the one before" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    // As "Tune to the song…" does with the kick.
+    assert r.m.song.set_device_param(id, DRUM_PAD_PITCH, -2.74) && r.m.song.set_device_param(id, DRUM_PAD_PAN, 0.5)
+    r.tab_to("Pad 1")
+    r.key(0, 63235.0)
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[0] != 0 && r.m.song.device(id) is .Some(x) && x.params[DRUM_PAD_PITCH.to_u64()] == 0.0 && x.params[DRUM_PAD_PAN.to_u64()] == 0.5
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(x) && x.params[DRUM_PAD_PITCH.to_u64()] == -2.74
+}
+
 test "a sound that waits for a menu to close is asked for again if undo changed the pad meanwhile" {
     let r = pads_rig(1280.0, 720.0)
     let id = pads_device(r).id

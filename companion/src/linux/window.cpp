@@ -297,7 +297,10 @@ static void register_address () {
 	const std::string id = "bloodline-companion.desktop";
 	char* self = gtk.g_file_read_link ("/proc/self/exe", nullptr);
 	if (!self) return;
-	std::string path;
+	// The download has a picture beside the program. It becomes the icon of the address.
+	std::string path, icon;
+	const std::string picture = std::string (self).substr (0, std::string (self).rfind ('/')) + "/bloodline-companion.png";
+	if (!access (picture.c_str (), R_OK)) for (char c : picture) icon += c == '\\' ? "\\\\" : std::string (1, c);
 	for (const char* at = self; *at; at++) {
 		// Such a name cannot stand in the file.
 		if (static_cast<unsigned char> (*at) < 32) { (gtk.g_free) (self); return; }
@@ -308,7 +311,7 @@ static void register_address () {
 	// xdg-open does not understand quotes on desktops that it does not know.
 	if (path.find_first_not_of ("/._-+0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos) path = "\"" + path + "\"";
 	const std::string text = "[Desktop Entry]\nType=Application\nName=" + std::string (NAME) + "\nExec=" + path +
-		" %u\nTerminal=false\nNoDisplay=true\nMimeType=" + kind + ";\n";
+		" %u\n" + (icon.empty () ? "" : "Icon=" + icon + "\n") + "Terminal=false\nNoDisplay=true\nMimeType=" + kind + ";\n";
 
 	const std::string folder = std::string (gtk.g_get_user_data_dir ()) + "/applications", file = folder + "/" + id;
 	char* before = nullptr;
