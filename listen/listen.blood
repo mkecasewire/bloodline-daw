@@ -84,10 +84,17 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
 
 priv fn kind_word(kind: transcribe.Drum) -> f64 { match kind { .Kick => 0.0, .Snare => 1.0, .ClosedHat => 2.0, .OpenHat => 3.0, .Other => 4.0 } }
 
+priv fn motion_from(note: transcribe.Note) -> u64 { std.f64.round((note.start + 0.02) * 100.0).to_u64() }
+
+// The key of a moving note where `riff_motion` begins to follow it.
+priv fn begins_at(curve: [transcribe.Point], note: transcribe.Note) -> f64 {
+    std.f64.clamp(std.f64.round(69.0 + 12.0 * std.f64.log2(curve[motion_from(note)].hz / 440.0)), 0.0, 127.0)
+}
+
 // Only sign clear, sustained motion within a single detected note. Pitch points are 10 ms apart.
 priv fn riff_motion(curve: [transcribe.Point], note: transcribe.Note) -> f64 {
     if note.length < 0.14 { return 0.0 }
-    let from = std.f64.round((note.start + 0.02) * 100.0).to_u64()
+    let from = motion_from(note)
     let to = std.f64.round((note.start + note.length - 0.03) * 100.0).to_u64()
     if to >= curve.len || curve[from].hz <= 0.0 { return 0.0 }
     let last = curve[from].hz
@@ -144,9 +151,11 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
                 for note in transcribe.melody(r, .None) {
                     words.push(note.start)
                     words.push(note.length)
-                    words.push(note.pitch.to_f64())
+                    let motion = if kind == 6 { riff_motion(curve, note) } else { 0.0 }
+                    // The fret of a bend or a slide is where it begins, not the pitch between its ends.
+                    words.push(if motion > 0.0 { begins_at(curve, note) } else { note.pitch.to_f64() })
                     words.push(note.velocity.to_f64())
-                    words.push(if kind == 6 { riff_motion(curve, note) } else { note.cents })
+                    words.push(if kind == 6 { motion } else { note.cents })
                 }
             } else {
                 for hit in transcribe.drums(r, .None) {
