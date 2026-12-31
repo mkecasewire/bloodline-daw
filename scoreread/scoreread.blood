@@ -59,7 +59,7 @@ priv fn Lost.lines(x: Lost) -> Vec<str> {
         (x.figures, "figured bass sign", "figured bass signs")
         (x.hairpins, "crescendo or diminuendo without an end", "crescendos and diminuendos without an end")
         (x.graces, "grace note", "grace notes")
-        (x.ornaments, "ornament", "ornaments")
+        (x.ornaments, "tremolo or other ornament", "tremolos and other ornaments")
         (x.slides, "slide", "slides")
         (x.holds, "fermata over a bar line", "fermatas over bar lines")
         (x.cues, "cue note", "cue notes")

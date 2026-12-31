@@ -170,7 +170,7 @@ test "what is left out is named" {
     let trill = "<notations><ornaments><tremolo type=\"start\">3</tremolo></ornaments></notations>"
     let half = "<note><pitch><step>C</step><alter>0.5</alter><octave>4</octave></pitch><duration>1</duration></note>"
     let m = music(score(FLUTE, ["<measure>$IN_FOUR$extra${note("C4 2", trill)}${note("C4 2", "<cue/>")}$half${note("C9 1", "")}${note("B9 1", "")}<barline><fermata/></barline></measure>"]))?
-    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 figured bass sign; 1 crescendo or diminuendo without an end; 1 ornament; 1 fermata over a bar line; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
+    assert std.text.join(m.left_out, "; ") == "1 chord symbol; 1 figured bass sign; 1 crescendo or diminuendo without an end; 1 tremolo or other ornament; 1 fermata over a bar line; 1 cue note; 1 written instruction; 1 note between two semitones, which was rounded; 1 note out of range"
 }
 
 test "damaged and hostile files are refused with a reason" {

@@ -89,7 +89,7 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+    describe_slider_about(mut v, travel_of(p, value), said_value(x, index, p, value), m.about(.Some(.Setting { id, index })))
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -150,7 +150,7 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
             c.line(ui.canvas.Pt.new((w / 2.0 + 5.0 * sx).to_f32(), (DIAL_Y + 5.0 * sy).to_f32()),
                 ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })
             if motion is .Some(way) {
-                sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, ON)
+                sweep(mut c, middle, 20.0, travel_of(p, way.low), travel_of(p, way.high), 2.0, LINK)
                 if way.now is .Some(here) { sweep(mut c, middle, 20.0, travel_of(p, here) - 0.015, travel_of(p, here) + 0.015, 4.0, RED) }
             } else if led is .Some(here) { sweep(mut c, middle, 20.0, 0.0, travel_of(p, here), 2.0, bar) }
         })
@@ -392,7 +392,7 @@ pub fn wave_box(mut v: ui.View<Msg>, key: str, values: [f64], look: WaveLook, w:
             let each = (w - 2.0) / std.num.max(1, values.len()).to_f64()
             for i in 0..values.len() {
                 let tall = (h - 4.0) * tame(values[i], 0.0)
-                block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(ON))
+                block(mut v, 1.0 + each * i.to_f64(), h - 1.0 - tall, std.f64.max(1.0, each - 1.0), tall, rgb(LINK))
             }
         } else { wave_line(mut v, values, w, h, LINK) }
     }
@@ -427,9 +427,7 @@ pub fn choice_row(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
                 let style = button_style(mut v, if on { .On } else { .Plain }, true, if drawn { ui.Font.sized(0.0, 0) } else { ui.Font.aligned(11.0, 0, .Center) })
                 v.button_box("press", name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
                 if drawn { v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     wave_line(mut v, pictures[i], each, CHOICE_H - 2.0, if on { CHALK } else { TEXT })
