@@ -98,6 +98,9 @@ There are two ways to turn a part down whenever the kick hits, so that both stay
 - **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
+If the kick or the bass still lacks weight on large speakers, add **Deep end** to it, which puts a low tone underneath. Small speakers do not play that tone, so check it in
+the spectrum of **Meters** and keep it modest. See [Each effect in detail](each-effect.md).
+
 A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
 round in a circle.
 
