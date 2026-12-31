@@ -186,7 +186,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, ConvertFiles, OwnTable, Heavy, Link { id: u32 }, Songs, Space, Chord, ChordNotes, Dawproject, UndoSteps, Sheet { id: u32 }, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, HardwarePrograms, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Support, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, LoopPack, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, OwnTemplate { view: OwnView }, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Lyrics { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Drum { menu: DrumMenu }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, StartLevels, WriteWays { x: f64, y: f64 }, MoveLanes { track: u32 }, LostLanes, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity, SoundBrowser, SaveSfz { device: u32, flac: bool } }
+pub enum Menu { None, ConvertFiles, EarGames, OwnTable, SwellBefore, Heavy, Link { id: u32 }, Songs, Space, Chord, ChordNotes, Dawproject, UndoSteps, Sheet { id: u32 }, SongKey, Layers, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, HardwarePrograms, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Support, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, BassStep { step: u64, octave: bool, x: f64, y: f64 }, Cell, CellDetails, ReplaceCell, FlattenCells { id: u32 }, Reaper, LoopPack, TempoPitch, Beatbox, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Strips, Templates, OwnTemplate { view: OwnView }, UseTemplate { which: Template }, Listen, Export, Sampled, Zones { device: u32 }, MixCheck, Practice, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, Lyrics { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Drum { menu: DrumMenu }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, PaintOut, NewBeat, LoopSong, Harmonies, Match, Followed { of: session.Control, x: f64, y: f64 }, CutPauses, FirstSteps, NoteCheck, Score, CopySound, StartLevels, WriteWays { x: f64, y: f64 }, MoveLanes { track: u32 }, LostLanes, Ride, PartOrder, Lmms, Tracker, TrackViews, HiddenToo, ClipLayout { cut: bool, x: f64, y: f64 }, FadeCurve { clip: u32, right: bool }, Tidy, Clashes, Voice, References, ReaperSave, Drummer { list: DrummerList }, Audacity, SoundBrowser, SaveSfz { device: u32, flac: bool } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Signature { new_bar: bool }, Point { clip: u32, point: u64, field: PointField }, Tempo, Position, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Link { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Turned { id: u32, index: u32, home: ui.Id }, Pad { id: u32, pad: u32, home: ui.Id }, Drawbars { id: u32, home: ui.Id }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control }, Mix { id: u32 }, Tidy { id: u32 }, TakeName { clip: u32, take: u32 } }
@@ -315,6 +315,8 @@ pub enum Msg {
     LoopSong { msg: LoopSongMsg }
     /// For the panel that adds backing voices; see `on_harmony`.
     Harmony { msg: HarmonyMsg }
+    /// For the panel that adds a swell before clips; see `on_swell`.
+    Swell { msg: SwellMsg }
     /// For the panel that puts the parts of the song in another order; see `on_order`.
     PartOrder { msg: OrderMsg }
     /// For the panel that gives clips a groove; see `on_groove`.
@@ -324,8 +326,11 @@ pub enum Msg {
     Chords { msg: ChordMsg }
     /// For the words of the song; see `on_lyrics`.
     Lyrics { msg: LyricsMsg }
+    /// For the large view for the stage; see `on_stage`.
+    Stage { msg: StageMsg }
     CheckMix { action: CheckAction }
     Practice { action: PracticeAction }
+    Ears { action: EarAction }
     Clashes { action: ClashAction }
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
@@ -335,6 +340,7 @@ pub enum Msg {
     Cleanup { msg: CleanupMsg }
     Ride { msg: RideMsg }
     Support { msg: SupportMsg }
+    Beatbox { msg: BeatboxMsg }
     /// For the tables that a person brings along; see `on_own_table`.
     OwnTable { msg: OwnTableMsg }
     PaintOut { msg: PaintMsg }
@@ -433,6 +439,7 @@ pub enum Msg {
     ScrollReport { by: i64 }
     Tuner
     OpenAlbum
+    OpenSongMix
     Mic { action: MicAction }
     Video
     Picture { action: Picture }
@@ -485,6 +492,7 @@ pub enum Msg {
     UseOutput { place: u32 }
     AllowOutputs
     KeepStorage
+    FolderCopies { action: CopiesAction }
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion
     /// Opens the page to download the companion app from.
@@ -732,6 +740,8 @@ pub struct Model {
     pub listening: Listening = Listening {}
     pub check: MixCheck = MixCheck {}
     pub practice: Practice = Practice {}
+    pub ears: EarGames = EarGames {}
+    pub ear_best: EarBest = EarBest {}
     pub clashes: Clashes = Clashes {}
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}
@@ -748,12 +758,14 @@ pub struct Model {
     pub cleanup: Cleanup = Cleanup {}
     pub riding: Riding = Riding {}
     pub supporting: Supporting = Supporting {}
+    pub beatboxing: Beatboxing = Beatboxing {}
     pub table: OwnTables = OwnTables {}
     pub paint: PaintOut = PaintOut {}
     pub voice: VoicePanel = VoicePanel {}
     pub beat: NewBeat = NewBeat {}
     pub loop_song: LoopSong = LoopSong {}
     pub harmony: Harmonies = Harmonies {}
+    pub swell: SwellBefore = SwellBefore {}
     pub part_order: PartOrder = PartOrder {}
     pub groove: Grooving = Grooving {}
     pub naming_keys: NamingKeys = NamingKeys {}
@@ -830,6 +842,7 @@ pub struct Model {
     pub layers: LayerPanel = LayerPanel {}
     pub notepad: Notepad = Notepad {}
     pub lyrics: LyricsView = LyricsView {}
+    pub stage: StageView = StageView {}
     pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
     /// The template that plays in the list of templates.
@@ -857,6 +870,7 @@ pub struct Model {
     pub point_keys: LineKeys = LineKeys {}
     /// The Bloodsynth whose sound was chosen last, and the song after that: the next choice joins that undo step.
     pub bloodsynth_tour: Option<(u32, u64)> = .None
+    pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -897,6 +911,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.loading = SongLoading {}
     if m.menu is .Practice { m.menu = .None }
     m.practice = Practice {}
+    if m.menu is .EarGames { m.menu = .None }
+    m.ears = EarGames {}
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.idea.asking = false
@@ -913,8 +929,10 @@ pub fn Model.reset_view(mut m: Model) {
     cancel_align(mut m)
     end_ride(mut m)
     end_support(mut m)
+    end_beatbox(mut m)
     reset_own_tables(mut m)
     m.forget_harmony()
+    m.forget_swells()
     close_ideas(mut m)
     reset_drummer(mut m)
     reset_notepad(mut m)

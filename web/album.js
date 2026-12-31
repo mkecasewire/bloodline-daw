@@ -8,7 +8,7 @@ import { fileName } from './stems.js'
 import { breathe, chunks, lend, planSamples, pull } from './wasm.js'
 import { encodeFlac, encodeWav, renderMix, resampleChannels } from './wav.js'
 
-const RATE = 48000
+export const RATE = 48000
 const LIMIT = -1.1 // leave room for rounding to 24 bits
 const BLOCK = 4096
 const pad = n => String(n).padStart(2, '0')
@@ -160,8 +160,8 @@ function stamp(frames) {
 
 const quoted = text => '"' + text.replace(/["\r\n]/g, ' ') + '"'
 
-function wave(header, pcm, tags) {
-  if (pcm.size + 36 + tags.length >= 2 ** 32) throw Error('The album is too large for one WAV.')
+export function wave(header, pcm, tags) {
+  if (pcm.size + 36 + tags.length >= 2 ** 32) throw Error('This is too long for one WAV.')
   const head = header.slice()
   const view = new DataView(head.buffer)
   view.setUint32(4, pcm.size + 36 + tags.length, true)
@@ -209,21 +209,22 @@ export function albumFiles(album, signal) {
   }
 }
 
-function savedAlbum() {
+/** The list kept under `name` in this browser, and how to keep the next one. */
+export function savedList(name) {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('bloodline-album', 1)
     open.onupgradeneeded = () => open.result.createObjectStore('lists')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
       const db = open.result
-      const read = db.transaction('lists').objectStore('lists').get('album')
+      const read = db.transaction('lists').objectStore('lists').get(name)
       read.onerror = () => { db.close(); reject(read.error) }
       read.onsuccess = () => resolve({
-        album: read.result,
-        save(album, fail) {
+        list: read.result,
+        save(list, fail) {
           const tx = db.transaction('lists', 'readwrite')
           tx.onabort = fail
-          tx.objectStore('lists').put(album, 'album')
+          tx.objectStore('lists').put(list, name)
         },
         close: () => db.close(),
       })
@@ -231,7 +232,7 @@ function savedAlbum() {
   })
 }
 
-function play(context, pieces, signal) {
+export function play(context, pieces, signal) {
   signal.throwIfAborted()
   const n = pieces.reduce((count, pair) => count + pair[0].length, 0)
   const buffer = context.createBuffer(2, n, RATE)
@@ -255,33 +256,38 @@ function play(context, pieces, signal) {
   })
 }
 
+/** The look of a panel with a list of songs. `name` is `album` or `mix`. */
+export function panelStyle(name) {
+  const panel = `#${name}-panel`
+  return `
+  ${panel} { zoom:var(--size,1); width:min(930px,94vw); color:var(--text); background:var(--field);
+    border:1px solid var(--detail-rule); font:13px/1.5 system-ui,sans-serif; padding:16px }
+  ${panel}::backdrop { background:#16161650 }
+  ${panel} h2 { margin:0 auto 0 0; font-size:17px }
+  ${panel} :is(input,select,button) { color:inherit; background:var(--white); font:inherit;
+    padding:4px 7px; border:1px solid var(--button-edge); max-width:100%; box-sizing:border-box }
+  ${panel} button { background:var(--button); cursor:pointer }
+  ${panel} button:hover { background:var(--button-hover) }
+  ${panel} button:disabled { opacity:.5; cursor:default }
+  ${panel} :focus-visible { outline:2px solid var(--on-ink); outline-offset:1px }
+  ${panel} .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 }
+  ${panel} fieldset { border:0; padding:0; margin:0; min-width:0 }
+  ${panel} table { width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:left }
+  ${panel} td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
+  ${panel} input[type=number] { width:76px }
+  ${panel} input[type=file] { width:215px }
+  ${panel} #${name}-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
+  ${panel} input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
+  ${panel} output { flex:1 }`
+}
+
 export async function openAlbum(host) {
   if (document.getElementById('album-panel')) return
   const panel = document.createElement('dialog')
   panel.id = 'album-panel'
   panel.setAttribute('aria-labelledby', 'album-title')
   panel.innerHTML = `
-    <style>
-      #album-panel { zoom:var(--size,1); width:min(930px,94vw); color:var(--text); background:var(--field);
-        border:1px solid var(--detail-rule); font:13px/1.5 system-ui,sans-serif; padding:16px }
-      #album-panel::backdrop { background:#16161650 }
-      #album-panel h2 { margin:0 auto 0 0; font-size:17px }
-      #album-panel :is(input,select,button) { color:inherit; background:var(--white); font:inherit;
-        padding:4px 7px; border:1px solid var(--button-edge); max-width:100%; box-sizing:border-box }
-      #album-panel button { background:var(--button); cursor:pointer }
-      #album-panel button:hover { background:var(--button-hover) }
-      #album-panel button:disabled { opacity:.5; cursor:default }
-      #album-panel :focus-visible { outline:2px solid var(--on-ink); outline-offset:1px }
-      #album-panel .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 }
-      #album-panel fieldset { border:0; padding:0; margin:0; min-width:0 }
-      #album-panel table { width:100%; font-variant-numeric:tabular-nums; white-space:nowrap; text-align:left }
-      #album-panel td { padding:5px 2px; border-top:1px solid var(--detail-rule) }
-      #album-panel input[type=number] { width:76px }
-      #album-panel input[type=file] { width:215px }
-      #album-panel #album-save:not(:disabled) { background:var(--on); color:var(--white-ink) }
-      #album-panel input[type=checkbox] { width:24px; height:24px; margin:0; vertical-align:middle }
-      #album-panel output { flex:1 }
-    </style>
+    <style>${panelStyle('album')}</style>
     <header class="row"><h2 id="album-title">Put together an album</h2><button id="close">Close</button></header>
     <fieldset disabled>
       <div class="row">
@@ -321,9 +327,9 @@ export async function openAlbum(host) {
   document.body.append(panel)
   panel.showModal()
   const warn = () => { find('warning').textContent = 'The list could not be kept. Check storage space before closing.' }
-  try { saved = await savedAlbum() } catch { warn() }
+  try { saved = await savedList('album') } catch { warn() }
   if (!panel.open) return saved?.close()
-  const album = saved?.album ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
+  const album = saved?.list ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
   const tracks = album.tracks
   const body = panel.querySelector('tbody')
   const songs = find('songs')
