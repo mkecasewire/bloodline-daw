@@ -164,6 +164,10 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
+  alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
+  a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
+
 - **Keep drum machines in time from every browser.** MIDI clock now also runs in Chrome and Edge. While the song follows another machine, its
   loop is off and comes back by itself. [Preferences: Sync](app) Read more in [Synths and drum machines on your desk](hardware.md).
 - **Hit small buttons with a finger.** On a tablet, a finger beside a small button, a close mark, a point of automation or the end of a clip

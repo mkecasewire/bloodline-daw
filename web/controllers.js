@@ -1,5 +1,8 @@
 // Web MIDI for learnable controls and Mackie Control surfaces. No project state lives here.
 import { lampsOf, lampValue, outputOf, padGrid, taughtGrid } from './pads.js'
+import { bankStep, findSurfacePairs, nextVpotMode, visibleTracks, vpotKey } from './surface.js'
+
+export { findSurfacePairs }
 
 const clamp = (value) => Math.max(0, Math.min(1, value))
 const realtime = {
@@ -102,6 +105,7 @@ export async function connectControllers(program, {
     controls.disconnect(id)
   }
 
+  const surfaceCfg = new Map(surfaces.map((s) => [s.input, s]))
   function updatePorts() {
     for (const [id, { input }] of ports) {
       if (access.inputs.get(id) !== input || input.state === 'disconnected') detach(id)
@@ -109,8 +113,9 @@ export async function connectControllers(program, {
     for (const [id, input] of access.inputs) {
       if (input.state === 'disconnected') continue
       if (!ports.has(id)) {
+        const cfg = surfaceCfg.get(id)
         const feedback = pairs.has(id) ? midiOutput(clock, access.sysexEnabled !== false) : null
-        const surface = feedback && mackie(program, feedback)
+        const surface = feedback && mackie(program, feedback, cfg)
         ports.set(id, { input, feedback, surface, lamps: { out: midiOutput(clock, false), off: new Map(), used: false } })
         input.onmidimessage = ({ data }) => {
           if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || !(data[2] < 128)) return
@@ -407,17 +412,28 @@ function stripName(name) {
   return text.padEnd(7)
 }
 
-function mackie(program, feedback) {
+function mackie(program, feedback, cfg = {}) {
+  const offset = Math.max(0, Math.floor(Number(cfg?.offset) || 0))
+  const step = Math.max(8, Math.floor(Number(cfg?.step) || bankStep(1)))
   let bank = 0
   let requested = 0
+  let vpotMode = 'pan'
   const held = new Map()
-  const track = (i) => bank + i < program.get('tracks') ? `track.${bank + i}.` : null
+  const shown = () => visibleTracks(program)
+  const track = (i) => {
+    const list = shown()
+    const pos = bank + offset + i
+    return pos < list.length ? `track.${list[pos]}.` : null
+  }
   function gain(i) {
     const prefix = i === 8 ? 'master.' : track(i)
     const key = prefix && prefix + 'gain'
     return key && Number.isFinite(program.get(key)) ? key : null
   }
-  const lastBank = () => Math.max(0, Math.floor((program.get('tracks') - 1) / 8) * 8)
+  const lastBank = () => {
+    const total = shown().length
+    return Math.max(0, Math.floor((total - 1) / step) * step)
+  }
 
   function touch(i, down) {
     if (down === held.has(i)) return
@@ -447,8 +463,8 @@ function mackie(program, feedback) {
       if (!delta) return
       if (a === 0x3c) program.press('jog', delta)
       if (a >= 0x10 && a <= 0x17 && track(a - 0x10)) {
-        const key = track(a - 0x10) + 'pan'
-        const current = program.get(key)
+        const key = vpotKey(track(a - 0x10), vpotMode)
+        const current = key && program.get(key)
         if (!Number.isFinite(current)) return
         const next = clamp(current + delta / 127)
         if (next !== current) edit(program, key, next)
@@ -459,8 +475,15 @@ function mackie(program, feedback) {
       if (!down) return
       if (a < 32 && track(a % 8)) program.press(track(a % 8) + stripButtons[a >> 3])
       if (transport.has(a)) program.press(transport.get(a))
+      if (a === 0x28) {
+        vpotMode = 'pan'
+        refresh()
+      } else if (a === 0x29) {
+        vpotMode = nextVpotMode(vpotMode, program.get('sends') ?? 0)
+        refresh()
+      }
       if (a === 0x2e || a === 0x2f) {
-        requested = Math.max(0, Math.min(lastBank(), requested + (a === 0x2e ? -8 : 8)))
+        requested = Math.max(0, Math.min(lastBank(), requested + (a === 0x2e ? -step : step)))
         refresh()
       }
     }
@@ -479,6 +502,8 @@ function mackie(program, feedback) {
     requested = Math.min(requested, lastBank())
     if (!held.size) bank = requested
     for (const [note, command] of transport) lamp(note, program.get(command))
+    lamp(0x28, vpotMode === 'pan')
+    lamp(0x29, vpotMode.startsWith('send.'))
     for (let i = 0; i <= 8; i++) {
       if (held.has(i)) continue
       const key = gain(i)
@@ -491,7 +516,9 @@ function mackie(program, feedback) {
       const prefix = track(i)
       const read = (field) => prefix && program.get(prefix + field)
       stripButtons.forEach((button, row) => lamp(row * 8 + i, read(button)))
-      const ring = prefix ? 0x11 + Math.round(clamp(read('pan') ?? 0.5) * 10) : 0
+      const key = vpotKey(prefix, vpotMode)
+      const value = key ? program.get(key) : undefined
+      const ring = prefix ? 0x11 + Math.round(clamp(value ?? (vpotMode === 'pan' ? 0.5 : 0)) * 10) : 0
       feedback.set(`pan${i}`, [0xb0, 0x30 + i, ring])
       display(`mode${i}`, 0x20, i, 5) // Signal LED and LCD meter on the lower line.
       feedback.set(`meter${i}`, [0xd0, i * 16 + Math.round(clamp(read('meter') ?? 0) * 12)])
