@@ -58,6 +58,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | R | Start or stop a take on the armed tracks. If none is armed, open the [recording panel](recording.md). |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
+| Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
@@ -65,7 +66,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Alt+Shift+`,` or Alt+Shift+`.` | Go to the previous or next cut in the video. |
-| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
+| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel, and go back to the button that opened it. |
 
 ## Edit the arrangement
 

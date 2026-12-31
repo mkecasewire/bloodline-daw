@@ -100,6 +100,7 @@ async function playerWith(decode = () => ({ duration: 300 }), parts = [], lines 
     createBufferSource() { return { connect() {}, start(at, from) { starts.push(from) }, stop() {} } }
   }
   runInNewContext(html.split('<script>')[1].split('</script>')[0], {
+    getComputedStyle: () => ({ getPropertyValue() {} }), matchMedia: () => ({ addEventListener() {} }),
     document, AudioContext, atob: x => x, requestAnimationFrame() {}, cancelAnimationFrame() {},
   })
   const words = () => shown.map((el) => el.children.length ? el.children.map((x) => x.textContent ?? x) : el.textContent)

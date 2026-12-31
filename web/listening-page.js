@@ -87,25 +87,29 @@ export function listeningFile(data) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Listen</title>
 <style>
+/* The colours of app/theme.blood and app/themes.blood. The page follows the computer of whoever listens. */
+:root{color-scheme:light;--base:#c8c9ca;--field:#edeeee;--white:#ffffff;--button:#dcddde;--button-edge:#8e9092;--text:#161616;--soft-rule:#a4a6a8;--on:#2457a6;--on-edge:#173b73;--link:#1f4c94;--off-text:#6b6d6f;--outline:#111111;--white-ink:#ffffff;--on-ink:#2457a6}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--base:#262728;--field:#1d1e1f;--white:#131415;--button:#3b3d3f;--button-edge:#74777a;--text:#e8e9ea;--soft-rule:#45474a;--on:#2f62b5;--on-edge:#86aeeb;--link:#93bbf3;--off-text:#8d9093;--outline:#f4f4f4;--white-ink:#ffffff;--on-ink:#93bbf3}}
+@media (prefers-contrast:more){:root{color-scheme:dark;--base:#000000;--field:#000000;--white:#000000;--button:#333333;--button-edge:#ffffff;--text:#ffffff;--soft-rule:#8c8c8c;--on:#0a4b9e;--on-edge:#9ccbff;--link:#9ccbff;--off-text:#bfbfbf;--outline:#ffffff;--white-ink:#ffffff;--on-ink:#9ccbff}}
 *{box-sizing:border-box}
-body{margin:auto;padding:clamp(16px,5vw,52px);max-width:840px;font:16px/1.5 system-ui,sans-serif;color:#202c35;background:#faf9f5;overflow-wrap:anywhere}
+body{margin:auto;padding:clamp(16px,5vw,52px);max-width:840px;font:16px/1.5 system-ui,sans-serif;color:var(--text);background:var(--base);overflow-wrap:anywhere}
 h1{font-size:clamp(26px,6vw,48px);line-height:1.12;margin:.3em 0 .7em}
-small{font-weight:650;letter-spacing:.1em;color:#326354}
-button,input,textarea{font:inherit;min-height:44px;padding:8px 12px;border:1px solid #b6c1bf;border-radius:7px;background:white;color:inherit;max-width:100%}
+small{font-weight:650;letter-spacing:.1em;color:var(--on-ink)}
+button,input,textarea{font:inherit;min-height:44px;padding:8px 12px;border:1px solid var(--button-edge);border-radius:7px;background:var(--button);color:inherit;max-width:100%}
 button{cursor:pointer}button:disabled{opacity:.6}
-#play,#add{background:#185c4b;color:white;border:none;min-width:90px}
-input[type=range]{padding:0;accent-color:#185c4b;flex:1;min-width:80px}
-input[type=text],textarea:not([hidden]){width:100%;display:block;margin-bottom:12px}
+#play,#add{background:var(--on);color:var(--white-ink);border-color:var(--on-edge);min-width:90px}
+input[type=range]{padding:0;accent-color:var(--on-ink);flex:1;min-width:80px}
+input[type=text],textarea:not([hidden]){width:100%;display:block;margin-bottom:12px;background:var(--white)}
 label{display:block;margin-top:10px}
 .row,#parts{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 #parts{margin:12px 0}#parts button{font-size:14px}
 #time{font-variant-numeric:tabular-nums}
-#wave{height:116px;background:#e4ede9;position:relative;border-radius:8px;overflow:hidden;margin-bottom:12px}
+#wave{height:116px;background:var(--field);position:relative;border-radius:8px;overflow:hidden;margin-bottom:12px}
 canvas,#seek{position:absolute;inset:0;width:100%;height:100%;margin:0}
 #seek{opacity:0;cursor:crosshair}
-#wave:focus-within{outline:3px solid #185c4b}
+#wave:focus-within{outline:3px solid var(--on-ink)}
 #groups label{justify-content:space-between}#groups input{flex:0 1 48%}
-form{border-top:1px solid #c7cfcc;margin-top:24px;padding-top:8px}
+form{border-top:1px solid var(--soft-rule);margin-top:24px;padding-top:8px}
 #words{font-size:clamp(20px,4.5vw,30px);line-height:1.3;min-height:4.4em;margin:16px 0;text-align:center}#words p{margin:0 0 .3em}
 #words mark{background:none;color:#12715a}#words small{font-weight:400;letter-spacing:0;color:#52606a;font-size:.7em}
 #credits{margin-top:20px}#credits p{margin:2px 0}
@@ -182,12 +186,14 @@ function player() {
     get('#at').textContent = clock(position)
     if (lines?.length) sing()
     const cursor = position / seconds * canvas.width
+    const look = getComputedStyle(document.documentElement)
+    const [played, rest, line] = ['--link', '--off-text', '--outline'].map(name => look.getPropertyValue(name))
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     for (const [x, peak] of peaks.entries()) {
-      ctx.fillStyle = x <= cursor ? '#185c4b' : '#81a699'
+      ctx.fillStyle = x <= cursor ? played : rest
       ctx.fillRect(x, 100 - peak, 1, Math.max(1, peak * 2))
     }
-    ctx.fillStyle = '#182d35'
+    ctx.fillStyle = line
     ctx.fillRect(cursor, 0, 3, 200)
     if (playing && position >= seconds) pause()
     if (playing) frame = requestAnimationFrame(draw)
@@ -353,6 +359,9 @@ function player() {
       manual.select()
       status.textContent = 'Copy the selected text and send it back.'
     }
+  }
+  for (const query of ['(prefers-color-scheme:dark)', '(prefers-contrast:more)']) {
+    matchMedia(query).addEventListener('change', () => { if (!playing) draw() })
   }
   draw()
 }

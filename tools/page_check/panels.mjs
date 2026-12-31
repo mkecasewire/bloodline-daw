@@ -57,6 +57,19 @@ const settingsFile = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
+// The tracks of a friend with parts, lyrics and a chord, dropped on the page.
+const friendsTracks = `(async () => {
+  const { pack, TRACKS_ENTRY } = await import('./bundle.js')
+  const track = (id, name, kind, group) => ({ id, name, colour: id, gain: 1, pan: 0, mute: false, solo: false, kind, group, sends: [], instrument: null, effects: [], lanes: [], motions: [], macros: [], delay: 0, frozen: null })
+  const project = { name: 'Night walk', bpm: 90, beats_per_bar: 4, loop_on: false, loop_start: 0, loop_end: 16, metronome: false, master_gain: 1, next_id: 20, clips: [],
+    tracks: [track(1, 'Band', 1, 0), track(2, 'Keys', 0, 1), track(3, 'Voice', 0, 0)], key: { tonic: 9, scale: 1 },
+    markers: [{ id: 10, beat: 0, name: 'Verse', colour: 1 }], lyrics: [{ text: 'Walking home', beat: 2 }], chords: [{ beat: 0, length: 4, root: 9, kind: 1, bass: 9 }] }
+  const json = new TextEncoder().encode(JSON.stringify({ version: 131, project, samples: [] }))
+  const dt = new DataTransfer()
+  dt.items.add(new File([await pack(TRACKS_ENTRY, json, new Map())], 'Night walk.bloodtracks'))
+  dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+})()`
+
 // A game controller that holds a chord, bends it and moves a setting, and a second one, which this computer lacks.
 const heldController = `navigator.getGamepads = () => [0, 1].map((index) => ({
   index, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
@@ -153,6 +166,8 @@ export const PANELS = [
   { name: 'game controller held', open: [notes, 'Play with a game controller', { click: 'Shoulders play chords' }, { run: heldController + ";dispatchEvent(new Event('gamepadconnected'))" }],
     // Its stick moved a setting. With a changed sound, each later choice of an instrument would only ask first.
     after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller', undo] },
+  panel('wait for sound', 'Wait for sound…'),
+  panel('menu of record', { menu: 'Record' }),
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   { name: 'drum steps in 7/8', open: ['Time signature: 7/8', 'Drum steps', stepsFilled, { click: 'Stop loop' }], after: [undo] },
@@ -214,6 +229,7 @@ export const PANELS = [
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
+  panel('copy for somebody else', 'Save a copy for somebody else…', { click: 'Leave out what cannot be heard' }),
   panel('credits', 'Credits: who wrote, played and sang…', { click: 'Add the tracks' }),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),
@@ -327,6 +343,7 @@ export const PANELS = [
   { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
   { name: 'preview of sheet music', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.musicxml', import.meta.url)) }], after: [] },
   { name: 'words of a karaoke file', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }, { drop: fileURLToPath(new URL('../fuzz/sample.kar', import.meta.url)) }], after: ['Lyrics: Show or hide the lane', undo] },
+  { name: 'tracks of a friend', open: ['Name this part', { press: 'Enter' }, { run: friendsTracks }], after: [undo] },
   { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
@@ -367,7 +384,7 @@ export const PANELS = [
   { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
   { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
-  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
+  { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'Noise remover, follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
 ]

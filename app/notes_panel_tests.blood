@@ -66,7 +66,7 @@ test "notes are written, moved, taken back and found again" {
     assert r.m.notes.is_none() && r.m.picked.len() == 1
     r.key(0, ENTER)
     assert r.m.notes.is_some()
-    r.pick("Close")
+    r.pick("Close the notes")
     assert r.m.notes.is_none()
     r.twice(lane(6.0, 0.0))
     assert r.m.notes is .Some(n) && n.roll.list.len() == 2
