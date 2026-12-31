@@ -58,7 +58,11 @@ project first, so that one folder is enough.
 | Racks | One chain: its devices, in place. Several chains: see below |
 | Macros | A macro, if all that it moves came across, up to eight for a track. Otherwise what it sets and automates, on the devices themselves |
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
-| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
+| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Echo | The closest effect, with its settings. Echo uses Delay |
+| Auto Filter and Auto Pan | Filter and Tremolo and pan, with the LFO speed in Hz or the nearest length in beats. The filter follows the sound of its own track |
+| Drum Buss and Overdrive | Drum bus and Distortion. Check drive, boom decay and compression by ear |
+| Frequency Shifter and Grain Delay | Shifter and Grain cloud. The grain delay time uses the opening tempo |
+| Resonators and Vinyl Distortion | Resonators with five notes, and Worn tape and vinyl. The stronger vinyl band colours the whole sound |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
