@@ -1,0 +1,10 @@
+namespace catalog
+
+test "the sounds of the string section fit its settings and have names of their own" {
+    for k in 0..SECTION_SOUNDS.len() {
+        let sound = SECTION_SOUNDS[k]
+        for i in 0..SECTION_PARAMS.len() { assert SECTION_PARAMS[i].accepts(sound.values[i]) }
+        for other in 0..k { assert SECTION_SOUNDS[other].name != sound.name }
+    }
+    assert SECTION_SOUNDS[0].values.to_vec() == [p.default for p in SECTION_PARAMS]
+}

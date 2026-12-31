@@ -61,7 +61,10 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         VECTOR => if index.to_u64() < IN_VECTOR.len() { placed(IN_VECTOR, index) } else { placed(IN_VECTOR_MORE, index - IN_VECTOR.len().to_u32()) }
         EKEYS => if index < preset_count(EKEYS) { "Keys" } else { "" }
         PIANOFORTE => if index < preset_count(PIANOFORTE) { "Keys" } else { "" }
+        BASSGUITAR => if index < preset_count(BASSGUITAR) { "Bass" } else { "" }
+        PIPES => if index < preset_count(PIPES) { "Keys" } else { "" }
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
+        STRINGS_SECTION => if index == 3 { "Pluck" } else if index < preset_count(STRINGS_SECTION) { "Strings" } else { "" }
         KICK => kick_group(index)
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
         _ => synthin_group(kind, index)

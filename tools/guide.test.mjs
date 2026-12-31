@@ -125,6 +125,26 @@ test('the search with Ctrl+K knows every question on its page, in the same order
   for (const [, name] of page.matchAll(/(?:[Rr]ead|see) "([^"]+)"/g)) assert.ok(headings.includes(name), name)
 })
 
+test('Ctrl+K and links in the guide open the same definitions, each with a way into the app', (t) => {
+  const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
+  const page = read('docs/guide/words.md')
+  const entries = page.split(/^## /m).slice(1)
+  const titles = entries.map(entry => entry.split('\n')[0])
+  const app = read('app/words.blood').match(/GUIDE_WORDS: [^=]+= \[([^\]]+)/)[1]
+  assert.deepEqual(Array.from(app.matchAll(/"([^"]+)"/g), m => m[1]), titles)
+  for (const entry of entries) assert.match(entry, /\]\(app\)/)
+  const { guide, build } = site(t)
+  writeFileSync(join(guide, 'words.md'), page)
+  const index = join(guide, 'README.md')
+  writeFileSync(index, '# Test\n\n[A bus](words.md#bus) and [rate](words.md#sample-rate)')
+  const html = build()
+  for (const [label, title] of [['A bus', 'Bus'], ['rate', 'Sample rate']]) {
+    assert.ok(html.includes(`<a href="#guide-words" data-heading="${titles.indexOf(title) + 1}">${label}</a>`))
+  }
+  writeFileSync(index, '# Test\n\n[Wrong](words.md#missing)')
+  assert.throws(build, /README\.md.*words\.md#missing/)
+})
+
 test('wrapped text, lists, tables and links use known elements with escaped contents', (t) => {
   const { guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), [

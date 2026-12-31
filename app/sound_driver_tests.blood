@@ -1,0 +1,67 @@
+namespace app
+
+// The page with two drivers, of which the first is chosen: 128 frames at 48 kHz, four outputs and a window.
+priv fn driver_rig(late: u32, margin: u32) -> Rig {
+    let r = Rig.new()
+    r.m.driver = SoundDriver { names: ["Made-up interface", "Other"], chosen: 1, words: "", running: .Some(RunningDriver {
+        rate: 48000, buffer: 128, into: 180, out: 196, margin, late, pair: 1, has_window: true, listening: true
+        rates: [44100, 48000, 96000], buffers: [64, 128, 256], pairs: ["Out 1, Out 2", "Out 3, Out 4"]
+    }) }
+    r.m.menu = .Preferences { page: .Audio }
+    r.redraw()
+    r
+}
+
+priv fn driver_page_says(r: Rig, text: str) -> bool { painted_text(r).contains(text) }
+
+test "a driver is chosen by its name, and its rate, buffer and outputs with a press" {
+    let r = driver_rig(0, 384)
+    for (name, wanted) in [("ASIO driver: Other", (460u32, 2.0f64)), ("The browser’s output", (460, 0.0)), ("96", (461, 2.0)), ("64", (461, 1000.0)), ("1 + 2", (461, 2000.0)), ("Driver’s window…", (462, 0.0)), ("Play a test tone", (463, 0.0))] {
+        r.press_button(name)
+        assert r.m.effects.view_of().any({ e => e == wanted }) && r.m.menu == (Menu.Preferences { page: .Audio })
+    }
+}
+
+test "the page says how long the sound takes and what late blocks mean" {
+    let r = driver_rig(0, 384)
+    // 384 and 196 frames, and 180 more from an input.
+    assert driver_page_says(r, "From a key to your ear: about 12 ms") && driver_page_says(r, "From an input to your ear: about 16 ms") && driver_page_says(r, "Out 3, Out 4")
+    assert !driver_page_says(r, "came late")
+    r = driver_rig(3, 512)
+    assert driver_page_says(r, "3 blocks of sound came late. The margin is now 11 ms.") && driver_page_says(r, "A larger buffer helps") && !driver_page_says(r, "The song stops")
+    r.m.clock.playing = true
+    r.redraw()
+    assert driver_page_says(r, "The song stops when you change")
+}
+
+test "without a driver one sentence says what it needs, and one that does not play says why" {
+    let r = driver_rig(0, 384)
+    r.m.driver = SoundDriver { words: "An ASIO driver needs Windows." }
+    r.redraw()
+    assert driver_page_says(r, "An ASIO driver needs Windows.") && !driver_page_says(r, "The browser’s output")
+    r.m.driver = SoundDriver { names: ["Gone"], chosen: 1, words: "It is not there.\nPress its name to try again." }
+    r.redraw()
+    assert driver_page_says(r, "It is not there.") && driver_page_says(r, "Press its name to try again.") && !driver_page_says(r, "From a key")
+}
+
+test "what the host says of drivers is taken whole or not at all" {
+    let h = open_surface(1440.0, 900.0, false)
+    let good = [48000u32, 128, 180, 196, 384, 0, 0, 1, 1, 3, 44100, 48000, 96000, 64, 128, 256]
+    assert !app_drivers(h, 2, std.bytes.of_str("One"), []) && !app_drivers(h, 0, [255u8], []) && !app_drivers(0, 0, [], [])
+    assert !app_driver_runs(h, good, [])
+    assert app_drivers(h, 1, std.bytes.of_str("One"), [])
+    let bad = good
+    bad[9] = 9
+    assert !app_driver_runs(h, bad, []) && !app_driver_runs(h, [48000u32], [])
+    bad[9] = 3
+    bad[0] = 0
+    assert !app_driver_runs(h, bad, []) && app_driver_runs(h, good, std.bytes.of_str("Out 1, Out 2"))
+}
+
+test "below the choice of a driver the page still says why the browser lists no outputs" {
+    let r = driver_rig(0, 384)
+    r.m.prefs.outputs = .Hidden
+    r.m.driver = SoundDriver { names: ["One"] }
+    r.redraw()
+    assert driver_page_says(r, tr(.En, "prefs.audio.hidden_1")) && driver_page_says(r, tr(.En, "prefs.audio.hidden_3"))
+}

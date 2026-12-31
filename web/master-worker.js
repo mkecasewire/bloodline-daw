@@ -77,6 +77,6 @@ globalThis.onmessage = async ({ data }) => {
   } catch (error) {
     // Blood stops with a trap when it gets no more memory, and arrays that do not fit are a RangeError.
     const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError || error.message === 'Out of memory'
-    postMessage({ error: memory ? 'The browser stopped the work, most likely for lack of memory.\nYour song is safe. Close other tabs and try again.' : error.message })
+    postMessage({ error: memory ? 'Bloodline stopped the work, most likely for lack of memory.\nYour song is safe. Close other programs and try again.' : error.message })
   }
 }

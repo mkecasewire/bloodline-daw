@@ -1,0 +1,60 @@
+/// Songs whose bar 1 is not their first bar.
+namespace session
+
+test "bars before the one that is called bar 1 are 0 and -1, and places read back as they are written" {
+    let m = Meter.of([Signature { bar: 0, beats: 4 }, Signature { bar: 3, beats: 6, value: 8 }]).with_one(2)
+    for (beat, text) in [(0.0f64, "-1.1.1"), (5.25, "0.2.2"), (8.0, "1.1.1"), (12.5, "2.2.1"), (15.0, "3.1.1")] {
+        assert position_text(beat, m) == text && parse_position(text, m) == .Some(beat)
+    }
+    assert parse_position("\u{2212}1", m) == .Some(0.0) && parse_position("0", m) == .Some(4.0) && parse_position("-2", m).is_none()
+    assert parse_position("1.-1", m).is_none() && parse_position("1.0", m).is_none()
+    assert m.numbered(1) == .Some(8.0) && m.numbered(-1) == .Some(0.0) && m.numbered(-2).is_none() && m.number(0) == -1
+    // Without it, all is as before.
+    let plain = m.from_start()
+    assert position_text(8.0, plain) == "3.1.1" && parse_position("0", plain).is_none() && parse_position("-1", plain).is_none()
+}
+
+test "bar 1 is saved and undone, and changes neither the signatures nor what is played" {
+    let s = fixture()
+    let (before, material) = (s.project().to_owned(), s.material)
+    assert !s.save().contains("\"one\"") && s.call_bar_one(2) && s.material == material
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.project().beats_per_bar.one() == 2
+    assert copy.project().beats_per_bar.signatures() == before.beats_per_bar.signatures()
+    // Another signature leaves it alone.
+    assert s.set_signature(4, 3) && s.project().beats_per_bar.one() == 2 && s.delete_signature(4) && s.project().beats_per_bar.one() == 2
+    assert s.undo() && s.undo() && s.undo() && s.project() == before
+    assert !s.call_bar_one(std.u32.MAX) && s.project() == before
+    // Short 1/8 bars cannot put bar 1 at or past MAX_BEATS where reopening or typing "1" would fail.
+    let short = Session.new()
+    assert short.put_signature(Signature { bar: 0, beats: 1, value: 8 })
+    let kept = short.project().to_owned()
+    assert !short.call_bar_one(100002) && short.project() == kept
+    assert !short.call_bar_one(100000) && short.project() == kept
+    assert short.call_bar_one(99999)
+    let reopened = Session.new()
+    reopened.load(std.bytes.of_str(short.save()))?
+    assert reopened.project() == short.project() && parse_position("1", reopened.project().beats_per_bar) == .Some(49999.5)
+}
+
+test "bar 1 goes along with the music when time is put in or taken out before it" {
+    let s = fixture()
+    assert s.call_bar_one(2) && s.ripple(.Insert, 0.0, 4.0) && s.project().beats_per_bar.one() == 3
+    assert s.ripple(.Insert, 16.0, 20.0) && s.project().beats_per_bar.one() == 3
+    assert s.ripple(.Remove, 0.0, 8.0) && s.project().beats_per_bar.one() == 1
+    // Taken out itself, it is where the time was.
+    assert s.ripple(.Remove, 0.0, 8.0) && s.project().beats_per_bar.one() == 0
+    // A song that counts from its first bar still does.
+    assert s.ripple(.Insert, 0.0, 4.0) && s.project().beats_per_bar.one() == 0
+}
+
+test "the time of a video begins elsewhere, stays with it, and is refused where no day has it" {
+    let s = fixture()
+    assert !s.set_video_clock(36000.0) && s.set_video("Film.mp4", 1000.0, 8.0) && s.set_video_clock(36000.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && s.move_video(4.0) && s.project().video is .Some(v) && v.clock == .Some(36000.0) && v.start == 4.0
+    for bad in [-1.0f64, 86400.0, std.f64.NAN] { assert !s.set_video_clock(bad) }
+    assert s.undo() && s.undo() && s.project().video is .Some(w) && w.clock.is_none()
+}

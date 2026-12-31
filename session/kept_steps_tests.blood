@@ -99,7 +99,7 @@ test "what had nothing before has nothing again after opening and undoing" {
     let s = fixture()
     s.add_clip(1, 1, 0.0)
     let states: Vec<str> = [s.save()]
-    let edits: [fn(mut Session) -> bool; 8] = [
+    let edits: [fn(mut Session) -> bool; 9] = [
         { mut x => x.set_song_key(.Some(SongKey { tonic: 2, scale: 0 })) }
         { mut x => x.set_side(1, .Some(.A)) }
         { mut x => x.join_tracks([1, 3]) }
@@ -108,6 +108,7 @@ test "what had nothing before has nothing again after opening and undoing" {
         { mut x => x.set_instrument(2, catalog.SYNTH).is_some() }
         { mut x => x.set_layer(3, .Some(Layer { of: 2 })) }
         { mut x => x.keep_mix("Loud").is_some() }
+        { mut x => x.set_sheet(Sheet { letter: true }) }
     ]
     for f in edits { assert f(mut s); states.push(s.save()) }
     let (r, n) = kept_reopen(s)
