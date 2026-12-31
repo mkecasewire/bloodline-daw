@@ -1,0 +1,13 @@
+/// Tests for the words of the earlier versions panel. Its buttons are tested in `app_tests.blood`.
+namespace app;
+
+test "the length of a version with a name is not cut off" {
+    let x = Version { id: 1, time: "12/31/2026, 11:32:03 AM", name: "First mix", tracks: 124, clips: 1250, seconds: 5999.9 }
+    assert version_details(x).ends_with("99:59.9") && text_width(version_details(x)) <= VERSION_TEXT_W
+}
+
+test "the panel says that restoring ends undo" {
+    let r = Rig.new()
+    r.versions(true)
+    assert RESTORE_HINT.starts_with("Restoring ends undo.") && r.controls(RESTORE_HINT).len() == 1
+}
