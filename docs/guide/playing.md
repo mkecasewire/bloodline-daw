@@ -16,6 +16,9 @@ Your notes go through the selected track's instrument, effects and volume contro
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
 
+If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
+
 ## Use the computer keyboard
 
 Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
