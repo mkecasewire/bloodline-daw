@@ -1,0 +1,69 @@
+/// The windows of the plucked strings and of the struck bodies.
+namespace app;
+
+// An app whose first track has this instrument, with its window in front.
+priv fn wood_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    let (w, h) = face_size(kind)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+// The settings whose control, or first choice, is inside the window on one of these pages.
+priv fn wood_found(mut r: Rig, words: [(u32, str)], pages: u64, mut found: [bool]) {
+    let (w, h) = (r.m.w, r.m.h)
+    let kind = if r.m.song.device(edited(r)) is .Some(x) { x.kind } else { 0 }
+    for page in 0..pages {
+        instrument_command(mut r.m, .Page { page })
+        r.redraw()
+        for i in 0..found.len() {
+            let .Some(p) = catalog.param(kind, i.to_u32()) else { continue }
+            let name = p.name.clone()
+            for (index, word) in words { if index.to_u64() == i { name = word.clone() } }
+            for (x, y, cw, ch) in r.controls(name) { if x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h { found[i] = true } }
+        }
+    }
+}
+
+test "every setting of Strings can be reached in its window" {
+    let r = wood_rig(catalog.STRINGS)
+    let found = Vec.filled(catalog.param_count(catalog.STRINGS).to_u64(), false)
+    wood_found(mut r, [(0, "Struck bar")], 1, mut found)
+    assert found.all({ x => x })
+    let text = painted_text(r)
+    for word in ["Hand", "Body", "Plucked here", "Pick-up"] { assert text.contains(word) }
+}
+
+test "every setting of Struck can be reached in its window, and a small picture chooses the body" {
+    let r = wood_rig(catalog.STRUCK)
+    let found = Vec.filled(catalog.param_count(catalog.STRUCK).to_u64(), false)
+    wood_found(mut r, [(catalog.STRK_SHAPE, "Bell"), (catalog.STRK_SHAPE_B, "Bell"), (catalog.STRK_DAMP, "Ring on")], 1, mut found)
+    assert found.all({ x => x })
+    let text = painted_text(r)
+    for word in ["Second body", "Mallet and material", "When the key is let go"] { assert text.contains(word) }
+    let (x, y, w, h) = r.controls("Bell")[0]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.STRK_SHAPE.to_u64()] == 4.0
+}
+
+test "a drag over the strings moves the place of the hand, one of the pick-up that, and a knob its setting" {
+    let r = wood_rig(catalog.STRINGS)
+    let id = edited(r)
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let old = d.params.clone()
+    let before = r.m.song.save()
+    r.drag(0, (700.0, 160.0), (800.0, 160.0))
+    assert r.m.song.device(id) is .Some(a) && a.params[3] > old[3] && a.params[7] == old[7]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    let grip = 20.0 + LONG_FROM + (LONG_TO - LONG_FROM) * old[7]
+    r.drag(0, (grip, 240.0), (grip + 90.0, 240.0))
+    assert r.m.song.device(id) is .Some(b) && b.params[7] > old[7] && b.params[3] == old[3]
+    let (x, y, w, _) = r.control("Ring")
+    r.drag(0, (x + w / 2.0, y + 50.0), (x + w / 2.0, y + 80.0))
+    assert r.m.song.device(id) is .Some(e) && e.params[5] < old[5]
+}

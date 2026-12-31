@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { openAsBlob } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join as path } from 'node:path'
 import { test } from 'node:test'
-import { box, full, m4a, uint, word, zeros } from './encode.js'
+import { box, encode, full, m4a, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile, readFilm } from './film-export.js'
 import { readMovie, writeMovie } from './mp4.js'
@@ -212,6 +212,26 @@ test('more than four gigabytes get long places', async () => {
   assert.equal(bytes.getUint32(at + 28) * 2 ** 32 + bytes.getUint32(at + 32), 4e9 + made.size)
 })
 
+/** An MP3 of our own encoder. */
+async function mp3(frames, value) {
+  globalThis.fetch = async () => new Response(await readFile(new URL('../dist/mp3.wasm', import.meta.url)))
+  const side = Float32Array.from({ length: frames }, (_, i) => value(i))
+  return encode({ blocks: [[side, side]], frames, peak: 0.8 }, 48000, { format: 'mp3', bitrate: 192000, title: 'Rain' })
+}
+
+test('an MP3 goes into an MP4 frame by frame, for browsers that cannot make AAC', async () => {
+  const sound = await mp3(48000 * 2, (i) => 0.5 * Math.sin(i / 20))
+  const made = await make(await movie(100), sound, 0)
+  assert.equal(made.type, 'video/mp4')
+  const { tracks: [{ codec, edits, samples, scale }] } = await readMovie(made, 'soun')
+  assert.deepEqual([codec, scale, edits[0].length], ['mp4a', 48000, 2])
+  const [before, after] = (await Promise.all([sound, made].map((file) => file.arrayBuffer()))).map((bytes) => Buffer.from(bytes))
+  const frames = samples.offsets.map((at, i) => after.subarray(at, at + samples.sizes[i]))
+  // All of the MP3 but its tag and the first frame, which holds no sound.
+  assert.ok(before.subarray(-frames.reduce((sum, { length }) => sum + length, 0)).equals(Buffer.concat(frames)))
+  assert.equal(frames.length, Math.ceil((48000 * 2 + edits[0].start) / 1152))
+})
+
 test('a flash and a click stay together in a real video', async (t) => {
   if (spawnSync('ffmpeg', ['-version']).status !== 0) return t.skip('ffmpeg is not installed')
   const folder = await mkdtemp(path(tmpdir(), 'film-'))
@@ -223,9 +243,10 @@ test('a flash and a click stay together in a real video', async (t) => {
     const { status, stderr } = ffmpeg('-f', 'lavfi', '-i', "color=black:s=64x64:r=25:d=4,drawbox=c=white:t=fill:enable='between(t,1.99,2.1)'",
       '-c:v', 'libx264', '-bf', '3', '-g', '40', '-pix_fmt', 'yuv420p', film)
     if (status !== 0) return t.skip(`ffmpeg cannot make H.264: ${stderr.slice(-200)}`)
-    for (const [codec, name] of [['pcm_s24le', 'sound.wav'], ['aac', 'sound.m4a']]) {
+    for (const [codec, name] of [['pcm_s24le', 'sound.wav'], ['aac', 'sound.m4a'], ['', 'sound.mp3']]) {
       const sound = path(folder, name)
-      ffmpeg('-f', 'lavfi', '-i', "aevalsrc='between(t,0.7,0.72)*0.8*sin(2*PI*1000*t)':s=48000:d=2", '-ac', '2', '-c:a', codec, sound)
+      if (codec) ffmpeg('-f', 'lavfi', '-i', "aevalsrc='between(t,0.7,0.72)*0.8*sin(2*PI*1000*t)':s=48000:d=2", '-ac', '2', '-c:a', codec, sound)
+      else await writeFile(sound, new Uint8Array(await (await mp3(96000, (i) => (i >= 33600 && i < 34560 ? 0.8 * Math.sin(i * Math.PI / 24) : 0))).arrayBuffer()))
       const made = await make(await openAsBlob(film), await openAsBlob(sound), 1.3)
       const out = path(folder, 'out.mov')
       await writeFile(out, new Uint8Array(await made.arrayBuffer()))

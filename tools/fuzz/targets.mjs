@@ -1520,7 +1520,7 @@ function calls(name, modules, seeds) {
         if (length >= 0) it.held += 12 * Math.min(args[length], 2 ** 25)
         const pure = !kinds.some((kind) => kind.startsWith('inout')) || args.every((arg) => !ArrayBuffer.isView(arg) || arg.every(Number.isFinite))
         const result = it.call(call, ...args)
-        if (call === 'parts_length') wanted = result >>> 0
+        if (call === 'parts_length' || call === 'unmix_length') wanted = result >>> 0
         if (HANDLES.has(kinds[0]) && live.get(args[0]) !== kinds[0]) {
           // Nothing but a failure may come back for a handle that was closed, never given or is of another kind.
           check(call in NOT_OPEN ? result === NOT_OPEN[call] : !result || Number(result) === -1, `${call}: takes a handle that is not open`)

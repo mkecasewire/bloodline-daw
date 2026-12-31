@@ -48,6 +48,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
+| `unmix/` | Blood package, builds `unmix.wasm` | the sound around the trained model that splits songs, for `web/unmix.js`; see [the design](design/ai-stems.md) |
 | `beatbox/` | Blood package, used by `listen/` | the hits of beatboxing or taps, sorted into sounds, and their tempo |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -3196,6 +3197,11 @@ offset, length, gain and fades. The host withholds each final chunk until all pa
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
 
+The desktop-only option is available after `app_unmix_state(h, ready, bytes, have, room)` reports the model state.
+Requests 471 and 472 in [the desktop split protocol](design/ai-stems.md) run separately from the import queue.
+Progress below 0.9 may carry two numbers, estimated seconds left and zero. The status bar offers a preview
+when all four parts are ready. Each clip is checked against its snapshot before a result can enter the song.
+
 ## Finding the parts of a recording
 
 **Find its parts…** sends `365` with a clip id, and `366` to stop. `web/find-parts.js` reads `app_parts_job` (the recording, the offset
@@ -3969,12 +3975,13 @@ cut times in file seconds, and the end of the film as the last, through `app_vid
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
-With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
+With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before
 the range and writes an edit list that skips the rest. A picture that is on screen at the start gets the start as its time,
-because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the M4A or
-WAV file that the export made anyway: AAC goes into an MP4, uncompressed sound into a MOV.
+because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the
+file that the export made anyway: AAC or MP3 goes into an MP4, uncompressed sound into a MOV. Firefox plays no uncompressed
+sound in a video, so a browser that cannot make AAC gets MP3.
 
 ## Play waits
 
@@ -4169,6 +4176,8 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   theme: the colours of the theme are not applied in the window. Texts need 4.5 to 1 against their ground, as everywhere.
 - **Parts.** `picture_knob` is a knob from pictures, `picture` any picture; `knob`, `envelope_box`, `filter_box`, `choice_row` and `picture_handle`
   of the panels work too. `at_place` puts a part somewhere.
+  `app/face_parts.blood` has `picture_fader`, `picture_switch` and `lamp` from the pictures, and, drawn, `picture_choice`, `face_screen` and
+  `face_level_meter`.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
 - Host request `470` opens the window with the instrument as its argument.
