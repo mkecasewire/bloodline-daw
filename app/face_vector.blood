@@ -24,9 +24,6 @@ priv fn vector_corner(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u32) 
     let row = k.to_u64()
     let top = 15.0 + 152.0 * row.to_f64()
     let ink = VEC_INKS[row]
-    block(mut v, 14.0, top, 280.0, 144.0, rgb(VEC_PANEL))
-    block(mut v, 14.0, top, 3.0, 144.0, rgb(ink))
-    write(mut v, VEC_LETTERS[row], 34.0, top + 11.0, 34.0, 26.0, ink, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
     let wave = m.value_now(x, catalog.VECTOR_WAVE + k).to_u32()
     if catalog.wave_harmonics(wave, m.value_now(x, catalog.VECTOR_COLOUR + k), 0.0) is .Some(parts) {
         let line = wave_cycle(parts, 100)
@@ -125,6 +122,11 @@ priv fn vector_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, points: [
     }
     v.stack("diamond", ui.Box { w: px(468.0), h: px(430.0) }) { mut v =>
         block(mut v, 0.0, 0.0, 468.0, 430.0, rgb(VEC_GLASS))
+        for k in 0..4u64 {
+            let (left, top) = [(154.0f64, 4.0f64), (344.0, 140.0), (8.0, 140.0), (154.0, 407.0)][k]
+            let name = catalog.vector_wave_name(x.params[catalog.VECTOR_WAVE.to_u64() + k].to_u32())
+            write(mut v, "${VEC_LETTERS[k]}  $name", left, top, if k == 1 || k == 2 { 116.0 } else { 160.0 }, 18.0, VEC_INKS[k], ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, if k == 1 { .Right } else if k == 2 { .Left } else { .Center }))
+        }
         v.canvas_static("scale", ui.Size { w: 468.0, h: 430.0 }, |mut c| {
             let center = vector_xy(0.5, 0.5)
             for k in 0..10u64 { vector_gem(mut c, center, 9.0 + 17.0 * k.to_f64(), 14.0, 0x242044 - 0x020103 * k.to_u32()) }
@@ -142,11 +144,6 @@ priv fn vector_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, points: [
                 vector_gem(mut c, tip, 8.0, 3.0, VEC_INKS[k])
             }
         })
-        for k in 0..4u64 {
-            let (left, top) = [(154.0f64, 4.0f64), (338.0, 175.0), (4.0, 175.0), (154.0, 407.0)][k]
-            let name = catalog.vector_wave_name(x.params[catalog.VECTOR_WAVE.to_u64() + k].to_u32())
-            write(mut v, "${VEC_LETTERS[k]}  $name", left, top, if k == 1 || k == 2 { 126.0 } else { 160.0 }, 18.0, VEC_INKS[k], ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
-        }
         v.canvas_static("motion", ui.Size { w: 468.0, h: 430.0 }, |mut c| {
             if path.len() > 1 {
                 for k in 0..path.len() {
@@ -197,18 +194,19 @@ priv fn vector_coordinates(mut v: ui.View<Msg>, m: Model, x: session.Device, poi
     }
 }
 
-/// Draw the four sources, the path between them and the sound of the mix.
-pub fn draw_vector_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+// The panels and their headings. What the window paints itself shows only if it comes before every knob and picture.
+priv fn vector_case(mut v: ui.View<Msg>) {
     block(mut v, 0.0, 0.0, VECTOR_FACE.0, VECTOR_FACE.1, rgb(VEC_CASE))
-    for k in 0..4u32 { vector_corner(mut v, m, x, k) }
-    let points = vector_points(x)
+    for row in 0..4u64 {
+        let top = 15.0 + 152.0 * row.to_f64()
+        let ink = VEC_INKS[row]
+        block(mut v, 14.0, top, 280.0, 144.0, rgb(VEC_PANEL))
+        block(mut v, 14.0, top, 3.0, 144.0, rgb(ink))
+        write(mut v, VEC_LETTERS[row], 34.0, top + 11.0, 34.0, 26.0, ink, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+    }
     block(mut v, 305.0, 14.0, 470.0, 432.0, rgb(0x51456e))
-    at_place(mut v, 64, 306.0, 15.0) { mut v => vector_glass(mut v, m, x, points) }
     block(mut v, 306.0, 454.0, 468.0, 161.0, rgb(VEC_PANEL))
     block(mut v, 312.0, 540.0, 456.0, 1.0, rgb(0x393756))
-    let travel = ["Path", "Length", "Seconds", "Points"]
-    for k in 0..4u64 { vector_dial(mut v, m, x, catalog.VECTOR_PATH + k.to_u32(), travel[k], 312.0 + k.to_f64() * 114.0, 460.0, 114.0, 40.0) }
-    vector_coordinates(mut v, m, x, points)
     let groups = ["FILTER   /   OUTPUT", "FILTER ENVELOPE", "AMPLITUDE", "CHORUS   /   FILTER", "TOUCH"]
     let places: [f64; 5] = [15.0, 159.0, 275.0, 391.0, 507.0]
     for k in 0..groups.len() {
@@ -217,6 +215,17 @@ pub fn draw_vector_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         write(mut v, groups[k], 800.0, y + 6.0, 174.0, 16.0, VEC_LILAC, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         block(mut v, 949.0, y + 13.0, 103.0, 1.0, rgb(0x534974))
     }
+}
+
+/// Draw the four sources, the path between them and the sound of the mix.
+pub fn draw_vector_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    vector_case(mut v)
+    for k in 0..4u32 { vector_corner(mut v, m, x, k) }
+    let points = vector_points(x)
+    at_place(mut v, 64, 306.0, 15.0) { mut v => vector_glass(mut v, m, x, points) }
+    let travel = ["Path", "Length", "Seconds", "Points"]
+    for k in 0..4u64 { vector_dial(mut v, m, x, catalog.VECTOR_PATH + k.to_u32(), travel[k], 312.0 + k.to_f64() * 114.0, 460.0, 114.0, 40.0) }
+    vector_coordinates(mut v, m, x, points)
     vector_dial(mut v, m, x, catalog.VECTOR_CUTOFF, "Cutoff", 788.0, 40.0, 88.0, 66.0)
     vector_dial(mut v, m, x, catalog.VECTOR_RESONANCE, "Resonance", 882.0, 40.0, 88.0, 66.0)
     vector_dial(mut v, m, x, catalog.VECTOR_LEVEL, "Level", 976.0, 40.0, 88.0, 66.0)

@@ -72,6 +72,7 @@ priv fn drone_display(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let id = x.id
     let over = if m.drag is .Some(d) { d.grab } else { m.hover }
     v.stack("orbits", ui.Box { w: px(332.0), h: px(312.0) }) { mut v =>
+        write(mut v, "DRONE", 138.0, 147.0, 56.0, 18.0, DRONE_GOLD, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
         v.canvas_static("rings", ui.Size { w: 332.0, h: 312.0 }, |mut c| {
             let centre = ui.canvas.Pt.new(166.0, 156.0)
             drone_band(mut c, centre, 152.0, 1.0, 0x344357, 1.0)
@@ -88,7 +89,6 @@ priv fn drone_display(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             drone_band(mut c, centre, 29.0, 1.0, DRONE_GOLD, 0.22)
             sweep(mut c, centre, 29.0, 0.0, m.travel_now(x, catalog.DRONE_LEVEL), 2.0, DRONE_GOLD)
         })
-        write(mut v, "DRONE", 138.0, 147.0, 56.0, 18.0, DRONE_GOLD, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
     }
     // Pick the nearest visible circumference, including the offset of a detuned layer.
     // A drag keeps its original handle even after the pointer crosses another ring.
@@ -150,8 +150,8 @@ pub fn draw_drone_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     drone_section_label(mut v, "LAYERS", 636.0, 24.0, 190.0)
     drone_section_label(mut v, "ENVELOPE", 28.0, 354.0, 190.0)
     drone_section_label(mut v, "PLAYING AND OUTPUT", 455.0, 354.0, 300.0)
-    at_place(mut v, 1, 264.0, 6.0) { mut v => drone_display(mut v, m, x) }
     write(mut v, "Drag a ring up or down to set its level", 254.0, 319.0, 352.0, 16.0, 0xaabbd1, ui.Font.aligned(11.0, 0, .Center))
+    at_place(mut v, 1, 264.0, 6.0) { mut v => drone_display(mut v, m, x) }
     let main: [(u32, str); 4] = [(catalog.DRONE_BRIGHT, "Brightness"), (catalog.DRONE_THREAT, "Threat"), (catalog.DRONE_WANDER, "Wander"), (catalog.DRONE_LEVEL, "Level")]
     for i in 0..4u64 {
         let y = 117.0 + 134.0 * (i / 2).to_f64()

@@ -44,3 +44,27 @@ test "texture faces expose every setting and a knob changes the song in one undo
         }
     }
 }
+
+test "texture faces paint their headings and the names of the sounds" {
+    let words = [
+        (catalog.ADDITIVE, ["HARMONICS", "Drag across the bars"].to_vec())
+        (catalog.VECTOR, ["A  Saw", "B  Brass", "C  Flute", "D  Vowel", "FILTER ENVELOPE", "AMPLITUDE", "TOUCH"].to_vec())
+        (catalog.DRONE, ["CHARACTER", "LAYERS", "DRONE", "Drag a ring"].to_vec())
+    ]
+    for (kind, said) in words {
+        let r = Rig.empty()
+        let track = r.m.song.add_track("Keys") ?? 0
+        let id = r.m.song.set_instrument(track, kind) ?? 0
+        let (w, h) = face_size(kind)
+        r.m.w = w
+        r.m.h = h
+        r.m.face = FaceNow { front: true, device: id }
+        r.m.dock = .Some(Dock { track, device: id, instrument: true })
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        let bytes = Vec.filled(8192, 0u8)
+        let n = r.s.copy_text(mut bytes).to_u64()
+        let shown = std.text.from_utf8_slice(bytes[..n])?
+        for word in said { assert shown.contains(word) }
+    }
+}

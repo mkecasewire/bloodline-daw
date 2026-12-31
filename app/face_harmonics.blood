@@ -79,6 +79,7 @@ priv fn partial_case(mut v: ui.View<Msg>) {
         block(mut v, 23.0 + 5.0 * i, 27.0 - high / 2.0, 3.0, high, rgb(PARTIAL_MINT))
     }
     write(mut v, "HARMONICS", 57.0, 13.0, 168.0, 27.0, PARTIAL_INK, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Drag across the bars to shape the tone", 429.0, 17.0, 260.0, 18.0, 0xadc6d6, ui.Font.sized(12.0, 0))
     for (left, label, ink) in [(696.0f64, "At onset", PARTIAL_MINT), (813.0, "After 1 s", PARTIAL_BLUE)] {
         block(mut v, left, 23.0, 16.0, 6.0, rgb(ink))
         write(mut v, label, left + 24.0, 17.0, 96.0, 18.0, ink, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
@@ -147,7 +148,6 @@ priv fn partial_picture(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             }
         }
     }
-    write(mut v, "Drag across the bars to shape the tone", 429.0, 17.0, 260.0, 18.0, 0xadc6d6, ui.Font.sized(12.0, 0))
     let stamp = mix(mix(id.to_u64(), side), if x.on { 1 } else { 0 })
     for i in 0..5 { stamp = mix(stamp, x.params[catalog.ADDITIVE_BRIGHT_A.to_u64() + side * 5 + i].to_bits()) }
     stamp = mix(stamp, x.params[catalog.ADDITIVE_DAMP.to_u64()].to_bits())
