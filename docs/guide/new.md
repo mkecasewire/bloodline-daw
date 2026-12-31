@@ -33,6 +33,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Tidy up a messy song.** One window lists empty tracks, clips that are never heard, effects that do nothing and more, and suggests names,
   colours and an order for the tracks. What you tick happens at once, and one undo brings it back. [Tidy up…](app)
   Read more in [Coming from Ableton Live](from-ableton.md).
+- **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
+  [Export for Ableton Live…](app) Read about the limits in [Export](export.md).
 - **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the

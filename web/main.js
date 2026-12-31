@@ -83,6 +83,8 @@ import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
+import { abletonArchive } from './ableton-export.js'
+import { liveStems } from './stems.js'
 import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runMixJob } from './mixes.js'
@@ -117,6 +119,7 @@ const EFFECT = {
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
+  exportAbleton: 264,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -1427,6 +1430,7 @@ function perform(effect, argument) {
       const pending = dawprojectSet
       return enqueue(() => buildDawproject(pending))
     }
+    case EFFECT.exportAbleton: return exportAbleton(!!argument)
     case EFFECT.exportDawproject:
       return exportDawproject(argument)
     case EFFECT.chooseSampled:
@@ -2897,6 +2901,32 @@ async function buildDawproject(pending) {
     ui.wake()
   } finally {
     strays.drop(samples)
+  }
+}
+
+async function exportAbleton(withSound) {
+  const controller = new AbortController()
+  const job = { controller }
+  activeExport = job
+  const { signal } = controller
+  try {
+    const plan = withSound && await finishedPlan({ silent: true })
+    const saved = JSON.parse(new TextDecoder().decode(songJson()))
+    const sample = (id) => pluginTracks.sample(id) ?? store.sample(id)
+    const render = withSound && liveStems({
+      module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
+    })
+    const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
+    const { name, blob } = await abletonArchive({ saved, sample, render, signal, progress })
+    signal.throwIfAborted()
+    download(blob, name)
+    sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')
+  } catch (error) {
+    if (signal.aborted) sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    else sendExportState(3, 0, -200, -200, 0, error.message || 'Could not export the Live set.')
+  } finally {
+    if (activeExport === job) activeExport = null
+    ui.wake()
   }
 }
 

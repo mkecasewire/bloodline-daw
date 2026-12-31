@@ -39,6 +39,26 @@ If a part would be too loud, all are turned down by the same amount.
 Choose the main format, then add others beside **Also as**. All come from one mix and arrive in one ZIP.
 If you need only one format, leave **Also as** off and you get a plain file.
 
+## A set for Ableton Live 12
+
+Choose **Ableton Live…** in Export. Unzip the whole download and keep the `Samples/Imported` folder beside the `.als` file.
+The set contains the arrangement, notes, recordings, groups, returns, mix levels, volume, pan and send automation,
+tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
+
+**Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells and note
+expression. Curves become straight lines between points. If a recording is missing, restore it before exporting.
+
+Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
+level line may play louder. Volume and pan automation lanes carry over, but motions you set with
+**Move by itself** do not.
+
+If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
+during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
+for a ZIP of WAV files.
+
+This experimental export has not been tried in Live. Keep your original song.
+
 ## A video with your music
 
 If the song [has a video](files.md), turn on **With the video**. You get one file with the finished music under the picture.
