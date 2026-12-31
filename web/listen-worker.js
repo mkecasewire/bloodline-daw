@@ -1,5 +1,6 @@
 // The worker owns the wasm instance and the output. Only one input piece is in flight.
 import { alloc, CHUNK, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 function rows(words, start, width) {
   const result = []
@@ -81,7 +82,7 @@ let step
 globalThis.onmessage = async ({ data }) => {
   try {
     if (!step) {
-      const response = await fetch(new URL('./listen.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./listen.wasm', import.meta.url))
       if (!response.ok) throw Error('Could not load listen.wasm')
       const x = instantiate(await WebAssembly.compile(await response.arrayBuffer()))
       step = data.kind === 3 ? separate(x, data) : analyse(x, data)

@@ -169,7 +169,7 @@ export function createSyncPanel({
 
   // In seconds as they are heard. MIDI timecode counts time, whatever the tempo does.
   const timePlayer = {
-    delay: () => outputDelay(audio.context()),
+    delay: () => outputDelay(audio.clock()),
     playing: () => !!audio.playhead().playing,
     position: () => audio.playhead().position - timePlayer.delay(),
     rest() {
@@ -310,7 +310,7 @@ export function createSyncPanel({
     activeOutputs = wanted
     sender = saved.timecode
       ? createTimecodeSender({ player: timePlayer, outputs: activeOutputs, rate: saved.rate, start: saved.start, full: midi.sysexEnabled !== false, now })
-      : createMidiSender({ context: audio.context(), player, outputs: activeOutputs })
+      : createMidiSender({ context: audio.clock, player, outputs: activeOutputs })
   }
 
   /** Links the chosen devices. What goes on as it was is left alone unless `anew`, for a new link stops and starts. */

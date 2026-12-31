@@ -8,6 +8,7 @@
 #include <ws2tcpip.h>
 #include <xmmintrin.h>
 #include <algorithm>
+#include <sstream>
 
 const char* const SYSTEM = "Windows";
 
@@ -154,6 +155,22 @@ std::vector<std::string> plugin_paths () {
 	auto paths = VST3::Hosting::Module::getModulePaths ();
 	std::transform (paths.begin (), paths.end (), paths.begin (), native);
 	return paths;
+}
+
+std::vector<std::string> clap_folders () {
+	std::vector<std::string> folders;
+	auto add = [&] (const KNOWNFOLDERID& id, const char* below) {
+		wchar_t* known = nullptr;
+		if (SHGetKnownFolderPath (id, KF_FLAG_DONT_VERIFY, nullptr, &known) == S_OK) folders.push_back (narrow (known) + below);
+		CoTaskMemFree (known);
+	};
+	// `C:\Program Files\Common Files\CLAP`, and one for this user alone.
+	add (FOLDERID_ProgramFilesCommon, "\\CLAP");
+	add (FOLDERID_LocalAppData, "\\Programs\\Common\\CLAP");
+	const wchar_t* more = _wgetenv (L"CLAP_PATH");
+	std::stringstream list (more ? narrow (more) : "");
+	for (std::string folder; std::getline (list, folder, ';');) folders.push_back (native (folder));
+	return folders;
 }
 
 uint64_t changed_at (const std::string& plugin) {

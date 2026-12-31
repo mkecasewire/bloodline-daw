@@ -2,6 +2,7 @@
 // is missing then sounds as if nothing had been stretched.
 import { blend, join, partFrames, wayThrough } from './stretch-loop.js'
 import { breathe } from './wasm.js'
+import { workerFault } from './late.js'
 
 // Seconds of the result from which it is worth hearing the beginning before the end is there.
 const LONG_S = 15
@@ -30,7 +31,7 @@ export function startWorker(question) {
   return {
     step: (channels) => new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.postMessage(channels, channels.map((data) => data.buffer))
     }),
     stop: () => worker.terminate(),
