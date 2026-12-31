@@ -24,6 +24,8 @@ test "every setting of a drum machine's pad can be reached in its window" {
     r.press_button("Layers")
     // The choices of the round robin and of cutting off have the same words.
     assert hit_shows(r, ["Layer 1", "Layer 8", "Choke group", "Soft blend", "From loudness", "Evenly", "8"]) && r.controls("Off").len() == 2 && r.controls("On").len() == 2
+    let text = painted_text(r)
+    for word in ["Kick", "Layers of", "Round robin", "Cutting off"] { assert text.contains(word) }
     r.press_button("8")
     assert r.m.song.device(edited(r)) is .Some(d) && d.params[DRUM_PAD_LAYERS_USED.to_u64()] == 8.0 && hit_shows(r, ["Border between layers 7 and 8"])
     r.press_button("All pads")
@@ -59,6 +61,12 @@ test "every setting of a pad of the drum synth can be reached in its window, and
     let id = edited(r)
     assert hit_shows(r, ["Fall", "Noise", "Snap", "Drive", "Character", "Pan", "Choke group"]) && hit_shows(r, catalog.DRUM_MODELS)
     for name in ["Pitch", "Decay", "Tone", "Level"] { for pad in 0..16u32 { assert [1u32 for c in spoken_controls(r) if c.0.starts_with("$name of ") && c.0.ends_with(", pad ${pad + 1}")].len() == 1 } }
+    // Every strip has its colour, and its numbers have room.
+    for (dark, _) in HIT_STRIP_COLOURS {
+        let ink = rgb(dark)
+        assert r.s.shell.core.fb.quads.any({ q => { let c = std.simd.f16x4.to_array(q.fill); c[0] == ink.r.to_f16() && c[1] == ink.g.to_f16() && c[2] == ink.b.to_f16() } })
+    }
+    assert painted_text(r).contains("−9 st")
     r.click_on(0, "Pad 3")
     let notes = struck(mut r)
     assert notes.len() == 2 && notes[0] > 38.0 * 128.0 && notes[0] < 39.0 * 128.0 && r.m.dock is .Some(d) && d.pad == 2

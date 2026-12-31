@@ -29,6 +29,10 @@ pub fn draw_drum_synth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         hit_box(mut v, left + 1.0, HIT_STRIP_TOP, HIT_STRIP_W - 4.0, HIT_STRIP_H, 6.0, rgb(dark))
         hit_box(mut v, left + 6.0, HIT_STRIP_TOP + 5.0, HIT_STRIP_W - 14.0, 6.0, 3.0, if shown { rgb(0xffffff) } else { rgb(bright) })
         if shown { hit_box(mut v, left + 1.0, HIT_STRIP_TOP, HIT_STRIP_W - 4.0, 72.0, 6.0, rgb(bright).with_alpha(0.45)) }
+    }
+    for pad in 0..catalog.DRUM_PADS {
+        let left = 18.0 + HIT_STRIP_W * pad.to_f64()
+        let shown = lit[pad.to_u64()]
         at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left + 1.5, HIT_STRIP_TOP + 16.0) { mut v => hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], shown, 52.0, 0) { _ => () } }
         let first = pad * catalog.SYNTH_PAD_PARAMS
         let of = " of ${names[pad.to_u64()]}, pad ${pad + 1}"
@@ -43,7 +47,7 @@ pub fn draw_drum_synth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn drum_synth_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, name: str) {
     let first = d.pad * catalog.SYNTH_PAD_PARAMS
     hit_panel(mut v, 18.0, 458.0, 944.0, 134.0, "Pad ${d.pad + 1} \u{b7} $name")
-    hit_box(mut v, 18.0, 458.0, 5.0, 134.0, 2.5, rgb(HIT_STRIP_COLOURS[d.pad.to_u64()].1))
+    hit_sheet(mut v, 18.0, 459.0, 5.0, 132.0) { mut v => hit_box(mut v, 0.0, 0.0, 5.0, 132.0, 2.5, rgb(HIT_STRIP_COLOURS[d.pad.to_u64()].1)) }
     let index = first + catalog.PAD_MODEL
     let now = m.value_now(x, index)
     for i in 0..catalog.DRUM_MODELS.len() {

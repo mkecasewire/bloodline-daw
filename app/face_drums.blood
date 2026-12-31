@@ -75,7 +75,7 @@ priv fn drums_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, 
         let plays = if layer >= used { "not in use" } else if turns { "in turn" } else { "velocity $low to $high" }
         let left = 480.0 + 59.0 * layer.to_f64()
         hit_button(mut v, 12 + layer.to_u64(), "Layer ${layer + 1}", d.layer == layer, left, 70.0, 56.0, Msg.Instrument { msg: .Layer { layer } }, "$plays${if empty { ", no recording" } else { "" }}")
-        write(mut v, if layer >= used { "\u{2013}" } else if turns { "in turn" } else { "$low\u{2013}$high" }, left, 100.0, 56.0, 15.0, if layer < used { HIT_INK } else { HIT_DIM }, ui.Font.aligned(11.0, 0, .Center))
+        hit_say(mut v, if layer >= used { "\u{2013}" } else if turns { "in turn" } else { "$low\u{2013}$high" }, left, 100.0, 56.0, if layer < used { HIT_INK } else { HIT_DIM }, ui.Font.aligned(11.0, 0, .Center))
     }
     // It has its own room for the layers above the strengths.
     at_place(mut v, 21, 480.0, 122.0 - LAYERS_H) { mut v => v.stack("strengths", ui.Box { w: px(472.0), h: px(LAYERS_H + BORDERS_H) }) { mut v => layer_borders(mut v, m, d, x, 472.0) } }
@@ -83,15 +83,15 @@ priv fn drums_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, 
     hit_button(mut v, 22, "Soft blend", blend, 480.0, 152.0, 110.0, Msg.Drum { msg: .Blend { on: !blend } }, "Layers sound together where they meet")
     hit_button(mut v, 23, "From loudness", false, 596.0, 152.0, 110.0, Msg.Drum { msg: .ByLoudness }, "")
     hit_button(mut v, 24, "Evenly", false, 712.0, 152.0, 110.0, Msg.Drum { msg: .Evenly }, "")
-    write(mut v, "Layers in use", 482.0, 200.0, 90.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_say(mut v, "Layers in use", 482.0, 200.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
     hit_choice(mut v, m, x, first + DRUM_PAD_LAYERS_USED, ["${i + 1}" for i in 0..8], 584.0, 194.0, 368.0)
-    write(mut v, "Round robin", 482.0, 238.0, 90.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_say(mut v, "Round robin", 482.0, 238.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
     hit_choice(mut v, m, x, first + DRUM_PAD_TURNS, ["Off", "On"], 584.0, 232.0, 120.0)
     hit_button(mut v, 25, "Choose file", false, 584.0, 270.0, 120.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
     hit_panel(mut v, HIT_SIDE, 320.0, HIT_SIDE_W, 164.0, "Cutting off")
     hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_CHOKE, "Choke group")], 490.0, 348.0, 110.0, 66.0)
-    write(mut v, "Pads with the same number cut each other off.", 616.0, 366.0, 330.0, 15.0, HIT_DIM, ui.Font.sized(11.0, 0))
-    write(mut v, "Cut previous", 616.0, 404.0, 90.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_say(mut v, "Pads with the same number cut each other off.", 616.0, 366.0, 330.0, HIT_DIM, ui.Font.sized(11.0, 0))
+    hit_say(mut v, "Cut previous", 616.0, 404.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
     hit_choice(mut v, m, x, first + DRUM_PAD_CUT, ["Off", "On"], 704.0, 398.0, 120.0)
 }
 
@@ -101,7 +101,7 @@ priv fn drums_mixer(mut v: ui.View<Msg>, m: Model, x: session.Device, names: Vec
     for pad in 0..catalog.DRUM_PADS {
         let (left, top) = (480.0 + 118.0 * (pad % 4).to_f64(), 52.0 + 106.0 * (pad / 4).to_f64())
         let name = names[pad.to_u64()]
-        write(mut v, name, left, top, 118.0, 15.0, HIT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        hit_say(mut v, name, left, top, 118.0, HIT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         hit_knobs(mut v, m, x, pad * catalog.PAD_PARAMS, " of $name, pad ${pad + 1}", [(DRUM_PAD_LEVEL, "Level"), (DRUM_PAD_PAN, "Pan")], left, top + 18.0, 59.0, 42.0)
     }
 }
@@ -129,8 +129,11 @@ priv fn hit_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad: 
             }
         })
         if kit { kit_keys(mut v, m, x.id, pad) }
-        write(mut v, name, 8.0, size / 2.0 - 8.0, size - 16.0, 16.0, HIT_INK, ui.Font.aligned(if size > 80.0 { 13.0 } else { 11.0 }, ui.FACE_SEMIBOLD, .Center))
-        more(mut v)
+        v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, name, 8.0, size / 2.0 - 8.0, size - 16.0, 16.0, HIT_INK, ui.Font.aligned(if size > 80.0 { 13.0 } else { 11.0 }, ui.FACE_SEMIBOLD, .Center))
+            more(mut v)
+        }
         if kit { draw_pad_lock(mut v, m, x.id, pad, 14.0, false, HIT_INK) }
         if m.edit is .Some(e) && e.what is .Pad { pad: k, .. } && k == pad {
             v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => edit_field(mut v, e, "Name of pad ${pad + 1}", size - 12.0, 22.0) }
@@ -142,9 +145,19 @@ priv fn hit_box(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, radius: f64
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32()), fill: colour, radius: radius.to_f32() })
 }
 
+/// A place of its own for what is painted, because a container paints nothing any more once something stands in it. No two begin at one point.
+priv fn hit_sheet(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    at_place(mut v, 1000000 + 1000 * x.to_u64() + y.to_u64(), x, y) { mut v => v.stack("sheet", ui.Box { w: px(w), h: px(h) }) { mut v => v.decorative(); body(mut v) } }
+}
+
+// A text on a panel.
+priv fn hit_say(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64, ink: u32, font: ui.Font) { hit_sheet(mut v, x, y, w, 15.0) { mut v => write(mut v, text, 0.0, 0.0, w, 15.0, ink, font) } }
+
 priv fn hit_panel(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, title: str) {
-    hit_box(mut v, x, y, w, h, 8.0, rgb(HIT_PANEL))
-    write(mut v, title, x + 10.0, y + 6.0, w - 20.0, 15.0, HIT_DIM, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    hit_sheet(mut v, x, y, w, h) { mut v =>
+        hit_box(mut v, 0.0, 0.0, w, h, 8.0, rgb(HIT_PANEL))
+        write(mut v, title, 10.0, 6.0, w - 20.0, 15.0, HIT_DIM, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    }
 }
 
 /// A button of a face. `key` is a number for `at_place`.
@@ -199,7 +212,8 @@ priv fn hit_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, n
     v.stack_at("picture-knob", index.to_u64(), ui.Box { w: px(w), h: px(size + 36.0) }) { mut v =>
         write(mut v, name, 0.0, 0.0, w, 15.0, HIT_INK, ui.Font.aligned(11.0, 0, .Center))
         picture(mut v, "knob-black-64", std.f64.round(std.f64.clamp(travel_of(p, now), 0.0, 1.0) * (STRIP_FRAMES - 1).to_f64()).to_u32(), (w - size) / 2.0, 17.0, size, size)
-        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) { write(mut v, said_value(m.prefs.notes, x, index, p, now), 0.0, low, w, 15.0, HIT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+        // A strip has no room for the whole unit. The screen reader still says it.
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) { write(mut v, said_value(m.prefs.notes, x, index, p, now).replace(" semitones", " st"), 0.0, low, w, 15.0, HIT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
         turning(mut v, m, x, p, index, low)
         typing_field(mut v, m, x, p, index, low - 2.0, w)
     }
