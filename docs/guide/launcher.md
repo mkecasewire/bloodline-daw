@@ -224,6 +224,8 @@ including one across a gap.
    too. All armed tracks record into this row, sound and notes together. The other loops go on.
 3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
 
+- Two people can record at once: give each keyboard [a track of its own](playing.md) and arm both. Each fills a cell in the row, and
+  all cells begin together and have the same length.
 - For a loop of 1, 2, 4 or 8 bars, choose that under **Length of a recording in the launcher** in the Recording panel. It then ends by itself.
 - If the song is stopped, the first recording starts it, after the [count-in](words.md#count-in) you chose.
 - Press too late, just before a bar, and one more bar is recorded.

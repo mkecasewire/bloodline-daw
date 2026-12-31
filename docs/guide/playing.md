@@ -288,8 +288,8 @@ Each MIDI keyboard and game controller can have a track of its own, so that two 
 3. To record together, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each of the tracks. Then press **Record**.
 
 Each track gets a clip with what its own player played, and one undo takes back all of them. A track on which nobody played stays as it was.
-**Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. Only whoever plays
-the first armed track can erase with **Erase the keys I hold**.
+**Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. While
+**Delete** or **Erase the keys I hold** is down, each held key erases its notes on the track that its keyboard plays, and nowhere else.
 
 - **Keep what I just played** brings a clip for each person who played, on their own tracks, also as one undo.
 - The choice is remembered in this browser by the name of the device. In another song, it counts for a track of the same name.
@@ -297,7 +297,7 @@ the first armed track can erase with **Erase the keys I hold**.
 - Two people can share one track. A note that both hold ends when the last one lets go.
 - If you unplug a keyboard, only its own notes end. Plug it in again, and it has its track back.
 - **Repeat**, chord pads and effects on notes work for the selected track.
-- A recording into the launcher gets only the notes of the first armed track. **Keep what I just played** has the others.
+- A recording into the [launcher](launcher.md) fills a cell for each of you.
 
 ## Play a plugin instrument
 

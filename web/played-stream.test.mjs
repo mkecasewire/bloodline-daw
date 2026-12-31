@@ -392,3 +392,24 @@ test('a note that is erased while it sounds stops, and a key that hand and song 
   run(21 * BLOCK, 60 * BLOCK)
   assert.equal(r.keys.get(60), 0)
 })
+
+test('after a jump the last playing style comes before the notes, and a controller of one does not slide', () => {
+  const r = rig(0)
+  const notes = []
+  const read = () => {
+    for (const { data } of r.asked) {
+      const view = new DataView(data)
+      const frames = view.getUint32(12, true)
+      for (let i = 0; i < view.getUint32(44, true); i++) notes.push([0, 4, 8].map((x) => (x === 8 ? view.getFloat32(48 + frames * 8 + i * 16 + x, true) : view.getUint32(48 + frames * 8 + i * 16 + x, true))))
+    }
+    r.answer()
+  }
+  const presses = [
+    { at: 0, key: 24, velocity: 1, style: true }, { at: 480, key: 24, velocity: 0 }, { at: 1000, key: 26, velocity: 1, style: true }, { at: 1480, key: 26, velocity: 0 },
+    { at: 1240, key: 60, velocity: 0.5 }, { at: 200000, key: 60, velocity: 0 },
+  ].sort((a, b) => a.at - b.at)
+  r.stream.sing({ presses, loop: null, early: 0 })
+  r.pull(96000)
+  read()
+  assert.deepEqual(notes, [[0, 26, 1], [0, 60, 0.5], [127, 26, 0]])
+})

@@ -41,6 +41,12 @@ pub struct Device {
     /// Names given to the keys of an instrument, in order; see `key_names.blood`.
     @std.Json(omit_empty)
     pub key_names: Vec<KeyName> = []
+    /// What its notes can say about how they are played; see `styles.blood`.
+    @std.Json(omit_empty)
+    pub styles: Vec<Style> = []
+    /// How many ms before a note its style is sent; none for the usual `STYLE_LEAD_MS`.
+    @std.Json(omit_empty)
+    pub style_lead: Option<f64> = .None
     /// The branch, from 1, of the Split before it in the chain, or 0; see `split.blood`.
     pub branch: u32 = 0
 }
@@ -398,6 +404,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     check(d.pad_names.is_empty() || d.kind == catalog.DRUMS && d.pad_names.len() == catalog.DRUM_PADS.to_u64() && d.pad_names.view_of().all({ x => x.len() <= MAX_NAME }), "a drum machine has invalid names")?
     check(d.pad_borders.is_empty() || d.kind == catalog.DRUMS && catalog.valid_pad_borders(d.pad_borders), "a drum machine has invalid layers")?
     check(valid_key_names(d.key_names), "an instrument has invalid names of keys")?
+    check(valid_styles(d), "an instrument has invalid playing styles")?
     check(d.branch.to_u64() <= catalog.SPLIT_MOST, "an effect is in a missing branch")?
     check(d.key == 0 && !d.key_before || d.key != 0 && kind_listens(d.kind), "an effect has an invalid key")?
     check(!d.key_before || !catalog.takes_notes(d.kind), "an effect has an invalid key")?
