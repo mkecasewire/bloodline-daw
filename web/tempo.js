@@ -20,3 +20,15 @@ export function beatSeconds(beat, bpm) {
   }
   return seconds
 }
+
+/** The beat that comes on a second of the song. The reverse of `beatSeconds`. */
+export function secondsBeat(seconds, bpm) {
+  if (!Array.isArray(bpm)) return seconds * bpm / 60
+  for (const [i, { beat, bpm: a }] of bpm.entries()) {
+    const next = bpm[i + 1]
+    const rest = seconds - beatSeconds(beat, bpm)
+    if (next && seconds > beatSeconds(next.beat, bpm)) continue
+    const rise = next?.ramp ? (next.bpm - a) / (next.beat - beat) : 0
+    return beat + (rise ? a / rise * Math.expm1(rise * rest / 60) : rest * a / 60)
+  }
+}

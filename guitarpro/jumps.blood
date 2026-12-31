@@ -93,8 +93,8 @@ priv fn repeated(bars: [Bar]) -> Vec<(u64, bool)> {
     while i < n && out.len() < MAX_PLAYED {
         if bars[i].open && i != start { start = i; round = 1; from = out.len() }
         if endings[i] != 0 && !in_round(endings[i], round) {
-            // A repeat can end in a bar that this round leaves out.
-            if bars[i].plays > 0 && round < std.num.max(bars[i].plays, rounds[i]) && !in_round(ahead[i], round) {
+            // A repeat can end in a bar that this round leaves out. It goes back only if a later round has an ending.
+            if bars[i].plays > 0 && round < rounds[i] && !in_round(ahead[i], round) {
                 for k in from..out.len() { out[k] = (out[k].0, false) }
                 from = out.len()
                 round += 1
