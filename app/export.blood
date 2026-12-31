@@ -1078,6 +1078,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 if !running { button(mut v, "live", "Ableton Live…", .Plain, 116.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
+                if !running { button(mut v, "click", "Click for the band…", .Plain, 138.0, 26.0, false, Msg.Band { msg: .Open }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })

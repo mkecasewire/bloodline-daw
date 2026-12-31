@@ -1,0 +1,492 @@
+/// "Click for the band…": the metronome of the song as a file or a track, with a count-in, spoken counts and the name of each part a bar
+/// before it begins. The app says what sounds on which frame and calculates it; `web/click-track.js` makes the files.
+namespace app;
+
+/// Asks the page to make it, or with an argument below 0 to stop.
+pub const EFF_CLICK_TRACK: u32 = 314
+/// The recording that a click track in the song plays. Tracks that hold it stay out of every mix that leaves the app.
+pub const CUE_CLICK: str = "Click for the band"
+
+priv const CUE_W: f64 = 500.0
+priv const CUE_H: f64 = 292.0
+priv const CUE_LABEL_W: f64 = 74.0
+// Twice the length of a long concert half.
+priv const CUE_MOST_S: f64 = 7200.0
+// As in engine/clicks.blood and engine/engine.blood, where the metronome is, but for the level: with a word on top it stays below 1.
+priv const CUE_CLICK_S: f64 = 0.06
+priv const CUE_CLICK_LEVEL: f32 = 0.45
+priv const CUE_SOFT: f32 = 0.4
+// Words get as short as this for a fast count. If they still meet, the next one cuts the last off, over this time.
+priv const CUE_FASTEST: f64 = 0.6
+priv const CUE_CUT_S: f64 = 0.005
+// Notes closer together than this are counted in groups, as are bars of more notes than there are words.
+priv const CUE_NEAR_S: f64 = 0.24
+priv const CUE_COUNTS: u64 = 8
+// The steps of a major scale from the note C6, for tones in place of the counts.
+priv const CUE_SCALE: [f64; 8] = [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0, 12.0]
+priv const CUE_TONE_HZ: f64 = 1046.5
+priv const CUE_TONE_S: f64 = 0.09
+
+/// What is heard besides the click.
+@derive(Copy, Eq)
+pub enum BandSay { Parts, Always, Names, Nothing }
+
+/// What it becomes.
+@derive(Copy, Eq)
+pub enum BandAs { File, Sides, Track }
+
+/// What the panel and its command ask for.
+@derive(Copy)
+pub enum BandMsg {
+    Open
+    As { what: BandAs }
+    CountIn { bars: u32 }
+    Say { what: BandSay }
+    Voice { on: bool }
+    Start
+    Stop
+    Close
+}
+
+/// The choices of the panel and how far the page has got. They stay until the page closes.
+pub struct ClickTrack {
+    pub what: BandAs = .File
+    pub count_in: u32 = 1
+    pub say: BandSay = .Parts
+    /// Spoken words, or tones.
+    pub voice: bool = true
+    pub run: ExportRun = .Idle
+    pub progress: f64 = 0.0
+    pub note: str = ""
+    // What the page is making.
+    priv made: BandTrack = BandTrack {}
+}
+
+/// Something on a beat of the song. A click has a number below 4: 0 for the first of a bar, 1 for an accent and 2 for a soft one. A word
+/// has its place in `CUE_WORDS`; `CUE_WORDS.len` stands for a part without a word.
+@derive(Copy, Eq, Show)
+pub struct BandCue { pub beat: f64, pub word: bool, pub what: u32 }
+
+/// A sound from a frame of the file on. It stops after `frames`.
+@derive(Copy)
+struct BandEvent { at: u64, sound: u64, frames: u64 }
+
+/// All that is heard, ready to be written.
+struct BandTrack {
+    rate: f64 = 0.0
+    /// The frames before the song begins, and all of them.
+    lead: u64 = 0
+    frames: u64 = 0
+    sounds: Vec<Vec<f32>> = []
+    events: Vec<BandEvent> = []
+    /// Of the longest sound.
+    longest: u64 = 0
+}
+
+@derive(std.Json)
+priv struct BandPlan { name: str, kind: str, rate: f64, frames: u64, lead: u64 }
+
+/// Whether a track holds the click for the band, so that no mix may have it.
+pub fn Model.is_band_track(m: Model, track: u32) -> bool {
+    m.song.project().clips.view_of().any({ c => c.track == track && m.is_band_click(c.sample) })
+}
+
+priv fn Model.is_band_click(m: Model, sample: u32) -> bool { m.song.sample(sample) is .Some(s) && s.name == CUE_CLICK }
+
+/// How long the song is without a click that was made before.
+fn Model.band_length(m: Model) -> f64 {
+    let p = m.song.project()
+    let end: f64 = 0.0
+    for c in p.clips { if !m.is_band_click(c.sample) { end = std.f64.max(end, c.end(p.bpm)) } }
+    end
+}
+
+/// The word for the name of a part, or `.None`. "Verse 2" and "Last chorus" have one; "Pre-chorus" has not, for it is no chorus yet.
+fn band_name(name: str) -> Option<u32> {
+    let clean = [if b >= 97 && b <= 122 { b } else { ' ' } for b in std.bytes.of_str(name.lower())]
+    let text = std.text.from_utf8_slice(clean) catch { std.Malformed => return .None }
+    let found: Option<u32> = .None
+    for x in std.text.split(text, " ") {
+        let word: u32 = match x {
+            "intro" => 8, "verse" | "couplet" => 9, "chorus" | "refrain" | "refrein" | "hook" => 10, "bridge" | "brug" => 11
+            "break" | "breakdown" => 12, "solo" => 13, "end" | "ending" | "outro" | "coda" => 14
+            "pre" | "post" | "before" | "after" => return .None
+            _ => continue
+        }
+        if found.is_some() && found != .Some(word) { return .None }
+        found = .Some(word)
+    }
+    found
+}
+
+/// The names of parts without a word of their own.
+priv fn Model.band_unnamed(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in m.song.project().markers { if band_name(x.name).is_none() && !out.contains(x.name) { out.push(x.name.clone()) } }
+    out
+}
+
+/// The clicks and words by their beats, which are below 0 in the count-in. `length` is that of the song in beats.
+pub fn Model.band_cues(m: Model, count_in: u32, length: f64) -> Vec<BandCue> {
+    let p = m.song.project()
+    let say = m.band.say
+    let out: Vec<BandCue> = []
+    let signs = p.beats_per_bar.signatures()
+    let start = -count_in.to_f64() * signs[0].long()
+    // The bars before a part, where its name takes the place of the first count.
+    let names: Vec<(f64, f64, u32)> = []
+    if !(say is .Nothing) {
+        for x in p.markers {
+            if x.beat >= length { break }
+            let before = p.beats_per_bar.change(std.f64.max(0.0, x.beat - 0.001)).long()
+            let from = if x.beat < before { x.beat - before } else { p.beats_per_bar.beat_of(p.beats_per_bar.bars(x.beat) - 1.0) }
+            if from >= start - 0.001 { names.push((from, x.beat, band_name(x.name) ?? CUE_WORDS.len.to_u32())) }
+        }
+    }
+    let parts = std.num.max(1, m.clicks.parts)
+    let named: u64 = 0
+    // The first signature goes for the count-in too.
+    for i in 0..signs.len {
+        let sign = signs[i]
+        let (note, bar) = (sign.note(), sign.long())
+        let from = if i == 0 { start } else { p.beats_per_bar.beat_of(sign.bar.to_f64()) }
+        let to = if i + 1 < signs.len { std.f64.min(length, p.beats_per_bar.beat_of(signs[i + 1].bar.to_f64())) } else { length }
+        let n: f64 = 0.0
+        while from + n * bar < to - 0.0001 {
+            let at = from + n * bar
+            n += 1.0
+            let strong = sign.strong()
+            // Fast notes, and more of them than there are words, are counted by their groups.
+            let grouped = sign.beats.to_u64() > CUE_COUNTS || note * 60.0 / p.bpm.at(std.f64.max(0.0, at)) < CUE_NEAR_S
+            let heard = match say { .Always => true, .Parts => at < 0.0 || names.view_of().any({ x => at >= x.0 - 0.001 && at < x.1 - 0.001 }), _ => false }
+            let count: u64 = 0
+            for k in 0..sign.beats {
+                let beat = at + k.to_f64() * note
+                // What is said between two clicks comes in its turn.
+                while named < names.len() && names[named].0 < beat - 0.001 {
+                    if names[named].0 < to { out.push(BandCue { beat: names[named].0, word: true, what: names[named].2 }) }
+                    named += 1
+                }
+                if beat >= to - 0.0001 { break }
+                let accent = strong >> k & 1 == 1
+                out.push(BandCue { beat, word: false, what: if k == 0 { 0 } else if accent { 1 } else { 2 } })
+                let counted = !grouped || accent
+                let name: Option<u32> = .None
+                while named < names.len() && names[named].0 <= beat + 0.001 { name = .Some(names[named].2); named += 1 }
+                if name is .Some(what) { out.push(BandCue { beat, word: true, what }) } else if heard && counted && count < CUE_COUNTS {
+                    out.push(BandCue { beat, word: true, what: count.to_u32() })
+                }
+                if counted { count += 1 }
+                for j in 1..parts {
+                    let between = beat + note * j.to_f64() / parts.to_f64()
+                    if between < to - 0.0001 { out.push(BandCue { beat: between, word: false, what: 2 }) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The frame of the song that a beat falls on, rounded as `song_beat_frame` in engine/tempo.blood rounds it for the metronome and the clips.
+fn Model.band_frame(m: Model, beat: f64, rate: f64) -> f64 {
+    let bpm = m.bpm()
+    let points = bpm.points()
+    let steady = points.len == 1 || beat < points[1].beat && (!points[1].ramp || points[1].bpm == points[0].bpm)
+    std.f64.floor((if steady { beat * (60.0 * rate / points[0].bpm) } else { session.beats_to_seconds(beat, bpm) * rate }) + 0.5)
+}
+
+/// The click of the metronome as the person has set it: the first of a bar, an accent or a soft one.
+fn band_click(sound: u32, what: u32, rate: f64) -> Vec<f32> {
+    let first = what == 0
+    let hz: f32 = match sound { 1 => if first { 1150.0 } else { 820.0 }, 2 => if first { 1318.5 } else { 880.0 }, _ => if first { 1600.0 } else { 1000.0 } }
+    let level: f32 = CUE_CLICK_LEVEL * if what == 2 { CUE_SOFT } else { 1.0 }
+    let frames = (CUE_CLICK_S * rate + 0.5001).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let t = i.to_f32() / rate.to_f32()
+        let tail = (frames - i).to_f32() / frames.to_f32()
+        let wave = level * audio.fast_sin01(audio.wrap01(hz * t))
+        out.push(match sound {
+            1 => (wave + 0.6 * level * audio.fast_sin01(audio.wrap01(hz * 2.57 * t))) * std.f32.exp(-140.0 * t) * tail
+            2 => 0.6 * wave * std.f32.min(1.0, t * 500.0) * std.f32.min(1.0, tail * 6.0)
+            _ => wave * std.f32.exp(-90.0 * t) * tail
+        })
+    }
+    out
+}
+
+/// What stands for a word: one tone for a count, higher for each, two for a part, and the same one twice for a part without a word.
+fn band_tones(word: u64, rate: f64) -> Vec<f32> {
+    let step = if word < CUE_COUNTS { CUE_SCALE[word] } else if word < CUE_WORDS.len { CUE_SCALE[word - CUE_COUNTS] } else { 0.0 }
+    let first = CUE_TONE_HZ * std.f64.exp2(step / 12.0)
+    let pitches: Vec<f64> = if word < CUE_COUNTS { [first] } else { [first, if word < CUE_WORDS.len { first * 1.5 } else { first }] }
+    let long = (CUE_TONE_S * rate).to_u64()
+    let out: Vec<f32> = []
+    for hz in pitches {
+        for i in 0..long {
+            let t = i.to_f64() / rate
+            let ends = std.f64.min(1.0, std.f64.min(t, CUE_TONE_S - t) / 0.008)
+            out.push((0.6 * CUE_LOUD * std.f64.max(0.0, ends) * std.f64.sin(2.0 * std.f64.PI * hz * t)).to_f32())
+        }
+    }
+    out
+}
+
+/// Everything on its frame. `.None` if the song is empty or too long.
+fn Model.band_track(m: Model, rate: f64) -> Option<BandTrack> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let length = m.band_length()
+    // A track cannot begin before the song.
+    let count_in = if m.band.what is .Track { 0u32 } else { std.num.min(m.band.count_in, 2) }
+    let start = -count_in.to_f64() * m.song.project().beats_per_bar.signatures()[0].long()
+    let (lead, end) = (-m.band_frame(start, rate), m.band_frame(length, rate))
+    if length <= 0.0 || !(lead + end <= CUE_MOST_S * rate) { return .None }
+    let out = BandTrack { rate, lead: lead.to_u64(), frames: (lead + end).to_u64() }
+    for what in 0u32..3 { out.sounds.push(band_click(m.clicks.sound, what, rate)) }
+    // The sounds of words that there are, by the word and by how fast it is, and what comes before their beat.
+    let known: Vec<(u32, u32, u64)> = []
+    let cues = m.band_cues(count_in, length)
+    let words = [c for c in cues if c.word]
+    let place: u64 = 0
+    for c in cues {
+        let at = lead + m.band_frame(c.beat, rate)
+        if !c.word { out.events.push(BandEvent { at: at.to_u64(), sound: c.what.to_u64(), frames: out.sounds[c.what.to_u64()].len() }); continue }
+        place += 1
+        let room = if place < words.len() { lead + m.band_frame(words[place].beat, rate) - at } else { std.f64.INFINITY }
+        let spoken = m.band.voice && c.what.to_u64() < CUE_WORDS.len
+        // From its beat a word lasts about 0.35 s, and the consonants of the next one may need 0.12 s before theirs.
+        let twentieths = if spoken { std.f64.floor(std.f64.clamp(room / (0.47 * rate), CUE_FASTEST, 1.0) * 20.0).to_u32() } else { 0 }
+        let found: Option<u64> = for i in 0..known.len() { if known[i].0 == c.what && known[i].1 == twentieths { break .Some(i) } } else { .None }
+        let i = if found is .Some(i) { i } else {
+            let word = if spoken { band_word(c.what.to_u64(), rate, twentieths.to_f64() / 20.0) } else { BandWord { lead: 0, sound: band_tones(c.what.to_u64(), rate) } }
+            known.push((c.what, twentieths, word.lead))
+            out.sounds.push(move word.sound)
+            known.len() - 1
+        }
+        // A word that would begin before the file begins with it.
+        out.events.push(BandEvent { at: std.f64.max(0.0, at - known[i].2.to_f64()).to_u64(), sound: 3 + i, frames: out.sounds[3 + i].len() })
+    }
+    // Two words never sound at once.
+    let last: Option<u64> = .None
+    for i in 0..out.events.len() {
+        if out.events[i].sound < 3 { continue }
+        if last is .Some(j) {
+            let gap = std.u64.saturating_sub(out.events[i].at, out.events[j].at)
+            out.events[j].frames = std.num.min(out.events[j].frames, gap)
+        }
+        last = .Some(i)
+    }
+    out.events.sort_by { a, b => a.at.cmp(b.at) }
+    for x in out.sounds { out.longest = std.num.max(out.longest, x.len()) }
+    // In a file of its own the last sound may ring on. In the song it must not make the song longer.
+    if !(m.band.what is .Track) { for x in out.events { out.frames = std.num.max(out.frames, x.at + x.frames) } }
+    .Some(out)
+}
+
+/// Writes the sound from frame `from` on. What is after the end is silence.
+fn BandTrack.write(t: BandTrack, from: u64, mut out: [f32]) {
+    for x in mut out { x = 0.0 }
+    let to = from.saturating_add(out.len())
+    let first = std.u64.saturating_sub(from, t.longest)
+    let low: u64 = 0
+    let high = t.events.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if t.events[mid].at < first { low = mid + 1 } else { high = mid }
+    }
+    let cut = std.num.max(1, (CUE_CUT_S * t.rate).to_u64())
+    for e in t.events[low..] {
+        if e.at >= to { break }
+        let sound: view Vec<f32> = t.sounds[e.sound]
+        let end = std.num.min(std.num.min(e.at + e.frames, t.frames), to)
+        // Shorter than its sound, it fades.
+        let short = e.frames < sound.len() || e.at + e.frames > t.frames
+        let stop = std.num.min(e.at + e.frames, t.frames)
+        for i in std.num.max(from, e.at)..std.num.max(end, std.num.max(from, e.at)) {
+            let fade: f32 = if short && stop - i < cut { (stop - i).to_f32() / cut.to_f32() } else { 1.0 }
+            out[i - from] += sound[i - e.at] * fade
+        }
+    }
+}
+
+/// Handles a click in the panel.
+pub fn Model.on_band(mut m: Model, msg: BandMsg) {
+    let running = m.band.run is .Running
+    m.stale = true
+    if !(msg is .Open | .Close) { m.menu = .Band }
+    if !running && !(msg is .Start | .Stop) { m.band.run = .Idle; m.band.note = "" }
+    match msg {
+        .Open => {
+            m.finish_edit()
+            if m.band_length() <= 0.0 { m.menu = .None; m.notice = "There are no clips in the song yet."; return }
+            m.menu = .Band
+        }
+        .Stop => if running { m.ask(EFF_CLICK_TRACK, -1.0) }
+        .Close => m.menu = .None
+        _ if running => ()
+        .As { what } => m.band.what = what
+        .CountIn { bars } => m.band.count_in = std.num.min(bars, 2)
+        .Say { what } => m.band.say = what
+        .Voice { on } => m.band.voice = on
+        .Start => {
+            if m.taking() { m.notice = stop_first("make a click"); return }
+            m.band.run = .Running
+            m.band.progress = 0.0
+            m.band.note = "Preparing\u{2026}"
+            m.ask(EFF_CLICK_TRACK, 0.0)
+        }
+    }
+}
+
+/// How far the page is: 1 at work, 2 done, 3 failed and otherwise stopped.
+pub fn Model.set_band(mut m: Model, state: u32, progress: f64, note: str) {
+    m.band.run = match state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
+    m.band.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    m.band.note = note.clone()
+    if state != 1 {
+        m.band.made = BandTrack {}
+        // The panel may have been closed meanwhile.
+        if !(m.menu is .Band) { m.notice = note.clone() }
+    }
+    m.stale = true
+}
+
+/// Puts a finished recording of the click on a muted track of its own, or in place of the one that a click track holds. One undo step.
+pub fn Model.place_band(mut m: Model, sample: u32) -> bool {
+    if m.taking() || !m.is_band_click(sample) || !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
+    let old = [c.id for c in m.song.project().clips if m.is_band_click(c.sample)]
+    let track: Option<u32> = if old.is_empty() { .None } else if m.song.clip(old[0]) is .Some(c) { .Some(c.track) } else { .None }
+    m.song.begin()
+    if !old.is_empty() { let _ = m.song.delete_clips(old) }
+    if !m.place_clip(sample, track, 0.0) {
+        m.song.cancel()
+        return false
+    }
+    if track.is_none() && m.track is .Some(id) { let _ = m.song.set_track_mute(id, true) }
+    m.song.commit()
+    m.clamp_view()
+    m.stale = true
+    true
+}
+
+priv fn band_msg(msg: BandMsg) -> Msg { Msg.Band { msg } }
+
+priv fn band_row(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.text_box("label", label, px(CUE_LABEL_W), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+        group(mut v, "choices", body)
+    }
+}
+
+/// The panel.
+pub fn draw_band(mut v: ui.View<Msg>, m: Model) {
+    let s: view ClickTrack = m.band
+    let running = s.run is .Running
+    panel(mut v, m, (m.w - CUE_W) / 2.0, std.f64.max(8.0, (m.h - CUE_H) / 2.0), CUE_W, CUE_H) { mut v =>
+        v.col("band", ui.Box { w: .Fill, h: .Fill, gap: 7.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", CUE_CLICK, 13.0, ui.FACE_SEMIBOLD, TEXT)
+            band_row(mut v, "as", "Make") { mut v =>
+                export_choice(mut v, "file", "A file", s.what is .File, running, 62.0, band_msg(.As { what: .File }))
+                export_choice(mut v, "sides", "Click left, song right", s.what is .Sides, running, 146.0, band_msg(.As { what: .Sides }))
+                export_choice(mut v, "track", "A track in the song", s.what is .Track, running, 130.0, band_msg(.As { what: .Track }))
+            }
+            band_row(mut v, "count-in", "Count-in") { mut v =>
+                let fixed = running || s.what is .Track
+                for (bars, name) in [(0u32, "None"), (1, "1 bar"), (2, "2 bars")] { export_choice(mut v, name, name, bars == if s.what is .Track { 0 } else { s.count_in }, fixed, 62.0, band_msg(.CountIn { bars })) }
+            }
+            band_row(mut v, "say", "Say") { mut v =>
+                export_choice(mut v, "parts", "Parts and counts", s.say is .Parts, running, 114.0, band_msg(.Say { what: .Parts }))
+                export_choice(mut v, "always", "Count every bar", s.say is .Always, running, 110.0, band_msg(.Say { what: .Always }))
+                export_choice(mut v, "names", "Only parts", s.say is .Names, running, 78.0, band_msg(.Say { what: .Names }))
+                export_choice(mut v, "nothing", "Nothing", s.say is .Nothing, running, 64.0, band_msg(.Say { what: .Nothing }))
+            }
+            band_row(mut v, "voice", "With") { mut v =>
+                let silent = running || s.say is .Nothing
+                export_choice(mut v, "voice", "Voice", s.voice, silent, 62.0, band_msg(.Voice { on: true }))
+                export_choice(mut v, "tones", "Tones", !s.voice, silent, 62.0, band_msg(.Voice { on: false }))
+            }
+            for (key, text) in [("about", m.band_about()), ("words", m.band_words()), ("sound", "It has the sound of the metronome. Right-click the metronome to change it.")] { whole_line(mut v, key, text, 11.0, 0, DIM_TEXT) }
+            v.space()
+            if running { line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT) } else { whole_line(mut v, "note", s.note, 11.0, 0, if s.run is .Failed { RED } else { TEXT }) }
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, band_msg(.Stop)) } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, band_msg(.Close))
+                    button(mut v, "go", "Make the click", .On, 110.0, 26.0, false, band_msg(.Start))
+                }
+            }
+        }
+    }
+}
+
+priv fn Model.band_about(m: Model) -> str {
+    match m.band.what {
+        .Track => "The track comes muted, and no exported mix has it. A track begins with the song, so it has no count-in."
+        .Sides => "One stereo file: the drummer takes the left side, the audience hears the right."
+        .File => "A mono file to play beside the song."
+    }
+}
+
+fn Model.band_words(m: Model) -> str {
+    if m.band.say is .Nothing { return "Only the click." }
+    if m.song.project().markers.is_empty() { return "The song has no named parts yet. Press Shift+M where one begins." }
+    if !m.band.voice { return "Two tones a bar before each part." }
+    let odd = m.band_unnamed()
+    if odd.is_empty() { return "The name of each part comes one bar before it." }
+    let shown = std.text.join([x.clone() for x in odd.view_of()[0..std.num.min(odd.len(), 3)]], ", ")
+    "Two tones instead of a word before: $shown${if odd.len() > 3 { " and ${odd.len() - 3} more" } else { "" }}."
+}
+
+/// Prepares the click at a sample rate and writes what to make as JSON: `{ name, kind, rate, frames, lead }`, where `kind` is "file",
+/// "sides" or "track" and the song begins on frame `lead`. Returns the bytes it needs, 0 if nobody asked or there is nothing to make.
+@export("app_click_track_plan")
+pub fn app_click_track_plan(handle: u64, rate: f64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(s.model.band.run is .Running) { return 0 }
+    // The first call only asks for the size.
+    if out.len() == 0 { s.model.band.made = s.model.band_track(rate) ?? return 0 }
+    let made: view BandTrack = s.model.band.made
+    if made.frames == 0 { return 0 }
+    let kind = match s.model.band.what { .File => "file", .Sides => "sides", .Track => "track" }
+    let len = out.len()
+    copy_text(std.json.encode(BandPlan { name: s.model.song.project().name.clone(), kind, rate, frames: made.frames, lead: made.lead }), mut out[0..len])
+}
+
+/// Writes the sound of the click from a frame on. False before `app_click_track_plan`.
+@export("app_click_track_sound")
+pub fn app_click_track_sound(handle: u64, from: f64, mut out: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.band.made.frames == 0 || !(from >= 0.0 && from <= 4.0e9) { return false }
+    let len = out.len()
+    s.model.band.made.write(from.to_u64(), mut out[0..len])
+    true
+}
+
+/// Puts a recording named as `CUE_CLICK` on a muted track, instead of the one from before. False if it cannot.
+@export("app_click_track_place")
+pub fn app_click_track_place(handle: u64, sample: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.place_band(sample)
+}
+
+/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed.
+@export("app_click_track_state")
+pub fn app_click_track_state(handle: u64, state: u32, progress: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_band(state, progress, text)
+}
+
+/// Writes the ids of the tracks that hold a click for the band, which no mix may have; returns how many there are.
+@export("app_click_tracks")
+pub fn app_click_tracks(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let ids = [t.id for t in s.model.song.project().tracks if s.model.is_band_track(t.id)]
+    if out.len() >= ids.len() { for i in 0..ids.len() { out[i] = ids[i] } }
+    ids.len().to_u32()
+}

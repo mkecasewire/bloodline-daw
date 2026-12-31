@@ -46,6 +46,7 @@ import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
 import { openKeyNames } from './key-names.js'
+import { makeClick, withoutClicks } from './click-track.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -264,6 +265,7 @@ const EFFECT = {
   chooseMidi: 138,
   saveMidi: 139,
   loopPack: 283,
+  clickTrack: 314,
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
@@ -385,6 +387,7 @@ const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
 // The controller of the pack of loops that is being made.
 let packing = null
+let clicking = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
@@ -1896,6 +1899,8 @@ function perform(effect, argument) {
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.loopPack:
       return argument < 0 ? packing?.abort() : saveLoopPack()
+    case EFFECT.clickTrack:
+      return argument < 0 ? clicking?.abort() : saveClickTrack()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.showSheet: {
@@ -2364,6 +2369,7 @@ function syncPlugins() {
 }
 
 /** The plan once every clip that is heard, or with `silent` every clip, is stretched and every track with plugins is processed. */
+/** The song as it is heard, or with `silent` everything in it. Only the first is a mix, which never has the click for the band. */
 async function finishedPlan({ silent = false } = {}) {
   const what = silent ? 'clips' : 'heard'
   stretches.sync()
@@ -2376,7 +2382,12 @@ async function finishedPlan({ silent = false } = {}) {
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
   if (unheard.length) show(`These plugins are not in the result, because they are not running: ${unheard.join(', ')}.`)
-  return readPlan()
+  return silent ? readPlan() : withoutClicks(readPlan(), clickTracks())
+}
+
+/** The ids of the tracks that hold a click for the band. */
+function clickTracks() {
+  return [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_click_tracks(ui.handle, ptr, length))]
 }
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
@@ -4065,6 +4076,46 @@ async function saveLoopPack() {
     else say(3, 0, `The pack was not made: ${error.message.replace(/\.$/, '')}.`)
   } finally {
     packing = null
+  }
+}
+
+async function saveClickTrack() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  clicking = abort
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_click_track_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A song that plays in the worker cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const { file, name, note } = await Promise.race([stopped, makeClick({
+      ui: () => ui,
+      rate: audio.sampleRate(),
+      request: (rate) => JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_click_track_plan(handle, rate, ptr, length))) || 'null'),
+      readPlan: finishedPlan,
+      load: (id) => audio.load(id),
+      make: async (job, transfer) => ask(new URL('./click-track.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+      async keep(title, sample) {
+        const id = await importSample(title, sample)
+        if (abort.signal.aborted || !exports.app_click_track_place(handle, id)) {
+          exports.app_import_cancel(handle, id)
+          abort.signal.throwIfAborted()
+          throw Error('there is no room for it in the project')
+        }
+        await store.putSample(id, sample)
+      },
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    if (file) download(file, name)
+    say(2, 1, note)
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was made.')
+    else say(3, 0, `The click was not made: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    clicking = null
   }
 }
 
