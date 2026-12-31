@@ -259,7 +259,12 @@ priv fn in_song_key(mut m: Model, id: u32) {
 }
 
 /// Whether a setting is chosen from a list or switched, rather than slid.
-pub fn is_chosen(p: catalog.Param) -> bool { p.whole && ((p.max <= 20.0 && p.max - p.min <= 20.0) || p.name == "Rhythm" || p.name == "Bass rhythm") }
+pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max <= 20.0 && p.max - p.min <= 20.0) || p.name == "Rhythm" || p.name == "Bass rhythm") }
+
+// The named responses include more than twenty choices on a track and on a clip.
+fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || is_chosen(p)
+}
 
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
 priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
@@ -461,6 +466,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
 
 /// Moves a setting by the way the pointer has gone since the press, or to the pointer if the press was on the slider.
 pub fn Model.drag_setting(mut m: Model, id: u32, index: u32, strip: bool, d: Drag, t: Touch) {
+    if m.drag_point(id, index, d, t) { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
     let w = std.f64.max(1.0, t.width)
@@ -955,7 +961,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
-        else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
+        else if catalog.is_instrument(x.kind) { instrument_columns(m) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }
 }
@@ -1013,10 +1019,10 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let motion = m.swing(m.setting_control(id, index), value)
     let led = m.song.lane(m.setting_control(id, index)).is_some() || m.song.mover(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
-    let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
+    let height = if x.kind == catalog.MULTIBAND { band_height(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
-        if is_chosen(p) {
+        if setting_choices(x.kind, index, p) {
             let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
                 // In a narrow column of an effect the name comes before the width of the list.
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
@@ -1032,7 +1038,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     let row = place / columns
                     let fields = if x.kind == catalog.EQUALISER { m.w - BAND_W - 10.0 } else { FILES_W + 12.0 }
                     let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
-                    let top = m.dock_top() + 1.0 + TABS_H + (if voice_grid(m, x.kind) { 26.0 } else { TITLE_H }) + row.to_f64() * height + 27.0
+                    let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * height + 27.0
                     group(mut v, "box") { mut v =>
                         value_button(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, note_choice(x, index, value) ?? choice_text(x.kind, index, value), .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
                     }
@@ -1093,21 +1099,38 @@ pub fn draw_add_effect(mut v: ui.View<Msg>, kinds: [u32], item: |mut ui.View<Msg
 }
 
 /// A part of the menu of a setting with a few choices: `count` of them from `first` on.
-pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, first: u64, count: u64, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
+pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.View<Msg>, str, bool, move Msg| -> ()) {
     let .Some(d) = m.dock else { return }
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in first..std.num.min(first + count, (p.max - p.min).to_u64() + 1) { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = p.min + i.to_f64()
-        item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
-    } }
+    let rows = m.choice_rows(index)
+    let count = (p.max - p.min).to_u64() + 1
+    v.row("columns", ui.Box { h: .Fill }) { mut v =>
+        for c in 0..rows_of(count, rows) { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
+            for i in c * rows..std.num.min(count, (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                let x = p.min + i.to_f64()
+                item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+            } }
+        } }
+    }
 }
 
 /// How many choices a setting has.
 pub fn Model.choices(m: Model, index: u32) -> f64 {
     let .Some(d) = m.dock else { return 0.0 }
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
+}
+
+/// How many of them stand below each other in the menu, which gets another column where the window ends.
+pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+}
+
+/// The width and height of that menu.
+pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
+    let rows = m.choice_rows(index)
+    (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
 
 priv fn curve_y(top: f64, h: f64, db: f64) -> f32 {

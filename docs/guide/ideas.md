@@ -7,6 +7,8 @@
 Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
+![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
+
 1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. **Calm**, **Normal** and **Busy** change how much happens in each bar.
 3. Switch **Drums**, **Chords**, **Bass** and **Melody** on or off. Keep at least one part on.
