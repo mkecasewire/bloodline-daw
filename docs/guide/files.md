@@ -172,6 +172,21 @@ sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choo
 before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
 once, in the companion's window. **Forget sound folders…** there takes it back.
 
+## Find sounds that are like this one
+
+Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
+
+- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+  at the start marker.
+- For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
+- For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the
+  nearest sound on the pad at once. Play the beat and press it again for the next sound. **Keep it** makes all of this one undo step;
+  **Cancel** or **Esc** gives the pad its old sound back.
+
+The first search listens to every sound once and shows the nearest so far. This can take minutes for a large
+collection, and you can go on when the list has what you need. The browser remembers what it heard, so later searches are quick and only
+listen to new or changed files. Loudness makes no difference. Files over 60 MB are left out, and of long ones the first 30 seconds count.
+
 ## Hear loops in the key of the song
 
 Once the song has a [key](notes.md), your loops sound in it, both when you listen and when you place one. They move by
@@ -233,7 +248,8 @@ click **Import**, or **Cancel** to leave the song as it is.
 Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
 repeats several bars at once, stay out, and so do notes that are set not to play.
 
-Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
+Words such as "rit." and "rall." slow the tempo down to three quarters until "a tempo" or the next tempo, in a song without clips.
+Tremolos, slides, cue notes, a fermata over a bar line and other written words are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Paste a tune in ABC notation
@@ -447,7 +463,8 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
+WAV and FLAC playback depends on the browser. Loops in samples play forward or back and forth.
+The preview says when one only went backwards, which plays forward instead.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
 on note lines come across, but slides, plugin sounds and effects do not.

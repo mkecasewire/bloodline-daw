@@ -51,7 +51,7 @@ FILE* open_file (const std::string& path, const char* mode);
 void remove_file (const std::string& path);
 /** What a path ends with. */
 std::string last_name (const std::string& path);
-/** All VST3 plugins on this computer. */
+/** All plugins on this computer: VST3, and CLAP where the companion is built with it. */
 std::vector<std::string> plugin_paths ();
 /** A number that is another one when the plugin has changed. */
 uint64_t changed_at (const std::string& plugin);

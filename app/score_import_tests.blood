@@ -27,6 +27,21 @@ test "sheet music shows a preview, and Import adds its parts" {
     assert r.m.song.chords().len() == 1 && r.m.notice.contains("2 chord symbols, as the song has chords there")
 }
 
+test "the preview says where a score slows down, and a song with clips keeps its tempo" {
+    let r = Rig.empty()
+    let text = "<score-partwise><part-list><score-part id=\"P1\"><part-name>Flute</part-name></score-part></part-list><part id=\"P1\"><measure><direction><direction-type><words>rit.</words></direction-type></direction><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"
+    for _ in 0..2u64 {
+        assert r.m.open_score("slow", std.bytes.of_str(text), -1.0, -1.0)
+        let .Some(x) = r.m.score else { assert false; return }
+        assert score_rows(x.music)[1] == ("Tempo", "slows to 75% at 1 mark like “rit.” if the song is empty")
+        r.redraw()
+        r.press_button("Import")
+        assert r.m.bpm().change(3.9).bpm == 90.0 && r.m.bpm().change(0.0).bpm > 100.0
+        // The second time the song has clips, and another tempo there would show.
+        text = text.replace("<measure>", "<measure><sound tempo=\"60\"/>")
+    }
+}
+
 test "Escape leaves the song alone, and damaged sheet music is refused with a sentence" {
     let r = Rig.empty()
     assert r.m.open_score("tune", std.bytes.of_str(SONG_XML), -1.0, -1.0)

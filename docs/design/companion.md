@@ -210,6 +210,28 @@ They stand behind all other moves, all four with the same frames, the first on f
 cuts the audio there, so a plugin has the right values at the start of every piece it gets. While the tempo glides, the page sends a point
 every 512 frames of the song. `web/plugin-clock.js` works them out.
 
+## CLAP plugins
+
+On Linux the companion also runs [CLAP](https://github.com/free-audio/clap) plugins, from version 1.0 of CLAP on. It needs only the headers of
+CLAP, which are free under the MIT licence. Windows and macOS have not been built or tried with them.
+
+A CLAP plugin gets a process of its own that says the same as that of a VST3 plugin (`src/clap.cpp`), so the protocol has nothing new and a
+crash or a hang ends the same way. The files end in `.clap` and lie in `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap` and the folders below, and in those that
+`CLAP_PATH` names.
+
+- **The id** of a CLAP plugin is a text of any length, while songs hold hexadecimal ids. The companion makes one with 32 digits: `434C4150`, the letters CLAP, and then the first
+  12 bytes of the SHA-256 of that text. This must never change, because songs keep it. The page knows by the first eight digits what kind a plugin is.
+  A plugin that is there as both has two ids, so a song keeps the one it was saved with.
+- **Settings** go from 0 to 1 here, whatever their range in the plugin. Their numbers go up to 2³² there and to 2³¹ here, so large ones lose their
+  highest bit, and take the next free number if that is taken. CLAP has no straight lines between values, so a moving setting gets a new one every 32 frames, and on the exact frame
+  of each point.
+- **Notes** are CLAP's own, or MIDI for plugins that only know that. Wheels, pedal and pressure are MIDI. A plugin that takes no MIDI gets the bend, two semitones
+  each way, and the pressure as expressions of its notes.
+- **The window** of a CLAP plugin and its sound share their settings. `follow` therefore does nothing, or it would change the sound: the knobs show the place that was made last,
+  not the playhead.
+- A second input always hears something in CLAP. Without `listen` it hears silence.
+- Settings of a VST2 version are refused. Plugins that only change notes are not listed.
+
 ## Left out of the first version
 
 Mono and surround, 64-bit samples, more than two inputs, preset browsing, Mac, an installer, signing,

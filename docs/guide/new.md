@@ -12,18 +12,39 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   together get tracks side by side. [Import Ardour session…](app) Read more in [Files and formats](files.md).
 - **Bring in more of an AAF session.** Mute, solo and moving pan come along, and you can give every channel of a surround recording a
   track of its own. [Import AAF session…](app) Read more in [Files and formats](files.md).
+- **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
+  with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
+- **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
+  **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
+  Read more in [Choose an instrument](instruments.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
   as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
+- **Make a click for the band.** Get the metronome as a file for the stage, with a count-in and a calculated voice that names each part
+  one bar before it begins, or with the song on the other side. [Click for the band…](app) Read more in [Export](export.md).
 - **See chords and parts of every song in a set.** The stage view of the set list shows the part, the bars left, the chords, the words
   and the beat, and which songs come next. [Set list…](app) Read more in [Launching loops](launcher.md).
+- **Find sounds that are like this one.** Right-click a sound under **Sounds** and choose **Find similar…** for the nearest thirty
+  among the built-in ones and your own folders. On a drum pad, **Try the next one** swaps the sound while the beat plays.
+  [Find sounds like the clip…](app) Read more in [Files](files.md).
+- **Play an effect with notes.** A chord on another track, or the chords of your song, now tunes **Resonators**, moves **Filter** and
+  chooses the voices of **Pitch and harmony**. [Notes from: play this effect with a track or the chords…](app) Read more in [Mixing](mixing.md).
 - **Hand a song to a film or studio program.** Save it as an AAF file with tracks, clips, fades, levels and markers, and all audio
   inside. Instruments and stretched clips become finished sound, and a list says what stays behind. [Save as AAF session…](app)
   Read more in [Export](export.md).
 - **See what changed since an earlier version.** Read it track by track, click a line to see its place, and bring one track back with its
   recordings. It also compares your song with a file that a friend sent back. [Compare with an earlier version…](app) Read more in
   [Saving and backups](storage.md).
+- **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
+  touching the song. [Convert files…](app) Read more in [Export](export.md).
+- **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text with the version,
+  your browser and the last steps, but no names, words or notes. You read it, change it, and copy or save it yourself.
+  [Something went wrong…](app) Read more in [Your first song](README.md).
+- **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden** in the panel for
+  takes work on all of them, as one step to undo. Read more in [Recording](recording.md).
+- **Play a long set with fewer keys.** In the launcher, **Ctrl+D** duplicates a row, **Shift+Down** launches the next one, and what
+  plays has the full colour of its track. A wrong key no longer clears a cell that plays. Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
@@ -34,6 +55,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you built the
+  companion yourself, build it again. Read more in [Plugins](plugins.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
 - **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
@@ -56,6 +79,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
   bars, or leave all but the kick out for a moment. [Add a fill…](app) Read more in [Notes](notes.md).
+- **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in
+  My sounds. They play on the FM synth. Read more in [Instruments](instruments.md).
 - **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
   Read more in [Launching loops](launcher.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).
@@ -76,6 +101,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   staves fit on a page. Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
+- **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play the coda after the
+  Fine, a Live clip in a cell still plays once and keeps its follow action, and Renoise loops go back and forth. Read more in
+  [Files](files.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Draw every single echo.** The new effect **Drawn echoes** plays up to sixteen echoes in time with the song, each with its own level,
