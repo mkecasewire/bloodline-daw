@@ -1,0 +1,72 @@
+namespace app;
+
+priv fn forge_add(h: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.model.song.set_instrument(s.model.song.add_track("Keys") ?? 0, catalog.BLOODSYNTH) ?? 0
+}
+
+priv fn forge_value(h: u64, id: u32, index: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "the face of Bloodsynth has every setting, and its list, knobs and sliders change the song" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = forge_add(h)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, BLOODSYNTH_FACE.0.to_f32(), BLOODSYNTH_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let bytes = Vec.filled<u8>(60000, 0)
+    let len = read_surface_names(h, mut bytes).to_u64()
+    let said = std.text.from_utf8_lossy(bytes[..len])
+    let lost: Vec<str> = []
+    for p in catalog.BLOODSYNTH_PARAMS { if !said.contains(p.name) { lost.push(p.name.clone()) } }
+    assert lost == []
+    // Bright goes up, the level goes left, and the third line of the list is the second sound.
+    let level = forge_value(h, id, catalog.BLOODSYNTH_LEVEL)
+    let bright = forge_value(h, id, catalog.BLOODSYNTH_BRIGHT)
+    for (from, to) in [((306i32, 460i32), (306i32, 430i32)), ((900, 510), (800, 510)), ((60, 150), (60, 150))] {
+        let _ = step_surface(h, 2, 4, 0, from.0 * 16, from.1 * 16, mut header)
+        let _ = step_surface(h, 3, 3, 0, to.0 * 16, to.1 * 16, mut header)
+        let _ = step_surface(h, 4, 5, 0, to.0 * 16, to.1 * 16, mut header)
+    }
+    assert forge_value(h, id, catalog.BLOODSYNTH_BRIGHT) > bright && forge_value(h, id, catalog.BLOODSYNTH_LEVEL) < level
+    assert forge_value(h, id, catalog.BLOODSYNTH_SOUND) == 1.0
+    assert close_surface(h)
+}
+
+test "the list of the face finds sounds by their name and shows only the favourites" {
+    let m = Model.new(1280.0, 720.0)
+    let all = m.forge_lines().len()
+    m.forge.field.set("bass")
+    assert m.forge_lines().len() > 1 && m.forge_lines().len() < all
+    m.on_forge(.Clear)
+    m.on_forge(.Stars)
+    assert m.forge_lines().is_empty()
+    m.on_forge(.Star { sound: 12 })
+    assert m.forge_lines() == [ForgeLine.Family { family: 1 }, ForgeLine.Sound { sound: 12 }]
+}
+
+test "listen from a pinned Forge keeps its own track and sound after the main dock returns" {
+    let m = Model.new(1280.0, 720.0)
+    let track_a = m.song.add_track("A") ?? 0
+    let track_b = m.song.add_track("B") ?? 0
+    let dev_a = m.song.set_instrument(track_a, catalog.BLOODSYNTH) ?? 0
+    let dev_b = m.song.set_instrument(track_b, catalog.BLOODSYNTH) ?? 0
+    assert m.song.set_device_param(dev_a, catalog.BLOODSYNTH_SOUND, 1.0)
+    assert m.song.set_device_param(dev_b, catalog.BLOODSYNTH_SOUND, 12.0)
+    m.dock = .Some(Dock { track: track_a, device: dev_a, instrument: true })
+    let cmds = ui.Cmds.new()
+    m.on_bloodsynth(.Listen, mut cmds)
+    // Simulate web/face-window.js restoring the main dock to track B before sound_phrase is read.
+    m.dock = .Some(Dock { track: track_b, device: dev_b, instrument: true })
+    let phrase = m.sound_phrase()
+    assert phrase.len() == 6 && phrase[0] == track_a.to_f64() && phrase[4] == catalog.BLOODSYNTH_SOUNDS[1].key.to_f64()
+    // Also works when the main dock holds nothing.
+    m.dock = .None
+    let again = m.sound_phrase()
+    assert again.len() == 6 && again[0] == track_a.to_f64() && again[4] == catalog.BLOODSYNTH_SOUNDS[1].key.to_f64()
+}
+

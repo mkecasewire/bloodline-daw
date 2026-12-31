@@ -443,16 +443,16 @@ priv fn Model.send_gesture(mut m: Model, op: u32, kind: u32, track: u32, value: 
     let row = (kind - SEND_KIND).to_u64()
     if row >= session.MAX_TRACKS { return false }
     // The return may have been deleted since the last turn.
-    if op == 2 { m.song.commit(); return true }
+    if op == 2 { m.song.commit_beside(); return true }
     let returns = [t.id for t in m.song.project().tracks if t.kind == session.RETURN]
     if row >= returns.len() { return false }
     let to = returns[row]
     if op == 0 {
         if !m.song.can_send(track, to) { return false }
-        m.song.begin()
+        m.song.begin_beside()
         return true
     }
-    let ok = m.song.set_send(track, to, gain_from_norm(value))
+    let ok = m.lasting({ mut m => m.song.set_send(track, to, gain_from_norm(value)) })
     if ok { m.stale = true }
     ok
 }
@@ -460,6 +460,7 @@ priv fn Model.send_gesture(mut m: Model, op: u32, kind: u32, track: u32, value: 
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    if op == 4 && kind == 17 { return m.press_pad(kind, track_id, value) }
     // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
     if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
     if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
@@ -471,24 +472,25 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
         // Begin gesture: open one undo step.
-        if kind == 0 { m.song.begin(); return true }
-        if (kind == 1 || kind == 2) && m.song.track(track_id).is_some() { m.song.begin(); return true }
-        if macro_of_kind(m, kind, track_id).is_some() { m.song.begin(); return true }
+        if kind == 0 { m.song.begin_beside(); return true }
+        if (kind == 1 || kind == 2) && m.song.track(track_id).is_some() { m.song.begin_beside(); return true }
+        if macro_of_kind(m, kind, track_id).is_some() { m.song.begin_beside(); return true }
         return false
     } else if op == 1 {
-        // Set value inside the gesture.
+        // Set value inside the gesture. If a panel began to try something meanwhile, the fader goes on beside it.
+        if m.song.practising() { m.song.begin_beside() }
         let ok = match kind {
-            0 => m.song.set_master_gain(gain_from_norm(value))
-            1 => m.song.set_track_gain(track_id, gain_from_norm(value))
-            2 => m.song.set_track_pan(track_id, pan_from_norm(value))
-            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.by_foot(of, { mut m => m.song.set_macro(of, value) }) } else { false }
+            0 => m.lasting({ mut m => m.song.set_master_gain(gain_from_norm(value)) })
+            1 => m.lasting({ mut m => m.song.set_track_gain(track_id, gain_from_norm(value)) })
+            2 => m.lasting({ mut m => m.song.set_track_pan(track_id, pan_from_norm(value)) })
+            _ => if macro_of_kind(m, kind, track_id) is .Some(of) { m.by_foot(of, { mut m => m.lasting({ mut m => m.song.set_macro(of, value) }) }) } else { false }
         }
         if ok { m.stale = true }
         return ok
     } else if op == 2 {
         // Commit gesture: closes the undo step, even if the track was deleted meanwhile.
         if kind >= MACRO_KIND + session.MAX_MACROS { return false }
-        m.song.commit()
+        m.song.commit_beside()
         m.stale = true
         return true
     } else if op == 3 {
@@ -496,11 +498,13 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
         match kind {
             0 => {
                 let .Some(t) = m.song.track(track_id) else { return false }
-                let _ = m.song.set_track_mute(track_id, !t.mute)
+                let on = !t.mute
+                let _ = m.lasting({ mut m => m.song.set_track_mute(track_id, on) })
             }
             1 => {
                 let .Some(t) = m.song.track(track_id) else { return false }
-                let _ = m.song.set_track_solo(track_id, !t.solo)
+                let on = !t.solo
+                let _ = m.lasting({ mut m => m.song.set_track_solo(track_id, on) })
             }
             2 => {
                 if m.song.track(track_id).is_none() { return false }

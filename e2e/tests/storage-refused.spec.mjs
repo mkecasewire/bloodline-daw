@@ -29,6 +29,6 @@ test('the user is told once and why, and the session works from memory', async (
     return { refused, opening, saved, frames, project: await bl.store.project(), later: bl.reports.length }
   })
   expect(result.refused).toBe(true)
-  expect(result.opening).toEqual([expect.stringMatching(/cannot be saved in the browser: .*It will be lost when you close/)])
+  expect(result.opening).toEqual([expect.stringMatching(/cannot be saved here: .*It will be lost when you close/)])
   expect(result).toMatchObject({ saved: false, frames: 100, project: undefined, later: 1 })
 })
