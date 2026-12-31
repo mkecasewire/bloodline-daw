@@ -7,7 +7,13 @@ import { fileURLToPath } from 'node:url'
 import { open } from '../browser.mjs'
 import { writeLiveSong } from '../live_song.mjs'
 
-const PROBE = readFileSync(new URL('probe.js', import.meta.url), 'utf8')
+const text = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
+const PROBE = text('probe.js')
+// The app's own worker, after the made-up companion has taken the place of the socket.
+const FILES = {
+  '/robot/companion.js': text('companion.js'),
+  '/robot/companion-worker.js': `import './companion.js'\nimport '../companion-worker.js'\n`,
+}
 export const ALT = 1
 export const CTRL = 2
 export const SHIFT = 8
@@ -22,13 +28,25 @@ const CODES = { Home: 36, End: 35, PageUp: 33, PageDown: 34, Delete: 46, F2: 113
 // What the app rightly says in words: a refused file, a silent test microphone, a program that is not there.
 const EXPECTED_ERRORS = /ERR_CONNECTION_REFUSED|WebSocket connection to 'ws:\/\/(127\.0\.0\.1|localhost)|Permissions? policy|AudioContext was not allowed/
 
+/** Has a server from `serve` deliver the made-up companion too. */
+export function withCompanion(server) {
+  const [answer] = server.listeners('request')
+  server.off('request', answer)
+  return server.on('request', (request, response) => {
+    const file = FILES[request.url]
+    if (!file) return answer(request, response)
+    response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
+    response.end(file)
+  })
+}
+
 /** What the robot looks for. `kind` groups the same fault with other numbers and names in it. */
 export class Fault extends Error {
   constructor(message, detail = '') {
     super(message)
     this.detail = detail
     // Where two songs differ belongs to the fault, but not what stands there.
-    this.kind = message.split('\n')[0].replace(/( at [\w.]+): .* became .*/, '$1').replace(/^(Reloading at once loses work).*/, '$1').replace(/"[^"]*"|“[^”]*”/g, '"…"').replace(/\d+(\.\d+)?/g, '#').slice(0, 160)
+    this.kind = message.split('\n')[0].replace(/( at [\w.]+): .* became .*/, '$1').replace(/^(Reloading at once loses work).*/, '$1').replace(/"[^"]*"|“[^”]*”/g, '"…"').replace(/blob:\S+/g, 'blob:…').replace(/\d+(\.\d+)?/g, '#').slice(0, 160)
   }
 }
 
@@ -107,9 +125,11 @@ export async function hands(address) {
   async function press(name, mods = 0) {
     const code = CODES[name] ?? { Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name] ?? name.toUpperCase().charCodeAt(0)
     const params = { key: mods & SHIFT && name.length === 1 ? name.toUpperCase() : name, modifiers: mods, windowsVirtualKeyCode: code }
-    const text = name.length === 1 && !(mods & (CTRL | ALT)) ? { type: 'keyDown', text: params.key } : { type: 'rawKeyDown' }
+    // Without the text, Enter would not send a form of the page.
+    if (name === 'Enter' && !(mods & (CTRL | ALT))) params.text = '\r'
+    const text = params.text ? { type: 'keyDown' } : name.length === 1 && !(mods & (CTRL | ALT)) ? { type: 'keyDown', text: params.key } : { type: 'rawKeyDown' }
     await page.send('Input.dispatchKeyEvent', { ...params, ...text })
-    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params, text: undefined })
   }
 
   /** Where a step points: a control by its name, or a place in the window. */
@@ -252,23 +272,31 @@ export async function hands(address) {
         await calm()
         await delay(900)
       }
-      const before = await song()
+      let before = await song()
       await run('window.robot.old = true')
       await page.send('Page.reload')
       await until(() => run('!!window.robot && !robot.old').catch(() => false))
       await start()
       await healthy()
+      const left = await ask('left')
+      if (soon && left) before = { project: left.project, notes: left.notes }
       const changed = await difference(before, await song())
       if (changed) throw new Fault((soon ? 'Reloading at once loses work' : 'Reloading loses work') + changed)
     },
     /** Saves a copy, opens it, and compares. */
-    async copy() {
+    async copy({ sound = false }) {
       await calm()
       const before = await song()
       let count = page.downloads.length
       await press('s', CTRL)
       // Another file that was asked for earlier may come first.
       const id = await until(async () => {
+        // With plugins that have played, the app first asks whether to add their sound.
+        const box = (await ask('controls')).find(({ name }) => name.startsWith('With the sound of plugins'))
+        if (box) {
+          if (sound) await steps.click({ on: box.name })
+          await steps.click({ on: 'Continue' })
+        }
         const next = page.downloads[count]
         if (!next) return
         count++
@@ -288,6 +316,35 @@ export async function hands(address) {
       const changed = await difference(before, await song())
       if (changed) throw new Fault('A saved copy opens as another song' + changed)
     },
+    /** Tries a variant, and goes back to the first one, which must still be the same. */
+    async variant({ name }) {
+      const open = async () => {
+        await steps.find({ name: 'Try a variant…' })
+        return shows(['New variant name', 'Switch'])
+      }
+      await calm()
+      // A song needs a change before it is stored.
+      await delay(900)
+      if (!(await open()) || !(await shows(['New variant name']))) return calm()
+      const before = await song()
+      await steps.click({ on: 'New variant name' })
+      await steps.type({ text: name })
+      // The app refuses a name that is taken, and says so in the panel.
+      if (!(await until(async () => !(await ask('modal'))))) return calm()
+      await calm()
+      let changed = await difference(before, await song())
+      if (changed) throw new Fault('A new variant is another song' + changed)
+      await steps.find({ name: 'Add instrument track' })
+      await calm()
+      if (!(await open())) return calm()
+      // The first of them is the newest, which is the song from before.
+      await steps.click({ on: 'Switch' })
+      await until(async () => !(await ask('modal')))
+      await calm()
+      changed = await difference(before, await song())
+      if (changed) throw new Fault('Going back to a variant gives another song' + changed)
+    },
+    companion: ({ act, value }) => ask('companion', act, value),
     async look() {
       const wrong = await ask('inspect')
       if (wrong) throw new Fault(wrong)
@@ -341,7 +398,9 @@ export function describe(step) {
     case 'wait': return step.tracks ? 'Wait until the song is there' : `Wait ${step.ms} ms`
     case 'drop': return `Drop the file ${step.file} at ${where}`
     case 'reload': return step.soon ? 'Reload the page at once' : 'Wait a second and reload the page'
-    case 'copy': return 'Save a copy with Ctrl+S and open it'
+    case 'copy': return `Save a copy with Ctrl+S${step.sound ? ', with the sound of plugins if it asks,' : ''} and open it`
+    case 'variant': return `Try a variant called “${step.name}”, add a track there, and switch back`
+    case 'companion': return { on: 'Start the made-up companion', off: 'Stop the made-up companion', turn: `Turn the first knob to ${step.value} in the window of every made-up plugin`, crash: 'Let every made-up plugin crash' }[step.act]
     case 'look': return 'Look whether the song can be saved, opened and played'
     case 'check': return 'Undo everything, redo everything, look at the song, open the search, and play'
   }

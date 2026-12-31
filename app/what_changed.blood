@@ -1,0 +1,219 @@
+/// What changed between two versions of a song: a list by track, where each line shows its place in the arrangement, and a
+/// button that offers one track of the other version to the open song. `compare_versions.blood` makes the sentences.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const COMPARE_FILE: u32 = 423
+priv const BRING_TRACK: u32 = 424
+
+pub const DIFF_H: f64 = 18.0
+priv const DIFF_W: f64 = 540.0
+priv const DIFF_ROWS: u64 = 17
+// The letters that surely fit in a row.
+priv const DIFF_LETTERS: u64 = 74
+// The least number of beats that are shown around a place.
+priv const PLACE_BEATS: f64 = 8.0
+
+/// What the controls of the panel ask for.
+@derive(Copy)
+pub enum WhatChangedMsg {
+    /// Compares the song with a file that the host asks for.
+    File
+    /// Shows the place of the sentence with this number.
+    Show { at: u64 }
+    /// Offers this track of the other version to the song.
+    Bring { track: u32 }
+    Scroll { by: i64 }
+    /// To the list of earlier versions.
+    Back
+}
+
+/// A line of the list: the name of a track, or a part of a sentence.
+priv struct DiffRow { text: str, track: u32, said: Option<u64>, brings: bool = false }
+
+/// An open comparison. The other version is let go of when the panel closes.
+pub struct WhatChanged {
+    priv other: session.Session
+    /// The version, or 0 for a file.
+    priv id: u64
+    priv name: str
+    priv said: Vec<Difference>
+    priv rows: Vec<DiffRow> = []
+    priv top: u64 = 0
+    priv shown: Option<u64> = .None
+}
+
+/// Opens the panel. An earlier version is what the song was before, and a file is what somebody made of the song.
+pub fn Model.show_changes(mut m: Model, move other: session.Session, id: u64, name: str) {
+    let said = if id == 0 { differences(m.song, other) } else { differences(other, m.song) }
+    let x = WhatChanged { other, id, name: name.clone(), said }
+    let order: Vec<(u32, str)> = []
+    let (now, then) = if id == 0 { (x.other.project(), m.song.project()) } else { (m.song.project(), x.other.project()) }
+    for t in now.tracks { order.push((t.id, t.name.clone())) }
+    for t in then.tracks { if now.tracks.view_of().any({ y => y.id == t.id }) { continue }; order.push((t.id, t.name.clone())) }
+    order.push((0, "The whole song"))
+    let rows: Vec<DiffRow> = []
+    for (track, title) in order {
+        let first = true
+        for i in 0..x.said.len() {
+            if x.said[i].track != track { continue }
+            if first { rows.push(DiffRow { text: title.clone(), track, said: .None, brings: x.other.track(track).is_some() }) }
+            first = false
+            for line in wrap_change(x.said[i].text) { rows.push(DiffRow { text: line.clone(), track, said: .Some(i) }) }
+        }
+    }
+    x.rows = move rows
+    m.changes = .Some(x)
+    m.menu = .WhatChanged
+    m.stale = true
+}
+
+// Cuts a long sentence between words.
+priv fn wrap_change(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + word.len() >= DIFF_LETTERS { lines.push(std.mem.replace(mut line, "    ")) }
+        else if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(line)
+    lines
+}
+
+/// Compares the song with a song file that the host has read. False, after a notice that says why, if it cannot.
+pub fn Model.compare_file(mut m: Model, name: str, json: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("compare the song"); return false }
+    let file = session.Session.new()
+    file.load(json) catch { session.LoadError { reason } => { m.notice = "$name was not opened: $reason."; return false } }
+    if m.drag.is_some() { m.cancel_drag() }
+    m.finish_edit()
+    m.show_changes(move file, 0, name)
+    true
+}
+
+/// Lets go of the other version once the panel is closed, whatever closed it.
+pub fn Model.check_changes(mut m: Model) {
+    if m.changes.is_some() && !(m.menu is .WhatChanged) { m.changes = .None }
+}
+
+/// Handles a message of the panel. None of them changes the song.
+pub fn Model.on_changes(mut m: Model, msg: WhatChangedMsg) {
+    match msg {
+        .File => { m.menu = .None; m.ask(COMPARE_FILE, 0.0) }
+        .Show { at } => m.show_change(at)
+        .Bring { track } => {
+            if m.taking() { m.notice = stop_first("add tracks"); return }
+            let (json, id): (Option<str>, u64) = if m.changes is .Some(x) { (x.other.export_tracks([track]), x.id) } else { (.None, 0) }
+            if json is .Some(text) {
+                m.swap.json = text.clone()
+                m.ask(BRING_TRACK, id.to_f64())
+            }
+        }
+        .Scroll { by } => m.scroll_changes(by)
+        .Back => m.menu = .Versions
+    }
+    m.stale = true
+}
+
+/// Scrolls the list by rows.
+pub fn Model.scroll_changes(mut m: Model, by: i64) {
+    let held = std.mem.replace(mut m.changes, .None)
+    let .Some(x) = move held else { return }
+    x.top = std.num.min(scrolled(x.top, by), std.u64.saturating_sub(x.rows.len(), DIFF_ROWS))
+    m.changes = .Some(x)
+    m.stale = true
+}
+
+/// The beats of the sentence that was clicked.
+pub fn Model.change_place(m: Model) -> Option<(f64, f64)> {
+    if m.changes is .Some(x) && x.shown is .Some(at) && at < x.said.len() { x.said[at].place } else { .None }
+}
+
+// Moves only the view and the chosen track.
+priv fn Model.show_change(mut m: Model, at: u64) {
+    let held = std.mem.replace(mut m.changes, .None)
+    let .Some(x) = move held else { return }
+    let track = if at < x.said.len() { x.said[at].track } else { 0 }
+    x.shown = .Some(at)
+    m.changes = .Some(x)
+    m.mixer = false
+    m.launch.open = false
+    if m.song.project().tracks.find_index({ t => t.id == track }) is .Some(row) {
+        choose_track(mut m, track)
+        let y = m.row_y(row)
+        if y < 0.0 { m.top += y }
+        m.reveal_row(row)
+    }
+    if m.change_place() is .Some((from, to)) {
+        // The panel covers the right side.
+        let free = std.f64.max(120.0, m.timeline_w() - DIFF_W - 20.0)
+        let beats = std.f64.max(PLACE_BEATS, to - from)
+        m.zoom = std.f64.min(m.zoom, 0.8 * free / beats)
+        m.left = from - 0.1 * free / m.zoom
+        m.follow_paused = true
+    }
+    m.clamp_view()
+}
+
+/// Draws the panel, at the right so that the arrangement stays in view.
+pub fn draw_what_changed(mut v: ui.View<Msg>, m: Model) {
+    let .Some(x) = m.changes else { return }
+    let h = 96.0 + DIFF_H * DIFF_ROWS.to_f64()
+    panel(mut v, m, m.w - DIFF_W - 10.0, m.h - m.status_h() - h - 8.0, DIFF_W, h) { mut v =>
+        v.stack("changes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let title = if x.id == 0 { "What changed in ${x.name}, compared with the open song" } else { "What changed since ${x.name}" }
+            write(mut v, title, 14.0, 10.0, DIFF_W - 28.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            let about = if x.rows.is_empty() { "Nothing changed." } else { "Click a line to see its place in the song." }
+            write(mut v, about, 14.0, 30.0, DIFF_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            for i in x.top..std.num.min(x.rows.len(), x.top + DIFF_ROWS) {
+                let pad = ui.Insets { left: 8.0, top: (50.0 + DIFF_H * (i - x.top).to_f64()).to_f32(), right: 8.0, bottom: 0.0 }
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => change_row(mut v, x, x.rows[i]) }
+            }
+            placed(mut v, "foot", 14.0, h - 36.0) { mut v => v.row("box", ui.Box { w: px(DIFF_W - 28.0), h: px(26.0), gap: 8.0 }) { mut v =>
+                if x.rows.len() > DIFF_ROWS {
+                    let step = DIFF_ROWS.to_i64() - 1
+                    button(mut v, "up", "Up", if x.top == 0 { .Off } else { .Plain }, 56.0, 26.0, false, Msg.Changes { msg: .Scroll { by: -step } })
+                    button(mut v, "down", "More", if x.top + DIFF_ROWS >= x.rows.len() { .Off } else { .Plain }, 56.0, 26.0, false, Msg.Changes { msg: .Scroll { by: step } })
+                }
+                v.space()
+                if x.id != 0 {
+                    button(mut v, "back", "Back to the list", .Plain, 112.0, 26.0, false, Msg.Changes { msg: .Back })
+                    if m.versions.writable() { button(mut v, "restore", "Restore this version", .Plain, 136.0, 26.0, false, Msg.Version { action: .Restore { id: x.id } }) }
+                }
+                button(mut v, "close", "Close", .Plain, 64.0, 26.0, false, Msg.Escape)
+            } }
+        }
+    }
+}
+
+priv fn change_row(mut v: ui.View<Msg>, x: WhatChanged, row: DiffRow) {
+    let w = DIFF_W - 16.0
+    v.stack("row", ui.Box { w: px(w), h: px(DIFF_H) }) { mut v =>
+        let .Some(at) = row.said else {
+            write(mut v, row.text, 6.0, 2.0, w - 180.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            if row.brings {
+                let label = if x.id == 0 { "Take this track…" } else { "Bring this track back…" }
+                placed(mut v, "bring", w - 160.0, 0.0) { mut v => button(mut v, "track", label, .Plain, 154.0, DIFF_H - 1.0, false, Msg.Changes { msg: .Bring { track: row.track } }) }
+            }
+            return
+        }
+        let on = x.shown == .Some(at)
+        let style = button_style(mut v, if on { .On } else { .Bare }, true, ui.Font.sized(0.0, 0))
+        v.button_box("go", row.text.trim(), .Fill, .Fill, style, Msg.Changes { msg: .Show { at } })
+        v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, row.text, 16.0, 2.0, w - 22.0, 14.0, if on { WHITE } else { TEXT }, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+/// Compares the song with a song file, whose name the panel shows. False after a notice that says why not.
+@export("app_compare_file")
+pub fn app_compare_file(handle: u64, name: [u8], json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.compare_file(text, json)
+}

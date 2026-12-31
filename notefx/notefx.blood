@@ -223,6 +223,9 @@ pub fn Effect.reset(mut e: Effect) {
 /// Ends every note at the start of the next block, for example before the effect is bypassed.
 pub fn Effect.release_all(mut e: Effect) { e.ending = true }
 
+/// Whether notes may still come out without another key: something sounds or waits, or a pattern has keys.
+pub fn Effect.is_busy(e: Effect) -> bool { !e.keys.is_empty() || e.voices.view_of().any({ v => v.used }) }
+
 /// The events of the last block, in order.
 pub fn Effect.events(e: Effect) -> [Event] { e.out.view_of() }
 

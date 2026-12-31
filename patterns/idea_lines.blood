@@ -31,6 +31,7 @@ pub fn idea_line(s: Settings, seed: u64, variation: u64, part: u64, touch: u64) 
 }
 
 priv fn new_line(s: Settings, g: Style, seed: u64, v: u64, part: u64) -> Vec<Note> {
+    if s.style >= BEATS_FROM && (part == 0 || part == 2) { return meter_line(s.style - BEATS_FROM, s, seed, v, part == 2) }
     let line: Vec<Note> = []
     let bass: Vec<Note> = []
     let tones = intervals(s.mode)

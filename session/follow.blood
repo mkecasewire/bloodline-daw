@@ -93,7 +93,7 @@ pub fn Session.set_row_tempo(mut s: Session, id: u32, bpm: f64) -> bool {
 pub fn Session.set_pace(mut s: Session, bpm: f64) {
     if s.pace == bpm || !bpm.is_finite() { return }
     s.pace = bpm
-    let follows = s.p.cells.view_of().any({ c => c.clip is .Some(x) && (last_plugin(s.p, c.track).is_some() || (x.tempo != 0.0 && list_index(s.lists, x.sample).is_none())) })
+    let follows = played_cells(s).view_of().any({ c => c.clip is .Some(x) && (last_plugin(s.p, c.track).is_some() || (x.tempo != 0.0 && list_index(s.lists, x.sample).is_none())) })
     if !follows { return }
     s.rev += 1
     new_material(mut s)
