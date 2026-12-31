@@ -339,6 +339,11 @@ export function videoStrip(surface, sendCuts, report) {
     if (!current(job) || !Number.isFinite(video.duration)) return
     const duration = Math.min(video.duration, 86400)
     const { edges, startX } = job
+    // The end counts as a cut, so that clips snap to it and the whole film can come into view.
+    if (!cuts.size && duration > 0) {
+      cuts.add(duration)
+      sendCuts(Float64Array.of(duration))
+    }
     const tiles = pictureTiles(edges, startX, duration, fps)
     const ctx = canvas.getContext('2d')
     for (const tile of tiles) {

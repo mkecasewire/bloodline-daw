@@ -63,7 +63,8 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
   let exporting = false
   let shown = null
   let parts = null
-  let place = { x: innerWidth - 640, y: 110, w: 360, ...settings.get(KEY)?.place }
+  // Below the strip with its pictures.
+  let place = { x: innerWidth - 640, y: 150, w: 360, ...settings.get(KEY)?.place }
   let closed = settings.get(KEY)?.closed ?? ''
   let last = { position: 0, playing: false, at: 0 }
 

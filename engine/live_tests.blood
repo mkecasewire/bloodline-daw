@@ -182,6 +182,12 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             words[at + index.to_u64()] = 0.0
         }
         words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
+    } else if kind == catalog.VECTOR {
+        // A sine in one corner.
+        for (index, value) in [
+            (catalog.VECTOR_ACROSS, 0.0f64), (catalog.VECTOR_UP, 1.0), (catalog.VECTOR_WAVE, 20.0), (catalog.VECTOR_CHORUS, 0.0), (catalog.VECTOR_ATTACK, 0.001)
+            (catalog.VECTOR_SUSTAIN, 1.0), (catalog.VECTOR_AMOUNT, 0.0), (catalog.VECTOR_CUTOFF, 20_000.0)
+        ] { words[at + index.to_u64()] = value }
     } else if kind == catalog.DRONE {
         for index in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
             words[at + index.to_u64()] = 0.0

@@ -8,6 +8,8 @@ priv const ALIGN_DONE: u32 = 111
 
 priv const ALIGN_W: f64 = 420.0
 priv const ALIGN_H: f64 = 128.0
+// How many letters of the message fit beside each other.
+priv const NOTE_LETTERS: u64 = 66
 
 /// Commands of the Line up panel.
 @derive(Copy, Eq)
@@ -169,7 +171,9 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - ALIGN_W) / 2.0, m.h / 3.0, ALIGN_W, ALIGN_H) { mut v =>
         v.col("align", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
             line(mut v, "title", "Line up", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "note", text, 11.0, 0, if x.running { DIM_TEXT } else { TEXT })
+            let lines: Vec<str> = []
+            wrap_said(mut lines, text, NOTE_LETTERS)
+            v.col("note", ui.Box { h: .Hug, gap: 2.0 }) { mut v => for said in lines { whole_line(mut v, said.trim(), said.trim(), 11.0, 0, if x.running { DIM_TEXT } else { TEXT }) } }
             if x.running {
                 let bar_w = ALIGN_W - 28.0
                 v.stack("progress", ui.Box { w: px(bar_w), h: px(6.0) }) { mut v =>
@@ -188,4 +192,15 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+}
+
+// Cuts a long sentence between words, before a line has more than so many letters.
+priv fn wrap_said(mut lines: Vec<str>, text: str, most: u64) {
+    let line = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + word.len() >= most { lines.push(std.mem.replace(mut line, "    ")) }
+        else if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(line)
 }

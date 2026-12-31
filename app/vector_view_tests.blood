@@ -1,0 +1,43 @@
+/// The panel of Four sounds and its square.
+namespace app;
+
+test "the point of Four sounds is dragged in its square in one undo step, and the corners say their waves" {
+    let r = instrument_rig(catalog.VECTOR)
+    let h = r.m.vector_field_h()
+    let (left, top, _, _) = r.control("Across")
+    let corner = top - 4.0 - h
+    assert catalog.vector_wave_name(20) == "Sine" && choice_text(catalog.VECTOR, catalog.VECTOR_WAVE, 6.0) == "Vowel" && choice_text(catalog.VECTOR, catalog.VECTOR_LENGTH, 4.0) == "8 beats"
+    let at = (left + VECTOR_W / 2.0, corner + h / 2.0)
+    let before = r.m.song.save()
+    r.drag(0, at, (at.0 - 60.0, at.1 - 30.0))
+    let (x, y) = (turned_to(r, catalog.VECTOR_ACROSS), turned_to(r, catalog.VECTOR_UP))
+    assert (x - (0.5 - 60.0 / (VECTOR_W - 20.0))).abs() < 0.02 && (y - (0.5 + 30.0 / (h - 20.0))).abs() < 0.02
+    one_step(mut r, before)
+}
+
+test "with a path the square has its points in place of the one moved by hand" {
+    let r = instrument_rig(catalog.VECTOR)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VECTOR_PATH, 1.0) && r.m.song.set_device_param(id, catalog.VECTOR_POINTS, 8.0)
+    r.redraw()
+    assert r.controls("Across").is_empty() && r.controls("Point 8 up").len() == 1
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let x = d.to_owned()
+    let h = r.m.vector_field_h()
+    let (left, top, _, _) = r.control("Point 1 across")
+    let spot = r.m.vector_spot(x, catalog.VECTOR_PLACES, h)
+    let at = (left + spot.0, top - 4.0 - h + spot.1)
+    let before = r.m.song.save()
+    r.drag(0, at, (at.0 + 40.0, at.1 + 20.0))
+    assert turned_to(r, catalog.VECTOR_PLACES) > x.params[catalog.VECTOR_PLACES.to_u64()] && turned_to(r, catalog.VECTOR_PLACES + 1) < x.params[catalog.VECTOR_PLACES.to_u64() + 1]
+    one_step(mut r, before)
+}
+
+test "every setting of Four sounds is on its panel, with and without a path" {
+    newer_everywhere(catalog.VECTOR)
+    let r = instrument_rig(catalog.VECTOR)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VECTOR_PATH, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VECTOR_POINTS, 8.0)
+    newer_all_there(mut r, 960.0, 600.0)
+}
