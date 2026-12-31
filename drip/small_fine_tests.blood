@@ -41,7 +41,8 @@ fn fine_at(sound: f64, key: u32, rate: f32, playing: f64) -> bool fails { std.No
 test "only the keys and sounds that need it play at twice the rate" {
     for (sound, key) in [(9.0f64, 84u32), (293.0, 84), (423.0, 72)] {
         assert fine_at(sound, key, 48000.0, 0.0)? && !fine_at(sound, key - 1, 48000.0, 0.0)?
-        assert !fine_at(sound, key, 96000.0, 0.0)?
+        // At 96 kHz Drip Synth works at half the rate, so the same keys need it.
+        assert fine_at(sound, key, 96000.0, 0.0)? && !fine_at(sound, key - 1, 96000.0, 0.0)?
         // A single voice may slide up from any key.
         assert fine_at(sound, 48, 48000.0, 3.0)?
     }
