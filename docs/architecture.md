@@ -388,9 +388,11 @@ and copies find these devices as they find all others, and each counts towards t
 - A Split that moves, is copied or is deleted takes its branches along. One that is **switched off takes them along too**: nothing
   of it is heard and the plan leaves them out, because the effects of two branches in a row would sound like neither. `used_devices` is
   the list of a chain without them. Devices in a branch that the Split does not use now stay in the song and are silent.
+- **Keep the level** is no saved field. `split_keeps_level` reads it from the volumes: whole copies that add up to no more than the sound itself.
+  `divide_split` keeps it so when the way of dividing or the number of branches changes, and leaves the volumes of a louder Split alone.
 - `engine/split.blood` runs the branches one after the other within `run_chain`, each on its own copy of the sound. `Fork` holds
   back every branch until the latest, so the delay of a Split is that of its latest branch. The ranges of frequencies are the 24 dB
-  borders of `multiband/crossover.blood`. Their sum is flat, with the phase turned at the borders. A Split with nothing in it and
+  borders of `multiband/crossover.blood`. The volume and pan of a branch work where the branches meet, so their automation is as late as that. Their sum is flat, with the phase turned at the borders. A Split with nothing in it and
   its levels at rest passes the sound on bit by bit. Overload (`engine/shed.blood`) never leaves out a Split.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records

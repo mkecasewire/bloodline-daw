@@ -59,6 +59,8 @@ priv struct DawprojectExportRender {
     frozen_sample: u32 = 0
     frozen_seconds: f64 = 0.0
     instrument: bool
+    /// Its effects run side by side, which the format cannot hold, so its sound goes along whatever was chosen.
+    split: bool = false
     gain: f64 = 1.0
     pan: f64 = 0.0
     mute: bool = false
@@ -199,11 +201,12 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         let frozen_sample = if plays_frozen && t.frozen is .Some(f) { f.sample } else { 0u32 }
         let frozen_seconds = if plays_frozen && t.frozen is .Some(f) { f.seconds } else { 0.0 }
         let has_inst = t.instrument.is_some() && t.kind == session.TRACK
-        if is_frozen || has_inst {
+        let split = !plays_frozen && t.kind == session.TRACK && runs_split(t.effects)
+        if is_frozen || has_inst || split {
             renders.push(DawprojectExportRender {
                 track: t.id, id: "tr_$i", name: t.name.clone(), path: "audio/track-${t.id}.wav"
                 frozen: is_frozen, plays_frozen, frozen_sample, frozen_seconds
-                instrument: has_inst
+                instrument: has_inst, split
                 gain: clamp_gain(t.gain), pan: clamp_pan(t.pan), mute: t.mute, solo: t.solo
                 colour: colour_to_hex(t.colour), group: t.group
             })
@@ -662,6 +665,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         for s in t.sends { lost.motions += s.motions.len() }
         let frozen = frozen_ids.view_of().any({ id => id == t.id })
         if !frozen && t.instrument is .Some(d) { lost.motions += d.motions.len() }
+        if !frozen && t.kind != session.TRACK && runs_split(t.effects) { lost.splits.push(t.name.clone()) }
         export_mix(mut tracks[i], t.effects, t.lanes, sends, frozen, mut lost)
     }
 
@@ -723,6 +727,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
 
     let main = dawproject.Track { id: "master", name: "Master", kind: dawproject.MASTER, gain: clamp_gain(p.master_gain) }
     lost.motions += p.main_motions.len()
+    if runs_split(p.main_effects) { lost.splits.push("Main") }
     export_mix(mut main, p.main_effects, p.main_lanes, [], false, mut lost)
     tracks.push(main)
 
