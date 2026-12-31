@@ -29,8 +29,8 @@ private:
 	std::unique_ptr<Process> process;
 	std::mutex lock;
 	std::condition_variable more, progress;
-	// The first request opens the plugin. Events from its window never count as answers.
-	size_t pending {1};
+	// What has no answer yet, in order, and whether it is audio. The first opens the plugin. Events never count as answers.
+	std::deque<bool> asked {false};
 	uint64_t answers {0};
 	void watch ();
 	std::deque<Item> waiting;
@@ -42,7 +42,7 @@ private:
 
 struct Found { std::string id, name, vendor, version; bool instrument; std::string path; };
 
-/** Every plugin file on this computer is opened once in a process of its own; the result is kept until the file changes. */
+/** Inspect each new or changed bundle in isolation. Notify listeners as results arrive and once at the end. */
 class Scanner {
 public:
 	void start (const std::string& folder, std::function<void ()> done);

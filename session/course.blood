@@ -1,0 +1,218 @@
+/// Recordings under a tempo that changes. The way a clip's recording goes through the song is a `Tempo` as well, counted in the
+/// recording: a second of it takes the place of a beat, and 60 is its own speed. So the same code tells when each of its places sounds.
+namespace session
+
+// The most that sound between two places of a map, or of what stands in for stretched audio, may be from its place, in seconds.
+priv const MAP_ERROR_S: f64 = 0.0001
+priv const PIECE_ERROR_S: f64 = 0.001
+// Seconds of the blend between two pieces, and the least of a piece.
+priv const PIECE_BLEND_S: f64 = 0.002
+priv const PIECE_S: f64 = 0.01
+// Two ways that are never further apart than this are the same, in seconds.
+priv const SAME_WAY_S: f64 = 0.00001
+
+/// Whether a clip follows a tempo that changes while it plays.
+pub fn Clip.bends(c: Clip, bpm: Tempo) -> bool { c.tempo != 0.0 && !bpm.holds(c.start, c.end(bpm)) }
+
+/// Seconds of the song between two places in a clip, both counted in its source from its left edge.
+pub fn Clip.heard_for(c: Clip, from: f64, to: f64, bpm: Tempo) -> f64 {
+    if c.bends(bpm) { bpm.between(c.beat_at(from, bpm), c.beat_at(to, bpm)) } else { (to - from) / c.speed(bpm) }
+}
+
+/// How much of its source, before `edge` or after it, a clip plays in some seconds of the song. `edge` counts from its left edge.
+pub fn Clip.played_in(c: Clip, edge: f64, seconds: f64, before: bool, bpm: Tempo) -> f64 {
+    if !c.bends(bpm) { return seconds * c.speed(bpm) }
+    let to = c.inside(bpm.after(c.beat_at(edge, bpm), if before { -seconds } else { seconds }), bpm)
+    (to - edge).abs()
+}
+
+/// Whether an audio clip that follows the tempo can do so wherever it is `beats` further on.
+pub fn Clip.can_follow(c: Clip, beats: f64, bpm: Tempo) -> bool { follows(Clip { start: c.start + beats, ..c.clone() }, bpm) }
+
+// Whether an audio clip can follow the tempo from its beginning to its end.
+priv fn follows(c: Clip, bpm: Tempo) -> bool {
+    if !c.bends(bpm) { return within(c.speed(bpm), MIN_SPEED, MAX_SPEED) }
+    let end = c.end(bpm)
+    // A slide is slowest and fastest at its ends.
+    fits(c, bpm.at(c.start)) && fits(c, bpm.before(end))
+        && !bpm.points().any({ p => p.beat > c.start + TOUCH && p.beat < end - TOUCH && !(fits(c, p.bpm) && fits(c, bpm.before(p.beat))) })
+}
+
+/// Whether a clip that follows the tempo can play this many times as fast as its recording.
+pub fn within_speeds(speed: f64) -> bool { within(speed, MIN_SPEED, MAX_SPEED) }
+
+priv fn fits(c: Clip, bpm: f64) -> bool { within_speeds(bpm / c.tempo) }
+
+// The way of a clip's recording through the song, from the beginning of the recording on. Beyond the clip it keeps to speeds that
+// can be made.
+priv fn course_of(c: Clip, bpm: Tempo) -> Tempo {
+    let first = c.beat_at(-c.offset, bpm)
+    let points: Vec<TempoPoint> = [TempoPoint { beat: 0.0, bpm: bpm.at(first) }]
+    let marks = bpm.points()[1..].to_vec()
+    // A slide to a tempo out of reach may begin or end within the clip, which has to keep its part of it.
+    for edge in [c.start, c.end(bpm)] {
+        if !bpm.moves(bpm.index(edge)) || bpm.points().any({ x => (x.beat - edge).abs() <= TOUCH }) { continue }
+        marks.push(TempoPoint { beat: edge, bpm: bpm.at(edge), ramp: true })
+    }
+    marks.sort_by { a, b => a.beat.cmp(b.beat) }
+    for x in marks {
+        let at = c.offset + c.inside(x.beat, bpm)
+        if at > points[points.len() - 1].beat + TOUCH { points.push(TempoPoint { beat: at, ..x }) }
+    }
+    for x in mut points { x.bpm = 60.0 * std.f64.clamp(x.bpm / c.tempo, MIN_SPEED, MAX_SPEED) }
+    Tempo.of(move points)
+}
+
+// The same way between two places of the recording, without what lies beyond them.
+fn Tempo.within(t: Tempo, from: f64, to: f64) -> Tempo {
+    let points: Vec<TempoPoint> = [TempoPoint { beat: 0.0, bpm: t.at(from) }]
+    if from > TOUCH { points.push(TempoPoint { beat: from, bpm: t.at(from) }) }
+    for x in t.points() { if x.beat > from + TOUCH && x.beat < to - TOUCH { points.push(x) } }
+    if t.moves(t.index(to - TOUCH)) { points.push(TempoPoint { beat: to, bpm: t.before(to), ramp: true }) }
+    Tempo.of(move points)
+}
+
+// The way through stretched audio: its own, or an even one.
+fn Stretch.way(x: Stretch) -> Tempo { if x.course is .Some(t) { t.clone() } else { Tempo.steady(60.0 * x.speed) } }
+
+// Where a place of the recording is in stretched audio, in seconds.
+fn Stretch.place(x: Stretch, at: f64) -> f64 {
+    if x.course is .Some(t) { std.f64.max(0.0, t.between(x.from, at)) } else { std.f64.max(0.0, at - x.from) / x.speed }
+}
+
+// Whether two take the same way between two places of the recording.
+priv fn same_way(a: Stretch, b: Stretch, low: f64, high: f64) -> bool {
+    if a.course.is_none() && b.course.is_none() { return a.speed == b.speed }
+    let (one, two) = (a.way(), b.way())
+    let marks: Vec<f64> = [low, high]
+    for t in [one.clone(), two.clone()] { for x in t.points() { if x.beat > low && x.beat < high { marks.push(x.beat) } } }
+    marks.sort_by { a, b => a.cmp(b) }
+    for i in 1..marks.len() {
+        // Half way too: a slide can take as long as a steady speed between its ends.
+        for at in [(marks[i - 1] + marks[i]) / 2.0, marks[i]] { if (one.between(low, at) - two.between(low, at)).abs() > SAME_WAY_S { return false } }
+    }
+    true
+}
+
+// Places between two beats, both included, between which the song goes evenly enough: nothing is further from its place than `most` seconds.
+priv fn Tempo.even_places(t: Tempo, from: f64, to: f64, most: f64) -> Vec<f64> {
+    let marks: Vec<f64> = [from]
+    for x in t.points() { if x.beat > from + TOUCH && x.beat < to - TOUCH { marks.push(x.beat) } }
+    marks.push(to)
+    let out: Vec<f64> = [from]
+    for i in 1..marks.len() {
+        let (a, b) = (marks[i - 1], marks[i])
+        let k = t.index(a + TOUCH)
+        if t.moves(k) {
+            let (p, q) = (t.points[k], t.points[k + 1])
+            // Between two places the time strays from a straight line by an eighth of its bend times their distance squared.
+            let rise = (q.bpm - p.bpm).abs() / (q.beat - p.beat)
+            let slowest = std.f64.min(t.at(a), t.before(b))
+            let steps = std.f64.clamp(std.f64.ceil((b - a) * std.f64.sqrt(60.0 * rise / (8.0 * most)) / slowest), 1.0, 10000.0).to_u64()
+            for n in 1..steps { out.push(a + (b - a) * n.to_f64() / steps.to_f64()) }
+        }
+        out.push(b)
+    }
+    out
+}
+
+/// For stretched audio whose speed changes on the way: pairs of seconds, in its part of the recording and in the result, from 0 to
+/// the end. `seconds` is the length of the recording. Empty for audio of one speed.
+pub fn Stretch.map(x: Stretch, seconds: f64) -> Vec<f64> {
+    let .Some(way) = x.course else { return [] }
+    let end = if x.dur == 0.0 { seconds } else { x.from + x.dur }
+    let out: Vec<f64> = []
+    for at in way.even_places(x.from, end, MAP_ERROR_S) {
+        out.push(at - x.from)
+        out.push(way.between(x.from, at))
+    }
+    out
+}
+
+/// One clip in the plan: its sample, start, offset, length, fades and speed, and the line over it.
+priv struct PlanClip {
+    sample: u32
+    start: f64
+    offset: f64
+    dur: f64
+    fade_in: f64
+    fade_out: f64
+    speed: f64
+    line: Vec<(f64, f64)> = []
+}
+
+// What the plan has for an audio clip that is heard until `end`: one row, or several while the audio for a tempo that changes is still
+// made, each at the speed that keeps it in time. `room` is how many more than one there may be.
+priv fn sounding_rows(samples: Vec<Sample>, ready: Vec<Stretch>, c: Clip, bpm: Tempo, x: Heard, end: f64, room: u64) -> Vec<PlanClip> {
+    let begin = beats_to_seconds(c.start, bpm)
+    // A later clip cuts this one off, with its fade out.
+    let cut = end < c.end(bpm) - TOUCH
+    let (sample, offset, speed) = source_of(samples, ready, c, bpm)
+    // The length and the fades count in seconds of the song.
+    let start = std.f64.max(0.0, begin - x.before)
+    let dur = if cut { bpm.between(c.start, end) } else { c.heard_for(0.0, c.dur, bpm) }
+    let fade_in = if x.fade_in != 0.0 { x.fade_in } else { fade_word(c.heard_for(0.0, c.fade_in, bpm), c.curve_in ?? .Straight) }
+    let fade_out = if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { fade_word(c.heard_for(c.dur - c.fade_out, c.dur, bpm), c.curve_out ?? .Straight) }
+    let whole = PlanClip { sample, start, offset: std.f64.max(0.0, offset - x.before * speed), dur: dur + x.before + x.after, fade_in, fade_out, speed }
+    if !c.bends(bpm) {
+        if !c.line.is_empty() {
+            let pace = c.speed(bpm)
+            whole.line = heard_line(c, begin, pace, start, begin + c.dur / pace + x.after)
+        }
+        return [move whole]
+    }
+    let stop = start + whole.dur
+    let from = seconds_to_beats(start, bpm)
+    let places = bpm.even_places(from, seconds_to_beats(stop, bpm), PIECE_ERROR_S)
+    let made = ready.view_of().any({ y => y.id == sample && y.course.is_some() })
+    if made || places.len() > room + 2 {
+        if !c.line.is_empty() { whole.line = bent_line(c, bpm, start, stop, places) }
+        return [move whole]
+    }
+    let cuts: Vec<f64> = [start]
+    for i in 1..places.len() - 1 {
+        let at = beats_to_seconds(places[i], bpm)
+        if at > cuts[cuts.len() - 1] + PIECE_S && at < stop - PIECE_S { cuts.push(at) }
+    }
+    cuts.push(stop)
+    let out: Vec<PlanClip> = []
+    for i in 1..cuts.len() {
+        let (a, b) = (seconds_to_beats(cuts[i - 1], bpm), seconds_to_beats(cuts[i], bpm))
+        let at = c.offset + c.inside(a, bpm)
+        let long = c.inside(b, bpm) - c.inside(a, bpm)
+        let pace = long / (cuts[i] - cuts[i - 1])
+        let piece = Clip { start: a, offset: std.f64.max(0.0, at), dur: long, cross_in: 0.0, cross_out: 0.0, ..c.clone() }
+        let (id, place, rate) = stand_in_for(samples, ready, piece, pace)
+        let early = if i > 1 { PIECE_BLEND_S / 2.0 } else { 0.0 }
+        let late = if i + 1 < cuts.len() { PIECE_BLEND_S / 2.0 } else { 0.0 }
+        let row = PlanClip {
+            sample: id, start: cuts[i - 1] - early, offset: std.f64.max(0.0, place - early * rate), dur: cuts[i] - cuts[i - 1] + early + late
+            fade_in: 2.0 * early, fade_out: 2.0 * late, speed: rate
+        }
+        // A fade can be longer than a piece, so it is part of the line over it.
+        let (low, high) = (row.start, row.start + row.dur)
+        let (full, falls) = (start + fade_of(fade_in).0, stop - fade_of(fade_out).0)
+        if !c.line.is_empty() || low < full || high > falls {
+            for (at, level) in bent_line(c, bpm, low, high, [seconds_to_beats(t, bpm) for t in [full, (low + high) / 2.0, falls]]) {
+                row.line.push((at, level * faded_to(at - start, fade_in) * faded_to(stop - at, fade_out)))
+            }
+        }
+        out.push(move row)
+    }
+    out
+}
+
+// The level of a fade, as the plan has it, after some seconds.
+priv fn faded_to(since: f64, word: f64) -> f64 {
+    let (length, curve) = fade_of(word)
+    if since >= length { 1.0 } else { curve.level(since / length) }
+}
+
+// The line of a clip under a tempo that changes, between two times of the song in seconds, with a point at both and at `places`, in beats.
+priv fn bent_line(c: Clip, bpm: Tempo, from: f64, to: f64, places: [f64]) -> Vec<(f64, f64)> {
+    let times: Vec<f64> = [from, to]
+    for beat in places { times.push(beats_to_seconds(beat, bpm)) }
+    for x in c.straight_line() { times.push(beats_to_seconds(c.beat_at(x.at - c.offset, bpm), bpm)) }
+    times.sort_by { a, b => a.cmp(b) }
+    [(t, c.level_at(c.offset + c.inside(seconds_to_beats(t, bpm), bpm))) for t in times if t >= from && t <= to]
+}

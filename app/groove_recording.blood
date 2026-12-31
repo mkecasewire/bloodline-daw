@@ -1,0 +1,61 @@
+/// "Groove…" for one whole recording that follows the tempo. It is stretched from step to step, so it is heard only once the
+/// panel has closed and the host has made it.
+namespace app;
+
+// The furthest that a step moves, as a part of a step, so that two never meet.
+priv const FURTHEST_STEP: f64 = 0.35
+// What `stretch.warp` can do with a part.
+priv const LEAST_RATIO: f64 = 0.25
+priv const MOST_RATIO: f64 = 4.0
+
+/// The recording that the panel would change: the only clip chosen, if it follows the tempo.
+pub fn Model.groove_recording(m: Model) -> Option<u32> {
+    if m.launch.open || m.picked.len() != 1 { return .None }
+    let c = m.song.clip(m.picked[0])?
+    if c.tempo > 0.0 && m.song.clip_notes(c.id).is_none() { .Some(c.id) } else { .None }
+}
+
+/// Pairs of seconds in the clip and in the result, as `stretch.warp` takes them. Both have the same length. `.None` if nothing
+/// would move.
+fn Model.recording_map(m: Model, id: u32) -> Option<Vec<f64>> {
+    let c = m.song.clip(id)?
+    let bars = m.bars()
+    let beats = bars.at(c.start)
+    let from = c.start - bars.beat_of(std.f64.floor(bars.bars(c.start) + 0.000001))
+    let step = 1.0 / m.groove.steps.to_f64()
+    let beat = 60.0 / c.tempo
+    let count = std.f64.ceil((from + c.dur / beat) / step)
+    if !(count >= 1.0 && count <= 16384.0) { return .None }
+    let lines = [notes.Note { start: i.to_f64() * step, length: notes.MIN_LENGTH, pitch: 60, velocity: 0.5 } for i in 0..count.to_u64() + 1]
+    let made = m.groove.apply(lines, beats, id.to_u64())
+    let map: Vec<f64> = [0.0, 0.0]
+    let moved = false
+    for i in 0..lines.len() {
+        let at = (lines[i].start - from) * beat
+        // The ends stay where they are.
+        if at < 0.5 * step * beat || at > c.dur - 0.5 * step * beat { continue }
+        let by = std.f64.clamp(made[i].start - lines[i].start, -FURTHEST_STEP * step, FURTHEST_STEP * step) * beat
+        let last = map.len()
+        let ratio = (at + by - map[last - 1]) / (at - map[last - 2])
+        let rest = (c.dur - at - by) / (c.dur - at)
+        if !(ratio >= LEAST_RATIO && ratio <= MOST_RATIO && rest >= LEAST_RATIO && rest <= MOST_RATIO) { continue }
+        if by.abs() > 0.00001 { moved = true }
+        map.push(at)
+        map.push(at + by)
+    }
+    map.push(c.dur)
+    map.push(c.dur)
+    if moved { .Some(map) } else { .None }
+}
+
+@derive(std.Json)
+priv struct RecordingGroove { map: Vec<f64> }
+
+/// Asks the host for the recording with the groove of the panel, which has closed.
+fn Model.groove_audio(mut m: Model, id: u32, map: Option<Vec<f64>>) {
+    let .Some(way) = map else { m.notice = "This groove does not move the recording."; return }
+    if m.picked != [id] { return }
+    start_tool(mut m, .None, "Groove", std.json.encode(RecordingGroove { map: way.clone() }))
+    m.tool.at_once = m.tool.clip != 0
+    m.notice = "Groove…"
+}

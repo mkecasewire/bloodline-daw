@@ -1,0 +1,245 @@
+/// Live effects with their own modulation. Draft.take carries the same conversion to lanes and rack macros.
+namespace app
+
+// Optional settings vary between versions. Leave the new device at rest when they are absent.
+priv fn Draft.optional_fx(mut x: Draft, d: ableton.Device, index: u64, name: str, f: f64 -> f64) {
+    if param_of(d, name).is_some() { x.take(d, index, name, f) }
+}
+
+// Live counts its rounds in bars, the devices here in quarter notes.
+priv fn live_division(value: f64, beats: [f64]) -> f64 {
+    let want = 4.0 * LIVE_ROUNDS[std.f64.clamp(value, 0.0, 21.0).to_u64()]
+    let best = 0u64
+    for i in 1..beats.len() { if (beats[i] - want).abs() < (beats[best] - want).abs() { best = i } }
+    best.to_f64()
+}
+
+priv fn live_phase(v: f64) -> f64 { 180.0 - (std.f64.clamp(v, 0.0, 360.0) - 180.0).abs() }
+
+priv fn live_lfo_off(d: ableton.Device) -> bool {
+    param_of(d, "Lfo.IsOn").is_some() && !is_on(d, "Lfo.IsOn")
+}
+
+priv fn lost_lfo(mut out: LiveDevices, d: ableton.Device) {
+    if is_on(d, "Lfo.Offset") || is_on(d, "Lfo.Quantize") || is_on(d, "Lfo.StereoMode") {
+        out.left_out.push("The LFO start, steps or spin of ${live_name(d)}.")
+    }
+    if uses(d, "Lfo.Phase", { v => v > 180.0 }) { out.changed.push("${live_name(d)}: the phase above 180 degrees is mirrored.") }
+}
+
+// Live adjusts the two sides' levels separately. At 180 degrees they take turns, at zero they move together.
+priv fn pan_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let .Some(a) = param_of(d, "Lfo.LfoAmount") else { return [] }
+    if live_lfo_off(d) || (a.by.is_none() && !uses(d, "Lfo.LfoAmount", { v => v >= 0.001 })) { return [] }
+    let x = Draft { device: new_device(catalog.TREMOLO) }
+    x.take(d, catalog.TRM_DEPTH.to_u64(), "Lfo.LfoAmount") { v => v * 100.0 }
+    x.optional_fx(d, catalog.TRM_SYNC.to_u64(), "Lfo.RateType") { v => v }
+    x.optional_fx(d, catalog.TRM_RATE.to_u64(), "Lfo.Frequency") { v => v }
+    x.optional_fx(d, catalog.TRM_DIVISION.to_u64(), "Lfo.BeatRate") { v => live_division(v, catalog.TRM_BEATS) }
+    set_value(mut x.device, catalog.TRM_OFFSET.to_u64(), 180.0)
+    x.optional_fx(d, catalog.TRM_OFFSET.to_u64(), "Lfo.Phase", live_phase)
+    let inverted = is_on(d, "Lfo.LfoInvert")
+    let shaped = uses(d, "Lfo.LfoShape", { v => v > 0.0 })
+    x.optional_fx(d, catalog.TRM_SHAPE.to_u64(), "Lfo.Type") { v =>
+        if v == 1.0 { 1.0 } else if v == 2.0 { if inverted { 2.0 } else { 3.0 } } else if shaped { 5.0 } else { 0.0 }
+    }
+    x.optional_fx(d, catalog.TRM_HARDNESS.to_u64(), "Lfo.LfoShape") { v => v * 100.0 }
+    if uses(d, "Lfo.Type", { v => v >= 3.0 }) { out.changed.push("Auto Pan: a regular wave replaces the random one.") }
+    if inverted && setting_of(d, "Lfo.Type") != .Some(2.0) { out.left_out.push("The inverted wave of Auto Pan.") }
+    lost_lfo(mut out, d)
+    [move x]
+}
+
+priv fn filter_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let kind = "FilterType|Filter_Type|Type"
+    if (setting_of(d, kind) ?? 0.0) > 4.0 {
+        out.left_out.push("Auto Filter with a filter other than low, high, band pass, notch and morph.")
+        return []
+    }
+    let x = Draft { device: new_device(catalog.FILTER) }
+    x.optional_fx(d, catalog.FLT_TYPE, kind) { v => v }
+    x.optional_fx(d, catalog.FLT_SLOPE, "Slope|Filter_Slope") { v => v }
+    // Cutoff in older sets counts MIDI keys. The newer frequency is in Hz.
+    let name = "Cutoff|Filter_Frequency|Frequency"
+    let keys = param_of(d, name) is .Some(p) && p.name == "Cutoff" && p.high < 200.0 && p.value <= 135.0
+    x.take(d, catalog.FLT_CUTOFF, name) { v => if keys { 440.0 * std.f64.exp2((v - 69.0) / 12.0) } else { v } }
+    // Match the share of the range. The resonance and drive curves are approximations.
+    x.optional_fx(d, catalog.FLT_RESONANCE, "Resonance|Filter_Resonance") { v => v * 100.0 / 1.25 }
+    x.optional_fx(d, catalog.FLT_DRIVE, "Drive|Filter_Drive") { v => v * 100.0 / 24.0 }
+    x.optional_fx(d, catalog.FLT_MORPH, "Morph|Filter_Morph") { v => v * 100.0 }
+    x.optional_fx(d, catalog.FLT_MIX, "DryWet") { v => v * 100.0 }
+    // Assume the envelope and LFO amounts are semitones and the two times are milliseconds.
+    x.optional_fx(d, catalog.FLT_ENV_AMOUNT, "ModHub|Envelope_Amount|Envelope|EnvelopeAmount") { v => v / 12.0 }
+    x.optional_fx(d, catalog.FLT_ENV_ATTACK, "Attack|Envelope_Attack") { v => v }
+    x.optional_fx(d, catalog.FLT_ENV_RELEASE, "Release|Envelope_Release") { v => v }
+    if !live_lfo_off(d) {
+        // Our saw rises. Reverse its depth for the falling saw.
+        let sign = if setting_of(d, "Lfo.Type") == .Some(4.0) { -1.0 } else { 1.0 }
+        x.optional_fx(d, catalog.FLT_LFO_AMOUNT, "LfoAmount|Lfo_Amount|Lfo.LfoAmount") { v => sign * v / 12.0 }
+        x.optional_fx(d, catalog.FLT_LFO_SHAPE, "Lfo.Type") { v =>
+            [0.0f64, 3.0, 1.0, 2.0, 2.0, 4.0, 4.0][std.f64.clamp(v, 0.0, 6.0).to_u64()]
+        }
+        x.optional_fx(d, catalog.FLT_LFO_SYNC, "Lfo.RateType") { v => v }
+        x.optional_fx(d, catalog.FLT_LFO_RATE, "Lfo.Frequency") { v => v }
+        x.optional_fx(d, catalog.FLT_LFO_DIV, "Lfo.BeatRate") { v => live_division(v, catalog.FLT_DIV_BEATS) }
+        x.optional_fx(d, catalog.FLT_STEREO, "Lfo.Phase", live_phase)
+        lost_lfo(mut out, d)
+    }
+    if is_on(d, "CircuitBpNoMo") || is_on(d, "CircuitLpHp") { out.left_out.push("The circuit of Auto Filter.") }
+    if !d.side.is_empty() { out.left_out.push("The sidechain of Auto Filter. It follows its own input.") }
+    [move x]
+}
+
+priv fn drum_buss_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let made: Vec<Draft> = []
+    add_level(mut made, d, "InputTrim", true)
+    let x = Draft { device: new_device(catalog.DRUM_BUS) }
+    x.take(d, catalog.DB_CHARACTER.to_u64(), "DriveType") { v => v }
+    x.take(d, catalog.DB_DRIVE.to_u64(), "DriveAmount") { v => v * 100.0 }
+    x.take(d, catalog.DB_CRUNCH.to_u64(), "CrunchAmount") { v => v * 100.0 }
+    x.take(d, catalog.DB_HIT.to_u64(), "TransientShaping") { v => v * 100.0 }
+    x.take(d, catalog.DB_BOOM.to_u64(), "BoomAmount") { v => v * 100.0 }
+    x.optional_fx(d, catalog.DB_NOTE.to_u64(), "BoomFrequency") { v => 69.0 + 12.0 * std.f64.log2(std.f64.max(v, 1.0) / 440.0) }
+    // No time unit or compression amount in the set. Use a share of the decay range and our usual squeeze.
+    x.optional_fx(d, catalog.DB_DECAY.to_u64(), "BoomDecay") { v => 0.1 + 2.9 * v }
+    x.take(d, catalog.DB_DAMP.to_u64(), "DampingFrequency") { v => v }
+    x.take(d, catalog.DB_SQUEEZE.to_u64(), "EnableCompression") { v => v * 25.0 }
+    x.take(d, catalog.DB_MIX.to_u64(), "DryWet") { v => v * 100.0 }
+    x.take(d, catalog.DB_OUTPUT.to_u64(), "OutputGain", gain_db)
+    if is_on(d, "BoomAudition") { out.left_out.push("Listening to the boom of Drum Buss on its own.") }
+    out.changed.push("Drum Buss: the boom decay and compression are approximate.")
+    made.push(move x)
+    made
+}
+
+// Live adds the LFO in Hz. Our sine scales the frequency between its two extremes.
+// Set the high end first, then use the share of it that gives the right swing.
+priv fn shifter_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.SHIFTER) }
+    let mode = "ModulationMode|Mode"
+    let coarse = "Coarse|Frequency"
+    let ring = "RingModCoarse|RingModFrequency"
+    let fine = setting_of(d, "Fine") ?? 0.0
+    let fold = fine.abs() > 10.0
+    let extra = if fold { fine } else { 0.0 }
+    let shift = (setting_of(d, coarse) ?? 0.0) + extra
+    let sign = if shift < 0.0 { -1.0 } else { 1.0 }
+    let depth = if live_lfo_off(d) { 0.0 } else { setting_of(d, "LfoAmount") ?? 0.0 }
+    x.optional_fx(d, catalog.SHIFT_MODE, mode) { v => v }
+    x.take(d, catalog.SHIFT_BY, coarse) { v => v + extra + sign * depth }
+    if !fold { x.optional_fx(d, catalog.SHIFT_FINE, "Fine") { v => v } }
+    x.optional_fx(d, catalog.SHIFT_RING, ring) { v => v + depth }
+    x.optional_fx(d, catalog.SHIFT_WIDTH, "InvertR|Wide") { v => v * 100.0 }
+    x.take(d, catalog.SHIFT_MIX, "Amount|DryWet") { v => v * 100.0 }
+    if !live_lfo_off(d) && uses(d, "LfoAmount", { v => v != 0.0 }) {
+        let base = if is_on(d, mode) { setting_of(d, ring) ?? 440.0 } else { shift.abs() }
+        set_value(mut x.device, catalog.SHIFT_MOVE, 1.0)
+        x.take(d, catalog.SHIFT_AMOUNT, "LfoAmount") { v => 100.0 * v / std.f64.max(base + v, 0.001) }
+        x.optional_fx(d, catalog.SHIFT_RATE, "Lfo.Frequency") { v => v }
+        if is_on(d, "Lfo.RateType") {
+            x.take(d, catalog.SHIFT_TIME, "Lfo.BeatRate") { v => 1.0 + live_division(v, catalog.SHIFT_BEATS) }
+        }
+        out.changed.push("Frequency Shifter: a sine follows the nearest rate. Its depth is relative to the starting frequency.")
+        if is_on(d, "Lfo.Type") || is_on(d, "Lfo.Phase") { out.left_out.push("The LFO shape or phase of Frequency Shifter.") }
+        lost_lfo(mut out, d)
+    }
+    if is_on(d, "DriveOn") { out.left_out.push("Drive of Frequency Shifter.") }
+    [move x]
+}
+
+priv fn grain_delay_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.GRAINS) }
+    // One grain per cycle. Its length is the period. Random pitch in Live has no known curve.
+    x.take(d, catalog.GRAINS_DENSITY, "Freq|Frequency") { v => v }
+    x.take(d, catalog.GRAINS_LENGTH, "Freq|Frequency") { v => 1000.0 / std.f64.max(v, 1.0) }
+    x.take(d, catalog.GRAINS_PITCH, "Pitch") { v => v }
+    x.optional_fx(d, catalog.GRAINS_PITCH_SPREAD, "RandomPitch") { v => v * 24.0 / 161.2 }
+    x.take(d, catalog.GRAINS_SPREAD, "Spray") { v => v / 1000.0 }
+    if is_on(d, "SyncMode") {
+        let shift = 1.0 + (setting_of(d, "BarDelayOffset") ?? 0.0)
+        x.take(d, catalog.GRAINS_POSITION, "BeatDelayEnum") { v => sixteenths(v) * 15.0 / bpm * shift }
+        out.changed.push("Grain Delay: the delay follows the opening tempo only.")
+    } else { x.take(d, catalog.GRAINS_POSITION, "MsDelay") { v => v / 1000.0 } }
+    set_value(mut x.device, catalog.GRAINS_PAN, 0.0)
+    set_value(mut x.device, catalog.GRAINS_TIMING, 0.0)
+    x.take(d, catalog.GRAINS_FEEDBACK, "Feedback") { v => v * 100.0 }
+    x.take(d, catalog.GRAINS_MIX, "NewDryWet|DryWet") { v => v * 100.0 }
+    [move x]
+}
+
+// Live has five resonators. The last four are tuned relative to the first.
+// Our notes are absolute. Follow a moving root unless the interval itself moves.
+priv fn resonators_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.RESONATORS) }
+    set_value(mut x.device, catalog.RESON_CHORD, 0.0)
+    x.take(d, catalog.RESON_DECAY, "ResDecay") { v => 0.05 + v * 0.0995 }
+    x.take(d, catalog.RESON_BRIGHT, "ResColor") { v => v }
+    x.take(d, catalog.RESON_MIX, "DryWet") { v => v * 100.0 }
+    let root = setting_of(d, "ResNote") ?? 48.0
+    let root_moves = param_of(d, "ResNote") is .Some(p) && (p.moves.len() > 1 || p.by.is_some())
+    let both = false
+    for i in 1..6u64 {
+        let at = catalog.RESON_FIRST + (i - 1) * catalog.RESON_EACH
+        let interval = "ResPitch$i"
+        if i > 1 && param_of(d, interval) is .Some(p) && (p.moves.len() > 1 || p.by.is_some()) {
+            x.take(d, at, interval) { v => root + v }
+            if root_moves { both = true }
+        } else {
+            let delta = if i == 1 { 0.0 } else { setting_of(d, interval) ?? 0.0 }
+            x.take(d, at, "ResNote") { v => v + delta }
+        }
+        x.optional_fx(d, at + catalog.RESON_FINE, "ResTune$i") { v => v }
+        let on = "ResOn$i"
+        let gain = "ResGain$i"
+        if param_of(d, on) is .Some(p) && (p.moves.len() > 1 || p.by.is_some()) {
+            let amount = setting_of(d, gain) ?? 1.0
+            x.take(d, at + catalog.RESON_LEVEL, on) { v => v * amount * 100.0 }
+        } else if setting_of(d, on) == .Some(0.0) {
+            set_value(mut x.device, at + catalog.RESON_LEVEL, 0.0)
+        } else { x.optional_fx(d, at + catalog.RESON_LEVEL, gain) { v => v * 100.0 } }
+        if i > 1 {
+            let side = if i % 2 == 0 { -100.0 } else { 100.0 }
+            x.optional_fx(d, at + catalog.RESON_PAN, "Width") { v => v * side }
+        }
+    }
+    set_value(mut x.device, catalog.RESON_FIRST + 5 * catalog.RESON_EACH + catalog.RESON_LEVEL, 0.0)
+    if both { out.left_out.push("Movement of the root of Resonators for notes whose interval moves too.") }
+    if is_on(d, "InFilterOn") { out.left_out.push("The input filter of Resonators.") }
+    if is_on(d, "ResMode") || is_on(d, "ResConst") { out.left_out.push("The mode or constant decay of Resonators.") }
+    out.changed.push("Resonators: the decay uses the same share of our range of seconds.")
+    let made = [move x]
+    add_level(mut made, d, "GlobalGain", false)
+    made
+}
+
+priv fn vinyl_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.WORN) }
+    set_value(mut x.device, catalog.WORN_KIND, 2.0)
+    for i in [catalog.WORN_WOW, catalog.WORN_FLUTTER, catalog.WORN_HIGHS, catalog.WORN_HISS, catalog.WORN_NARROW, catalog.WORN_FOLLOW] {
+        set_value(mut x.device, i, 0.0)
+    }
+    // Cracle is the spelling in the file. Approximate the two drives with one broadband saturation.
+    x.take(d, catalog.WORN_CRACKLE, "CracleVolume|CrackleVolume") { v => v * 100.0 }
+    let first = if setting_of(d, "Band1On") == .Some(0.0) { 0.0 } else { setting_of(d, "Gain1") ?? 0.0 }
+    let second = if setting_of(d, "Band2On") == .Some(0.0) { 0.0 } else { setting_of(d, "Gain2") ?? 0.0 }
+    let amount = std.f64.max(first, second)
+    set_value(mut x.device, catalog.WORN_SATURATION, 100.0 * amount)
+    x.optional_fx(d, catalog.WORN_SATURATION, "Drive") { v => v * amount * 100.0 }
+    if amount > 0.0 { out.changed.push("Vinyl Distortion: the stronger band now distorts the whole sound.") }
+    if is_on(d, "CracleDensity|CrackleDensity") { out.left_out.push("Crackle density of Vinyl Distortion.") }
+    if is_on(d, "SoftHard") || is_on(d, "NormalMono") { out.left_out.push("The mode of Vinyl Distortion.") }
+    [move x]
+}
+
+priv fn overdrive_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.DISTORTION) }
+    // Drive, tone and mix in this device count percent already. Tilt around the midpoint and use the diode curve.
+    set_value(mut x.device, catalog.DIST_BAND[0][0].to_u64(), 3.0)
+    x.take(d, catalog.DIST_BAND[0][1].to_u64(), "Drive") { v => v * 0.48 }
+    x.take(d, catalog.DIST_AFTER.to_u64(), "Tone") { v => (v - 50.0) * 0.24 }
+    x.take(d, catalog.DIST_MIX.to_u64(), "DryWet") { v => v }
+    if is_on(d, "PreserveDynamics") { out.left_out.push("Preserving dynamics in Overdrive.") }
+    if param_of(d, "MidFreq").is_some() { out.left_out.push("The band pass before Overdrive.") }
+    out.changed.push("Overdrive: drive and tone use the same share of our ranges.")
+    [move x]
+}

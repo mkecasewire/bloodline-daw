@@ -188,6 +188,12 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     select()
   }
 
+  function offerSounds(name, sounds, samples = new Map()) {
+    if (!app.open(encode({ name, sounds }))) return
+    hush()
+    offer = samples
+  }
+
   function open(file) {
     enqueue(async () => {
       status(`Reading ${file.name}…`)
@@ -200,9 +206,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         status('')
       }
       // The app shows what is in it, or says why it cannot.
-      if (!app.open(encode({ name: file.name, sounds: read.sounds }))) return
-      hush()
-      offer = read.samples
+      offerSounds(file.name, read.sounds, read.samples)
     })
   }
 
@@ -232,6 +236,12 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       if (stored) good = stored
       readable = true
     }),
+
+    /** The plugin of a single saved sound. The app checks stored and imported lists. */
+    preset(index) {
+      const sound = parse(app.json()).sounds[index]
+      return sound && !sound.chain && sound.devices[0].plugin
+    },
 
     /** Stores a change made in the app, with recordings of the song. */
     keep: () => keep(recording),
@@ -365,6 +375,7 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
       picker.click()
     },
 
+    offer: offerSounds,
     open,
   }
 }

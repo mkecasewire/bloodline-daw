@@ -141,6 +141,21 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
     } else if kind == catalog.PIANO {
         words[at] = 0.0
         words[at + 1] = 0.0
+    } else if kind == catalog.REEDBOX {
+        for index in [catalog.REEDBOX_REGISTER, catalog.REEDBOX_BRIGHT, catalog.REEDBOX_AIR, catalog.REEDBOX_CLICK, catalog.REEDBOX_WHEEL] {
+            words[at + index.to_u64()] = 0.0
+        }
+    } else if kind == catalog.TRANSITIONS {
+        words[at + catalog.TRANSITION_WIDTH.to_u64()] = 0.0
+        words[at + catalog.TRANSITION_ROUGH.to_u64()] = 0.0
+        words[at + catalog.TRANSITION_SPAN.to_u64()] = 0.0
+    } else if kind == catalog.ACOUSTIC_KIT {
+        // A kick two octaves up, under a soft mallet and nothing else.
+        for (index, value) in [
+            (catalog.AK_TOOL, 2.0f64), (catalog.AK_CLOSE, 1.0), (catalog.AK_ABOVE, 0.0), (catalog.AK_ROOM, 0.0), (catalog.AK_LEVEL, 1.0)
+            (catalog.AK_TUNING, 12.0), (catalog.AK_DAMPING, 0.0), (catalog.AK_VARIATION, 0.0), (catalog.AK_WIDTH, 0.0), (catalog.AK_BUZZ, 0.0)
+            (catalog.AK_PIECES, 12.0), (catalog.AK_PIECES + 1, 3.0), (catalog.AK_PIECES + 2, 1.0)
+        ] { words[at + index.to_u64()] = value }
     } else if kind == catalog.WINDS {
         words[at + catalog.WINDS_BRIGHTNESS.to_u64()] = 0.0
         words[at + catalog.WINDS_NOISE.to_u64()] = 0.0
@@ -150,12 +165,28 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + catalog.ACID_RESONANCE.to_u64()] = 0.0
         words[at + catalog.ACID_AMOUNT.to_u64()] = 0.0
         words[at + catalog.ACID_DRIVE.to_u64()] = 0.0
+    } else if kind == catalog.CHIP {
+        words[at] = 1.0
+        words[at + catalog.CHIP_SMOOTH.to_u64()] = 1.0
     } else if kind == catalog.STRINGS {
         words[at + 1] = 0.0
         words[at + 2] = 0.0
         words[at + 4] = 0.0
         words[at + 5] = 15.0
         words[at + 9] = 0.0
+    } else if kind == catalog.PHASEBEND {
+        words[at + catalog.PHASE_BEND_A.to_u64()] = 0.0
+        words[at + catalog.PHASE_MIX.to_u64()] = 0.0
+    } else if kind == catalog.ADDITIVE {
+        for index in [catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_NOISE_A, catalog.ADDITIVE_MIX, catalog.ADDITIVE_MOTION] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.ADDITIVE_ATTACK.to_u64()] = 0.001
+    } else if kind == catalog.DRONE {
+        for index in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
+            words[at + index.to_u64()] = 0.0
+        }
+        words[at + catalog.DRONE_RISE.to_u64()] = 0.005
     } else if kind == catalog.CHOIR {
         // One singer who keeps still, and as little above the note as there can be.
         for (index, value) in [

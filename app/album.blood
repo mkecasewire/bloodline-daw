@@ -1,0 +1,4 @@
+/// The album belongs to this browser and can include songs other than the one open here.
+namespace app
+
+priv const OPEN_ALBUM: u32 = 261

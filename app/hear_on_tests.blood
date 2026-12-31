@@ -1,0 +1,20 @@
+/// Presses the places to hear the mix as on, and looks for the sign.
+namespace app;
+
+test "hearing the mix as on a phone shows a sign, leaves the song and its plan alone, and is off in a new song" {
+    let r = Rig.new()
+    let (revision, plan) = (r.m.song.revision(), plan_words(r))
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    for (i, name, sign) in [(5u32, "Phone", "As on a phone"), (8, "Car", "As in a car"), (10, "One ear", "In one ear only")] {
+        r.press_button(name)
+        assert r.m.effects.contains((LISTEN_AS, i.to_f64())) && r.controls("$sign \u{00D7}").len() == 1
+    }
+    assert r.m.song.revision() == revision && plan_words(r) == plan
+    r.press_button("One ear")
+    assert r.m.mix_view.ears == 0 && r.controls("In one ear only \u{00D7}").is_empty()
+    r.press_button("Large room")
+    r.m.effects.clear()
+    r.m.reset_view()
+    assert r.m.effects.contains((LISTEN_AS, 0.0)) && r.m.mix_view.ears == 0
+}

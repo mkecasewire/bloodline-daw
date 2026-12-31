@@ -1,7 +1,7 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
 // "hang10", "silent" and "nan" affect the next audio. "load", "window" and "save" crash on reading settings,
-// on the window thread a moment later, or on writing settings.
+// on the window thread a moment later, or on writing settings. "load10" takes ten seconds to read them.
 // With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
 // and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
@@ -16,6 +16,7 @@
 #endif
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <cstdlib>
 #include <limits>
@@ -243,6 +244,7 @@ public:
 		memset (word, 0, sizeof word);
 		from->read (word, sizeof word - 1, nullptr);
 		if (!strcmp (word, "load")) std::abort ();
+		if (!strcmp (word, "load10")) std::this_thread::sleep_for (std::chrono::seconds (10));
 		if (!strcmp (word, "window")) soon ([] { std::abort (); });
 		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
@@ -441,6 +443,7 @@ public:
 };
 
 BEGIN_FACTORY_DEF ("Bloodline", "", "")
+if (std::getenv ("BLOODLINE_TEST_SLOW_FACTORY")) std::this_thread::sleep_for (std::chrono::milliseconds (800));
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B93), PClassInfo::kManyInstances, kVstAudioEffectClass, "Rude", 0, "Fx", "1.0.0", kVstVersionString, Rude::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B94), PClassInfo::kManyInstances, kVstAudioEffectClass, "Keys", 0, "Instrument", "1.0.0", kVstVersionString, Keys::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B95), PClassInfo::kManyInstances, kVstAudioEffectClass, "Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<false>::create)

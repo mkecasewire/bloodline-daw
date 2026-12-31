@@ -1,0 +1,123 @@
+/// Tests for Follow the chords.
+namespace notefx
+
+// C, A minor, F and G, a beat each, in C major; from beat 4 on there is only the key.
+priv const C_CHORD: u32 = 0b10010001
+priv const A_MINOR: u32 = 0b1000010001
+priv const F_CHORD: u32 = 0b1000100001
+priv const G_CHORD: u32 = 0b100010000100
+priv const FOUR_CHORDS: [(u32, u32); 4] = [(C_CHORD, 0), (A_MINOR, 9), (F_CHORD, 5), (G_CHORD, 7)]
+
+priv fn four_harmonies() -> Vec<(f64, f64)> {
+    let key = Harmony { scale: scale_bits(0, 0) }
+    let out = [(i.to_f64(), Harmony { chord: FOUR_CHORDS[i].0, root: FOUR_CHORDS[i].1, bass: FOUR_CHORDS[i].1, ..key }.word()) for i in 0..4u64]
+    out.push((4.0, key.word()))
+    out
+}
+
+priv fn follower(settings: [(u32, f64)], points: Vec<(f64, f64)>) -> Effect {
+    let e = make(.FollowChords, settings)
+    assert e.follow([(SONG_HARMONY, points.clone())])
+    e
+}
+
+// What a key plays under one harmony.
+priv fn placed(settings: [(u32, f64)], h: Harmony, key: u32) -> Vec<u32> {
+    let e = follower(settings, [(0.0, h.word())])
+    starts(play(mut e, [on(0, key), off(100, key)], 4096, 128, true, 0, 0))
+}
+
+test "a scale over four chords plays only what belongs" {
+    // Every sixteenth a key, up from C, for five beats.
+    let input: Vec<Event> = []
+    for i in 0..20u64 { input.push(on(6000 * i, 60 + i.to_u32())); input.push(off(6000 * i + 5000, 60 + i.to_u32())) }
+    let plain = follower([], four_harmonies())
+    let out = play(mut plain, input, 120_000, 128, true, 0, 0)
+    assert starts(out).len() == 20 && well_formed(out)
+    for x in out {
+        if !x.on { continue }
+        let beat = x.frame / 24_000
+        assert has_class(if beat < 4 { FOUR_CHORDS[beat].0 } else { scale_bits(0, 0) }, x.pitch.to_i64())
+    }
+    // The same in any blocks, also over a loop and changes of tempo.
+    let one = follower([], four_harmonies())
+    let want = play(mut one, input, 81_920, 4096, true, 8192, 40_960)
+    for size in [64u64, 128, 1024] {
+        let e = follower([], four_harmonies())
+        assert play(mut e, input, 81_920, size, true, 8192, 40_960) == want
+    }
+}
+
+test "a held note goes along with the chord, or stays" {
+    let input = [on(0, 64), off(60_000, 64)]
+    // E is in C and in A minor, and next to the F of the third chord.
+    let moving = follower([], four_harmonies())
+    assert play(mut moving, input, 96_000, 128, true, 0, 0) == [on(0, 64), off(48_000, 64), on(48_000, 65), off(60_000, 65)]
+    let still = follower([(catalog.FOLLOW_HELD, 0.0)], four_harmonies())
+    assert play(mut still, input, 96_000, 128, true, 0, 0) == input
+    // A key that goes up just as the chord changes does not sound again.
+    let short = follower([], four_harmonies())
+    assert play(mut short, [on(0, 64), off(48_000, 64)], 96_000, 128, true, 0, 0) == [on(0, 64), off(48_000, 64)]
+}
+
+test "held notes go on through a stop and take the chord of the place that is jumped to" {
+    let e = follower([], four_harmonies())
+    assert e.process([on(0, 64)], Time { beat: 0.0, playing: true }, 128) && e.events() == [on(0, 64)]
+    assert e.process([], Time { beat: 2.5, playing: true }, 128) && e.events() == [off(0, 64), on(0, 65)]
+    // Just before the next chord the song stands, and so does the note.
+    for _ in 0..3u64 { assert e.process([], Time { beat: 2.9999, playing: false }, 4096) && e.events().is_empty() }
+    assert e.process([off(5, 64)], Time { beat: 2.9999, playing: false }, 128) && e.events() == [off(5, 65)]
+}
+
+test "without chords and key the notes are as they were" {
+    let input = keys(3, 60)
+    let none = follower([(catalog.FOLLOW_FROM_C, 1.0), (catalog.FOLLOW_BASS, 60.0)], [(0.0, 0.0)])
+    assert play(mut none, input, 40_960, 128, true, 0, 0) == play_plain(input)
+}
+
+// What comes out of an effect that changes nothing.
+priv fn play_plain(input: [Event]) -> Vec<Event> {
+    let e = make(.Range, [])
+    play(mut e, input, 40_960, 128, true, 0, 0)
+}
+
+test "notes go to the chord or its scale, or are played softer" {
+    let major = scale_bits(0, 0)
+    let c = Harmony { chord: C_CHORD, scale: major }
+    // The lower one of two that are as near.
+    assert placed([], c, 62) == [60] && placed([], c, 66) == [67] && placed([], c, 127) == [127] && placed([], c, 1) == [0]
+    let to_scale: (u32, f64) = (catalog.FOLLOW_TO, 1.0)
+    assert placed([to_scale], c, 62) == [62] && placed([to_scale], c, 66) == [65]
+    // Over E in A minor there is a G sharp and no G.
+    let e_major = Harmony { chord: 0b100100010000, root: 4, bass: 4, scale: scale_bits(9, 1), tonic: 9 }
+    assert placed([to_scale], e_major, 68) == [68] && placed([to_scale], e_major, 62) == [62] && placed([to_scale], e_major, 67) == [68]
+    // Without a key, D minor has its own scale.
+    assert placed([to_scale], Harmony { chord: 0b1000100100, root: 2, bass: 2 }, 61) == [60]
+    let e = follower([(catalog.FOLLOW_TO, 2.0), (catalog.FOLLOW_OTHERS, 50.0)], [(0.0, c.word())])
+    assert play(mut e, [on(0, 60), on(0, 62)], 128, 128, true, 0, 0) == [on(0, 60), Event { velocity: 0.25, ..on(0, 62) }]
+    assert placed([(catalog.FOLLOW_TO, 2.0), (catalog.FOLLOW_OTHERS, 0.0)], c, 62).is_empty()
+}
+
+test "one hand shape plays every chord, and low keys the bass" {
+    for (chord, root, want) in [(C_CHORD, 0u32, [60u32, 64, 67]), (A_MINOR, 9, [57, 60, 64]), (F_CHORD, 5, [65, 69, 72]), (G_CHORD, 7, [55, 59, 62])] {
+        let h = Harmony { chord, root, bass: root }
+        let got = [placed([(catalog.FOLLOW_FROM_C, 1.0)], h, key)[0] for key in [60u32, 64, 67]]
+        assert got == want
+    }
+    // F over A.
+    let h = Harmony { chord: F_CHORD, root: 5, bass: 9 }
+    let low: (u32, f64) = (catalog.FOLLOW_BASS, 48.0)
+    assert placed([low], h, 41) == [45] && placed([low], h, 48) == [48]
+}
+
+test "bad harmonies are refused" {
+    let e = make(.FollowChords, [])
+    for x in [-1.0f64, 0.5, 68_719_476_736.0, 1e300] { assert !e.follow([(SONG_HARMONY, [(0.0, x)])]) }
+    // Any number that is taken plays.
+    for x in [68_719_476_735.0f64, 61_440.0, 4096.0] {
+        assert e.follow([(SONG_HARMONY, [(0.0, x)])])
+        assert e.process([on(0, 0), on(0, 127), off(1, 0), off(1, 127)], Time { playing: true }, 64)
+    }
+    let other = make(.Scale, [])
+    assert !other.follow([(SONG_HARMONY, [(0.0, 0.0)])])
+}

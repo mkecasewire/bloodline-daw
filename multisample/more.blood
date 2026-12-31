@@ -8,14 +8,19 @@ namespace multisample
 /// Slow movements a zone can have.
 pub const MAX_LFOS: u64 = 3
 /// Controllers of a file that become sliders.
-pub const MAX_SLIDERS: u64 = 8
+pub const MAX_SLIDERS: u64 = 32
+/// Curves of a file that its controllers follow.
+pub const MAX_CURVES: u64 = 64
 /// Most routes, and most gates, that a zone can have.
-pub const MAX_ROUTES: u64 = 8
+pub const MAX_ROUTES: u64 = 16
 
 priv const MORE: f64 = -1.0
 priv const ABOUT: f64 = -2.0
 priv const PAIRS: u64 = 18
 priv const NAME_AT: u64 = 5
+// A curve takes four rows of 32 values.
+priv const CURVE_ROWS: u64 = 4
+priv const CURVE_PART: u64 = 32
 
 /// What starts a zone.
 @derive(Copy, Eq, Show)
@@ -27,6 +32,8 @@ pub enum Trigger {
     First
     /// A key pressed while another is down.
     Legato
+    /// A controller that arrives where `Zone.turned` says, without a key.
+    Control
 }
 
 @derive(Copy, Eq, Show)
@@ -50,7 +57,20 @@ pub struct Lfo {
 
 /// Its number says how many poles it has.
 @derive(Copy, Eq, Show)
-pub enum FilterKind { Low2, Low1, Low4, Low6, High1, High2, High4, High6, Band2, Notch2 }
+pub enum FilterKind {
+    Low2, Low1, Low4, Low6, High1, High2, High4, High6, Band2, Notch2, Band1, Notch1
+    /// Leaves every tone as loud and shifts its phase.
+    All1
+    /// Peaks at the cutoff and all its multiples.
+    Comb
+    /// These raise or lower what is below, or above, the cutoff by `Filter.gain`.
+    LowShelf
+    HighShelf
+}
+
+priv const FILTERS: [FilterKind; 16] = [
+    .Low2, .Low1, .Low4, .Low6, .High1, .High2, .High4, .High6, .Band2, .Notch2, .Band1, .Notch1, .All1, .Comb, .LowShelf, .HighShelf
+]
 
 /// What a controller moves.
 @derive(Copy, Eq, Show)
@@ -79,11 +99,23 @@ pub enum Target {
 /// `amount` is added when the controller is all the way up.
 @derive(Copy, Eq, Show)
 pub struct Route {
-    /// 0 is the modulation wheel; 1 to 8 are the sliders.
+    /// 0 is the modulation wheel; from 1 on the sliders.
     pub source: u8 = 0
     pub target: Target = .Pitch
     pub lfo: u8 = 0
     pub amount: f64 = 0.0
+    /// Which of `Choices.curves` it follows, counted from 1. 0 is a straight line.
+    pub curve: u8 = 0
+}
+
+/// How far a route goes with the controller at `value`, from 0 to 1.
+pub fn Route.moved(r: Route, value: f64, curves: [Vec<f64>]) -> f64 {
+    if r.curve == 0 || r.curve.to_u64() > curves.len() { return value * r.amount }
+    let c: view Vec<f64> = curves[r.curve.to_u64() - 1]
+    if c.len() != 128 { return value * r.amount }
+    let place = std.f64.clamp(value, 0.0, 1.0) * 127.0
+    let i = std.num.min(place.to_u64(), 126)
+    (c[i] + (c[i + 1] - c[i]) * (place - i.to_f64())) * r.amount
 }
 
 /// How a zone depends on where a controller stands.
@@ -94,6 +126,9 @@ pub enum GateKind {
     /// It fades in, or out, from `low` to `high`.
     FadeIn
     FadeOut
+    /// The same in a straight line instead of with equal power.
+    LineIn
+    LineOut
 }
 
 /// Places of the controller are from 0 to 127.
@@ -110,8 +145,33 @@ pub fn Gate.level(g: Gate, value: f64) -> f64 {
     if g.kind == .Within { return 1.0 }
     let x = value * 127.0
     let part = if g.high > g.low { std.f64.clamp((x - g.low) / (g.high - g.low), 0.0, 1.0) } else if x >= g.low { 1.0 } else { 0.0 }
-    // Two layers with equal power.
-    std.f64.sqrt(if g.kind == .FadeIn { part } else { 1.0 - part })
+    match g.kind {
+        // Two layers with equal power.
+        .FadeIn => std.f64.sqrt(part)
+        .FadeOut => std.f64.sqrt(1.0 - part)
+        .LineIn => part
+        _ => 1.0 - part
+    }
+}
+
+/// How a zone fades in and out over its keys or loudnesses.
+@derive(Copy, Eq, Show)
+pub struct Crossfade {
+    /// Silent up to the first, whole from the second on.
+    pub in_low: f64 = 0.0
+    pub in_high: f64 = 0.0
+    /// Whole up to the first, silent from the second on.
+    pub out_low: f64 = 127.0
+    pub out_high: f64 = 127.0
+    /// A straight line instead of equal power.
+    pub linear: bool = false
+}
+
+/// How much is heard at a key or loudness.
+pub fn Crossfade.level(c: Crossfade, x: f64) -> f64 {
+    let rise = if c.in_high > c.in_low { std.f64.clamp((x - c.in_low) / (c.in_high - c.in_low), 0.0, 1.0) } else if x >= c.in_high { 1.0 } else { 0.0 }
+    let fall = if c.out_high > c.out_low { std.f64.clamp((c.out_high - x) / (c.out_high - c.out_low), 0.0, 1.0) } else if x <= c.out_low { 1.0 } else { 0.0 }
+    if c.linear { rise * fall } else { std.f64.sqrt(rise * fall) }
 }
 
 /// A way of playing, chosen with a key that makes no sound of its own.
@@ -124,8 +184,9 @@ pub struct Slider {
     pub name: str
     /// Where it stands at first, from 0 to 1.
     pub start: f64 = 0.0
-    /// The modulation wheel moves it up from there.
+    /// The modulation wheel, or the sustain pedal, moves it up from there.
     pub wheel: bool = false
+    pub pedal: bool = false
 }
 
 /// The parts of an instrument that a person chooses from.
@@ -137,6 +198,8 @@ pub struct Choices {
     /// Index of the first style in use.
     pub style: u64 = 0
     pub sliders: Vec<Slider> = []
+    /// Of controllers, with a value for each of their 128 places.
+    pub curves: Vec<Vec<f64>> = []
 }
 
 /// What is going on when a key goes down or up.
@@ -150,13 +213,19 @@ pub struct Moment {
     /// Another key is down, not counting those that choose a style.
     pub joined: bool = false
     /// The modulation wheel and the sliders, from 0 to 1.
-    pub controls: [f64; 9] = [0.0; 9]
+    pub controls: [f64; 33] = [0.0; 33]
 }
 
 /// Whether a zone may sound at this moment, whatever its key and velocity are.
 priv fn fits(z: Zone, m: Moment) -> bool {
-    let started = match z.trigger { .Attack => !m.release, .Release => m.release, .First => !m.release && !m.joined, .Legato => !m.release && m.joined }
-    if !started { return false }
+    let started = match z.trigger {
+        .Attack => !m.release, .Release => m.release, .First => !m.release && !m.joined, .Legato => !m.release && m.joined, .Control => false
+    }
+    started && allows(z, m)
+}
+
+/// The same without what starts it.
+priv fn allows(z: Zone, m: Moment) -> bool {
     if z.style is .Some(keys) {
         let .Some(now) = m.style else { return false }
         if now < keys.0 || now > keys.1 { return false }
@@ -164,11 +233,18 @@ priv fn fits(z: Zone, m: Moment) -> bool {
     if z.held_key is .Some(k) { if k > 127 || !m.down[k.to_u64()] { return false } }
     for g in z.gates {
         if g.kind != .Within { continue }
-        let x = std.f64.round(m.controls[std.num.min(g.source, 8).to_u64()] * 127.0)
-        if x < std.f64.floor(g.low) || x > std.f64.ceil(g.high) { return false }
+        if !g.holds(m.controls) { return false }
     }
     true
 }
+
+priv fn Gate.holds(g: Gate, controls: [f64; 33]) -> bool {
+    let x = std.f64.round(controls[std.num.min(g.source.to_u64(), MAX_SLIDERS)] * 127.0)
+    x >= std.f64.floor(g.low) && x <= std.f64.ceil(g.high)
+}
+
+/// Whether the controller that starts this zone stands where it does so.
+pub fn arrived(z: Zone, controls: [f64; 33]) -> bool { z.trigger == .Control && z.turned.holds(controls) }
 
 // Numbers
 
@@ -178,16 +254,23 @@ priv const CENTS: (f64, f64) = (-12000.0, 12000.0)
 // The range of a setting in a `MORE` row, and whether it is a whole number. `.None` if there is no such setting.
 priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
     let r: (f64, f64, bool) = match id {
-        1 => (0.0, 3.0, true)
+        1 => (0.0, 4.0, true)
         2 => (0.0, 1000.0, false)
         3 | 4 | 5 => (0.0, 127.0, true)
         6 | 7 => (-9600.0, 9600.0, false)
         8 | 18 => (CENTS.0, CENTS.1, false)
         9 | 10 | 11 | 12 | 14 => (TIME.0, TIME.1, false)
         13 => (0.0, 1.0, false)
-        15 => (0.0, 9.0, true)
+        15 => (0.0, 15.0, true)
         16 => (-1200.0, 1200.0, false)
-        17 => (0.0, 127.0, false)
+        17 | 51 | 52 | 53 | 54 | 56 | 57 | 58 | 59 | 62 | 63 => (0.0, 127.0, false)
+        // From here on what came with crossfades, shelves and sounds for a controller.
+        50 => (-96.0, 96.0, false)
+        55 | 60 => (0.0, 1.0, true)
+        61 => (0.0, MAX_SLIDERS.to_f64(), true)
+        64 => (0.0, 1.0, true)
+        65 | 66 => (TIME.0, TIME.1, false)
+        67 => (0.0, 36.0, false)
         _ => {
             if id >= 20 && id < 20 + 10 * MAX_LFOS {
                 match id % 10 {
@@ -199,9 +282,11 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
                     _ => return .None
                 }
             } else if id >= 100 && id < 100 + 4 * MAX_ROUTES {
-                match id % 4 { 0 => (0.0, 8.0, true), 1 => (0.0, 11.0, true), 2 => (0.0, 2.0, true), _ => (-100_000.0, 100_000.0, false) }
+                match id % 4 { 0 => (0.0, MAX_SLIDERS.to_f64(), true), 1 => (0.0, 11.0, true), 2 => (0.0, 2.0, true), _ => (-100_000.0, 100_000.0, false) }
             } else if id >= 200 && id < 200 + 4 * MAX_ROUTES {
-                match id % 4 { 0 => (0.0, 8.0, true), 1 => (0.0, 2.0, true), _ => (0.0, 127.0, false) }
+                match id % 4 { 0 => (0.0, MAX_SLIDERS.to_f64(), true), 1 => (0.0, 4.0, true), _ => (0.0, 127.0, false) }
+            } else if id >= 300 && id < 300 + MAX_ROUTES {
+                (0.0, MAX_CURVES.to_f64(), true)
             } else { return .None }
         }
     }
@@ -211,7 +296,11 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
 priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
     let all: Vec<(u64, f64)> = []
     let plain = Zone {}
-    if z.trigger != .Attack { all.push((1, match z.trigger { .Attack => 0.0, .Release => 1.0, .First => 2.0, .Legato => 3.0 })) }
+    if z.reversed { all.push((64, 1.0)) }
+    if z.loop_fade != plain.loop_fade { all.push((65, z.loop_fade)) }
+    if z.glide != 0.0 { all.push((66, z.glide)) }
+    if z.drive != 0.0 { all.push((67, z.drive)) }
+    if z.trigger != .Attack { all.push((1, match z.trigger { .Attack => 0.0, .Release => 1.0, .First => 2.0, .Legato => 3.0, .Control => 4.0 })) }
     if z.release_loss != 0.0 { all.push((2, z.release_loss)) }
     if z.style is .Some(keys) {
         all.push((3, keys.0.to_f64()))
@@ -227,10 +316,23 @@ priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
         for i in 0..6u64 { if parts[i] != (if i == 4 { 1.0 } else { 0.0 }) { all.push((9 + i, parts[i])) } }
     }
     if z.filter is .Some(f) {
-        let kind: f64 = match f.kind { .Low2 => 0.0, .Low1 => 1.0, .Low4 => 2.0, .Low6 => 3.0, .High1 => 4.0, .High2 => 5.0, .High4 => 6.0, .High6 => 7.0, .Band2 => 8.0, .Notch2 => 9.0 }
-        for (id, value, usual) in [(15u64, kind, 0.0f64), (16, f.key_track, 0.0), (17, f.key_center, 60.0), (18, f.velocity, 0.0)] {
+        let kind = (FILTERS.find_index({ k => k == f.kind }) ?? 0).to_f64()
+        for (id, value, usual) in [(15u64, kind, 0.0f64), (16, f.key_track, 0.0), (17, f.key_center, 60.0), (18, f.velocity, 0.0), (50, f.gain, 0.0)] {
             if value != usual { all.push((id, value)) }
         }
+    }
+    for (first, fade) in [(51u64, z.velocity_fade), (56, z.key_fade)] {
+        if fade is .Some(c) {
+            // The first is always there, so that the fade is.
+            let parts = [c.in_low, c.in_high, c.out_low, c.out_high, if c.linear { 1.0 } else { 0.0 }]
+            let usual: [f64; 5] = [0.0, 0.0, 127.0, 127.0, 0.0]
+            for k in 0..5u64 { if k == 0 || parts[k] != usual[k] { all.push((first + k, parts[k])) } }
+        }
+    }
+    if z.trigger == .Control {
+        all.push((61, z.turned.source.to_f64()))
+        all.push((62, z.turned.low))
+        all.push((63, z.turned.high))
     }
     for i in 0..std.num.min(z.lfos.len(), MAX_LFOS) {
         let l = z.lfos[i]
@@ -245,11 +347,12 @@ priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
         all.push((101 + 4 * i, target_number(r.target)))
         if r.lfo != 0 { all.push((102 + 4 * i, r.lfo.to_f64())) }
         all.push((103 + 4 * i, r.amount))
+        if r.curve != 0 { all.push((300 + i, r.curve.to_f64())) }
     }
     for i in 0..std.num.min(z.gates.len(), MAX_ROUTES) {
         let g = z.gates[i]
         all.push((200 + 4 * i, g.source.to_f64()))
-        if g.kind != .Within { all.push((201 + 4 * i, if g.kind == .FadeIn { 1.0 } else { 2.0 })) }
+        if g.kind != .Within { all.push((201 + 4 * i, match g.kind { .Within => 0.0, .FadeIn => 1.0, .FadeOut => 2.0, .LineIn => 3.0, .LineOut => 4.0 })) }
         if g.low != 0.0 { all.push((202 + 4 * i, g.low)) }
         if g.high != 127.0 { all.push((203 + 4 * i, g.high)) }
     }
@@ -286,6 +389,16 @@ fn push_more(mut out: Vec<f64>, z: Zone) {
 priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
     let .Some(range) = more_range(id) else { return false }
     if !(value >= range.0 && value <= range.1) || (range.2 && std.f64.floor(value) != value) { return false }
+    if id == 64 { z.reversed = value == 1.0; return true }
+    if id == 65 { z.loop_fade = value; return true }
+    if id == 66 { z.glide = value; return true }
+    if id == 67 { z.drive = value; return true }
+    if id >= 300 {
+        let i = id - 300
+        if i >= z.routes.len() { return false }
+        z.routes[i].curve = value.to_u8()
+        return true
+    }
     if id >= 200 {
         let i = (id - 200) / 4
         if i > z.gates.len() { return false }
@@ -293,7 +406,7 @@ priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
         let g = z.gates[i]
         match id % 4 {
             0 => { g.source = value.to_u8() }
-            1 => { g.kind = if value == 0.0 { .Within } else if value == 1.0 { .FadeIn } else { .FadeOut } }
+            1 => { g.kind = if value == 0.0 { .Within } else if value == 1.0 { .FadeIn } else if value == 2.0 { .FadeOut } else if value == 3.0 { .LineIn } else { .LineOut } }
             2 => { g.low = value }
             _ => { g.high = value }
         }
@@ -314,7 +427,28 @@ priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
         z.routes[i] = r
         return true
     }
-    if id >= 20 {
+    if id > 60 {
+        match id {
+            61 => { z.turned.source = value.to_u8() }
+            62 => { z.turned.low = value }
+            _ => { z.turned.high = value }
+        }
+        return true
+    }
+    if id > 50 {
+        let old = if id < 56 { z.velocity_fade } else { z.key_fade }
+        let c = old ?? Crossfade {}
+        match (id - 51) % 5 {
+            0 => { c.in_low = value }
+            1 => { c.in_high = value }
+            2 => { c.out_low = value }
+            3 => { c.out_high = value }
+            _ => { c.linear = value == 1.0 }
+        }
+        if id < 56 { z.velocity_fade = .Some(c) } else { z.key_fade = .Some(c) }
+        return true
+    }
+    if id >= 20 && id < 50 {
         let i = (id - 20) / 10
         if i > z.lfos.len() { return false }
         if i == z.lfos.len() { z.lfos.push(Lfo {}) }
@@ -335,16 +469,17 @@ priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
         let .Some(old) = z.filter else { return false }
         let f = old.clone()
         match id {
-            15 => { f.kind = match value.to_u64() { 0 => .Low2, 1 => .Low1, 2 => .Low4, 3 => .Low6, 4 => .High1, 5 => .High2, 6 => .High4, 7 => .High6, 8 => .Band2, _ => .Notch2 } }
+            15 => { f.kind = FILTERS[value.to_u64()] }
             16 => { f.key_track = value }
             17 => { f.key_center = value }
+            50 => { f.gain = value }
             _ => { f.velocity = value }
         }
         z.filter = .Some(f)
         return true
     }
     match id {
-        1 => { z.trigger = match value.to_u64() { 0 => .Attack, 1 => .Release, 2 => .First, _ => .Legato } }
+        1 => { z.trigger = match value.to_u64() { 0 => .Attack, 1 => .Release, 2 => .First, 3 => .Legato, _ => .Control } }
         2 => { z.release_loss = value }
         3 => { z.style = .Some((value.to_u8(), 127)) }
         4 => { z.style = .Some((if z.style is .Some(keys) { keys.0 } else { 0 }, value.to_u8())) }
@@ -365,16 +500,26 @@ priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
 /// The rows of `ABOUT` for an instrument.
 pub fn choice_words(c: Choices) -> Vec<f64> {
     let out: Vec<f64> = []
-    push_about(mut out, 0.0, c.style.to_f64(), 0.0, false, "")
+    push_about(mut out, 0.0, c.style.to_f64(), 0.0, 0.0, "")
     for i in 0..std.num.min(c.sliders.len(), MAX_SLIDERS) {
-        push_about(mut out, 1.0, i.to_f64(), limit(c.sliders[i].start, 0.0, 1.0), c.sliders[i].wheel, c.sliders[i].name)
+        push_about(mut out, 1.0, i.to_f64(), limit(c.sliders[i].start, 0.0, 1.0), if c.sliders[i].pedal { 2.0 } else if c.sliders[i].wheel { 1.0 } else { 0.0 }, c.sliders[i].name)
     }
-    for i in 0..std.num.min(c.styles.len(), 128) { push_about(mut out, 2.0, std.num.min(c.styles[i].key, 127).to_f64(), 0.0, false, c.styles[i].name) }
+    for i in 0..std.num.min(c.styles.len(), 128) { push_about(mut out, 2.0, std.num.min(c.styles[i].key, 127).to_f64(), 0.0, 0.0, c.styles[i].name) }
+    for i in 0..std.num.min(c.curves.len(), MAX_CURVES) {
+        for part in 0..CURVE_ROWS {
+            for x in [ABOUT, 3.0, i.to_f64(), part.to_f64()] { out.push(x) }
+            for k in part * CURVE_PART..(part + 1) * CURVE_PART {
+                let x = c.curves[i].get(k) ?? 0.0
+                out.push(if x.is_finite() { limit(x, -100.0, 100.0) } else { 0.0 })
+            }
+            for _ in 4 + CURVE_PART..ZONE_WORDS { out.push(0.0) }
+        }
+    }
     out
 }
 
-priv fn push_about(mut out: Vec<f64>, kind: f64, number: f64, start: f64, wheel: bool, name: str) {
-    for x in [ABOUT, kind, number, start, if wheel { 1.0 } else { 0.0 }] { out.push(x) }
+priv fn push_about(mut out: Vec<f64>, kind: f64, number: f64, start: f64, mover: f64, name: str) {
+    for x in [ABOUT, kind, number, start, mover] { out.push(x) }
     let left = ZONE_WORDS - NAME_AT
     for c in name.chars() {
         if left == 0 { break }
@@ -386,7 +531,8 @@ priv fn push_about(mut out: Vec<f64>, kind: f64, number: f64, start: f64, wheel:
 }
 
 priv fn Choices.take(mut c: Choices, w: [f64]) -> bool {
-    if !is_whole(w[1], 0.0, 2.0) || !is_whole(w[2], 0.0, 127.0) || !(w[3] >= 0.0 && w[3] <= 1.0) || !is_whole(w[4], 0.0, 1.0) { return false }
+    if w[1] == 3.0 { return c.take_curve(w) }
+    if !is_whole(w[1], 0.0, 2.0) || !is_whole(w[2], 0.0, 127.0) || !(w[3] >= 0.0 && w[3] <= 1.0) || !is_whole(w[4], 0.0, 2.0) { return false }
     let name = ""
     let ended = false
     for x in w[NAME_AT..] {
@@ -401,11 +547,24 @@ priv fn Choices.take(mut c: Choices, w: [f64]) -> bool {
         c.style = w[2].to_u64()
     } else if w[1] == 1.0 {
         if w[2] != c.sliders.len().to_f64() || c.sliders.len() >= MAX_SLIDERS { return false }
-        c.sliders.push(Slider { name, start: w[3], wheel: w[4] == 1.0 })
+        c.sliders.push(Slider { name, start: w[3], wheel: w[4] == 1.0, pedal: w[4] == 2.0 })
     } else {
         // In the order of the keys.
         if c.styles.len() > 0 && w[2] <= c.styles[c.styles.len() - 1].key.to_f64() { return false }
         c.styles.push(Style { key: w[2].to_u8(), name })
+    }
+    true
+}
+
+// The parts of a curve follow each other.
+priv fn Choices.take_curve(mut c: Choices, w: [f64]) -> bool {
+    if !is_whole(w[2], 0.0, (MAX_CURVES - 1).to_f64()) || !is_whole(w[3], 0.0, (CURVE_ROWS - 1).to_f64()) { return false }
+    let (number, part) = (w[2].to_u64(), w[3].to_u64())
+    if part == 0 && number == c.curves.len() { c.curves.push(Vec.filled(128, 0.0)) }
+    if number + 1 != c.curves.len() { return false }
+    for k in 0..CURVE_PART {
+        if !(w[4 + k] >= -100.0 && w[4 + k] <= 100.0) { return false }
+        c.curves[number][part * CURVE_PART + k] = w[4 + k]
     }
     true
 }

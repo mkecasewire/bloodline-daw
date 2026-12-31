@@ -1,0 +1,49 @@
+namespace patterns
+
+// Count note edits at corresponding positions, including insertions and deletions.
+priv fn idea_difference(a: [Note], b: [Note]) -> u64 {
+    let common = std.num.min(a.len(), b.len())
+    let count = std.num.max(a.len(), b.len()) - common
+    for i in 0..common { if a[i] != b[i] { count += 1 } }
+    count
+}
+
+test "idea lines across one hundred seeds per style are in range, repeatable and vary by degree" {
+    let modes = [Mode.Major, Mode.Minor, Mode.Dorian, Mode.Mixolydian]
+    for style_index in 0..IDEA_STYLES {
+        let .Some(g) = idea_style(style_index) else { assert false; return }
+        let close = 0u64
+        let far = 0u64
+        for seed in 0..100u64 {
+            let s = Settings { style: style_index, tonic: (seed % 12).to_i32(), mode: modes[seed % 4], density: (seed + 1).to_u32() }
+            let end = 16.0 * g.numerator.to_f64() / g.denominator.to_f64()
+            for part in 0..7u64 {
+                let a = idea_line(s, seed, 0, part, 0) ?? []
+                let b = idea_line(s, seed, seed + 1, part, 0) ?? []
+                let c = idea_line(s, seed, 0, part, seed + 1) ?? []
+                assert a == (idea_line(s, seed, 0, part, 0) ?? [])
+                let bounds = [(36i32, 50i32), (48, 71), (36, 47), (64, 84), (64, 84), (48, 71), (48, 83)]
+                let (low, high) = bounds[part]
+                check_line(a, s, end, low, high, part != 0)
+                check_line(b, s, end, low, high, part != 0)
+                check_line(c, s, end, low, high, part != 0)
+                let edits = idea_difference(a, c)
+                assert edits >= 1 && edits <= (a.len() + 7) / 8
+                close += edits
+                far += idea_difference(a, b)
+            }
+        }
+        assert far > close * 2
+    }
+}
+
+test "idea lines for original styles keep the original notes" {
+    for index in 0..STYLE_COUNT {
+        let s = Settings { style: index }
+        let .Some(p) = generate(s, 481) else { assert false; return }
+        assert idea_line(s, 481, 0, 0, 0) == .Some(p.drums)
+        assert idea_line(s, 481, 0, 1, 0) == .Some(p.chords)
+        assert idea_line(s, 481, 0, 2, 0) == .Some(p.bass)
+        assert idea_line(s, 481, 0, 3, 0) == .Some(p.melody)
+    }
+}

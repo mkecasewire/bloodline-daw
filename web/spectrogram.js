@@ -9,15 +9,34 @@ const colours = Array.from({ length: 256 }, (_, i) => {
   const k = Math.min(stops.length - 2, Math.floor(at))
   return [...stops[k].map((x, j) => Math.round(x + (stops[k + 1][j] - x) * (at - k))), 255]
 })
+const colours32 = new Uint32Array(256)
+for (let i = 0; i < 256; i++) {
+  const [r, g, b, a] = colours[i]
+  const tmp = new Uint8Array([r, g, b, a])
+  colours32[i] = new Uint32Array(tmp.buffer)[0]
+}
+const DB_SCALE = 255 / 96
 
 /** Copy a row-major strip into a tile, with high frequencies at the top and -96 to 0 dB visible. */
 export function paintStrip(pixels, width, offset, levels, columns, rows) {
+  if ((pixels.byteOffset & 3) === 0) {
+    const out32 = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength >>> 2)
+    for (let row = 0; row < rows; row++) {
+      let target = (rows - 1 - row) * width + offset
+      let src = row * columns
+      for (let x = 0; x < columns; x++, target++, src++) {
+        const index = Math.round((levels[src] + 96) * DB_SCALE)
+        out32[target] = colours32[!(index > 0) ? 0 : index >= 255 ? 255 : index]
+      }
+    }
+    return
+  }
   for (let row = 0; row < rows; row++) {
     let target = ((rows - 1 - row) * width + offset) * 4
-    for (let x = 0; x < columns; x++, target += 4) {
-      const db = levels[row * columns + x]
-      const index = Math.max(0, Math.min(255, Math.round((db + 96) * 255 / 96)))
-      pixels.set(colours[index], target)
+    let src = row * columns
+    for (let x = 0; x < columns; x++, target += 4, src++) {
+      const index = Math.round((levels[src] + 96) * DB_SCALE)
+      pixels.set(colours[!(index > 0) ? 0 : index >= 255 ? 255 : index], target)
     }
   }
 }
@@ -132,12 +151,13 @@ export async function renderTile(tile, read, cancelled, pause = breathe) {
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  let x, source, frames, rate
+  let x, plan, source, frames, rate
   let cancelled = false
   self.onmessage = async ({ data }) => {
     try {
       if (data.type === 'open') {
         x = instantiate(data.module)
+        plan = x.spectro_plan_open ? x.spectro_plan_open() : 0n
         frames = data.samples.length
         rate = data.rate
         source = alloc(x, frames * 4)
@@ -152,8 +172,10 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         try {
           const pixels = await renderTile(data, (first, count) => {
             const drawn = high
-              ? x.spectro_zoom(source, frames, rate, 0, step, first, count, rows, low, high, out, count * rows)
-              : x.spectro_levels(source, frames, rate, 0, step, first, count, rows, scale, out, count * rows)
+              ? (plan ? x.spectro_plan_zoom(plan, source, frames, rate, 0, step, first, count, rows, low, high, out, count * rows)
+                      : x.spectro_zoom(source, frames, rate, 0, step, first, count, rows, low, high, out, count * rows))
+              : (plan ? x.spectro_plan_levels(plan, source, frames, rate, 0, step, first, count, rows, scale, out, count * rows)
+                      : x.spectro_levels(source, frames, rate, 0, step, first, count, rows, scale, out, count * rows))
             if (!drawn) {
               throw Error('Unsupported spectrogram dimensions or sample rate')
             }

@@ -46,6 +46,10 @@ test "each kit is one step, fills up with its own sounds, and undo and redo brin
     let r = kit_rig()
     for kit in 0..catalog.KIT_COUNT {
         let before = r.m.song.save()
+        if kit == 16 {
+            let original = Rig.empty()
+            assert original.m.load(before) && machine(original) == machine(r) && original.m.sound_label(machine(original)) == "Percussion"
+        }
         let steps = r.m.song.step_counts().0
         use_sound(mut r, PLAIN_KITS + kit)
         assert r.m.song.step_counts().0 == steps + 1 && r.m.sound_label(machine(r)) == catalog.kit_name(kit)
@@ -71,7 +75,7 @@ test "each kit is one step, fills up with its own sounds, and undo and redo brin
     for i in 0..names.len() { assert !names[0..i].any({ n => n == names[i] }) }
     // It is saved and opened with its sounds.
     let other = Rig.empty()
-    assert other.m.load(r.m.song.save()) && machine(other) == machine(r) && other.m.sound_label(machine(other)) == "Percussion"
+    assert other.m.load(r.m.song.save()) && machine(other) == machine(r) && other.m.sound_label(machine(other)) == "Claves and wood"
 }
 
 test "ready pads of a kit play while the panel counts the rest, and edits made meanwhile stay" {

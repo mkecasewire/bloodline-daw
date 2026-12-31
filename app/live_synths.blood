@@ -32,7 +32,9 @@ priv fn add_synth(mut out: LiveDevices, d: ableton.Device) -> bool {
         if !add_draft(mut out, mut over, move shift) { v.lost.push("the pitch") }
     }
     for l in v.draft.lanes { out.lanes.push(LiveLane { effect: .None, param: l.param, points: l.points.clone() }) }
+    for t in v.draft.turns { out.turns.push(t) }
     leave_automation(mut out, d, v.draft.used)
+    if !v.draft.cut.is_empty() { v.lost.push("the full range of ${std.text.join(v.draft.cut, ", ")}") }
     let close = if v.lost.is_empty() { "" } else { " Not taken over: ${std.text.join(v.lost, ", ")}." }
     out.changed.push("${live_name(d)} became our ${catalog.kind_name(v.draft.device.kind) ?? ""}, with its pitch, level and envelope as close as it gets.$close")
     out.instrument = .Some(v.draft.device.clone())
@@ -94,6 +96,71 @@ priv fn operator_times(d: ableton.Device, envelope: str) -> (f64, f64, f64) {
 // partials drawn by hand. That the menu has this order is a guess.
 priv fn operator_wave(n: f64) -> f64 {
     if n < 3.0 { 3.0 } else if n < 11.0 { 0.0 } else if n < 19.0 { 1.0 } else if n < 20.0 { 2.0 } else { 0.0 }
+}
+
+// Compare spectra at the same energy. The common length of the drawing cancels in the cosine.
+// We take the magnitudes as linear, with the first partial at the pitch of the key.
+priv fn nearest_operator_wave(partials: [f64]) -> Option<f64> {
+    let best = 0.0
+    let wave: Option<f64> = .None
+    for shape in 0..4u64 {
+        let dot = 0.0
+        let power = 0.0
+        for i in 0..partials.len {
+            let inverse = 1.0 / (i + 1).to_f64()
+            let weight = if shape == 0 { inverse } else if i % 2 == 1 { 0.0 }
+                else if shape == 1 { inverse } else if shape == 2 { inverse * inverse } else if i == 0 { 1.0 } else { 0.0 }
+            dot += std.f64.min(partials[i].abs(), 1e9) * weight
+            power += weight * weight
+        }
+        if power == 0.0 { continue }
+        let score = dot / std.f64.sqrt(power)
+        if score > best { best = score; wave = .Some(shape.to_f64()) }
+    }
+    wave
+}
+
+// The synths restart a sine with each note. Their seven lengths double from an eighth of a beat.
+priv fn synth_period(beats: f64) -> f64 { std.f64.clamp(std.f64.round(std.f64.log2(beats)) + 4.0, 1.0, 7.0) }
+
+// Live's manual gives the ends of both ranges. Guess equal ratios between them over the 0–127 knob.
+priv fn operator_rate(x: f64, high: bool) -> f64 {
+    (if high { 8.0 } else { 0.02 }) * std.f64.exp2(std.f64.clamp(x, 0.0, 127.0) / 127.0 * std.f64.log2(1500.0))
+}
+
+fn Voice.operator_lfo(mut v: Voice, d: ableton.Device, fm: bool) {
+    if !is_on(d, "Lfo.LfoOn") { return }
+    let pitch = is_on(d, "Operator.0.LfoOn")
+    let filter = is_on(d, "Filter.OnOff") && is_on(d, "Filter.LfoOn")
+    let other = setting_of(d, "Lfo.ModDst.Connection") ?? 0.0
+    // Guess the menu order from the manual. A full turn is one octave of pitch, four of cutoff,
+    // or the full swing of a level, pan or FM depth. Our depth knobs do not reverse the sine.
+    let a = (setting_of(d, "Lfo.LfoAmountA") ?? 100.0) / 100.0
+    let b = (setting_of(d, "Lfo.ModDst.Amount") ?? 100.0) / 100.0
+    let targets: Vec<(u32, f64)> = []
+    if pitch { targets.push((if fm { catalog.FM_LFO_PITCH } else { catalog.SYNTH_LFO_PITCH }, a * 1200.0)) }
+    if filter { targets.push((if fm { catalog.FM_LFO_FILTER } else { catalog.SYNTH_LFO_FILTER }, a * 4.0)) }
+    if other == 20.0 || other == 1.0 { targets.push((if fm { catalog.FM_LFO_LEVEL } else { catalog.SYNTH_LFO_LEVEL }, b)) }
+    else if other == 21.0 { targets.push((if fm { catalog.FM_LFO_PAN } else { catalog.SYNTH_LFO_PAN }, b)) }
+    else if other == 9.0 && fm { targets.push((catalog.FM_LFO_TONE, b)) }
+    else { v.lose(other != 0.0, "the second LFO destination") }
+    if targets.is_empty() { v.lose(is_on(d, "Lfo.LfoAmount"), "the LFO without a matching destination"); return }
+    for (to, depth) in targets { v.take(d, to, "Lfo.LfoAmount") { x => x * depth.abs() } }
+    let range = setting_of(d, "Lfo.LfoRange") ?? 0.0
+    if range == 2.0 {
+        // Guess alternating triplets and straight notes from 1/48 to a bar, then two and four bars.
+        let periods: [f64; 15] = [1.0 / 12.0, 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 4.0 / 3.0, 2.0, 8.0 / 3.0, 4.0, 6.0, 8.0, 16.0]
+        let beats = periods[std.f64.clamp(setting_of(d, "Lfo.LfoRateSynced") ?? 3.0, 0.0, 14.0).to_u64()]
+        v.put(if fm { catalog.FM_LFO_SYNC } else { catalog.SYNTH_LFO_SYNC }, synth_period(beats))
+        v.lose(std.f64.exp2(synth_period(beats) - 4.0) != beats, "the exact LFO subdivision")
+    } else {
+        v.take(d, if fm { catalog.FM_LFO_RATE } else { catalog.SYNTH_LFO_RATE }, "Lfo.LfoRate") { x => operator_rate(x, range == 1.0) }
+    }
+    v.lose(is_on(d, "Lfo.LfoType") || a < 0.0 || b < 0.0, "the exact LFO shape or direction")
+    v.lose(setting_of(d, "Lfo.LfoRetrigger") == .Some(0.0), "the free-running LFO phase")
+    v.lose(is_on(d, "Lfo.LfoRateKeyScale") || is_on(d, "Lfo.LfoAmountVelScale"), "the LFO following pitch or velocity")
+    v.lose(seconds_of(d, "Lfo.LfoEnv.AttackTime") > 0.001 || (setting_of(d, "Lfo.LfoEnv.SustainLevel") ?? 1.0) != 1.0, "the LFO envelope")
+    v.lose(fm && is_on(d, "Operator.1.LfoOn") != pitch, "separate LFO pitches for the operators")
 }
 
 priv fn ratio_of(d: ableton.Device, n: u64) -> f64 {
@@ -173,7 +240,8 @@ priv fn operator_from(d: ableton.Device) -> Option<Voice> {
         v.voices_from(d, catalog.FM_ONE_VOICE, catalog.FM_UNISON)
         v.bend_from(d, catalog.FM_PITCH_AMOUNT)
     } else {
-        v.solo(operator_wave(wave), cents_of(ratio_of(d, 0)) + shift * 100.0)
+        let drawn: Option<f64> = if wave == 22.0 { nearest_operator_wave(d.harmonics) } else { .None }
+        v.solo(drawn ?? operator_wave(wave), cents_of(ratio_of(d, 0)) + shift * 100.0)
         // 20 and 21 are noise.
         if wave == 20.0 || wave == 21.0 { v.put(catalog.SYNTH_NOISE, 1.0) }
         v.shape(catalog.SYNTH_ATTACK, operator_times(d, "Operator.0.Envelope"), sustain)
@@ -195,12 +263,13 @@ priv fn operator_from(d: ableton.Device) -> Option<Voice> {
         if is_on(d, "Globals.PortamentoOn") { v.put(catalog.SYNTH_GLIDE, seconds_of(d, "Globals.PortamentoTime")) }
         v.voices_from(d, catalog.SYNTH_ONE_VOICE, catalog.SYNTH_UNISON)
         v.bend_from(d, catalog.SYNTH_PITCH_AMOUNT)
-        v.lose(wave == 22.0, "the wave drawn by hand")
+        v.lose(wave == 22.0 && drawn.is_none(), "the wave drawn by hand")
+        v.lose(drawn.is_some(), "the exact drawn wave (we use the nearest spectrum)")
         v.lose(levels[1] > 0.002, "a faint modulation")
     }
     v.lose(is_on(d, "Operator.0.Feedback"), "the feedback")
     v.lose(is_on(d, "Operator.0.Tune.FixedFrequencyOn"), "the fixed pitch")
-    v.lose(is_on(d, "Lfo.LfoOn") && is_on(d, "Lfo.LfoAmount"), "the LFO")
+    v.operator_lfo(d, mixed)
     v.lose(is_on(d, "EnvScale.EnvTime"), "the Time knob")
     v.lose(is_on(d, "Shaper.Drive"), "the shaper")
     .Some(v)
@@ -316,12 +385,91 @@ priv fn analog_from(d: ableton.Device) -> Option<Voice> {
         v.lose(sounds[n] && is_on(d, "$part.OscillatorMode"), "the sync of an oscillator")
     }
     v.put(catalog.SYNTH_SUB, below)
-    v.lose(is_on(d, "SignalChain1.OscillatorEnvAmount") || is_on(d, "SignalChain2.OscillatorEnvAmount"), "the pitch envelope")
+    // Both oscillators share one bend here. Use the louder one's when they differ.
+    // Guess one octave at either end and the same time scale as Analog's other envelopes.
+    let leader = if levels[1] > levels[0] { "SignalChain2" } else { "SignalChain1" }
+    v.take(d, catalog.SYNTH_PITCH_AMOUNT, "$leader.OscillatorEnvAmount") { x => x * 12.0 }
+    v.take(d, catalog.SYNTH_PITCH_DECAY, "$leader.OscillatorEnvTime") { x => 0.005 * std.f64.exp2(std.f64.clamp(x, 0.0, 1.0) * std.f64.log2(4000.0)) }
+    if sounds[0] && sounds[1] {
+        let first = setting_of(d, "SignalChain1.OscillatorEnvAmount") ?? 0.0
+        let second = setting_of(d, "SignalChain2.OscillatorEnvAmount") ?? 0.0
+        v.lose(first != second || (first != 0.0 && setting_of(d, "SignalChain1.OscillatorEnvTime") != setting_of(d, "SignalChain2.OscillatorEnvTime")), "separate pitch envelopes for the oscillators")
+    }
     v.lose(upper && lower, "the second filter")
     .Some(v)
 }
 
 // Wavetable
+
+// These destinations have a corresponding control on our Wavetable. The two warp types only approximate one another.
+priv fn matrix_destination(target: str) -> Option<u32> {
+    match target {
+        "Voice_Oscillator1_Wavetables_WavePosition" => .Some(catalog.WT_POSITION_A)
+        "Voice_Oscillator2_Wavetables_WavePosition" => .Some(catalog.WT_POSITION_B)
+        "Voice_Oscillator1_Pitch_PitchModulation" => .Some(catalog.WT_TUNE_A)
+        "Voice_Oscillator2_Pitch_PitchModulation" => .Some(catalog.WT_TUNE_B)
+        "Voice_Oscillator1_Effects_Effect1" => .Some(catalog.WT_WARP_A)
+        "Voice_Oscillator2_Effects_Effect1" => .Some(catalog.WT_WARP_B)
+        "Voice_Filter1_Frequency" => .Some(catalog.WT_CUTOFF)
+        "Voice_Filter1_Resonance" => .Some(catalog.WT_RESONANCE)
+        "Voice_SubOscillator_Gain" => .Some(catalog.WT_SUB)
+        "Voice_Unison_Amount" => .Some(catalog.WT_DETUNE)
+        "Voice_Global_AmpModulation" => .Some(catalog.WT_LEVEL)
+        "Voice_Global_PitchModulation" => .Some(catalog.WT_TO_PITCH)
+        "Voice_Modulators_Lfo1_Time_UnifiedRateModulation" => .Some(catalog.WT_RATE)
+        "Voice_Modulators_Lfo2_Time_UnifiedRateModulation" => .Some(catalog.WT_RATE_2)
+        _ => .None
+    }
+}
+
+fn Voice.matrix_from(mut v: Voice, d: ableton.Device) {
+    // Guess the order of the matrix columns from Live's panel. The three envelopes and two LFOs
+    // start with each note, just as the first five sources of our Wavetable do.
+    let scale: [f64; 5] = [1.0; 5]
+    for i in 0..2u32 {
+        let env = "Voice_Modulators_Envelope${i + 2}"
+        let at = catalog.WT_ATTACK_2 + 4 * i
+        let peak = setting_of(d, "${env}_Values_Peak") ?? 1.0
+        scale[i.to_u64() + 1] = peak
+        v.take(d, at, "${env}_Times_Attack") { x => x }
+        v.take(d, at + 1, "${env}_Times_Decay") { x => x }
+        v.take(d, at + 2, "${env}_Values_Sustain") { x => if peak > 0.0 { x / peak } else { 0.0 } }
+        v.take(d, at + 3, "${env}_Times_Release") { x => x }
+        v.lose(is_on(d, "${env}_Values_Initial") || is_on(d, "${env}_Values_Final") || is_on(d, "${env}_LoopMode"), "the ends or looping of envelope ${i + 2}")
+        let lfo = "Voice_Modulators_Lfo${i + 1}"
+        scale[i.to_u64() + 3] = setting_of(d, "${lfo}_Shape_Amount") ?? 1.0
+        if is_on(d, "${lfo}_Time_Sync") {
+            // Wavetable's menu runs from eight bars to a sixty-fourth, the reverse of the effects.
+            let k = std.f64.clamp(setting_of(d, "${lfo}_Time_SyncedRate") ?? 15.0, 0.0, 21.0).to_u64()
+            let beats = 4.0 * LIVE_ROUNDS[21 - k]
+            v.put(catalog.WT_SYNC + 2 * i, synth_period(beats))
+            v.put(catalog.WT_FOLLOW, 1.0)
+            v.lose(std.f64.exp2(synth_period(beats) - 4.0) != beats, "the exact subdivision of LFO ${i + 1}")
+        } else { v.take(d, catalog.WT_RATE + 2 * i, "${lfo}_Time_Rate") { x => x } }
+        v.lose(is_on(d, "${lfo}_Shape_Type") || is_on(d, "${lfo}_Shape_Shaping") || is_on(d, "${lfo}_Shape_PhaseOffset") || setting_of(d, "${lfo}_Retrigger") == .Some(0.0), "the shape or phase of LFO ${i + 1}")
+    }
+    let all = setting_of(d, "Voice_Modulators_Amount") ?? 1.0
+    let slot: u32 = 0
+    let missing: u64 = 0
+    let clipped = false
+    for (target, source, amount) in d.matrix {
+        // The first MIDI column controls loudness by velocity in the usual patch.
+        if source == 5 && target == "Voice_Global_AmpModulation" && amount > 0.0 { v.put(catalog.WT_VELOCITY, amount); continue }
+        let .Some(to) = matrix_destination(target) else { missing += 1; continue }
+        if source >= 5 || slot >= 6 { missing += 1; continue }
+        // Approximate each signed depth by the same share of our range. Assume a full pitch turn
+        // is 48 semitones, half the span of our global pitch and the whole span of either oscillator.
+        let depth = amount * scale[source.to_u64()] * all * (if to == catalog.WT_TO_PITCH { 0.5 } else { 1.0 })
+        if depth == 0.0 { continue }
+        if depth.abs() > 1.0 { clipped = true }
+        v.put(catalog.WT_SOURCE + slot * 3, source.to_f64())
+        v.put(catalog.WT_DESTINATION + slot * 3, to.to_f64())
+        v.put(catalog.WT_AMOUNT + slot * 3, depth)
+        slot += 1
+    }
+    v.lose(missing > 0, many(missing, "matrix connection"))
+    v.lose(clipped, "the full depth of a matrix connection")
+}
 
 priv fn wavetable_from(d: ableton.Device) -> Option<Voice> {
     if param_of(d, "Voice_Oscillator1_Gain").is_none() || param_of(d, "Voice_Modulators_AmpEnvelope_Times_Attack").is_none() { return .None }
@@ -363,7 +511,7 @@ priv fn wavetable_from(d: ableton.Device) -> Option<Voice> {
         v.lose((setting_of(d, "Voice_Unison_Mode") ?? 0.0) > 1.0, "the kind of Unison")
     }
     v.lose(true, "its tables, for which ours stands in")
-    v.lose(true, "what its matrix moves")
+    v.matrix_from(d)
     v.lose(is_on(d, "Voice_Filter2_On"), "the second filter")
     .Some(v)
 }

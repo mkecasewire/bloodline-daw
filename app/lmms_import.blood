@@ -1,0 +1,533 @@
+/// The import of an LMMS project: its preview, and the song made of it. Paths are labels used only to match recordings offered
+/// by the user.
+namespace app;
+
+/// Host requests: choose a project (-1 forgets the open one), add recordings (1 for a folder), and build the song.
+pub const EFF_LMMS_OPEN: u32 = 284
+pub const EFF_LMMS_ADD: u32 = 285
+pub const EFF_LMMS_BUILD: u32 = 286
+
+/// A read-only preview until the user chooses Import.
+pub struct LmmsImport {
+    pub name: str
+    pub song: lmms.Song
+    pub lines: Vec<session.ImportLine>
+    pub clips: u64
+    pub found: Vec<bool>
+    pub page: u64 = 0
+    pub importing: bool = false
+}
+
+/// Actions of the project picker and the import summary.
+@derive(Copy, Eq)
+pub enum LmmsMsg { Choose, Add { folder: bool }, Page { page: u64 }, Build }
+
+priv fn lmms_command(mut m: Model, msg: LmmsMsg) {
+    if msg is .Choose { m.ask(EFF_LMMS_OPEN, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.lmms, .None) else { return }
+    if !x.importing {
+        match msg {
+            .Page { page } => x.page = page
+            .Add { folder } => m.ask(EFF_LMMS_ADD, if folder { 1.0 } else { 0.0 })
+            .Build => {
+                if m.taking() { m.notice = stop_first("import a project"); m.lmms = .Some(x); return }
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(EFF_LMMS_BUILD, 0.0)
+            }
+            _ => {}
+        }
+    }
+    m.lmms = .Some(x)
+    m.menu = .Lmms
+}
+
+/// Shows what an unpacked project holds, without touching the open song. A refusal explains what went wrong.
+pub fn Model.open_lmms(mut m: Model, name: str, data: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a project"); return false }
+    let song = lmms.read(data) catch { lmms.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason."
+        return false
+    } }
+    let (made, lines) = lmms_song(name, song, Vec.filled(song.files.len(), 0u32))
+    let clips = made.note_clips.len()
+    for t in song.tracks { clips += t.sounds.len() }
+    if made.tracks.len() > session.MAX_TRACKS || clips > session.MAX_CLIPS {
+        m.notice = "This project needs too many tracks or clips for Bloodline."
+        return false
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    let found = [false for _ in song.files]
+    m.lmms = .Some(LmmsImport { name: name.clone(), song, lines, clips, found })
+    m.menu = .Lmms
+    true
+}
+
+/// Requested paths, in the order used by the file flags and sample ids.
+pub fn Model.lmms_needs(m: Model) -> str { if m.lmms is .Some(x) { std.json.encode(x.song.files) } else { "" } }
+
+/// Updates only the open preview. Rejected lists leave it untouched.
+pub fn Model.lmms_found(mut m: Model, found: [u8]) -> bool {
+    if !(m.menu is .Lmms) { return false }
+    let .Some(x) = std.mem.replace(mut m.lmms, .None) else { return false }
+    let ok = found.len() == x.found.len()
+    if ok {
+        x.found = [f != 0 for f in found]
+        // The host returns to the preview if one of the recordings could not be staged.
+        x.importing = false
+    }
+    m.lmms = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Commits only the preview that is still open after decoding. Escape cancels a pending import.
+pub fn Model.build_lmms(mut m: Model, ids: [u32]) -> bool {
+    if !(m.menu is .Lmms) { return false }
+    let .Some(x) = std.mem.replace(mut m.lmms, .None) else { return false }
+    m.stale = true
+    if !x.importing || !place_lmms(mut m, x, ids) {
+        x.importing = false
+        m.lmms = .Some(x)
+        return false
+    }
+    m.menu = .None
+    true
+}
+
+priv fn place_lmms(mut m: Model, x: LmmsImport, ids: [u32]) -> bool {
+    if m.taking() || ids.len() != x.song.files.len() { return false }
+    for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    let (song, lines) = lmms_song(x.name, x.song, ids)
+    if !m.song.arrange(move song) { return false }
+    let all: Vec<session.ImportLine> = []
+    for i in 0..ids.len() {
+        if ids[i] == 0 { all.push(session.ImportLine { part: .LeftOut, text: "The recording ${x.song.files[i]}, which was missing." }) }
+    }
+    for l in lines { all.push(l.clone()) }
+    if !all.is_empty() { m.song.keep_import(x.name, all) }
+    m.fit()
+    true
+}
+
+// The song
+
+// What an LMMS instrument is called there, and what plays its notes here. Without a sound the settings are worked out.
+priv struct LmmsSound { plugin: str, name: str, kind: u32, sound: str = "" }
+
+priv const LMMS_SOUNDS: [LmmsSound; 18] = [
+    LmmsSound { plugin: "tripleoscillator", name: "TripleOscillator", kind: catalog.SYNTH },
+    LmmsSound { plugin: "audiofileprocessor", name: "AudioFileProcessor", kind: catalog.SAMPLER },
+    LmmsSound { plugin: "kicker", name: "Kicker", kind: catalog.SYNTH },
+    LmmsSound { plugin: "lb302", name: "LB302", kind: catalog.ACID },
+    LmmsSound { plugin: "sid", name: "SID", kind: catalog.SYNTH },
+    LmmsSound { plugin: "papu", name: "FreeBoy", kind: catalog.SYNTH },
+    LmmsSound { plugin: "freeboy", name: "FreeBoy", kind: catalog.SYNTH },
+    LmmsSound { plugin: "nes", name: "Nescaline", kind: catalog.SYNTH },
+    LmmsSound { plugin: "bitinvader", name: "BitInvader", kind: catalog.WAVETABLE },
+    LmmsSound { plugin: "watsyn", name: "Watsyn", kind: catalog.WAVETABLE },
+    LmmsSound { plugin: "monstro", name: "Monstro", kind: catalog.WAVETABLE },
+    LmmsSound { plugin: "organic", name: "Organic", kind: catalog.ORGAN, sound: "Bright pop" },
+    LmmsSound { plugin: "OPL2", name: "OpulenZ", kind: catalog.FM, sound: "Reed keys" },
+    LmmsSound { plugin: "opulenz", name: "OpulenZ", kind: catalog.FM, sound: "Reed keys" },
+    LmmsSound { plugin: "malletsstk", name: "Mallets", kind: catalog.STRINGS, sound: "Metal bars" },
+    LmmsSound { plugin: "vibedstrings", name: "Vibed", kind: catalog.STRINGS, sound: "Steel guitar" },
+    LmmsSound { plugin: "zynaddsubfx", name: "ZynAddSubFX", kind: catalog.SYNTH, sound: "Pad" },
+    LmmsSound { plugin: "vestige", name: "a VST plugin", kind: catalog.SYNTH },
+]
+
+priv fn lmms_value(x: lmms.Instrument, name: str, or: f64) -> f64 {
+    for (n, v) in x.values { if n == name { return v } }
+    or
+}
+
+// A time knob of LMMS runs to about five seconds, with more room for short ones. An estimate, not checked against the program.
+priv fn knob_seconds(place: f64) -> f64 { place * place * 5.0 }
+
+// The settings of four times and a level from `first` on: attack, decay, sustain and release. Our envelopes do not hold, so the hold
+// goes to the decay.
+priv fn set_envelope(mut d: session.Device, first: u32, e: lmms.Envelope) {
+    let values = [knob_seconds(e.attack), knob_seconds(e.hold) + knob_seconds(e.decay), e.sustain, knob_seconds(e.release)]
+    for i in 0..values.len() { set_value(mut d, first.to_u64() + i, values[i]) }
+}
+
+// How many octaves an envelope opens the filter. We take it that its full reach adds 6000 Hz.
+priv fn filter_reach(f: lmms.Filter, e: lmms.Envelope) -> f64 {
+    std.f64.log2(std.f64.max(f.hz + e.amount * 6000.0, 20.0) / f.hz)
+}
+
+// 0 low pass, 1 band pass, 2 high pass, 3 notch, and whether it is steep.
+priv fn filter_kind(kind: u32) -> (f64, bool) {
+    match kind {
+        1 | 10 => (2.0, false)
+        13 => (2.0, true)
+        2 | 3 | 9 => (1.0, false)
+        12 => (1.0, true)
+        4 => (3.0, false)
+        6 | 7 | 11 => (0.0, true)
+        _ => (0.0, false)
+    }
+}
+
+priv fn filter_resonance(q: f64) -> f64 { std.f64.clamp(std.f64.log2(q / 0.707) / 4.5, 0.0, 1.0) }
+
+// The wave of an oscillator: 0 sine, 1 triangle, 2 saw, 3 square, 4 a rounder saw, 5 a sharp sine, 6 noise, 7 one of the user.
+priv fn our_wave(wave: f64) -> f64 { if wave == 0.0 || wave == 6.0 { 3.0 } else if wave == 1.0 || wave == 5.0 { 2.0 } else if wave == 3.0 { 1.0 } else { 0.0 } }
+
+// Our Synth has two oscillators, so the quietest of three is left out. Returns how far the notes must move, in semitones.
+priv fn set_oscillators(mut d: session.Device, x: lmms.Instrument) -> i32 {
+    let level = [lmms_value(x, "vol$i", 33.0) for i in 0..3]
+    // In cents.
+    let tune = [lmms_value(x, "coarse$i", 0.0) * 100.0 + (lmms_value(x, "finel$i", 0.0) + lmms_value(x, "finer$i", 0.0)) / 2.0 for i in 0..3]
+    let quiet: u64 = 0
+    for i in 1..3 { if level[i] <= level[quiet] { quiet = i } }
+    let (a, b) = if quiet == 0 { (1u64, 2u64) } else if quiet == 1 { (0u64, 2u64) } else { (0u64, 1u64) }
+    // The second one is detuned against the first, which had better be the loudest.
+    if level[b] > level[a] { let c = a; a = b; b = c }
+    let both = std.f64.max(level[a] + level[b], 0.001)
+    set_value(mut d, catalog.SYNTH_WAVE_1.to_u64(), our_wave(lmms_value(x, "wavetype$a", 0.0)))
+    set_value(mut d, catalog.SYNTH_WAVE_2.to_u64(), our_wave(lmms_value(x, "wavetype$b", 0.0)))
+    set_value(mut d, catalog.SYNTH_DETUNE.to_u64(), tune[b] - tune[a])
+    set_value(mut d, catalog.SYNTH_MIX.to_u64(), level[b] / both)
+    let hiss = 0.0
+    for i in [a, b] { if lmms_value(x, "wavetype$i", 0.0) == 6.0 { hiss += level[i] / both } }
+    set_value(mut d, catalog.SYNTH_NOISE.to_u64(), hiss)
+    std.f64.clamp(std.f64.round(tune[a] / 100.0), -60.0, 60.0).to_i32()
+}
+
+// A device for the instrument, how far its notes move, and the one key that all of them play, if there is one.
+priv fn lmms_device(x: lmms.Instrument, steps: bool, ids: [u32]) -> (session.Device, str, i32, Option<i32>) {
+    let row = LMMS_SOUNDS.find_index({ s => s.plugin == x.plugin })
+    let name = if row is .Some(k) { LMMS_SOUNDS[k].name.clone() } else if x.plugin == "sf2player" { "the SF2 Player" } else if x.plugin.is_empty() { "an unknown instrument" } else { x.plugin.clone() }
+    let kind = if row is .Some(k) { LMMS_SOUNDS[k].kind } else { catalog.SYNTH }
+    let sound = if row is .Some(k) { LMMS_SOUNDS[k].sound.clone() } else { "" }
+    if x.plugin == "sf2player" {
+        if lmms_value(x, "bank", 0.0) >= 128.0 { return (new_device(catalog.DRUMS), name, 0, .None) }
+        let g = GENERAL[std.f64.clamp(lmms_value(x, "patch", 0.0), 0.0, 127.0).to_u64()]
+        kind = g.kind
+        sound = g.sound.clone()
+    }
+    let d = new_device(kind)
+    if named_preset(kind, sound) is .Some(p) { for i in 0..p.values.len() { set_value(mut d, i, p.values[i]) } }
+    let moved = 0i32
+    let key: Option<i32> = .None
+    if kind == catalog.SAMPLER {
+        let loops = lmms_value(x, "looped", 0.0) != 0.0
+        let from = lmms_value(x, "sframe", 0.0)
+        let to = lmms_value(x, "eframe", 1.0)
+        for (index, value) in [
+            (catalog.SAMPLER_ROOT, 69.0f64), (catalog.SAMPLER_START, from), (catalog.SAMPLER_END, if to > from { to } else { 1.0 })
+            (catalog.SAMPLER_LOOP, if loops { 1.0 } else { 0.0 }), (catalog.SAMPLER_LOOP_START, lmms_value(x, "lframe", from))
+            (catalog.SAMPLER_LEVEL, lmms_value(x, "amp", 100.0) / 100.0), (catalog.SAMPLER_REVERSE, lmms_value(x, "reversed", 0.0))
+            (catalog.SAMPLER_ONE_SHOT, if steps && !loops { 1.0 } else { 0.0 })
+        ] { set_value(mut d, index.to_u64(), value) }
+        if x.level.amount != 0.0 { set_envelope(mut d, catalog.SAMPLER_ATTACK, x.level) }
+        if x.filter is .Some(f) {
+            let (way, steep) = filter_kind(f.kind)
+            set_value(mut d, catalog.SAMPLER_FILTER.to_u64(), way + 1.0)
+            set_value(mut d, catalog.SAMPLER_STEEP.to_u64(), if steep { 1.0 } else { 0.0 })
+            set_value(mut d, catalog.SAMPLER_CUTOFF.to_u64(), f.hz)
+            set_value(mut d, catalog.SAMPLER_RESONANCE.to_u64(), filter_resonance(f.q))
+            set_value(mut d, catalog.SAMPLER_FILTER_AMOUNT.to_u64(), filter_reach(f, x.cutoff))
+            set_envelope(mut d, catalog.SAMPLER_FILTER_ATTACK, x.cutoff)
+        }
+        if x.file is .Some(k) && k < ids.len() { d.samples[0] = ids[k] }
+    } else if kind == catalog.SYNTH && sound.is_empty() {
+        // Without its own envelope a sound of LMMS is there from the first moment to the last.
+        set_value(mut d, catalog.SYNTH_SUSTAIN.to_u64(), 1.0)
+        set_value(mut d, catalog.SYNTH_ATTACK.to_u64(), 0.001)
+        set_value(mut d, catalog.SYNTH_RELEASE.to_u64(), 0.02)
+        set_value(mut d, catalog.SYNTH_CUTOFF.to_u64(), 20000.0)
+        set_value(mut d, catalog.SYNTH_RESONANCE.to_u64(), 0.0)
+        if x.level.amount != 0.0 { set_envelope(mut d, catalog.SYNTH_ATTACK, x.level) }
+        if x.filter is .Some(f) {
+            let (way, steep) = filter_kind(f.kind)
+            set_value(mut d, catalog.SYNTH_FILTER.to_u64(), way)
+            set_value(mut d, catalog.SYNTH_STEEP.to_u64(), if steep { 1.0 } else { 0.0 })
+            set_value(mut d, catalog.SYNTH_CUTOFF.to_u64(), f.hz)
+            set_value(mut d, catalog.SYNTH_RESONANCE.to_u64(), filter_resonance(f.q))
+            set_value(mut d, catalog.SYNTH_FILTER_AMOUNT.to_u64(), filter_reach(f, x.cutoff))
+            set_envelope(mut d, catalog.SYNTH_FILTER_ATTACK, x.cutoff)
+        }
+        if x.plugin == "tripleoscillator" { moved = set_oscillators(mut d, x) }
+        if x.plugin == "sid" || x.plugin == "papu" || x.plugin == "freeboy" || x.plugin == "nes" {
+            set_value(mut d, catalog.SYNTH_WAVE_1.to_u64(), 1.0)
+            set_value(mut d, catalog.SYNTH_MIX.to_u64(), 0.0)
+        }
+        if x.plugin == "kicker" {
+            // A sine that falls from one pitch to another while it fades.
+            let low = std.f64.clamp(lmms_value(x, "endfreq", 40.0), 20.0, 1000.0)
+            let high = std.f64.clamp(lmms_value(x, "startfreq", 150.0), 20.0, 1000.0)
+            let decay = std.f64.clamp(lmms_value(x, "decay", 300.0), 5.0, 5000.0) / 1000.0
+            key = .Some(std.f64.round(69.0 + 12.0 * std.f64.log2(low / 440.0)).to_i32())
+            for (index, value) in [
+                (catalog.SYNTH_WAVE_1, 3.0f64), (catalog.SYNTH_MIX, 0.0), (catalog.SYNTH_PITCH_AMOUNT, 12.0 * std.f64.log2(high / low))
+                (catalog.SYNTH_PITCH_DECAY, decay / 2.0), (catalog.SYNTH_DECAY, decay), (catalog.SYNTH_SUSTAIN, 0.0), (catalog.SYNTH_RELEASE, decay)
+                (catalog.SYNTH_LEVEL, 0.8)
+            ] { set_value(mut d, index.to_u64(), value) }
+        }
+    } else if kind == catalog.ACID {
+        set_value(mut d, catalog.ACID_SQUARE.to_u64(), if lmms_value(x, "shape", 0.0) == 2.0 { 1.0 } else { 0.0 })
+        set_value(mut d, catalog.ACID_CUTOFF.to_u64(), 40.0 * std.f64.exp2(lmms_value(x, "vcf_cut", 0.75) * 5.0))
+        set_value(mut d, catalog.ACID_RESONANCE.to_u64(), lmms_value(x, "vcf_res", 0.75))
+        set_value(mut d, catalog.ACID_AMOUNT.to_u64(), lmms_value(x, "vcf_mod", 0.1) * 5.0)
+        set_value(mut d, catalog.ACID_DECAY.to_u64(), 0.05 + lmms_value(x, "vcf_dec", 0.1) * 2.0)
+    }
+    (d, name, moved, key)
+}
+
+// The points of a lane that starts from the value of its knob. A value that does not come in a line is a jump.
+priv fn lmms_points(xs: [lmms.Move], start: f64, times: f64) -> Vec<session.Point> {
+    let out: Vec<session.Point> = []
+    if xs.is_empty() || xs[0].beat > 0.0 { out.push(session.Point { beat: 0.0, value: start * times }) }
+    for x in xs {
+        let n = out.len()
+        let value = x.value * times
+        if n > 0 && !x.line && out[n - 1].beat < x.beat { out.push(session.Point { beat: x.beat, value: out[n - 1].value }) }
+        n = out.len()
+        if n > 1 && out[n - 2].beat == x.beat { out[n - 1].value = value } else { out.push(session.Point { beat: x.beat, value }) }
+    }
+    out
+}
+
+priv fn lmms_lane(param: u32, xs: [lmms.Move], start: f64, times: f64) -> Vec<session.Lane> {
+    if xs.is_empty() { [] } else { [session.Lane { target: 0, param, points: lmms_points(xs, start, times) }] }
+}
+
+priv fn fit_tempo(bpm: f64) -> f64 { std.f64.clamp(bpm, session.MIN_BPM, session.MAX_BPM) }
+
+priv fn lmms_tempo(x: lmms.Song) -> session.Tempo {
+    let out: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: fit_tempo(x.bpm) }]
+    for t in x.tempo {
+        let last = out[out.len() - 1]
+        // A hair later, where one tempo jumps right after a slide.
+        let beat = if last.beat >= t.beat && last.ramp { last.beat + 0.01 } else { t.beat }
+        if beat > session.MAX_BEATS || out.len() == session.MAX_CHANGES { break }
+        if beat <= last.beat + 0.001 { out[out.len() - 1].bpm = fit_tempo(t.value) } else {
+            out.push(session.TempoPoint { beat, bpm: fit_tempo(t.value), ramp: t.line })
+        }
+    }
+    session.Tempo.new(move out) ?? session.Tempo.steady(fit_tempo(x.bpm))
+}
+
+// Notes of clips that lie over each other, as LMMS allows on one track.
+priv struct LmmsNotes { name: str, start: f64, end: f64, notes: Vec<notes.Note> }
+
+priv fn lmms_notes(t: lmms.Track, moved: i32, key: Option<i32>) -> Vec<LmmsNotes> {
+    let order = [i for i in 0..t.parts.len()]
+    order.sort_by { a, b => if t.parts[a].start < t.parts[b].start { .Less } else if t.parts[a].start > t.parts[b].start { .Greater } else { a.cmp(b) } }
+    let out: Vec<LmmsNotes> = []
+    for i in order {
+        let p: view lmms.Part = t.parts[i]
+        if p.start + p.length > session.MAX_BEATS { continue }
+        let n = out.len()
+        if n == 0 || out[n - 1].end <= p.start + 0.001 { out.push(LmmsNotes { name: p.name.clone(), start: p.start, end: p.start, notes: [] }) }
+        let into = out.len() - 1
+        out[into].end = std.f64.max(out[into].end, p.start + p.length)
+        let shift = p.start - out[into].start
+        for x in p.notes {
+            let pitch = key ?? std.num.clamp(x.pitch + moved, 0, 127)
+            out[into].notes.push(notes.Note { start: x.start + shift, length: x.length, pitch, velocity: std.f64.clamp(x.level, 0.01, 1.0), mute: p.mute })
+        }
+    }
+    out
+}
+
+// Makes the song, and says what it changed and left out. `ids` are the samples of the files, 0 for none.
+priv fn lmms_song(name: str, x: lmms.Song, ids: [u32]) -> (session.Arrangement, Vec<session.ImportLine>) {
+    let changed: Vec<str> = []
+    let tempo = lmms_tempo(x)
+    if x.bpm < session.MIN_BPM || x.bpm > session.MAX_BPM { changed.push("Tempo is limited to 20–400 BPM.") }
+    let signature = session.Signature { bar: 0, beats: 4 }
+    if session.Signature.new(x.numerator, x.denominator) is .Some(s) { signature = s } else { changed.push("The time signature ${x.numerator}/${x.denominator} is not one of ours. The song has 4/4.") }
+
+    // A channel with a single track and nothing else is that track. All others are groups.
+    let count = x.channels.len()
+    let members = Vec.filled(count, 0u64)
+    for t in x.tracks { members[t.channel] += 1 }
+    let feeds = Vec.filled(count, false)
+    for i in 1..count {
+        if members[i] == 0 { continue }
+        let at = x.channels[i].to
+        while at != 0 && !feeds[at] { feeds[at] = true; at = x.channels[at].to }
+    }
+    let is_group = [i > 0 && (feeds[i] || members[i] > 1 || members[i] == 1 && !x.channels[i].gain_moves.is_empty()) for i in 0..count]
+
+    let master: view lmms.Channel = x.channels[0]
+    let level = if master.mute { 0.0 } else { master.gain }
+    if !master.gain_moves.is_empty() { changed.push("The volume of the master channel stands still. That of the song moves as before.") }
+    let made = session.Arrangement {
+        name: name.clone(), bpm: tempo.start(), signature, tempos: tempo.points().to_vec(), master_gain: x.gain * level
+        main_lanes: lmms_lane(session.VOLUME, x.gain_moves, x.gain, level)
+    }
+
+    // The groups stand above their members, each where its first track was.
+    let placed = Vec.filled(count, false)
+    for t in x.tracks {
+        let top = t.channel
+        while top != 0 && x.channels[top].to != 0 { top = x.channels[top].to }
+        if !is_group[top] { lmms_track(mut made, mut changed, x, t, 0, t.channel != 0 && !is_group[t.channel], tempo, ids); continue }
+        if placed[top] { continue }
+        // Channels still to be written, the next one last.
+        let next: Vec<(u64, u32)> = [(top, 0)]
+        while !next.is_empty() {
+            let (c, around) = next[next.len() - 1]
+            next.truncate(next.len() - 1)
+            placed[c] = true
+            let id = around
+            if is_group[c] {
+                let g: view lmms.Channel = x.channels[c]
+                id = made.tracks.len().to_u32() + 1
+                made.tracks.push(session.Track {
+                    id, name: g.name.clone(), colour: id % session.PALETTE_SIZE, gain: g.gain * g.send, pan: 0.0, mute: g.mute, solo: false, kind: session.GROUP
+                    group: around, lanes: lmms_lane(session.VOLUME, g.gain_moves, g.gain, g.send)
+                })
+            }
+            for u in x.tracks { if u.channel == c { lmms_track(mut made, mut changed, x, u, id, !is_group[c], tempo, ids) } }
+            for i in 1..count { if !placed[i] && x.channels[i].to == c && (feeds[i] || members[i] > 0) { next.push((i, id)) } }
+        }
+    }
+    let lines = [session.ImportLine { part: .Changed, text: text.clone() } for text in changed]
+    for text in x.left_out { lines.push(session.ImportLine { part: .LeftOut, text: text.clone() }) }
+    (made, lines)
+}
+
+// `alone` writes the channel of the mixer into the track, which has it for itself.
+priv fn lmms_track(mut made: session.Arrangement, mut changed: Vec<str>, x: lmms.Song, t: lmms.Track, group: u32, alone: bool, tempo: session.Tempo, ids: [u32]) {
+    let id = made.tracks.len().to_u32() + 1
+    let c: view lmms.Channel = x.channels[t.channel]
+    let times = if alone { c.gain * c.send } else { 1.0 }
+    let lanes = lmms_lane(session.VOLUME, t.gain_moves, t.gain, times)
+    for l in lmms_lane(session.PAN, t.pan_moves, t.pan, 1.0) { lanes.push(l.clone()) }
+    let row = session.Track {
+        id, name: t.name.clone(), colour: id % session.PALETTE_SIZE, gain: t.gain * times, pan: t.pan, mute: t.mute || alone && c.mute, solo: t.solo, group, lanes
+    }
+    if t.instrument is .Some(i) {
+        let steps = t.parts.view_of().any({ p => p.notes.view_of().any({ n => n.step }) })
+        let (d, called, moved, key) = lmms_device(i, steps, ids)
+        if d.kind != catalog.SAMPLER {
+            changed.push("${t.name}: $called is now our ${catalog.kind_name(d.kind) ?? "Synth"}, with a sound that comes near.")
+        }
+        // Lanes with the target 0 are those of the track, so the device needs another number.
+        d.id = 1
+        row.instrument = .Some(d)
+        for p in lmms_notes(t, moved, key) {
+            made.note_clips.push(session.Clip {
+                id: 0, track: id, sample: made.notes.len().to_u32(), name: p.name.clone(), start: p.start, offset: 0.0, dur: p.end - p.start, gain: 1.0, fade_in: 0.0, fade_out: 0.0
+            })
+            made.notes.push(p.notes.clone())
+        }
+    }
+    made.tracks.push(row)
+    for s in t.sounds {
+        if s.file >= ids.len() || ids[s.file] == 0 { continue }
+        let start = s.start + std.f64.max(s.shift, 0.0)
+        let end = std.f64.min(s.start + s.length, session.MAX_BEATS)
+        if start >= end { continue }
+        // Where the recording would begin before the song, its first tempo goes on to the left.
+        let from = s.start + std.f64.min(s.shift, 0.0)
+        let offset = tempo.between(std.f64.max(from, 0.0), s.start) + std.f64.max(-from, 0.0) * 60.0 / tempo.start()
+        made.clips.push(session.Clip {
+            id: 0, track: id, sample: ids[s.file], name: file_label(x.files[s.file]), start, offset: if s.shift < 0.0 { offset } else { 0.0 }, dur: tempo.between(start, end)
+            gain: if s.mute { 0.0 } else { 1.0 }, fade_in: 0.0, fade_out: 0.0
+        })
+    }
+}
+
+priv fn file_label(path: str) -> str {
+    let name = path.clone()
+    for part in path.replace("\\", "/").split("/") { name = part.clone() }
+    name
+}
+
+// The preview
+
+priv fn draw_lmms(mut v: ui.View<Msg>, m: Model, x: LmmsImport) {
+    let count = x.found.len()
+    let missing = [i for i in 0..count if !x.found[i]].len()
+    let total = count + x.lines.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 210.0) / 20.0), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 720.0)
+    let h = 172.0 + std.num.min(size, total).to_f64() * 20.0
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("lmms", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${many(x.song.tracks.len(), "track")}, ${many(x.clips, "clip")}, ${short_number(x.song.bpm, 2)} bpm, ${x.song.numerator}/${x.song.denominator}", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "${count - missing} recordings found, $missing missing", 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            for i in start..end {
+                let y = 79.0 + (i - start).to_f64() * 20.0
+                let label = if i >= count { if x.lines[i - count].part == .Changed { "Changed" } else { "Left out" } } else if x.found[i] { "Found" } else { "Missing" }
+                let text = if i >= count { x.lines[i - count].text.clone() } else { x.song.files[i].clone() }
+                write(mut v, label, 16.0, y, 62.0, 16.0, DIM_TEXT, small)
+                write(mut v, text, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
+            let warning = if x.importing { "Reading the recordings. Press Escape to cancel." }
+                else { "Import makes a new song. The open one stays in Songs. Missing recordings are skipped." }
+            write(mut v, warning, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Lmms { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Lmms { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !x.importing && missing > 0 {
+                    button(mut v, "add", "Add recordings", .Plain, 118.0, 26.0, false, Msg.Lmms { msg: .Add { folder: false } })
+                    button(mut v, "folder", "Choose folder…", .Plain, 120.0, 26.0, false, Msg.Lmms { msg: .Add { folder: true } })
+                }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Lmms { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens a preview from the UTF-8 text of an unpacked LMMS project. A refusal explains what went wrong.
+@export("app_lmms_open")
+pub fn app_lmms_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_lmms(text, data)
+}
+
+/// Writes the paths that the open LMMS project names as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_lmms_needs")
+pub fn app_lmms_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.lmms_needs()
+    let need = json.len()
+    if out.len() >= need { for i in 0..need { out[i] = json.byte(i) } }
+    need.to_u32()
+}
+
+/// Tells which files of the LMMS project have been found: one number per file, 0 for missing.
+@export("app_lmms_found")
+pub fn app_lmms_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.lmms_found(found)
+}
+
+/// Replaces the song with the LMMS project. `ids` holds the sample made from each recording, 0 where there is none.
+@export("app_lmms_build")
+pub fn app_lmms_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_lmms(ids)
+}
