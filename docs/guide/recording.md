@@ -80,6 +80,27 @@ busy tabs or apps and record another take if sound is missing.
 If the browser crashes or the page is reloaded while you record sound, the recording comes
 back when you open Bloodline again, each input on a new track. The last few seconds can be missing.
 
+## Record hands-free
+
+Alone with an instrument? Let Bloodline listen and begin by itself. This is for sound that need not go with the song, which
+stays silent meanwhile.
+
+1. Press **R** on an audio track. Right-click the **Record** button and choose **Wait for sound…**, or click it in the Recording panel.
+2. Look at the meter while you are quiet and while you play, and drag the **mark** between the two.
+3. Choose **End after quiet**: 2 to 10 seconds, or **Never** to end with **Stop**.
+4. Click **Start waiting** and go to the microphone. The window says **WAITING** or **RECORDING** in letters you can read from
+   across the room.
+
+Each piece begins half a second before its sound, so nothing is cut off. A click or a knock alone starts nothing. Play as many pieces
+as you like, then press **Space** or **Stop**.
+
+- **Clips one after the other** puts each piece on the armed tracks at the next bar line, from the start marker on. As with every
+  recording, they take the place of what is there.
+- **Takes of one place** makes takes of all pieces when you stop. The last one plays.
+- You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
+- Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
+- Closing the window does not end the waiting. The line at the bottom says what happens.
+
 ## Record the song itself
 
 A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new sample from it.

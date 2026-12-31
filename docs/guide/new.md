@@ -197,6 +197,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Record without a hand at the computer.** Bloodline waits until you play, begins half a second before that, and ends when
+  you are quiet. Each piece becomes a clip or a take. [Wait for sound…](app) See [Recording](recording.md).
 - **Build a beat in rounds on a plugin or a hardware synth.** With **Add to the clip**, VST3 instruments and synths outside the computer
   now play what you added in the rounds before, while you go on recording. Read more in [Recording](recording.md).
 - **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the

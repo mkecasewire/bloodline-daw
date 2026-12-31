@@ -151,6 +151,8 @@ export const PANELS = [
   { name: 'game controller held', open: [notes, 'Play with a game controller', { click: 'Shoulders play chords' }, { run: heldController + ";dispatchEvent(new Event('gamepadconnected'))" }],
     // Its stick moved a setting. With a changed sound, each later choice of an instrument would only ask first.
     after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller', undo] },
+  panel('wait for sound', 'Wait for sound…'),
+  panel('menu of record', { menu: 'Record' }),
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   { name: 'drum steps in 7/8', open: ['Time signature: 7/8', 'Drum steps', stepsFilled, { click: 'Stop loop' }], after: [undo] },

@@ -132,6 +132,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
         Command { name: "Show the recording panel", msg: .ShowRecorder },
         Command { name: "Record only the selection, or everything", msg: .Between { msg: .Toggle } },
+        Command { name: "Wait for sound…", msg: .WaitSound { msg: .Open }, words: "record automatically voice level threshold hands" },
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
