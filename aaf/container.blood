@@ -1,0 +1,370 @@
+/// The container of an AAF file: a small file system of storages and streams, as in old office documents.
+///
+/// A session with recordings inside can be larger than the memory. So the file is not taken whole: `Opening.wants` names
+/// the parts that are needed next, and `Opening.feed` takes them. Written from the published description of the format.
+namespace aaf
+
+/// Most bytes of lists and objects that are read. Recordings do not count.
+pub const MAX_LOADED: u64 = 134217728
+priv const MAX_FILE: u64 = 1099511627776
+priv const MAX_TABLE: u64 = 67108864
+priv const MAX_ENTRIES: u64 = 500000
+priv const MAX_SPANS: u64 = 200000
+
+priv const HEAD: u64 = 512
+priv const ENTRY: u64 = 128
+priv const MINI: u64 = 64
+priv const SMALL: u64 = 4096
+priv const LAST: u32 = 0xFFFF_FFFE
+priv const NONE: u32 = 0xFFFF_FFFF
+// Stands in a table for a place that was followed. No file has it, and nothing can be there twice.
+priv const USED: u32 = 0xFFFF_FFFB
+
+/// Why the file could not be read, a sentence for the user.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+priv fn damaged() -> Refused { refuse("The file is damaged or cut off.") }
+
+priv fn looped() -> Refused { refuse("The file is damaged: its lists run in circles.") }
+
+/// A part of the file.
+@derive(Copy, Eq, Show)
+pub struct Span { pub at: u64, pub len: u64 }
+
+@derive(Copy, Eq)
+priv enum Step { Head, Lists, Table, Directory, Small, Large, Ready }
+
+@derive(Copy, Eq)
+priv enum Kind { Nothing, Storage, Stream }
+
+// A storage or stream. What a storage holds is `kids[first..first + count]`, by name.
+struct Entry {
+    name: str, kind: Kind, left: u32, right: u32, child: u32, class: (u64, u64), start: u32, size: u64
+    first: u64 = 0
+    count: u64 = 0
+    // Where a stream that was read lies in `store`.
+    at: Option<u64> = .None
+}
+
+/// A file that is being opened, part by part.
+pub struct Opening {
+    size: u64
+    step: Step = .Head
+    wants: Vec<Span> = [Span { at: 0, len: HEAD }]
+    loaded: u64 = 0
+    sector: u64 = 512
+    // From the head: where the lists begin.
+    tables: u64 = 0
+    directory: u32 = LAST
+    minis: u32 = LAST
+    next: u32 = LAST
+    listed: Vec<u32> = []
+    // For each sector the next one of its chain, and the same for the small pieces.
+    table: Vec<u32> = []
+    small: Vec<u32> = []
+    entries: Vec<Entry> = []
+    kids: Vec<u32> = []
+    // How many bytes the table of the small pieces has.
+    split: u64 = 0
+    // Where the small pieces lie, all in a row.
+    body: Vec<Span> = []
+    // The large streams that are being read, with their sizes.
+    large: Vec<u64> = []
+    store: Vec<u8> = []
+}
+
+priv fn number(data: [u8], at: u64, size: u64) -> u64 {
+    let value: u64 = 0
+    for k in 0..size { value |= data[at + k].to_u64() << (8 * k).to_u32() }
+    value
+}
+
+priv fn number32(data: [u8], at: u64) -> u32 { number(data, at, 4).to_u32() }
+
+// Letters of two bytes each, up to the first that is zero.
+priv fn wide_text(data: [u8]) -> str {
+    let out: Vec<u8> = []
+    let k: u64 = 0
+    while k + 2 <= data.len() {
+        let x = number(data, k, 2).to_u32()
+        k += 2
+        if x == 0 { break }
+        if x >= 0xD800 && x < 0xE000 {
+            let low = if k + 2 <= data.len() { number(data, k, 2).to_u32() } else { 0 }
+            if x < 0xDC00 && low >= 0xDC00 && low < 0xE000 { x = 0x10000 + ((x - 0xD800) << 10) + (low - 0xDC00); k += 2 } else { x = 0xFFFD }
+        }
+        let _ = out.push_scalar(x)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn length_of(spans: [Span]) -> u64 {
+    let sum: u64 = 0
+    for s in spans { sum += s.len }
+    sum
+}
+
+// The parts of a chain, neighbours in one. `size` ends it, or without one its own end does.
+priv fn follow(mut table: Vec<u32>, start: u32, size: Option<u64>, unit: u64, base: u64) -> Vec<Span> fails { Refused } {
+    let out: Vec<Span> = []
+    let (n, left) = (start, size ?? MAX_LOADED)
+    while left > 0 && !(size is .None && n == LAST) {
+        let k = n.to_u64()
+        if k >= table.len() { fail damaged() }
+        if table[k] == USED { fail looped() }
+        n = std.mem.replace(mut table[k], USED)
+        let len = std.num.min(left, unit)
+        left -= len
+        let at = base + k * unit
+        let last = out.len()
+        if last > 0 && out[last - 1].at + out[last - 1].len == at { out[last - 1].len += len; continue }
+        if last == MAX_SPANS { fail refuse("It lies in too many pieces.") }
+        out.push(Span { at, len })
+    }
+    if left == 0 && size is .None { fail refuse("It holds more than can be read.") }
+    out
+}
+
+/// Begins to read a file of so many bytes.
+pub fn Opening.new(size: u64) -> Opening { Opening { size } }
+
+/// The parts of the file that `feed` takes next, until the lists are ready. A step may need none.
+pub fn Opening.wants(o: Opening) -> [Span] { o.wants }
+
+priv fn Opening.want(mut o: Opening, move spans: Vec<Span>) fails { Refused } {
+    for s in spans { if s.at > o.size || s.len > o.size - s.at { fail damaged() } }
+    o.loaded += length_of(spans)
+    if o.loaded > MAX_LOADED { fail refuse("It holds more than can be read.") }
+    o.wants = spans
+}
+
+priv fn Opening.sectors(mut o: Opening, start: u32, size: Option<u64>) -> Vec<Span> fails { Refused } { follow(mut o.table, start, size, o.sector, o.sector)? }
+
+/// Takes the parts that `wants` named, one after another in `data`.
+pub fn Opening.feed(mut o: Opening, data: [u8]) fails { Refused } {
+    if data.len() != length_of(o.wants) { fail damaged() }
+    o.wants = []
+    // Each step says what it needs. One that needs nothing goes on at once.
+    match o.step {
+        .Head => o.read_head(data)?
+        .Lists => o.read_list(data)?
+        .Table => o.read_table(data)?
+        .Directory => o.read_directory(data)?
+        .Small => o.read_small(data)?
+        .Large => o.read_large(data)
+        .Ready => {}
+    }
+}
+
+priv fn Opening.read_head(mut o: Opening, data: [u8]) fails { Refused } {
+    if number(data, 0, 8) != 0xE11A_B1A1_E011_CFD0 { fail refuse("It is not an AAF file.") }
+    let shift = number(data, 30, 2)
+    if number(data, 28, 2) != 0xFFFE || shift != 9 && shift != 12 || number(data, 32, 2) != 6 || number(data, 56, 4) != SMALL { fail damaged() }
+    if o.size > MAX_FILE { fail refuse("It is too large.") }
+    o.sector = if shift == 9 { 512 } else { 4096 }
+    o.tables = number(data, 44, 4)
+    if o.tables == 0 || o.tables * o.sector > o.size { fail damaged() }
+    if o.tables * o.sector > MAX_TABLE { fail refuse("It is too large.") }
+    o.directory = number32(data, 48)
+    o.minis = number32(data, 60)
+    o.next = number32(data, 68)
+    for i in 0..std.num.min(o.tables, 109) { o.listed.push(number32(data, 76 + 4 * i)) }
+    o.after_list()?
+}
+
+// The list of the tables goes on in sectors of its own, each of which names the next.
+priv fn Opening.read_list(mut o: Opening, data: [u8]) fails { Refused } {
+    let last = data.len() - 4
+    for i in 0..last / 4 { if o.listed.len() < o.tables { o.listed.push(number32(data, 4 * i)) } }
+    o.next = number32(data, last)
+    o.after_list()?
+}
+
+priv fn Opening.after_list(mut o: Opening) fails { Refused } {
+    let missing = o.tables - o.listed.len()
+    if missing > 0 {
+        if o.next >= USED { fail damaged() }
+        // Each adds to the list, so a circle ends too.
+        o.step = .Lists
+        o.want([Span { at: (o.next.to_u64() + 1) * o.sector, len: o.sector }])?
+        return
+    }
+    let seen: Vec<u32> = o.listed.clone()
+    seen.sort_unstable()
+    for i in 1..seen.len() { if seen[i] == seen[i - 1] { fail looped() } }
+    let spans: Vec<Span> = [Span { at: (n.to_u64() + 1) * o.sector, len: o.sector } for n in o.listed]
+    o.step = .Table
+    o.want(move spans)?
+}
+
+priv fn numbers(data: [u8]) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(data.len() / 4)
+    for i in 0..data.len() / 4 { out.push(number32(data, 4 * i)) }
+    out
+}
+
+priv fn Opening.read_table(mut o: Opening, data: [u8]) fails { Refused } {
+    o.table = numbers(data)
+    let spans = o.sectors(o.directory, .None)?
+    if length_of(spans) / ENTRY > MAX_ENTRIES { fail refuse("It holds more than can be read.") }
+    o.step = .Directory
+    o.want(move spans)?
+}
+
+priv fn Opening.read_directory(mut o: Opening, data: [u8]) fails { Refused } {
+    if data.is_empty() { fail damaged() }
+    for i in 0..data.len() / ENTRY {
+        let e = data[i * ENTRY..(i + 1) * ENTRY]
+        let kind = match e[66] { 1 | 5 => Kind.Storage, 2 => Kind.Stream, _ => Kind.Nothing }
+        let letters = std.num.min(number(e, 64, 2), 64)
+        // Files with small sectors may have anything in the upper half of a size.
+        let size = number(e, 120, if o.sector == 512 { 4 } else { 8 })
+        if kind == .Stream && size > o.size { fail damaged() }
+        o.entries.push(Entry {
+            name: wide_text(e[0..letters]), kind, left: number32(e, 68), right: number32(e, 72), child: number32(e, 76)
+            class: (number(e, 80, 8), number(e, 88, 8)), start: number32(e, 116), size
+        })
+    }
+    if data[66] != 5 { fail damaged() }
+    o.climb()?
+    let small = o.sectors(o.minis, if o.entries[0].size == 0 { .Some(0) } else { .None })?
+    if o.entries[0].size > o.size { fail damaged() }
+    let (start, size) = (o.entries[0].start, o.entries[0].size)
+    o.body = o.sectors(start, .Some(size))?
+    let spans = small.clone()
+    spans.append_copy(o.body)
+    o.split = length_of(small)
+    o.step = .Small
+    o.want(move spans)?
+}
+
+// Finds what each storage holds. The entries of a storage form a tree of their own.
+priv fn Opening.climb(mut o: Opening) fails { Refused } {
+    let seen = Vec.filled<bool>(o.entries.len(), false)
+    seen[0] = true
+    let open: Vec<u64> = [0]
+    while !open.is_empty() {
+        let at = open.pop() ?? 0
+        // The descriptions of the format itself are the same in all files.
+        if o.entries[at].name.starts_with("MetaDictionary") { continue }
+        let found: Vec<u32> = []
+        let branches: Vec<u32> = [o.entries[at].child]
+        while !branches.is_empty() {
+            let n = branches.pop() ?? 0
+            if n == NONE { continue }
+            let k = n.to_u64()
+            if k >= o.entries.len() || o.entries[k].kind == .Nothing { fail damaged() }
+            if seen[k] { fail looped() }
+            seen[k] = true
+            found.push(n)
+            branches.push(o.entries[k].left)
+            branches.push(o.entries[k].right)
+            if o.entries[k].kind == .Storage { open.push(k) }
+        }
+        let entries: view Vec<Entry> = o.entries
+        found.sort_by { a, b => entries[a.to_u64()].name.cmp(entries[b.to_u64()].name) }
+        let first = o.kids.len()
+        o.entries[at].first = first
+        o.entries[at].count = found.len()
+        o.kids.append_copy(found)
+    }
+}
+
+// Which streams describe objects. The rest are recordings, pictures and the like.
+priv fn describes(name: str) -> bool { name == "properties" || name.ends_with(" index") }
+
+priv fn Opening.read_small(mut o: Opening, data: [u8]) fails { Refused } {
+    o.small = numbers(data[0..o.split])
+    let body = data[o.split..]
+    let spans: Vec<Span> = []
+    for n in o.kids {
+        let k = n.to_u64()
+        if o.entries[k].kind != .Stream || !describes(o.entries[k].name) { continue }
+        let (start, size) = (o.entries[k].start, o.entries[k].size)
+        if size >= SMALL {
+            let parts = o.sectors(start, .Some(size))?
+            if spans.len() + parts.len() > MAX_SPANS { fail refuse("It lies in too many pieces.") }
+            spans.append_copy(parts)
+            o.large.push(k)
+            continue
+        }
+        o.entries[k].at = .Some(o.store.len())
+        for s in follow(mut o.small, start, .Some(size), MINI, 0)? {
+            if s.at > body.len() || s.len > body.len() - s.at { fail damaged() }
+            o.store.push_bytes(body[s.at..s.at + s.len])
+        }
+    }
+    o.step = if spans.is_empty() { .Ready } else { .Large }
+    o.want(move spans)?
+}
+
+priv fn Opening.read_large(mut o: Opening, data: [u8]) {
+    let base = o.store.len()
+    o.store.push_bytes(data)
+    let at: u64 = 0
+    for k in o.large { o.entries[k].at = .Some(base + at); at += o.entries[k].size }
+    o.step = .Ready
+}
+
+/// Whether the lists of the file are complete.
+pub fn Opening.is_ready(o: Opening) -> bool { o.step == .Ready }
+
+// What a storage holds under a name.
+fn Opening.child(o: Opening, storage: u64, name: str) -> Option<u64> {
+    let (low, high) = (o.entries[storage].first, o.entries[storage].first + o.entries[storage].count)
+    while low < high {
+        let middle = (low + high) / 2
+        let k = o.kids[middle].to_u64()
+        match o.entries[k].name.cmp(name) {
+            .Equal => return .Some(k)
+            .Less => low = middle + 1
+            .Greater => high = middle
+        }
+    }
+    .None
+}
+
+// The bytes of a stream that describes an object. None if it is not one of those.
+fn Opening.stream(o: Opening, k: u64) -> [u8] {
+    let .Some(at) = o.entries[k].at else { return o.store[0..0] }
+    o.store[at..at + o.entries[k].size]
+}
+
+// Where a stream lies in the file. This can be asked once for each stream.
+fn Opening.places(mut o: Opening, k: u64) -> Vec<Span> fails { Refused } {
+    let (start, size) = (o.entries[k].start, o.entries[k].size)
+    let spans: Vec<Span> = []
+    if size >= SMALL { spans = o.sectors(start, .Some(size))? } else {
+        for s in follow(mut o.small, start, .Some(size), MINI, 0)? {
+            let (at, left) = (s.at, s.len)
+            for b in o.body {
+                if left == 0 { break }
+                if at >= b.len { at -= b.len; continue }
+                let len = std.num.min(left, b.len - at)
+                spans.push(Span { at: b.at + at, len })
+                left -= len
+                at = 0
+            }
+            if left > 0 { fail damaged() }
+        }
+    }
+    for s in spans { if s.at > o.size || s.len > o.size - s.at { fail damaged() } }
+    spans
+}
+
+/// Reads the lists of a file that is in memory.
+pub fn Opening.whole(data: [u8]) -> Opening fails { Refused } {
+    let o = Opening.new(data.len())
+    while !o.is_ready() {
+        let part: Vec<u8> = []
+        for s in o.wants {
+            if s.at > data.len() || s.len > data.len() - s.at { fail damaged() }
+            part.push_bytes(data[s.at..s.at + s.len])
+        }
+        o.feed(part)?
+    }
+    o
+}

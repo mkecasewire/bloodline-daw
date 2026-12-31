@@ -1,0 +1,5 @@
+/// Reads AAF files: first the container that they are kept in. No UI, no host access.
+Package {
+    name: "aaf"
+    caps: []
+}
