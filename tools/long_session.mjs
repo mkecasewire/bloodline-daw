@@ -1,21 +1,17 @@
 // One song in a fresh Chromium profile. One JSON row per minute, including a partial final minute.
 // node tools/long_session.mjs [--dist dist] [--short | --minutes 120] > session.jsonl
 // --short is ten minutes. Memory is in bytes. A gap is a run of silent worklet blocks
-// during a continuous tone, not a measurement at the speakers.
+// during the loop. silentSeconds sums their duration, including gaps spanning rows.
+// Neither measures the output at the speakers.
 import { once } from 'node:events'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALT, CTRL, hands } from './restless/hands.mjs'
 import { serve } from './serve.mjs'
-
-const { values } = parseArgs({ options: {
-  dist: { type: 'string', default: 'dist' }, short: { type: 'boolean' }, minutes: { type: 'string' },
-} })
-const minutes = values.short ? 10 : Number(values.minutes ?? 120)
-if (!(minutes > 0 && Number.isFinite(minutes)) || (values.short && values.minutes)) throw Error('Choose --short or a positive --minutes value')
 
 // Instrument the copies served on localhost only. Weak references let unused modules go.
 function watchModules() {
@@ -42,51 +38,74 @@ function watchModules() {
   }
 }
 
-const files = new Map()
-async function instrument(name, marker, addition) {
-  const text = await readFile(join(values.dist, name), 'utf8')
-  if (!text.includes(marker)) throw Error('Update the long session probe for ' + name)
-  files.set('/' + name, text.replace(marker, () => marker + '\n' + addition))
+// Worklet reports can arrive after the next command. Decide which blocks belong to the
+// continuous tone while rendering them.
+export function countLoop(player, left, right) {
+  if (!player.loopOn || !player.engine.x.bl_playing(player.engine.handle)) {
+    player.wasQuiet = false
+    return
+  }
+  player.playFrames = (player.playFrames ?? 0) + left.length
+  let quiet = true
+  for (let i = 0; i < left.length; i++) if (left[i] || right[i]) { quiet = false; break }
+  if (quiet) {
+    if (!player.wasQuiet) player.gaps = (player.gaps ?? 0) + 1
+    player.silentFrames = (player.silentFrames ?? 0) + left.length
+  }
+  player.wasQuiet = quiet
 }
-await instrument('wasm.js', 'x.__wasm_call_ctors()', '  globalThis.rememberModule?.(x)')
-files.set('/wasm.js', `(${watchModules})();\n` + files.get('/wasm.js'))
-await instrument('worklet.js', 'right.set(this.engine.right)', `
-      if (this.engine.x.bl_playing(this.engine.handle)) {
-        this.playFrames = (this.playFrames ?? 0) + left.length
-        let quiet = true
-        for (let i = 0; i < left.length; i++) if (left[i] || right[i]) { quiet = false; break }
-        if (quiet && !this.wasQuiet) this.gaps = (this.gaps ?? 0) + 1
-        this.wasQuiet = quiet
-      } else this.wasQuiet = false`)
-files.set('/worklet.js', files.get('/worklet.js').replace('this.port.postMessage(state,', `
-    state.session = { gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength }
-    this.port.postMessage(state,`))
-await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', `
-      if (data.session) {
-        const old = window.sessionAudio
-        if (window.listenToLoop && old && data.session.seconds >= old.seconds) {
-          window.loopGaps += data.session.gaps - old.gaps
-          window.loopSeconds += data.session.seconds - old.seconds
-        }
-        window.sessionAudio = data.session
-      }`)
 
-const app = serve(values.dist)
-const server = createServer((request, response) => {
-  // Chrome only reports memory attributed to workers in an isolated page.
-  response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
-  response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
-  if (!files.has(request.url)) return app.emit('request', request, response)
-  response.writeHead(200, { 'content-type': 'text/javascript' })
-  response.end(files.get(request.url))
-})
+// The old counts belong to one audio node. Keep the prior report on that node so a
+// replacement starts at zero and a late report from the retired node can be ignored.
+export function countReport(page, node, port, report) {
+  if (node.port !== port || !report) return
+  const old = node.lastSession
+  page.loopGaps += report.gaps - (old?.gaps ?? 0)
+  page.loopSeconds += report.seconds - (old?.seconds ?? 0)
+  page.silentSeconds += report.silent - (old?.silent ?? 0)
+  node.lastSession = report
+  page.sessionAudio = report
+}
+
+export async function sessionServer(dist) {
+  const files = new Map()
+  async function instrument(name, marker, addition) {
+    const text = files.get('/' + name) ?? await readFile(join(dist, name), 'utf8')
+    if (!text.includes(marker)) throw Error('Update the long session probe for ' + name)
+    files.set('/' + name, text.replace(marker, () => marker + '\n' + addition))
+  }
+  await instrument('wasm.js', 'x.__wasm_call_ctors()', '  globalThis.rememberModule?.(x)')
+  files.set('/wasm.js', `(${watchModules})();\n` + files.get('/wasm.js'))
+  // Word 4 is loop_on in both plan versions. Recording runs with the loop off.
+  await instrument('worklet.js', 'const code = this.engine.plan(message.words)', `
+        if (!code) this.loopOn = message.words[4] === 1`)
+  await instrument('worklet.js', 'right.set(this.engine.right)', '      countLoop(this, left, right)')
+  await instrument('worklet.js', "const state = { type: 'state',", `
+      session: {
+        gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate,
+        silent: (this.silentFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength,
+      },`)
+  files.set('/worklet.js', countLoop + '\n' + files.get('/worklet.js'))
+  await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', '      countReport(window, node, port, data.session)')
+  files.set('/audio.js', countReport + '\n' + files.get('/audio.js'))
+
+  const app = serve(dist)
+  return createServer((request, response) => {
+    // Chrome only reports memory attributed to workers in an isolated page.
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+    response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+    if (!files.has(request.url)) return app.emit('request', request, response)
+    response.writeHead(200, { 'content-type': 'text/javascript' })
+    response.end(files.get(request.url))
+  })
+}
 
 // Chrome may wait until its next collection to report the breakdown. Keep the age with the numbers.
 function observe() {
   const channel = new BroadcastChannel('long-session')
   const frames = []
   let workers = [], id = 0, last, memory, measuring = false
-  window.loopGaps = window.loopSeconds = 0
+  window.loopGaps = window.loopSeconds = window.silentSeconds = 0
   channel.onmessage = ({ data }) => { if (data.id === id) workers.push(data) }
   function frame(now) {
     if (last !== undefined) frames.push(now - last)
@@ -110,14 +129,14 @@ function observe() {
     await new Promise((resolve) => setTimeout(resolve, 200))
     const sorted = frames.splice(0).sort((a, b) => a - b)
     const audio = window.sessionAudio
-    const { loopSeconds, loopGaps } = window
-    window.loopGaps = window.loopSeconds = 0
+    const { loopSeconds, loopGaps, silentSeconds } = window
+    window.loopGaps = window.loopSeconds = window.silentSeconds = 0
     measure()
     return {
       pageWasm: robot.app.memory.buffer.byteLength, modules: moduleSizes(), audioWasm: audio?.engine ?? null, workers,
       total: memory?.total ?? null, workerBytes: memory?.workerBytes ?? null,
       memoryAgeSeconds: memory ? Math.round((performance.now() - memory.at) / 1000) : null,
-      loopSeconds, gaps: loopSeconds ? loopGaps : null,
+      loopSeconds, gaps: loopSeconds ? loopGaps : null, silentSeconds: loopSeconds ? silentSeconds : null,
       frameP50: sorted[Math.floor(sorted.length / 2)], frameP95: sorted[Math.floor(sorted.length * 0.95)],
       longestFrame: sorted.at(-1),
     }
@@ -144,7 +163,7 @@ function tone() {
   return wav
 }
 
-async function session(robot) {
+async function session(robot, minutes) {
   const { page, act, controls, song } = robot
   const key = (key, mods) => act({ do: 'key', key, mods })
   const has = async (label) => (await controls()).some((item) => item.name === label)
@@ -178,7 +197,6 @@ async function session(robot) {
   await key('Home')
   await key(' ')
   await until('playback', () => has('Pause (Space)'))
-  await page.run('window.listenToLoop = true')
 
   async function cycle() {
     await press('Mixer')
@@ -194,7 +212,6 @@ async function session(robot) {
     await undo()
     await undo()
     await until('one clip after undo', async () => await clipCount() === 1)
-    await page.run('window.listenToLoop = false')
     if (await has('Pause (Space)')) await press('Pause (Space)')
     await key('Home')
     // The loop recorder keeps alternative takes. Here we want an ordinary clip.
@@ -225,7 +242,6 @@ async function session(robot) {
     await key('Home')
     if (await has('Play (Space)')) await key(' ')
     await until('the loop to resume', () => has('Pause (Space)'))
-    await page.run('window.listenToLoop = true')
   }
 
   const start = performance.now()
@@ -244,13 +260,22 @@ async function session(robot) {
   }
 }
 
-server.listen(0, '127.0.0.1')
-await once(server, 'listening')
-let robot
-try {
-  robot = await hands(`http://127.0.0.1:${server.address().port}/`)
-  await session(robot)
-} finally {
-  server.close()
-  await robot?.close()
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const { values } = parseArgs({ options: {
+    dist: { type: 'string', default: 'dist' }, short: { type: 'boolean' }, minutes: { type: 'string' },
+  } })
+  const minutes = values.short ? 10 : Number(values.minutes ?? 120)
+  if (!(minutes > 0 && Number.isFinite(minutes)) || (values.short && values.minutes)) throw Error('Choose --short or a positive --minutes value')
+
+  const server = await sessionServer(values.dist)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  let robot
+  try {
+    robot = await hands(`http://127.0.0.1:${server.address().port}/`)
+    await session(robot, minutes)
+  } finally {
+    server.close()
+    await robot?.close()
+  }
 }
