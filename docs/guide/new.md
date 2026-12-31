@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Copy tracks to another song with their words.** The parts, lyrics and chords come along, and in a song that has its own you tick
+  which to use. A track you bring back from an earlier version joins its group again. Read more in [Swap tracks](sharing.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix.

@@ -104,6 +104,28 @@ test "a deleted track is offered as it was, added in one step, and taken back by
     assert r.m.song.undo() && !r.m.song.project().tracks.view_of().any({ t => t.id == id })
 }
 
+test "a track brought back out of a group is heard and stands in that group again" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let band = r.m.song.add_group("Band") ?? 0
+    assert r.m.song.set_track_group(a, band) && r.m.song.set_track_group(b, band)
+    let saved = r.m.song.save()
+    assert r.m.song.delete_track(a)
+    r.compares(saved)
+    r.m.on_changes(.Bring { track: a })
+    let recording = r.m.song.samples()[0].id
+    assert r.m.open_tracks("Before", std.bytes.of_str(r.m.swap.json), [recording])
+    r.redraw()
+    r.press_button("Listen alone")
+    // The group is not muted, and its other member is.
+    assert r.m.swap.open is .Some(x) && x.ids.len() == 1 && x.trial is .Some(t) && t.track(band) is .Some(g) && !g.mute && t.track(b) is .Some(o) && o.mute
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [recording, recording])
+    let p = r.m.song.project()
+    assert [(t.name.clone(), t.group) for t in p.tracks] == [("Band", 0u32), ("B", band), ("A", band)]
+    assert r.m.notice == "Added 1 track in “Band”. Undo takes it back." && r.m.swap.back.is_none()
+}
+
 test "a file says what somebody made of the song, and a damaged one is refused in words" {
     let r = Rig.new()
     let b = r.m.song.project().tracks[1].id

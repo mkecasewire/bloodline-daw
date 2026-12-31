@@ -92,7 +92,13 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
 }
 
 // Several new parts at once, with clips behind them, come from nothing else.
-priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.markers.len() + 3 && !a.clips.is_empty() && b.clips.len() > a.clips.len() && b.tracks.len() >= a.tracks.len() }
+priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.markers.len() + 3 && !a.clips.is_empty() && b.tracks.len() >= a.tracks.len() && clips_on(b, a) > a.clips.len() }
+
+// How many clips lie on tracks that `a` has. Tracks of another song can bring parts too, with clips only on the new tracks.
+priv fn clips_on(p: Project, a: Project) -> u64 {
+    let ids = id_set([t.id for t in a.tracks])
+    [c.id for c in p.clips if ids.contains(c.track)].len()
+}
 
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }

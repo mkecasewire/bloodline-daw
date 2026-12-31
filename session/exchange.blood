@@ -36,10 +36,34 @@ pub struct TrackPreview {
     pub cannot_follow: Vec<Unfit>
 }
 
+/// What can travel beside tracks: the named parts of the song, its lyrics and its chords.
+@derive(Copy, Eq)
+pub struct Along { pub parts: bool = false, pub lyrics: bool = false, pub chords: bool = false }
+
 /// A small project, as JSON, with these tracks and their clips, notes, instruments, effects and automation, and the tempo. A group
 /// brings its members, and a track the groups around it without their other members. Sends to a return that is not
 /// among `ids` are left out, and so are the effects and automation of the main track. `.None` if no track is known.
-pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
+pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> { small_song(s, ids, .None) }
+
+/// The same with what of the song shall come along. Its key, its tuning and the choices for printed notes are in there too, for a
+/// song without clips.
+pub fn Session.export_tracks_along(s: Session, ids: [u32], along: Along) -> Option<str> { small_song(s, ids, .Some(along)) }
+
+/// What a file of all tracks leaves behind, in a few words each.
+pub fn Session.stays_behind(s: Session) -> Vec<str> {
+    let p: view Project = s.p
+    let out: Vec<str> = []
+    if !p.cells.is_empty() { out.push("launcher") }
+    if !p.main_effects.is_empty() || !p.main_lanes.is_empty() || !p.main_motions.is_empty() || p.master_gain != 1.0 { out.push("Main") }
+    if !p.to_dos.is_empty() { out.push("to-dos") }
+    if !p.mixes.is_empty() { out.push("kept mixes") }
+    if p.video.is_some() { out.push("video") }
+    if !s.credits().is_empty() { out.push("credits") }
+    if !s.notepad.is_empty() { out.push("notepad") }
+    out
+}
+
+priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> {
     let sent: Vec<u32> = []
     for id in ids { sent.append_move(family(s.p, id)) }
     // Groups stand above their members, so one pass up finds the groups around groups too.
@@ -55,6 +79,15 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
         name: s.p.name.clone(), bpm: s.p.bpm.clone(), beats_per_bar: s.p.beats_per_bar.clone(), tracks, take_books: s.p.take_books.clone()
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     })
+    if along is .Some(x) {
+        if x.parts { small.p.markers = s.p.markers.clone() }
+        if x.lyrics { small.p.lyrics = s.p.lyrics.clone() }
+        if x.chords { small.p.chords = s.p.chords.clone() }
+        small.p.key = s.p.key
+        small.p.tuning = s.p.tuning.clone()
+        small.p.sheet = s.p.sheet.clone()
+        prune_sheet(mut small.p)
+    }
     prune_lanes(mut small.p)
     prune_keys(mut small.p)
     prune_layers(mut small.p)
@@ -113,7 +146,7 @@ pub fn Session.free_clips(mut s: Session, bpm: Tempo) {
 /// `add_tracks` for a song without clips, which also takes over the tempo and the time signatures of the file, in the same step.
 pub fn Session.add_tracks_in_time(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
     check(s.has_no_clips(), "this song has clips already")?
-    bring(mut s, file, samples, true)?
+    [row.1 for row in bring(mut s, file, samples, true, .None)?]
 }
 
 /// Whether nothing in the song lies at a beat or follows its tempo yet.
@@ -123,12 +156,83 @@ pub fn Session.has_no_clips(s: Session) -> bool { s.p.clips.is_empty() && s.p.ce
 /// Everything gets new ids and no track that is there changes; a solo is taken off, because it would silence them.
 /// `samples` pairs a recording of the file with the complete sample of this song that holds the same audio. One without
 /// a pair is added without its audio, so its clips are silent. On failure nothing changes.
+///
+/// Parts, lyrics and chords in the file take the place of those of the song. A song without clips also gets the key, the tuning and
+/// the choices for printed notes that it lacks. Everything keeps its beats, at the tempo of this song.
 pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> Vec<u32> fails { LoadError } {
-    bring(mut s, file, samples, false)?
+    [row.1 for row in bring(mut s, file, samples, false, .None)?]
 }
 
-priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) -> Vec<u32> fails { LoadError } {
+/// Adds `track` and what comes with it from another version of this song. It joins the group it was in, by number and name, if that is
+/// still there and not frozen. `in_time` is as for `add_tracks_in_time`. Returns the id in the file and the new one of each new track.
+pub fn Session.bring_back(mut s: Session, file: [u8], samples: [(u32, u32)], track: u32, in_time: bool) -> Vec<(u32, u32)> fails { LoadError } {
+    check(!in_time || s.has_no_clips(), "this song has clips already")?
+    bring(mut s, file, samples, in_time, .Some(track))?
+}
+
+// The nearest group around a track of `other` that is still in `p`, or 0, and the groups that the track therefore need not bring.
+priv fn group_at_home(p: Project, other: Project, track: u32) -> (u32, Vec<u32>) {
+    let home: u32 = 0
+    let there: Vec<u32> = []
+    let id = if track_index(other, track) is .Some(i) { other.tracks[i].group } else { 0 }
+    // Groups stand above their members, so this ends.
+    while id != 0 {
+        let .Some(i) = track_index(other, id) else { break }
+        let g: view Track = other.tracks[i]
+        if home == 0 && track_index(p, id) is .Some(k) && p.tracks[k].kind == GROUP && p.tracks[k].name == g.name && !in_frozen(p, id) { home = id }
+        if home != 0 { there.push(id) }
+        id = g.group
+    }
+    (home, there)
+}
+
+priv fn in_frozen(p: Project, id: u32) -> bool {
+    let at = id
+    while track_index(p, at) is .Some(i) {
+        if p.tracks[i].frozen.is_some() { return true }
+        at = p.tracks[i].group
+    }
+    false
+}
+
+// Puts new members of a group below its others.
+priv fn below_members(mut p: Project, group: u32, new: [u32]) {
+    let members = family(p, group)
+    let moved: Vec<u32> = []
+    for t in p.tracks { if has(new, t.id) && has(members, t.id) { moved.push(t.id) } }
+    if moved.is_empty() { return }
+    let to: u64 = 0
+    let row: u64 = 0
+    for t in p.tracks {
+        if has(moved, t.id) { continue }
+        row += 1
+        if has(members, t.id) { to = row }
+    }
+    move_family(mut p, moved, to)
+}
+
+// What the file has of the song itself. `rows` are the new ids of its tracks.
+priv fn bring_along(mut s: Session, other: Project, rows: [(u32, u32)], empty: bool) {
+    if !other.markers.is_empty() { s.p.markers = [Marker { id: new_id(mut s.p), ..x.clone() } for x in other.markers] }
+    if !other.lyrics.is_empty() { s.p.lyrics = other.lyrics.clone() }
+    if !other.chords.is_empty() { s.p.chords = other.chords.clone() }
+    if !empty { return }
+    if s.p.key.is_none() { s.p.key = other.key }
+    if s.p.tuning.is_none() { s.p.tuning = other.tuning.clone() }
+    if s.p.sheet.is_none() && other.sheet is .Some(x) {
+        s.p.sheet = .Some(Sheet { parts: [SheetPart { track: renamed(rows, y.track), ..y.clone() } for y in x.parts], singer: renamed(rows, x.singer), ..x.clone() })
+    }
+}
+
+priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, back: Option<u32>) -> Vec<(u32, u32)> fails { LoadError } {
     let other = read_tracks(file)?
+    let (home, there) = group_at_home(s.p, other.p, back ?? 0)
+    if home != 0 {
+        other.p.tracks.retain { t => !has(there, t.id) }
+        check(!other.p.tracks.is_empty(), "there are no tracks in the file")?
+        other.samples = [x.clone() for x in other.samples if uses(other.p, x.id)]
+    }
+    let empty = s.has_no_clips()
     // Ids in the file and what they become here. Samples and lists of notes share one sequence, tracks have another.
     let sources: Vec<(u32, u32)> = []
     let new: Vec<u32> = []
@@ -163,7 +267,9 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
     for x in other.lists {
         if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, brought_notes(mut s, other, x.notes), x.wheels.clone()))) }
     }
-    let rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
+    let new_rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
+    let rows = new_rows.clone()
+    if home != 0 { rows.push((home, home)) }
     for t in other.p.tracks {
         let made = t.clone()
         made.id = renamed(rows, t.id)
@@ -189,18 +295,20 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
     let clips = [Clip { id: new_id(mut s.p), track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() } for c in other.p.clips]
     own_boxes(mut s.p, mut clips)
     s.p.clips.append_move(move clips)
+    if home != 0 { below_members(mut s.p, home, [row.1 for row in new_rows]) }
+    bring_along(mut s, other.p, rows, empty)
     // Several recordings in the file may share one sample here. Keep the song's marks, or the first set brought in.
     for b in other.p.take_books {
         let sample = renamed(sources, b.sample)
         if book_index(s.p, sample).is_none() { s.p.take_books.push(TakeBook { sample, ..b.clone() }) }
     }
     // The renders are right, even if a followed track did not come along or its audio has another id.
-    for row in rows {
+    for row in new_rows {
         let .Some(i) = track_index(s.p, row.1) else { continue }
         if s.p.tracks[i].frozen.clone() is .Some(f) && !f.outdated { s.p.tracks[i].frozen = .Some(Frozen { key: key_mark(s.p, row.1), ..f }) }
     }
     check(finish(mut s, move before), "the tracks do not fit in the song")?
-    [row.1 for row in rows]
+    new_rows
 }
 
 // Loads the file on its own, which checks it like any saved project.
