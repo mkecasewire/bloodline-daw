@@ -1,0 +1,428 @@
+/// "Replace a recording everywhere…": a file or another recording of the song takes the place of one in all clips, cells, pads and
+/// zones. The panel says before what will not fit, plays it in the song, and can line the two up. `web/swap-recording.js` reads the
+/// file and finds the shift; `session/swap_recording.blood` changes the song.
+namespace app
+
+@derive(Copy)
+pub enum SwapMsg {
+    /// For a recording, or with 0 for the chosen one.
+    Open { sample: u32 }
+    /// A click inside the panel.
+    Ignore
+    File
+    Pick { sample: u32 }
+    /// Back to the list of recordings.
+    Another
+    Page { down: bool }
+    LineUp
+    Hear
+    Keep
+}
+
+/// Where the new recording begins in the old one, as the host heard it.
+@derive(Copy, Eq)
+priv enum SwapShift { Unknown, Looking, Found { from: f64, flipped: bool } }
+
+/// The panel. Nothing of it is saved, and the song keeps nothing of it before "Replace".
+pub struct SwapSound {
+    /// The recording that goes, 0 while the panel is closed.
+    old: u32 = 0
+    /// The one that comes, 0 for none yet. One from a file is a stray of the host, which drops it unless the song uses it.
+    new: u32 = 0
+    /// Whether the list of recordings shows instead of what will happen.
+    choosing: bool = true
+    /// Whether the host is choosing or reading a file.
+    reading: bool = false
+    shift: SwapShift = .Unknown
+    lined: bool = false
+    /// What the swap does, for the song at `revision`.
+    report: Option<session.Swapped> = .None
+    revision: u64 = 0
+    top: u64 = 0
+    /// The song holds the new recording in a gesture that is always taken back.
+    trial: bool = false
+    /// The cell that was started to be heard.
+    cell: bool = false
+}
+
+/// Asks the host to stop and drop what it read at 0, for a file at 1, and to compare the two recordings at 2.
+priv const SWAP_SOUND: u32 = 979
+priv const SWAP_W: f64 = 480.0
+priv const SWAP_H: f64 = 392.0
+priv const SWAP_ROWS: u64 = 8
+priv const SWAP_ROW_H: f64 = 24.0
+// A smaller shift cannot be heard and may be a guess.
+priv const LEAST_SHIFT: f64 = 0.002
+
+priv fn is_data(s: session.Sample) -> bool { s.rate == catalog.OWN_TABLE_RATE.to_f64() }
+
+priv fn swap_from(x: SwapSound) -> f64 { if x.lined && x.shift is .Found { from, .. } { from } else { 0.0 } }
+
+/// Whether the song holds a new recording only to listen to it.
+pub fn Model.trying_swap(m: Model) -> bool { m.swap_sound.trial && m.menu is .SwapSound && m.song.practising() }
+
+/// Takes a recording that is being tried out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_swap(mut m: Model, msg: Msg) -> bool {
+    if !m.swap_sound.trial || msg is .SwapSound { .. } | .Hover { .. } { return false }
+    quiet_swap(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_swap(mut m: Model) {
+    if !m.swap_sound.trial { return }
+    m.swap_sound.trial = false
+    if m.song.practising() { m.song.cancel() }
+    if m.swap_sound.cell { let _ = m.send_launch(BACK_ALL, 0.0, 0.0) }
+    if m.clock.playing || m.swap_sound.cell { m.ask(STOP, 0.0); m.place(session.beats_to_seconds(m.marker, m.bpm()), false) }
+    m.swap_sound.cell = false
+    m.stale = true
+}
+
+// Escape, a click outside and another song end the panel, and an edit from elsewhere may change what will happen.
+fn Model.check_swap(mut m: Model) {
+    if m.swap_sound.trial && !m.trying_swap() { quiet_swap(mut m) }
+    if !(m.menu is .SwapSound) { m.forget_swap(); return }
+    if m.swap_sound.old == 0 || m.song.sample(m.swap_sound.old).is_none() { m.menu = .None; m.forget_swap(); return }
+    if m.swap_sound.trial || m.swap_sound.revision == m.song.revision() { return }
+    if m.swap_sound.new != 0 && m.song.sample(m.swap_sound.new).is_none() { m.swap_sound.new = 0; m.swap_sound.choosing = true }
+    work_out_swap(mut m)
+}
+
+/// Lets go of both recordings. The host drops the one that it read, unless the song uses it.
+pub fn Model.forget_swap(mut m: Model) {
+    if m.swap_sound.old == 0 { return }
+    quiet_swap(mut m)
+    m.swap_sound = SwapSound {}
+    m.ask(SWAP_SOUND, 0.0)
+    m.stale = true
+}
+
+priv fn work_out_swap(mut m: Model) {
+    m.swap_sound.report = if m.swap_sound.new == 0 { .None } else { m.song.swap_report(m.swap_sound.old, m.swap_sound.new, swap_from(m.swap_sound)) }
+    m.swap_sound.revision = m.song.revision()
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_swap(mut m: Model, msg: SwapMsg) {
+    if msg is .Open { sample } { open_swap(mut m, sample); return }
+    if m.swap_sound.old == 0 { return }
+    // Every message closes the menu, so it opens again here.
+    m.menu = .SwapSound
+    m.stale = true
+    match msg {
+        .Open { .. } | .Ignore => ()
+        .File => if !m.swap_sound.reading {
+            quiet_swap(mut m)
+            m.swap_sound.reading = true
+            m.ask(SWAP_SOUND, 1.0)
+        }
+        .Pick { sample } => take_swap(mut m, sample)
+        .Another => { quiet_swap(mut m); m.swap_sound.choosing = true; m.swap_sound.top = 0 }
+        .Page { down } => m.scroll_swap(if down { SWAP_ROWS.to_i64() } else { -SWAP_ROWS.to_i64() })
+        .LineUp => if m.swap_sound.shift is .Found { .. } {
+            quiet_swap(mut m)
+            m.swap_sound.lined = !m.swap_sound.lined
+            m.swap_sound.top = 0
+            work_out_swap(mut m)
+        }
+        .Hear => hear_swap(mut m)
+        .Keep => keep_swap(mut m)
+    }
+}
+
+// The recording that somebody means: that of the clip or the cell that is selected, or the chosen file.
+priv fn meant_recording(m: Model) -> u32 {
+    let clips = picked_audio_clips(m)
+    if !clips.is_empty() && m.song.clip(clips[clips.len() - 1]) is .Some(c) { return c.sample }
+    if m.launch.open && m.launch.focus && m.cursor_place() is .Some(at) && m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(x) && m.song.sample(x.sample).is_some() { return x.sample }
+    m.preview.sample
+}
+
+priv fn open_swap(mut m: Model, sample: u32) {
+    if m.taking() { m.notice = stop_first("replace a recording"); return }
+    let old = if sample == 0 { meant_recording(m) } else { sample }
+    let known = m.song.sample(old) is .Some(s) && s.complete() && !is_data(s)
+    if !known { m.notice = "Choose a recording in Project audio first, or select a clip that plays it."; return }
+    m.forget_swap()
+    m.menu = .SwapSound
+    m.swap_sound.old = old
+    m.swap_sound.revision = m.song.revision()
+    m.stale = true
+}
+
+// The song has this recording now, to choose or from a file.
+priv fn take_swap(mut m: Model, sample: u32) {
+    if sample == m.swap_sound.old || !(m.song.sample(sample) is .Some(s) && s.complete() && !is_data(s)) { return }
+    quiet_swap(mut m)
+    m.swap_sound.reading = false
+    m.swap_sound.new = sample
+    m.swap_sound.choosing = false
+    m.swap_sound.top = 0
+    m.swap_sound.lined = false
+    m.swap_sound.shift = .Looking
+    work_out_swap(mut m)
+    m.ask(SWAP_SOUND, 2.0)
+}
+
+// The recordings to choose from, those whose names begin like the old one first.
+priv fn swap_choices(m: Model) -> Vec<u32> {
+    let old = if m.song.sample(m.swap_sound.old) is .Some(s) { std.text.lower(s.name) } else { return [] }
+    let titles = instrument_titles(m)
+    let found: Vec<(u64, str, u32)> = []
+    for s in m.song.samples() {
+        if m.sketch_samples.contains(s.id) && m.song.sample_undone(s.id) { continue }
+        if s.id == m.swap_sound.old || !m.is_listed(s, titles) || m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == s.id }) { continue }
+        let name = std.text.lower(s.name)
+        let alike: u64 = 0
+        while alike < name.len() && alike < old.len() && name.byte(alike) == old.byte(alike) { alike += 1 }
+        found.push((alike, name, s.id))
+    }
+    found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { std.text.cmp(a.1, b.1) } }
+    [id for (_, _, id) in found]
+}
+
+/// Scrolls the rows of the panel.
+pub fn Model.scroll_swap(mut m: Model, by: i64) {
+    let rows = if m.swap_sound.choosing { swap_choices(m).len() } else { swap_troubles(m).len() }
+    m.swap_sound.top = std.num.clamp(m.swap_sound.top.to_i64() + by, 0, std.num.max(0, rows.to_i64() - SWAP_ROWS.to_i64())).to_u64()
+    m.stale = true
+}
+
+// Listening
+
+// The first beat at which the song plays something of a report, or else the cell that does.
+priv fn swap_heard_at(m: Model, x: session.Swapped) -> (Option<f64>, Option<u32>) {
+    let p = m.song.project()
+    let first: Option<f64> = .None
+    for c in p.clips {
+        let by_device = p.tracks.view_of().any({ t => t.id == c.track && (t.instrument is .Some(d) && x.devices.contains(d.id) || t.effects.view_of().any({ d => x.devices.contains(d.id) })) })
+        if (by_device || x.clips.contains(c.id)) && c.start < (first ?? session.MAX_BEATS) { first = .Some(c.start) }
+    }
+    if first.is_some() { return (first, .None) }
+    if !x.cells.is_empty() { return (.None, .Some(x.cells[0])) }
+    // An effect of a group, a return or the main track.
+    (if x.devices.is_empty() { .None } else { .Some(0.0) }, .None)
+}
+
+priv fn hear_swap(mut m: Model) {
+    if m.swap_sound.trial { quiet_swap(mut m); return }
+    if m.taking() { m.notice = stop_first("listen to this"); return }
+    if m.swap_sound.choosing || m.swap_sound.new == 0 { return }
+    let from = swap_from(m.swap_sound)
+    // A gesture that makes the stretched audio while it is open.
+    m.song.begin_practice()
+    m.swap_sound.trial = true
+    let .Some(x) = m.song.swap_recording(m.swap_sound.old, m.swap_sound.new, from) else { quiet_swap(mut m); m.notice = SWAP_REFUSED; return }
+    let (beat, cell) = swap_heard_at(m, x)
+    if beat is .Some(at) {
+        let _ = m.song.set_loop_on(false)
+        play(mut m, session.beats_to_seconds(at, m.bpm()))
+    } else if cell is .Some(id) {
+        m.swap_sound.cell = m.launch_cell(id)
+    } else {
+        quiet_swap(mut m)
+        m.notice = "Only a setting that waits plays this recording, so there is nothing to hear now."
+    }
+}
+
+priv const SWAP_REFUSED: str = "The recording was not replaced, because one of the places cannot play the new one."
+
+priv fn keep_swap(mut m: Model) {
+    quiet_swap(mut m)
+    if m.taking() { m.notice = stop_first("replace a recording"); return }
+    if m.swap_sound.choosing || m.swap_sound.new == 0 { return }
+    let (old, new) = (m.swap_sound.old, m.swap_sound.new)
+    let from = swap_from(m.swap_sound)
+    let fresh = !m.song.sample_in_use(new)
+    let .Some(x) = m.song.swap_recording(old, new, from) else { m.notice = SWAP_REFUSED; return }
+    if fresh && from == 0.0 { m.song.pass_beats(old, new) }
+    m.menu = .None
+    m.forget_swap()
+    m.select_file(new, false)
+    let live = swap_tracks(m, x.thawed, x.followers)
+    m.notice = "Replaced in ${swap_places(x)}. The old recording is still in the song${if x.kept.is_empty() { "" } else { ", and ${counted(x.kept.len(), "clip")} still play it" }}."
+    if !live.is_empty() { m.notice.push(" Freeze again: $live.") }
+}
+
+// Words
+
+// The places by kind, such as "2 clips, 1 cell and 1 instrument or effect".
+priv fn swap_places(x: session.Swapped) -> str {
+    let parts: Vec<str> = []
+    for (n, word) in [(x.clips.len(), "clip"), (x.cells.len(), "cell"), (x.devices.len(), "device"), (x.waiting, "kept setting")] { if n > 0 { parts.push(counted(n, word)) } }
+    if parts.is_empty() { return "no place" }
+    if parts.len() == 1 { return parts[0].clone() }
+    "${std.text.join(parts[0..parts.len() - 1].to_vec(), ", ")} and ${parts[parts.len() - 1]}"
+}
+
+priv fn swap_tracks(m: Model, a: Vec<u32>, b: Vec<u32>) -> str {
+    std.text.join(["“${t.name}”" for t in m.song.project().tracks if a.contains(t.id) || b.contains(t.id)], ", ")
+}
+
+// A clip or a cell with its place.
+priv fn swap_place(m: Model, id: u32) -> str {
+    if m.song.clip(id) is .Some(c) { return "“${c.name}” at ${session.position_text(c.start, m.bars())}" }
+    if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { "The cell “${x.name}”" } else { "A clip" }
+}
+
+priv fn swap_device(m: Model, id: u32) -> str {
+    let kind = if m.song.device(id) is .Some(d) { catalog.kind_name(d.kind) ?? "A device" } else { "A device" }
+    for t in m.song.project().tracks { if t.instrument is .Some(d) && d.id == id || t.effects.view_of().any({ d => d.id == id }) { return "$kind on “${t.name}”" } }
+    kind
+}
+
+// Whether two recordings go at another pace. A guess can be twice or half of the real one.
+priv fn other_pace(a: f64, b: f64) -> bool {
+    a > 0.0 && b > 0.0 && ![0.5f64, 1.0, 2.0].any({ x => (a * x / b - 1.0).abs() < 0.015 })
+}
+
+// What a person should know before the swap, one row each.
+priv fn swap_troubles(m: Model) -> Vec<str> {
+    let .Some(x) = m.swap_sound.report else { return ["The new one is no recording that can be used here."] }
+    let rows: Vec<str> = []
+    let finished = m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.sample == m.swap_sound.old })
+    if x.places() == 0 && x.kept.is_empty() { return [if finished { "This is the finished sound of a frozen track. Unfreeze the track to change it." } else { "The song does not play the old recording anywhere." }] }
+    if m.song.sample(m.swap_sound.old) is .Some(a) && m.song.sample(m.swap_sound.new) is .Some(b) {
+        let follow = [id for id in x.clips if m.song.clip(id) is .Some(c) && c.tempo != 0.0 && other_pace(b.bpm, c.tempo)]
+        for id in x.cells { if m.song.cell_of(id) is .Some(c) && c.clip is .Some(y) && y.tempo != 0.0 && other_pace(b.bpm, y.tempo) { follow.push(id) } }
+        if !follow.is_empty() { rows.push("The new one has ${short_number(b.bpm, 1)} bpm. Clips that follow the tempo will be off the beat:") }
+        for id in follow { rows.push("${swap_place(m, id)} is set to ${short_number(if m.song.clip(id) is .Some(c) { c.tempo } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(y) { y.tempo } else { a.bpm }, 1)} bpm.") }
+    }
+    for id in x.kept { rows.push("${swap_place(m, id)} lies outside the new one and keeps the old one.") }
+    for (id, by) in x.cut { rows.push("${swap_place(m, id)} is ${short_number(std.f64.max(0.01, by), 2)} s shorter.") }
+    for id in x.takes { rows.push("${swap_place(m, id)} loses the choice of its takes.") }
+    for (id, pad) in x.shared_pads { rows.push("Pad ${pad + 1} shares timing across layers. Hits may shift on ${swap_device(m, id)}.") }
+    if x.shared_waiting { rows.push("A saved pad shares start and length across layers. Its timing may change.") }
+    for id in x.moved { rows.push("${swap_device(m, id)}: its start, end or loop has to move.") }
+    let live = [x.thawed.clone(), x.followers.clone()]
+    for list in live { for id in list { if m.song.track(id) is .Some(t) { rows.push("“${t.name}” is frozen. It plays live until you freeze it again.") } } }
+    if m.song.is_covered(m.swap_sound.old) { rows.push("Recordings with covered words, made from the old one, stay as they are.") }
+    if finished { rows.push("The finished sound of a frozen track stays as it is.") }
+    rows
+}
+
+// The panel
+
+priv fn swap_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view SwapSound = m.swap_sound
+    let .Some(old) = m.song.sample(x.old) else { return }
+    let ready = !x.choosing && !x.reading && x.report is .Some(r) && r.places() > 0
+    panel(mut v, m, std.f64.floor((m.w - SWAP_W) / 2.0), std.f64.floor((m.h - SWAP_H) / 2.0), SWAP_W, SWAP_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.SwapSound { msg: .Ignore })
+            v.decorative()
+            v.col("swap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Replace a recording everywhere", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "old", "Old: ${old.name}, ${clock_text(old.seconds(), 1)}", 12.0, 0, TEXT)
+                if x.choosing { swap_choosing(mut v, m) } else { swap_chosen(mut v, m) }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen in the song" }, if x.trial { .On } else if ready { .Plain } else { .Off }, 124.0, 26.0, false, Msg.SwapSound { msg: .Hear })
+                    if !ready && !x.trial { v.describe(ui.DISABLED, "") }
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "keep", "Replace", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.SwapSound { msg: .Keep })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn swap_choosing(mut v: ui.View<Msg>, m: Model) {
+    let x: view SwapSound = m.swap_sound
+    let ids = swap_choices(m)
+    v.row("file", ui.Box { h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+        button(mut v, "file", if x.reading { "Reading the file…" } else { "Choose a file…" }, if x.reading { .Off } else { .On }, 120.0, 24.0, false, Msg.SwapSound { msg: .File })
+        if x.reading { v.describe(ui.DISABLED, "") }
+        line(mut v, "or", if ids.is_empty() { "The song has no other recording." } else { "Or click another recording of the song:" }, 11.0, 0, DIM_TEXT)
+    }
+    v.col("rows", ui.Box { w: .Fill, h: px(SWAP_ROWS.to_f64() * SWAP_ROW_H) }) { mut v =>
+        for i in x.top..std.num.min(ids.len(), x.top + SWAP_ROWS) {
+            let .Some(s) = m.song.sample(ids[i]) else { continue }
+            v.row_at("choice", i, ui.Box { w: .Fill, h: px(SWAP_ROW_H) }) { mut v => item(mut v, "take", "${s.name}, ${clock_text(s.seconds(), 1)}", SWAP_W - 32.0, false, Msg.SwapSound { msg: .Pick { sample: s.id } }) }
+        }
+    }
+    swap_pages(mut v, x.top, ids.len())
+}
+
+priv fn swap_chosen(mut v: ui.View<Msg>, m: Model) {
+    let x: view SwapSound = m.swap_sound
+    if m.song.sample(x.new) is .Some(s) { whole_line(mut v, "new", "New: ${s.name}, ${clock_text(s.seconds(), 1)}", 12.0, ui.FACE_SEMIBOLD, TEXT) }
+    v.row("begin", ui.Box { h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+        button(mut v, "another", "Choose another…", .Plain, 110.0, 24.0, false, Msg.SwapSound { msg: .Another })
+        if x.shift is .Found { from, flipped } {
+            if from.abs() >= LEAST_SHIFT {
+                button(mut v, "line up", "Line them up", if x.lined { .On } else { .Plain }, 90.0, 24.0, false, Msg.SwapSound { msg: .LineUp })
+                v.describe(if x.lined { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                line(mut v, "shift", "The new one begins ${short_number(from.abs(), 3)} s ${if from > 0.0 { "later" } else { "earlier" }}.", 11.0, 0, TEXT)
+            } else { line(mut v, "shift", if flipped { "Both begin together. The new one is upside down." } else { "Both begin at the same moment." }, 11.0, 0, DIM_TEXT) }
+        } else if x.shift is .Looking { line(mut v, "shift", "Comparing where they begin…", 11.0, 0, DIM_TEXT) }
+    }
+    let rows = swap_troubles(m)
+    let places = if x.report is .Some(r) { swap_places(r) } else { "no place" }
+    whole_line(mut v, "places", "It will play in $places. ${if rows.is_empty() { "Everything fits." } else { "Please note:" }}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+    v.col("rows", ui.Box { w: .Fill, h: px(SWAP_ROWS.to_f64() * 19.0) }) { mut v =>
+        if rows.is_empty() { whole_line(mut v, "fits", "Edges, fades, stretch marks and level lines stay as they are.", 11.0, 0, DIM_TEXT) }
+        for i in x.top..std.num.min(rows.len(), x.top + SWAP_ROWS) {
+            v.row_at("trouble", i, ui.Box { w: .Fill, h: px(19.0) }) { mut v => whole_line(mut v, "text", rows[i], 11.0, 0, TEXT) }
+        }
+    }
+    swap_pages(mut v, x.top, rows.len())
+}
+
+priv fn swap_pages(mut v: ui.View<Msg>, top: u64, count: u64) {
+    if count <= SWAP_ROWS { return }
+    v.row("pages", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        for down in [false, true] {
+            let on = if down { top + SWAP_ROWS < count } else { top > 0 }
+            button(mut v, if down { "later" } else { "earlier" }, if down { "Next lines" } else { "Lines before" }, if on { .Plain } else { .Off }, 90.0, 22.0, false, Msg.SwapSound { msg: .Page { down } })
+            if !on { v.describe(ui.DISABLED, "") }
+        }
+        line(mut v, "place", "${top + 1} to ${std.num.min(count, top + SWAP_ROWS)} of $count", 11.0, 0, DIM_TEXT)
+    }
+}
+
+/// The recordings of the panel as two numbers, the old one and the new one. False while there are not two.
+@export("app_swap_pair")
+pub fn app_swap_pair(handle: u64, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.swap_sound.old == 0 || s.model.swap_sound.new == 0 || out.len() < 2 { return false }
+    out[0] = s.model.swap_sound.old
+    out[1] = s.model.swap_sound.new
+    true
+}
+
+/// Takes the sample of the file that was chosen, or 0 if there is none after all. False if the panel does not wait for it.
+@export("app_swap_file")
+pub fn app_swap_file(handle: u64, sample: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    swap_file(mut s.model, sample)
+}
+
+priv fn swap_file(mut m: Model, sample: u32) -> bool {
+    if !(m.menu is .SwapSound) || !m.swap_sound.reading { return false }
+    m.swap_sound.reading = false
+    m.stale = true
+    if sample != 0 { take_swap(mut m, sample) }
+    sample == 0 || m.swap_sound.new == sample
+}
+
+/// Takes at which second of the old recording the new one begins, and whether it is upside down; not a number if nobody can tell.
+/// False if the panel has other recordings by now.
+@export("app_swap_shift")
+pub fn app_swap_shift(handle: u64, old: u32, new: u32, from: f64, flipped: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    swap_shift(mut s.model, old, new, from, flipped)
+}
+
+priv fn swap_shift(mut m: Model, old: u32, new: u32, from: f64, flipped: bool) -> bool {
+    if !(m.menu is .SwapSound) || m.swap_sound.old != old || m.swap_sound.new != new || m.swap_sound.shift != .Looking { return false }
+    m.swap_sound.shift = if from.is_finite() && m.song.swap_report(old, new, from).is_some() { .Found { from, flipped } } else { .Unknown }
+    m.stale = true
+    true
+}
