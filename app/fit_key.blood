@@ -171,12 +171,12 @@ pub fn fit_rank(key: Option<FileKey>, song: session.SongKey) -> u32 {
 }
 
 /// A key as the list shows it, such as Am or F#m?.
-pub fn FileKey.short(k: FileKey) -> str { "${KEYS[k.tonic.to_u64()]}${if k.minor == .Some(true) { "m" } else { "" }}${if k.sure { "" } else { "?" }}" }
+pub fn FileKey.short(k: FileKey, names: NoteNames) -> str { "${names.tone(k.tonic.to_i32())}${if k.minor == .Some(true) { "m" } else { "" }}${if k.sure { "" } else { "?" }}" }
 
 /// A key in words, such as D minor.
-pub fn FileKey.words(k: FileKey) -> str {
+pub fn FileKey.words(k: FileKey, names: NoteNames) -> str {
     let mode = if k.minor is .Some(minor) { if minor { " minor" } else { " major" } } else { "" }
-    "${KEYS[k.tonic.to_u64()]}$mode${if k.sure { "" } else { "?" }}"
+    "${names.tone(k.tonic.to_i32())}$mode${if k.sure { "" } else { "?" }}"
 }
 
 // Semitones, such as +2.
@@ -198,7 +198,7 @@ pub fn Model.file_key_text(m: Model, index: u64) -> str {
     let .Some(f) = m.sample_file(index) else { return "" }
     let .Some(k) = f.key else { return "" }
     let by = m.file_shift(index)
-    "${k.words()}${if by == 0 { "" } else { " ${moved_by(by.to_f64())}" }}, "
+    "${k.words(m.prefs.notes)}${if by == 0 { "" } else { " ${moved_by(by.to_f64())}" }}, "
 }
 
 /// Whether the host has to look for the key of a file of so many seconds in its sound.
@@ -280,9 +280,9 @@ pub fn Model.fit_cell(mut m: Model, row: u32, track: u32, sample: u32) {
 pub fn Model.moved_text(m: Model, sample: u32, pitch: f64) -> str {
     if pitch == 0.0 {
         let song = m.song.song_key() ?? return ""
-        return if !m.builtin.fit.off && m.sample_key(sample) is .Some(k) && !k.sure && fit_shift(k, song) != 0 { k.words() } else { "" }
+        return if !m.builtin.fit.off && m.sample_key(sample) is .Some(k) && !k.sure && fit_shift(k, song) != 0 { k.words(m.prefs.notes) } else { "" }
     }
-    if m.sample_key(sample) is .Some(k) { "${moved_by(pitch)}, was ${k.words()}" } else { "" }
+    if m.sample_key(sample) is .Some(k) { "${moved_by(pitch)}, was ${k.words(m.prefs.notes)}" } else { "" }
 }
 
 priv fn Model.fit_clips(mut m: Model, fit: bool) {

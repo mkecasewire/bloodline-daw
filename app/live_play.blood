@@ -189,7 +189,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
         if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
         button(mut v, "surface", "Surface", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Surface { msg: .Show { on: true } } })
         v.describe(0, "Play with fingers or the mouse on rows of keys")
-        button(mut v, "close", "Close", .Plain, 60.0, 24.0, false, Msg.Live { msg: .Toggle })
+        close_button(mut v, "the keyboard", "Close", 60.0, 24.0, Msg.Live { msg: .Toggle })
     }
 }
 
@@ -201,17 +201,17 @@ priv fn draw_piano(mut v: ui.View<Msg>, x: LivePlay) {
     for i in 0..WHITE_KEYS.len() {
         let (step, _) = WHITE_KEYS[i]
         let held = is_held(x, base, step)
-        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { ON } else { IVORY }))
+        block(mut v, left + i.to_f64() * KEY_W + 1.0, PIANO_Y + 1.0, KEY_W - 1.0, KEY_H - 2.0, rgb(if held { LINK } else { IVORY }))
     }
     for i in 0..WHITE_KEYS.len() {
         let (step, name) = WHITE_KEYS[i]
-        write(mut v, name, left + i.to_f64() * KEY_W, PIANO_Y + KEY_H - 20.0, KEY_W, 14.0, if is_held(x, base, step) { WHITE } else { DIM_TEXT }, label)
+        write(mut v, name, left + i.to_f64() * KEY_W, PIANO_Y + KEY_H - 20.0, KEY_W, 14.0, if is_held(x, base, step) { ON_LINK } else { DIM_TEXT }, label)
     }
     for (step, name, after) in BLACK_KEYS {
         let held = is_held(x, base, step)
         let at = left + after * KEY_W - 10.0
-        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { ON } else { EBONY }))
-        write(mut v, name, at, PIANO_Y + 24.0, 21.0, 14.0, WHITE, label)
+        block(mut v, at, PIANO_Y, 21.0, 42.0, rgb(if held { KEY_DOWN } else { EBONY }))
+        write(mut v, name, at, PIANO_Y + 24.0, 21.0, 14.0, if held { ON_LINK } else { WHITE }, label)
     }
 }
 

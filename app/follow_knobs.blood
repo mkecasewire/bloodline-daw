@@ -206,7 +206,7 @@ priv fn Model.knob_at(m: Model, of: session.Control, place: Option<f64>) -> Opti
     let value = if place is .Some(at) { value_at(p, at) } else { m.led(of) ?? d.params[of.param.to_u64()] }
     let choices: u32 = if p.whole && p.max - p.min <= 20.0 { (p.max - p.min).to_u32() } else { 0 }
     let text = if p.max == 1.0 && p.whole { if value == 0.0 { "Off" } else { "On" } }
-        else if choices > 0 { note_choice(d, of.param, value) ?? choice_text(d.kind, of.param, value) } else { setting_text(p, value) }
+        else if choices > 0 { note_choice(m.prefs.notes, d, of.param, value) ?? choice_text(m.prefs.notes, d.kind, of.param, value) } else { setting_text(m.prefs.notes, p, value) }
     .Some((travel_of(p, value), text, choices))
 }
 
@@ -263,8 +263,8 @@ priv fn Model.turn_to(mut m: Model, of: session.Control, place: f64) -> bool {
         m.song.begin()
         m.knobs.turning = true
     }
-    if of.is_macro() { m.song.set_macro(of, value) }
-    else { start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) }
+    if of.is_macro() { return m.by_foot(of, { mut m => m.song.set_macro(of, value) }) }
+    m.by_foot(of, { mut m => start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) })
 }
 
 // Preferences

@@ -197,8 +197,10 @@ pub fn draw_taps(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         v.row("shapes", ui.Box { w: .Fill, h: px(TAPS_TOP_H), gap: 6.0, pad: ui.Insets { left: TAPS_NAMES_W.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..catalog.TAPS_SHAPES.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 button(mut v, "shape", catalog.TAPS_SHAPES[i], .Plain, 72.0, 21.0, false, ask_taps(.Shape { shape: i.to_u32() }))
+                teach(mut v, m, .EchoShape, 0, "")
             } }
             button(mut v, "add", "Add an echo", if there.len() < catalog.TAPS_MOST.to_u64() { .Plain } else { .Off }, 88.0, 21.0, false, ask_taps(.Add))
+            teach(mut v, m, .AddEcho, 0, "")
         }
         for lane in 0..3u64 { press_echoes(mut v, m, x, there, lane, w, tops[lane]) }
         if m.edit is .Some(e) && e.what is .Setting { id, index } && id == x.id && index >= catalog.TAPS_LEVELS {
@@ -252,7 +254,7 @@ priv fn press_echoes(mut v: ui.View<Msg>, m: Model, x: session.Device, there: [u
                 } else {
                     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
                     let beat = short_number(taps_part(x.params, k) * taps_span(x.params), 2)
-                    describe_slider_about(mut v, travel_of(p, value), "${setting_text(p, value)}, after $beat beats", m.about(.Some(.Setting { id, index })))
+                    describe_slider_about(mut v, travel_of(p, value), "${setting_text(m.prefs.notes, p, value)}, after $beat beats", m.about(.Some(.Setting { id, index })))
                     for fine in [false, true] { for (key, up) in [(ui.KeyIn.Up, 1.0f64), (.Down, -1.0)] {
                         // The arrow leaves the last of an echo; Delete takes it away.
                         let least = if lane == 0 { 1.0 } else { p.min }

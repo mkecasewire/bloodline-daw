@@ -290,12 +290,12 @@ priv fn Model.drum_plan(m: Model, d: RungDrum) -> DrumPlan {
     let .Some(hz) = d.hz else { return DrumPlan { says: "Stays" } }
     if d.leave { return DrumPlan { says: "Left as it is" } }
     let .Some((note, by)) = drum_goal(hz, d.kick, key) else { return DrumPlan { says: "No fitting note is near, stays" } }
-    if by.abs() < RING_IN_TUNE { return DrumPlan { says: "${pitch_text(note)}, fits already" } }
+    if by.abs() < RING_IN_TUNE { return DrumPlan { says: "${m.pitch_text(note)}, fits already" } }
     if d.setting is .Param { index } && m.song.device(m.tune_drums.device) is .Some(x) && catalog.param(x.kind, index) is .Some(p) {
         let to = x.params[index.to_u64()] + by
-        if to < p.min || to > p.max { return DrumPlan { says: "${pitch_text(note)} is beyond its setting, stays" } }
+        if to < p.min || to > p.max { return DrumPlan { says: "${m.pitch_text(note)} is beyond its setting, stays" } }
     }
-    DrumPlan { by, says: "${pitch_text(note)}, ${short_number(by.abs(), 2)} semitones ${if by > 0.0 { "up" } else { "down" }}" }
+    DrumPlan { by, says: "${m.pitch_text(note)}, ${short_number(by.abs(), 2)} semitones ${if by > 0.0 { "up" } else { "down" }}" }
 }
 
 // Puts what is heard into the song, always from how it was.
@@ -357,21 +357,21 @@ fn Model.kick_words(m: Model) -> (str, str) {
     if 2 * [0u8 for x in hits if (12.0 * std.f64.log2(x / hz)).abs() < 0.7].len() <= m.tune_drums.hits.len() { return unclear }
     let .Some(c) = m.song.clip(m.tune_drums.clip) else { return ("", "") }
     hz *= if c.stretch_mode == session.STRETCH_TAPE { c.speed(m.song.project().bpm) } else { std.f64.exp2(c.pitch / 12.0) }
-    let says = "The kick rings on ${ring_text(hz)}."
+    let says = "The kick rings on ${ring_text(m.prefs.notes, hz)}."
     let .Some(key) = m.song.song_key() else { return (says, "") }
     let fits = drum_goal(hz, true, key) is .Some((_, by)) && by.abs() < 0.3
-    (says, "That is ${if fits { "the first or the fifth" } else { "not the first or the fifth" }} of ${key_words(key)}. The loop stays as it is.")
+    (says, "That is ${if fits { "the first or the fifth" } else { "not the first or the fifth" }} of ${m.key_words(key)}. The loop stays as it is.")
 }
 
 // Drawing
 
 // Such as "A#1, 8 cents low, 58 Hz".
-priv fn ring_text(hz: f64) -> str {
+priv fn ring_text(names: NoteNames, hz: f64) -> str {
     let pitch = hz_pitch(hz)
     let note = std.f64.round(pitch)
     let cents = std.f64.round(100.0 * (pitch - note))
     let off = if cents == 0.0 { "" } else { ", ${short_number(cents.abs(), 0)} cents ${if cents > 0.0 { "high" } else { "low" }}" }
-    "${pitch_text(note.to_i32())}$off, ${short_number(hz, 0)} Hz"
+    "${names.pitch(note.to_i32())}$off, ${short_number(hz, 0)} Hz"
 }
 
 priv fn ask_drums(msg: TuneDrumsMsg) -> Msg { Msg.TuneDrums { msg } }
@@ -459,7 +459,7 @@ priv fn drum_line(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
     let wide = std.f64.min(200.0, (w - named - 78.0) / 2.0)
     v.stack("name", ui.Box { w: px(named), h: px(16.0) }) { mut v => write(mut v, d.name, 0.0, 1.0, named, 14.0, TEXT, small) }
     v.stack("rings", ui.Box { w: px(wide), h: px(16.0) }) { mut v =>
-        write(mut v, if d.hz is .Some(hz) { ring_text(hz) } else { "no clear pitch" }, 0.0, 1.0, wide, 14.0, if d.hz.is_some() { TEXT } else { DIM_TEXT }, small)
+        write(mut v, if d.hz is .Some(hz) { ring_text(m.prefs.notes, hz) } else { "no clear pitch" }, 0.0, 1.0, wide, 14.0, if d.hz.is_some() { TEXT } else { DIM_TEXT }, small)
     }
     let plan = m.tune_drums.plans[i]
     v.stack("goes", ui.Box { w: px(wide), h: px(16.0) }) { mut v => write(mut v, plan.says, 0.0, 1.0, wide, 14.0, if plan.by != 0.0 { TEXT } else { DIM_TEXT }, small) }

@@ -342,6 +342,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
   let monitoring = false
   // How many channels of the song there are.
   let songs = 0
+  // After a failure, wait for a new recording or a change of sources before trying the song alone again.
+  let retrySong = false
 
   context.addEventListener('statechange', () => {
     if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
@@ -437,12 +439,17 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
     listenToSong(songs ? node : null)
     if (songs) node.port.postMessage({ type: 'song', channels: songs })
+    retrySong = false
     return opened
   }
 
   /** Without a device, a node for the song alone. */
   async function openSong() {
     await loadWorklet()
+    connectSong()
+  }
+
+  function connectSong() {
     if (input || !songs || context.state === 'closed') return
     const node = createNode(0)
     input = attach({ track: null, node, monitor: null, nodes: [node], channels: 0 })
@@ -474,6 +481,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (from !== input) return
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
+    // A node for the song alone that fails would be made and fail again without end.
+    retrySong = !from.track
     close()
     onLost()
   }
@@ -488,7 +497,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
     if (track) onLevel(new Float32Array(0))
-    if (songs) openSong().catch((error) => onProblem(error.message, false))
+    if (songs && !retrySong) openSong().catch((error) => onProblem(error.message, false))
   }
 
   function receive(from, message) {
@@ -513,7 +522,11 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
         take.kept = next
       }
     } else {
-      finish(take, true)
+      // It ended by itself, after the last frame that arrived.
+      if (message.quiet) take.to = Math.min(take.to, take.audio.next)
+      const mine = take
+      finish(mine, true)
+      if (message.quiet && !mine.stopped && !mine.interrupted) mine.onEnd?.()
     }
   }
 
@@ -524,8 +537,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
       return
     }
-    take.losses++
-    take.lost += frames
+    take.gaps.push({ at, frames })
     // The first and any longer one at once, the total when the recording is stopped.
     if (frames <= take.longest) return
     take.longest = frames
@@ -538,10 +550,12 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     )
   }
 
-  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), { sound = false, onBegin = null } = {}) {
+  function begin(from, onPiece, use = Array.from({ length: input.channels }, (_, i) => i), { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
     take = {
       onPiece,
       onBegin,
+      onEnd,
+      waits: !!wait,
       kept: from,
       id: ++takes,
       audio: new Take(from, use.length, rate, use.some((channel) => channel >= SONG) ? use.map((channel) => channel >= SONG) : []),
@@ -549,8 +563,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
       to: Infinity,
       interrupted: false,
       over: false,
-      losses: 0,
-      lost: 0,
+      gaps: [],
       longest: 0,
       quiet: 0,
       timer: 0,
@@ -561,7 +574,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     mine.ended = new Promise((resolve) => (mine.resolve = resolve))
     // Handed over, so that the audio thread need not make them.
     const spare = Array.from({ length: use.length * Math.ceil((SPARE_SECONDS * rate) / CHUNK) }, () => new Float32Array(CHUNK))
-    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use, sound, spare }, spare.map((part) => part.buffer))
+    mine.port.postMessage({ type: 'start', id: mine.id, at: from, use, sound, wait, spare }, spare.map((part) => part.buffer))
   }
 
   /** Ends the recording at a frame, or sooner if that was asked before. */
@@ -620,22 +633,30 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (fit) mine.audio.next = Math.max(mine.audio.from, fit(mine.audio.next))
     try {
       const channels = await mine.audio.join()
-      if (mine.losses > 1) {
-        const total = seconds(mine.lost / rate)
-        onProblem(`This recording has ${mine.losses} gaps, about ${total} in all.`, false)
+      if (mine.gaps.length > 1) {
+        const total = seconds(mine.gaps.reduce((sum, { frames }) => sum + frames, 0) / rate)
+        onProblem(`This recording has ${mine.gaps.length} gaps, about ${total} in all.`, false)
       }
-      take = null
-      return { rate, channels, startTime: mine.audio.from / rate }
+      // One that waited for sound can have been followed by the next.
+      if (take === mine) take = null
+      return { rate, channels, startTime: mine.audio.from / rate, gaps: mine.gaps }
     } catch (error) {
       mine.result = null
       throw error
     }
   }
 
+  function stop(mine, at, fit) {
+    mine.stopped = true
+    if (mine === take && recording() && !mine.interrupted) end(frameOf(at))
+    mine.result ??= collect(mine, fit)
+    return mine.result
+  }
+
   function requireReady() {
     if (!input) throw Error('Choose an input before you record.')
     if (measuring) throw Error('Wait until the delay is measured.')
-    if (take) throw Error('Stop the last recording first.')
+    if (take && !(take.waits && take.over)) throw Error('Stop the last recording first.')
     if (context.state !== 'running') throw Error(whyPaused(context) || 'The browser has paused the sound. Click the page, then try again.')
   }
 
@@ -730,13 +751,25 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      * `onPiece(frame, channels)` gets a copy of what came since, from that frame of the context on. `use` lists the channels
      * to record, from 0, or it is all of them. They are recorded together, frame by frame. `onBegin(frame)` hears
      * that it has begun; with `sound` it waits for the first sound of the song.
+     * With `wait` as `{ mark, quiet }` it begins half a second before the input gets louder than the level `mark`, and ends
+     * after `quiet` seconds below it, 0 for never. `onEnd()` hears of that, and can start the next at once: what sounds
+     * meanwhile is not lost. The result has a `stop` like that of the recorder, for this recording only.
      */
-    start(at = context.currentTime, onPiece = null, use, { sound = false, onBegin = null } = {}) {
+    start(at = context.currentTime, onPiece = null, use, { sound = false, wait = null, onBegin = null, onEnd = null } = {}) {
+      // An unchanged routing sends no new song() request. The failed node already loaded the worklet.
+      if (retrySong && use?.every((channel) => channel >= SONG)) connectSong()
       requireReady()
       const missing = use?.find((channel) => (channel < SONG ? !(channel < input.channels) : !(channel < SONG + songs)))
       if (missing !== undefined) throw Error(`The browser offers no input ${missing + 1} of this device, only ${input.channels}.`)
-      begin(frameOf(at), onPiece, use, { sound, onBegin })
+      begin(frameOf(at), onPiece, use, { sound, wait, onBegin, onEnd })
       if (input.track?.muted) onProblem(MUTED, false)
+      const mine = take
+      return { stop: () => stop(mine, context.currentTime, null) }
+    },
+
+    /** Moves the level that recordings with `wait` listen for. */
+    mark(level) {
+      input?.node.port.postMessage({ type: 'mark', mark: level })
     },
 
     /**
@@ -746,9 +779,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
      */
     async stop(at = context.currentTime, fit = null) {
       if (!take || measuring) throw Error('Nothing is being recorded.')
-      if (recording() && !take.interrupted) end(frameOf(at))
-      take.result ??= collect(take, fit)
-      return take.result
+      return stop(take, at, fit)
     },
 
     /** A copy of what has arrived of the recording so far, as `{ startTime, channels }`. */
@@ -874,16 +905,16 @@ export function startTake(recorder, rate, count, delay, { loop = null, marks = n
 
     /**
      * Resolves to the recording with `offset`, the second in it where the take starts, and `pass`, `takes` and `take` of
-     * `findTakes`. If `offset` is past its end, there is no take.
+     * `findTakes`, and with `gaps`, the frames `{ at, frames }` where sound is missing. If `offset` is past its end, there is no take.
      */
     async stop() {
-      const { channels, startTime } = await recorder.stop(undefined, (end) => {
+      const { channels, startTime, gaps = [] } = await recorder.stop(undefined, (end) => {
         // Only once: after a failure this is asked again with the end it gave.
         found ??= findTakes({ from: 0, end, played, loop, rate, marks })
         return found.end
       })
       const { pass, takes, take, offset } = found
-      return { rate, channels, startTime, pass, takes, take, offset: offset - startTime }
+      return { rate, channels, startTime, gaps, pass, takes, take, offset: offset - startTime }
     },
   }
 }

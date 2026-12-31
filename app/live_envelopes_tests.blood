@@ -119,11 +119,11 @@ test "wheels and the pedal inside a note clip stay with its notes" {
     let (s, _) = imported(played_set("0", "3", "1", "2", ["0"], slope, ""))?
     assert [steps(s.placed_wheels(c).bend) for c in s.project().clips] == ["0.0:0.5 1.0:1.0", "1.0:0.0 3.0:1.0"]
 
-    // A Simpler that bends by 4 semitones: half way is all that ours can do.
+    // A Simpler that bends by 4 semitones, half way: the two that every track of ours has.
     let simpler = "<OriginalSimpler><Globals><PitchBendRange Value=\"4\" /></Globals></OriginalSimpler>"
     let half = drawn_in("100", [("0", "0"), ("4", "8191")])
     let (s, report) = imported(played_set("0", "2", "0", "0", ["0"], half, simpler))?
-    assert steps(s.placed_wheels(s.project().clips[0]).bend) == "0.0:0.0 2.0:1.0" && says(report.left_out, "Bends of more than two semitones, inside 1 clip")
+    assert steps(s.placed_wheels(s.project().clips[0]).bend) == "0.0:0.0 2.0:1.0" && report.left_out.is_empty() && s.bend_range(s.project().tracks[0].id) == 2
 
     // The pedal goes down at 0.25 and up at 2: the first note ends there. The one at 3 is held to the end of the clip.
     let pedal = drawn_in("166", [("0", "0"), ("0.25", "0"), ("0.25", "127"), ("2", "127"), ("2", "0"), ("3.25", "0"), ("3.25", "127")])
@@ -143,6 +143,58 @@ test "wheels and the pedal inside a note clip stay with its notes" {
     for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "128"), ("109", "64")] {
         let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], drawn_in(id, [("0", "0"), ("1", value.clone())]), ""))?
         assert says(report.left_out, "Envelopes inside 1 clip") && !s.has_wheels(s.project().clips[0].id)
+    }
+}
+
+test "bends in Live bring how far the instrument goes, and no further than they need" {
+    let far = drawn_in("100", [("0", "0"), ("1", "8191"), ("2", "-4096"), ("4", "0")])
+    for (device, range) in [("<OriginalSimpler><Globals><PitchBendRange Value=\"12\" /></Globals></OriginalSimpler>", 12u32), ("<StringStudio><PitchBendRange>${val("Manual", "7")}</PitchBendRange></StringStudio>", 7)] {
+        let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], far, device))?
+        let p = s.project()
+        assert s.bend_range(p.tracks[0].id) == range && steps(s.placed_wheels(p.clips[0]).bend) == "0.0:0.0 1.0:1.0 2.0:-0.5 4.0:0.0" && report.left_out.is_empty()
+    }
+    // The clip ends before the wheel gets there: a third of an octave, which needs four semitones.
+    let rise = drawn_in("100", [("0", "0"), ("3", "8191")])
+    let simpler = "<OriginalSimpler><Globals><PitchBendRange Value=\"12\" /></Globals></OriginalSimpler>"
+    let (s, _) = imported(played_set("0", "1", "0", "0", ["0"], rise, simpler))?
+    assert s.bend_range(s.project().tracks[0].id) == 4
+    // Further than any track of ours goes.
+    let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], far, simpler.replace("12", "48")))?
+    assert s.bend_range(s.project().tracks[0].id) == 24 && says(report.left_out, "Bends of more than 24 semitones, inside 1 clip")
+}
+
+priv fn moves_of_nine(cc: str, events: str) -> str { "<PerNoteEventList NoteId=\"9\" CC=\"$cc\"><Events>$events</Events></PerNoteEventList>" }
+
+test "a note that bends, slides and is pressed on its own in Live keeps all three" {
+    let slide = "<PerNoteEvent TimeOffset=\"0\" Value=\"64\" /><PerNoteEvent TimeOffset=\"0.25\" Value=\"127\" /><PerNoteEvent TimeOffset=\"0.5\" Value=\"0\" />"
+    let press = "<PerNoteEvent TimeOffset=\"0\" Value=\"0\" CurveControl1X=\"0.5\" CurveControl1Y=\"0\" CurveControl2X=\"1\" CurveControl2Y=\"0.5\" /><PerNoteEvent TimeOffset=\"0.5\" Value=\"127\" />"
+    let bend = "<PerNoteEvent TimeOffset=\"0\" Value=\"2048\" />"
+    let keys = "<Notes><KeyTracks><KeyTrack><Notes>${event("1", "NoteId=\"9\"")}</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks><PerNoteEventStore><EventLists>${moves_of_nine("74", slide)}${moves_of_nine("-1", press)}${moves_of_nine("-2", bend)}</EventLists></PerNoteEventStore></Notes>"
+    let clip = drawn_clip("MidiClip", "0", "4", "0", "0", "").replace("</MidiClip>", "$keys</MidiClip>")
+    // An effect that makes notes of its own cannot pass them on, so that track is named.
+    for (device, stiff) in [("<UltraAnalog />", false), ("<StringStudio />", false), ("<MidiChord /><UltraAnalog />", true)] {
+        let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, device)))?
+        let list = s.clip_notes(s.project().clips[0].id) ?? []
+        let .Some(x) = s.curves_of(list[0]) else { assert false; return }
+        assert list.len() == 1 && steps(x.bend) == "0.0:12.0" && steps(x.brightness) == "0.0:0.0 0.25:1.0 0.5:-1.0"
+        // The pressure rises late: it stays under the straight line, and ends at the top.
+        let p = x.pressure.clone()
+        assert p.len() > 3 && p[0].value == 0.0 && p[p.len() - 1].value == 1.0 && p[1..p.len() - 1].all({ q => q.value < q.beat * 2.0 - 0.01 })
+        assert says(report.came, "1 note with a bend, slide or pressure") && report.left_out.is_empty()
+        assert says(report.changed, "Keys: notes keep the bend, slide and pressure of their own") == stiff
+    }
+}
+
+test "a note that bends on its own in Live keeps its bend" {
+    let store = "<PerNoteEventStore><EventLists><PerNoteEventList NoteId=\"9\" CC=\"-2\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"0\" /><PerNoteEvent TimeOffset=\"0.25\" Value=\"2048\" /></Events></PerNoteEventList><PerNoteEventList NoteId=\"9\" CC=\"20\"><Events><PerNoteEvent TimeOffset=\"0\" Value=\"64\" /></Events></PerNoteEventList></EventLists></PerNoteEventStore>"
+    let keys = "<Notes><KeyTracks><KeyTrack><Notes>${event("0", "NoteId=\"8\"")}${event("1", "NoteId=\"9\"")}</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks>$store</Notes>"
+    let clip = drawn_clip("MidiClip", "0", "4", "0", "0", "").replace("</MidiClip>", "$keys</MidiClip>")
+    // 8192 is 48 semitones, unless the instrument says otherwise.
+    for (device, way) in [("", "0.0:0.0 0.25:12.0"), ("<OriginalSimpler><Globals><MpePitchBendRange Value=\"24\" /></Globals></OriginalSimpler>", "0.0:0.0 0.25:6.0")] {
+        let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", clip, device)))?
+        let list = s.clip_notes(s.project().clips[0].id) ?? []
+        assert list.len() == 2 && s.curves_of(list[0]).is_none() && s.curves_of(list[1]) is .Some(x) && steps(x.bend) == way
+        assert says(report.came, "1 note with a bend") && says(report.left_out, "What single notes do beside bend, slide and pressure, in 1 clip")
     }
 }
 

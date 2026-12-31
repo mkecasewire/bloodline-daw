@@ -273,8 +273,8 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
     let h = 232.0 + (if pages { TRACKS_SHOWN + 1 } else { rows }).to_f64() * 32.0 + ok.warnings.len().to_f64() * 23.0 + if ok.from.is_none() { 23.0 } else { 0.0 }
     let cur_tonic = ok.from ?? 0
     let tgt_tonic = session.shift_tonic(cur_tonic, ok.semitones)
-    let cur_name = PITCH_NAMES[cur_tonic.to_u64() % 12]
-    let tgt_name = PITCH_NAMES[tgt_tonic.to_u64() % 12]
+    let cur_name = m.tone((cur_tonic.to_u64() % 12).to_i32())
+    let tgt_name = m.tone((tgt_tonic.to_u64() % 12).to_i32())
     panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
         v.col("other_key", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             line(mut v, "title", "Change the key of the song", 14.0, ui.FACE_SEMIBOLD, TEXT)
@@ -288,7 +288,7 @@ pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("keys", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
                 for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
-                    let name = PITCH_NAMES[i.to_u64()]
+                    let name = m.tone(i.to_i32())
                     let on = i == tgt_tonic && ok.from.is_some()
                     button(mut v, "k", name, if ok.from.is_none() { .Off } else if on { .On } else { .Plain }, 38.0, 22.0, false, Msg.OtherKey { action: .SetKey { tonic: i } })
                     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")

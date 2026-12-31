@@ -56,3 +56,93 @@ test('a 44.1 kHz song matches the 48 kHz mix within half a LU and fades at the r
   assert.ok(Math.abs(loudness(out.slice(6000)) - loudness(mix)) < 0.5)
   assert.ok(out.every((v, i) => !i || Math.abs(v - out[i - 1]) < 0.007))
 })
+
+test('an export plays at the same place and loudness as the mix, also in a quiet part, and ends where it ends', () => {
+  const rate = 48000
+  // Quiet for two seconds, then loud. The export is 6 dB louder, inverted so that one can tell them apart.
+  const mix = Float32Array.from({ length: 5 * rate }, (_, i) => (i < 2 * rate ? 0.02 : 0.3) * Math.sin(2 * Math.PI * 440 * i / rate))
+  const song = mix.subarray(0, 4 * rate).map((x) => -2 * x)
+  const monitor = new ReferenceMonitor(rate, { channels: [song], once: true })
+  const loudness = (side) => measureAudio({ blocks: [[side, side]] }, rate).lufs
+  const play = (from, to, hearing) => {
+    monitor.select({ hearing, band: 0, delay: 0 })
+    const out = mix.slice(from * rate, to * rate), right = out.slice()
+    for (let i = 0; i < out.length; i += 128) monitor.apply(out.subarray(i, i + 128), right.subarray(i, i + 128), from + i / rate, true)
+    return out.subarray(rate / 5)
+  }
+  for (const [from, to] of [[0, 1], [2, 3]]) {
+    const before = play(from, to, false)
+    const after = play(to, to + 1, true)
+    assert.ok(Math.abs(loudness(before) - loudness(after)) < 0.5)
+    // Sample for sample the same place: only the sign differs.
+    assert.ok(after.every((x, i) => Math.abs(x + mix[(to + 0.2) * rate + i]) < 0.01))
+  }
+  assert.ok(play(4, 5, true).every((x) => x === 0))
+})
+
+function withExports({ random, tempo } = {}) {
+  const states = [], sent = []
+  let rows = [{ id: 'new', name: 'Song', date: 2e12, file: 'new' }, { id: 'old', name: 'Song', date: 1e12, file: 'old', tempo: '120' }]
+  const library = createReferences({
+    store: async () => [{ file: { name: 'Own' }, profile: [0, 0, 0, 0, -9], seconds: 4 }],
+    kept: { list: () => rows, tempo, remove: async (id) => { rows = rows.filter((x) => x.id !== id) } },
+    decode: async () => ({ rate: 8000, channels: [new Float32Array(8)] }),
+    position: () => 1, random,
+    show: (state) => states.push(state),
+    monitor: (settings) => sent.push(settings),
+  })
+  return { library, states, sent }
+}
+
+test('exports of the open song come after the own songs, switch with one key and can be removed', async () => {
+  const { library, states, sent } = withExports()
+  await library.perform(0)
+  assert.equal(states.at(-1).exports, 2)
+  assert.match(states.at(-1).names[1], /^Song, .*2033/)
+  await library.perform(22)
+  await library.perform(2)
+  assert.deepEqual([sent.at(-1).once, sent.at(-1).hearing, states.at(-1).hearing], [true, true, true])
+  await library.perform(8)
+  assert.deepEqual([states.at(-1).names.length, states.at(-1).exports, sent.at(-1)], [2, 1, null])
+  library.reset()
+  assert.equal(states.at(-1).exports, 0)
+})
+
+test('an export made at another tempo is marked, and one of which that is not known is not', async () => {
+  let tempo = '120'
+  const { library, states } = withExports({ tempo: () => tempo })
+  await library.perform(0)
+  assert.ok(!states.at(-1).names.some((name) => name.includes('tempo')))
+  tempo = '96'
+  await library.perform(0)
+  assert.deepEqual(states.at(-1).names.map((name) => name.endsWith(', at another tempo')), [false, false, true])
+})
+
+test('a blind test reports the same whichever side is the export, and tells after five choices', async () => {
+  const runs = []
+  for (const value of [0.1, 0.9]) {
+    const { library, states, sent } = withExports({ random: () => value })
+    await library.perform(0)
+    await library.perform(21)
+    const from = states.length
+    await library.perform(40)
+    const first = sent.at(-1).hearing
+    await library.perform(2)
+    assert.equal(sent.at(-1).hearing, !first)
+    await library.perform(41)
+    assert.equal(sent.at(-1).hearing, first)
+    for (let i = 0; i < 4; i++) await library.perform(43)
+    runs.push({ first, secret: JSON.stringify(states.slice(from)) })
+    await library.perform(43)
+    const end = states.at(-1)
+    assert.equal(end.blind, 'end')
+    assert.equal(end.rounds.length, 5)
+    assert.match(end.rounds[0], first ? /the export/ : /the mix now/)
+    assert.match(end.note, first ? /export better 5 times/ : /mix now better 5 times/)
+    assert.equal(sent.at(-1).hearing, false)
+    await library.perform(45)
+    assert.equal(states.at(-1).blind, undefined)
+  }
+  assert.notEqual(runs[0].first, runs[1].first)
+  assert.equal(runs[0].secret, runs[1].secret)
+})

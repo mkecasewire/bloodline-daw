@@ -1,0 +1,72 @@
+/// Grace notes, ornaments and jumps in made-up tunes.
+namespace abc
+
+priv fn near(x: f64) -> str {
+    let n = std.f64.round(x * 100.0).to_i64()
+    if n % 100 == 0 { "${n / 100}" } else { "${n.to_f64() / 100.0}" }
+}
+
+// The notes as "start+length:pitch", in hundredths of a beat.
+priv fn shown(t: Tune) -> str {
+    std.text.join(["${near(n.start)}+${near(n.length)}:${n.pitch}" for n in t.song.tracks[0].notes], " ")
+}
+
+priv fn row(t: Tune) -> str { std.text.join(["$p" for p in pitches(t)], " ") }
+
+priv fn quarters(bpm: u64, music: str) -> Tune fails { Refused } { one("X:1\nM:4/4\nL:1/4\nQ:1/4=$bpm\nK:G\n$music\n")? }
+
+test "grace notes at 60 and 180, at the very start of a tune" {
+    let slow = quarters(60, "{/ga}GABc|{d}[Gd]4|")?
+    assert shown(slow) == "0+0.07:79 0.07+0.07:81 0.14+0.86:67 1+1:69 2+1:71 3+1:72 4+0.07:74 4.07+3.93:67 4.07+3.93:74"
+    assert slow.left_out.is_empty() && slow.ornaments == 2 && slow.end == 8.0
+    assert shown(quarters(180, "{/ga}GABc|")?) == "0+0.21:79 0.21+0.21:81 0.42+0.58:67 1+1:69 2+1:71 3+1:72"
+    // A long one takes half. A bar line, a chord name and broken rhythm may stand between or behind.
+    assert shown(quarters(60, "{f2}|\"D\"G>A B2|")?) == "0+0.75:78 0.75+0.75:67 1.5+0.5:69 2+2:71"
+}
+
+test "ornaments at 60 and 180 with the signs of the key and the bar" {
+    // F is sharp in G, but not after its natural sign, up to the bar line.
+    assert pitches(quarters(60, "PE =F PE2|PE4|")?) == [64, 66, 64, 65, 64, 65, 64, 64, 66, 64]
+    assert pitches(quarters(60, "TG4|")?).len() == 49 && pitches(quarters(180, "TG4|")?).len() == 15
+    let roll = "X:1\nM:6/8\nL:1/8\nK:G\nQ:3/8"
+    for (bpm, count) in [(60u64, 5u64), (180, 4)] { assert pitches(one("$roll=$bpm\n~G3 G3|\n")?).len() == count + 1 }
+    assert pitches(one("$roll=60\n~G3 G3|\n")?) == [67, 69, 67, 66, 67, 67]
+    for (sign, notes) in [("!turn!", "69 67 66 67"), ("!invertedturn!", "66 67 69 67"), ("M", "67 66 67"), ("!slide!", "65 66 67"), ("!//!", "67 67 67 67"), ("!///!", "67 67 67 67")] {
+        assert row(quarters(180, "${sign}G|")?) == notes
+        if sign != "!///!" { assert row(quarters(60, "${sign}G|")?) == notes }
+    }
+    // The highest note of a chord is trilled, a line of notes with one sign, and a tie goes on from the last note.
+    assert shown(quarters(180, "M[GB]-[GB]|")?) == "2+2:67 2+0.24:71 2.24+0.24:69 2.48+1.52:71"
+    assert pitches(quarters(180, "!trill(!GA!trill)!B|")?) == [67, 69, 67, 69, 71, 69, 71]
+}
+
+test "a tune can give a letter another meaning, and without the ornaments it is as it was" {
+    let own = quarters(60, "U:T=!uppermordent!\nU:u=!upbow!\nTG uA|")?
+    assert pitches(own) == [67, 69, 67, 69] && own.left_out == ["1 ornament or other sign"]
+    let plain = open(std.bytes.of_str("X:1\nL:1/4\nK:G\n{ga}G ~A TB {c}d|\n"))?.read_plain(0)?
+    assert pitches(plain) == [67, 69, 71, 74] && plain.ornaments == 4
+    assert plain.left_out == ["2 groups of grace notes", "2 ornaments and other signs"]
+    let rest = quarters(60, "G {a}z B {d}Z|c4|")?
+    assert pitches(rest) == [67, 71, 72] && rest.left_out == ["2 groups of grace notes"]
+    // Nothing is behind them.
+    assert quarters(60, "G {a}z T|")?.left_out == ["1 group of grace notes", "1 ornament or other sign"]
+}
+
+test "jumps back to the start and to a sign, to the Fine and the coda" {
+    for (music, order) in [
+        ("C|D!fine!|E|F!D.C.alfine!|", "CDEFCD"), ("C|!fine!D|E|F|!D.C.!|", "CDEFCD"), ("C|SD|E|F!D.S.!|", "CDEFDEF")
+        ("C|D!coda!|E!D.C.alcoda!|!coda!F|G|", "CDECDFG"), ("C|SD|O E|F!D.S.alcoda!|OG|", "CDEFDG")
+        ("|:C|1 D:|2 E|]F!D.C.!|", "CDCEFCEF"), ("|:C|D:|E!D.C.alfine!|", "CDCDE"), ("C|D!D.S.!|E|", "CDE")
+        // A second jump on the way.
+        ("C|SD|E!D.S.!|F|G!D.C.!|", "CDEDEFGCDEFG"), ("C|SD!fine!|O E|F!D.S.alcoda!|OG!D.C.alfine!|", "CDEFDGCD")
+    ] { assert played(music)? == order }
+    assert one("X:1\nM:1/4\nL:1/4\nK:C\nC!fine!|D!D.C.!|\n")?.left_out.is_empty()
+    assert one("X:1\nM:1/4\nL:1/4\nK:C\nC|D!D.S.!|\n")?.left_out == ["1 sign for a jump"]
+}
+
+test "more notes than a tune can have stay plain" {
+    let music = ""
+    for _ in 0..400u64 { music.push("!trill(! C256 ") }
+    let t = one("X:1\nL:1/4\nQ:1/4=1\nK:C\n$music|\n")?
+    assert t.song.tracks[0].notes.len() <= MAX_NOTES && !t.left_out.is_empty()
+}

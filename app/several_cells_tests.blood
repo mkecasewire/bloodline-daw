@@ -1,0 +1,362 @@
+/// Several cells of the launcher at once, the number keys beyond the first ten rows, and R in a column.
+namespace app
+
+priv const SHIFTED: u32 = 2
+priv const BOTH: u32 = 3
+priv const CELL_UP: f64 = 63232.0
+priv const CELL_DOWN: f64 = 63233.0
+priv const CELL_LEFT: f64 = 63234.0
+priv const CELL_RIGHT: f64 = 63235.0
+
+// Three tracks with a synth and `rows` rows, with a cell of one C4 in each place, and the launcher open.
+priv fn full_grid(rows: u64) -> Rig {
+    let r = Rig.empty()
+    for name in ["A", "B", "C"] {
+        let track = r.m.song.add_track(name) ?? 0
+        assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    }
+    for i in 0..rows {
+        let row = r.m.song.add_row("Row ${i + 1}") ?? 0
+        for col in 0..3u64 { assert r.m.song.set_cell_notes(row, track_id(r, col), "c$i$col", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }]).is_some() }
+    }
+    r.redraw()
+    r.key(0, G_KEY)
+    r
+}
+
+// The pitches of all cells, row by row; 0 for an empty place.
+priv fn keys_of_cells(r: Rig) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for row in r.m.song.project().rows { for t in r.m.song.project().tracks {
+        let id = r.m.clip_at(.Some(Place { row: row.id, track: t.id })) ?? 0
+        out.push(if r.m.song.clip_notes(id) is .Some(xs) { xs[0].pitch } else { 0 })
+    } }
+    out
+}
+
+priv fn click_cell(mut r: Rig, mods: u32, row: f64, col: f64) { r.click(mods, body(row, col).0, body(row, col).1) }
+
+test "transposing nine cells chosen with Shift+click is one step to undo" {
+    let r = full_grid(4)
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 2.0, 2.0)
+    assert r.m.chosen_clips().len() == 9
+    let before = r.m.song.save()
+    r.key(0, 13.0)
+    r.click_on(0, "A semitone higher")
+    r.click_on(0, "A semitone higher")
+    assert r.m.song.save() == before
+    r.click_on(0, "Transpose")
+    assert keys_of_cells(r) == [62, 62, 62, 62, 62, 62, 62, 62, 62, 60, 60, 60]
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.m.chosen_clips().len() == 9
+}
+
+test "transposing leaves drums and recordings on Tape alone, unless there are only drums" {
+    let r = full_grid(1)
+    assert r.m.song.set_instrument(track_id(r, 1), catalog.DRUMS).is_some()
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("tape", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.song.set_cell_sample(row_id(r, 0), track_id(r, 2), id).is_some()
+    assert r.m.song.set_cell_mode(row_id(r, 0), track_id(r, 2), session.STRETCH_TAPE)
+    r.redraw()
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 0.0, 2.0)
+    r.m.set_knob(.Cell { row: row_id(r, 0), track: track_id(r, 2) }, 0.5)
+    assert r.m.song.undo() && r.m.song.redo()
+    r.m.launcher_act(.Transpose { by: 3 })
+    assert keys_of_cells(r) == [63, 60, 0] && r.m.notice.contains("drums") && r.m.notice.contains("Tape")
+    assert r.m.song.cell(row_id(r, 0), track_id(r, 2)) is .Some(c) && c.clip is .Some(x) && x.pitch == 0.0 && x.gain == 0.5
+    click_cell(mut r, 0, 0.0, 1.0)
+    r.m.launcher_act(.Transpose { by: 1 })
+    assert keys_of_cells(r) == [63, 61, 0]
+}
+
+test "keys and Ctrl+click choose cells, and Escape or an arrow lets go of them" {
+    let r = full_grid(3)
+    click_cell(mut r, 0, 0.0, 0.0)
+    r.key(SHIFTED, CELL_RIGHT)
+    r.key(BOTH, CELL_DOWN)
+    assert r.m.chosen_clips().len() == 4 && launches(mut r).is_empty()
+    r.key(BOTH, CELL_UP)
+    r.key(SHIFTED, CELL_LEFT)
+    assert !r.m.launch.grid.several() && r.m.chosen_clips().len() == 1
+    click_cell(mut r, CTRL, 2.0, 2.0)
+    click_cell(mut r, CTRL, 1.0, 1.0)
+    assert r.m.chosen_clips().len() == 3
+    click_cell(mut r, CTRL, 1.0, 1.0)
+    assert r.m.chosen_clips().len() == 2
+    r.key(0, 27.0)
+    assert r.m.chosen_clips().len() == 1 && r.m.launch.open
+    r.key(BOTH, CELL_UP)
+    assert r.m.chosen_clips().len() == 2
+    // Shift with Up or Down still launches the row there.
+    r.key(SHIFTED, CELL_DOWN)
+    assert launches(mut r).starts_with("1 ") && r.m.chosen_clips().len() == 1
+}
+
+test "length, playing once, colour and what follows change all chosen cells, each in one step" {
+    let r = full_grid(2)
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 1.0)
+    for (name, act) in [("bars", LauncherAct.Bars { bars: 2 }), ("once", .Once { on: true }), ("follows", .Follow { act: .First { step: session.STOP } }), ("starts", .Follow { act: .Start { settings: session.CellLaunch { mode: 2 } } }), ("colour", .Toggle)] {
+        let before = r.m.song.save()
+        if name == "colour" { r.m.colour_clips(.Some(4)) } else { r.m.launcher_act(act) }
+        let changed = 0u64
+        for c in r.m.song.project().cells {
+            let .Some(x) = c.clip else { continue }
+            if match name { "bars" => x.dur == 8.0, "once" => x.once, "follows" => x.then is .Some(t) && t.first == session.STOP, "starts" => x.launch is .Some(l) && l.mode == 2, _ => x.colour == .Some(4u32) } { changed += 1 }
+        }
+        assert "$name $changed" == "$name 4"
+        assert r.m.song.undo() && r.m.song.save() == before && r.m.song.redo()
+    }
+}
+
+test "a block of cells is copied with its Stops, gets new rows, asks before it replaces, and is cleared in one step" {
+    let r = full_grid(2)
+    assert r.m.song.set_cell_stop(row_id(r, 0), track_id(r, 1)) && r.m.song.clear_cell(row_id(r, 1), track_id(r, 0))
+    r.redraw()
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 1.0)
+    r.key(CTRL, 99.0)
+    // One row down it would cover a cell of its own, so the copies must be of the cells as they were.
+    click_cell(mut r, 0, 1.0, 0.0)
+    let before = r.m.song.save()
+    r.key(CTRL, 118.0)
+    assert r.m.menu is .ReplaceCell && r.m.song.save() == before
+    r.click_on(0, "Replace")
+    assert cells(r) == "Row 1/A:c00 Row 1/B:stop Row 1/C:c02 Row 2/A:c00 Row 2/B:stop Row 2/C:c12 Row 3/B:c11"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    click_cell(mut r, 0, 0.0, 2.0)
+    r.key(CTRL, 118.0)
+    assert r.m.song.save() == before && r.m.notice.contains("not enough tracks")
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 2.0)
+    r.key(0, DELETE)
+    assert cells(r).is_empty()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "the menu for several cells offers what is for all of them" {
+    let r = full_grid(2)
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 2.0)
+    r.press(65536, body(0.0, 1.0).0, body(0.0, 1.0).1)
+    assert r.m.menu is .Cell && r.m.chosen_clips().len() == 6
+    r.redraw()
+    for e in entries(r.m) { if e.label == "Rename" || e.label == "Reverse" { assert !e.why.is_empty() } }
+    r.press_button("Octave up")
+    assert keys_of_cells(r) == [72, 72, 72, 72, 72, 72] && r.m.notes_h() == 0.0
+    // On a cell beside them the menu is for that one.
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 0.0, 1.0)
+    r.press(65536, body(1.0, 2.0).0, body(1.0, 2.0).1)
+    assert r.m.menu is .Cell && r.m.chosen_clips().len() == 1
+}
+
+test "Shift with the page keys moves the number keys by ten rows, and the rows show them" {
+    let r = full_grid(23)
+    let _ = launches(mut r)
+    let marks = [x.key.clone() for x in r.m.launch.grid.rows]
+    assert marks[0] == "1" && marks[9] == "0" && marks[10] == ""
+    r.key(SHIFTED, 63277.0)
+    let later = [x.key.clone() for x in r.m.launch.grid.rows]
+    assert later[0] == "" && later[10] == "1" && later[19] == "0"
+    let first = r.m.launch.grid.first_row
+    assert first <= 10 && first + r.m.launch.grid.visible_rows() >= 20 && r.m.notice.contains("11 to 20")
+    r.key(0, 50.0)
+    r.key(SHIFTED, 63277.0)
+    r.key(0, 51.0)
+    r.key(0, 52.0)
+    assert launches(mut r) == "1 ${row_id(r, 11)} 2 0, 1 ${row_id(r, 22)} 2 0"
+    r.key(SHIFTED, 63277.0)
+    assert r.m.launch.pad_row == 20 && r.m.notice.contains("no more rows")
+    r.key(SHIFTED, 63276.0)
+    r.key(SHIFTED, 63276.0)
+    assert r.m.launch.pad_row == 0
+    // After the rows are gone, the keys begin at the first one again.
+    r.m.launch.pad_row = 20
+    while r.m.song.project().rows.len() > 4 { assert r.m.song.delete_row(row_id(r, 4)) }
+    r.redraw()
+    r.key(0, 49.0)
+    assert launches(mut r) == "1 ${row_id(r, 0)} 2 0"
+}
+
+test "R in a column arms its track, and Ctrl keeps the others armed" {
+    let r = stage()
+    for (mods, col, a, b) in [(0u32, 0.0f64, true, false), (CTRL, 1.0, true, true), (0, 1.0, true, false)] {
+        r.redraw()
+        r.click(mods, FILES_W + GRID_LEFT + col * GRID_TRACK + 50.0, BAR_H + r.m.launcher_h() - 20.0)
+        assert r.m.is_armed(track_id(r, 0)) == a && r.m.is_armed(track_id(r, 1)) == b
+    }
+    r.redraw()
+    assert r.m.launch.grid.tracks[0].armed && !r.m.launch.grid.tracks[1].armed && r.m.launch.grid.cells[0].record is .Ready
+}
+
+// Six cells in the first two rows of `rows`, with nothing below them, all chosen.
+priv fn grid_of_six(rows: u64) -> Rig {
+    let r = full_grid(2)
+    for i in 2..rows { assert r.m.song.add_row("Row ${i + 1}").is_some() }
+    r.redraw()
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 2.0)
+    r
+}
+
+priv const SIX: str = "Row 1/A:c00 Row 1/B:c01 Row 1/C:c02 Row 2/A:c10 Row 2/B:c11 Row 2/C:c12"
+
+test "dragging moves six chosen cells together, or none if one does not fit" {
+    let r = grid_of_six(4)
+    let ids = r.m.chosen_clips()
+    let before = r.m.song.save()
+    // One track to the right, one to the left, and three rows down.
+    for (from, to, why) in [((0.0f64, 0.0f64), (0.0f64, 1.0f64), "tracks on the right"), ((0.0, 1.0), (2.0, 0.0), "tracks on the left"), ((0.0, 0.0), (3.0, 0.0), "rows below"), ((1.0, 0.0), (0.0, 0.0), "rows above")] {
+        for mods in [0u32, CTRL] {
+            r.drag(mods, body(from.0, from.1), body(to.0, to.1))
+            assert r.m.song.save() == before && r.m.notice.contains(why) && r.m.notice.contains(if mods == 0 { "nothing was moved" } else { "nothing was copied" })
+            assert r.m.chosen_clips() == ids && r.m.menu is .None
+        }
+    }
+    // One row down, half of them go where others of them were, which replaces nothing.
+    r.drag(0, body(0.0, 1.0), body(1.0, 1.0))
+    assert cells(r) == "Row 2/A:c00 Row 2/B:c01 Row 2/C:c02 Row 3/A:c10 Row 3/B:c11 Row 3/C:c12"
+    assert r.m.chosen_clips() == ids && r.m.menu is .None
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && cells(r) == SIX
+}
+
+test "dragged cells ask before they replace others, and Ctrl copies them with their Stops" {
+    let r = grid_of_six(4)
+    assert r.m.song.set_cell_stop(row_id(r, 1), track_id(r, 1)) && r.m.song.set_cell_stop(row_id(r, 3), track_id(r, 2))
+    r.redraw()
+    let before = r.m.song.save()
+    r.drag(0, body(0.0, 0.0), body(2.0, 0.0))
+    assert r.m.menu is .ReplaceCell && r.m.song.save() == before
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+    r.drag(CTRL, body(0.0, 0.0), body(2.0, 0.0))
+    r.click_on(0, "Replace")
+    assert cells(r) == "Row 1/A:c00 Row 1/B:c01 Row 1/C:c02 Row 2/A:c10 Row 2/B:stop Row 2/C:c12 Row 3/A:c00 Row 3/B:c01 Row 3/C:c02 Row 4/A:c10 Row 4/B:stop Row 4/C:c12"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // A copy onto one of the chosen cells replaces that one, so it asks too.
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 1.0, 0.0)
+    r.drag(CTRL, body(0.0, 0.0), body(1.0, 0.0))
+    assert r.m.menu is .ReplaceCell && r.m.song.save() == before
+    r.key(0, 27.0)
+    // A cell that is not chosen moves alone.
+    r.drag(0, body(0.0, 2.0), body(2.0, 2.0))
+    assert cells(r).contains("Row 3/C:c02") && cells(r).contains("Row 1/A:c00") && !r.m.launch.grid.several()
+}
+
+// One row with three recordings of 4, 4 and 2 beats, at different volumes, all chosen.
+priv fn three_sounds() -> Rig {
+    let r = Rig.empty()
+    let row = r.m.song.add_row("Row 1") ?? 0
+    for (name, frames, gain) in [("a", 16000u64, 1.0f64), ("b", 16000, 0.5), ("c", 8000, 0.25)] {
+        let track = r.m.song.add_track(name) ?? 0
+        let data: Vec<f32> = [0.5f32 for _ in 0..frames]
+        let id = r.m.song.begin_sample(name, 8000.0, 1, frames) ?? 0
+        assert r.m.song.feed_sample(id, data, data) && r.m.song.set_cell_sample(row, track, id).is_some() && r.m.song.set_cell_gain(row, track, gain)
+    }
+    r.redraw()
+    r.key(0, G_KEY)
+    click_cell(mut r, 0, 0.0, 0.0)
+    click_cell(mut r, SHIFTED, 0.0, 2.0)
+    r
+}
+
+priv fn volumes(r: Rig) -> str { std.text.join([gain_text(x.gain) for c in r.m.song.project().cells if c.clip is .Some(x)], ", ") }
+
+test "the volume of three different cells moves by 2 dB, and stops where the loudest one is at the top" {
+    let r = three_sounds()
+    let before = r.m.song.save()
+    assert volumes(r) == "0.0 dB, −6.0 dB, −12.0 dB"
+    r.key(0, 13.0)
+    let knob = Knob.Cell { row: row_id(r, 0), track: track_id(r, 0) }
+    r.m.set_knob(knob, std.f64.pow(10.0, 2.0 / 20.0))
+    assert volumes(r) == "2.0 dB, −4.0 dB, −10.0 dB"
+    assert r.m.song.undo() && r.m.song.save() == before
+    // The slider, dragged down and further up than the loudest cell can go.
+    let (x, y, w, h) = r.control("Volume of the cells with recordings")
+    r.drag(0, (x + w * 0.5, y + h - 4.0), (x + w * 0.4, y + h - 4.0))
+    let now = [c.gain for y in r.m.song.project().cells if y.clip is .Some(c)]
+    assert now[0] < 1.0 && std.f64.abs(now[1] / now[0] - 0.5) < 0.000001 && std.f64.abs(now[2] / now[0] - 0.25) < 0.000001
+    assert r.m.song.undo() && r.m.song.save() == before
+    r.m.set_knob(Knob.Cell { row: row_id(r, 0), track: track_id(r, 1) }, session.MAX_GAIN)
+    assert volumes(r) == "12.0 dB, 6.0 dB, 0.0 dB"
+}
+
+test "a typed length, start and tempo hold for all chosen cells or for none, and a box says that they differ" {
+    let r = three_sounds()
+    let before = r.m.song.save()
+    r.key(0, 13.0)
+    assert r.m.cells_text(.Length) == DIFFERENT && r.m.cells_text(.Start) == "1.1.1" && r.m.cells_text(.Tempo) == "Off"
+    // Leaving the box as it is changes nothing.
+    r.click_on(0, "Length")
+    assert r.m.edit is .Some(e) && e.field.value.is_empty()
+    r.key(0, 13.0)
+    assert r.m.song.save() == before
+    // One of them has only two beats.
+    type_value(mut r, "Length", "1.0.0")
+    assert r.m.song.save() == before && r.m.notice.contains("c cannot have that length")
+    type_value(mut r, "Length", "0.1.0")
+    assert r.m.cells_text(.Length) == "0.1.0"
+    type_value(mut r, "Start", "1.2.1")
+    assert r.m.cells_text(.Start) == "1.2.1" && r.m.cells_text(.Length) == "0.1.0"
+    let part = r.m.song.save()
+    type_value(mut r, "Start", "1.4.1")
+    assert r.m.song.save() == part && r.m.notice.contains("c ends before that")
+    type_value(mut r, "Clip tempo", "fast")
+    assert r.m.song.save() == part && !r.m.notice.is_empty()
+    type_value(mut r, "Clip tempo", "100")
+    assert r.m.song.project().cells.view_of().all({ c => c.clip is .Some(x) && x.tempo == 100.0 }) && r.m.menu is .CellDetails
+    for _ in 0..3 { assert r.m.song.undo() }
+    assert r.m.song.save() == before
+}
+
+// The middle of a cell's name, and its handle, with the high rows for fingers.
+priv fn finger_at(row: f64, col: f64) -> (f64, f64) { (FILES_W + GRID_LEFT + col * GRID_TRACK + 70.0, BAR_H + GRID_TOP + row * 60.0 + 30.0) }
+priv fn handle_at(row: f64, col: f64) -> (f64, f64) { (finger_at(row, col).0 + 45.0, finger_at(row, col).1) }
+priv fn hold_cell(mut r: Rig, row: f64, col: f64) { r.click(65536, finger_at(row, col).0, finger_at(row, col).1) }
+priv fn tap_cell(mut r: Rig, row: f64, col: f64) { r.click(0, finger_at(row, col).0, finger_at(row, col).1) }
+
+test "a held finger chooses a cell, taps add others, and the handle of one moves them all" {
+    let r = full_grid(2)
+    assert r.m.song.add_row("Row 3").is_some() && r.m.song.clear_cell(row_id(r, 1), track_id(r, 0)) && r.m.song.clear_cell(row_id(r, 1), track_id(r, 2))
+    r.m.launch.grid.touch = true
+    r.m.fingers.now = true
+    r.redraw()
+    hold_cell(mut r, 0.0, 0.0)
+    assert r.m.menu is .None && r.m.launch.grid.adds() && status_text(r.m).contains("1 cell chosen")
+    tap_cell(mut r, 0.0, 1.0)
+    tap_cell(mut r, 1.0, 1.0)
+    assert r.m.chosen_clips().len() == 3
+    tap_cell(mut r, 0.0, 1.0)
+    assert r.m.chosen_clips().len() == 2 && status_text(r.m).contains("2 cells chosen")
+    // Held again, a chosen one has the menu for all of them.
+    hold_cell(mut r, 0.0, 0.0)
+    assert r.m.menu is .Cell && r.m.chosen_clips().len() == 2
+    r.key(0, 27.0)
+    r.redraw()
+    let (x, y) = handle_at(0.0, 0.0)
+    assert r.m.zone(x, y) == ZONE_HOLD
+    r.drag(0, (x, y), finger_at(1.0, 0.0))
+    assert cells(r) == "Row 1/B:c01 Row 1/C:c02 Row 2/A:c00 Row 3/B:c11"
+    // A tap on an empty place ends it, and the next tap chooses one cell. There, a held finger opens the menu.
+    tap_cell(mut r, 1.0, 2.0)
+    assert !r.m.launch.grid.adds()
+    tap_cell(mut r, 0.0, 1.0)
+    assert r.m.chosen_clips().len() == 1 && !r.m.launch.grid.adds()
+    hold_cell(mut r, 1.0, 2.0)
+    assert r.m.menu is .Cell
+    r.key(0, 27.0)
+    // The right button of a mouse opens it everywhere.
+    r.m.fingers.now = false
+    hold_cell(mut r, 0.0, 1.0)
+    assert r.m.menu is .Cell && !r.m.launch.grid.adds()
+}

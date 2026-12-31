@@ -110,6 +110,8 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Fast** and **Slow** switch it. **Spin time** sets how long the change takes, and the picture turns
   at the speed it has reached. Try **Soft reed** and **Spinning brass**, then **Gospel shout**,
   **Reggae bubble** and **Great church organ**.
+- **Piano** is an upright or a grand made by calculation, with its pedals, its lid and its mechanics. Begin with **Concert grand**, **Old
+  upright** or **Felt upright**. See [Each instrument in detail](each-instrument.md).
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. The pictures show the hammer, the pickup and the wave
   they make. **Tremolo depth** adds a pulse. Compare **Felt hammers** and **Bell attack**, or
@@ -122,6 +124,7 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
 - **Kick maker** draws a kick from two curves and a click. See [Drums](drums.md).
 - **Accordion** plays free reeds, including harmonica and melodica.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
+- **Drip Synth** has 377 small sounds in seven groups, with chords and an arpeggiator.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
 - **Four sounds** puts a sound in each corner of a square and lets a point wander between them.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips.
@@ -189,7 +192,7 @@ Press **Add a layer** in the instrument panel, choose a second instrument, and b
 stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
 
 A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
-choose **Sound and layers**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+choose **Sound and layers › Notes from…**. Notes that you draw on a layer play besides those it takes.
 
 - **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
   split the keyboard between two sounds.
@@ -239,9 +242,9 @@ Knobs that you automate, slides from note to note and drums that cut each other 
 Drop an `.sf2` or `.sf3` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
 piano, strings or a drum kit. The panel shows which keys play which recordings. See [SF2 and SFZ instruments](soundfonts.md).
 
-## Use a VST3 instrument
+## Use a VST3 or CLAP instrument
 
-Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
+Choose **Plugin…** in the list of kinds to play notes through a plugin on
 your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Remove the instrument

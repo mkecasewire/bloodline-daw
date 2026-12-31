@@ -93,3 +93,45 @@ test "a loop that follows the tempo is written into a slide as whole clips on it
         assert (clips[i].start - beat).abs() < 1e-9 && (clips[i].end(bpm) - std.f64.min(17.0, beat + 4.0)).abs() < 1e-6 && clips[i].offset == 1.0
     }
 }
+
+test "a loop that already ran goes on from its place, and its next rounds begin where they were heard" {
+    let s = fixture()
+    // Half a second of its two is over at beat 1.
+    let .Some(made) = s.capture([Played { into: 0.5, ..played(1, 1.0, 6.0, looped(2.0, false)) }, Played { into: 1.5, ..played(2, 0.0, 4.0, looped(2.0, true)) }]) else { fail NotFound {} }
+    assert beats(s, 1) == "1.0-2.5 2.5-4.5 4.5-6.0" && beats(s, 2) == "0.0-0.5"
+    let .Some(first) = s.clip(made[0]) else { fail NotFound {} }
+    let .Some(next) = s.clip(made[1]) else { fail NotFound {} }
+    assert (first.offset, next.offset) == (1.5, 1.0)
+    let before = s.project().to_owned()
+    assert s.capture([Played { into: 2.0, ..played(1, 1.0, 6.0, looped(2.0, false)) }]).is_none() && s.project() == before
+}
+
+test "the tempos of rows are written where they were heard, and the song's own goes on after them" {
+    let s = fixture()
+    assert s.set_tempo(6.0, 90.0, false)
+    assert s.capture_tempo([PlayedTempo { from: 2.0, to: 4.0, bpm: 120.0 }, PlayedTempo { from: 4.0, to: 8.0, bpm: 150.0 }])
+    assert [(p.beat, p.bpm) for p in s.project().bpm.points()] == [(0.0, 60.0), (2.0, 120.0), (4.0, 150.0), (8.0, 90.0)]
+    let before = s.project().to_owned()
+    for bad in [PlayedTempo { from: 4.0, to: 4.0, bpm: 100.0 }, PlayedTempo { from: 0.0, to: 4.0, bpm: std.f64.NAN }, PlayedTempo { from: -1.0, to: 4.0, bpm: 100.0 }] {
+        assert !s.capture_tempo([bad]) && s.project() == before
+    }
+}
+
+priv fn struck(start: f64, pitch: i32) -> notes.Note { notes.Note { start, length: 0.5, pitch, velocity: 0.7 } }
+
+test "notes played over captured rounds join only those, and elsewhere they get a clip of whole bars" {
+    let s = fixture()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let row = s.add_row("A") ?? 0
+    let id = s.set_cell_notes(row, 1, "Bass", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 36, velocity: 0.8 }]) ?? 0
+    let clip = if s.cell_of(id) is .Some(c) { c.clip.clone() } else { Option.None<CellClip> }
+    assert s.capture([played(1, 0.0, 8.0, move clip)]) is .Some(made) && made.len() == 2
+    // In the first round, a little early for the second, and after both.
+    let .Some(changed) = s.add_played(1, [struck(1.0, 60), struck(3.95, 62), struck(9.5, 64)]) else { fail NotFound {} }
+    assert changed.len() == 3 && beats(s, 1) == "0.0-4.0 4.0-8.0 8.0-12.0"
+    let heard: Vec<(f64, i32)> = []
+    for c in s.project().clips { if s.clip_notes(c.id) is .Some(xs) { for n in xs { heard.push((c.start + n.start, n.pitch)) } } }
+    heard.sort_by { a, b => a.0.cmp(b.0) }
+    assert heard.len() == 5 && [x.0 for x in heard if x.1 >= 60] == [1.0, 4.0, 9.5]
+    assert s.add_played(2, [struck(1.0, 60)]).is_none() && s.add_played(1, [struck(std.f64.NAN, 60)]).is_none()
+}

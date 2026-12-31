@@ -1,5 +1,6 @@
 // Lines up recordings of the same moment away from the page.
 import { instantiate, lend } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const empty = new Float32Array(0)
 
@@ -50,7 +51,7 @@ export function lineUpPair(x, ref, target) {
 }
 
 async function load(url) {
-  const response = await fetch(url ?? new URL('./align.wasm', import.meta.url))
+  const response = await fetchPart(url ?? new URL('./align.wasm', import.meta.url))
   if (!response.ok) throw Error(`align.wasm could not be loaded (${response.status})`)
   return instantiate(await WebAssembly.compile(await response.arrayBuffer()))
 }

@@ -3,6 +3,7 @@
 import { VOICE, join, openStretch } from './stretch-loop.js'
 import { clipTime } from './harmonies.js'
 import { breathe, instantiate, lend, pull } from './wasm.js'
+import { fetchPart, workerFault } from './late.js'
 
 const NONE = new Float32Array(0)
 /** Seconds of the blend between a word and the pause beside it, and where a pause is cut. */
@@ -118,8 +119,23 @@ export function moveWords(module, { rate, channels }, rows) {
   return { rate, channels: out, before: (0 - begin) / rate, after: (end - channels[0].length) / rate }
 }
 
-/** One double in time with the lead: its recording, or none if nothing moves, and what `app_words_found` takes. */
-export function matchDouble({ align, stretch }, double, { amount, found }) {
+/** Where a second of the clip goes on its way. Beside a word it keeps its distance to that, as the sound of a pause does in `moveWords`. */
+export function placeOf(rows, second) {
+  let i = Math.max(0, Math.min(rows.length - 2, rows.findLastIndex(({ from }) => from <= second)))
+  let end = i + 1
+  if (rows[i].kind === 1) {
+    while (rows[i - 1]?.kind === 1) i--
+    while (rows[end].kind === 1 && end < rows.length - 1) end++
+    const [a, b] = [rows[i], rows[end]]
+    const half = Math.min(b.from - a.from, b.to - a.to) / 2
+    return second - a.from < b.from - second ? a.to + Math.min(half, second - a.from) : b.to - Math.min(half, b.from - second)
+  }
+  const [a, b] = [rows[i], rows[end]]
+  return b.from > a.from ? a.to + (b.to - a.to) * (second - a.from) / (b.from - a.from) : a.to
+}
+
+/** One double in time with the lead: its recording, or none if nothing moves, and what `app_words_found` takes. `points` are those of its level line. */
+export function matchDouble({ align, stretch }, double, { amount, found, points = [] }) {
   const { rows, furthest } = found.length ? wordsWay(align, found, amount, double.times) : { rows: [], furthest: 0 }
   const others = []
   for (let i = 0; i < rows.length - 1; i++) {
@@ -130,9 +146,61 @@ export function matchDouble({ align, stretch }, double, { amount, found }) {
     others.push(rows[i + 1].from)
   }
   // Less than a millisecond is no difference.
-  if (furthest < 0.001) return { numbers: [0, 0, 0, ...others] }
+  if (furthest < 0.001) return { numbers: [0, 0, 0, ...points, ...others] }
   const made = moveWords(stretch, double, rows)
-  return { channels: made.channels, numbers: [made.before, made.after, furthest, ...others] }
+  const placed = points.map((second) => Math.max(0, placeOf(rows, second) + made.before))
+  return { channels: made.channels, numbers: [made.before, made.after, furthest, ...placed, ...others] }
+}
+
+/**
+ * The clips of a lead as one, in the order of the song. A gap becomes silence, of which only a second is kept. Where two overlap, the
+ * earlier one plays to its end.
+ */
+export function joinLead(clips) {
+  if (clips.length === 1) return clips[0]
+  const { rate } = clips[0]
+  const parts = []
+  const times = []
+  let frames = 0
+  const silence = (count) => { parts.push(new Float32Array(count)); frames += count }
+  for (const clip of clips) {
+    const before = times.at(-2)
+    let from = clip.times[0]
+    let skip = 0
+    if (before !== undefined && from > before + 0.001) {
+      const half = Math.round(Math.min(0.5, (from - before) / 2) * rate)
+      silence(half)
+      if (from - before > 1) times.push(before + half / rate, frames / rate, from - half / rate, frames / rate + 0.001)
+      silence(half + 1 + Math.ceil(0.001 * rate))
+    } else if (before !== undefined) {
+      from = before
+      // The place in the clip where the one before it ends.
+      const k = clip.times.findIndex((t, i) => i % 2 === 0 && t > from)
+      if (k < 0) continue
+      if (k) {
+        const [t, at, next, there] = clip.times.slice(k - 2, k + 2)
+        skip = at + (there - at) * (from - t) / (next - t)
+      }
+    }
+    const start = frames / rate
+    const [left, right = left] = clip.channels
+    const first = skip * clip.rate
+    const step = clip.rate / rate
+    const part = Float32Array.from({ length: Math.max(1, Math.floor((left.length - first) / step)) }, (_, i) => {
+      const at = first + i * step
+      const k = Math.floor(at)
+      const mix = (n) => ((left[n] ?? 0) + (right[n] ?? 0)) / 2
+      return mix(k) + (at - k) * (mix(k + 1) - mix(k))
+    })
+    parts.push(part)
+    frames += part.length
+    if (from !== before) times.push(from, start)
+    for (let i = 0; i < clip.times.length; i += 2) if (clip.times[i] > (from === before ? from + 0.0015 : from)) times.push(clip.times[i], start + clip.times[i + 1] - skip)
+  }
+  const all = new Float32Array(frames)
+  let at = 0
+  for (const part of parts) { all.set(part, at); at += part.length }
+  return { rate, times, channels: [all] }
 }
 
 /** Makes the doubles that the panel asks for. A new request or `stop` drops the one before. */
@@ -177,11 +245,12 @@ export function createLineUpWords({ ui, store, importSample, report }) {
     if (open?.key === key) return
     open?.worker.terminate()
     open = undefined
-    const clips = await Promise.all([lead, ...doubles].map(read))
+    const clips = await Promise.all([...lead, ...doubles].map(read))
     if (job !== current) return
+    clips.unshift(joinLead(clips.splice(0, lead.length)))
     const worker = new Worker(new URL(import.meta.url), { type: 'module' })
     open = { key, worker, rates: clips.slice(1).map(({ rate }) => rate) }
-    worker.onerror = (event) => current && fail(current, Error(event.message || 'The timing could not be matched.'))
+    worker.onerror = (event) => current && fail(current, Error(workerFault(event)))
     worker.onmessage = ({ data }) => {
       const now = current
       if (now?.id !== data.id) return
@@ -219,7 +288,7 @@ export function createLineUpWords({ ui, store, importSample, report }) {
       await openClips(job, request)
       if (job !== current) return
       const { limit, amount, doubles } = request
-      open.worker.postMessage({ id: job.id, limit, amount, rooms: doubles.map(({ before, after }) => [limit, before, after]) })
+      open.worker.postMessage({ id: job.id, limit, amount, rooms: doubles.map(({ before, after }) => [limit, before, after]), points: doubles.map(({ points }) => points) })
     } catch (error) {
       fail(job, error)
     }
@@ -230,7 +299,7 @@ export function createLineUpWords({ ui, store, importSample, report }) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   const module = async (name) => {
-    const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+    const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
     if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status}).`)
     return new WebAssembly.Module(await response.arrayBuffer())
   }
@@ -241,7 +310,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
   // What was found with one limit.
   let known
 
-  async function make({ id, limit, amount, rooms }) {
+  async function make({ id, limit, amount, rooms, points }) {
     tools ??= { align: instantiate(await module('align')), stretch: await module('stretch') }
     if (known?.limit !== limit) known = { limit, found: [] }
     const [lead, ...doubles] = clips
@@ -252,7 +321,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
       if (id !== latest) return
       known.found[i] ??= compareWords(tools.align, lead, double, rooms[i])
       postMessage({ id, progress: (i + 0.5) / doubles.length })
-      made.push(matchDouble(tools, double, { amount, found: known.found[i] }))
+      made.push(matchDouble(tools, double, { amount, found: known.found[i], points: points[i] }))
       postMessage({ id, progress: (i + 1) / doubles.length })
     }
     postMessage({ id, made }, made.flatMap(({ channels = [] }) => channels.map((data) => data.buffer)))

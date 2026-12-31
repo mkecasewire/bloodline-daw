@@ -4,6 +4,7 @@ import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
+import { kWeighting } from './k-weighting.js'
 import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
@@ -123,9 +124,16 @@ function rangePlan(plan, endSec, endFrame, rate) {
   return { plan: placeLanes(out, (what, index) => (what === CLIP_LINE ? places.get(index) : index)), tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
+/** The options of `renderMix` for a whole song that has to end as its export does. `settings` are those of `app_export_settings`. */
+export const songSpan = ({ clips_end_s: clips, silent_s: silent }) =>
+  silent > 0 ? { endSec: silent, ringOut: false } : clips > 0 ? { leastSec: clips } : {}
+
+/** How much a file is turned down so that a mix with this peak does not clip, in dB, at most 0. */
+export const turnedDown = (peak = 0) => -20 * Math.log10(Math.max(1, peak))
+
 /**
  * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
- * What rings out goes on to the last sound, but at least to second `leastSec`.
+ * What rings out goes on to the last sound over `silence`, but at least to second `leastSec`.
  * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
@@ -135,6 +143,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
     endSec = songEnd,
     leastSec = endSec,
     ringOut = options.endSec === undefined && !options.foldTail,
+    silence = SILENCE,
     foldTail = false,
     maxFrames = MAX_WAV24_FRAMES,
     onProgress,
@@ -182,7 +191,7 @@ export async function renderMix(engine, plan, rate, options = {}) {
       for (let i = 0; i < kept; i++) {
         const level = Math.abs(data[i])
         peak = Math.max(peak, level)
-        if (ringOut && level > SILENCE) end = Math.max(end, length + i + 1)
+        if (ringOut && level > silence) end = Math.max(end, length + i + 1)
       }
     }
     blocks.push(block)
@@ -351,11 +360,14 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
   return { blocks, frames: outFrames, peak }
 }
 
-/** Brings a mix that was calculated at a finer rate down to `targetRate` with `convert/`. Its overtones above half of that are gone. With `loop` its ends stay neighbours. */
+/**
+ * Brings a mix to `targetRate` with `convert/`. Overtones above half of that are gone. With `loop` its ends stay neighbours. Resolves to
+ * nothing if `convert/` does not take these rates or lengths.
+ */
 export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { loop = false, onProgress, signal } = {}) {
   const handle = loop ? x.bl_resample_loop_open(sourceRate, targetRate, BigInt(mix.frames), BigInt(targetFrames))
     : x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), 2, 0)
-  if (!handle) throw Error(`The export cannot go from ${sourceRate} to ${targetRate} Hz`)
+  if (!handle) return
   const bytes = BLOCK * 4
   const memory = Array.from({ length: 4 }, () => alloc(x, bytes))
   const view = (i, length) => new Float32Array(x.memory.buffer, memory[i], length)
@@ -408,18 +420,26 @@ export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { 
 }
 
 /** A sample of one or two channels at another rate, made with `convert/`. */
-export async function sampleAtRate(x, { rate, channels }, targetRate) {
+export async function sampleAtRate(x, { rate, channels }, targetRate, signal) {
   const { length } = channels[0]
   const frames = Math.max(1, Math.round((length * targetRate) / rate))
-  const { blocks } = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames)
+  const made = await bringDown(x, { frames: length, blocks: [[channels[0], channels[1] ?? channels[0]]] }, rate, targetRate, frames, { signal })
+  if (!made) throw Error(`Sound cannot go from ${rate} to ${targetRate} Hz`)
   return {
     rate: targetRate,
     channels: channels.map((_, side) => {
       const whole = new Float32Array(frames)
-      blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
+      made.blocks.forEach((block, i) => whole.set(block[side], i * BLOCK))
       return whole
     }),
   }
+}
+
+/** `resampleChannels` with the filter of `convert/`, which is longer and quicker, where it takes these rates. `x` is an engine. */
+export async function convertChannels(x, channels, sourceRate, targetRate, signal) {
+  const taken = (rate) => rate >= 8000 && rate <= 192000
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE || !taken(sourceRate) || !taken(targetRate)) return resampleChannels(channels, sourceRate, targetRate)
+  return (await sampleAtRate(x, { rate: sourceRate, channels: channels.slice(0, 2) }, targetRate, signal)).channels
 }
 
 /** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
@@ -464,48 +484,6 @@ export function exportGain(peak, { format = 'wav', bits = 24, normalize = false,
   }
   if (holdsFloats(format, bits)) return 1
   return 1 / Math.max(1, peak)
-}
-
-/** ITU-R BS.1770-4 K-weighting biquad coefficients at any sample rate in 8000..=192000 Hz. */
-function kWeighting(rate) {
-  let s1
-  if (rate === 48000) {
-    s1 = { b0: 1.53512485958697, b1: -2.69169618940638, b2: 1.19839281085285, a1: -1.69065929318241, a2: 0.73248077421585 }
-  } else {
-    const f0 = 1681.974450955533
-    const q = 0.7071752369554196
-    const k = Math.tan((Math.PI * f0) / rate)
-    const vh = 10 ** (3.999843853973347 / 20)
-    const vb = vh ** 0.4996667741545416
-    const a0 = 1 + k / q + k * k
-    s1 = {
-      b0: (vh + (vb * k) / q + k * k) / a0,
-      b1: (2 * (k * k - vh)) / a0,
-      b2: (vh - (vb * k) / q + k * k) / a0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  let s2
-  if (rate === 48000) {
-    s2 = { b0: 1.0, b1: -2.0, b2: 1.0, a1: -1.99004745483398, a2: 0.99007225036621 }
-  } else {
-    const f0 = 38.13547087602444
-    const q = 0.5003270373238773
-    const kRef = Math.tan((Math.PI * f0) / 48000)
-    const a0Ref = 1 + kRef / q + kRef * kRef
-    const k = Math.tan((Math.PI * f0) / rate)
-    const a0 = 1 + k / q + k * k
-    const b0 = a0Ref / a0
-    s2 = {
-      b0,
-      b1: -2 * b0,
-      b2: b0,
-      a1: (2 * (k * k - 1)) / a0,
-      a2: (1 - k / q + k * k) / a0,
-    }
-  }
-  return { s1, s2 }
 }
 
 /** Measures output peak (linear and dBFS) and ITU-R BS.1770-4 integrated loudness (LUFS). */
@@ -832,10 +810,14 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
   }
 }
 
-/** Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. */
+/**
+ * Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. The words of the song may be
+ * long, and like the sheet of its details they are not a choice to remember.
+ */
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
-    storage?.setItem?.(PREFS_KEY, typeof json === 'string' ? json : new TextDecoder().decode(json))
+    const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
     return true
   } catch {
     return false
@@ -868,12 +850,16 @@ function pieceOf({ blocks, peak }, from, to) {
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  const whole = !piece && (settings.range ?? 'song') === 'song'
   return {
-    ...(!piece && settings.episode && { episode: settings.episode }),
-    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
+    ...(!piece && (settings.episode ? { episode: settings.episode } : settings.number && { track: settings.number })),
+    // An ISRC stands for one recording of the whole song.
+    ...(whole && !settings.film && { isrc: settings.isrc, lyrics: settings.lyrics }),
+    composer: settings.composer, lyricist: settings.lyricist, genre: settings.genre, language: settings.language,
+    copyright: settings.copyright, explicit: settings.explicit,
+    ...(whole && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
-    composer: settings.composer, isrc: settings.isrc,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
   }
 }
@@ -980,7 +966,7 @@ export async function exportFiles({
         missing++
         continue
       }
-      const channels = resampleChannels(sample.channels, sample.rate, workRate)
+      const channels = await convertChannels(engine.x, sample.channels, sample.rate, workRate, signal)
       if (!engine.begin(id, channels.length, channels[0].length)) {
         throw Error(finer ? 'The project holds too much audio for a finer export. Turn Finer off.' : 'The project holds too much audio to export')
       }
@@ -1046,9 +1032,8 @@ export async function exportFiles({
         }
         const report = (p) => onProgress(0.5 + ((r + (i + p) / rendered.length) / rates.length) * 0.15, 'Resampling…')
         report(0)
-        made.push(finer
-          ? await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
-          : await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
+        made.push(await bringDown(engine.x, mix, workRate, rate, targetFrames, { loop: foldTail, onProgress: report, signal })
+          ?? await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
       const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)
@@ -1145,12 +1130,39 @@ function wavFormat(bytes) {
   return null
 }
 
+const AIFF_CODES = { NONE: 1, twos: 1, in24: 1, in32: 1, sowt: 1, fl32: 3, FL32: 3, fl64: 3, FL64: 3 }
+
+/** The same of an AIFF file. `swapped` tells that the first byte of a number is its highest. */
+function aiffFormat(bytes) {
+  const view = new DataView(bytes)
+  const word = (at) => (at + 4 <= bytes.byteLength ? String.fromCharCode(...new Uint8Array(bytes, at, 4)) : '')
+  const packed = word(8) === 'AIFC'
+  if (word(0) !== 'FORM' || (word(8) !== 'AIFF' && !packed)) return null
+  let [format, sound] = [null, null]
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const from = at + 8
+    const size = Math.min(view.getUint32(at + 4), bytes.byteLength - from)
+    if (word(at) === 'COMM' && size >= (packed ? 22 : 18)) {
+      const kind = packed ? word(from + 18) : 'NONE'
+      // The rate is a number of 80 bits: the power of two and its 64 digits.
+      const rate = Math.round(view.getUint32(from + 10) * 2 ** ((view.getUint16(from + 8) & 0x7fff) - 16383 - 31))
+      format = { channels: view.getUint16(from), rate, width: Math.ceil(view.getUint16(from + 6) / 8), code: AIFF_CODES[kind], swapped: kind !== 'sowt' }
+    }
+    if (word(at) === 'SSND' && size >= 8) {
+      const skip = 8 + view.getUint32(from)
+      if (skip <= size) sound = { from: from + skip, size: size - skip }
+    }
+    at = from + size + (size % 2)
+  }
+  return format && sound && { ...format, ...sound }
+}
+
 /**
- * Takes a WAV file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
+ * Takes a WAV or AIFF file with more than two channels apart into mono files, and passes any other file on as it is. Browsers
  * cannot be trusted with the former: Firefox makes noise of 24-bit 5.1, and WebKit can crash.
  */
 export async function* monoFiles(bytes) {
-  const { channels, rate, width, code, from, size } = wavFormat(bytes) ?? {}
+  const { channels, rate, width, code, from, size, swapped } = wavFormat(bytes) ?? aiffFormat(bytes) ?? {}
   if (!(channels > 2) || ![1, 2, 3, 4, 8].includes(width) || (code !== 1 && code !== 3)) return yield bytes
   const source = new Uint8Array(bytes)
   const frames = Math.floor(size / (channels * width))
@@ -1160,7 +1172,9 @@ export async function* monoFiles(bytes) {
     let to = HEADER_PCM_BYTES
     for (let frame = 0; frame < frames; frame++) {
       const at = from + (frame * channels + channel) * width
-      for (let i = 0; i < width; i++) file[to++] = source[at + i]
+      for (let i = 0; i < width; i++) file[to++] = source[swapped ? at + width - 1 - i : at + i]
+      // One byte goes from -128 to 127 in AIFF, and from 0 to 255 in WAV.
+      if (swapped !== undefined && width === 1) file[to - 1] ^= 0x80
       if (frame % FRAMES_PER_SLICE === FRAMES_PER_SLICE - 1) await breathe()
     }
     yield file.buffer

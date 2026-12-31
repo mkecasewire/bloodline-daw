@@ -128,6 +128,9 @@ const LOUD: [[f32; 8]; 11] = [
     [0.4, 0.6, 0.45, 0.4, 0.7, 0.45, 0.5, 0.45],
 ]
 
+/// The numbers of one table: two waves side by side, and their first again after the last.
+const ROW: u64 = TURN * 2 + 2
+
 /// What a line says about a layer.
 @derive(Copy)
 struct Layer {
@@ -154,15 +157,23 @@ pub struct Waves {
     layers: [Layer; 4] = [Layer {}; 4],
 }
 
-/// The tables. One is calculated when a note first needs it, because all at once would take longer than a block lasts.
+/// The tables. One takes about 0.1 ms. So those of a sound are made while it is loaded or, after a change of the sound while it
+/// plays, one in a block. A note that needs one before that still makes it.
 pub struct Tables {
     /// Which wave each table holds, or -1: the zones of the first layer, then those of the next.
     holds: [i32; 52] = [-1; 52],
     sr: f32 = 0.0,
     both: Vec<f32> = [],
+    /// How much sooner than the note each partial of `MODES` dies away.
+    quicker: [f32; 88] = [1.0; 88],
     /// The cosines and sines that `unfold` needs, step after step.
     turns: Vec<f32> = [],
+    /// How many have been calculated.
+    made: u64 = 0,
 }
+
+/// The zones in the order in which they are likely to be played.
+const LIKELY: [i32; 12] = [5, 4, 6, 3, 7, 2, 8, 1, 9, 0, 10, 11]
 
 /// One layer of a sounding voice.
 @derive(Copy)
@@ -432,8 +443,9 @@ fn unfold(turns: [f32], mut re: [f32; 2048], mut im: [f32; 2048]) {
 /// Gets room for the tables of all layers, still empty.
 fn Tables.init(mut t: Tables, sr: f32) {
     t.sr = sr
-    t.both = Vec.filled(LAYERS * ZONES.to_u64() * TURN * 2, 0.0)
+    t.both = Vec.filled(LAYERS * ZONES.to_u64() * ROW, 0.0)
     t.turns = Vec.filled(TURN * 2, 0.0)
+    for i in 0..88u64 { t.quicker[i] = std.f32.exp2(0.4 * std.f32.log2(std.f32.max(MODES[i / 8][i % 8], 0.5))) }
     let half = 1u64
     while half < TURN {
         for k in 0..half {
@@ -450,6 +462,7 @@ fn Tables.fill(mut t: Tables, layer: u64, wave: i32, zone: i32) {
     let place = layer * ZONES.to_u64() + zone.to_u64()
     if t.holds[place] == wave { return }
     t.holds[place] = wave
+    t.made += 1
     let from = ZONE_LOW + zone.to_f32() * 8.0
     let middle = 440.0 * std.f32.exp2((from + 4.0 - 69.0) / 12.0)
     let top = 440.0 * std.f32.exp2((from + 9.0 - 69.0) / 12.0)
@@ -484,11 +497,25 @@ fn Tables.fill(mut t: Tables, layer: u64, wave: i32, zone: i32) {
         im[TURN - i] = b * c - a * s
     }
     unfold(t.turns, mut re, mut im)
-    let at = place * TURN * 2
-    for i in 0..TURN {
-        t.both[at + i * 2] = re[i] * 2.0
-        t.both[at + i * 2 + 1] = im[i] * 2.0
+    let at = place * ROW
+    for i in 0..TURN + 1 {
+        t.both[at + i * 2] = re[i % TURN] * 2.0
+        t.both[at + i * 2 + 1] = im[i % TURN] * 2.0
     }
+}
+
+/// Calculates one table of these waves that is not there yet. False if none is missing.
+fn Tables.fill_ahead(mut t: Tables, w: Waves) -> bool {
+    if w.on == 0 { return false }
+    for zone in LIKELY {
+        for i in 0..LAYERS {
+            let wave = w.layers[i].wave
+            if wave < 0 || kind_of(wave.to_u64()).table <= 0.0 || t.holds[i * ZONES.to_u64() + zone.to_u64()] == wave { continue }
+            t.fill(i, wave, zone)
+            return true
+        }
+    }
+    false
 }
 
 fn wake_waves(mut v: WaveVoice, seed: u32, fresh: bool) {
@@ -596,8 +623,8 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
         // above that there is nothing to hear
         if kind.table > 0.0 && inc < 0.45 {
             let (zone, beside, share) = zones_at(own)
-            let base = (i * ZONES.to_u64() + zone) * TURN * 2
-            let more = (i * ZONES.to_u64() + beside) * TURN * 2
+            let base = (i * ZONES.to_u64() + zone) * ROW
+            let more = (i * ZONES.to_u64() + beside) * ROW
             t.fill(i, layer.wave, zone.to_i32())
             if share > 0.0 { t.fill(i, layer.wave, beside.to_i32()) }
             let first = 0.0f32
@@ -606,6 +633,9 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
             } else if kind.morph < 0.0 {
                 first = 1.0 - (1.0 - std.f32.exp2(s.since / kind.morph)) * (0.45 + 0.55 * v.vel)
             }
+            // how much each of two neighbours counts, of the wave at the start and of the one it turns into
+            let here = std.simd.f32x4.from_array([first, 1.0 - first, 0.0, 0.0])
+            let onward = std.simd.f32x4.from_array([-first, first - 1.0, first, 1.0 - first])
             let copies = if layer.wide > 0.0 { 3u64 } else { 1u64 }
             let lean = layer.wide * layer.wide * 0.018 + 0.0006
             for c in 0..copies {
@@ -621,17 +651,10 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
                     let x = p * 2048.0
                     let whole = x.to_u32()
                     let f = x - whole.to_f32()
-                    let a = base + (whole & 2047u32).to_u64() * 2
-                    let z = base + ((whole + 1u32) & 2047u32).to_u64() * 2
-                    let y0 = t.both[a] + (t.both[z] - t.both[a]) * f
-                    let y1 = t.both[a + 1] + (t.both[z + 1] - t.both[a + 1]) * f
-                    if share > 0.0 {
-                        let a2 = more + a - base
-                        let z2 = more + z - base
-                        y0 += (t.both[a2] + (t.both[z2] - t.both[a2]) * f - y0) * share
-                        y1 += (t.both[a2 + 1] + (t.both[z2 + 1] - t.both[a2 + 1]) * f - y1) * share
-                    }
-                    let y = (y1 + (y0 - y1) * first) * gain
+                    let place = (whole & 2047u32).to_u64() * 2
+                    let four = std.simd.f32x4.load_slice(t.both, base + place)
+                    if share > 0.0 { four = four + (std.simd.f32x4.load_slice(t.both, more + place) - four) * std.simd.f32x4.splat(share) }
+                    let y = std.simd.f32x4.reduce_add(four * (here + onward * std.simd.f32x4.splat(f))) * gain
                     gain += slope
                     l[q] += y * cl
                     r[q] += y * cr
@@ -643,34 +666,44 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
         // what rings beside the harmonics, or alone
         if kind.modes > 0 {
             let ring = std.f32.max(kind.lasts * b.decay * std.f32.exp2(-(own - 60.0) / 26.0), 0.004)
+            let up = std.f32.exp2(s.step / 12.0)
+            // four at once
+            let turn: [f32; 8] = [0.0; 8]
+            let cross: [f32; 8] = [0.0; 8]
             for j in 0..8 {
                 let ratio = MODES[kind.modes][j]
-                let hz = inc * ratio * std.f32.exp2(s.step / 12.0)
+                let hz = inc * ratio * up
                 if ratio == 0.0 || (s.re[j] * s.re[j] + s.im[j] * s.im[j]) < 0.0000000001 { continue }
                 if hz > 0.4 {
                     s.re[j] = 0.0
                     s.im[j] = 0.0
                     continue
                 }
-                let lasts = ring / std.f32.exp2(0.4 * std.f32.log2(std.f32.max(ratio, 0.5)))
-                let sink = std.f32.exp2(FALL / (lasts * b.sr))
-                let c = sin_turn(hz + 0.25) * sink
-                let d = sin_turn(hz) * sink
-                let x = s.re[j]
-                let y = s.im[j]
+                let sink = std.f32.exp2(FALL * t.quicker[kind.modes * 8 + j] / (ring * b.sr))
+                turn[j] = sin_turn(hz + 0.25) * sink
+                cross[j] = sin_turn(hz) * sink
+            }
+            // the odd ones a little to one side
+            let to_l = std.simd.f32x4.from_array([gl * 1.12, gl * 0.88, gl * 1.12, gl * 0.88])
+            let to_r = std.simd.f32x4.from_array([gr * 0.88, gr * 1.12, gr * 0.88, gr * 1.12])
+            for half in 0..2 {
+                let at = half * 4
+                if turn[at] == 0.0 && turn[at + 1] == 0.0 && turn[at + 2] == 0.0 && turn[at + 3] == 0.0 { continue }
+                let c = std.simd.f32x4.load_slice(turn, at)
+                let d = std.simd.f32x4.load_slice(cross, at)
+                let x = std.simd.f32x4.load_slice(s.re, at)
+                let y = std.simd.f32x4.load_slice(s.im, at)
                 let gain = g
-                // the odd ones a little to one side
-                let side = if j % 2 == 0 { 0.12 } else { -0.12 }
                 for q in 0..b.n {
                     let next = x * c + y * d
                     y = y * c - x * d
                     x = next
-                    l[q] += x * gain * gl * (1.0 + side)
-                    r[q] += x * gain * gr * (1.0 - side)
+                    l[q] += std.simd.f32x4.reduce_add(x * to_l) * gain
+                    r[q] += std.simd.f32x4.reduce_add(x * to_r) * gain
                     gain += slope
                 }
-                s.re[j] = x
-                s.im[j] = y
+                std.simd.f32x4.store_slice(x, mut s.re, at)
+                std.simd.f32x4.store_slice(y, mut s.im, at)
             }
         }
 
@@ -710,7 +743,6 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
     let amp_slope = (amp_to - v.waves.amp) / n
     let k = 1.55 - b.reso * 1.45
     let hp = std.f32.min(6.2831853 * 12.0 * std.f32.exp2(b.hpf * 7.0) / b.sr, 0.9)
-    let own = b.velvet * 0.62
     let x = v.waves
     for q in 0..b.n {
         x.g += g_slope
@@ -718,8 +750,10 @@ fn render_waves(mut v: Voice, w: Waves, mut t: Tables, b: Block, semis: f32, ste
         let a1 = 1.0 / (1.0 + x.g * (x.g + k))
         let a2 = x.g * a1
         let a3 = x.g * a2
-        let il = l[q] * own + glass[q] * b.blend * 1.6
-        let ir = r[q] * own + glass[q] * b.blend * 1.6
+        let own = b.velvet_at(q) * 0.62
+        let through = glass[q] * b.blend_at(q) * 1.6
+        let il = l[q] * own + through
+        let ir = r[q] * own + through
         x.low_l += hp * (il - x.low_l)
         x.low_r += hp * (ir - x.low_r)
         il -= x.low_l

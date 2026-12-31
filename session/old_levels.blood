@@ -1,0 +1,104 @@
+/// Up to version 132 "Match level" of a Distortion with one band took back whatever its "1 Level" did. Now that is a plain level.
+/// So that older songs and sounds stay as loud as they were, here the setting loses what it could not do then.
+namespace session
+
+/// The setting "1 Level" of a Distortion.
+pub const ONE_LEVEL: u32 = 10
+
+@derive(Copy)
+priv enum OldLevel { Stays, Rests, Undone { output: f64 } }
+
+priv fn level_moves(d: Device, moved: [(u32, u32)], param: u32) -> bool {
+    moved.any({ x => x.0 == d.id && x.1 == param }) || d.motions.view_of().any({ x => x.param == param })
+}
+
+// `moved` names the settings that something moves, by device and setting. Where the bands or the match move, the level counted at
+// times, and it stays.
+priv fn old_level(d: Device, moved: [(u32, u32)]) -> OldLevel {
+    if d.kind != catalog.DISTORTION || d.params.len() <= ONE_LEVEL.to_u64() || d.params[catalog.DIST_BANDS.to_u64()] != 0.0 || d.params[catalog.DIST_MATCH.to_u64()] != 1.0 { return .Stays }
+    if level_moves(d, moved, catalog.DIST_BANDS) || level_moves(d, moved, catalog.DIST_MATCH) { return .Stays }
+    if d.params[catalog.DIST_FEEDBACK.to_u64()] == 0.0 && !level_moves(d, moved, catalog.DIST_FEEDBACK) { return .Rests }
+    // The level also counts in the feedback, so there the output takes it back instead.
+    let output = d.params[catalog.DIST_OUTPUT.to_u64()] - d.params[ONE_LEVEL.to_u64()]
+    if level_moves(d, moved, ONE_LEVEL) || level_moves(d, moved, catalog.DIST_OUTPUT) || !(output >= -24.0 && output <= 24.0) { return .Stays }
+    .Undone { output }
+}
+
+priv fn mend_level(mut d: Device, moved: [(u32, u32)]) {
+    match old_level(d, moved) {
+        .Stays => {}
+        .Rests => {
+            d.params[ONE_LEVEL.to_u64()] = 0.0
+            d.motions.retain { x => x.param != ONE_LEVEL }
+        }
+        .Undone { output } => { d.params[catalog.DIST_OUTPUT.to_u64()] = output }
+    }
+}
+
+priv fn level_rests(d: Device, moved: [(u32, u32)]) -> bool { old_level(d, moved) is .Rests }
+
+priv fn note_moves(macros: [Macro], mut moved: Vec<(u32, u32)>) {
+    for m in macros { for x in m.moves { moved.push((x.target, x.param)) } }
+}
+
+// A macro without anything to move is damaged, and automation can turn it, so it stays and holds the level at 0 dB.
+priv fn rest_moves(mut macros: Vec<Macro>, rest: [u32]) {
+    let zero = if catalog.param(catalog.DISTORTION, ONE_LEVEL) is .Some(p) { (0.0 - p.min) / (p.max - p.min) } else { 0.0 }
+    for m in mut macros { for x in mut m.moves { if x.param == ONE_LEVEL && has(rest, x.target) { x = Moved { low: zero, high: zero, ..x.clone() } } } }
+}
+
+priv fn keep_loudness(mut p: Project) {
+    let song = [d.clone() for d in all_devices(p) if d.kind == catalog.DISTORTION]
+    let kept = [d.clone() for d in p.mix_devices if d.kind == catalog.DISTORTION]
+    if song.is_empty() && kept.is_empty() { return }
+    let moved: Vec<(u32, u32)> = []
+    for t in p.tracks {
+        for x in t.lanes { moved.push((x.target, x.param)) }
+        note_moves(t.macros, mut moved)
+    }
+    for x in p.main_lanes { moved.push((x.target, x.param)) }
+    note_moves(p.main_macros, mut moved)
+    for c in p.cells { if c.clip is .Some(x) { for l in x.lanes { moved.push((l.target, l.param)) } } }
+    for x in p.mixes {
+        note_moves(x.macros, mut moved)
+        for t in x.tracks { note_moves(t.macros, mut moved) }
+    }
+    let rest = [d.id for d in song if level_rests(d, moved)]
+    // A mix can have the same device with other settings.
+    let mix_rest = [d.id for d in kept if level_rests(d, moved) && !kept.view_of().any({ x => x.id == d.id && !level_rests(x, moved) })]
+    for t in mut p.tracks {
+        for d in mut t.effects { mend_level(mut d, moved) }
+        t.lanes.retain { x => x.param != ONE_LEVEL || !has(rest, x.target) }
+        rest_moves(mut t.macros, rest)
+    }
+    for d in mut p.main_effects { mend_level(mut d, moved) }
+    p.main_lanes.retain { x => x.param != ONE_LEVEL || !has(rest, x.target) }
+    rest_moves(mut p.main_macros, rest)
+    for c in mut p.cells {
+        if c.clip.clone() is .Some(x) {
+            let lanes = [l.clone() for l in x.lanes if l.param != ONE_LEVEL || !has(rest, l.target)]
+            if lanes.len() != x.lanes.len() { c.clip = .Some(CellClip { lanes, ..x }) }
+        }
+    }
+    for d in mut p.mix_devices { mend_level(mut d, moved) }
+    for x in mut p.mixes {
+        rest_moves(mut x.macros, mix_rest)
+        for t in mut x.tracks { rest_moves(mut t.macros, mix_rest) }
+    }
+}
+
+/// The same for an own sound from before, whose macros name its devices by place, from 1. `follows` are settings that move
+/// besides, also by place and setting. Returns the places where nothing may move the level any more.
+pub fn keep_sound_loudness(mut devices: Vec<Device>, mut macros: Vec<Macro>, follows: [(u32, u32)]) -> Vec<u32> {
+    let moved = follows.to_vec()
+    note_moves(macros, mut moved)
+    let rest: Vec<u32> = []
+    for i in 0..devices.len() {
+        let d = Device { id: i.to_u32() + 1, ..devices[i].clone() }
+        if level_rests(d, moved) { rest.push(d.id) }
+        mend_level(mut d, moved)
+        devices[i] = Device { id: devices[i].id, ..d }
+    }
+    rest_moves(mut macros, rest)
+    rest
+}

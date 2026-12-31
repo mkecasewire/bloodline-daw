@@ -8,7 +8,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 
 | Command | What it does |
 | --- | --- |
-| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. |
+| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. The panel stays open after **Apply**, so you can go on with the next fault. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Draw the wave…** | Repairs one click by hand, sample by sample. See **Repair a click by drawing** below. |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
@@ -63,6 +63,9 @@ Select one or more audio clips, right-click and choose **Time › Cut out pauses
   clips on different tracks that sound at the same time, so that two voices stay in step when you close the gaps.
 - To keep a short pause between phrases instead of none, set **Before** and **After** to half of it each.
 - To take out breaths too, raise **Threshold** until they are dimmed.
+- **+** and **−** under the picture zoom it, and the arrows move along the clip.
+- **Listen** plays the song with the pauses cut out, from the left edge of the picture. **Stop listening**, or any change in the panel,
+  brings the song back as it was.
 
 Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
 If a recording cannot be read, the panel says so and goes by the picture of the waveform instead.
@@ -130,7 +133,8 @@ choose **Takes › Draw the wave…**. [Draw the wave…](app)
 1. Click on the fault in the picture. The view goes close enough to show every sample as a dot. Move with the wheel or the arrow keys,
    zoom with **Ctrl** and the wheel, and make a quiet wave taller with **Height**.
 2. Choose **Select**, drag over the click and press **Smooth**. It calculates up to 20 ms from the wave on both sides, so the
-   place joins without an edge. Select all of the click, but not much more.
+   place joins without an edge. Select all of the click, but not much more. Without a pointer, the arrow keys on the picture move the
+   place and **Shift** with them changes its length. Zoom in for finer steps.
 3. Or choose **Pencil** and drag to draw the samples yourself. Only the samples you go over change. If the view is too far away, the
    line below the picture says how close to go, and one click goes there.
 4. **Both sides** changes left and right together: the pencil gives them the same wave, and Smooth works out each from its own sound.
@@ -159,8 +163,8 @@ Chords, drums and several voices at once cannot be corrected. Bloodline says so 
 A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
 sounds less squeezed than a hard compressor.
 
-1. Select the clips of the voice and choose **Even out…** under **Sound** in the right-click menu. For all clips of a track use
-   the same entry in the track menu.
+1. Select the clips of the voice and choose **Sound › Even out…** in the right-click menu. For all clips of a track use
+   the same entry under **Sound and layers** in the track menu.
 2. The new line shows over the clips. Slide until it looks right: **Closeness** is how much of the difference goes away,
    **New level every** is how long a part of a long phrase may be, and **At most** limits every step.
 3. Click **Apply**. **Ctrl+Z** takes it all back in one step.
@@ -178,7 +182,7 @@ hear no difference there.
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
 
 **Even out…** needs a finished recording. For a microphone that you hear live, a stream or a whole group of voices, add the effect
-**Steady level** from **Loudness**. It listens to the last half second and moves the volume slowly, up and down.
+**Steady level** from **Loudness and tone**. It listens to the last half second and moves the volume slowly, up and down.
 
 - **Goal** is the loudness it aims for: about -20 LUFS for a voice in a song, -16 for a stream. **Raise at most** and **Lower at most**
   set how far it may go.
@@ -194,13 +198,15 @@ its own level, because the effect does not look ahead. Peaks come up too, so put
 
 A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
 
-1. Select the clips to change. They must lie on one track.
-2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
+1. Select the clips to change. They must lie on one track. On tracks that are [edited together](arrangement.md), **Alt+click** a clip to
+   select it without the others. The new track is then edited together with them too.
+2. Right-click the clip that sounds right and choose **Takes › Sound like this one…**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
-4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+4. With several clips, the list shows how much the level of each changes. **Leave out** keeps one as it is and compares the others again.
+5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
 It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
-and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. Each clip gets the level that it needs by itself, with its gain. You can
 change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
 
 If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
@@ -212,21 +218,21 @@ the next of the clips the good one.
 ## Match the timing of doubled voices
 
 Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
-clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
+clips that sing along on other tracks, up to eight. If the lead is cut into several clips, select them all. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
 
-1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+1. Check **Lead**. **−** and **+** beside it let the clips on another track lead. With several doubles, choose the one in the picture below it.
 2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
    it stays as it is.
 3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
 4. **Move at most** is how far a word may move. Make it smaller if a word goes to the wrong place, larger if a word is left behind.
 5. **Before** and **After** play the lead and the doubles together. Switch **Only these tracks** off to hear the rest of the song too.
 6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
-   project.
+   project. A piece of a split linked clip then changes on its own, and its other copies stay linked.
 
-The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+The points of a level line move with their words. The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.
 
-It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+It compares how the sound of the two develops, so it works best when both sing the same words. For a part an octave or two higher it goes by the melody. A part an octave lower, much
 echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
 **Time › Line up** first or drag it.
 
@@ -252,7 +258,7 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 
 ## Listen to the four parts
 
-Right-click an audio clip, open **Split into parts…** and choose **Drums, bass, voice, rest**.
+Right-click an audio clip, choose **Sound › Split into parts…**, then **Drums, bass, voice, rest**.
 Bloodline looks for short attacks, one low line and a changing sound in the middle. A lead instrument
 can come through as a voice, especially in mono. Some of a kick can come through in the bass.
 
@@ -265,7 +271,8 @@ The tracks keep the clip's timing and fades. **Undo** takes the whole group away
 Choose **Import › Voice over other music…** in the project menu. You can also select two audio clips first.
 
 1. Choose a file for the voice and one for the music. **Swap the two** turns them around. Press **Put together** and wait: both songs
-   are split into their parts first, and Bloodline looks for their beats and keys.
+   are split into their parts first, and Bloodline looks for their beats and keys. If a clip or a file names its
+   tempo, such as `Song 112 BPM.wav`, that one counts.
 2. The voice gets the tempo of the music, and moves up or down by the fewest steps that make the keys agree.
 3. Up to three bars are offered for the voice to begin, each where a part of the music starts. The best comes first. Click one to
    listen, and again to stop.

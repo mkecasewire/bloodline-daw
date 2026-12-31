@@ -80,7 +80,7 @@ priv fn Model.phrase_notes(m: Model, p: phrases.Phrase) -> Vec<notes.Note> {
 
 /// What the player and a screen reader say about a phrase, such as "4 bars, calm, C major".
 pub fn Model.phrase_details(m: Model, p: phrases.Phrase) -> str {
-    let key = if p.kind is .Drums { "" } else { ", ${key_words(m.phrase_key(p))}" }
+    let key = if p.kind is .Drums { "" } else { ", ${m.key_words(m.phrase_key(p))}" }
     "${short_number(p.beats() / 4.0, 0)} bars, ${std.text.lower(mood_word(p.mood))}$key"
 }
 

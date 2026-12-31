@@ -19,7 +19,7 @@ fn Take.covers(t: Take, track: u32) -> bool { track != 0 && (track == t.keys || 
 
 /// Begins a take on a track at a beat, committing an open gesture. Until `end_take`, undo, redo, tempo and loop changes,
 /// loading, replacing the project and deleting the track are refused, and the plan leaves out the track's clips. False for a
-/// group, a return, a frozen or unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
+/// group, a return, a frozen, locked or unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
 pub fn Session.begin_take(mut s: Session, track: u32, beat: f64) -> bool { s.begin_takes([track], 0, beat) }
 
 /// The same for audio on any number of tracks and notes on another, or 0 without notes. False also if there is no track, or
@@ -29,6 +29,7 @@ pub fn Session.begin_takes(mut s: Session, audio: [u32], keys: u32, beat: f64) -
     let all = [id for id in audio]
     if keys != 0 { all.push(keys) }
     for i in 0..all.len() {
+        if lock_over(s.p, all[i]) != 0 { s.stopped_by = .Some(Held { track: lock_over(s.p, all[i]) }); return false }
         if all[..i].any({ x => x == all[i] }) || kind_of(s.p, all[i]) != .Some(TRACK) || !s.frozen_tracks(all[i]).is_empty() { return false }
     }
     s.commit()
@@ -56,7 +57,10 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
     let made: Vec<u32> = []
     s.begin()
     for i in 0..std.num.min(samples.len(), t.audio.len()) {
-        if place_take(mut s, t.audio[i], t.beat, samples[i], offset, takes, t.marks) is .Some(id) { made.push(id) }
+        let id = place_take(mut s, t.audio[i], t.beat, samples[i], offset, takes, t.marks)
+        // What was played is never lost for the sake of a lock.
+        if id.is_none() && track_beside(mut s, t.audio[i]) is .Some(track) { id = place_take(mut s, track, t.beat, samples[i], offset, takes, t.marks) }
+        if id is .Some(id) { made.push(id) }
     }
     if t.keys != 0 && !played.notes.is_empty() && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
@@ -64,6 +68,7 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
         let id = place_notes(mut s, t.keys, name, played.start, played.dur, bent, played.takes)
         // Without room for the curves or the wheels the notes still count.
         if id.is_none() && !played.curves.is_empty() { id = place_notes(mut s, t.keys, name, played.start, played.dur, s.own_curves(played.notes, []), played.takes) }
+        if id.is_none() && track_beside(mut s, t.keys) is .Some(track) { id = place_notes(mut s, track, name, played.start, played.dur, s.own_curves(played.notes, played.curves), played.takes) }
         if id is .Some(id) {
             let _ = s.set_clip_wheels(id, played.wheels)
             made.push(id)
@@ -71,14 +76,37 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
     }
     if t.adds && played.added is .Some(x) && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
-        made.append_move(keep_added(mut s, t.keys, name, x, played.curves))
+        let added = keep_added(mut s, t.keys, name, x, played.curves)
+        if added.is_empty() && track_beside(mut s, t.keys) is .Some(track) { added = keep_added(mut s, track, name, x, played.curves) }
+        made.append_move(move added)
     }
+    s.commit()
+    made
+}
+
+/// Puts one recording for each track in the place of `clips`, the pieces it was made of, as rounds of `pass` seconds at
+/// `beat` with the last one playing, in one undo step. Returns the new clips. None, with nothing changed, if a clip or
+/// a track is not there, a recording does not hold `count` rounds, during a take, and in a full project.
+pub fn Session.stack_takes(mut s: Session, clips: [u32], tracks: [u32], samples: [u32], beat: f64, pass: f64, count: u32) -> Vec<u32> {
+    if s.take.is_some() || tracks.is_empty() || tracks.len() != samples.len() || count < 2 || !within(beat, 0.0, MAX_BEATS) { return [] }
+    if clips.any({ id => s.clip(id).is_none() }) || tracks.any({ id => kind_of(s.p, id) != .Some(TRACK) || !s.frozen_tracks(id).is_empty() }) { return [] }
+    let made: Vec<u32> = []
+    s.begin()
+    if clips.is_empty() || s.delete_clips(clips) {
+        for i in 0..tracks.len() {
+            let .Some(id) = place_take(mut s, tracks[i], beat, samples[i], 0.0, .Some(Takes { count, take: count - 1, pass }), .None) else { break }
+            made.push(id)
+            if !(s.clip(id) is .Some(c) && c.takes.is_some()) { break }
+        }
+    }
+    if !(made.len() == tracks.len() && made.view_of().all({ id => s.clip(id) is .Some(c) && c.takes.is_some() })) { s.cancel(); return [] }
     s.commit()
     made
 }
 
 priv fn close_take(mut s: Session) {
     s.commit()
+    s.stopped_by = .None
     s.take = .None
     s.adding = .None
     s.rev += 1

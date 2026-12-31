@@ -25,6 +25,21 @@ test "the bar keeps Export at 1280 and its controls never overlap" {
     }
 }
 
+test "a window of 1180 has a button for the launcher, and keeps Follow while the song is saved" {
+    for save in [0u32, 2] { for w in [1180.0f64, 1194.0, 1239.0] {
+        let r = Rig.new()
+        r.m.w = w
+        r.m.host.save = save
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), 820.0, false)
+        r.redraw()
+        assert launch_x(r.m) == .Some(r.control("Launch").0) && r.controls("Follow the playhead").len() == if save == 0 { 1 } else { 0 }
+        let bar = [c for c in r.controls("") if c.1 < BAR_H && c.2 > 0.0 && c.3 < BAR_H]
+        for i in 1..bar.len() { assert bar[i - 1].0 + bar[i - 1].2 <= bar[i].0 + 0.5 }
+        r.press_button("Launch")
+        assert r.m.launch.open
+    } }
+}
+
 test "the project menu fits into a small window" {
     let r = small_window()
     r.pick("Project menu")

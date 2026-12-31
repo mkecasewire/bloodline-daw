@@ -10,7 +10,7 @@ priv fn menu_rig(w: f64, h: f64, which: u64) -> Rig {
     let track = r.m.song.project().tracks[0].id
     let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
     let clip = r.m.song.project().clips[0].id
-    r.m.song.keep_import("Set", [])
+    r.m.keep_import("Set", [])
     match which {
         0 => r.m.menu = .Project
         // At the corner that leaves the least room.
@@ -123,21 +123,35 @@ test "every line of the table is in its menu, names a command, and the search sa
     // A cell of drums has all the tools.
     let first = r.m.song.project().tracks[0].id
     assert r.m.song.set_instrument(first, catalog.DRUMS).is_some() && r.m.song.set_cell_notes(row, first, "Beat", 4.0, []).is_some()
-    r.m.song.keep_import("Set", [])
+    r.m.keep_import("Set", [])
     let names = [c.name.clone() for c in commands(r.m)]
     for (_, _, _, name) in menu_places() { assert names.contains(name) }
     for (kind, count) in [(MenuKind.Project, 0u64), (.Clip, 1), (.Empty, 2), (.Track, 3), (.Cell, 4)] {
         r.m.picked = if kind is .Clip { [r.m.song.project().clips[0].id] } else { [] }
         r.m.menu = match kind { .Project => .Project, .Track => .Track { id: r.m.song.project().tracks[0].id }, .Cell => .Cell, _ => .Lane { x: 0.0, y: 0.0 } }
         if kind is .Cell { r.m.show_launcher(true); r.m.list_grid() }
-        assert entries(r.m).len() == [p.2.clone() for p in menu_places() if p.0 == kind].len()
+        // The tools for sound are in the menu of a cell with audio, in place of those for notes.
+        assert entries(r.m).len() == [p.2.clone() for p in menu_places() if p.0 == kind && !(kind is .Cell && p.1 == "Sound")].len()
     }
+    let audio = sample(mut r.m, "loop", 2.0)
+    assert r.m.song.set_cell_sample(row, first, audio).is_some()
+    r.m.menu = .Cell
+    assert entries(r.m).len() == [p.2.clone() for p in menu_places() if p.0 is .Cell && p.1 != "Notes"].len()
     assert menu_paths().contains(("Correct pitch…", "Clip menu › Stretch"))
 }
 
 test "every effect is in the menu once" {
     let r = menu_rig(1280.0, 720.0, 7)
     for kind in catalog.EFFECTS { assert [e.label.clone() for e in entries(r.m) if e.label == (catalog.kind_name(kind) ?? "")].len() == 1 }
+}
+
+test "Split is in the group that has its name, and no longer in Movement" {
+    let r = menu_rig(1280.0, 720.0, 7)
+    r.press_button("Movement")
+    assert r.controls("Split").is_empty()
+    r.press_button("Split, buses and more")
+    r.press_button("Split")
+    assert r.m.menu is .None && r.m.song.project().tracks.view_of().any({ t => t.effects.view_of().any({ e => e.kind == catalog.SPLIT }) })
 }
 
 test "the panel with all keys and their page in the preferences fit a low window" {

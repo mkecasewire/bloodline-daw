@@ -502,8 +502,8 @@ priv fn draw_copy_run(mut v: ui.View<Msg>, m: Model, r: CopyRun) {
     line(mut v, "title", "Making a sampled copy of ${r.name}", 14.0, ui.FACE_SEMIBOLD, TEXT)
     line(mut v, "done", "${r.done} of ${counted(all, "note")}${if r.left >= 0.0 { ", about ${about_time(r.left)} left" } else { "" }}", 11.0, 0, TEXT)
     v.stack("bar", ui.Box { w: .Fill, h: px(6.0) }) { mut v =>
-        block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON_EDGE))
-        block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(ON))
+        block(mut v, 0.0, 0.0, COPY_W - 28.0, 6.0, rgb(BUTTON))
+        block(mut v, 0.0, 0.0, (COPY_W - 28.0) * r.done.to_f64() / std.num.max(1, all).to_f64(), 6.0, rgb(LINK))
     }
     line(mut v, "about", if r.way == .Outside { "Leave the synth and the song alone until it is done." } else { "You can close this and go on working." }, 11.0, 0, DIM_TEXT)
     v.space()
@@ -520,8 +520,8 @@ priv fn draw_copy_choices(mut v: ui.View<Msg>, m: Model) {
     let outside = m.copy_way() == .Outside
     line(mut v, "title", "Make a sampled copy of ${t.name}", 14.0, ui.FACE_SEMIBOLD, TEXT)
     line(mut v, "about", if outside { "Records the synth note by note. The copy plays without it." } else { "Records every note. The copy costs little and plays anywhere." }, 11.0, 0, DIM_TEXT)
-    copy_slider(mut v, c, 0, "Lowest key", pitch_text(c.low.to_i32()))
-    copy_slider(mut v, c, 1, "Highest key", pitch_text(c.high.to_i32()))
+    copy_slider(mut v, c, 0, "Lowest key", m.pitch_text(c.low.to_i32()))
+    copy_slider(mut v, c, 1, "Highest key", m.pitch_text(c.high.to_i32()))
     copy_choice(mut v, "step", "Record every", "semitones", COPY_STEPS, c.step) { n => ask_copy(.Step { keys: n }) }
     copy_choice(mut v, "layers", "Velocities", "velocities", COPY_LAYERS, c.layers) { n => ask_copy(.Layers { count: n }) }
     copy_slider(mut v, c, 2, "Length of a note", "${short_number(c.hold, 2)} s")
@@ -590,11 +590,11 @@ priv fn copy_slider(mut v: ui.View<Msg>, c: CopySound, index: u64, label: str, t
         v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
             block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
             block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
-            block(mut v, 1.0, 15.0, (w - 2.0) * at, 3.0, rgb(ON))
+            block(mut v, 1.0, 15.0, (w - 2.0) * at, 3.0, rgb(LINK))
             write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", label, .Fill, .Fill, clear, ask_copy(.Nudge { index, up: true }))
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_copy(.Nudge { index, up })) }
             v.on_input(|move e| {
                 let to = e.x.to_f64() / w

@@ -211,9 +211,12 @@ priv fn ask_to_do(move msg: ToDoMsg) -> Msg { .ToDo { msg } }
 pub fn draw_to_do_flags(mut v: ui.View<Msg>, m: Model) {
     if m.reduced() { return }
     let shown: Vec<(f64, u32, u64)> = []
+    let marker = std.f64.floor(m.x_of(m.marker))
     for x in m.song.to_dos() {
         let at = std.f64.floor(m.x_of(x.beat))
         if x.done || at < 0.0 || at >= m.timeline_w() { continue }
+        // Beside the start marker, which points right and is as wide as a flag: neither hides the other.
+        if at >= marker && at < marker + FLAG_W { at = marker + FLAG_W } else if at < marker && at > marker - FLAG_W { at = std.f64.max(0.0, marker - FLAG_W) }
         let n = shown.len()
         if n > 0 && at - shown[n - 1].0 < FLAG_W { shown[n - 1].2 += 1 } else { shown.push((at, x.id, 1)) }
     }
@@ -268,12 +271,12 @@ priv fn draw_to_do_body(mut v: ui.View<Msg>, m: Model) {
             v.space()
             let open = [x.id for x in m.song.to_dos() if !x.done].len()
             if !order.is_empty() { line(mut v, "count", "$open open, ${order.len() - open} done", 11.0, 0, DIM_TEXT) }
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, ask_to_do(.Toggle))
+            close_button(mut v, "the list of things to do", "×", 22.0, 20.0, ask_to_do(.Toggle))
         }
         let place = ruler_label(m.to_do.beat, m.bars())
         let what = if m.to_do.chosen.is_some() { "Words of the note at bar $place" } else { "New note at bar $place. Type and press Enter" }
         line(mut v, "what", what, 11.0, 0, DIM_TEXT)
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         v.text_field("words", what, m.to_do.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_to_do(.Type { change }))
         v.on_key(.Enter, ui.Mods {}, ask_to_do(.Enter))
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
@@ -309,8 +312,8 @@ priv fn draw_to_do_row(mut v: ui.View<Msg>, m: Model, x: session.ToDo) {
         let ink = if on { WHITE } else if x.done { DIM_TEXT } else { TEXT }
         let bg = rgb(if on { ON } else { FIELD })
         let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-        let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(6.0, 0.0) })
-        let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
+        let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(6.0, 0.0) })
+        let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
         v.button_box("place", ruler_label(x.beat, m.bars()), px(58.0), .Fill, left, ask_to_do(.Go { id }))
         v.describe(0, "Plays from two bars before the note")
         v.button_box("note", x.text, .Fill, .Fill, right, ask_to_do(.Choose { id }))

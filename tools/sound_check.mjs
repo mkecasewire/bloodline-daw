@@ -35,6 +35,14 @@ const songs = [
     effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
   }] },
+  // Drawn in a lane it stops, runs back and catches up; by itself it stops in every other beat. The tempo changes in between.
+  { name: 'Stop and start', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 900, kind: 57, on: true, params: [0, 0, 2, 1, 0, 2, 0, 0.1, 1, 0.5, 1.8, 100] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0.5, value: 0 }, { beat: 0.5, value: 1 }, { beat: 1.25, value: 1 }, { beat: 1.25, value: 0 }] }],
+    clips: [{}, { start: 2, gain: 0 }],
+  }, {
+    gain: 0.5, effects: [{ id: 901, kind: 57, on: true, params: [0, 2, 2, 1, 1, 0, 0, 0, 0, 0, 1.5, 100] }], clips: [{ start: 0.1 }, { start: 1.6 }],
+  }] },
   { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
     lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],
@@ -160,6 +168,17 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // The level of a single band and of one of three jumps with the match on.
+  { name: 'Distortion with levels that jump', live: true, project: { next_id: 100 }, tracks: [0, 2].map((bands) => ({ gain: 0.5, clips: [{ dur: 1 }],
+    effects: [{ id: 50 + bands, kind: 34, on: true, params: [bands, 2, 12, 0, 0, 20000, -90, 1, 0, 100, 0, 1, 20, 0, 220, 150, 2, 12, 0, 1, 2500, 2, 12, 0, 1] }],
+    lanes: [{ target: 50 + bands, param: bands ? 18 : 10, points: [{ beat: 0, value: -3 }, { beat: 0.5, value: -3 }, { beat: 0.5, value: 3 }] }],
+  })) },
+  // The tremolo of a struck bar jumps while it rings.
+  { name: 'Struck with a jump of its tremolo', seconds: 1, notes: [{ id: 920, notes: [0, 2, 48, 0.8, 0] }], project: { next_id: 1000 }, tracks: [
+    { instrument: { id: 930, kind: 120, on: true, params: [0, 55, 22, 50, 3.2, 40, 0, 1, 0.25, 35, 0, 4.5, 4, 0, 100, 80] }, clips: [{ sample: 920, dur: 2, tempo: 60 }],
+      lanes: [{ target: 930, param: 10, points: [{ beat: 0, value: 0 }, { beat: 1, value: 0 }, { beat: 1, value: 100 }] }] },
+    { gain: 0 },
+  ] },
   // Resonators, a filter and two sung voices that the notes of the first track and the chords of the song play.
   { name: 'Effects played by notes', live: true, notes: [
     { id: 900, notes: [[0.31, 0.4, 57, 0.9, 0], [0.31, 0.4, 64, 0.5, 0], [0.93, 0.3, 60, 0.7, 0]].flat() },

@@ -245,6 +245,8 @@ priv struct Mix {
     /// The Splits with something in their branches, and how much sooner than the end of its Split a device in one has the sound.
     forks: Vec<Fork> = []
     ahead: Vec<u64> = []
+    /// How many frames after a Split divides the sound it adds its branches up.
+    joins: Vec<u64> = []
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
@@ -428,7 +430,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     let cells_at = last - words[19].to_u64() * CELL_WORDS
     let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], if words[19] == 0.0 { words[0..0] } else { words[last..] }, e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_controls(mut plan, [], [], e.moment(0))
+    read_controls(mut plan, [], [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -454,7 +456,8 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches, e.lets_loop)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
+    let live = e.live()
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples, live)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_leads(mut e.next, mut e.units)
@@ -539,7 +542,7 @@ priv fn Engine.activate(mut e: Engine) {
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
         read_hands(mut e.current, e.players)
-        read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+        read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -571,7 +574,7 @@ priv fn Engine.activate(mut e: Engine) {
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
     read_hands(mut e.current, e.players)
-    read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+    read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_leads(e.current, mut e.units)
@@ -636,7 +639,8 @@ priv fn Engine.activate(mut e: Engine) {
     e.swap_left = if live && e.crossfade { e.swap_frames() } else { 0 }
 }
 
-/// Adds an empty sample, or replaces the one with this id.
+/// Adds an empty sample, or replaces the one with this id. One that still sounds keeps what it has until that is written
+/// anew, if it is as long as before: undo sends the same recording again.
 pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -> bool {
     if channels == 0 || channels > 2 || frames == 0 { return false }
     let n = frames.to_u64()
@@ -645,6 +649,7 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
         if s.id != id { pool += s.frames * s.channels.len() }
     }
     if pool > MAX_POOL { return false }
+    if e.samples.any({ s => s.id == id && s.frames == n && s.channels.len() == channels.to_u64() }) && e.still_sounds(id) { return true }
     e.samples.retain { s => s.id != id }
     e.room_changed(id)
     let data: Vec<Vec<f32>> = []
@@ -692,6 +697,20 @@ pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
     e.link()
     true
 }
+
+/// Forgets a sample that the song no longer has, unless what was deleted or replaced still sounds. False while it does.
+pub fn Engine.release_sample(mut e: Engine, id: u32) -> bool {
+    if e.still_sounds(id) { return false }
+    let _ = e.drop_sample(id)
+    true
+}
+
+/// Whether the song plays a sample, also in a fade or in the last round of a cell.
+priv fn Engine.still_sounds(e: Engine, id: u32) -> bool {
+    e.cell_sounds(id) || (e.playing && (e.current.plays(id) || (e.swap_left > 0 && e.old.plays(id))))
+}
+
+priv fn Mix.plays(m: Mix, id: u32) -> bool { m.plan.clips.view_of().any({ c => c.sample == id }) }
 
 /// Resolves clips and instruments to samples after either changed, so rendering never searches.
 priv fn Engine.link(mut e: Engine) {
@@ -811,7 +830,8 @@ priv fn Engine.go(mut e: Engine, frame: u64, play: bool) {
     }
 }
 
-priv fn Engine.release_notes(mut e: Engine) { for p in mut e.players { p.release_all() } }
+// Behind its last note a song rings out, as at the end of an export.
+priv fn Engine.release_notes(mut e: Engine, over: bool) { for p in mut e.players { p.release_all(over) } }
 
 fn Engine.land(mut e: Engine, to: Jump) {
     let was_playing = e.playing
@@ -831,7 +851,10 @@ fn Engine.land(mut e: Engine, to: Jump) {
     let silent = !was_playing && !e.tailing
     e.reset_grid(to)
     if to.play && silent { e.stand_at_once() }
-    if !to.play { e.release_notes() }
+    if !to.play {
+        let more = e.current.plan.notes.any({ n => n.end > reached })
+        e.release_notes(was_playing && !e.current.plan.notes.is_empty() && !more)
+    }
     if to.play {
         e.end_tail()
     } else if was_playing {

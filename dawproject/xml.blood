@@ -166,6 +166,9 @@ pub fn Doc.first(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].child }
 /// Next sibling node id, or 0 for none.
 pub fn Doc.next(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].next }
 
+/// How many nodes there are. They count from 1 in the order of the file, and 0 stands around them.
+pub fn Doc.len(d: Doc) -> u32 { d.nodes.len().to_u32() }
+
 /// True when node `n` has element name `name`.
 pub fn Doc.is(d: Doc, n: u32, name: str) -> bool {
     let x = d.nodes[n.to_u64()]
@@ -210,19 +213,24 @@ priv fn find_text_end(data: [u8], start: u64, limit: u64) -> u64 {
     limit
 }
 
-priv fn bounds_from(data: [u8], end: u64) -> (u64, u64) {
+priv fn bounds_from(data: [u8], end: u64, most: u64) -> (u64, u64) {
     let len = data.len()
     if end == 0 || end >= len || data[end - 1] == '/' { return (0, 0) }
     let start = end + 1
-    let limit = std.num.min(start + MAX_STR, len)
+    let limit = std.num.min(start + most, len)
     (start, find_text_end(data, start, limit))
 }
 
-/// Text content directly inside an element (between `>` and the next `<`), unescaped.
-pub fn Doc.text_content(d: Doc, n: u32) -> str fails { Refused } {
+/// Text content directly inside an element (between `>` and the next `<`), unescaped. Only the first `MAX_STR` bytes.
+pub fn Doc.text_content(d: Doc, n: u32) -> str fails { Refused } { d.text_up_to(n, MAX_STR)? }
+
+/// The same without an end, for lists of numbers.
+pub fn Doc.long_text(d: Doc, n: u32) -> str fails { Refused } { d.text_up_to(n, MAX_BYTES)? }
+
+fn Doc.text_up_to(d: Doc, n: u32, most: u64) -> str fails { Refused } {
     if n == 0 { return "" }
     let x = d.nodes[n.to_u64()]
-    let (start, stop) = bounds_from(d.data, x.end.to_u64())
+    let (start, stop) = bounds_from(d.data, x.end.to_u64(), most)
     if stop <= start { return "" }
     let raw = slice_str(d.data, start, stop)?
     if raw.contains("&") { unescape_xml(raw)? } else { raw }

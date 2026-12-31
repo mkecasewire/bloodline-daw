@@ -259,3 +259,20 @@ test "a note of Struck after a silence starts at the new level" {
     assert cut.note_on(48, 0.8) && fresh.note_on(48, 0.8)
     assert struck_test_render(mut cut, 960) == struck_test_render(mut fresh, 960)
 }
+
+test "the tremolo of Struck jumps without a click" {
+    let most = 0.0f32
+    for (from, to) in [(0.0f64, 100.0f64), (100.0, 0.0)] { for wait in [9600u64, 9700, 9800, 9900] {
+        let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+        assert inst.set(10, from) && inst.note_on(48, 0.8)
+        let (xs, _) = struck_test_render(mut inst, wait)
+        assert inst.set(10, to)
+        let (after, _) = struck_test_render(mut inst, 960)
+        xs.append_copy(after)
+        let usual = 0.0f32
+        for i in wait - 600..wait { usual = std.num.max(usual, (xs[i] - xs[i - 1]).abs()) }
+        for i in wait..wait + 960 { most = std.num.max(most, (xs[i] - xs[i - 1]).abs() / usual) }
+    } }
+    // Without tremolo the sound is up to twice as loud.
+    assert most < 2.2
+}

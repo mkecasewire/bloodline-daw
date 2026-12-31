@@ -48,6 +48,15 @@ test "cells are filled, moved, copied and cleared, one undo step each" {
     assert s.undo() && s.undo() && s.undo() && s.undo() && grid(s) == "4/1:6"
 }
 
+test "several cells move in one step, also onto each other's places, or not at all" {
+    let s = grid_fixture()
+    assert s.set_cell_sample(4, 1, 1) == .Some(6) && s.set_cell_stop(4, 2) && s.set_cell_sample(4, 3, 1) == .Some(7)
+    // The Stop goes where the first cell was, and that one replaces a cell that stays.
+    assert s.move_cells([(4, 1, 4, 3), (4, 2, 4, 1)]) && grid(s) == "4/1:stop 4/3:6"
+    assert s.undo() && grid(s) == "4/1:6 4/2:stop 4/3:7"
+    for wrong in [(5u32, 1u32, 5u32, 2u32), (4, 2, 9, 1), (4, 2, 5, 9), (9, 9, 5, 1)] { assert !s.move_cells([(4, 1, 5, 1), wrong]) && grid(s) == "4/1:6 4/2:stop 4/3:7" }
+}
+
 test "a song clip goes into a cell as a copy" {
     let s = grid_fixture()
     let c = put_clip(mut s, 1, 2.0, 5.0)
@@ -323,4 +332,31 @@ test "a row is copied below itself with its cells, tempo and rules, in one undo 
     assert s.cell(copy, 2) is .Some(c) && c.clip.is_none()
     assert s.undo() && s.project().rows.len() == 2 && s.project().rows[0].then is .Some(t) && t.first == JUMP_ROW + 1
     assert s.copy_row(99, "x").is_none() && s.copy_row(4, " ").is_none()
+}
+
+priv fn goal_name(p: Project, step: u32) -> str { if step >= JUMP_ROW { p.rows[(step - JUMP_ROW).to_u64()].name.clone() } else { "on" } }
+
+// What every rule jumps to, by the name of the row: the first and the second choice. "-" for no rule and "on" for playing on.
+priv fn jump_goals(s: Session) -> str {
+    let p = s.project()
+    let rules = [r.then for r in p.rows]
+    for c in p.cells { if c.clip is .Some(x) { rules.push(x.then) } }
+    std.text.join([if t is .Some(x) { "${goal_name(p, x.first)}/${goal_name(p, x.second)}" } else { "-" } for t in rules], " ")
+}
+
+test "a jump finds its row after rows are moved, and plays on after that row is deleted" {
+    let s = grid_fixture()
+    for name in ["C", "D"] { assert s.add_row(name).is_some() }
+    let ids = [r.id for r in s.project().rows]
+    let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3])
+    let first = s.project().rows[0].name.clone()
+    assert s.set_cell_sample(a, 1, 1).is_some() && s.set_cell_then(a, 1, .Some(Then { after: 2.0, first: JUMP_ROW + 2 }))
+    assert s.set_row_then(d, .Some(Then { after: 4.0, first: JUMP_ROW, second: JUMP_ROW + 2, chance: 0.5 }))
+    let before = jump_goals(s)
+    assert before == "- - - $first/C C/on"
+    assert s.reorder_row(c, 0) && jump_goals(s) == "- - - $first/C C/on" && s.reorder_row(a, 9) && jump_goals(s) == "- - $first/C - C/on"
+    assert s.undo() && s.undo() && s.delete_row(b) && jump_goals(s) == "- - $first/C C/on"
+    // The cell has nothing left to do. The row still has its other choice.
+    assert s.delete_row(c) && jump_goals(s) == "- $first/on -"
+    assert s.undo() && jump_goals(s) == "- - $first/C C/on"
 }

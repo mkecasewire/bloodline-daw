@@ -16,12 +16,13 @@ space, and deleting one never takes a recording that the other still needs. **De
 ![Open Project and choose Songs, just below Rename.](storage.png)
 
 **New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
-start a new song. The one you had open stays in the list.
+start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
+can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
 ## Try a variant
 
-Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
-or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+or click **Variants** at the top of a very wide window. Give the new variant a short name
 and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
@@ -81,16 +82,28 @@ Shortcuts, colours and the like belong to one browser. Take them along in a file
 
 1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
 2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
-3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
-   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+3. Tick what you want and click **Bring in**. Each line says what is there now and what will come. If you made something of your own
+   there, such as other shortcuts, its line starts without a tick. What you leave out stays as it is.
 
-The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
+The file has your shortcuts, theme, own colours, size, language and names of notes, the heights of the editors, favourites, the metronome, controllers,
 grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
 ones you have.
 
 Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
-sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+sound devices of the computer. Pair and choose them again. What you assigned to a controller waits until
+one of that name is connected. It does not take the place of anything you have assigned on it since.
 A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
+## Go back to how it was
+
+Before anything changes, Bloodline keeps your present settings in this browser. If there is no room for them, it brings nothing in and
+says so. From then on, **Go back to how it was…** stands below **Bring in settings…**. It shows what would change; click **Go back**.
+
+- The parts that you had brought in are as before the file again, also where you have changed them since. Other parts stay as they are.
+- The sounds, templates, grooves and names of keys that came with the file go away. Those you made or changed since stay.
+- After several files, it goes back one file at a time, the last one first, until you are at the settings from before the first.
+
+The button stays until you have gone back all the way. If you clear the data of the browser, the way back is gone too.
 
 ## Check a backup
 
@@ -143,15 +156,22 @@ Click **Save a copy** in that line.
 - **Sound from plugins**: tracks play without their plugins until the companion app has made it again. It needs all of
   those plugins. This one is in the list of all songs.
 - **Videos beside your songs**: also in the list of all songs. After a reload, a song asks for its video file again.
+- **Temporary files of large exports**: also in the list of all songs. The browser builds a large export in them. They go with a
+  later export, an hour or more after they were made. Let a download finish before you remove them.
 
-**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+**Kept for all songs** counts your own sounds and templates, reference songs, the last exports of your songs, and the lists of your folders and albums.
 Delete those where you use them.
 
-Unused files, versions, plugin sound and videos ask first, and you cannot undo it. A recording stays as long as one song needs
+Unused files, versions, plugin sound, videos and temporary files ask first, and you cannot undo it. A recording stays as long as one song needs
 it. If a song is open in another tab, close that tab first. To free all that a song takes, delete it in **Songs…**.
 
 If the browser has no space left for a change or a recording, Bloodline first removes the sound from plugins, the undo steps of
 all songs and the videos by itself. Then the oldest versions without a name go. If that is not enough, it says what was not saved.
+Your own sounds, templates and reference songs make room in the same way, but take no versions.
+
+The sound from plugins stays for every song that is open. If it was removed from another song, a message names the tracks, and
+again when you open that song without the companion app. Click **Make it again** there. Bloodline makes the sound once there is room
+and the companion runs with those plugins.
 
 When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.
@@ -200,7 +220,8 @@ while you make changes. Each song has its own.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
 4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
    can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
-   track you have now stays. Sends to a return and the effects of the main track do not come along.
+   track you have now stays. It sends to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
+   return that you deleted and the effects of the main track do not come along.
 5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.
 

@@ -39,8 +39,24 @@ pub fn master_run(handle: u64, target: u32, amount: f64) -> bool {
     let .Some(j) = std.hot.try_box_take<Job>(handle) else { return false }
     defer { std.hot.box_put<Job>(handle, move j) }
     let targets = [STREAMING, LOUD, QUIET, KEEP]
-    if j.out.is_some() || j.left.len() != j.frames || target.to_u64() >= targets.len() { return false }
-    let .Some(out) = move render(j.left, j.right, j.rate, targets[target.to_u64()], amount, meter.MAX_BLOCK) else { return false }
+    target.to_u64() < targets.len() && work(mut j, targets[target.to_u64()], amount)
+}
+
+/// Brings the complete mix to a loudness in LUFS and holds its peaks under a true peak in dB, with no other change to the sound.
+/// Returns by how many dB the highest peak was held, or -1 if it cannot be done.
+@export("master_hold")
+pub fn master_hold(handle: u64, lufs: f64, ceiling_dbtp: f64) -> f64 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return -1.0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    if !work(mut j, Target { lufs, ceiling_dbtp, peaks_only: true }, 1.0) { return -1.0 }
+    let .Some(o) = j.out else { return -1.0 }
+    let r = o.report
+    if r.limited { std.num.max(0.0, r.shaped.dbtp + r.drive_db + r.trim_db - r.after.dbtp) } else { 0.0 }
+}
+
+priv fn work(mut j: Job, target: Target, amount: f64) -> bool {
+    if j.out.is_some() || j.left.len() != j.frames { return false }
+    let .Some(out) = move render(j.left, j.right, j.rate, target, amount, meter.MAX_BLOCK) else { return false }
     j.left = []
     j.right = []
     j.out = .Some(move out)
