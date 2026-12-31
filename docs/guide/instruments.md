@@ -144,6 +144,23 @@ last until you copy something else or close the page.
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
+## Sounds of a DX7
+
+There are many free sounds for this famous FM synth, mostly 32 in one `.syx` file. Drop one or more of these files on the window.
+A list shows the sounds, and nothing in your song changes yet.
+
+- **Listen** plays a sound and shows below the list what is left out of it.
+- **Use** puts one sound on the track where you dropped the file. If you dropped it elsewhere, it goes to the track whose panel is
+  open, or to a new one. **Undo** takes it back.
+- **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sound.md).
+
+The DX7 has six operators and 32 ways to join them. The FM synth has four of each, so Bloodline takes the ones that matter most.
+**Close** means that nearly all of a sound came across. **Similar** means that a part is missing, such as an operator or a fixed
+pitch. Neither sounds exactly the same. Tremolo and the pitch envelope of the DX7 stay behind; you can add both under **More**.
+
+If a file was not copied completely, that part of it is left out. A wrong check sum is common: the sounds are still read, and
+the list says so.
+
 ## Lead into the next part with Transitions
 
 Draw one note that ends where the next part starts. The sound fits that note, even across a tempo slide.
@@ -515,6 +532,7 @@ To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
+**Find similar…** and **Try the next one** there [look for other sounds like it](files.md).
 
 Each pad can use up to eight layers. The strip shows which velocities play each one. In a small window, press
 **Layers** below the pads to see it. Choose a layer and then its recording, or drop files on the layer.
