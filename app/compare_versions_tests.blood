@@ -100,7 +100,7 @@ test "a long comparison scrolls by its buttons and the wheel" {
     // A heading and a sentence for each track, and 17 rows in view.
     for _ in 0..3 { r.press_button("More") }
     assert top_line(r) == 43
-    r.press_button("Up")
+    for _ in 0..3 { r.press_button("Up") }
     assert top_line(r) == 0 && r.m.wheel(700.0, 400.0, 0.0, 1000.0, 0)
     assert top_line(r) == 43
 }
