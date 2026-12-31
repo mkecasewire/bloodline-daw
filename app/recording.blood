@@ -493,7 +493,7 @@ pub fn Model.take_text(m: Model) -> str {
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {
-            if m.wait.on { return m.wait_text(name) }
+            if m.wait.on { return m.wait_text() }
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
             if m.song.adds_notes() { return m.adding_text(name) }

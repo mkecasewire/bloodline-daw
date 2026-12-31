@@ -172,7 +172,9 @@ fn Model.stack_pieces(mut m: Model, samples: [u32], pass: f64) -> bool {
 }
 
 /// What the status bar says meanwhile.
-fn Model.wait_text(m: Model, name: str) -> str {
+fn Model.wait_text(m: Model) -> str {
+    // Tracks armed for notes get none of it.
+    let name = if m.wait.tracks.len() > 3 { "${m.wait.tracks.len()} tracks" } else { std.text.join([track_name(m, id) for id in m.wait.tracks], " and ") }
     if m.wait.heard { "Recording to $name. ${m.wait_end_text()}" } else { "Waiting for sound on $name. Press Stop to end." }
 }
 
@@ -277,7 +279,8 @@ fn wait_panel(mut v: ui.View<Msg>, m: Model) {
                     wait_option(mut v, "Clips one after the other", !x.takes, busy, 160.0, .Takes { on: false })
                     wait_option(mut v, "Takes of one place", x.takes, busy, 130.0, .Takes { on: true })
                 }
-                whole_line(mut v, "about", "Recording begins half a second before the sound. A click alone does not start it. The song stays silent.", 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "about", if m.rec.keys.is_none() { "Recording begins half a second before the sound. A click alone does not start it. The song stays silent." }
+                    else { "Notes are not recorded here. Afterwards, Keep what I just played puts them on their tracks." }, 11.0, 0, DIM_TEXT)
                 v.space()
                 v.row("bottom", ui.Box { h: px(28.0), gap: 8.0, align: .Center }) { mut v =>
                     let tracks = [track_name(m, a.track) for a in m.rec.armed if a.pick.song.is_none()]
