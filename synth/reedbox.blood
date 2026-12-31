@@ -161,7 +161,7 @@ fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], 
             let sum = (noise - key.last[gap - 1]) * (key.air + key.click)
             key.last = [noise, key.last[0], key.last[1], key.last[2]]
             // Down to nothing, for numbers just above it are slow to work with.
-            key.click = if key.click < 1.0e-15 { 0.0 } else { key.click * box.click_fall }
+            key.click = if key.click < 1.0e-15 { 0.0 } else { key.click  dying(key.click, box.click_fall })
             sum += sums[k]
             let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()
             left[k] += x

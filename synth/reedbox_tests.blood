@@ -100,3 +100,10 @@ test "accordion click of a held key ends at nothing, not just above it" {
     let _ = play(mut i, [], 120_000)
     assert i.active() && i.reedboxes[0].voices[found.0].click == 0.0
 }
+
+test "the click of a held reed ends" {
+    let i = make(REEDBOX, 48_000.0)
+    assert i.note_on(60, 0.8)
+    let _ = play(mut i, [], 48_000)
+    assert !i.reedboxes[0].voices.any({ k => k.click != 0.0 })
+}

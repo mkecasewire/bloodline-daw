@@ -1,0 +1,156 @@
+/// How the instruments that are there play a note that was taken apart.
+namespace resynth
+
+/// How loud a note is made, as the mean level of a hard one.
+priv const TONES_LEVEL: f64 = 0.13
+/// The peak that the wavetable gives an own table.
+priv const TONES_PEAK: f64 = 0.55
+/// Multiples this far below the strongest, in dB, no longer count for how well Harmonics fits.
+priv const TONES_FLOOR: f64 = 40.0
+
+/// Settings of an instrument, each with its number.
+pub struct ToneSettings {
+    pub values: Vec<(u32, f64)>
+    /// How far the multiples are from those of the recording, on average in dB.
+    pub off: f64 = 0.0
+}
+
+/// One of these settings, 0 if it is not among them.
+pub fn ToneSettings.value(s: ToneSettings, id: u32) -> f64 { for (k, x) in s.values { if k == id { return x } }; 0.0 }
+
+// The waves
+
+/// The note as waves for the own table of the wavetable, one for each moment. A quieter moment is a smaller wave.
+pub fn Tones.waves(t: Tones) -> Vec<f32> {
+    let n = catalog.OWN_WAVE.to_u64()
+    let usual = t.mean(0.0, 1.0)
+    // Phases that keep the peak low, after Schroeder. They stay the same, so that waves blend without cancelling.
+    let all = 1.0e-30f64
+    for x in usual { all += x * x }
+    let phase: Vec<f64> = []
+    let (now, step) = (0.0f64, 0.0f64)
+    for x in usual {
+        phase.push(now)
+        step += x * x / all
+        now = std.f64.fract(now - step + 1.0)
+    }
+    let out: Vec<f32> = Vec.with_capacity(t.steps() * n)
+    let peak = 1.0e-9f32
+    for k in 0..t.steps() {
+        let (re, im) = (Vec.filled(n, 0.0f32), Vec.filled(n, 0.0f32))
+        for h in 1..t.count + 1 {
+            let x = 0.5 * n.to_f64() * t.levels[k * t.count + h - 1].to_f64()
+            let turn = std.f64.TAU * phase[h - 1]
+            re[h] = (x * std.f64.cos(turn)).to_f32()
+            im[h] = (x * std.f64.sin(turn)).to_f32()
+            re[n - h] = re[h]
+            im[n - h] = -im[h]
+        }
+        audio.ifft_radix2_inplace(mut re, mut im, n)
+        for x in re { out.push(x); peak = std.f32.max(peak, x.abs()) }
+    }
+    for x in mut out { x *= 0.9 / peak }
+    out
+}
+
+/// The settings of the wavetable for these waves: envelope 2 goes through them once in the time that the recording took.
+pub fn Tones.wavetable(t: Tones, waves: [f32]) -> ToneSettings {
+    let n = catalog.OWN_WAVE.to_u64()
+    let loudest = 0.0f64
+    for k in 0..waves.len() / n {
+        let sum = 0.0f64
+        for x in waves[k * n..(k + 1) * n] { sum += x.to_f64() * x.to_f64() }
+        loudest = std.f64.max(loudest, std.f64.sqrt(sum / n.to_f64()))
+    }
+    let level = std.f64.min(1.0, TONES_LEVEL / std.f64.max(1.0e-6, loudest * TONES_PEAK / 0.9))
+    ToneSettings { values: [
+        (catalog.WT_TABLE_A, catalog.WT_RECORDING.to_f64()), (catalog.WT_POSITION_A, 0.0), (catalog.WT_MIX, 0.0)
+        (catalog.WT_CUTOFF, 20_000.0), (catalog.WT_RESONANCE, 0.0), (catalog.WT_LEVEL, level)
+        (catalog.WT_ATTACK, t.attack), (catalog.WT_SUSTAIN, 1.0), (catalog.WT_RELEASE, std.f64.max(0.02, t.release))
+        (catalog.WT_ATTACK_2, std.f64.clamp(t.seconds, 0.001, 10.0)), (catalog.WT_SUSTAIN_2, 1.0), (catalog.WT_RELEASE_2, 20.0)
+        (catalog.WT_SOURCE, 1.0), (catalog.WT_DESTINATION, catalog.WT_POSITION_A.to_f64()), (catalog.WT_AMOUNT, 1.0)
+    ] }
+}
+
+// Harmonics
+
+/// One colour of Harmonics.
+@derive(Copy)
+priv struct ToneColour { bright: f64 = 0.0, even: f64 = 0.5, comb: f64 = 0.0, off: f64 = 0.0 }
+
+// The strength of a multiple beside the first; see synth/additive.blood.
+priv fn ToneColour.strength(c: ToneColour, h: u64) -> f64 {
+    if h == 1 { return 1.0 }
+    let side = if h % 2 == 0 { std.f64.min(1.0, 2.0 * c.even) } else { std.f64.min(1.0, 2.0 * (1.0 - c.even)) }
+    let gap = 0.5 + 0.5 * std.f64.cos(std.f64.TAU * (h - 1).to_f64() / 5.0)
+    std.f64.pow(1.18 * c.bright, std.f64.floor(std.f64.log2(h.to_f64()))) * side * (1.0 - c.comb + c.comb * gap) / h.to_f64()
+}
+
+priv fn tones_db(x: f64) -> f64 { 20.0 * std.f64.log10(std.f64.max(x, 1.0e-6)) }
+
+// The nearest colour to the multiples that are given. Louder ones count for more.
+priv fn tones_colour(wanted: [f64]) -> ToneColour {
+    let most = 0.0f64
+    for x in wanted { most = std.f64.max(most, x) }
+    if most <= 0.0 { return ToneColour {} }
+    let goal = [std.f64.max(tones_db(x / most), -TONES_FLOOR) for x in wanted]
+    let weight = [std.f64.pow(10.0, g / 40.0) for g in goal]
+    let all = 0.0f64
+    for w in weight { all += w }
+    let best = ToneColour { off: 1.0e9 }
+    let gap = Vec.filled(wanted.len(), 0.0f64)
+    for c in 0..11u64 { for e in 0..21u64 {
+        let shape = ToneColour { bright: 1.0 / 1.18, even: e.to_f64() / 20.0, comb: c.to_f64() / 10.0 }
+        for k in 0..gap.len() { gap[k] = tones_db(shape.strength(k + 1)) }
+        for b in 1..51u64 {
+            let bright = b.to_f64() / 50.0
+            let slope = tones_db(1.18 * bright)
+            let (sum, square) = (0.0f64, 0.0f64)
+            let octave = 0.0f64
+            for k in 0..goal.len() {
+                if (k + 1) & k == 0 && k > 0 { octave += 1.0 }
+                // Only the balance counts, so the mean difference comes off below.
+                let d = std.f64.max(gap[k] + octave * slope, -TONES_FLOOR - 10.0) - goal[k]
+                sum += weight[k] * d
+                square += weight[k] * d * d
+            }
+            let off = std.f64.sqrt(std.f64.max(0.0, square / all - sum * sum / (all * all)))
+            if off < best.off { best = ToneColour { bright, off, ..shape } }
+        }
+    } }
+    best
+}
+
+/// The nearest settings of Harmonics. Colour A is how the note begins and B is how it ends. Damping makes the high tones fade first.
+pub fn Tones.harmonics(t: Tones) -> ToneSettings {
+    let start = t.mean(0.0, 0.1)
+    let (a, b) = (tones_colour(start), tones_colour(t.mean(0.45, 0.55)))
+    // How much faster the tones of each octave fade than those of the octave below, in nepers.
+    let fall = std.f64.max(0.0, std.f64.ln(a.bright / b.bright)) / (0.5 * t.seconds)
+    let square = 0.0f64
+    for h in 1..t.count + 1 { let x = a.strength(h); square += x * x }
+    // Noise at its highest is 0.376 times as strong as the first tone.
+    let noise = std.f64.min(1.0, t.noise * std.f64.sqrt(square) / 0.376)
+    ToneSettings { off: a.off, values: [
+        (catalog.ADDITIVE_MIX, 0.0), (catalog.ADDITIVE_MOTION, 0.0)
+        (catalog.ADDITIVE_BRIGHT_A, a.bright), (catalog.ADDITIVE_EVEN_A, a.even), (catalog.ADDITIVE_SPREAD_A, 0.0)
+        (catalog.ADDITIVE_COMB_A, a.comb), (catalog.ADDITIVE_NOISE_A, noise)
+        (catalog.ADDITIVE_BRIGHT_B, b.bright), (catalog.ADDITIVE_EVEN_B, b.even), (catalog.ADDITIVE_SPREAD_B, 0.0)
+        (catalog.ADDITIVE_COMB_B, b.comb), (catalog.ADDITIVE_NOISE_B, noise)
+        (catalog.ADDITIVE_DAMP, std.f64.min(1.0, std.f64.sqrt(fall / 4.0)))
+        (catalog.ADDITIVE_ATTACK, t.attack), (catalog.ADDITIVE_RELEASE, std.f64.clamp(t.release, 0.01, 15.0))
+        (catalog.ADDITIVE_LEVEL, std.f64.min(1.0, TONES_LEVEL / std.f64.sqrt(0.5 * square)))
+    ] }
+}
+
+/// The multiples as Harmonics plays them with these settings at the beginning, on the same scale as `Tones.mean(0.0, 0.1)`.
+pub fn Tones.harmonics_plays(t: Tones, s: ToneSettings) -> Vec<f64> {
+    let c = ToneColour { bright: s.value(catalog.ADDITIVE_BRIGHT_A), even: s.value(catalog.ADDITIVE_EVEN_A), comb: s.value(catalog.ADDITIVE_COMB_A) }
+    let start = t.mean(0.0, 0.1)
+    let (wanted, plays) = (0.0f64, 1.0e-30f64)
+    let out = [c.strength(h) for h in 1..t.count + 1]
+    for k in 0..out.len() { wanted += start[k] * start[k]; plays += out[k] * out[k] }
+    let gain = std.f64.sqrt(wanted / plays)
+    for x in mut out { x *= gain }
+    out
+}

@@ -8,6 +8,6 @@ test "middle C is a ledger line below treble and above bass" {
     let bass = score.Staff { clef: .Bass, measures: [m] }
     let bar = score.Bar { start: 0, length: 96, numerator: 4, denominator: 4, sharps: 0, minor: false }
     let part = score.Part { name: "Piano", channel: 0, staves: [treble, bass] }
-    let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0])
+    let text = pages(score.Score { parts: [part], bars: [bar] }, [0.0], "")
     assert text.contains("\"y\":10,") && text.contains("\"y\":-2,")
 }
