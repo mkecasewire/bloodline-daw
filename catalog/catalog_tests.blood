@@ -7,7 +7,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert PIANOFORTE == 129 && kind_name(PIANOFORTE) == .Some("Piano") && sample_count(PIANOFORTE) == 0
     assert param_count(PIANOFORTE) == 18 && preset_count(PIANOFORTE) == 18
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
-    assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 28
+    assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 32
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
     assert param_count(BLOODSYNTH) == 10 && preset_count(BLOODSYNTH) == 90
     assert SIX == 126 && kind_name(SIX) == .Some("Six operators") && sample_count(SIX) == 0
@@ -18,7 +18,7 @@ test "instrument names and recording slots follow the saved codes" {
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert ADDITIVE == 116 && kind_name(ADDITIVE) == .Some("Harmonics") && sample_count(ADDITIVE) == 0
     assert param_count(ADDITIVE) == 18 && preset_count(ADDITIVE) == 24
-    assert KICK == 127 && kind_name(KICK) == .Some("Kick maker") && param_count(KICK) == 25 && preset_count(KICK) == 18 && sample_count(KICK) == 0
+    assert KICK == 127 && kind_name(KICK) == .Some("Kick maker") && param_count(KICK) == 25 && preset_count(KICK) == 34 && sample_count(KICK) == 0
     assert DRONE == 121 && kind_name(DRONE) == .Some("Drone") && sample_count(DRONE) == 0
     assert param_count(DRONE) == 13 && preset_count(DRONE) == 24
     assert ACID == 112 && kind_name(ACID) == .Some("Bass line") && sample_count(ACID) == 0

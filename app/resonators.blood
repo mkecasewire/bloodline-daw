@@ -66,6 +66,6 @@ pub fn Model.tune_to_key(mut m: Model, id: u32) {
 priv fn resonators_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     if m.chord_in_key(x) is .Some(_) {
         button(mut v, "key", "Use ${m.song_key_text()}", .Plain, 170.0, 23.0, false, Msg.Device { msg: .InKey })
-        v.describe(0, "The key of the song")
+        teach_title(mut v, m, .SongKey, 0, "The key of the song")
     }
 }

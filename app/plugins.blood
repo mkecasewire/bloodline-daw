@@ -288,7 +288,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 }
                 return
             }
-            original_button(mut v, x)
+            original_button(mut v, m, x)
             if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })

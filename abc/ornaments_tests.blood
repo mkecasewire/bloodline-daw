@@ -46,6 +46,8 @@ test "a tune can give a letter another meaning, and without the ornaments it is 
     let plain = open(std.bytes.of_str("X:1\nL:1/4\nK:G\n{ga}G ~A TB {c}d|\n"))?.read_plain(0)?
     assert pitches(plain) == [67, 69, 71, 74] && plain.ornaments == 4
     assert plain.left_out == ["2 groups of grace notes", "2 ornaments and other signs"]
+    let rest = quarters(60, "G {a}z B {d}Z|c4|")?
+    assert pitches(rest) == [67, 71, 72] && rest.left_out == ["2 groups of grace notes"]
     // Nothing is behind them.
     assert quarters(60, "G {a}z T|")?.left_out == ["1 group of grace notes", "1 ornament or other sign"]
 }
@@ -55,6 +57,8 @@ test "jumps back to the start and to a sign, to the Fine and the coda" {
         ("C|D!fine!|E|F!D.C.alfine!|", "CDEFCD"), ("C|!fine!D|E|F|!D.C.!|", "CDEFCD"), ("C|SD|E|F!D.S.!|", "CDEFDEF")
         ("C|D!coda!|E!D.C.alcoda!|!coda!F|G|", "CDECDFG"), ("C|SD|O E|F!D.S.alcoda!|OG|", "CDEFDG")
         ("|:C|1 D:|2 E|]F!D.C.!|", "CDCEFCEF"), ("|:C|D:|E!D.C.alfine!|", "CDCDE"), ("C|D!D.S.!|E|", "CDE")
+        // A second jump on the way.
+        ("C|SD|E!D.S.!|F|G!D.C.!|", "CDEDEFGCDEFG"), ("C|SD!fine!|O E|F!D.S.alcoda!|OG!D.C.alfine!|", "CDEFDGCD")
     ] { assert played(music)? == order }
     assert one("X:1\nM:1/4\nL:1/4\nK:C\nC!fine!|D!D.C.!|\n")?.left_out.is_empty()
     assert one("X:1\nM:1/4\nL:1/4\nK:C\nC|D!D.S.!|\n")?.left_out == ["1 sign for a jump"]

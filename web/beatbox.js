@@ -1,5 +1,6 @@
 // Finds the hits of beatboxing for "Turn into drums…" and sorts them into sounds: `createBeatbox` on the page, and its worker.
 import { alloc, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 const NONE = new Float32Array(0)
 // How a group is played: a few of its hits, each up to this long, with a pause between them.
@@ -115,7 +116,7 @@ export function createBeatbox({ ui, read, report, preview, select, start = () =>
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
-  const module = fetch(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
+  const module = fetchPart(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
     if (!response.ok) throw Error(`listen.wasm could not be loaded (${response.status})`)
     return instantiate(await WebAssembly.compile(await response.arrayBuffer()))
   })

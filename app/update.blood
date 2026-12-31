@@ -52,6 +52,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
+    let _ = m.song.take_held()
     // The keys of the page paste whatever was copied last.
     if msg is .Paste && !m.desk.held.is_empty() { msg = .Chain { msg: .Paste { bare: false } } }
     let refused = m.refuses(msg)
@@ -90,6 +91,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .ManyFiles { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_many_files(asked, mut cmds) }
         .Builtin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -406,6 +408,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sound_written()
     m.sync_autos()
     m.check_takes()
+    m.check_folded()
     m.focus_notes(mut cmds)
     // The effects and the instrument have their own track, which they reveal themselves.
     if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
@@ -592,12 +595,14 @@ priv fn command(mut m: Model, move msg: Msg) {
         .TogglePreview => m.preview_play(!m.preview.playing)
         .ToggleAuto => m.preview.auto = !m.preview.auto
         .RemoveUnused => m.remove_unused()
+        .Gap { later } => m.step_gap(later)
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
         .MuteClips => m.mute_clips()
+        .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()
