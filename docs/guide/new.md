@@ -10,6 +10,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+  and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
 - **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
   Read more in [Notes](notes.md).
 - **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
