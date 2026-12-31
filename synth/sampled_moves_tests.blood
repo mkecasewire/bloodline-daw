@@ -36,6 +36,16 @@ test "a tremolo and controllers move the level and the place between the sides" 
     assert about(l, 0.2) && about(r, 0.05)
 }
 
+test "a slider moves the level to which the envelope falls, for the next key" {
+    let z = multisample.Zone { amp: multisample.Envelope { decay: 0.05, sustain: 1.0 }, routes: [multisample.Route { source: 1, target: .Sustain, amount: -0.75 }], ..flat(3) }
+    let i = with_zones([z])
+    assert i.note_on(60, 1.0) && about(level_after(mut i, 4000).0, 0.4)
+    assert i.set(SAMPLED_SLIDER, 1.0) && about(level_after(mut i, 4000).0, 0.4)
+    i.note_off(60)
+    let _ = level_after(mut i, 4000)
+    assert i.note_on(60, 1.0) && about(level_after(mut i, 4000).0, 0.1)
+}
+
 test "vibrato, an envelope and the wheel move the pitch by the cents of the file" {
     let z = multisample.Zone { root: 45.0, loop_start: .Some(0), loop_end: .Some(43_200), ..flat(0) }
     // An octave up while the square wave is up.
