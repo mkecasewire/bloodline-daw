@@ -71,6 +71,16 @@ test "a press on one microphone moves, trims, fades, splits, copies and deletes 
     assert r.m.range is .Some(x) && x.tracks.len() == 5
 }
 
+test "Shift+click takes what lies between, on all microphones" {
+    let r = mikes_rig()
+    let places = [(c.track, c.sample) for c in r.m.song.project().clips]
+    for (track, sample) in places { assert r.m.song.add_clip(track, sample, 12.0).is_some() && r.m.song.add_clip(track, sample, 22.0).is_some() }
+    r.redraw()
+    r.click(0, at(4.0), strip(1.0))
+    r.click(SHIFT, at(24.0), strip(1.0))
+    assert r.m.picked.len() == 12
+}
+
 test "Alt changes one microphone alone" {
     let r = mikes_rig()
     let old = kit_places(r, 0)

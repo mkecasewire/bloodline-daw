@@ -1,0 +1,896 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// What the voices run through: crush and drive, wobble, chorus, echo and space, then a tone curve
+/// and a compressor that rest until you want them. Any order will do. Also here: the ducking, and
+/// playing the voices at a multiple of the sample rate.
+namespace drip
+
+/// The stages, in the order they rest in.
+const STAGES: u64 = 7
+
+const DRIVE_STAGE: u64 = 0
+
+const WOBBLE_STAGE: u64 = 1
+
+const CHORUS_STAGE: u64 = 2
+
+const ECHO_STAGE: u64 = 3
+
+const SPACE_STAGE: u64 = 4
+
+const TONE_STAGE: u64 = 5
+
+/// What `Rack.scope` says the ducking turns down.
+const DUCK_ALL_BUT_KICK: i32 = 0
+
+const DUCK_NOTES: i32 = 1
+
+const DUCK_EVERYTHING: i32 = 2
+
+pub struct Effects {
+    pos: u32 = 0,
+    wob1: f32 = 0.0,
+    wob2: f32 = 0.0,
+    drift: f32 = 0.0,
+    seed: u32 = 0,
+    lfo: f32 = 0.0,
+    echo_time: f32 = 0.0,
+    echo_lp_l: f32 = 0.0,
+    echo_lp_r: f32 = 0.0,
+    echo_hp_l: f32 = 0.0,
+    echo_hp_r: f32 = 0.0,
+    bbd_l: f32 = 0.0,
+    bbd_r: f32 = 0.0,
+    chorus_mix: f32 = 0.0,
+    spin: f32 = 0.0,
+    dc_l: f32 = 0.0,
+    dc_r: f32 = 0.0,
+    room_hp: f32 = 0.0,
+    held_l: f32 = 0.0,
+    held_r: f32 = 0.0,
+    held_at: f32 = 0.0,
+    damp: [f32; 8] = [0.0; 8],
+    tape_l: Vec<f32> = [],
+    tape_r: Vec<f32> = [],
+    bbd: Vec<f32> = [],
+    echo_l: Vec<f32> = [],
+    echo_r: Vec<f32> = [],
+    diffuse: Vec<f32> = [],
+    tank: Vec<f32> = [],
+    /// Two filters in a row for each side of the chorus.
+    dark: [f32; 8] = [0.0; 8],
+    /// The studio values, gliding to where the panel wants them. 0 in `awake` until the first block.
+    awake: i32 = 0,
+    now: [f32; 64] = [0.0; 64],
+    /// The order in use, three bits for each stage, and a dip in the sound while it changes.
+    order: u32 = 0,
+    dip: f32 = 0.0,
+    dipped: f32 = 0.0,
+    /// How much you hear of each stage: 0 when it is switched off.
+    heard: [f32; 7] = [0.0; 7],
+    before: [f32; 7] = [0.0; 7],
+    bands: [Band; 6] = [Band {}; 6],
+    bent: [Band; 6] = [Band {}; 6],
+    /// How far the two cuts have come in.
+    cuts: [f32; 2] = [0.0; 2],
+    /// Two numbers for each band, first those on the left.
+    tone: [f32; 24] = [0.0; 24],
+    /// How far the compressor turns down, in dB.
+    pressed: f32 = 0.0,
+    lift: f32 = 0.0,
+    /// The ducking: how hard something pulls, the gain that comes of it, and the beat it follows.
+    pull: f32 = 0.0,
+    duck: f32 = 0.0,
+    beat: f64 = 0.0,
+    quarter: f64 = 0.0,
+    last_quarter: i64 = 0,
+    kick: i32 = 0,
+    /// How many times the sample rate the voices play at, or 0 before the first block.
+    rate: u64 = 0,
+    /// Whether the drive has run with the voices of this block.
+    driven: i32 = 0,
+    halves: [Half; 56] = [Half {}; 56],
+    /// Blocks until each drum with its own way out has rung off.
+    ringing: [i32; 11] = [0; 11],
+}
+
+/// One bend of the tone curve: a filter with two states, and how to mix what comes out of it.
+@derive(Copy)
+pub struct Band { on: i32 = 0, g: f32 = 0.0, k: f32 = 0.0, m0: f32 = 0.0, m1: f32 = 0.0, m2: f32 = 0.0 }
+
+/// A filter that keeps the lower half of what a rate can hold, as two chains of all-passes.
+@derive(Copy)
+struct Half { s: [f32; 10] = [0.0; 10] }
+
+@derive(Copy)
+pub struct Rack {
+    sr: f32 = 0.0,
+    crush: f32 = 0.0,
+    drive: f32 = 0.0,
+    wobble: f32 = 0.0,
+    chorus: i32 = 0,
+    echo_samples: f32 = 0.0,
+    echo: f32 = 0.0,
+    space: f32 = 0.0,
+    size: f32 = 0.0,
+    /// Whether to use the chorus of the poly voice.
+    poly: bool = false,
+    gain: f32 = 0.0,
+    /// How much the gain grows with each sample.
+    rise: f32 = 0.0,
+    /// How loud this sound is meant to be, so that a threshold means the same for all of them.
+    loud: f32 = 0.0,
+    /// The gain of the ducking for each sample, and what it is for.
+    duck: [f32; 16] = [0.0; 16],
+    scope: i32 = 0,
+}
+
+const DIFFUSE_LEN: [f32; 4] = [142.0, 107.0, 379.0, 277.0]
+
+const TANK_LEN: [f32; 8] = [1423.0, 1777.0, 2137.0, 2503.0, 2903.0, 3251.0, 3617.0, 4001.0]
+
+/// Reads `back` samples behind `pos`, between two samples if need be. `buf` holds a power of two.
+@inline(always)
+fn tap(buf: [f32], base: u64, mask: u32, pos: u32, back: f32) -> f32 {
+    let whole = std.f32.floor(back)
+    let t = back - whole
+    let at = pos.wrapping_sub(whole.to_u32())
+    let a = buf[base + (at & mask).to_u64()]
+    let b = buf[base + (at.wrapping_sub(1u32) & mask).to_u64()]
+    a + (b - a) * t
+}
+
+/// A steep low pass, whose state starts at `from`.
+fn darken(mut s: [f32; 8], from: u64, x: f32, g: f32) -> f32 {
+    let y = x
+    for i in 0..2 {
+        let at = from + i * 2
+        let k = if i == 0 { 1.8478 } else { 0.7654 }
+        let v1 = (s[at] + g * (y - s[at + 1])) / (1.0 + g * (g + k))
+        let v2 = s[at + 1] + g * v1
+        s[at] = v1 * 2.0 - s[at]
+        s[at + 1] = v2 * 2.0 - s[at + 1]
+        y = v2
+    }
+    y
+}
+
+/// Crush and drive. They make new overtones, so this may run at a multiple of the rate.
+fn run_drive(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let pre = 1.0 + k.drive * k.drive * 14.0
+    let post = 1.0 / (1.0 + k.drive * k.drive * 4.2)
+    let wet = std.f32.min(k.drive * 4.0, 1.0)
+    let crushed = k.crush > 0.005
+    let hold = std.f32.min(48000.0 / k.sr * std.f32.exp2(-k.crush * 4.6), 1.0)
+    let grain = std.f32.exp2(8.5 - k.crush * 6.0)
+    let faded = fx.heard[DRIVE_STAGE] < 1.0 || fx.before[DRIVE_STAGE] < 1.0
+    let step = (fx.heard[DRIVE_STAGE] - fx.before[DRIVE_STAGE]) / n.to_f32()
+    for i in 0..n {
+        let l = left[i]
+        let r = right[i]
+        // crush: fewer samples, fewer steps
+        if crushed {
+            fx.held_at += hold
+            if fx.held_at >= 1.0 {
+                fx.held_at -= 1.0
+                fx.held_l = std.f32.floor(l * grain + 0.5) / grain
+                fx.held_r = std.f32.floor(r * grain + 0.5) / grain
+            }
+            l = fx.held_l
+            r = fx.held_r
+        }
+        if wet > 0.0 {
+            l += (soft(l * pre + 0.12 * wet) * post * 1.35 - l) * wet
+            r += (soft(r * pre + 0.12 * wet) * post * 1.35 - r) * wet
+        }
+        if faded {
+            let w = fx.before[DRIVE_STAGE] + step * (i + 1).to_f32()
+            l = left[i] + (l - left[i]) * w
+            r = right[i] + (r - right[i]) * w
+        }
+        left[i] = l
+        right[i] = r
+    }
+}
+
+/// Takes out what drive leaves: a push to one side that nobody hears.
+fn run_level(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let dc = 6.2831853 * 6.0 / k.sr
+    for i in 0..n {
+        fx.dc_l += (left[i] - fx.dc_l) * dc
+        fx.dc_r += (right[i] - fx.dc_r) * dc
+        left[i] -= fx.dc_l
+        right[i] -= fx.dc_r
+    }
+}
+
+/// Wobble: a tape that can't keep time.
+fn run_wobble(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let ms = k.sr / 1000.0
+    let depth = k.wobble * k.wobble
+    for i in 0..n {
+        let pos = fx.pos.wrapping_add(i.to_u32())
+        let small = (pos & 8191u32).to_u64()
+        fx.tape_l[small] = left[i]
+        fx.tape_r[small] = right[i]
+        fx.wob1 += 0.63 / k.sr
+        fx.wob2 += 5.1 / k.sr
+        if fx.wob1 >= 1.0 { fx.wob1 -= 1.0 }
+        if fx.wob2 >= 1.0 { fx.wob2 -= 1.0 }
+        fx.drift += (noise(mut fx.seed) * 30.0 - fx.drift) * (3.0 / k.sr)
+        let sway = 1.0 + depth * ms * (6.0 + 4.4 * sin_turn(fx.wob1) + 0.35 * sin_turn(fx.wob2) + std.f32.clamp(fx.drift, -1.0, 1.0))
+        let sway2 = 1.0 + depth * ms * (6.0 + 4.4 * sin_turn(fx.wob1 + 0.08) + 0.35 * sin_turn(fx.wob2) + std.f32.clamp(fx.drift, -1.0, 1.0))
+        left[i] = tap(fx.tape_l, 0, 8191u32, pos, sway)
+        right[i] = tap(fx.tape_r, 0, 8191u32, pos, sway2)
+    }
+}
+
+/// Chorus: one line, two taps that lean opposite ways.
+fn run_chorus(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let ms = k.sr / 1000.0
+    let two = k.poly && k.chorus < 3
+    let dark = std.f32.tan(3.1415927 * std.f32.min(9660.0 / k.sr, 0.45))
+    let chorus_hz = if two { (if k.chorus == 2 { 0.842 } else { 0.514 }) } else if k.chorus == 1 { 0.513 } else if k.chorus == 2 { 0.863 } else { 9.75 }
+    let chorus_mid = if two { 3.3 } else { 3.5 }
+    let chorus_ms = if two { (if k.chorus == 2 { 1.71 } else { 2.13 }) } else if k.chorus == 3 { 0.2 } else { 1.85 }
+    let lean = if two { -1.0 } else { 1.0 }
+    let bbd_lp = std.f32.min(6.2831853 * 9000.0 / k.sr, 0.95)
+    for i in 0..n {
+        let pos = fx.pos.wrapping_add(i.to_u32())
+        let l = left[i]
+        let r = right[i]
+        fx.bbd[(pos & 8191u32).to_u64()] = (l + r) * 0.5
+        fx.lfo += chorus_hz / k.sr
+        if fx.lfo >= 1.0 { fx.lfo -= 1.0 }
+        let tri = (4.0 * (fx.lfo - 0.5).abs() - 1.0) * lean
+        fx.chorus_mix += ((if k.chorus > 0 { 1.0 } else { 0.0 }) - fx.chorus_mix) * (60.0 / k.sr)
+        if fx.chorus_mix > 0.001 {
+            let near = chorus_mid + chorus_ms * tri
+            let far = chorus_mid - chorus_ms * tri
+            if two {
+                // no two chips are quite alike
+                near *= 0.985
+                far *= 1.015
+            }
+            let a = tap(fx.bbd, 0, 8191u32, pos, ms * near)
+            let b = tap(fx.bbd, 0, 8191u32, pos, ms * far)
+            let m = fx.chorus_mix
+            if two {
+                l = l * (1.0 - 0.137 * m) + darken(mut fx.dark, 0, a, dark) * (1.453 - 0.0456 * near) * m
+                r = r * (1.0 - 0.137 * m) + darken(mut fx.dark, 4, b, dark) * (1.341 - 0.0421 * far) * m
+            } else {
+                fx.bbd_l += (a - fx.bbd_l) * bbd_lp
+                fx.bbd_r += (b - fx.bbd_r) * bbd_lp
+                l = l * (1.0 - 0.28 * m) + fx.bbd_l * 0.72 * m
+                r = r * (1.0 - 0.28 * m) + fx.bbd_r * 0.72 * m
+            }
+        }
+        left[i] = l
+        right[i] = r
+    }
+}
+
+/// Echo: left, right, left, each one darker. `wet` turns down what comes back, for the ducking.
+fn run_echo(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], wet: [f32; 16], n: u64) {
+    let feedback = k.echo * 0.62 + 0.12
+    let lp = std.f32.min(6.2831853 * 4200.0 / k.sr, 0.95)
+    let low = 6.2831853 * 140.0 / k.sr
+    let slew = 1.0 / (k.sr * 0.12)
+    for i in 0..n {
+        let pos = fx.pos.wrapping_add(i.to_u32())
+        fx.echo_time += (k.echo_samples - fx.echo_time) * slew
+        let el = tap(fx.echo_l, 0, 262143u32, pos, fx.echo_time)
+        let er = tap(fx.echo_r, 0, 262143u32, pos, fx.echo_time)
+        fx.echo_lp_l += (el - fx.echo_lp_l) * lp
+        fx.echo_lp_r += (er - fx.echo_lp_r) * lp
+        fx.echo_hp_l += (fx.echo_lp_l - fx.echo_hp_l) * low
+        fx.echo_hp_r += (fx.echo_lp_r - fx.echo_hp_r) * low
+        let dl = fx.echo_lp_l - fx.echo_hp_l
+        let dr = fx.echo_lp_r - fx.echo_hp_r
+        let at = (pos & 262143u32).to_u64()
+        fx.echo_l[at] = soft((left[i] + right[i]) * 0.5 + dr * feedback)
+        fx.echo_r[at] = soft(dl * std.f32.max(feedback, 0.45) * 1.15)
+        left[i] += dl * k.echo * 0.8 * wet[i]
+        right[i] += dr * k.echo * 0.95 * wet[i]
+    }
+}
+
+/// Space: smear it, then let it run round eight rooms.
+fn run_space(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], wet: [f32; 16], n: u64) {
+    let big = std.f32.max(k.sr / 48000.0, 0.5)
+    let decay = 0.72 + 0.265 * std.f32.sqrt(k.size)
+    let damping = 0.55 - 0.3 * k.size
+    let low = 6.2831853 * 140.0 / k.sr
+    for i in 0..n {
+        let pos = fx.pos.wrapping_add(i.to_u32())
+        let small = (pos & 8191u32).to_u64()
+        let l = left[i]
+        let r = right[i]
+        let x = (l + r) * 0.5
+        fx.room_hp += (x - fx.room_hp) * low
+        x -= fx.room_hp
+        for j in 0..4 {
+            let base = j * 8192
+            let d = tap(fx.diffuse, base, 8191u32, pos, DIFFUSE_LEN[j] * big)
+            let y = x - d * 0.62
+            fx.diffuse[base + small] = y
+            x = d + y * 0.62
+        }
+        fx.spin += 0.37 / k.sr
+        if fx.spin >= 1.0 { fx.spin -= 1.0 }
+        let t: [f32; 8] = [0.0; 8]
+        let sum = 0.0
+        let roomy = big * (0.55 + 0.45 * k.size)
+        for j in 0..8 {
+            let turn = if j == 2 { sin_turn(fx.spin) * 14.0 } else if j == 5 { sin_turn(fx.spin + 0.3) * 18.0 } else { 0.0 }
+            let d = tap(fx.tank, j * 16384, 16383u32, pos, (TANK_LEN[j] + 20.0 + turn) * roomy)
+            fx.damp[j] += (d - fx.damp[j]) * (1.0 - damping)
+            t[j] = fx.damp[j] * decay
+            sum += t[j]
+        }
+        let big_at = (pos & 16383u32).to_u64()
+        let mix = sum * 0.25
+        for j in 0..8 {
+            let input = if (j & 1) == 0 { x } else { -x }
+            fx.tank[j * 16384 + big_at] = input * 0.35 + t[j] - mix + 0.0000000001
+        }
+        let wl = t[0] - t[1] + t[2] - t[3] + t[4] * 0.7 - t[7] * 0.7
+        let wr = t[4] - t[5] + t[6] - t[7] + t[0] * 0.7 - t[3] * 0.7
+        let space = k.space * k.space * 1.35
+        left[i] = l * (1.0 - k.space * 0.35) + wl * space * wet[i]
+        right[i] = r * (1.0 - k.space * 0.35) + wr * space * wet[i]
+    }
+}
+
+/// Hz of a band's value.
+pub fn band_hz(v: f32) -> f32 { 20.0 * std.f32.exp2(v * 10.0) }
+
+/// dB of a band's value.
+pub fn band_db(v: f32) -> f32 { (v - 0.5) * 36.0 }
+
+pub fn band_q(v: f32) -> f32 { 0.3 * std.f32.exp2(v * 5.2) }
+
+/// Works out one band from the studio values: 0 and 5 are the cuts, 1 and 4 the shelves, and 2
+/// and 3 the hills between them.
+pub fn band(s: [f32; 64], i: u64, sr: f32) -> Band {
+    let hz = std.f32.min(band_hz(s[S_FREQ + i]), sr * 0.45)
+    let g = std.f32.tan(3.1415927 * hz / sr)
+    if i == 0 || i == 5 {
+        // a cut fades in from its end, so that you can take it out without a click
+        let w = unit((if i == 0 { s[S_FREQ] } else { 1.0 - s[S_FREQ + 5] }) * 20.0)
+        let k = 1.4142
+        if i == 0 { return Band { on: if w > 0.0 { 1 } else { 0 }, g, k, m0: 1.0, m1: -k * w, m2: -w } }
+        return Band { on: if w > 0.0 { 1 } else { 0 }, g, k, m0: 1.0 - w, m1: 0.0, m2: w }
+    }
+    let v = s[S_GAIN + i - 1]
+    let a = std.f32.exp2(band_db(v) / 12.0412)
+    let on = if v != 0.5 { 1 } else { 0 }
+    if i == 1 { return Band { on, g: g / std.f32.sqrt(a), k: 1.4142, m0: 1.0, m1: 1.4142 * (a - 1.0), m2: a * a - 1.0 } }
+    if i == 4 { return Band { on, g: g * std.f32.sqrt(a), k: 1.4142, m0: a * a, m1: 1.4142 * (1.0 - a) * a, m2: 1.0 - a * a } }
+    let k = 1.0 / (band_q(s[S_Q + i - 2]) * a)
+    Band { on, g, k, m0: 1.0, m1: k * (a * a - 1.0), m2: 0.0 }
+}
+
+/// How much a band lifts `hz`, as a gain.
+pub fn Band.at(b: Band, hz: f32, sr: f32) -> f32 {
+    let s = std.f32.tan(3.1415927 * std.f32.min(hz / sr, 0.49)) / b.g
+    let re = 1.0 - s * s
+    let over = length(b.m0 * re + b.m2, (b.m0 * b.k + b.m1) * s)
+    over / std.f32.max(length(re, b.k * s), 0.000001)
+}
+
+fn run_tone(mut fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    for i in 0..6 {
+        let b = fx.bands[i]
+        // the mix glides from that of the last block
+        let a = fx.bent[i]
+        if a.on == 0 { a = Band { on: 0, g: b.g, k: b.k, m0: 1.0, m1: 0.0, m2: 0.0 } }
+        fx.bent[i] = b
+        if b.on == 0 { continue }
+        let step = 1.0 / n.to_f32()
+        let a1 = 1.0 / (1.0 + b.g * (b.g + b.k))
+        let a2 = b.g * a1
+        let a3 = b.g * a2
+        for side in 0..2 {
+            let at = side * 12 + i * 2
+            let s1 = fx.tone[at]
+            let s2 = fx.tone[at + 1]
+            for j in 0..n {
+                // a whisper of nothing keeps the numbers from getting too small to be quick
+                let x = (if side == 0 { left[j] } else { right[j] }) + TINY
+                let v3 = x - s2
+                let v1 = a1 * s1 + a2 * v3
+                let v2 = s2 + a2 * s1 + a3 * v3
+                s1 = v1 * 2.0 - s1
+                s2 = v2 * 2.0 - s2
+                let w = (j + 1).to_f32() * step
+                let y = (a.m0 + (b.m0 - a.m0) * w) * x + (a.m1 + (b.m1 - a.m1) * w) * v1 + (a.m2 + (b.m2 - a.m2) * w) * v2
+                if side == 0 { left[j] = y } else { right[j] = y }
+            }
+            fx.tone[at] = s1
+            fx.tone[at + 1] = s2
+        }
+    }
+}
+
+/// What a filter holds that has yet to hear its first number.
+const NEW: f32 = 1000000000.0
+
+const TINY: f32 = 0.000000000000000001
+
+pub fn press_db(v: f32) -> f32 { (v - 1.0) * 48.0 }
+
+pub fn press_ratio(v: f32) -> f32 { 1.0 + v * v * 19.0 }
+
+pub fn press_attack(v: f32) -> f32 { 0.0001 * std.f32.exp2(v * 10.0) }
+
+pub fn press_release(v: f32) -> f32 { 0.02 * std.f32.exp2(v * 6.0) }
+
+/// How many dB to take off at `db`, with a round corner.
+pub fn press_curve(db: f32, threshold: f32, ratio: f32) -> f32 {
+    let over = db - threshold
+    let bent = if over <= -4.0 { 0.0 } else if over < 4.0 { (over + 4.0) * (over + 4.0) / 16.0 } else { over }
+    bent * (1.0 - 1.0 / ratio)
+}
+
+fn run_press(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let s = fx.now
+    if s[S_PRESS] >= 1.0 && s[S_MAKEUP] <= 0.0 && fx.pressed < 0.001 && fx.lift < 0.001 {
+        fx.pressed = 0.0
+        fx.lift = 0.0
+        return
+    }
+    let threshold = press_db(s[S_PRESS])
+    // at its rest the threshold is out of reach, and near it the ratio fades in
+    let ratio = 1.0 + (press_ratio(s[S_RATIO]) - 1.0) * unit((1.0 - s[S_PRESS]) * 20.0)
+    let up = 1.0 - std.f32.exp2(-1.442695 / (press_attack(s[S_ATTACK]) * k.sr))
+    let down = 1.0 - std.f32.exp2(-1.442695 / (press_release(s[S_RELEASE]) * k.sr))
+    let makeup = s[S_MAKEUP] * 24.0
+    let soon = 200.0 / k.sr
+    for i in 0..n {
+        let loud = std.f32.max(left[i].abs(), right[i].abs()) * k.loud
+        let want = press_curve(6.0206 * std.f32.log2(loud + 0.000001), threshold, ratio)
+        fx.pressed += (want - fx.pressed) * (if want > fx.pressed { up } else { down })
+        fx.lift += (makeup - fx.lift) * soon
+        let g = 1.0 + (std.f32.exp2((fx.lift - fx.pressed) / 6.0206) - 1.0) * s[S_MIX]
+        left[i] *= g
+        right[i] *= g
+    }
+}
+
+pub fn duck_release(v: f32) -> f32 { 0.04 * std.f32.exp2(v * 5.0) }
+
+/// How far down the ducking goes when the pull is `x`, both from 0 to 1. `shape` bends the way back.
+pub fn duck_curve(x: f32, shape: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    std.f32.exp2(std.f32.log2(x) * std.f32.exp2((0.5 - shape) * 4.0))
+}
+
+/// Works out the gain of the ducking for a block. Something pulls, and then lets go in a straight
+/// line; the curve makes it breathe.
+fn Engine.duck_block(mut e: Engine, side: [f32], from: u64, n: u64, mut out: [f32; 16]) -> bool {
+    // this beat goes on by itself when nothing plays, so that you hear it with a held chord too
+    if e.beat != e.fx.beat {
+        e.fx.beat = e.beat
+        e.fx.quarter = e.beat * 0.25
+    } else {
+        e.fx.quarter += n.to_f64() * e.bpm().to_f64() / 60.0 / e.sr.to_f64()
+    }
+    let whole = std.f64.floor(e.fx.quarter).to_i64()
+    let pulse = whole > e.fx.last_quarter || whole < e.fx.last_quarter - 1
+    if pulse { e.fx.last_quarter = whole }
+    let kick = e.fx.kick == 1
+    e.fx.kick = 0
+    let amount = e.fx.now[S_DUCK]
+    if amount <= 0.0 {
+        e.fx.pull = 0.0
+        e.fx.duck = 1.0
+        return false
+    }
+    let source = choice(e.deep[D_STUDIO + S_SOURCE], 3)
+    if (source == 0 && pulse) || (source == 1 && kick) { e.fx.pull = 1.0 }
+    let fall = 1.0 / (duck_release(e.fx.now[S_DUCK_RELEASE]) * e.sr)
+    let quick = 1.0 - std.f32.exp2(-1.442695 / (0.002 * e.sr))
+    for i in 0..n {
+        e.fx.pull = std.f32.max(e.fx.pull - fall, 0.0)
+        if source == 2 && from + i < side.len() {
+            let x = side[from + i].abs() * 2.5
+            if std.f32.is_finite(x) { e.fx.pull = std.f32.max(e.fx.pull, std.f32.min(x, 1.0)) }
+        }
+        let to = 1.0 - amount * duck_curve(e.fx.pull, e.fx.now[S_SHAPE])
+        e.fx.duck += (to - e.fx.duck) * quick
+        out[i] = e.fx.duck
+    }
+    true
+}
+
+/// Gets the studio ready for a block, and the rack with it.
+fn Engine.set_studio(mut e: Engine, mut k: Rack, side: [f32], from: u64, n: u64) {
+    if e.fx.rate == 0 { e.fx.rate = e.fine_rate() }
+    e.fx.settle(e.deep, e.sr)
+    if e.duck_block(side, from, n, mut k.duck) { k.scope = choice(e.deep[D_STUDIO + S_SCOPE], 3) }
+}
+
+/// The order the panel asks for, three bits for each stage. The values are weights: the lightest
+/// stage comes first, and of two that weigh the same the one that rests first. So any values at all
+/// make an order that has every stage once.
+pub fn chain_order(deep: [f32; 2208]) -> u32 {
+    let order = 0u32
+    for i in 0..STAGES {
+        let place = 0u32
+        let mine = deep[D_STUDIO + S_ORDER + i]
+        for j in 0..STAGES {
+            let other = deep[D_STUDIO + S_ORDER + j]
+            if other < mine || (other == mine && j < i) { place += 1u32 }
+        }
+        order |= i.to_u32() << (place * 3u32)
+    }
+    order
+}
+
+pub fn stage_at(order: u32, place: u64) -> u64 { ((order >> (place.to_u32() * 3u32)) & 7u32).to_u64() }
+
+/// Moves the studio values on by one block.
+fn Effects.settle(mut fx: Effects, deep: [f32; 2208], sr: f32) {
+    let first = fx.awake == 0
+    let moved = first
+    fx.awake = 1
+    for i in 0..S_QUALITY {
+        let to = deep[D_STUDIO + i]
+        if fx.now[i] == to { continue }
+        let off = to - fx.now[i]
+        fx.now[i] = if first || off.abs() < 0.0005 { to } else { fx.now[i] + off * 0.06 }
+        moved = true
+    }
+    // a cut that comes in starts from nothing, so give its filter a moment to find its feet
+    for i in 0..2 {
+        let to = if fx.bands[i * 5].on == 1 { std.f32.min(fx.cuts[i] + 0.02, 1.0) } else { 0.0 }
+        if first { to = 1.0 }
+        if to != fx.cuts[i] { moved = true }
+        fx.cuts[i] = to
+    }
+    if moved {
+        for i in 0..6 {
+            fx.bands[i] = band(fx.now, i, sr)
+            if fx.bands[i].on == 0 { for k in 0..4 { fx.tone[(k / 2) * 12 + i * 2 + k % 2] = 0.0 } }
+        }
+        fx.bands[0].m1 *= fx.cuts[0]
+        fx.bands[0].m2 *= fx.cuts[0]
+        fx.bands[5].m0 = 1.0 - (1.0 - fx.bands[5].m0) * fx.cuts[1]
+        fx.bands[5].m2 *= fx.cuts[1]
+    }
+    for i in 0..STAGES { fx.heard[i] = 1.0 - fx.now[S_OFF + i] }
+    // A new order would jump, so the sound dips for a few thousandths of a second. The same goes
+    // for the rate of a drive that is not the first in the chain.
+    let want = chain_order(deep)
+    if stage_at(want, 0) != DRIVE_STAGE { want |= fx.rate.to_u32() << 24u32 }
+    if first {
+        fx.order = want
+        fx.dip = 1.0
+        fx.dipped = 1.0
+        fx.before = fx.heard
+    }
+    if fx.order != want && fx.dip <= 0.0 {
+        fx.order = want
+        for i in 48..56 { fx.halves[i] = Half { s: [NEW; 10] } }
+    }
+    fx.dip = if fx.order != want { std.f32.max(fx.dip - 0.04, 0.0) } else { std.f32.min(fx.dip + 0.04, 1.0) }
+}
+
+fn Effects.dim(fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    if fx.dip >= 1.0 && fx.dipped >= 1.0 { return }
+    for i in 0..n {
+        let g = fx.dipped + (fx.dip - fx.dipped) * (i + 1).to_f32() / n.to_f32()
+        left[i] *= g
+        right[i] *= g
+    }
+}
+
+pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let wet: [f32; 16] = [1.0; 16]
+    if k.scope == DUCK_ALL_BUT_KICK || k.scope == DUCK_NOTES { wet = k.duck }
+    for place in 0..STAGES {
+        let i = stage_at(fx.order, place)
+        // each stage hears the dip, or the jump would sit in the echo and come back later
+        fx.dim(mut left, mut right, n)
+        if i == DRIVE_STAGE {
+            // when it comes first it may have run already, at the rate of the voices
+            let times = (fx.order >> 24u32).to_u64()
+            if times > 1 { run_fine_drive(mut fx, k, times, mut left, mut right, n) } else if place > 0 || fx.driven == 0 { run_drive(mut fx, k, mut left, mut right, n) }
+            run_level(mut fx, k, mut left, mut right, n)
+            continue
+        }
+        let l = left
+        let r = right
+        match i {
+            WOBBLE_STAGE => run_wobble(mut fx, k, mut left, mut right, n)
+            CHORUS_STAGE => run_chorus(mut fx, k, mut left, mut right, n)
+            ECHO_STAGE => run_echo(mut fx, k, mut left, mut right, wet, n)
+            SPACE_STAGE => run_space(mut fx, k, mut left, mut right, wet, n)
+            TONE_STAGE => run_tone(mut fx, mut left, mut right, n)
+            _ => run_press(mut fx, k, mut left, mut right, n)
+        }
+        // A stage that is off still runs, so that nothing old comes out when it is back.
+        let from = fx.before[i]
+        if fx.heard[i] < 1.0 || from < 1.0 {
+            for j in 0..n {
+                let heard = from + (fx.heard[i] - from) * (j + 1).to_f32() / n.to_f32()
+                left[j] = l[j] + (left[j] - l[j]) * heard
+                right[j] = r[j] + (right[j] - r[j]) * heard
+            }
+        }
+    }
+    fx.dim(mut left, mut right, n)
+    for i in 0..n {
+        let gain = k.gain + k.rise * i.to_f32()
+        if k.scope == DUCK_EVERYTHING { gain *= k.duck[i] }
+        left[i] = soft(left[i] * gain)
+        right[i] = soft(right[i] * gain)
+    }
+    fx.dipped = fx.dip
+    fx.before = fx.heard
+    fx.pos = fx.pos.wrapping_add(n.to_u32())
+}
+
+const FINE: [f32; 8] = [0.0535525, 0.1932336, 0.3719893, 0.5463129, 0.6926792, 0.8064273, 0.8938374, 0.9658126]
+
+const ROUGH: [f32; 8] = [0.0707659, 0.2578531, 0.5131676, 0.8173174, 0.0, 0.0, 0.0, 0.0]
+
+/// Runs one number through each chain. `size` is how many all-passes a chain has.
+@inline(always)
+fn Half.step(mut h: Half, c: [f32; 8], size: u64, mut a: f32, mut b: f32) {
+    let x = a + TINY
+    let y = b + TINY
+    for i in 0..size {
+        let nx = c[i * 2] * (x - h.s[i + 1]) + h.s[i]
+        let ny = c[i * 2 + 1] * (y - h.s[i + 6]) + h.s[i + 5]
+        h.s[i] = x
+        h.s[i + 5] = y
+        x = nx
+        y = ny
+    }
+    h.s[size] = x
+    h.s[size + 5] = y
+    a = x
+    b = y
+}
+
+/// Fills a new filter with the first number, as if that had been there forever: no jump from nothing.
+fn Half.wake(mut h: Half, x: f32) { if h.s[0] == NEW { h.s = [x; 10] } }
+
+/// Brings `n * times` fine samples back to `n`. `at` is a place in `halves` that is free for this.
+fn thin(mut halves: [Half; 56], at: u64, times: u64, mut x: [f32; 64], mut out: [f32; 16], n: u64) {
+    for i in 0..2 { halves[at + i].wake(x[0]) }
+    if times == 4 {
+        for i in 0..n * 2 {
+            let a = x[i * 2 + 1]
+            let b = x[i * 2]
+            halves[at + 1].step(ROUGH, 2, mut a, mut b)
+            x[i] = (a + b) * 0.5
+        }
+    }
+    for i in 0..n {
+        let a = x[i * 2 + 1]
+        let b = x[i * 2]
+        halves[at].step(FINE, 4, mut a, mut b)
+        out[i] = (a + b) * 0.5
+    }
+}
+
+/// The other way round.
+fn thicken(mut halves: [Half; 56], at: u64, times: u64, x: [f32; 16], mut out: [f32; 64], n: u64) {
+    for i in 0..2 { halves[at + i].wake(x[0]) }
+    for i in 0..n {
+        let a = x[i]
+        let b = x[i]
+        halves[at].step(FINE, 4, mut a, mut b)
+        out[i * 2] = a
+        out[i * 2 + 1] = b
+    }
+    if times == 4 {
+        for k in 0..n * 2 {
+            let i = n * 2 - 1 - k
+            out[i * 2] = out[i]
+        }
+        for i in 0..n * 2 {
+            let a = out[i * 2]
+            let b = a
+            halves[at + 1].step(ROUGH, 2, mut a, mut b)
+            out[i * 2] = a
+            out[i * 2 + 1] = b
+        }
+    }
+}
+
+/// The drive at a finer rate, for when something comes before it.
+fn run_fine_drive(mut fx: Effects, k: Rack, times: u64, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let fine_l: [f32; 64] = [0.0; 64]
+    let fine_r: [f32; 64] = [0.0; 64]
+    thicken(mut fx.halves, 48, times, left, mut fine_l, n)
+    thicken(mut fx.halves, 50, times, right, mut fine_r, n)
+    let rack = k
+    rack.sr = k.sr * times.to_f32()
+    for part in 0..times {
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        for i in 0..n {
+            l[i] = fine_l[part * n + i]
+            r[i] = fine_r[part * n + i]
+        }
+        run_drive(mut fx, rack, mut l, mut r, n)
+        for i in 0..n {
+            fine_l[part * n + i] = l[i]
+            fine_r[part * n + i] = r[i]
+        }
+    }
+    thin(mut fx.halves, 52, times, mut fine_l, mut left, n)
+    thin(mut fx.halves, 54, times, mut fine_r, mut right, n)
+}
+
+/// How many times the sample rate to play at. More than 200 kHz is of no use to anyone.
+fn Engine.fine_rate(e: Engine) -> u64 {
+    let times = 1u64 << choice(e.deep[D_STUDIO + S_QUALITY], 3).to_u64()
+    while times > 1 && e.sr * times.to_f32() > 200000.0 { times = times / 2 }
+    times
+}
+
+/// Where the drums with ways out of their own go: `parts` as in `render_all`, how loud, and a fade.
+@derive(Copy)
+struct Split { bits: u32 = 0, total: u64 = 0, done: u64 = 0, loud: f32 = 0.0, from: f32 = 0.0, to: f32 = 0.0 }
+
+/// Plays the voices and drums for one block, with what depends on the rate changed from `old`.
+fn Engine.play_block(mut e: Engine, b: Block, slow: Slow, q: PolyBlock, m: MonoBlock, k: Rack, split: Split, mut parts: [f32], mut left: [f32; 16], mut right: [f32; 16]) {
+    let times = e.fine_rate()
+    let old = e.fx.rate
+    if times == old { return e.play_at(times, b, slow, q, m, k, split, mut parts, mut left, mut right) }
+    // the same block twice, from the same state
+    let voices = e.voices
+    let drums = e.drums
+    let desk = e.desk
+    let funnel = e.funnel
+    let held = [e.fx.held_l, e.fx.held_r, e.fx.held_at]
+    let going = split
+    going.from = 1.0
+    going.to = 0.0
+    let l: [f32; 16] = [0.0; 16]
+    let r: [f32; 16] = [0.0; 16]
+    e.play_at(old, b, slow, q, m, k, going, mut parts, mut l, mut r)
+    e.voices = voices
+    e.drums = drums
+    e.desk = desk
+    e.funnel = funnel
+    e.fx.held_l = held[0]
+    e.fx.held_r = held[1]
+    e.fx.held_at = held[2]
+    for i in 0..48 { e.fx.halves[i] = Half { s: [NEW; 10] } }
+    e.fx.rate = times
+    // the filter of a voice remembers a number that depends on the rate
+    for i in 0..VOICES {
+        e.voices[i].g *= old.to_f32() / times.to_f32()
+        e.voices[i].waves.g *= old.to_f32() / times.to_f32()
+    }
+    let coming = split
+    coming.from = 0.0
+    e.play_at(times, b, slow, q, m, k, coming, mut parts, mut left, mut right)
+    for i in 0..b.n {
+        let w = (i + 1).to_f32() / b.n.to_f32()
+        w = w * w * (3.0 - 2.0 * w)
+        left[i] = l[i] + (left[i] - l[i]) * w
+        right[i] = r[i] + (right[i] - r[i]) * w
+    }
+}
+
+fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_outer: PolyBlock, m: MonoBlock, k: Rack, split: Split, mut parts: [f32], mut left: [f32; 16], mut right: [f32; 16]) {
+    let b = outer
+    let q = poly_outer
+    let n = b.n
+    let rack = k
+    let hiss = 1.0f32
+    if times > 1 {
+        let by = 1.0 / times.to_f32()
+        b.sr = b.sr * times.to_f32()
+        b.dt = b.dt * by
+        if b.glide < 1.0 { b.glide = 1.0 - std.f32.exp2(std.f32.log2(1.0 - b.glide) * by) }
+        hiss = std.f32.sqrt(times.to_f32())
+        b.noise *= hiss
+        q.noise *= hiss
+        rack.sr = b.sr
+    }
+    let sound = e.classic
+    let poly = e.poly
+    let single = e.mono.on == 1
+    let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
+    // the drive belongs to the fine part, and to both halves of a fade between two rates
+    let drives = stage_at(e.fx.order, 0) == DRIVE_STAGE && (times > 1 || split.from != split.to)
+    e.fx.driven = if drives { 1 } else { 0 }
+    let fine_l: [f32; 64] = [0.0; 64]
+    let fine_r: [f32; 64] = [0.0; 64]
+    for part in 0..times {
+        let two: [f32; 32] = [0.0; 32]
+        let four: [f32; 64] = [0.0; 64]
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        for i in 0..VOICES {
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, e.tables, single, hiss, mut two, mut four, mut l, mut r) }
+        }
+        if single { e.funnel.run(mono_over(m.chords, b.sr), n, four, mut l, mut r) }
+        if poly.on == 1 { e.desk.run(e.live[P_HPF], b.sr, n, two, mut l, mut r) }
+        // what the ducking turns down comes first, and then the rest
+        for turn in 0..2 {
+            if turn == 1 && (k.scope == DUCK_ALL_BUT_KICK || k.scope == DUCK_NOTES) {
+                for i in 0..n {
+                    let g = k.duck[(part * n + i) / times]
+                    l[i] *= g
+                    r[i] *= g
+                }
+            }
+            for i in 0..16 {
+                let which = std.num.clamp(e.drums[i].which, 0, 10)
+                let early = k.scope == DUCK_ALL_BUT_KICK && which != 0
+                if e.drums[i].active == 0 || early != (turn == 0) || (split.bits >> which.to_u32()) & 1u32 == 1u32 { continue }
+                render_drum(mut e.drums[i], b.sr, tune, b.decay, b.bright, hiss, n, mut l, mut r)
+            }
+        }
+        if drives { run_drive(mut e.fx, rack, mut l, mut r, n) }
+        if times == 1 {
+            left = l
+            right = r
+        } else {
+            for i in 0..n {
+                fine_l[part * n + i] = l[i]
+                fine_r[part * n + i] = r[i]
+            }
+        }
+    }
+    if times > 1 {
+        thin(mut e.fx.halves, 0, times, mut fine_l, mut left, n)
+        thin(mut e.fx.halves, 2, times, mut fine_r, mut right, n)
+    }
+    // the drums with a way out of their own
+    if split.bits == 0u32 { return }
+    for which in 0..DRUM_OUTS {
+        if (split.bits >> which.to_u32()) & 1u32 == 0u32 { continue }
+        for i in 0..n * times {
+            fine_l[i] = 0.0
+            fine_r[i] = 0.0
+        }
+        for i in 0..16 {
+            if std.num.clamp(e.drums[i].which, 0, 10) != which.to_i32() { continue }
+            for part in 0..times {
+                if e.drums[i].active == 0 { break }
+                e.fx.ringing[which] = 10
+                let l: [f32; 16] = [0.0; 16]
+                let r: [f32; 16] = [0.0; 16]
+                render_drum(mut e.drums[i], b.sr, tune, b.decay, b.bright, hiss, n, mut l, mut r)
+                if times == 1 {
+                    split.put(mut parts, which, k, l, r, n)
+                    break
+                }
+                for j in 0..n {
+                    fine_l[part * n + j] += l[j]
+                    fine_r[part * n + j] += r[j]
+                }
+            }
+        }
+        // the filter rings on for a moment
+        if times == 1 || e.fx.ringing[which] == 0 { continue }
+        e.fx.ringing[which] -= 1
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        thin(mut e.fx.halves, 4 + which * 4, times, mut fine_l, mut l, n)
+        thin(mut e.fx.halves, 6 + which * 4, times, mut fine_r, mut r, n)
+        split.put(mut parts, which, k, l, r, n)
+    }
+}
+
+fn Split.put(s: Split, mut parts: [f32], which: u64, k: Rack, l: [f32; 16], r: [f32; 16], n: u64) {
+    let ducked = k.scope == DUCK_EVERYTHING || (k.scope == DUCK_ALL_BUT_KICK && which != 0)
+    let at = which * 2 * s.total + s.done
+    for j in 0..n {
+        let g = s.loud * (s.from + (s.to - s.from) * (j + 1).to_f32() / n.to_f32())
+        if ducked { g *= k.duck[j] }
+        parts[at + j] += l[j] * g
+        parts[at + s.total + j] += r[j] * g
+    }
+}

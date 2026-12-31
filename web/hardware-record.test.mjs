@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { chooseReturn, recordReturn } from './hardware-record.js'
 import { createFreezer } from './freeze.js'
 import { createMidiOut } from './midi-out.js'
 import { recordSynth } from './recorder.js'
@@ -80,4 +81,61 @@ test('stop halfway into a second synth cancels the first pending return too', as
   assert.equal(config.recorder.recording(), false)
   assert.deepEqual(dropped, [9])
   assert.deepEqual(finished, [[]])
+})
+
+test('the return labels an estimate and can measure and remember this input', async t => {
+  const [measure, cancel, record, status] = [{}, {}, {}, {}]
+  const dialog = {
+    style: {}, setAttribute() {}, showModal() {}, close() {}, remove() {},
+    querySelector: key => key === '[role=status]' ? status : {},
+    querySelectorAll: () => [measure, cancel, record],
+  }
+  globalThis.document = { createElement: () => dialog, body: { append() {} } }
+  t.after(() => { delete globalThis.document })
+  const settings = { delays: { other: 0.01 } }
+  const choosing = chooseReturn(rows, {
+    recorder: { opened: () => true, recording: () => false, inputChannels: () => 0, measureLatency: async () => 0.025 },
+    context: { resume: async () => {} }, delay: 0.05, inputName: 'Box', settings, remember: change => Object.assign(settings, change),
+  })
+  assert.match(status.textContent, /Estimated.*50.0 ms/)
+  assert.match(dialog.innerHTML, /Keep this page in view/)
+  await measure.onclick()
+  assert.match(status.textContent, /Measured.*25.0 ms/)
+  assert.deepEqual(settings.delays, { other: 0.01, Box: 0.025 })
+  record.onclick()
+  const chosen = await choosing
+  chosen.close()
+})
+
+test('leaving the page keeps complete bars and records the unfinished bar again', async () => {
+  const { config } = await desk()
+  const page = new EventTarget()
+  const starts = []
+  let takes = 0
+  config.midiOut = { record(id, start) {
+    starts.push(start)
+    return { step() {}, stop() {} }
+  } }
+  const stop = config.recorder.stop
+  config.recorder.stop = async (...args) => {
+    const made = await stop(...args)
+    made.channels[0].fill(++takes)
+    return made
+  }
+  config.wait = async () => {
+    config.context.currentTime += 0.1
+    if (!takes && config.context.currentTime > 5.2) {
+      page.hidden = true
+      page.dispatchEvent(new Event('visibilitychange'))
+      config.context.currentTime += 10
+    }
+  }
+  const made = await recordReturn({ ...rows[0], end: 6, bars: [2, 4] }, config, async second => {
+    assert.equal(second, 2)
+    page.hidden = false
+  }, page)
+  assert.deepEqual(starts, [0.25, 2])
+  const [data] = made.channels
+  assert.equal(data.length, 7 * rate)
+  assert.deepEqual([data[0], data[rate / 4], data[2 * rate - 1], data[2 * rate]], [0, 1, 1, 2])
 })
