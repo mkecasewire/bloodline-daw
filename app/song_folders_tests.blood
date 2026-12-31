@@ -1,0 +1,137 @@
+/// The order, the folders and the marks of the list of songs.
+namespace app;
+
+// Song `i` of 1 to 80, the last changed first. Their names, lengths and tempos have other orders. 77 and up have no tempo.
+priv fn eighty() -> str {
+    let rows: Vec<str> = []
+    for i in 1..81u64 {
+        let folder = if i % 4 == 1 { "Album" } else if i % 4 == 2 { "Film" } else { "" }
+        let bpm = if i > 76 { 0 } else { 60 + i * 37 % 80 }
+        rows.push("{\"id\":$i,\"name\":\"${if i % 2 == 0 { "song" } else { "Song" }} ${100 + i * 7 % 80}\",\"changed\":\"09:41\",\"seconds\":${i * 13 % 80 + 1},\"bytes\":1000,\"search\":{\"tracks\":1,\"bpm\":$bpm},\"folder\":\"$folder\",\"state\":${i % 4}}")
+    }
+    "{\"open\":1,\"rows\":[${std.text.join(rows, ",")}],\"folders\":[\"Album\",\"Empty\",\"Film\"]}"
+}
+
+priv fn Rig.eighty_songs(mut r: Rig) {
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    assert r.m.show_songs(std.bytes.of_str(eighty()))
+    r.redraw()
+    r.m.effects.clear()
+}
+
+priv fn seen(r: Rig) -> Vec<u64> { if r.m.songs.list is .Some(list) { [list.rows[i].id for i in r.m.songs.shown] } else { [] } }
+
+priv fn filed_under(r: Rig, id: u64) -> str { if r.m.songs.list is .Some(list) { list.rows[id - 1].folder.clone() } else { "?" } }
+
+priv fn Rig.type_folder(mut r: Rig, name: str) {
+    r.m.songs.view.name.set(name)
+    r.redraw()
+    r.press_button("Save folder")
+}
+
+test "eighty songs are sorted by name, length, tempo and last change" {
+    let r = Rig.empty()
+    r.eighty_songs()
+    assert seen(r) == [i for i in 1..81u64]
+    r.press_button("Name")
+    let ids = seen(r)
+    assert ids.len() == 80 && [k for k in 1..80u64 if ids[k - 1] * 7 % 80 < ids[k] * 7 % 80].len() == 79
+    r.press_button("More")
+    r.press_button("Length")
+    ids = seen(r)
+    assert r.m.songs.first == 0 && [k for k in 1..80u64 if ids[k - 1] * 13 % 80 > ids[k] * 13 % 80].len() == 79
+    r.press_button("Tempo")
+    ids = seen(r)
+    assert ids[76..] == [77u64, 78, 79, 80] && [k for k in 1..76u64 if ids[k - 1] * 37 % 80 < ids[k] * 37 % 80].len() == 75
+    r.press_button("Last change")
+    assert seen(r) == [i for i in 1..81u64]
+    // It is still so when the list is opened again.
+    r.press_button("Name")
+    r.press_button("Close")
+    r.eighty_songs()
+    assert r.m.songs.view.sort == .Name && r.effects_none()
+}
+
+priv fn Rig.effects_none(r: Rig) -> bool { r.m.effects.is_empty() }
+
+test "a folder and a mark show only their songs, and a click gives a song its next mark" {
+    let r = Rig.empty()
+    r.eighty_songs()
+    r.press_button("Album, 20 songs")
+    assert seen(r) == [i for i in 1..81u64 if i % 4 == 1]
+    r.press_button("Sketch")
+    assert seen(r).len() == 20
+    r.press_button("In work")
+    assert seen(r).is_empty()
+    r.press_button("In no folder, 40 songs")
+    r.press_button("Finished")
+    assert seen(r) == [i for i in 1..81u64 if i % 4 == 3]
+    r.press_button("All songs, 80 songs")
+    r.press_button("All marks")
+    let _ = r.press_button("Mark of Song 107: Sketch")
+    assert r.m.effects == [(984, 6.0)] && r.controls("Mark of Song 107: In work").len() == 1
+}
+
+test "a song goes into a folder by dragging, by the button and into a new one, and out again" {
+    let r = Rig.empty()
+    r.eighty_songs()
+    // The third song lies in none. Its grip is right of the button that plays it.
+    let (x, y, w, h) = r.control("Listen to Song 121")
+    let (fx, fy, fw, fh) = r.control("Film, 20 songs")
+    r.drag(0, (x + w + 30.0, y + h / 2.0), (fx + fw / 2.0, fy + fh / 2.0))
+    assert filed_under(r, 3) == "Film" && r.m.effects == [(983, 3.0)] && r.m.songs.view.request == "Film"
+    // Dropped beside the folders nothing happens.
+    r.drag(0, (x + w + 30.0, y + h / 2.0), (fx + fw / 2.0, fy + 300.0))
+    assert filed_under(r, 3) == "Film" && r.m.effects.len() == 1 && r.m.songs.view.held.is_none()
+    // The first Move… belongs to the first song.
+    r.press_button("Move…")
+    r.press_button("In no folder, 39 songs")
+    assert filed_under(r, 1) == "" && r.m.songs.view.request == "" && r.m.songs.view.inside == .All
+    r.press_button("Move…")
+    r.press_button("New folder…")
+    r.type_folder("  Live ")
+    assert filed_under(r, 1) == "Live" && r.m.songs.view.request == "Live" && !r.m.songs.busy
+    r.redraw()
+    assert r.controls("Live, 1 song").len() == 1
+}
+
+test "folders are made, named and taken away, which asks first" {
+    let r = Rig.empty()
+    r.eighty_songs()
+    r.press_button("New folder…")
+    r.type_folder(" ")
+    assert r.effects_none()
+    r.type_folder("Later")
+    assert r.m.effects == [(985, 0.0)] && r.m.songs.view.request == "Later" && r.m.songs.busy
+    assert r.m.show_songs(std.bytes.of_str(eighty()))
+    r.redraw()
+    r.press_button("Album, 20 songs")
+    r.press_button("New name…")
+    assert r.m.songs.view.name.value == "Album"
+    r.type_folder("LP")
+    assert r.m.effects[r.m.effects.len() - 1] == (985, 1.0) && r.m.songs.view.request == "Album\nLP"
+    // The host has the old name still, so all songs show.
+    assert r.m.show_songs(std.bytes.of_str(eighty())) && r.m.songs.view.inside == .All
+    r.redraw()
+    r.press_button("Film, 20 songs")
+    r.press_button("Take away…")
+    assert r.m.effects.len() == 2
+    r.press_button("Take away")
+    assert r.m.effects[2] == (985, 2.0) && r.m.songs.view.request == "Film"
+    assert !r.m.show_songs(std.bytes.of_str("{\"open\":1,\"rows\":[],\"folders\":[\"\"]}")) && !r.m.show_songs(std.bytes.of_str("{\"open\":1,\"rows\":[{\"id\":1,\"name\":\"\",\"changed\":\"\",\"seconds\":0,\"bytes\":0,\"state\":4}]}"))
+}
+
+test "a song is heard until its button is pressed again or the list closes" {
+    let r = Rig.empty()
+    r.eighty_songs()
+    r.press_button("Listen to Song 107")
+    assert r.m.effects == [(986, 1.0)] && r.m.songs.view.hears == 1
+    r.press_button("Stop Song 107")
+    assert r.m.effects[1] == (986, 0.0) && r.m.songs.view.hears == 0
+    r.press_button("Listen to Song 107")
+    r.press_button("Close")
+    r.m.songs.view.hears = 0
+    r.eighty_songs()
+    assert r.controls("Stop Song 107").is_empty()
+}

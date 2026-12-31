@@ -12,10 +12,10 @@ priv const SONGS_PER_PAGE: u64 = 6
 priv const MOST_SONG_NAME: u64 = 200
 
 @derive(std.Json)
-priv struct SongRow { id: u64, name: str, changed: str, seconds: f64, bytes: f64, search: SongSearch = SongSearch {} }
+struct SongRow { id: u64, name: str, changed: str, seconds: f64, bytes: f64, search: SongSearch = SongSearch {}, folder: str = "", state: u64 = 0 }
 
 @derive(std.Json)
-priv struct SongList { open: u64, rows: Vec<SongRow> }
+struct SongList { open: u64, rows: Vec<SongRow>, folders: Vec<str> = [] }
 
 /// What a row asks for before it does something.
 @derive(Copy, Eq)
@@ -31,12 +31,13 @@ pub struct Songs {
     taking: bool = false
     asking: Asking = .Nothing
     pub busy: bool = false
+    view: SongView = SongView {}
 }
 
 /// Controls of the songs panel.
 pub enum SongAction {
     Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp
-    Filter { change: ui.FieldChange }, Clear, Take { id: u64 }
+    Filter { change: ui.FieldChange }, Clear, Take { id: u64 }, Folders { action: FolderAction }
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
@@ -48,11 +49,13 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
     }
     if action is .Show {
         m.menu = .Songs
-        m.songs = Songs {}
+        let old = std.mem.replace(mut m.songs, Songs {})
+        m.songs.view = SongView { sort: old.view.sort, mark: old.view.mark, inside: old.view.inside.clone() }
         m.ask(LIST_SONGS, 0.0)
         return
     }
     let .Some(list) = m.songs.list else { return }
+    if move action is .Folders { action: asked } { m.on_song_folders(move asked, mut cmds); return }
     let open = list.open
     let count = m.songs.shown.len()
     match move action {
@@ -88,18 +91,18 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
             m.songs.field.select_all()
             m.songs.asking = .Name { id }
             let box = ui.Id.root().child("root").child("menu").child("place").child("box")
-            cmds.focus(box.child("songs").index(id).child("field"))
+            cmds.focus(box.child("songs").child("body").child("rows").index(id).child("field"))
         }
         .Type { change } => { let _ = m.songs.field.apply_change(change) }
         .Save => if m.songs.asking is .Name { id } && song_name(m.songs.field.value) { m.ask_song(RENAME_SONG, id) }
         .Ask { id } => if id != open { m.songs.asking = .Delete { id } }
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
-        .Show | .BackUp => ()
+        .Show | .BackUp | .Folders { .. } => ()
     }
 }
 
-priv fn Model.ask_song(mut m: Model, effect: u32, id: u64) {
+fn Model.ask_song(mut m: Model, effect: u32, id: u64) {
     m.songs.busy = true
     m.ask(effect, id.to_f64())
 }
@@ -108,10 +111,10 @@ priv fn song_name(text: str) -> bool {
     text.len() <= MOST_SONG_NAME && !text.trim().is_empty()
 }
 
-priv fn Songs.find(mut state: Songs, names: NoteNames) {
+fn Songs.find(mut state: Songs, names: NoteNames) {
     let .Some(list) = state.list else { return }
     let words = [w.clone() for w in std.text.lower(state.filter.value).split(" ") if !w.is_empty()]
-    state.shown = [i for i in 0..list.rows.len() if list.rows[i].search.matches(names, list.rows[i].name, words)]
+    state.shown = state.view.arrange(list.rows, [i for i in 0..list.rows.len() if list.rows[i].search.matches(names, list.rows[i].name, words)])
     state.asking = .Nothing
     if state.first >= state.shown.len() {
         state.first = if state.shown.is_empty() { 0 } else { (state.shown.len() - 1) / SONGS_PER_PAGE * SONGS_PER_PAGE }
@@ -131,7 +134,9 @@ pub fn Model.show_songs(mut m: Model, json: [u8]) -> bool {
         if row.id == 0 || row.id > 9007199254740991 || row.changed.len() > 256 { return false }
         if !(row.seconds >= 0.0 && row.seconds < 1.0e12 && row.bytes >= 0.0 && row.bytes < 1.0e15) { return false }
     }
+    if !fair_folders(list) { return false }
     m.songs.list = .Some(move list)
+    m.songs.fit_folders()
     m.songs.find(m.prefs.notes)
     true
 }
@@ -168,7 +173,9 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
     name.len().to_u32()
 }
 
-priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, asking: Asking, field: ui.TextField, small: bool) {
+priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, state: Songs, place: u64, small: bool) {
+    let asking = state.asking
+    let field = state.field
     v.row_ix(x.id, ui.Box { w: .Fill, h: px(50.0), gap: 6.0, align: .Center }) { mut v =>
         if asking == (Asking.Name { id: x.id }) {
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
@@ -179,12 +186,18 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             button(mut v, "save", "Save name", if song_name(field.value) { .On } else { .Plain }, 84.0, 24.0, false, Msg.Song { action: .Save })
             return
         }
-        if !small { song_picture(mut v, x.search) }
-        v.col("summary", ui.Box { w: .Fill, h: px(48.0) }) { mut v =>
-            label(mut v, "name", x.name, true)
-            if !small { label(mut v, "about", x.search.details(names), false) }
-            let size = "${short_number(x.bytes / 1000000.0, if x.bytes < 10000000.0 { 1 } else { 0 })} MB"
-            label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
+        if !x.search.unreadable { listen_button(mut v, x, state.view.hears == x.id) }
+        v.stack("about", ui.Box { w: .Fill, h: px(50.0) }) { mut v =>
+            v.row("song", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                if !small { song_picture(mut v, x.search) }
+                v.col("summary", ui.Box { w: .Fill, h: px(48.0) }) { mut v =>
+                    label(mut v, "name", x.name, true)
+                    if !small { label(mut v, "about", x.search.details(names), false) }
+                    let size = "${short_number(x.bytes / 1000000.0, if x.bytes < 10000000.0 { 1 } else { 0 })} MB"
+                    label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
+                }
+            }
+            if !small { song_grip(mut v, x.id, place, if x.search.unreadable { 0.0 } else { 34.0 }, state.view.held is .Some((id, _)) && id == x.id) }
         }
         if small {
             // A phone has room for one button.
@@ -196,13 +209,23 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             button(mut v, "delete", "Delete song", .On, 100.0, 24.0, false, Msg.Song { action: .Delete })
             return
         }
-        if !open && !x.search.unreadable && x.search.tracks > 0 {
-            button(mut v, "take", "Take from this song…", .Plain, 142.0, 24.0, false, Msg.Song { action: .Take { id: x.id } })
+        v.col("buttons", ui.Box { w: px(284.0), h: px(50.0), gap: 2.0 }) { mut v =>
+            v.row("first", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                v.space()
+                mark_button(mut v, x)
+                if !open && !x.search.unreadable && x.search.tracks > 0 {
+                    button(mut v, "take", "Take from this song…", .Plain, 142.0, 24.0, false, Msg.Song { action: .Take { id: x.id } })
+                }
+                if !open { button(mut v, "open", "Open", .Plain, 56.0, 24.0, false, Msg.Song { action: .Load { id: x.id } }) }
+            }
+            v.row("second", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                v.space()
+                button(mut v, "move", "Move…", .Plain, 56.0, 24.0, false, folders_msg(.Place { id: x.id }))
+                button(mut v, "copy", "Copy", .Plain, 56.0, 24.0, false, Msg.Song { action: .Copy { id: x.id } })
+                button(mut v, "rename", "Rename…", .Plain, 76.0, 24.0, false, Msg.Song { action: .Rename { id: x.id } })
+                if !open { button(mut v, "ask", "Delete…", .Plain, 70.0, 24.0, false, Msg.Song { action: .Ask { id: x.id } }) }
+            }
         }
-        if !open { button(mut v, "open", "Open", .Plain, 56.0, 24.0, false, Msg.Song { action: .Load { id: x.id } }) }
-        button(mut v, "copy", "Copy", .Plain, 56.0, 24.0, false, Msg.Song { action: .Copy { id: x.id } })
-        button(mut v, "rename", "Rename…", .Plain, 76.0, 24.0, false, Msg.Song { action: .Rename { id: x.id } })
-        if !open { button(mut v, "ask", "Delete…", .Plain, 70.0, 24.0, false, Msg.Song { action: .Ask { id: x.id } }) }
     }
 }
 
@@ -210,32 +233,40 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
 pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
     let state = m.songs
     let small = m.reduced()
-    let w = if small { m.w - 16.0 } else { 800.0 }
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - 468.0) / 2.0, w, 468.0) { mut v =>
+    let w = if small { m.w - 16.0 } else { std.f64.min(960.0, m.w - 16.0) }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - 498.0) / 2.0, w, 498.0) { mut v =>
         v.col("songs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
             label(mut v, "title", "Songs", true)
             let hint = if state.busy { "Working…" }
                 else if state.list.is_none() { "Reading the songs…" }
                 else if state.asking is .Delete { .. } { "Delete this song with its earlier versions? You cannot undo this." }
+                else if state.view.asking is .Remove { "Take this folder away? Its songs stay, in no folder." }
+                else if state.view.asking is .Place { song } && state.list is .Some(list) && list.rows.view_of().find_index({ r => r.id == song }) is .Some(i) { "Choose the folder for “${list.rows[i].name}” on the left." }
                 else if small { "Search songs and words." }
                 else { "Search songs, tracks, clips, recordings, parts and words. Try bpm:120, key:Aminor or uses:piano, and a copy takes them along." }
             label(mut v, "hint", hint, false)
             if state.list is .Some(list) && !state.busy {
                 song_search_field(mut v, state.filter)
-                if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
-                else if state.shown.is_empty() { label(mut v, "none", "No songs match your search.", false) }
-                for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
-                    let i = state.shown[at]
-                    song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state.asking, state.field, small)
+                song_order(mut v, state, small)
+                v.row("body", ui.Box { w: .Fill, h: px(6.0 * SONG_STEP), gap: FOLDERS_GAP.to_f32() }) { mut v =>
+                    if !small { song_folders(mut v, state, list) }
+                    v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                        if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
+                        else if state.shown.is_empty() { label(mut v, "none", if state.filter.value.trim().is_empty() { "No songs here." } else { "No songs match your search." }, false) }
+                        for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
+                            let i = state.shown[at]
+                            song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small)
+                        }
+                    }
                 }
             }
             v.space()
             if !state.busy {
                 v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
                     if !small { button(mut v, "new", "New project", .On, 100.0, 26.0, false, Msg.NewProject) }
-                    if state.first > 0 { button(mut v, "newer", "Newer", .Plain, 76.0, 26.0, false, Msg.Song { action: .Newer }) }
+                    if state.first > 0 { button(mut v, "newer", if state.view.sort == .Changed { "Newer" } else { "Back" }, .Plain, 76.0, 26.0, false, Msg.Song { action: .Newer }) }
                     if state.first + SONGS_PER_PAGE < state.shown.len() {
-                        button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Song { action: .Older })
+                        button(mut v, "older", if state.view.sort == .Changed { "Older" } else { "More" }, .Plain, 76.0, 26.0, false, Msg.Song { action: .Older })
                     }
                     if !small { button(mut v, "backup", "Back up all…", .Plain, 100.0, 26.0, false, Msg.Song { action: .BackUp }) }
                     if !small { label(mut v, "last", if state.first > 0 { "" } else { m.backup.clone() }, false) }

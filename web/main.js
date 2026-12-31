@@ -103,6 +103,7 @@ import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pul
 import { pieceName, zipFiles } from './export-zip.js'
 import { melody } from './listen.js'
 import { createZones } from './zones.js'
+import { makeFolder, placeOf, putInFolder, removeFolder, renameFolder, setState, STATES } from './song-folders.js'
 import { late, tool } from './late.js'
 import { createKeptExports, LONGEST_S, shrink } from './kept-exports.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, songSpan, tagsOf } from './wav.js'
@@ -204,6 +205,7 @@ const EFFECT = {
   useLanguage: 231,
   useNotes: 981,
   hearTemplate: 238,
+  hearSong: 986,
   allowOutputs: 41,
   useOutput: 42,
   useSecond: 301,
@@ -370,6 +372,7 @@ const EFFECT = {
   takeBack: 446,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
+const FILING = { file: 983, mark: 984, folder: 985 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
@@ -1156,6 +1159,22 @@ const finish = tool(show, async () => (await import('./master.js')).createFinish
   download,
 }))
 const keptExports = createKeptExports()
+const songListen = tool(show, async () => (await import('./song-listen.js')).createSongListen({
+  context: audio.context,
+  exports: keptExports.list,
+  decode: (file) => audio.decode(file),
+  read: (id) => store.wholeSong(id, undefined, undefined, { includeRenders: true }),
+  x: () => ui.exports,
+  hidden: withHiddenApp,
+  load: loadInto,
+  engine: async () => WebAssembly.compile(await loadEngine()),
+  heard(id, on) {
+    const goesOn = ui.exports.app_song_heard(ui.handle, id, on)
+    if (!goesOn) ui.wake()
+    return !!goesOn
+  },
+  report: show,
+}), 'stop')
 const matcher = tool(show, async () => (await import('./match.js')).createMatch({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
@@ -1960,6 +1979,11 @@ function perform(effect, argument) {
   // Both lists wait for an answer, also after Cancel.
   if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
+  if (Object.values(FILING).includes(effect)) {
+    // Read now, because the person may go on before its turn comes.
+    const text = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, n) => ui.exports.app_song_folder(ui.handle, ptr, n)))
+    return enqueue(() => fileSongs(effect, argument, text))
+  }
   if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (effect === 266) return enqueue(() => openVariants({ store, save: saveCurrent, change: changeVariant, tracks: variantTracks, inform }), 0)
   if (effect === EFFECT.fitLength) return enqueue(() => fitVariant({ store, save: saveCurrent, app: fitting, inform }), 0)
@@ -2409,6 +2433,7 @@ function perform(effect, argument) {
     case EFFECT.takeApart: return takeApart(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.hearSong: return argument ? songListen.hear(argument) : songListen.stop()
     case EFFECT.hearTemplate: return templateSound.hear(argument)
     case EFFECT.supportListen: return argument ? support.listen() : support.stop()
     case EFFECT.supportSound: return support.compare(argument)
@@ -6391,6 +6416,23 @@ function buildSong(samples, build) {
   })
 }
 
+/** Puts a song in a folder, marks it, or makes, names or takes away a folder. The app shows the first two at once by itself. */
+async function fileSongs(effect, argument, text) {
+  const [name, to] = text.split('\n')
+  try {
+    const done = await store.arrange((list) => {
+      if (effect === FILING.file) return putInFolder(list, argument, name)
+      if (effect === FILING.mark) return setState(list, Math.floor(argument / STATES), argument % STATES)
+      return argument === 0 ? makeFolder(list, name) : argument === 1 ? renameFolder(list, name, to) : removeFolder(list, name)
+    })
+    if (done && effect !== FILING.folder) return
+    if (!done && argument === 0 && effect === FILING.folder) show('There is a folder of that name.')
+  } catch (error) {
+    show(error.message)
+  }
+  await listSongs()
+}
+
 async function songs(effect, id, wanted) {
   const { exports, handle } = ui
   try {
@@ -6421,9 +6463,16 @@ async function songs(effect, id, wanted) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(build ?? true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  await listSongs()
+}
+
+/** Fills the open list of songs. */
+async function listSongs() {
+  const { exports, handle } = ui
+  const rows = (await store.songs(build ?? true)).map(({ folder, state, ...x }) => ({ ...x, ...placeOf({ folder, state }), changed: new Date(x.changed).toLocaleString() }))
+  const folders = await store.folders()
   function list(rows) {
-    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
+    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows, folders }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
   }
   // A very large or damaged index must never block the song list.
@@ -6804,6 +6853,11 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           break
         }
         added++
+        await store.arrange((list) => {
+          // A backup from before folders leaves the song where it was.
+          const { folder = '', state = 0 } = 'folder' in song || 'state' in song ? song : list.songs.find((x) => x.id === replace) ?? {}
+          return setState(list, store.song(), state) && putInFolder(list, store.song(), folder)
+        }).catch((error) => problems.push(error.message))
         const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
         if (short) problems.push(short)
         // The old one may be the only place that has them.
