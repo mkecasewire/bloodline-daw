@@ -13,6 +13,14 @@
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
+Before you export, the window names muted tracks and clips and the tracks left out by solo.
+When you have a second output, it also names tracks and groups marked **Listen first**.
+Tick **Include them** to put those tracks back for this export. Mute and solo still apply.
+This leaves the marks and the mix in your song alone.
+
+You can make the same choice in **Finish for release**, in a video or listening page, and
+separately for each saved song in an album.
+
 ![Use Export at the bottom of the window to download your mix.](export.png)
 
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
