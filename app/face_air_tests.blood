@@ -1,0 +1,70 @@
+/// The windows of the Choir and of Winds and brass.
+namespace app;
+
+// An app whose first track has this instrument, with its window in front.
+priv fn air_rig(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    let (w, h) = face_size(kind)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+// The settings whose control, or first choice, is inside the window on one of these pages.
+priv fn air_found(mut r: Rig, words: [(u32, str)], pages: u64, mut found: [bool]) {
+    let (w, h) = (r.m.w, r.m.h)
+    let kind = if r.m.song.device(edited(r)) is .Some(x) { x.kind } else { 0 }
+    for page in 0..pages {
+        instrument_command(mut r.m, .Page { page })
+        r.redraw()
+        for i in 0..found.len() {
+            let .Some(p) = catalog.param(kind, i.to_u32()) else { continue }
+            let name = p.name.clone()
+            for (index, word) in words { if index.to_u64() == i { name = word.clone() } }
+            for (x, y, cw, ch) in r.controls(name) { if x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h { found[i] = true } }
+        }
+    }
+}
+
+test "every setting of Voices can be reached in its window" {
+    let r = air_rig(catalog.CHOIR)
+    let found = Vec.filled(catalog.param_count(catalog.CHOIR).to_u64(), false)
+    r.m.song.set_device_param(edited(r), catalog.VOICES_STEPS, 8.0)
+    // While the vowels step, the vowel itself rests.
+    for step in [0.0f64, 3.0] {
+        r.m.song.set_device_param(edited(r), catalog.VOICES_STEP, step)
+        air_found(mut r, [(catalog.VOICES_ONE_VOICE, "Off")], 2, mut found)
+    }
+    assert found.all({ x => x })
+}
+
+test "every setting of Winds and brass can be reached in its window" {
+    let r = air_rig(catalog.WINDS)
+    let found = Vec.filled(catalog.param_count(catalog.WINDS).to_u64(), false)
+    air_found(mut r, [(catalog.WINDS_MODEL, "Reed"), (catalog.WINDS_WHEEL, "Vibrato")], 1, mut found)
+    assert found.all({ x => x })
+    r.press_button("Lips")
+    assert r.m.song.device(edited(r)) is .Some(x) && x.params[catalog.WINDS_MODEL.to_u64()] == 2.0
+    let (x, y, w, h) = r.control("Tension")
+    r.drag(0, (x + w / 2.0, y + 50.0), (x + w / 2.0, y + 20.0))
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.WINDS_TENSION.to_u64()] > air_tension() && h > 50.0
+}
+
+priv fn air_tension() -> f64 { if catalog.preset(catalog.WINDS, 0) is .Some(p) { p.values[catalog.WINDS_TENSION.to_u64()] } else { 1.0 } }
+
+test "a drag in the field of the mouth moves the vowel and the size in one undo step" {
+    let r = air_rig(catalog.CHOIR)
+    let id = edited(r)
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let old = d.params.clone()
+    let before = r.m.song.save()
+    let (dx, dy): (f64, f64) = (if old[0] > 2.0 { -80.0 } else { 80.0 }, if old[1] > 1.5 { 40.0 } else { -40.0 })
+    r.drag(0, (300.0, 190.0), (300.0 + dx, 190.0 + dy))
+    let .Some(now) = r.m.song.device(id) else { assert false; return }
+    assert now.params[0] != old[0] && now.params[1] != old[1]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
