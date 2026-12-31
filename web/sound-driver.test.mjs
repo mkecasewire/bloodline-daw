@@ -142,6 +142,36 @@ test('a setting that fails leaves the one that worked', async () => {
   assert.equal(it.live.asked.rate, 48000)
 })
 
+test('a rate at which no buffer fits leaves the driver playing', async () => {
+  const it = page()
+  Object.assign(it.offer, { rates: [48000, 96000], buffers: [2048], buffer: 2048 })
+  it.settings.set('soundDriver', { id: ID, name: 'Box', rate: 96000, buffer: 2048, pair: 0 })
+  await it.driver.use(it.companion)
+  const { live, shown } = it
+  assert.equal(live.asked.rate, 96000)
+  await it.driver.change(0)
+  assert.equal(it.live, live)
+  assert.deepEqual(it.shown.runs, shown.runs)
+  assert.equal(it.settings.get('soundDriver').rate, 96000)
+  assert.match(it.line, /plays on as it was.*smaller/)
+  // The next change that works takes the line away.
+  await it.driver.change(1)
+  assert.equal(it.line, '')
+})
+
+test('a long list without the usual sizes still has buffers, with the driver’s own', async () => {
+  const buffers = Array.from({ length: 10 }, (_, i) => 48 * (i + 1))
+  assert.deepEqual(usableBuffers(buffers, 48000), [48, 96, 144, 192, 240, 288, 336, 384, 432])
+  const it = page()
+  Object.assign(it.offer, { buffers, buffer: 480 })
+  await it.driver.use(it.companion)
+  await it.driver.choose(1)
+  assert.equal(it.live.asked.buffer, 480)
+  assert.deepEqual(it.shown.runs.numbers.slice(13), [48, 96, 144, 192, 240, 288, 336, 384, 480])
+  await it.driver.change(1000)
+  assert.equal(it.live.asked.buffer, 48)
+})
+
 test('a long list of buffers keeps the usual sizes and the chosen one', () => {
   const all = Array.from({ length: 128 }, (_, i) => 8 * (i + 1))
   assert.deepEqual(usableBuffers(all, 48000, 200), [8, 16, 32, 64, 128, 200, 256, 512, 1024])

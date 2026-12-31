@@ -17,14 +17,15 @@ export function driverNeeds({ system, companion, drivers }) {
   return companion ? 'For an ASIO driver, get the newest companion on the page Plugins.' : 'For an ASIO driver, connect the companion on the page Plugins.'
 }
 
-/** At most nine buffers that the page can answer in time at this rate. Of a long list, the usual sizes stay, and `kept`. */
-export function usableBuffers(buffers, rate, kept) {
+/** At most nine buffers that the page can answer in time at this rate. Of a long list, `keep` stays, then the usual sizes, then the smallest others. */
+export function usableBuffers(buffers, rate, ...keep) {
   const fit = buffers.filter((size) => {
     try { return !!driverMargin(rate, size) } catch { return false }
   })
   if (fit.length <= MOST_CHOICES) return fit
-  const usual = fit.filter((size) => size !== kept && Number.isInteger(Math.log2(size)))
-  return [...usual.slice(-(MOST_CHOICES - 1)), ...fit.filter((size) => size === kept)].sort((a, b) => a - b)
+  const usual = fit.filter((size) => Number.isInteger(Math.log2(size))).reverse()
+  const first = [...keep.filter((size) => fit.includes(size)), ...usual, ...fit]
+  return [...new Set(first)].slice(0, MOST_CHOICES).sort((a, b) => a - b)
 }
 
 const line = (text) => text.replaceAll('\n', ' ')
@@ -63,12 +64,14 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
     const rates = device.rates.slice(0, MOST_CHOICES)
     const pairs = pairsOf(device)
     return {
-      numbers: [rate, buffer, into, out, margin, late, output.pair, panel ? 1 : 0, listening ? 1 : 0, rates.length, ...rates, ...usableBuffers(device.buffers, rate, buffer)],
+      numbers: [rate, buffer, into, out, margin, late, output.pair, panel ? 1 : 0, listening ? 1 : 0, rates.length, ...rates, ...buffersAt(rate, buffer)],
       pairs,
     }
   }
 
   const pairsOf = ({ outputs }) => Array.from({ length: Math.min(MOST_PAIRS, outputs.length >> 1) }, (_, i) => `${line(outputs[2 * i])}, ${line(outputs[2 * i + 1])}`)
+
+  const buffersAt = (rate, buffer) => usableBuffers(device.buffers, rate, buffer, device.buffer)
 
   /** Asks the driver what it offers. The companion lets one connection have it, so it is closed again for the worker. */
   async function look(id) {
@@ -78,12 +81,18 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
     return offer
   }
 
-  async function start(mine, { rate, buffer, pair }) {
+  /** The wanted settings, or the nearest that the driver has. Throws if none can work. */
+  function fitting({ rate, buffer, pair }) {
     if (!device.rates.includes(rate)) rate = [audio.sampleRate(), device.rate].find((one) => device.rates.includes(one)) ?? device.rates[0]
-    const fit = usableBuffers(device.buffers, rate, buffer)
+    const fit = buffersAt(rate, buffer)
     if (!fit.length) throw Error('Its buffers are too large. Choose a smaller one in the driver’s own window.')
     if (!fit.includes(buffer)) buffer = fit.includes(device.buffer) ? device.buffer : fit.at(-1)
     if (!(pair < pairsOf(device).length)) pair = 0
+    return { rate, buffer, pair }
+  }
+
+  async function start(mine, asked) {
+    const { rate, buffer, pair } = fitting(asked)
     const { id, name } = wanted()
     const inputs = device.listening ? device.inputs.slice(0, MOST_INPUTS).map((_, i) => i) : []
     let why = ''
@@ -114,8 +123,14 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
 
   /** Takes the chosen driver, with `change` made to its settings. `known` leaves out asking what it offers. */
   async function take(change = {}, known = false) {
-    const mine = ++turn
     const kept = wanted()
+    // What cannot work is refused before the driver that plays is closed.
+    if (known) {
+      try { fitting({ ...kept, ...change }) } catch (error) {
+        return trouble(`The driver plays on as it was. ${error.message}`)
+      }
+    }
+    const mine = ++turn
     output = null
     words = 'Opening the driver. If the companion asks about inputs,\nanswer in its window.'
     tell()
@@ -204,7 +219,7 @@ export function createSoundDriver({ audio, settings, system, onChange, trouble, 
       const { rate, buffer } = output.info
       const place = argument % 1000
       if (argument >= 2000) return take({ pair: place }, true)
-      if (argument >= 1000) return take({ buffer: usableBuffers(device.buffers, rate, buffer)[place] }, true)
+      if (argument >= 1000) return take({ buffer: buffersAt(rate, buffer)[place] }, true)
       return take({ rate: device.rates[place] }, true)
     },
 
