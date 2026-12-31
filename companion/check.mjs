@@ -2,7 +2,11 @@
 // Usage: node companion/check.mjs <program> [plugin name]
 // What differs between systems is in test/. WINE names the program that runs a Windows program elsewhere. It pairs a page of its own and leaves that pairing behind.
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
+import { tmpdir } from 'node:os'
+import installed from '../desktop/companion.cjs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
@@ -13,7 +17,7 @@ const [exe, wanted = 'Rude'] = process.argv.slice(2)
 const system = await import(`./test/${process.env.WINE ? 'windows' : ({ win32: 'windows', darwin: 'mac' }[process.platform] ?? 'linux')}.mjs`)
 assert.ok(system.start, 'the companion cannot be checked on this system yet')
 // As on a computer where no page has asked for Live sets or folders yet.
-for (const kept of ['sets.txt', 'folders.txt']) rmSync(join(system.data, kept), { force: true })
+if (wanted !== '--app') for (const kept of ['sets.txt', 'folders.txt']) rmSync(join(system.data, kept), { force: true })
 const app = system.start(exe)
 process.on('exit', () => app.kill())
 const codes = codesOf(app.stdout)
@@ -48,6 +52,60 @@ const upgrade = (more) => `GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: U
 
 // ---- Who may connect
 await until(() => connectCompanion({ Socket: page }).then((c) => c && (c.end(), true)))
+// Run just the installed handshake and lifetime checks with "node companion/check.mjs <program> --app".
+if (wanted === '--app') {
+  const folder = mkdtempSync(join(tmpdir(), 'bloodline-inside-'))
+  const desktop = Object.assign(new EventEmitter(), { getPath: () => folder })
+  const start = (program, args, options) => {
+    if (process.env.WINE) args[1] = 'Z:' + args[1]
+    const child = process.env.WINE ? spawn(process.env.WINE, [program, ...args], options) : spawn(program, args, options)
+    children.push(child)
+    return child
+  }
+  const children = []
+  process.env.BLOODLINE_COMPANION = exe
+  let ask
+  const html = 'connect-src ws://127.0.0.1:47813; 47813'
+  const serve = installed(desktop, (name, work) => { assert.equal(name, 'companion'); ask = work },
+    () => new Response(html), () => ({ send: name => desktop.emit(name) }), start)
+  try {
+    const { url, key } = await ask()
+    assert.equal(readFileSync(join(folder, 'companion', 'inputs.txt'), 'utf8'), 'yes')
+    assert.notEqual(url, 'ws://127.0.0.1:47813/')
+    assert.equal(await (await serve({ url: 'bloodline://app/' })).text(), 'connect-src ' + url.slice(0, -1) + '; 47813')
+    const Socket = from('bloodline://app')
+    assert.equal(await connectCompanion({ Socket, key }), null)
+    assert.equal(await connectCompanion({ Socket: page, url, key }), null)
+    assert.equal(await connectCompanion({ Socket, url, key: '0'.repeat(64) }), null)
+    const first = await connectCompanion({ Socket, url, key })
+    assert.ok(first.paired)
+    assert.ok(Array.isArray((await first.list()).plugins))
+    const changed = once(desktop, 'companion-changed')
+    children[0].kill()
+    await changed
+    const next = await ask()
+    assert.equal(next.url, url)
+    assert.notEqual(next.key, key)
+    assert.ok((await connectCompanion({ Socket, ...next })).paired)
+    if (system.helpers) await pause(80) // Let the scanner start a helper, if it has work.
+    const helpers = system.helpers?.(children[1].pid) ?? []
+    const stopped = once(children[1], 'exit')
+    desktop.emit('will-quit')
+    await inTime(stopped, 'closing input ends the installed companion')
+    if (helpers.length) {
+      await until(() => helpers.every(system.ended))
+      step('closing input also ended the plugin helpers')
+    }
+    assert.equal(children.length, 2)
+    assert.ok(await connectCompanion({ Socket: page }))
+    step('desktop and browser companions run together, enforce separate origins and keys, restart once and end on EOF')
+  } finally {
+    for (const child of children) child.kill()
+    rmSync(folder, { recursive: true, force: true })
+  }
+  process.exit()
+}
+
 for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null',
   'http://mkecasewire.github.io', 'https://mkecasewire.github.io:444', 'https://mkecasewire.github.io.evil.test', 'https://evil.github.io'])
   assert.equal(await connectCompanion({ Socket: from(origin) }), null, origin)

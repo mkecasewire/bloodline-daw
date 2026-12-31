@@ -71,7 +71,7 @@ else {
   })
   app.on('window-all-closed', () => app.quit())
   app.whenReady().then(() => {
-    protocol.handle('bloodline', serve)
+    protocol.handle('bloodline', require('./companion.cjs')(app, answer, serve, () => window?.webContents))
     const { defaultSession } = session
     defaultSession.setPermissionRequestHandler((page, name, done) => done(ours(page?.getURL()) && ALLOWED.has(name)))
     defaultSession.setPermissionCheckHandler((page, name, origin) => ours(origin.replace(/\/$/, '')) && ALLOWED.has(name))
