@@ -1,0 +1,340 @@
+/// Logic Pro `.plist` articulation set reader (both XML and binary `bplist00`).
+/// Field names follow public descriptions of Logic articulation sets (`Articulations`, `Name`, `Output`,
+/// `Status`, `MB1`, `Value`, `MIDI Channel`, `Mode`).
+namespace stylefiles
+
+priv const MAX_PLIST_DEPTH: u64 = 24
+priv const MAX_PLIST_OBJECTS: u64 = 4096
+
+priv enum PlistVal {
+    Dict(Vec<(str, PlistVal)>)
+    Array(Vec<PlistVal>)
+    Text(str)
+    Int(i64)
+    Flag(bool)
+    Other
+}
+
+priv fn plist_get(entries: [(str, PlistVal)], key: str) -> Option<PlistVal> {
+    let want = std.text.lower(key)
+    for (k, v) in entries {
+        if std.text.lower(k) == want { return .Some(v.clone()) }
+    }
+    .None
+}
+
+priv fn plist_str(v: PlistVal) -> Option<str> {
+    match v {
+        .Text(s) => .Some(s.clone())
+        _ => .None
+    }
+}
+
+priv fn plist_int(v: PlistVal) -> Option<i64> {
+    match v {
+        .Int(n) => .Some(n)
+        .Text(s) => parse_i64(s)
+        .Flag(b) => .Some(if b { 1 } else { 0 })
+        _ => .None
+    }
+}
+
+priv fn plist_first(entries: [(str, PlistVal)], keys: [str]) -> Option<PlistVal> {
+    for k in keys {
+        if plist_get(entries, k) is .Some(v) { return .Some(v) }
+    }
+    .None
+}
+
+priv fn plist_extract_output(entries: [(str, PlistVal)], mut style: Style, mut left_out: Vec<str>) {
+    // Channel override if present on the output dict.
+    for ck in ["MIDI Channel", "Channel", "outputChannel"] {
+        if plist_get(entries, ck) is .Some(cv) && plist_int(cv) is .Some(ch) && ch >= 1 && ch <= 16 {
+            push_send(mut style, .Channel { channel: ch.to_u8() }, mut left_out)
+            break
+        }
+    }
+    let status_val: Option<PlistVal> = plist_first(entries, ["Status", "Type"])
+    let status_str = if status_val is .Some(sv) { std.text.lower(plist_str(sv) ?? "") } else { "" }
+    let status_num = if status_val is .Some(sv) { plist_int(sv) ?? -1 } else { -1 }
+
+    let d1 = plist_first(entries, ["MB1", "Data1", "Number", "Pitch", "Note"])
+    let d2 = plist_first(entries, ["Value", "MB2", "Data2", "Velocity"])
+    let mode_str = if plist_get(entries, "Mode") is .Some(mv) { std.text.lower(plist_str(mv) ?? "") } else { "" }
+    let hold = mode_str.contains("perm") || mode_str.contains("hold") || mode_str.contains("latch")
+        || (if plist_get(entries, "Hold") is .Some(hv) { (plist_int(hv) ?? 0) != 0 } else { false })
+
+    if status_str.contains("note") || status_num == 144 || status_num == 145 {
+        if d1 is .Some(v1) && plist_int(v1) is .Some(p) && p >= 0 && p <= 127 {
+            let vel: u8 = if d2 is .Some(v2) && plist_int(v2) is .Some(vv) && vv >= 0 && vv <= 127 { vv.to_u8() } else { 100 }
+            push_send(mut style, .Key { pitch: p.to_u8(), velocity: vel, hold }, mut left_out)
+        }
+    } else if status_str.contains("control") || status_str == "cc" || status_num == 176 {
+        if d1 is .Some(v1) && plist_int(v1) is .Some(num) && num >= 0 && num <= 127 && d2 is .Some(v2) && plist_int(v2) is .Some(vv) && vv >= 0 && vv <= 127 {
+            push_send(mut style, .Control { number: num.to_u8(), value: vv.to_u8() }, mut left_out)
+        }
+    } else if status_str.contains("program") || status_num == 192 {
+        if d1 is .Some(v1) && plist_int(v1) is .Some(num) && num >= 0 && num <= 127 {
+            push_send(mut style, .Program { number: num.to_u8() }, mut left_out)
+        }
+    } else if !status_str.is_empty() {
+        add_left_out(mut left_out, status_str)
+    } else if status_num >= 0 {
+        add_left_out(mut left_out, "status $status_num")
+    }
+
+    for skipped in ["Length", "Dynamics", "Transpose"] {
+        if plist_get(entries, skipped).is_some() {
+            add_left_out(mut left_out, std.text.lower(skipped))
+        }
+    }
+}
+
+priv fn plist_extract_loaded(root: PlistVal) -> Loaded fails { Error } {
+    let loaded = Loaded {}
+    let arts: Vec<PlistVal> = match root {
+        .Dict(entries) => match plist_first(entries, ["Articulations", "artics"]) {
+            .Some(.Array(items)) => items
+            _ => []
+        }
+        .Array(items) => items
+        _ => []
+    }
+    for item in arts {
+        if loaded.styles.len() >= MAX_STYLES {
+            add_left_out(mut loaded.left_out, "extra style beyond 64")
+            break
+        }
+        let .Dict(entries) = item else { continue }
+        let name = if plist_get(entries, "Name") is .Some(nv) { clean_name(plist_str(nv) ?? "") }
+            else if plist_get(entries, "ID") is .Some(iv) { "Articulation ${plist_int(iv) ?? 0}" }
+            else { "" }
+        if name.is_empty() { continue }
+        let style = Style { name }
+        match plist_get(entries, "Output") {
+            .Some(.Array(outs)) => {
+                for o in outs {
+                    if o is .Dict(oe) { plist_extract_output(oe, mut style, mut loaded.left_out) }
+                }
+            }
+            .Some(.Dict(oe)) => plist_extract_output(oe, mut style, mut loaded.left_out)
+            _ => {}
+        }
+        loaded.styles.push(move style)
+    }
+    if loaded.styles.is_empty() { fail .Empty }
+    loaded
+}
+
+// --- XML plist parser ---
+
+priv fn plist_xml_body(s: str, mut at: u64, close_name: str) -> str fails { Error } {
+    let from = at
+    let needle = "</$close_name>"
+    while at < s.len() {
+        if s.matches_at(at, needle) {
+            let body = xml_unescape(s[from..at].clone())
+            at += needle.len()
+            return body
+        }
+        at += 1
+    }
+    fail .Truncated
+}
+
+priv fn plist_xml_next(s: str, mut at: u64, depth: u64) -> Option<PlistVal> fails { Error } {
+    if depth > MAX_PLIST_DEPTH { fail .Limit }
+    while at < s.len() {
+        if s.byte(at) != 60 { at += 1; continue }
+        if xml_skip_comment_or_pi(s, mut at)? { continue }
+        let save = at
+        at += 1
+        let tag = xml_parse_tag(s, mut at)?
+        if tag.close { at = save; return .None }
+        let name = std.text.lower(tag.name)
+        match name {
+            "plist" => return plist_xml_next(s, mut at, depth + 1)?
+            "true" => return .Some(.Flag(true))
+            "false" => return .Some(.Flag(false))
+            "string" => return .Some(if tag.empty { .Text("") } else { .Text(plist_xml_body(s, mut at, tag.name)?) })
+            "integer" => {
+                if tag.empty { return .Some(.Int(0)) }
+                let b = plist_xml_body(s, mut at, tag.name)?
+                return .Some(.Int(parse_i64(b) ?? 0))
+            }
+            "real" | "date" | "data" => {
+                if !tag.empty { let _ = plist_xml_body(s, mut at, tag.name)? }
+                return .Some(.Other)
+            }
+            "array" => {
+                let items: Vec<PlistVal> = []
+                if tag.empty { return .Some(.Array(move items)) }
+                while at < s.len() {
+                    xml_skip_space(s, mut at)
+                    if s.matches_at(at, "</array>") || s.matches_at(at, "</Array>") {
+                        at += 8
+                        return .Some(.Array(move items))
+                    }
+                    if plist_xml_next(s, mut at, depth + 1)? is .Some(v) {
+                        if items.len() < MAX_PLIST_OBJECTS { items.push(move v) }
+                    } else {
+                        break
+                    }
+                }
+                fail .Truncated
+            }
+            "dict" => {
+                let entries: Vec<(str, PlistVal)> = []
+                if tag.empty { return .Some(.Dict(move entries)) }
+                while at < s.len() {
+                    xml_skip_space(s, mut at)
+                    if s.matches_at(at, "</dict>") || s.matches_at(at, "</Dict>") {
+                        at += 7
+                        return .Some(.Dict(move entries))
+                    }
+                    if s.byte(at) != 60 { at += 1; continue }
+                    if xml_skip_comment_or_pi(s, mut at)? { continue }
+                    at += 1
+                    let kt = xml_parse_tag(s, mut at)?
+                    if std.text.lower(kt.name) != "key" { fail .Damaged }
+                    let key = if kt.empty { "" } else { plist_xml_body(s, mut at, kt.name)? }
+                    let .Some(val) = plist_xml_next(s, mut at, depth + 1)? else { fail .Damaged }
+                    if entries.len() < MAX_PLIST_OBJECTS { entries.push((move key, move val)) }
+                }
+                fail .Truncated
+            }
+            _ => {
+                if !tag.empty { let _ = plist_xml_body(s, mut at, tag.name)? }
+                return .Some(.Other)
+            }
+        }
+    }
+    .None
+}
+
+// --- Binary bplist00 parser ---
+
+priv fn bp_read_be(bytes: [u8], at: u64, size: u64) -> u64 fails { Error } {
+    if size == 0 || size > 8 || at > bytes.len || bytes.len - at < size { fail .Damaged }
+    let out: u64 = 0
+    for i in 0..size { out = (out << 8) | bytes[at + i].to_u64() }
+    out
+}
+
+priv fn bp_read_int_len(bytes: [u8], marker: u8, mut at: u64) -> u64 fails { Error } {
+    let low = (marker & 0x0f).to_u64()
+    if low < 0x0f { return low }
+    if at >= bytes.len { fail .Truncated }
+    let next = bytes[at]
+    at += 1
+    if (next & 0xf0) != 0x10 { fail .Damaged }
+    let sz = 1u64 << (next & 0x0f).to_u64()
+    if sz > 8 { fail .Limit }
+    bp_read_be(bytes, at, sz)?
+}
+
+priv fn bp_decode(bytes: [u8], offsets: [u64], ref_size: u64, index: u64, depth: u64) -> PlistVal fails { Error } {
+    if depth > MAX_PLIST_DEPTH { fail .Limit }
+    if index >= offsets.len { fail .Damaged }
+    let pos = offsets[index]
+    if pos >= bytes.len { fail .Damaged }
+    let marker = bytes[pos]
+    let hi = marker & 0xf0
+    let lo = marker & 0x0f
+    let at = pos + 1
+    match hi {
+        0x00 => {
+            if lo == 0x08 { .Flag(false) } else if lo == 0x09 { .Flag(true) } else { .Other }
+        }
+        0x10 => {
+            let sz = 1u64 << lo.to_u64()
+            if sz > 8 { fail .Limit }
+            let raw = bp_read_be(bytes, at, sz)?
+            // bplist integers are big-endian signed when 8 bytes; clamp safely into i64.
+            let n: i64 = if sz == 8 && raw > 0x7fff_ffff_ffff_ffff { -1 } else { raw.to_i64() }
+            .Int(n)
+        }
+        0x50 => {
+            let n = bp_read_int_len(bytes, marker, mut at)?
+            if at > bytes.len || bytes.len - at < n { fail .Truncated }
+            match try std.text.from_utf8(bytes[at..at + n].to_vec()) {
+                .Ok(s) => .Text(s)
+                .Err(_) => .Text("")
+            }
+        }
+        0x60 => {
+            // UTF-16BE string: convert BMP code units cleanly (best effort for ASCII/Latin).
+            let units = bp_read_int_len(bytes, marker, mut at)?
+            if units > 4096 || at > bytes.len || (bytes.len - at) / 2 < units { fail .Truncated }
+            let out: Vec<u8> = []
+            for i in 0..units {
+                let u = ((bytes[at + i * 2].to_u64()) << 8) | bytes[at + i * 2 + 1].to_u64()
+                if u < 128 { out.push(u.to_u8()) } else { out.push(63u8) }
+            }
+            match try std.text.from_utf8(out) {
+                .Ok(s) => .Text(s)
+                .Err(_) => .Text("")
+            }
+        }
+        0xa0 => {
+            let count = bp_read_int_len(bytes, marker, mut at)?
+            if count > MAX_PLIST_OBJECTS || at > bytes.len || (bytes.len - at) / ref_size < count { fail .Limit }
+            let items: Vec<PlistVal> = []
+            for i in 0..count {
+                let r = bp_read_be(bytes, at + i * ref_size, ref_size)?
+                items.push(bp_decode(bytes, offsets, ref_size, r, depth + 1)?)
+            }
+            .Array(move items)
+        }
+        0xd0 => {
+            let count = bp_read_int_len(bytes, marker, mut at)?
+            if count > MAX_PLIST_OBJECTS || at > bytes.len || (bytes.len - at) / ref_size < count * 2 { fail .Limit }
+            let entries: Vec<(str, PlistVal)> = []
+            for i in 0..count {
+                let kr = bp_read_be(bytes, at + i * ref_size, ref_size)?
+                let vr = bp_read_be(bytes, at + (count + i) * ref_size, ref_size)?
+                let k = bp_decode(bytes, offsets, ref_size, kr, depth + 1)?
+                let v = bp_decode(bytes, offsets, ref_size, vr, depth + 1)?
+                if k is .Text(ks) { entries.push((move ks, move v)) }
+            }
+            .Dict(move entries)
+        }
+        _ => .Other
+    }
+}
+
+priv fn bp_read(bytes: [u8]) -> PlistVal fails { Error } {
+    if bytes.len < 40 { fail .Truncated }
+    let t = bytes.len - 32
+    let offset_size = bytes[t + 6].to_u64()
+    let ref_size = bytes[t + 7].to_u64()
+    let num_objects = bp_read_be(bytes, t + 8, 8)?
+    let top_object = bp_read_be(bytes, t + 16, 8)?
+    let offset_table = bp_read_be(bytes, t + 24, 8)?
+    if offset_size == 0 || offset_size > 8 || ref_size == 0 || ref_size > 8 { fail .Damaged }
+    if num_objects == 0 || num_objects > MAX_PLIST_OBJECTS || top_object >= num_objects { fail .Limit }
+    if offset_table > t || (t - offset_table) / offset_size < num_objects { fail .Damaged }
+    let offsets: Vec<u64> = []
+    for i in 0..num_objects {
+        offsets.push(bp_read_be(bytes, offset_table + i * offset_size, offset_size)?)
+    }
+    bp_decode(bytes, offsets.view_of(), ref_size, top_object, 0)?
+}
+
+/// Reads a Logic Pro `.plist` articulation set (XML or binary `bplist00`).
+pub fn read_logic_plist(bytes: [u8]) -> Result<Loaded, Error> {
+    if bytes.is_empty() { return .Err(.Empty) }
+    if bytes.len > MAX_BYTES { return .Err(.Limit) }
+    if bytes.len >= 8 && bytes[0..6] == [98u8, 112, 108, 105, 115, 116] {
+        return try {
+            let root = bp_read(bytes)?
+            plist_extract_loaded(root)?
+        }
+    }
+    let text = bytes_to_str(bytes)?
+    try {
+        let at: u64 = 0
+        let .Some(root) = plist_xml_next(text, mut at, 0)? else { fail Error.Empty }
+        plist_extract_loaded(root)?
+    }
+}

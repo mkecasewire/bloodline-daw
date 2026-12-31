@@ -1,0 +1,150 @@
+/// Reads and writes lists of playing styles from Cubase (`.expressionmap`), Logic Pro (`.plist`, XML and binary),
+/// REAPER / Reaticulate (`.reabank`), and Bloodline's plain text format.
+namespace stylefiles
+
+/// Most playing styles kept from one file.
+pub const MAX_STYLES: u64 = 64
+/// Most MIDI messages sent by one playing style.
+pub const MAX_SENDS: u64 = 4
+/// Largest file accepted by the readers, in bytes.
+pub const MAX_BYTES: u64 = 1_048_576
+/// Longest style name accepted.
+pub const MAX_NAME: u64 = 128
+
+/// Why a playing style file could not be read.
+@derive(Copy, Eq, Show)
+pub enum Error { Empty, Damaged, Truncated, Limit, Unsupported }
+
+/// One thing sent when a playing style starts.
+@derive(Copy, Eq, Show)
+pub enum Send {
+    /// A key switch note (0..=127), velocity (0..=127), and whether it stays held until the next style.
+    Key { pitch: u8, velocity: u8 = 100, hold: bool = false }
+    /// A MIDI controller number (0..=127) and value (0..=127).
+    Control { number: u8, value: u8 }
+    /// A MIDI program change (0..=127).
+    Program { number: u8 }
+    /// A MIDI channel (1..=16).
+    Channel { channel: u8 }
+}
+
+/// One playing style with its name and up to four messages to send.
+@derive(Eq, Show)
+pub struct Style {
+    pub name: str
+    pub sends: Vec<Send> = []
+}
+
+/// Result of reading a style list, plus names of anything that could not be mapped.
+@derive(Eq, Show)
+pub struct Loaded {
+    pub styles: Vec<Style> = []
+    pub left_out: Vec<str> = []
+}
+
+/// Adds a feature name to `left_out` once.
+priv fn add_left_out(mut left_out: Vec<str>, name: str) {
+    let clean = name.trim()
+    if clean.is_empty() { return }
+    if !left_out.contains(clean) && left_out.len() < 128 {
+        left_out.push(clean.clone())
+    }
+}
+
+/// Appends a send if the style still has room for one (at most `MAX_SENDS`).
+priv fn push_send(mut style: Style, send: Send, mut left_out: Vec<str>) {
+    if style.sends.len() < MAX_SENDS {
+        style.sends.push(send)
+    } else {
+        add_left_out(mut left_out, "extra send beyond 4")
+    }
+}
+
+/// Trims a style name and bounds its length.
+priv fn clean_name(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() <= MAX_NAME { t.clone() } else { t[0..MAX_NAME].clone() }
+}
+
+/// Parses a signed decimal integer safely without trapping.
+priv fn parse_i64(text: str) -> Option<i64> {
+    let t = text.trim()
+    if t.is_empty() || t.len() > 20 { return .None }
+    let neg = t.starts_with("-")
+    let start: u64 = if neg || t.starts_with("+") { 1 } else { 0 }
+    if start >= t.len() { return .None }
+    let val: i64 = 0
+    for i in start..t.len() {
+        let b = t.byte(i)
+        if b < 48 || b > 57 { return .None }
+        let d = (b - 48).to_i64()
+        if val > 9_000_000_000_000 { return .None }
+        val = val * 10 + d
+    }
+    .Some(if neg { -val } else { val })
+}
+
+/// Parses a MIDI byte (0..=127) safely.
+priv fn parse_u7(text: str) -> Option<u8> {
+    let .Some(n) = parse_i64(text) else { return .None }
+    if n < 0 || n > 127 { return .None }
+    .Some(n.to_u8())
+}
+
+/// Parses a MIDI channel (1..=16) safely.
+priv fn parse_ch(text: str) -> Option<u8> {
+    let .Some(n) = parse_i64(text) else { return .None }
+    if n < 1 || n > 16 { return .None }
+    .Some(n.to_u8())
+}
+
+/// Finds the first byte offset of `needle` in `s` without raising.
+priv fn find_sub(s: str, needle: str) -> Option<u64> {
+    if needle.is_empty() { return .Some(0) }
+    if needle.len() > s.len() { return .None }
+    let limit = s.len() - needle.len()
+    for i in 0..=limit {
+        if s.matches_at(i, needle) { return .Some(i) }
+    }
+    .None
+}
+
+/// Decodes UTF-8 bytes strictly up to `MAX_BYTES`.
+priv fn bytes_to_str(bytes: [u8]) -> Result<str, Error> {
+    if bytes.is_empty() { return .Err(.Empty) }
+    if bytes.len > MAX_BYTES { return .Err(.Limit) }
+    match try std.text.from_utf8(bytes.to_vec()) {
+        .Ok(s) => .Ok(s)
+        .Err(_) => .Err(.Damaged)
+    }
+}
+
+/// Escapes text for XML attributes and element bodies.
+priv fn xml_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+/// Unescapes standard XML entities.
+priv fn xml_unescape(s: str) -> str {
+    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// Auto-detects format from raw bytes and reads playing styles.
+pub fn read_any(bytes: [u8]) -> Result<Loaded, Error> {
+    if bytes.is_empty() { return .Err(.Empty) }
+    if bytes.len > MAX_BYTES { return .Err(.Limit) }
+    if bytes.len >= 8 && bytes[0..6] == [98u8, 112, 108, 105, 115, 116] {
+        return read_logic_plist(bytes)
+    }
+    let text = bytes_to_str(bytes)?
+    let low = std.text.lower(text)
+    if low.contains("<instrumentmap") || low.contains("psoundslot") {
+        read_expressionmap(text)
+    } else if low.contains("<plist") {
+        read_logic_plist(bytes)
+    } else if text.contains("//!") || low.contains("bank ") {
+        read_reabank(text)
+    } else {
+        read_plain(text)
+    }
+}

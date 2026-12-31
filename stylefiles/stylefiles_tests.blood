@@ -1,0 +1,190 @@
+namespace stylefiles
+
+test "expressionmap reads styles, sends, skipped fields, and round-trips" {
+    let xml = """
+<?xml version="1.0" encoding="utf-8"?>
+<InstrumentMap>
+  <list name="slots" type="obj">
+    <obj class="PSoundSlot">
+      <string name="name" value="Long"/>
+      <list name="output" type="obj">
+        <obj class="POutputEvent">
+          <int name="status" value="144"/>
+          <int name="data1" value="24"/>
+          <int name="data2" value="100"/>
+          <int name="hold" value="1"/>
+          <int name="length" value="80"/>
+        </obj>
+      </list>
+    </obj>
+    <obj class="PSoundSlot">
+      <string name="name" value="Pizzicato"/>
+      <list name="output" type="obj">
+        <obj class="POutputEvent">
+          <int name="channel" value="2"/>
+        </obj>
+        <obj class="POutputEvent">
+          <int name="status" value="176"/>
+          <int name="data1" value="32"/>
+          <int name="data2" value="5"/>
+        </obj>
+        <obj class="POutputEvent">
+          <int name="status" value="192"/>
+          <int name="data1" value="46"/>
+        </obj>
+      </list>
+    </obj>
+  </list>
+</InstrumentMap>
+"""
+    let .Ok(loaded) = read_expressionmap(xml) else { assert false; return }
+    assert loaded.styles.len() == 2
+    assert loaded.styles[0].name == "Long"
+    assert loaded.styles[0].sends == [.Key { pitch: 24, velocity: 100, hold: true }]
+    assert loaded.styles[1].name == "Pizzicato"
+    assert loaded.styles[1].sends == [.Channel { channel: 2 }, .Control { number: 32, value: 5 }, .Program { number: 46 }]
+    assert loaded.left_out.contains("length")
+
+    let written = write_expressionmap(loaded.styles.view_of())
+    let .Ok(again) = read_expressionmap(written) else { assert false; return }
+    assert again.styles == loaded.styles
+}
+
+test "logic xml plist reads articulations and skipped fields" {
+    let xml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Articulations</key>
+  <array>
+    <dict>
+      <key>Name</key><string>Sustain</string>
+      <key>Output</key>
+      <array>
+        <dict>
+          <key>Status</key><string>Note On</string>
+          <key>MB1</key><integer>24</integer>
+          <key>Value</key><integer>96</integer>
+          <key>Mode</key><string>Permanent</string>
+          <key>Length</key><integer>100</integer>
+        </dict>
+      </array>
+    </dict>
+    <dict>
+      <key>Name</key><string>Tremolo</string>
+      <key>Output</key>
+      <dict>
+        <key>Status</key><string>Controller</string>
+        <key>MIDI Channel</key><integer>3</integer>
+        <key>MB1</key><integer>32</integer>
+        <key>Value</key><integer>12</integer>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+"""
+    let .Ok(loaded) = read_logic_plist(std.bytes.of_str(xml).view_of()) else { assert false; return }
+    assert loaded.styles.len() == 2
+    assert loaded.styles[0].name == "Sustain"
+    assert loaded.styles[0].sends == [.Key { pitch: 24, velocity: 96, hold: true }]
+    assert loaded.styles[1].name == "Tremolo"
+    assert loaded.styles[1].sends == [.Channel { channel: 3 }, .Control { number: 32, value: 12 }]
+    assert loaded.left_out.contains("length")
+}
+
+// Helper to build a minimal valid binary plist (bplist00) in memory.
+priv fn bp_ascii(mut buf: Vec<u8>, s: str) {
+    let n = s.len().to_u8()
+    buf.push(0x50u8 | n)
+    for i in 0..s.len() { buf.push(s.byte(i)) }
+}
+
+test "logic binary bplist00 reads articulations" {
+    // Objects:
+    // 0: root dict { 1("Articulations") -> 2(array) }
+    // 1: "Articulations"
+    // 2: [ 3(art dict) ]
+    // 3: { 4("Name")->5("Spiccato"), 6("Output")->7(array) }
+    // 4: "Name"
+    // 5: "Spiccato"
+    // 6: "Output"
+    // 7: [ 8(out dict) ]
+    // 8: { 9("Status")->10("Note On"), 11("MB1")->12(28) }
+    // 9: "Status"
+    // 10: "Note On"
+    // 11: "MB1"
+    // 12: int(28)
+    let buf: Vec<u8> = [98u8, 112, 108, 105, 115, 116, 48, 48] // "bplist00"
+    let offsets: Vec<u8> = []
+    offsets.push(buf.len().to_u8()); buf.push(0xd1u8); buf.push(1); buf.push(2)
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Articulations")
+    offsets.push(buf.len().to_u8()); buf.push(0xa1u8); buf.push(3)
+    offsets.push(buf.len().to_u8()); buf.push(0xd2u8); buf.push(4); buf.push(6); buf.push(5); buf.push(7)
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Name")
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Spiccato")
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Output")
+    offsets.push(buf.len().to_u8()); buf.push(0xa1u8); buf.push(8)
+    offsets.push(buf.len().to_u8()); buf.push(0xd2u8); buf.push(9); buf.push(11); buf.push(10); buf.push(12)
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Status")
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "Note On")
+    offsets.push(buf.len().to_u8()); bp_ascii(mut buf, "MB1")
+    offsets.push(buf.len().to_u8()); buf.push(0x10u8); buf.push(28)
+    let table_at = buf.len().to_u8()
+    for o in offsets { buf.push(o) }
+    // 32-byte trailer: 6 unused, offsetSize=1, refSize=1, numObjects=13, topObject=0, offsetTableOffset=table_at
+    for _ in 0..6 { buf.push(0u8) }
+    buf.push(1u8); buf.push(1u8)
+    for _ in 0..7 { buf.push(0u8) }; buf.push(13u8)
+    for _ in 0..8 { buf.push(0u8) }
+    for _ in 0..7 { buf.push(0u8) }; buf.push(table_at)
+
+    let .Ok(loaded) = read_logic_plist(buf.view_of()) else { assert false; return }
+    assert loaded.styles.len() == 1
+    assert loaded.styles[0].name == "Spiccato"
+    assert loaded.styles[0].sends == [.Key { pitch: 28, velocity: 100, hold: false }]
+}
+
+test "reabank reads reaticulate lines and reports unknown outputs" {
+    let text = """
+// Invented bank
+Bank 0 0 Strings
+//! c=long n="Long" o=note-hold:24,95/ch:2
+1 Long
+//! c=short n="Staccato" o=cc:32,4/program:7/pitch:1
+2 Staccato
+3 Plain Program
+"""
+    let .Ok(loaded) = read_reabank(text) else { assert false; return }
+    assert loaded.styles.len() == 3
+    assert loaded.styles[0].name == "Long"
+    assert loaded.styles[0].sends == [.Key { pitch: 24, velocity: 95, hold: true }, .Channel { channel: 2 }]
+    assert loaded.styles[1].name == "Staccato"
+    assert loaded.styles[1].sends == [.Control { number: 32, value: 4 }, .Program { number: 7 }]
+    assert loaded.styles[2].name == "Plain Program"
+    assert loaded.styles[2].sends == [.Program { number: 3 }]
+    assert loaded.left_out.contains("pitch")
+}
+
+test "plain format round-trips and read_any dispatches" {
+    let styles: [Style; 2] = [
+        Style { name: "Arco", sends: [.Key { pitch: 24, velocity: 100, hold: false }, .Channel { channel: 1 }] }
+        Style { name: "Mute", sends: [.Key { pitch: 25, velocity: 90, hold: true }, .Control { number: 32, value: 8 }, .Program { number: 4 }] }
+    ]
+    let text = write_plain(styles)
+    let .Ok(loaded) = read_plain(text) else { assert false; return }
+    assert loaded.styles.len() == 2
+    assert loaded.styles[0] == styles[0]
+    assert loaded.styles[1] == styles[1]
+
+    let .Ok(via_any) = read_any(std.bytes.of_str(text).view_of()) else { assert false; return }
+    assert via_any.styles == loaded.styles
+}
+
+test "damaged and empty files return errors without trapping" {
+    assert read_any([]) is .Err(.Empty)
+    assert read_expressionmap("<InstrumentMap><obj class=\"PSoundSlot\"") is .Err(_)
+    assert read_logic_plist([98u8, 112, 108, 105, 115, 116, 48, 48, 0, 0]) is .Err(_)
+    assert read_reabank("Bank 0 0 Empty\n") is .Err(.Empty)
+    assert read_plain("# only comments\n") is .Err(.Empty)
+}

@@ -1,0 +1,86 @@
+/// Bloodline's plain-text playing style format.
+///
+/// Format: one style per line, comments start with `#`.
+/// `Name | key 24 100 | hold 25 100 | cc 32 1 | program 5 | channel 2`
+namespace stylefiles
+
+/// Reads a plain-text style list.
+pub fn read_plain(text: str) -> Result<Loaded, Error> {
+    if text.len() > MAX_BYTES { return .Err(.Limit) }
+    let loaded = Loaded {}
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let parts = line.split("|")
+        let name = clean_name(parts[0])
+        if name.is_empty() { continue }
+        if loaded.styles.len() >= MAX_STYLES {
+            add_left_out(mut loaded.left_out, "extra style beyond 64")
+            break
+        }
+        let style = Style { name }
+        for i in 1..parts.len() {
+            let token_line = parts[i].trim()
+            if token_line.is_empty() { continue }
+            let fields: Vec<str> = [f.clone() for f in token_line.split(" ") if !f.trim().is_empty()]
+            if fields.is_empty() { continue }
+            let verb = std.text.lower(fields[0])
+            match verb {
+                "key" | "hold" => {
+                    if fields.len() >= 2 && parse_u7(fields[1]) is .Some(pitch) {
+                        let velocity: u8 = if fields.len() >= 3 { parse_u7(fields[2]) ?? 100 } else { 100 }
+                        push_send(mut style, .Key { pitch, velocity, hold: verb == "hold" }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "cc" | "control" => {
+                    if fields.len() >= 3 && parse_u7(fields[1]) is .Some(number) && parse_u7(fields[2]) is .Some(value) {
+                        push_send(mut style, .Control { number, value }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "program" | "pc" => {
+                    if fields.len() >= 2 && parse_u7(fields[1]) is .Some(number) {
+                        push_send(mut style, .Program { number }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                "channel" | "ch" => {
+                    if fields.len() >= 2 && parse_ch(fields[1]) is .Some(channel) {
+                        push_send(mut style, .Channel { channel }, mut loaded.left_out)
+                    } else {
+                        add_left_out(mut loaded.left_out, verb)
+                    }
+                }
+                _ => add_left_out(mut loaded.left_out, verb)
+            }
+        }
+        loaded.styles.push(move style)
+    }
+    if loaded.styles.is_empty() { return .Err(.Empty) }
+    .Ok(loaded)
+}
+
+/// Writes styles in Bloodline's plain-text format.
+pub fn write_plain(styles: [Style]) -> str {
+    let lines: Vec<str> = []
+    for s in styles {
+        let parts: Vec<str> = [clean_name(s.name).replace("|", "/")]
+        for send in s.sends {
+            match send {
+                .Key { pitch, velocity, hold } => {
+                    let verb = if hold { "hold" } else { "key" }
+                    parts.push("$verb $pitch $velocity")
+                }
+                .Control { number, value } => parts.push("cc $number $value")
+                .Program { number } => parts.push("program $number")
+                .Channel { channel } => parts.push("channel $channel")
+            }
+        }
+        lines.push(std.text.join(parts, " | "))
+    }
+    if lines.is_empty() { "" } else { "${std.text.join(lines, "\n")}\n" }
+}

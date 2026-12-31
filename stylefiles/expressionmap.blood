@@ -1,0 +1,213 @@
+/// Cubase `.expressionmap` XML reader and writer.
+/// Field names follow public descriptions of Steinberg's InstrumentMap XML structure
+/// (`PSoundSlot`, `USlotVisuals`, `POutputEvent`, `status`, `data1`, `data2`, `outputChannel`, `hold`).
+namespace stylefiles
+
+@derive(Copy)
+priv struct ExprEvent {
+    status: i64 = -1
+    data1: i64 = -1
+    data2: i64 = 100
+    channel: i64 = -1
+    hold: bool = false
+    has_channel: bool = false
+}
+
+priv fn expr_apply_event(mut style: Style, ev: ExprEvent, mut left_out: Vec<str>) {
+    if ev.has_channel && ev.channel >= 1 && ev.channel <= 16 {
+        push_send(mut style, .Channel { channel: ev.channel.to_u8() }, mut left_out)
+    }
+    match ev.status {
+        144 | 145 => {
+            if ev.data1 >= 0 && ev.data1 <= 127 {
+                let vel = if ev.data2 >= 0 && ev.data2 <= 127 { ev.data2.to_u8() } else { 100 }
+                push_send(mut style, .Key { pitch: ev.data1.to_u8(), velocity: vel, hold: ev.hold }, mut left_out)
+            }
+        }
+        176 => {
+            if ev.data1 >= 0 && ev.data1 <= 127 && ev.data2 >= 0 && ev.data2 <= 127 {
+                push_send(mut style, .Control { number: ev.data1.to_u8(), value: ev.data2.to_u8() }, mut left_out)
+            }
+        }
+        192 => {
+            if ev.data1 >= 0 && ev.data1 <= 127 {
+                push_send(mut style, .Program { number: ev.data1.to_u8() }, mut left_out)
+            }
+        }
+        -1 => {
+            // Channel-only override event with no status byte.
+            if !ev.has_channel { add_left_out(mut left_out, "empty output event") }
+        }
+        _ => add_left_out(mut left_out, "status ${ev.status}")
+    }
+}
+
+priv fn expr_read(text: str) -> Loaded fails { Error } {
+    if text.len() > MAX_BYTES { fail .Limit }
+    if text.trim().is_empty() { fail .Empty }
+    let loaded = Loaded {}
+    let stack: Vec<str> = []
+    let at: u64 = 0
+    let in_slot = false
+    let slot_depth: u64 = 0
+    let in_event = false
+    let event_depth: u64 = 0
+    let cur_style = Style { name: "" }
+    let cur_event = ExprEvent {}
+    let seen_map = false
+
+    while at < text.len() {
+        if text.byte(at) != 60 { at += 1; continue }
+        if xml_skip_comment_or_pi(text, mut at)? { continue }
+        at += 1
+        let tag = xml_parse_tag(text, mut at)?
+        if tag.close {
+            if stack.is_empty() { fail .Damaged }
+            let _ = stack.try_pop()
+            if in_event && stack.len() < event_depth {
+                expr_apply_event(mut cur_style, cur_event, mut loaded.left_out)
+                in_event = false
+                cur_event = ExprEvent {}
+            }
+            if in_slot && stack.len() < slot_depth {
+                if !cur_style.name.is_empty() {
+                    if loaded.styles.len() < MAX_STYLES {
+                        loaded.styles.push(move cur_style)
+                    } else {
+                        add_left_out(mut loaded.left_out, "extra style beyond 64")
+                    }
+                }
+                in_slot = false
+                cur_style = Style { name: "" }
+            }
+            continue
+        }
+        if stack.len() >= MAX_XML_DEPTH { fail .Limit }
+        let tag_low = std.text.lower(tag.name)
+        let cls = std.text.lower(tag.attrs.lookup("class") ?? "")
+        let name_attr = std.text.lower(tag.attrs.lookup("name") ?? "")
+        let val = tag.attrs.lookup("value") ?? ""
+
+        if tag_low == "instrumentmap" { seen_map = true }
+        if tag_low == "obj" && cls == "psoundslot" {
+            seen_map = true
+            in_slot = true
+            slot_depth = stack.len() + 1
+            cur_style = Style { name: "" }
+            in_event = false
+            cur_event = ExprEvent {}
+        } else if tag_low == "obj" && in_slot && (cls == "poutputevent" || cls == "outputevent") {
+            in_event = true
+            event_depth = stack.len() + 1
+            cur_event = ExprEvent {}
+        } else if in_event {
+            match name_attr {
+                "status" => {
+                    let vlow = std.text.lower(val)
+                    cur_event.status = if parse_i64(val) is .Some(n) { n }
+                        else if vlow.contains("note") { 144 }
+                        else if vlow.contains("control") || vlow == "cc" { 176 }
+                        else if vlow.contains("program") { 192 }
+                        else { -2 }
+                }
+                "data1" | "pitch" | "note" | "number" => {
+                    if parse_i64(val) is .Some(n) { cur_event.data1 = n }
+                }
+                "data2" | "velocity" | "value" => {
+                    if parse_i64(val) is .Some(n) { cur_event.data2 = n }
+                }
+                "channel" | "outputchannel" => {
+                    if parse_i64(val) is .Some(n) {
+                        cur_event.channel = n
+                        cur_event.has_channel = true
+                    }
+                }
+                "hold" | "islatched" | "latch" => {
+                    let vlow = std.text.lower(val.trim())
+                    cur_event.hold = vlow == "1" || vlow == "true" || vlow == "yes"
+                }
+                "length" | "len" | "velocityfactor" | "transpose" | "range" => {
+                    add_left_out(mut loaded.left_out, name_attr)
+                }
+                _ => {}
+            }
+        } else if in_slot {
+            match name_attr {
+                "name" | "sdescription" | "description" => {
+                    if cur_style.name.is_empty() && !val.trim().is_empty() {
+                        cur_style.name = clean_name(val)
+                    }
+                }
+                "outputchannel" | "channel" => {
+                    if parse_i64(val) is .Some(ch) && ch >= 1 && ch <= 16 {
+                        push_send(mut cur_style, .Channel { channel: ch.to_u8() }, mut loaded.left_out)
+                    }
+                }
+                "length" | "velocity" | "transpose" | "range" => {
+                    add_left_out(mut loaded.left_out, name_attr)
+                }
+                _ => {}
+            }
+        }
+        if !tag.empty { stack.push(tag.name.clone()) }
+    }
+    if !seen_map || loaded.styles.is_empty() { fail .Empty }
+    loaded
+}
+
+/// Reads a Cubase `.expressionmap` XML file.
+pub fn read_expressionmap(text: str) -> Result<Loaded, Error> { try expr_read(text) }
+
+/// Writes playing styles as a Cubase `.expressionmap` XML file that round-trips through `read_expressionmap`.
+pub fn write_expressionmap(styles: [Style]) -> str {
+    let lines: Vec<str> = [
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+        "<InstrumentMap>"
+        "  <list name=\"slots\" type=\"obj\">"
+    ]
+    for s in styles {
+        let name = xml_escape(clean_name(s.name))
+        lines.push("    <obj class=\"PSoundSlot\">")
+        lines.push("      <obj class=\"USlotVisuals\" name=\"sv\">")
+        lines.push("        <string name=\"sdescription\" value=\"$name\"/>")
+        lines.push("      </obj>")
+        lines.push("      <string name=\"name\" value=\"$name\"/>")
+        lines.push("      <list name=\"output\" type=\"obj\">")
+        for send in s.sends {
+            match send {
+                .Key { pitch, velocity, hold } => {
+                    let h = if hold { "1" } else { "0" }
+                    lines.push("        <obj class=\"POutputEvent\">")
+                    lines.push("          <int name=\"status\" value=\"144\"/>")
+                    lines.push("          <int name=\"data1\" value=\"$pitch\"/>")
+                    lines.push("          <int name=\"data2\" value=\"$velocity\"/>")
+                    lines.push("          <int name=\"hold\" value=\"$h\"/>")
+                    lines.push("        </obj>")
+                }
+                .Control { number, value } => {
+                    lines.push("        <obj class=\"POutputEvent\">")
+                    lines.push("          <int name=\"status\" value=\"176\"/>")
+                    lines.push("          <int name=\"data1\" value=\"$number\"/>")
+                    lines.push("          <int name=\"data2\" value=\"$value\"/>")
+                    lines.push("        </obj>")
+                }
+                .Program { number } => {
+                    lines.push("        <obj class=\"POutputEvent\">")
+                    lines.push("          <int name=\"status\" value=\"192\"/>")
+                    lines.push("          <int name=\"data1\" value=\"$number\"/>")
+                    lines.push("        </obj>")
+                }
+                .Channel { channel } => {
+                    lines.push("        <obj class=\"POutputEvent\">")
+                    lines.push("          <int name=\"channel\" value=\"$channel\"/>")
+                    lines.push("        </obj>")
+                }
+            }
+        }
+        lines.push("      </list>")
+        lines.push("    </obj>")
+    }
+    lines.push("  </list>")
+    lines.push("</InstrumentMap>")
+    "${std.text.join(lines, "\n")}\n"
+}

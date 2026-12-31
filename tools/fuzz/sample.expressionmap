@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<InstrumentMap>
+  <list name="slots" type="obj">
+    <obj class="PSoundSlot">
+      <string name="name" value="Long"/>
+      <list name="output" type="obj">
+        <obj class="POutputEvent">
+          <int name="status" value="144"/>
+          <int name="data1" value="24"/>
+          <int name="data2" value="100"/>
+          <int name="hold" value="1"/>
+        </obj>
+      </list>
+    </obj>
+    <obj class="PSoundSlot">
+      <string name="name" value="Short"/>
+      <list name="output" type="obj">
+        <obj class="POutputEvent">
+          <int name="channel" value="2"/>
+        </obj>
+        <obj class="POutputEvent">
+          <int name="status" value="176"/>
+          <int name="data1" value="32"/>
+          <int name="data2" value="4"/>
+        </obj>
+      </list>
+    </obj>
+  </list>
+</InstrumentMap>
