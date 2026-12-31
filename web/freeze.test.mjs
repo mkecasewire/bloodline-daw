@@ -1,6 +1,7 @@
 // Freezing and bouncing with the real app and engine: node --test web/freeze.test.mjs, after node tools/build.mjs
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
@@ -218,11 +219,12 @@ async function finished(app) {
   const finish = createFinish({
     context: () => ({ sampleRate: RATE }), sample: async (id) => app.samples.get(id), readPlan: async () => app.plan(), readSpan: () => songSpan(settingsOf(app)),
     send: (step, values) => { if (step === 3) said.loudness = values[0] }, position: () => 0, name: () => 'Song', status() {}, report: assert.fail,
-    download: (blob) => (said.frames = (blob.size - 44) / 6),
+    settings: () => ({ format: 'wav' }), picture: () => null, loadEngine: async () => readFileSync(new URL('../dist/engine.wasm', import.meta.url)),
+    download: (blob) => (said.frames = blob.arrayBuffer().then((bytes) => new DataView(bytes).getUint32(40, true) / 6)),
   })
   await finish.perform(148, 3000)
   await finish.perform(150, 1)
-  return said
+  return { ...said, frames: await said.frames }
 }
 
 /** The loudness that the metres show at the end of the song. */
