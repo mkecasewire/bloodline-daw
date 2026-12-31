@@ -591,6 +591,14 @@ priv fn overlaps(p: Project) -> u64 {
     n
 }
 
+// What undo goes back through, the oldest first.
+priv fn all_states(mut s: Session) -> Vec<Project> {
+    while s.undo() {}
+    let out = [s.project().to_owned()]
+    while s.redo() { out.push(s.project().to_owned()) }
+    out
+}
+
 test "random edits keep the rules and undo exactly" (seed: u64) {
     let t = std.tape.fresh(seed)
     let s = fixture()
@@ -617,10 +625,12 @@ test "random edits keep the rules and undo exactly" (seed: u64) {
         // Loading checks every range and reference, so it stands in for listing them again here.
         let copy = Session.new()
         copy.load(std.bytes.of_str(s.save()))?
-        assert copy.project() == p
+        // Of settings A and B only the ones that are heard are saved.
+        assert copy.project() == Project { others: [], ..p.to_owned() }
         if p != states[states.len() - 1] {
             assert s.revision() != rev
-            states.push(p.to_owned())
+            // Switching between A and B is no step, and earlier states that had the same settings switch along.
+            if s.undos.len() < states.len() { states = all_states(mut s) } else { states.push(p.to_owned()) }
         }
     }
     for i in 1..states.len() {
