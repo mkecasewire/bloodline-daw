@@ -43,6 +43,9 @@ struct Conversion {
     // Messages that made curves of single notes, and the notes that found no room for theirs.
     finger_messages: u64 = 0
     rigid: u64 = 0
+    // How far those bend if an item does not say it, and how many items do not.
+    narrow: bool = false
+    guessed: u64 = 0
     // How far the wheels of the track being made go, as its items say.
     said: f64 = 0.0
     plugins: u32 = 0
@@ -51,15 +54,15 @@ struct Conversion {
 }
 
 /// The song for `Session.arrange`. `ids` and `lengths` have the sample of each file of the project and its seconds, 0 for one that is
-/// not there or not known.
-pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], vst: Vst) -> (session.Arrangement, LiveReport) {
+/// not there or not known. `narrow` makes single notes bend by 2 semitones, not by 48, where the project does not say how far.
+pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], vst: Vst, narrow: bool) -> (session.Arrangement, LiveReport) {
     let tempos: Vec<ableton.Point> = [ableton.Point { time: p.time, value: p.value } for p in project.tempos]
     // Stretched audio needs an even tempo, so the slides under it become steps before anything is measured.
     let first = tempo_of(project, tempo_course(tempos))
     let stays: Vec<(f64, f64)> = []
     for t in project.tracks { for c in t.clips { if is_stretched(c) { stays.push((c.start, first.after(c.start, c.dur))) } } }
     let made = if tempos.is_empty() { ImportedTempo { points: [] } } else { import_tempo(tempos, stays) }
-    let c = Conversion { tempo: tempo_of(project, made.points), lengths: lengths.to_vec(), backwards: [f.backwards for f in project.files], set: ableton.Set {
+    let c = Conversion { narrow, tempo: tempo_of(project, made.points), lengths: lengths.to_vec(), backwards: [f.backwards for f in project.files], set: ableton.Set {
         bpm: project.bpm, numerator: project.numerator, denominator: project.denominator, signatures: project.meters.clone(), loop_on: project.loop_on
         loop_start: project.loop_start, loop_end: project.loop_end, master_gain: project.master_gain
     } }
@@ -77,6 +80,7 @@ pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], v
     c.tell(project)
     let conversion = move c
     let set = move conversion.set
+    let guessed = conversion.guessed > 0
     let (song, report) = song_of(name, set, ids, vst, [], .Some(move conversion.ready))
     let places = [t.id for t in song.tracks]
     // A set of Live has one switch for all sends to a return, and no crossfades between warped clips.
@@ -95,6 +99,7 @@ pub fn reaper_song(name: str, project: reaper.Set, ids: [u32], lengths: [f64], v
     let changed = conversion.changed.clone()
     changed.append_move(std.mem.replace(mut report.changed, []))
     report.changed = changed
+    report.bends_guessed = guessed
     (move song, move report)
 }
 
@@ -491,7 +496,8 @@ fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option
     offset = std.f64.max(offset, 0.0)
     let around = loops && offset + own > s.length + NEAR
     let (first, last) = if around { (0.0f64, s.length) } else { (offset, offset + own) }
-    let hands = hands_of(s)
+    let hands = hands_of(s, c.narrow)
+    if hands.guessed { c.guessed += 1 }
     c.said = std.f64.max(c.said, hands.said)
     let list: Vec<ableton.NoteEvent> = []
     let fingers: Vec<ableton.Finger> = []
@@ -546,6 +552,10 @@ fn Conversion.part(mut c: Conversion, s: reaper.Score, p: reaper.Part) -> Option
 // Says what the project loses or changes that is not in the words of `Builder.tell`.
 fn Conversion.tell(mut c: Conversion, project: reaper.Set) {
     if c.stretched { c.changed.push("The playback rate and pitch of items: stretched by Bloodline, so they may sound a little different.") }
+    if c.guessed > 0 {
+        let far = if c.narrow { BEND_RANGE } else { FINGER_RANGE }
+        c.changed.push("Single notes that bend in ${ableton.count(c.guessed, "MIDI item")}: nothing says how far, so ${far.to_u64()} semitones is a guess.")
+    }
     if c.unpitched { c.changed.push("Items whose pitch follows their playback rate: the change of pitch is written into them.") }
     if c.far_rate > 0 { c.left_out.push("${ableton.count(c.far_rate, "item")} with a playback rate below ${session.MIN_SPEED} or above ${session.MAX_SPEED}.") }
     if c.far_pitch > 0 { c.left_out.push("Pitch of more than ${session.MAX_PITCH.to_u64()} semitones, of ${ableton.count(c.far_pitch, "item")}.") }

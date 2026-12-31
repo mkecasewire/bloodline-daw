@@ -38,6 +38,9 @@ class Player extends AudioWorkletProcessor {
     this.quiet = true
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
+    // Samples that the page let go of while they still sounded, and the frames until they are tried again.
+    this.leaving = new Set()
+    this.leaveIn = 0
     this.measuring = false
     // The effect the page looks at, or 0.
     this.watching = 0
@@ -381,11 +384,21 @@ class Player extends AudioWorkletProcessor {
   }
 
   takeIn() {
-    const { type, id, channels, frames, at, parts } = this.incoming.shift()
+    const { type, id, channels, frames, at, parts, force, now } = this.incoming.shift()
     const { x, handle } = this.engine
-    if (type === 'drop') x.bl_sample_drop(handle, id)
-    else if (type === 'begin') this.answer(this.engine.begin(id, channels, frames))
-    else this.answer(this.engine.write(id, at, parts), { position: this.made() })
+    if (type === 'drop') {
+      if (now) x.bl_sample_drop(handle, id)
+      else if (!x.bl_sample_release(handle, id)) this.leaving.add(id)
+    } else if (type === 'begin') {
+      this.leaving.delete(id)
+      if (force) this.leave(x.bl_sample_drop)
+      this.answer(this.engine.begin(id, channels, frames))
+    } else this.answer(this.engine.write(id, at, parts), { position: this.made() })
+  }
+
+  /** Lets go of the samples that the page dropped before, those that `drop` of the engine accepts. */
+  leave(drop) {
+    for (const id of this.leaving) if (drop(this.engine.handle, id)) this.leaving.delete(id)
   }
 
   /** `more` for a write says where the song was when it arrived. */
@@ -556,6 +569,10 @@ class Player extends AudioWorkletProcessor {
       this.ears.apply(left, right)
       this.room.apply(left, right)
       if (this.incoming.length) this.takeIn()
+      else if (this.leaving.size && (this.leaveIn -= left.length) <= 0) {
+        this.leaveIn = sampleRate / 10
+        this.leave(this.engine.x.bl_sample_release)
+      }
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.
       if (!this.quiet && this.elapsed >= sampleRate / REPORTS_PER_SECOND) this.report(left.length)

@@ -1269,7 +1269,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     .Running => {
                         let pct = std.f64.round(e.progress * 100.0).to_u32()
                         let stage = if e.note.is_empty() { "Exporting\u{2026}" } else { e.note.clone() }
-                        v.text("status", "$stage $pct%", strong_style)
+                        whole_line(mut v, "status", "$stage $pct%", 11.0, ui.FACE_SEMIBOLD, TEXT)
                         v.stack("progress", ui.Box { h: px(10.0) }) { mut v =>
                             let bar_w = EXPORT_W - 32.0
                             block(mut v, 0.0, 0.0, bar_w, 10.0, rgb(RULE))
