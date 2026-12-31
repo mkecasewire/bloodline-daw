@@ -4,7 +4,7 @@ import { changesAt, chunks, instantiate, lend, mixPlan, planSeconds, pull, whole
 
 const BLOCK = 4096
 // A device's role without the branch of a Split that it is in.
-const roleOf = (word) => word % 65536
+const roleOf = (word) => Math.abs(word) % 65536
 
 // Like stem export, take tracks after their faders and before buses and the main chain.
 // Keep their instruments, effects, sample assignments and notes from the whole plan. The changes of the tempo and the

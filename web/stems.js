@@ -546,7 +546,7 @@ function readSong(plan, named) {
   for (const device of devices) device.samples = take(device.row[5])
   for (const device of devices) {
     // Above the role is the branch of a Split that it is in.
-    const role = device.row[2] % BRANCH
+    const role = Math.abs(device.row[2]) % BRANCH
     // The track whose sound controls the effect.
     device.key = role > 1 ? tracks[Math.floor((role - 2) / 2)] : null
     tracks[device.row[1]]?.devices.push(device)
@@ -602,7 +602,8 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, t
     if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
-  const roleOf = ({ row, key }) => (key ? row[2] - (row[2] % BRANCH) + 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
+  // Below 0 for a track that may not be heard through the effect.
+  const roleOf = ({ row, key }) => (key ? row[2] - (row[2] % BRANCH) + Math.sign(row[2]) * (2 + 2 * place.get(key) + Math.abs(row[2] % 2)) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && !through.has(track) && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target) && !cut.has(target)
