@@ -75,23 +75,32 @@ priv fn swap_forks(mut m: Mix, mut old: Mix) {
     }
 }
 
+/// Ends a Split whose branches end before `row`, so that the chain holds its sound again. Call it at the end of a chain too.
+@budget(max_heap_allocs: 0)
+priv fn end_fork(mut forks: [Fork], row: u64, slots: [u64], mut units: [Unit], mut watch: [Watch], mut left: [f32], mut right: [f32]) {
+    for k in 0..forks.len() {
+        let .Some(b) = forks[k].now else { continue }
+        if row < forks[k].end { continue }
+        keep_part(mut forks[k], b, left, right)
+        let slot = slots[forks[k].row]
+        join_parts(mut forks[k], mut units[slot], mut left, mut right)
+        if !watch.is_empty() && watch[0].id == forks[k].id { leave_watch(mut watch[0], left, right, 0.0) }
+    }
+}
+
 /// Has the chain hold the sound for the device in `row`: that of its branch, or of the chain once a Split has ended. True if
 /// the device is a Split that has divided the sound, so that nothing is left to do for it.
 @budget(max_heap_allocs: 0)
 priv fn reach_row(mut forks: [Fork], row: u64, slots: [u64], mut units: [Unit], mut watch: [Watch], mut left: [f32], mut right: [f32]) -> bool {
+    end_fork(mut forks, row, slots, mut units, mut watch, mut left, mut right)
     for k in 0..forks.len() {
         if forks[k].now is .Some(b) {
             keep_part(mut forks[k], b, left, right)
-            if row < forks[k].end {
-                let next = forks[k].of[row - forks[k].row - 1]
-                forks[k].now = .Some(next)
-                std.slice.copy_from(mut left, forks[k].parts.left[next][0..left.len()])
-                std.slice.copy_from(mut right, forks[k].parts.right[next][0..right.len()])
-                return false
-            }
-            let slot = slots[forks[k].row]
-            join_parts(mut forks[k], mut units[slot], mut left, mut right)
-            if !watch.is_empty() && watch[0].id == forks[k].id { leave_watch(mut watch[0], left, right, 0.0) }
+            let next = forks[k].of[row - forks[k].row - 1]
+            forks[k].now = .Some(next)
+            std.slice.copy_from(mut left, forks[k].parts.left[next][0..left.len()])
+            std.slice.copy_from(mut right, forks[k].parts.right[next][0..right.len()])
+            return false
         }
         if forks[k].row != row { continue }
         let slot = slots[row]
