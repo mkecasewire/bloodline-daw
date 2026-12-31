@@ -208,7 +208,8 @@ other values are 0, with `speed` 1. Track, row and cell ids share one id space. 
 `dur` is in beats if `in_beats` is 1, for notes and for audio that follows the tempo, and otherwise in seconds. `speed` is that of
 a clip. `once` is 0 to repeat, 1 to end, and 2 to repeat a sample that was made to go on from its end to its beginning, which
 then gets no fades at its cuts. `from` says where the window begins in the recording or the notes as they are stored. It only
-serves to tell a new window from the same one in another sample.
+serves to tell a new window from the same one in another sample. A recording that a tool made from the window, equally long,
+keeps the `from` of the old one, wherever it begins itself (`Sample.stands`, neither saved nor undone).
 A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
@@ -1368,9 +1369,11 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another window or length plays the old one to the end of its round,
   or of its notes, and the new one from there: `Launcher.renews`, `Launcher.go_round`. The old notes stand after those of all cells in the
-  new grid until then (`Grid.past`). Of several changes in one round the last one holds. A cell with another recording starts again at
-  the swap, unless either is a sound that plugins made and both are equally long. One that is gone
+  new grid until then (`Grid.past`). Of several changes in one round the last one holds. One that is gone
   gives way to the song, and one that waits and is gone is dropped.
+- A cell whose recording is replaced by another one of the same length goes on in it at the same place, with a fade of 3 ms, and so does
+  Undo. The plan says that it is the same window by the same `from`. A recording of another length holds from the next round.
+  The plan can come before the recording. Until all of it is there the cell plays its old one, also in the next round (`Grid.held`).
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
 `{ type: 'launch', seq, code, frame, beat, asked, latency }` with the context's `frame`, or −1, and `latency` as in the answer to `count`. `asked` is the first frame not yet

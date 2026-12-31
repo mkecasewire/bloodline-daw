@@ -63,3 +63,44 @@ test "invalid ranges, unfinished audio and deleted clips leave the project and r
     assert s.revision() == revision && s.save() == saved && s.redo()
     assert s.undo() && s.replace_audio(id, result, 0.9, 0.1)
 }
+
+// Where the plan says that the window of the only cell begins, and its fades.
+priv fn window_in_plan(s: Session) -> (f64, f64, f64, f64) {
+    let w = read_words(s, 0.0)
+    let at = w.len() - 13
+    (w[at + 12], w[at + 5], w[at + 7], w[at + 8])
+}
+
+test "the audio of a cell is replaced like that of a clip, in one step, and stands for the same window in the plan" {
+    let s = fixture()
+    let clip = put_clip(mut s, 1, 2.0, 5.0)
+    assert s.set_level_line(clip, [LevelPoint { at: 1.0, level: 0.5 }, LevelPoint { at: 3.0, level: 1.0 }])
+    let row = s.add_row("R") ?? 0
+    let cell = s.set_cell_clip(row, 2, clip) ?? 0
+    let made = add_sample(mut s, 24000)
+    assert window_in_plan(s) == (1.0, 3.0, 0.0, 0.0)
+    let before = s.p.clone()
+    assert s.replace_audio(cell, made, 0.0, 3.0) && s.replace_audio(clip, made, 0.0, 3.0)
+    let c = s.lined(cell) ?? { fail NotFound {} }
+    let x = s.lined(clip) ?? { fail NotFound {} }
+    assert c.sample == made && c.offset == 0.0 && c.dur == 3.0 && c.line == x.line && !c.line.is_empty()
+    // The old recording was cut at both ends, which the engine hid.
+    assert c.fade_in == SEAM_S && c.fade_out == SEAM_S && window_in_plan(s) == (1.0, 3.0, SEAM_S, SEAM_S)
+    // And once more, from the new recording.
+    let again = add_sample(mut s, 24000)
+    assert s.replace_audio(cell, again, 0.0, 3.0) && window_in_plan(s).0 == 1.0
+    let line = c.line.clone()
+    assert s.turn_line(cell)
+    let t = s.lined(cell) ?? { fail NotFound {} }
+    assert t.line.len() == line.len() && t.line[0].level == line[line.len() - 1].level && t.line[0].at == 3.0 - line[line.len() - 1].at
+    // Another part of the new recording is another window.
+    assert s.set_cell_window(row, 2, 0.5, 2.0) && window_in_plan(s).0 == 1.5
+    for _ in 0..5 { assert s.undo() }
+    assert s.p == before && window_in_plan(s) == (1.0, 3.0, 0.0, 0.0)
+    // Another length, notes and a cell that is gone.
+    let short = add_sample(mut s, 8000)
+    assert s.replace_audio(cell, short, 0.0, 1.0) && window_in_plan(s) == (0.0, 1.0, SEAM_S, SEAM_S)
+    let noted = s.set_cell_notes(row, 1, "Notes", 4.0, []) ?? 0
+    assert !s.replace_audio(noted, made, 0.0, 3.0) && !s.replace_audio(cell, made, 0.0, 4.0)
+    assert s.clear_cell(row, 2) && !s.replace_audio(cell, made, 0.0, 3.0)
+}

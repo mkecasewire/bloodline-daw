@@ -1,13 +1,16 @@
 namespace session
 
-/// Plays a range of a complete sample in the same clip. Only a longer result clears space on its track.
+/// The fade that the engine gives a cut in a cell, in seconds.
+priv const SEAM_S: f64 = 0.001
+
+/// Plays a range of a complete sample in the same clip, of the song or of a cell. Only a longer result clears space on its track.
 pub fn Session.replace_audio(mut s: Session, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
-    let .Some(i) = clip_index(s.p, clip) else { return false }
     let .Some(source) = s.sample(sample) else { return false }
     let length = source.seconds()
     if !source.complete() || !within(offset, 0.0, length) || !within(dur, MIN_CLIP_S, length) || offset + dur > length {
         return false
     }
+    let .Some(i) = clip_index(s.p, clip) else { return replace_in_cell(mut s, clip, sample, offset, dur) }
     let c = Clip { sample, offset, dur, ..s.p.clips[i].clone() }
     // So that the line stays where it is in the sound.
     if sample != s.p.clips[i].sample { c.line = moved_line(s.p.clips[i], offset, dur) }
@@ -21,4 +24,34 @@ pub fn Session.replace_audio(mut s: Session, clip: u32, sample: u32, offset: f64
     fit_fades(mut c)
     s.p.clips[i] = move c
     finish(mut s, move before)
+}
+
+// A recording made from the part that a cell plays stands for the same window in the plan, so a playing cell goes on in it.
+priv fn replace_in_cell(mut s: Session, id: u32, sample: u32, offset: f64, dur: f64) -> bool {
+    if s.cell_of(id).is_none() { return false }
+    let was = s.lined(id) ?? return false
+    let old = s.sample(was.sample) ?? return false
+    let c = Clip { sample, offset, dur, ..was.clone() }
+    if sample != was.sample {
+        c.line = moved_line(was, offset, dur)
+        // Where the old recording was cut, the engine hid the seam of the loop. The new one ends there, so the cell has to.
+        let frame = 1.0 / old.rate
+        let length = (s.sample(sample) ?? return false).seconds()
+        if was.fade_in == 0.0 && was.offset > frame && offset <= frame { c.fade_in = SEAM_S }
+        if was.fade_out == 0.0 && was.offset + was.dur < old.seconds() - frame && offset + dur >= length - frame { c.fade_out = SEAM_S }
+        if dur == was.dur {
+            let from = plan_from(s.samples, was.sample, was.offset)
+            if sample_index(s.samples, sample) is .Some(k) { s.samples[k].stands = .Some((offset, from)) }
+        }
+    }
+    fit_fades(mut c)
+    let before = s.p.clone()
+    put_linked(mut s.p, c)
+    finish(mut s, move before)
+}
+
+// What the plan says about where the window of a cell begins.
+priv fn plan_from(samples: Vec<Sample>, sample: u32, offset: f64) -> f64 {
+    let k = sample_index(samples, sample) ?? return offset
+    if samples[k].stands is .Some((at, from)) { std.f64.max(0.0, from + (offset - at)) } else { offset }
 }
