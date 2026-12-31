@@ -1,0 +1,163 @@
+/// Plays the chord pads with real events.
+namespace app;
+
+priv fn open_pads() -> Rig {
+    let r = Rig.new()
+    let synth = r.m.song.add_track("Synth") ?? 0
+    let _ = r.m.song.set_instrument(synth, catalog.SYNTH)
+    choose_track(mut r.m, synth)
+    r.m.use_pads(true)
+    r.redraw()
+    r.m.effects.clear()
+    r
+}
+
+priv fn pad_names(m: Model) -> str { std.text.join([m.pad_name(i) for i in 0..PAD_COUNT], " ") }
+
+test "the pads have the chords of the key and five that it lacks, in all keys" {
+    let m = Model.new(1280.0, 720.0)
+    m.use_pads(true)
+    assert pad_names(m) == "C Dm Em F G Am Bdim G7 Fm G# A# E7"
+    let _ = m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    assert pad_names(m) == "Am Bdim C Dm Em F G E7 D E A# A"
+    for scale in 0..12u32 {
+        for tonic in 0..12u32 {
+            let key = session.SongKey { tonic, scale }
+            assert m.song.set_song_key(.Some(key)) || m.song.song_key() == .Some(key)
+            let tones = session.SONG_SCALES[scale.to_u64()].intervals()
+            let chords = m.pad_chords()
+            assert chords.len() == PAD_COUNT
+            for i in 0..PAD_COUNT {
+                let keys = pad_pitches(chords[i], PadShape {})
+                assert keys.len() >= 2 && keys.len() <= 4
+                for p in keys {
+                    // All near to each other, so that going from one pad to the next needs few steps.
+                    assert p >= 55 && p <= 66 && chords[i].has(p)
+                    if i < OWN_PADS && tones.len() == 7 { assert tones.contains((p + 12 - tonic.to_i32()) % 12) }
+                }
+                for j in 0..i { assert chords[i].root != chords[j].root || chords[i].kind != chords[j].kind }
+            }
+        }
+    }
+}
+
+test "each kind can be turned, spread and given a bass, within six keys" {
+    let c = session.SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+    assert pad_pitches(c, PadShape { turn: 1 }) == [60, 64, 67]
+    assert pad_pitches(c, PadShape { turn: 2 }) == [52, 55, 60]
+    assert pad_pitches(c, PadShape { turn: 3 }) == [55, 60, 64]
+    assert pad_pitches(c, PadShape { turn: 1, wide: 1 }) == [60, 67, 76]
+    assert pad_pitches(c, PadShape { turn: 1, wide: 2 }) == [48, 67, 76]
+    assert pad_pitches(c, PadShape { turn: 1, bass: 1 }) == [36, 60, 64, 67]
+    assert pad_pitches(c, PadShape { turn: 1, bass: 2 }) == [43, 60, 64, 67]
+    for root in 0..12u32 { for kind in 0..20u32 { for turn in 0..5u32 { for wide in 0..3u32 { for bass in 0..3u32 {
+        let c = session.SongChord { beat: 0.0, length: 1.0, root, kind, bass: root }
+        let keys = pad_pitches(c, PadShape { kind: .Some(kind), turn, wide, bass })
+        assert keys.len() >= 2 && keys.len() <= 6
+        for i in 0..keys.len() { assert keys[i] >= 24 && keys[i] <= 96 && c.has(keys[i]) && (i == 0 || keys[i] > keys[i - 1]) }
+    } } } } }
+}
+
+test "a pad sounds while the pointer holds it, and is chosen" {
+    let r = open_pads()
+    let (x, y, w, h) = r.control("Pad 2: Dm")
+    let song = r.m.song.save()
+    r.press(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.effects == [(295, 2.0)] && r.m.chord_pads.at == 1
+    // A hand that moves a little goes on playing.
+    r.move_to(0, x + w / 2.0 + 20.0, y + h / 2.0)
+    assert r.m.effects == [(295, 2.0)]
+    r.lift(0, x + w / 2.0 + 20.0, y + h / 2.0)
+    assert r.m.effects == [(295, 2.0), (295, 0.0)] && r.m.song.save() == song
+    // Escape lets go first and closes then.
+    r.press(0, x + 5.0, y + 5.0)
+    r.key(0, 27.0)
+    assert r.m.effects[3] == (295, 0.0) && r.m.chord_pads.on
+    r.lift(0, x + 5.0, y + 5.0)
+    r.key(0, 27.0)
+    assert !r.m.chord_pads.on && r.m.effects[r.m.effects.len() - 1] == (294, 0.0)
+}
+
+test "Enter on a pad plays it for a moment, and its settings are buttons with names" {
+    let r = open_pads()
+    r.tab_to("Pad 1: C")
+    r.key(0, 13.0)
+    assert r.m.effects == [(295, 101.0)]
+    r.press_button("Change the chosen pad")
+    r.press_button("Kind maj7")
+    r.press_button("Bass: Fifth")
+    assert r.m.pad_name(0) == "Cmaj7/G" && !r.controls("Pad 1: Cmaj7/G").is_empty()
+    r.press_button("Play the chord: Strummed")
+    assert r.m.chord_pads.way == 1
+    r.press_button("Kind of the key")
+    r.press_button("Bass: None")
+    assert r.m.pad_name(0) == "C"
+}
+
+test "a pad dragged onto a track with an instrument becomes one bar there, and elsewhere a new track" {
+    let r = open_pads()
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Pad 5: G")
+    let from = (x + w / 2.0, y + h / 2.0)
+    r.drag(0, from, (at(4.0) + 1.0, strip(2.0)))
+    let clip = r.m.picked[0]
+    let .Some(c) = r.m.song.clip(clip) else { assert false; return }
+    assert r.m.effects == [(295, 5.0), (295, 0.0)]
+    assert c.name == "G" && c.start == 4.0 && c.dur == 4.0
+    assert [n.pitch for n in (r.m.song.clip_notes(clip) ?? [])] == [55, 59, 62]
+    let tracks = r.m.song.project().tracks.len()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+    // This track has recordings and no instrument. The panel has moved back down with the clip gone.
+    r.redraw()
+    let (x, y, w, h) = r.control("Pad 5: G")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (at(12.0) + 1.0, strip(0.0)))
+    assert r.m.song.project().tracks.len() == tracks + 1 && r.m.live_track() != 0
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "the written notes are played the way the panel says" {
+    let r = open_pads()
+    for (way, starts) in [(0u32, [0.0f64, 0.0, 0.0]), (2, [0.0, 1.0, 2.0]), (3, [0.0, 0.5, 1.0]), (4, [0.5, 1.5, 2.5])] {
+        r.m.chord_pads.way = way
+        r.press_button("Write as notes")
+        let xs = [n.start for n in (r.m.song.clip_notes(r.m.picked[0]) ?? []) if way == 0 || n.pitch == 60]
+        for i in 0..3u64 { assert xs[i] == starts[i] }
+        let _ = r.m.song.undo()
+    }
+    r.m.chord_pads.way = 1
+    r.press_button("Write as notes")
+    let xs = (r.m.song.clip_notes(r.m.picked[0]) ?? [])
+    assert xs[0].start == 0.0 && xs[1].start > 0.0 && xs[2].start > xs[1].start && xs[2].start < 0.5
+}
+
+test "playing without a key in the song leaves the pads where they are" {
+    let r = open_pads()
+    let before = pad_names(r.m)
+    let xs = [notes.Note { start: 0.0, length: 1.0, pitch: p, velocity: 0.8 } for p in [61i32, 63, 65, 66, 68]]
+    assert r.m.song.add_note_clip(r.m.live_track(), "New", 0.0, 4.0, xs).is_some()
+    assert r.m.song.chord_key().tonic != 0 && pad_names(r.m) == before
+}
+
+test "only one panel has the keys" {
+    let r = open_pads()
+    r.click_on(0, "Keyboard: play an instrument")
+    assert r.m.live_play.on && !r.m.chord_pads.on && r.m.effects.view_of().any({ e => e.0 == 294 && e.1 == 0.0 })
+    r.m.on_pads(.Toggle)
+    assert !r.m.live_play.on && r.m.chord_pads.on
+}
+
+test "the host gets the keys of a pad and lights it, and damaged input is refused" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_chord_pad(h, 0, true) == 0.0 && app_chord_pad(0, 0, true) == 0.0
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.use_pads(true)
+    s.model.chord_pads.way = 1
+    std.hot.box_put<State>(h, move s)
+    // C major in the order of the other pads: G, C and E.
+    assert app_chord_pad(h, 0, true) == 2.0 + 128.0 * (55.0 + 128.0 * (60.0 + 128.0 * 64.0))
+    assert app_chord_pad(h, 0, false) == 0.0
+    assert app_chord_pad(h, 12, true) == 0.0 && app_chord_pad(h, 4294967295, false) == 0.0
+    let _ = close_surface(h)
+}

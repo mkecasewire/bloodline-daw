@@ -1,0 +1,40 @@
+/// Tests for Rhythm in a song: the plan, a lane, a saved file and the launcher.
+namespace session
+
+priv fn rhythm_song() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 8.0, tune([(0.0, 4.0, 60), (0.0, 4.0, 64), (4.0, 4.0, 62)]))
+    let id = s.add_effect(1, catalog.NOTE_RHYTHM, 0) ?? 0
+    // Every beat.
+    assert s.set_device_param(id, catalog.RHYTHM_PATTERN, 3.0) && s.set_bpm(120.0)
+    (s, id)
+}
+
+// Every note of the plan as its start in seconds and its pitch.
+priv fn rhythm_rows(s: Session) -> Vec<(f64, f64)> {
+    let p = s.project()
+    let out: Vec<(f64, f64)> = []
+    for row in note_rows(s.lists, p, Take {}, p.heard_ends()) { for r in row { out.push((std.f64.round(r[0] * 1000.0) / 1000.0, r[2])) } }
+    out
+}
+
+test "a held chord plays on every beat through a change of tempo, a lane and a saved file" {
+    let (s, id) = rhythm_song()
+    assert s.set_tempo(4.0, 60.0, false)
+    let want: Vec<(f64, f64)> = [(0.0, 60.0), (0.0, 64.0), (0.5, 60.0), (0.5, 64.0), (1.0, 60.0), (1.0, 64.0), (1.5, 60.0), (1.5, 64.0), (2.0, 62.0), (3.0, 62.0), (4.0, 62.0), (5.0, 62.0)]
+    assert rhythm_rows(s) == want
+    // From beat 4 on the offbeats.
+    assert s.set_lane_points(Control { track: 1, target: id, param: catalog.RHYTHM_PATTERN }, curve([(0.0, 3.0), (4.0, 3.0), (4.0, 2.0)]))
+    assert rhythm_rows(s)[8..12].to_vec() == [(2.5, 62.0), (3.5, 62.0), (4.5, 62.0), (5.5, 62.0)]
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && rhythm_rows(t) == rhythm_rows(s)
+}
+
+test "a launcher cell has the same rhythm" {
+    let (s, _) = rhythm_song()
+    let row = s.add_row("A") ?? 0
+    assert s.set_cell_notes(row, 1, "Keys", 4.0, tune([(0.0, 4.0, 60)])).is_some()
+    assert [r[0] for r in cell_rows(s.lists, s.project(), Take {})[0]] == [0.0, 1.0, 2.0, 3.0]
+}

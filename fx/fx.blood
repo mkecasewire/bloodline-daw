@@ -67,6 +67,8 @@ pub const SHIFTER: u32 = catalog.SHIFTER
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
+/// A slow and gentle compressor for groups and the whole mix.
+pub const BUS_GLUE: u32 = catalog.BUS_GLUE
 /// Compressor, drive, sharper beginnings and a tuned low ring for drums.
 pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 /// A cloud of short grains from the last seconds.
@@ -88,7 +90,7 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 /// Every kind, in menu order.
-pub const KINDS: [u32; 40] = catalog.EFFECTS
+pub const KINDS: [u32; 41] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -136,6 +138,7 @@ priv enum Unit {
     Shifter(Shifter)
     Tremolo(Tremolo)
     Rotary(Rotary)
+    BusGlue(BusGlue)
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
@@ -210,6 +213,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
+        catalog.BUS_GLUE => .BusGlue(new_bus_glue(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
@@ -377,6 +381,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_set(mut u, i, value, snap)
+            d.unit = .BusGlue(move u)
         }
         .DrumBus(u) => {
             drum_bus_set(mut u, i, value, snap)
@@ -643,6 +651,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
         }
+        .BusGlue(u) => {
+            bus_glue_process(mut u, mut left, mut right, .None)
+            d.unit = .BusGlue(move u)
+        }
         .DrumBus(u) => {
             drum_bus_process(mut u, mut left, mut right)
             d.unit = .DrumBus(move u)
@@ -682,7 +694,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
     }
 }
 
-/// Like `process`, but a compressor follows the key instead of the sound it turns down, and a vocoder gives the sound
+/// Like `process`, but both compressors follow the key instead of the sound they turn down, and a vocoder gives the sound
 /// the shape of the key. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
@@ -699,6 +711,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Compressor(u) => {
             compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .Compressor(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .BusGlue(move u)
         }
         .Vocoder(u) => {
             u.process(mut left, mut right, key_left, key_right)
@@ -837,6 +853,10 @@ pub fn Device.reset(mut d: Device) {
             rotary_reset(mut u)
             d.unit = .Rotary(move u)
         }
+        .BusGlue(u) => {
+            bus_glue_reset(mut u)
+            d.unit = .BusGlue(move u)
+        }
         .DrumBus(u) => {
             drum_bus_reset(mut u)
             d.unit = .DrumBus(move u)
@@ -907,6 +927,7 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .BusGlue(u) => bus_glue_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
         .Clipper(u) => clipper_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)

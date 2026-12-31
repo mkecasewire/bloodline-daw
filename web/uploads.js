@@ -29,9 +29,9 @@ export function neededAt(clips, at, now) {
 /**
  * `load(id)` resolves to `{ rate, channels }` or undefined, `request(message, transfer)` to the audio thread's `{ ok }`.
  * `playhead()` is the place in the song in seconds, `makeRoom(id)` drops what nothing plays, and `readers` is how many
- * samples are read at the same time.
+ * samples are read at the same time. `changed()` hears that a sample has arrived or is no longer wanted.
  */
-export function createUploads({ load, request, playhead, makeRoom, readers }) {
+export function createUploads({ load, request, playhead, makeRoom, readers, changed = () => {} }) {
   // Every sample that the audio thread has or gets, by its id.
   const entries = new Map()
   const waiting = new Set()
@@ -66,6 +66,7 @@ export function createUploads({ load, request, playhead, makeRoom, readers }) {
     waiting.delete(entry)
     if (error) entry.reject(error)
     else entry.resolve()
+    changed()
   }
 
   /**
@@ -161,6 +162,8 @@ export function createUploads({ load, request, playhead, makeRoom, readers }) {
   return {
     has: (id) => entries.has(id),
     ids: () => [...entries.keys()],
+    /** Those that the audio thread does not have in full yet. */
+    arriving: () => [...waiting].map(({ id }) => id),
 
     /**
      * The samples of a new plan, each with its clips or with none if it is needed at once. `failed(error)` hears of each

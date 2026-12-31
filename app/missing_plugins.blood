@@ -247,7 +247,7 @@ priv const OWN_SIGNS: [(str, u32); 74] = [
     ("spectral", catalog.SPECTRAL), ("freez", catalog.SPECTRAL)
     ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
     ("kickstart", catalog.DUCKER), ("duck", catalog.DUCKER), ("sidechain", catalog.DUCKER), ("limit", catalog.LIMITER), ("maxim", catalog.LIMITER)
-    ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.COMPRESSOR), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)
+    ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.BUS_GLUE), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)
     ("proc", catalog.COMPRESSOR), ("shimmer", catalog.SPACE), ("verb", catalog.REVERB), ("room", catalog.REVERB), ("plate", catalog.REVERB), ("delay", catalog.DELAY)
     ("echo", catalog.DELAY), ("satur", catalog.SATURATOR), ("tape", catalog.SATURATOR), ("decap", catalog.SATURATOR), ("drive", catalog.SATURATOR)
     ("dist", catalog.DISTORTION), ("fuzz", catalog.DISTORTION), ("chorus", catalog.CHORUS), ("flang", catalog.FLANGER), ("phas", catalog.PHASER), ("rotary", catalog.ROTARY)
