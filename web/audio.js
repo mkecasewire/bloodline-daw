@@ -5,8 +5,8 @@ import { createPreview } from './preview.js'
 import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
-// Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
-const CHUNKS_IN_FLIGHT = 8
+// Chunks on their way to the audio thread at once: few enough not to stall playback during large imports.
+const CHUNKS_IN_FLIGHT = 2
 // Samples decoded ahead of the current upload, so parallel FLAC decode workers stay busy without buffering the whole song.
 const PREFETCH_AHEAD = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
