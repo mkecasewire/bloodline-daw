@@ -193,7 +193,7 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
   }
   let below = Math.max(...boxes.map((b) => b.bottom))
   if (words.length) {
-    const y = Math.max(58, below + 10)
+    const y = Math.max(58, below + 12)
     for (const { bar, s } of words) bar.marks += text(bar.c.margin + s.x, y, s.text, s.size, s.attrs)
     below = y + 4
   }
