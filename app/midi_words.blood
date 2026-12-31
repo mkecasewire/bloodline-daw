@@ -36,7 +36,7 @@ priv fn short_title(text: str) -> str {
 fn Model.bring_song(mut m: Model, name: str, move song: midi.Song, x: f64, y: f64) -> bool {
     // Another file came while one waits, as when several are dropped together. It does not lose that one.
     if m.menu is .Karaoke { karaoke_command(mut m, .Build) }
-    let lines = midi.word_lines(song.lyrics)
+    let lines = song.word_lines()
     if lines.is_empty() || m.song.lyrics().is_empty() || sound_parts(song).is_empty() { return place_with_words(mut m, WordsImport { name: name.clone(), song, lines, x, y }) }
     m.notice = ""
     m.karaoke = .Some(WordsImport { name: name.clone(), song, lines, x, y })
@@ -59,9 +59,15 @@ priv fn karaoke_command(mut m: Model, msg: KaraokeMsg) {
     let _ = place_with_words(mut m, move w)
 }
 
+priv fn sung_line(l: midi.WordLine) -> session.LyricLine {
+    let words = [session.WordTime { at, after: std.f64.max(0.0, beat - (l.beat ?? 0.0)) } for (at, beat) in l.words if at.to_u64() < session.MAX_LYRIC]
+    words.truncate(session.MAX_LINE_WORDS)
+    session.LyricLine { text: l.text.clone(), beat: l.beat, words }
+}
+
 priv fn place_with_words(mut m: Model, move w: WordsImport) -> bool {
     let at = m.landing(w.x, w.y)
-    let lines = [session.LyricLine { text: l.text.clone(), beat: l.beat } for l in w.lines if (l.beat ?? 0.0) + at <= session.MAX_BEATS]
+    let lines = [sung_line(l) for l in w.lines if (l.beat ?? 0.0) + at <= session.MAX_BEATS]
     lines.truncate(session.MAX_LYRICS)
     let lost = w.lines.len() - lines.len()
     let left_out: Vec<str> = []
@@ -81,7 +87,7 @@ priv fn place_with_words(mut m: Model, move w: WordsImport) -> bool {
 fn Model.write_words(m: Model, mut song: midi.Song) -> str {
     let all = m.song.lyrics()
     let without = [x.beat for x in all if x.beat.is_none() && !x.text.is_empty()].len()
-    let events = midi.word_events([midi.WordLine { beat: x.beat, text: x.text.clone() } for x in all if x.beat.is_some() || x.text.is_empty()])
+    let events = midi.word_events([midi.WordLine { beat: x.beat, text: x.text.clone(), words: [(w.at, (x.beat ?? 0.0) + w.after) for w in x.words] } for x in all if x.beat.is_some() || x.text.is_empty()])
     let size: u64 = 0
     for e in events { size += e.text.len() }
     if size > EXPORT_WORDS { return " The lyrics are too long for a MIDI file, so it has none." }

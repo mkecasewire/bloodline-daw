@@ -7,7 +7,9 @@ the interaction rules are in [docs/research.md](docs/research.md); the chosen lo
 
 ## Set up
 
-You need Blood **0.0.28**, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
+Bloodline is on Blood **0.0.28** since 31 December 2026. Where a brief, a comment or an older branch names another version, 0.0.28 counts.
+
+You need Blood 0.0.28, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
 changes between releases, and its `main` branch is ahead of 0.0.28. `blood --version` says which one you have.
 
 1. Download the archive for your system and `SHA256SUMS.txt` from the
@@ -46,12 +48,15 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 
 ## Check your work
 
-Run only what your change can break, once, when the work is finished. This table is all that is expected:
+Run only what your change can break, once, when the work is finished. This table is all that is expected, and it wins over a pull
+request or another document that asks for more, unless a brief says why its change needs a longer check:
 
 | You changed | Run |
 |---|---|
 | words, documents, pictures | nothing; for `docs/guide/` `node --test tools/guide.test.mjs` |
-| a Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
+| a small Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
+| `app/`, `engine/`, `session/`, `synth/` or `fx/` | `blood check && blood lint x/`, then only the tests your change touches: `blood test x/part_tests.blood` or `blood test x/ -k "part of a name"` |
+| a new effect or instrument | its own tests, `blood test catalog/`, and `blood test engine/rates_tests.blood`; not all of every package that got a line for it |
 | `web/x.js` | `node --test web/x.test.mjs` |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
@@ -62,6 +67,7 @@ Run only what your change can break, once, when the work is finished. This table
 | a panel | also `node tools/page_check.mjs --only name` (ten seconds), with a part of its name in `PANELS` |
 | where things lie on the whole page | also `node tools/page_check.mjs` (two minutes) |
 
+- **Never all of `blood test app/`.** It needs more than 16 GB of memory and gets killed.
 - **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
   `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
   repair. The maintainer runs the long ones once, on finished pull requests joined together.
@@ -165,8 +171,8 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 
 ## Browser checks
 
-After a change to a panel or the layout, build and run `node tools/page_check.mjs` with Chrome or Chromium installed (two minutes).
-`--only equaliser,limiter` checks just the panels with these words in their names, in ten seconds.
+After a change to a panel, build and run `node tools/page_check.mjs --only equaliser,limiter`, with words from the names of your panels:
+ten seconds, with Chrome or Chromium installed. Leave out `--only` (two minutes) only if things moved on the whole page.
 Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
 selects a different build. Add `--compare ../other/dist` to take both sets of
 pictures on this machine. Inspect `out/page-check/` for failures and marked
@@ -175,7 +181,7 @@ change against `tools/page_check/known.json`, removing fixed faults and giving
 a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
 
-The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
+Without `--only`, it opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
 `out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
 is meant to be goes in `ACCEPTED` with its reason. `--panels` checks all themes and sizes
 (about five minutes): only for a change to the themes.

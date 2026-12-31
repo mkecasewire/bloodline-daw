@@ -55,8 +55,8 @@ const PAIR = [
   { do: 'companion', act: 'on' }, find('Preferences: Plugins'), { do: 'wait', ms: 400 }, click('Show a code'), { do: 'wait', ms: 300 },
   click('Code'), { do: 'type', text: '123456' }, { do: 'wait', ms: 400 }, { do: 'key', key: 'Escape' },
 ]
-const PLUGIN_TONE = [find('Add instrument track'), click('Synth'), click('VST3 instrument…'), { do: 'wait', ms: 300 }, click('Made-up Tone v1.0, Robot, Instrument|Synth'), { do: 'wait', ms: 500 }]
-const PLUGIN_GAIN = [find('Add effect: VST3 plugin…'), { do: 'wait', ms: 300 }, click('Made-up Gain v1.0, Robot, Fx|Dynamics'), { do: 'wait', ms: 500 }]
+const PLUGIN_TONE = [find('Add instrument track'), click('Synth'), click('Plugin…'), { do: 'wait', ms: 300 }, click('Made-up Tone v1.0, Robot, Instrument|Synth'), { do: 'wait', ms: 500 }]
+const PLUGIN_GAIN = [find('Add effect: Plugin…'), { do: 'wait', ms: 300 }, click('Made-up Gain v1.0, Robot, Fx|Dynamics'), { do: 'wait', ms: 500 }]
 // A click on the first cell chooses the place that the launcher's commands are about.
 const CELL = [find('Clip launcher or arrangement'), find('Launcher: Add row'), { do: 'click', x: 440, y: 130 }, find('Launcher: New notes in the cell')]
 const LAYER = [find('Add instrument track'), find('New note clip'), find('Add a layer')]
