@@ -131,6 +131,7 @@ export const LEFT_OUT = {
   'Import DAWproject…': 'the file dialog of the browser',
   'Import Renoise song…': 'the file dialog of the browser',
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
+  'Import LMMS project…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Add tracks from a file…': 'the file dialog of the browser',

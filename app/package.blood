@@ -8,6 +8,7 @@ Package {
         Dep { name: "reaper", caps: [] },
         Dep { name: "dawproject", caps: [] },
         Dep { name: "renoise", caps: [] },
+        Dep { name: "lmms", caps: [] },
         Dep { name: "ableton", caps: [] },
         Dep { name: "notes", caps: [] },
         Dep { name: "notefx", caps: [] },

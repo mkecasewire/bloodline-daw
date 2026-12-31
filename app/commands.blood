@@ -132,6 +132,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import Renoise song…", msg: .Dawproject { msg: .Renoise } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
         Command { name: "Open a Decent Sampler instrument…", msg: .Sampled { msg: .Open } },
+        Command { name: "Import LMMS project…", msg: .Lmms { msg: .Choose } },
         Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
         Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },

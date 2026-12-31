@@ -18,6 +18,7 @@ const NAMES = [
   ['live', /\.als$/i],
   ['renoise', /\.xrns$/i],
   ['dawproject', /\.dawproject$/i],
+  ['lmms', /\.mmpz?$/i],
   ['project', /\.bloodline$/i],
 ]
 

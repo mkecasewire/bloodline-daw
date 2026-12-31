@@ -33,6 +33,7 @@ import { createSlicing } from './slice-worker.js'
 import { createCutPauses } from './cut-pauses.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isRenoise, openRenoisePreview } from './renoise.js'
+import { isLmms, lmmsProject } from './lmms.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { parseProjectXml } from './dawproject.js'
 import { exportDawprojectArchive } from './dawproject-export.js'
@@ -111,6 +112,9 @@ const EFFECT = {
   chooseDawproject: 222,
   buildDawproject: 223,
   exportDawproject: 224,
+  chooseLmms: 284,
+  addLmmsAudio: 285,
+  buildLmms: 286,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
@@ -1403,6 +1407,18 @@ function perform(effect, argument) {
     case EFFECT.buildReaper: {
       const pending = reaperSet
       return enqueue(() => buildReaper(pending))
+    }
+    case EFFECT.chooseLmms:
+      if (argument < 0) {
+        lmmsSet = null
+        return
+      }
+      return chooseLmmsFiles(false, false)
+    case EFFECT.addLmmsAudio:
+      return chooseLmmsFiles(true, !!argument)
+    case EFFECT.buildLmms: {
+      const pending = lmmsSet
+      return enqueue(() => buildLmms(pending))
     }
     case EFFECT.chooseDawproject:
       if (argument < 0) {
@@ -2795,6 +2811,60 @@ async function buildReaper(pending) {
   }
 }
 
+// An LMMS project asks for its recordings as a REAPER project does.
+let lmmsSet = null
+
+function chooseLmmsFiles(add, folder) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(() => add ? addLmmsAudio(files) : openLmms(files))
+  }
+  input.click()
+}
+
+async function openLmms(selection) {
+  status('Reading LMMS project…')
+  const { exports, handle } = ui
+  try {
+    const { name, bytes, files } = await lmmsProject(selection)
+    if (!lend(exports, [new TextEncoder().encode(name), bytes], (...slices) => exports.app_lmms_open(handle, ...slices))) return
+    const paths = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_lmms_needs(handle, ptr, size))))
+    lmmsSet = { name, needs: { files: paths, sources: paths.map((_, file) => ({ file, map: [] })) }, found: new Map() }
+    addLmmsAudio(files)
+  } finally {
+    status('')
+    ui.wake()
+  }
+}
+
+function addLmmsAudio(files) {
+  if (!lmmsSet) return
+  const { needs, found } = lmmsSet
+  const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
+  matchReaper(files, missing.map((i) => needs.files[i])).forEach((file, i) => {
+    if (file) found.set(missing[i], file)
+  })
+  const flags = Uint8Array.from(needs.files, (_, i) => found.has(i) ? 1 : 0)
+  lend(ui.exports, [flags], (p, n) => ui.exports.app_lmms_found(ui.handle, p, n))
+  ui.wake()
+}
+
+async function buildLmms(pending) {
+  if (!pending || pending !== lmmsSet) return
+  try {
+    await buildSet(pending, ui.exports.app_lmms_build, 'The LMMS project did not fit.', {
+      cancelled: () => pending !== lmmsSet,
+      requireFound: true,
+    })
+    if (pending === lmmsSet) lmmsSet = null
+  } catch (error) {
+    // The old song and the preview stay as they are.
+    if (pending === lmmsSet) addLmmsAudio([])
+    throw error
+  }
+}
+
 // DAWproject import/export state. Audio entries are streamed one at a time to keep memory bounded.
 let dawprojectSet = null
 
@@ -3726,7 +3796,7 @@ function surfacePoint(event) {
   return [(event.clientX - box.left) * scale, (event.clientY - box.top) * scale]
 }
 
-/** Opens an instrument or a REAPER project in what was dropped, also inside a folder or a ZIP. False if there is none. */
+/** Opens an instrument or a project of another program in what was dropped, also inside a folder or a ZIP. False if there is none. */
 async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
@@ -3736,6 +3806,7 @@ async function openWhole(entries, files) {
   else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
+  else if (selection.some(isLmms)) await openLmms(selection)
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
   return true
