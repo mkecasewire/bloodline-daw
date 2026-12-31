@@ -1,8 +1,11 @@
 // Connects web/controllers.js to app.wasm and web/settings.js. No project state lives here.
 import { connectControllers } from './controllers.js'
+import { createFollowKnobs, KNOBS, parseKnobs } from './follow-knobs.js'
 
 const SETTINGS_KEY = 'controllers'
 const IDLE_MS = 400
+// What is learned while the knobs are turned one after the other.
+const LEARN_KNOBS = 'knobs'
 
 const STATE = {
   disconnected: 0,
@@ -17,6 +20,11 @@ const OP = {
   commit: 2,
   press: 3,
   pad: 4,
+  // Knobs that follow the open panel; see app/follow_knobs.blood.
+  turn: 5,
+  endTurn: 6,
+  waits: 7,
+  page: 8,
 }
 
 const KIND = {
@@ -25,6 +33,7 @@ const KIND = {
   trackPan: 2,
   // The first macro of a track; the other seven follow.
   macro: 3,
+  crossfader: 32,
 }
 
 const PRESS = {
@@ -43,7 +52,10 @@ const PRESS = {
 
 /** The kinds of a press on the clip launcher; see `app_control_gesture`. */
 const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13 }
+/** The two buttons that go to other settings for the knobs. */
+const PAGES = { knobsBack: 0, knobsOn: 1 }
 const PAD_NAMES = {
+  knobsBack: 'Knobs: previous settings', knobsOn: 'Knobs: next settings',
   stopAll: 'Stop grid', backAll: 'All back', capture: 'Capture', up: 'Pads up', down: 'Pads down', left: 'Pads left', right: 'Pads right',
   play: 'Play', halt: 'Stop', record: 'Record', loop: 'Loop', repeat: 'Repeat', slower: 'Repeat slower', faster: 'Repeat faster',
 }
@@ -64,10 +76,15 @@ function parseSnapshot(text) {
     marker: 0,
     bpm: 120,
     capture: false,
-    // The places that pads launch, as rows of digits: 0 empty, 1 filled, 2 waiting, 3 playing.
+    // The places that pads launch, as rows of digits: 0 empty, 1 filled, 2 waiting, 3 playing, 4 recording.
     grid: [],
+    // What each of the following knobs moves now.
+    knobs: [],
+    colours: [],
     tracks: [],
     macros: new Map(),
+    // From 0 for side A to 1 for side B, or null while no track is on either.
+    crossfader: null,
     byId: new Map(),
   }
   if (!text) return snap
@@ -85,6 +102,8 @@ function parseSnapshot(text) {
     } else if (cols[0] === 'G' && cols.length >= 3) {
       snap.capture = cols[1] === '1'
       snap.grid = cols[2].split(',')
+    } else if (cols[0] === 'C' && cols.length === 2) {
+      snap.colours = cols[1].split(',')
     } else if (cols[0] === 'T' && cols.length >= 10) {
       const track = {
         id: Number(cols[1]),
@@ -99,6 +118,10 @@ function parseSnapshot(text) {
       }
       snap.tracks.push(track)
       snap.byId.set(track.id, track)
+    } else if (cols[0] === 'X' && cols.length >= 2) {
+      snap.crossfader = Number(cols[1])
+    } else if (cols[0] === 'F' && cols.length >= 4) {
+      snap.knobs.push({ id: cols[1], value: Number(cols[2]), choices: Number(cols[3]) })
     } else if (cols[0] === 'K' && cols.length >= 5) {
       snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
@@ -113,11 +136,12 @@ function parseSaved(raw) {
   const surfaces = Array.isArray(raw?.surfaces)
     ? raw.surfaces.filter((s) => s && typeof s === 'object' && typeof s.input === 'string' && typeof s.output === 'string')
     : []
-  return { assignments, surfaces }
+  return { assignments, surfaces, knobs: parseKnobs(raw?.knobs) }
 }
 
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
+  if (key === 'crossfader') return snap.crossfader === null ? null : { kind: KIND.crossfader, trackId: 0 }
   const macro = snap.macros.get(key)
   if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
@@ -141,7 +165,7 @@ function padOf(key) {
   return head === 'pad' ? { name, row: Number(row ?? 0), col: Number(col ?? 0) } : null
 }
 
-/** The lamp of a pad, from 0 to 3. */
+/** The lamp of a pad, from 0 to 4. */
 function lampOf(snap, { name, row, col }) {
   const states = (list) => Math.max(0, ...list.map(Number))
   switch (name) {
@@ -150,7 +174,7 @@ function lampOf(snap, { name, row, col }) {
     case 'stop': return snap.grid.some((line) => line.length > row) ? 1 : 0
     case 'capture': return snap.capture ? 3 : 1
     case 'play': return snap.playing ? 3 : 1
-    case 'record': return snap.record ? 3 : 1
+    case 'record': return snap.record ? 4 : 1
     case 'loop': return snap.loop ? 3 : 1
     default: return 1
   }
@@ -167,6 +191,7 @@ function formatTarget(snap, parameter) {
   const pad = padOf(parameter)
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
+  if (parameter === 'crossfader') return 'Crossfader'
   const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
   if (macroMatch) {
     const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
@@ -189,7 +214,7 @@ function formatBinding(a) {
 
 /**
  * Manages Web MIDI controllers and Mackie Control desks for the app.
- * Never requests MIDI until connect() or learn() is called from a user gesture.
+ * Only resume saved pads if MIDI permission has already been granted.
  */
 export function createControls({
   settings,
@@ -219,7 +244,48 @@ export function createControls({
     settings?.set?.(SETTINGS_KEY, {
       assignments: saved.assignments,
       surfaces: saved.surfaces,
+      knobs: saved.knobs,
     })
+  }
+
+  // Turning one or more of the following knobs is one step, until they rest or move something else.
+  let turning = null
+
+  function endTurn() {
+    if (!turning) return
+    clock.clearTimeout(turning.timer)
+    turning = null
+    gesture(OP.endTurn, 0, 0, 0)
+  }
+
+  const knobs = createFollowKnobs({
+    list: saved.knobs.list,
+    here: () => saved.knobs.here,
+    read(place) {
+      refreshSnapshot()
+      return snap.knobs[place]
+    },
+    turn(place, value) {
+      flushCoalescing()
+      const over = snap.knobs.map(({ id }) => id).join()
+      if (turning && turning.over !== over) endTurn()
+      if (turning) clock.clearTimeout(turning.timer)
+      gesture(OP.turn, place, 0, value)
+      turning = { over, timer: clock.setTimeout(endTurn, IDLE_MS) }
+    },
+    waits: (place, value) => gesture(OP.waits, place, 0, value),
+    changed() {
+      if (knobs.learning() === null) {
+        keepKnobs({ list: knobs.list() })
+        if (learningKey === LEARN_KNOBS) learningKey = null
+      }
+      emitState()
+    },
+  })
+
+  function keepKnobs(change) {
+    saved = { ...saved, knobs: { ...saved.knobs, ...change } }
+    save()
   }
 
   function refreshSnapshot() {
@@ -294,13 +360,21 @@ export function createControls({
     const lines = []
     if (error) lines.push(`E${error}`)
     if (learningKey) {
-      const waits = learningKey === 'pad.fill' && connected?.learning()
-      if (waits?.failed) lines.push('EThese two pads do not match a known box. Press the two corners again, or assign the pads one by one.')
-      lines.push(`L${learningKey === 'pad.fill' ? (waits?.first ? 'the highest pad on the right' : 'the lowest pad on the left') : formatTarget(snap, learningKey)}`)
+      if (learningKey === 'pad.fill' || learningKey === 'pad.teach') {
+        const waits = connected?.learning() ?? { corners: 0 }
+        const teach = learningKey === 'pad.teach'
+        if (waits.failed) lines.push(teach ? 'EThese corners do not make a regular grid. Start again at the bottom left.' : 'EThese two pads do not match a known box. Try Teach a box or assign pads one by one.')
+        const corners = teach ? ['bottom left', 'bottom right', 'top right', 'top left'].map(place => 'the pad at the ' + place)
+          : ['the lowest pad on the left', 'the highest pad on the right']
+        lines.push('L' + corners[waits.corners])
+      } else if (learningKey === LEARN_KNOBS) lines.push(`Lknob ${(knobs.learning() ?? 0) + 1} of ${KNOBS}`)
+      else lines.push('L' + formatTarget(snap, learningKey))
     }
+    if (saved.assignments.some(a => a.parameter.startsWith('pad.cell.') && inputs.some(i => i.id === a.input))) lines.push('D')
     for (const port of inputs) lines.push(`I${port.name}`)
     for (const port of outputs) lines.push(`O${port.name}`)
     lines.push(`P${pairIn} ${pairOut}`)
+    lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
     for (const list of listed()) {
       const [a] = list
       lines.push(list.length > 1 ? `A${list.length} pads of ${access?.inputs.get(a.input)?.name ?? 'a box'} for cells` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)})`)
@@ -326,20 +400,27 @@ export function createControls({
     if (learningKey?.startsWith('pad.') ? !connected.learning() : changed) {
       learningKey = null
       emitState()
-    } else if (learningKey === 'pad.fill') emitState()
+    } else if (learningKey === 'pad.fill' || learningKey === 'pad.teach') emitState()
   }
 
   const program = {
+    // One snapshot per grid, not one round trip through wasm for each individual lamp.
+    refreshPads: refreshSnapshot,
+    colour(key) {
+      const pad = padOf(key)
+      if (pad?.name === 'cell') return parseInt(snap.colours[pad.row]?.[pad.col], 16)
+    },
     get(key) {
-      refreshSnapshot()
       const pad = padOf(key)
       if (pad) return lampOf(snap, pad)
+      refreshSnapshot()
       if (key === 'tracks') return snap.tracks.length
       if (key === 'master.gain') return snap.masterGain
       if (key === 'play') return snap.playing
       if (key === 'stop') return !snap.playing
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
+      if (key === 'crossfader') return snap.crossfader ?? undefined
       if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {
@@ -362,26 +443,26 @@ export function createControls({
       }
       if (coalescing && coalescing.key === key) {
         clearCoalescingTimer()
-        active.set(key, { target, beganAt: clock.now(), sets: 0, coalesced: true })
+        active.set(key, { target, coalesced: true })
         return
       }
       flushCoalescing()
+      endTurn()
       gesture(OP.begin, target.kind, target.trackId, 0)
-      active.set(key, { target, beganAt: clock.now(), sets: 0, coalesced: false })
+      active.set(key, { target, coalesced: false })
     },
     set(key, value) {
       const entry = active.get(key)
       if (!entry) return
-      entry.sets += 1
       gesture(OP.set, entry.target.kind, entry.target.trackId, value)
       if (learningKey) persistLearnedIfDone()
     },
-    commit(key) {
+    commit(key, single = false) {
       const entry = active.get(key)
       active.delete(key)
       if (!entry) return
-      // A synchronous begin/set/commit from a knob move stays open briefly so a sweep is one undo step.
-      if (entry.sets === 1 && clock.now() === entry.beganAt) {
+      // A single turn of a knob stays open briefly so a sweep is one undo step.
+      if (single) {
         coalescing = { key, target: entry.target, timer: null }
         scheduleCoalescing()
         return
@@ -391,10 +472,12 @@ export function createControls({
     },
     press(key, value = 0) {
       const pad = padOf(key)
+      endTurn()
       if (pad) {
         // Straight to the engine: the lamps and the page come after.
         const { name, row, col } = pad
         if (name in PADS) gesture(OP.pad, PADS[name], row, col)
+        else if (name in PAGES) gesture(OP.page, PAGES[name], 0, 0)
         else gesture(OP.press, PRESS[name === 'halt' ? 'stop' : name], 0, 0)
         sync()
         return
@@ -465,6 +548,7 @@ export function createControls({
 
   async function reconnect() {
     flushCoalescing()
+    endTurn()
     if (connected) {
       connected.close()
       connected = null
@@ -475,17 +559,19 @@ export function createControls({
         navigator: wrapNavigator(),
         surfaces: pairs,
         assignments: saved.assignments,
+        knobs,
         clock,
       })
       wrapInputReceive()
       error = ''
-      if (learningKey) connected.learn(learningKey)
+      if (learningKey && learningKey !== LEARN_KNOBS) connected.learn(learningKey)
       emitState()
       return true
     } catch (err) {
       connected = null
       access = null
       learningKey = null
+      knobs.cancel()
       error = err?.message || 'Could not access MIDI devices. Check MIDI permission for this site.'
       emitState()
       return false
@@ -498,10 +584,54 @@ export function createControls({
   }
 
   return {
+    async resume(permissions = navigator?.permissions) {
+      const pads = saved.assignments.some(a => a.parameter.startsWith('pad.'))
+      if (connected || learningKey || (!pads && !saved.knobs.list.length)) return true
+      const permission = await permissions?.query({ name: 'midi', sysex: saved.surfaces.length > 0 }).catch(() => null)
+      if (connected || learningKey) return true
+      // Knobs alone wait without a word.
+      return (permission?.state === 'granted' && await reconnect()) || !pads
+    },
+    dark() {
+      connected?.dark()
+      lastSnapshotText = ''
+    },
     connect: reconnect,
+    /** Waits for the knobs to be turned, one after the other. */
+    async learnKnobs() {
+      learningKey = LEARN_KNOBS
+      connected?.learn(null)
+      knobs.learn()
+      if (!connected) return reconnect()
+      wrapInputReceive()
+      emitState()
+      return true
+    },
+    /** Goes on with the knobs that were turned so far. */
+    endKnobs() {
+      if (learningKey !== LEARN_KNOBS) return
+      learningKey = null
+      knobs.finish()
+      keepKnobs({ list: knobs.list() })
+      emitState()
+    },
+    forgetKnobs() {
+      endTurn()
+      if (learningKey === LEARN_KNOBS) learningKey = null
+      knobs.forget()
+      keepKnobs({ list: [] })
+      emitState()
+    },
+    /** Whether a knob moves a value from `here`, where it is, and whether the `macros` of the track come first. */
+    chooseKnobs(choice) {
+      keepKnobs(choice)
+      emitState()
+    },
     disconnect() {
       flushCoalescing()
+      endTurn()
       learningKey = null
+      knobs.cancel()
       error = ''
       if (connected) {
         connected.close()
@@ -517,6 +647,7 @@ export function createControls({
         emitState()
         return false
       }
+      knobs.cancel()
       learningKey = key
       if (!connected) {
         const ok = await reconnect()
@@ -530,6 +661,7 @@ export function createControls({
     },
     cancelLearn() {
       learningKey = null
+      knobs.cancel()
       connected?.learn(null)
       emitState()
     },
@@ -577,6 +709,7 @@ export function createControls({
     refresh: emitState,
     close() {
       flushCoalescing()
+      endTurn()
       if (connected) {
         connected.close()
         connected = null

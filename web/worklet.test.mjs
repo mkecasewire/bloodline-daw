@@ -492,7 +492,7 @@ test('reports carry what the watched effect does, and nothing once none is watch
   p.render(40)
   const { effect } = posted.at(-1)
   assert.equal(effect.device, 9)
-  assert.equal(effect.values.length, 68)
+  assert.equal(effect.values.length, 70)
   assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
   p.send({ type: 'watch', device: 0 })
   assert.equal(posted.at(-1).effect, undefined)
