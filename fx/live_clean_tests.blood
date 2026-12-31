@@ -60,14 +60,15 @@ priv fn clean_white_levels(mut d: Device, level_db: f64, rate: f64) {
 /// Lone tones that come and go, which are heard as warbling, make it rise.
 priv fn clean_warbling(xs: [f32]) -> f64 {
     let n: u64 = 1024
-    let roots = clean_new_roots(n)
+    let fft = stretch.Fft.new(n)
     let sums = Vec.filled(n / 2, 0.0f64)
     let squares = Vec.filled(n / 2, 0.0f64)
     let count = xs.len() / n
     for w in 0..count {
-        let re = [xs[w * n + i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() for i in 0..n]
-        let im = silence(n)
-        clean_transform(roots, mut re, mut im)
+        fft.re = [xs[w * n + i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() for i in 0..n]
+        fft.im = silence(n)
+        fft.transform()
+        let (re, im) = (fft.re.view_of(), fft.im.view_of())
         for k in 0..n / 2 {
             let p = re[k].to_f64() * re[k].to_f64() + im[k].to_f64() * im[k].to_f64()
             sums[k] += p
@@ -309,4 +310,37 @@ test "noise remover: both channels are turned down alike, so the voice stays whe
         play(mut d, mut l, mut r, 256)
         for i in 0..n { assert (r[i] - 0.25 * l[i]).abs() < 1.0e-5 }
     }
+}
+
+test "noise remover: the frame that ends a hop leaves half of the work to the next one" {
+    for quick in [0.0f64, 1.0] {
+        let u = new_live_clean(48_000.0)
+        live_clean_set(mut u, CLEAN_QUICK, quick, true)
+        live_clean_set(mut u, CLEAN_MIX, 100.0, true)
+        let (l, r) = (noise(u.hop + 1, 0.1, 1), noise(u.hop + 1, 0.1, 2))
+        live_clean_process(mut u, mut l[..u.hop], mut r[..u.hop])
+        assert u.hops == 1 && u.owes_filter == (quick == 1.0) && u.owes_sound == (quick == 0.0)
+        live_clean_process(mut u, mut l[u.hop..], mut r[u.hop..])
+        assert u.hops == 1 && !u.owes_filter && !u.owes_sound
+        // Nothing is left of it after a start from the beginning.
+        live_clean_process(mut u, mut l[..u.hop - 1], mut r[..u.hop - 1])
+        assert u.owes_filter || u.owes_sound
+        live_clean_reset(mut u)
+        assert !u.owes_filter && !u.owes_sound
+    }
+}
+
+test "noise remover: the quick sums give what the plain ones do" {
+    for i in 0..=400u64 {
+        let x = -38.0 + 0.19 * i.to_f64()
+        let y = std.simd.f32x4.lane(clean_exp(splat(x.to_f32())), 2).to_f64()
+        assert (y / std.f64.exp(x.to_f32().to_f64()) - 1.0).abs() < 2.0e-5
+    }
+    let powers = [std.f64.pow(10.0, -30.0 + 0.7 * (i % 97).to_f64()).to_f32() for i in 0..203u64]
+    // The largest there are, side by side.
+    for i in 40..60u64 { powers[i] = std.f32.MAX }
+    for i in 100..120u64 { powers[i] = 0.0 }
+    let plain: f64 = 0.0
+    for p in powers { plain += 10.0 * std.f64.log10(std.f64.max(1.0e-25, p.to_f64())) }
+    assert (clean_log_sum(powers) - plain).abs() < 1.0e-6 * plain.abs()
 }
