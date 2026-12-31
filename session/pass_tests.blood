@@ -1,0 +1,52 @@
+/// Tests for Which notes in the song, the launcher and a frozen track.
+namespace session
+
+// Track 1 with a synth, this effect and clips of four beats with the same notes, one after the other.
+priv fn which_notes(clips: u64, xs: [(f64, f64, i32)], settings: [(u32, f64)]) -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    for i in 0..clips { s.add_note_clip(1, "", 4.0 * i.to_f64(), 4.0, tune(xs)) }
+    let id = s.add_effect(1, catalog.NOTE_PASS, 0) ?? 0
+    for (index, value) in settings { assert s.set_device_param(id, index, value) }
+    (s, id)
+}
+
+test "held chords go on to the next one and to the end of the last clip" {
+    let xs: [(f64, f64, i32); 4] = [(0.0, 0.5, 60), (0.0, 1.0, 64), (2.0, 0.5, 62), (2.0, 0.5, 65)]
+    let (s, id) = which_notes(2, xs, [(catalog.PASS_HOLD, 1.0)])
+    let want = "60:0.0-2.0 64:0.0-2.0 62:2.0-4.0 65:2.0-4.0 60:4.0-6.0 64:4.0-6.0 62:6.0-8.0 65:6.0-8.0"
+    assert heard_notes(s, 1) == want
+    // A lane that switches hold off ends them there.
+    assert s.set_lane_points(Control { track: 1, target: id, param: catalog.PASS_HOLD }, curve([(0.0, 1.0), (7.0, 1.0), (7.0, 0.0)]))
+    assert heard_notes(s, 1) == want.replace("6.0-8.0", "6.0-7.0")
+    assert s.undo() && heard_notes(s, 1) == want
+    assert s.set_device_on(id, false) && heard_notes(s, 1).starts_with("60:0.0-0.5 64:0.0-1.0")
+}
+
+test "every third note is counted on from clip to clip" {
+    let (s, _) = which_notes(3, [(0.0, 0.5, 60), (1.0, 0.5, 61), (2.0, 0.5, 62), (3.0, 0.5, 63)], [(catalog.PASS_EVERY, 3.0)])
+    assert heard_notes(s, 1) == "60:0.0-0.5 63:3.0-3.5 62:6.0-6.5 61:9.0-9.5"
+}
+
+test "a launcher cell plays the same notes as a clip, and ends them at its end" {
+    let s = fixture()
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Pad", 4.0, tune([(0.0, 0.5, 60), (1.0, 0.5, 72), (2.0, 0.5, 62)])) ?? 0
+    let id = s.add_effect(1, catalog.NOTE_PASS, 0) ?? 0
+    assert s.set_device_param(id, catalog.PASS_HOLD, 1.0) && s.set_device_param(id, catalog.PASS_HIGH, 70.0)
+    let words = cell_words(s, cell, plugin)
+    // The cell goes round twice there. These are the two notes of the second round, a beat each second.
+    assert words[words.len() - 8..] == [4.0, 6.0, 60.0, 0.5, 6.0, 8.0, 62.0, 0.5]
+}
+
+test "the render of a frozen track has the notes that are held, and a saved song keeps the settings" {
+    let (s, _) = which_notes(1, [(0.0, 0.5, 60), (1.0, 0.5, 61), (2.0, 0.5, 62)], [(catalog.PASS_HOLD, 1.0), (catalog.PASS_EVERY, 2.0)])
+    assert heard_notes(s, 1) == "60:0.0-2.0 62:2.0-4.0"
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 2.0 && part[part.len() - 8..] == whole[whole.len() - 8..]
+    let t = Session.new()
+    t.load(std.bytes.of_str(s.save()))?
+    assert t.project() == s.project() && heard_notes(t, 1) == heard_notes(s, 1)
+}

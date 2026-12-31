@@ -1,10 +1,13 @@
 // Translations, locale formatting, and bidirectional number parsing for web/.
 // English is the source language and fallback for any missing key.
 
+import { NL_MESSAGES } from './i18n-nl.js'
+
 export const LANGUAGES = [
   { code: 0, tag: 'en', name: 'English', nativeName: 'English', reviewed: true },
   { code: 1, tag: 'de', name: 'German', nativeName: 'Deutsch', reviewed: false },
   { code: 2, tag: 'es', name: 'Spanish', nativeName: 'Español', reviewed: false },
+  { code: 6, tag: 'nl', name: 'Dutch', nativeName: 'Nederlands', reviewed: false },
 ]
 
 export const MESSAGES = {
@@ -55,6 +58,7 @@ export const MESSAGES = {
     'plugins.foundOther': '{0} plugins encontrados.',
     'fmt.orderPair': '{1}: {0}',
   },
+  nl: NL_MESSAGES,
 }
 
 /** Returns the language metadata for a numeric code, defaulting to English (0). */
@@ -86,7 +90,7 @@ export function tCount(lang, n, oneKey, otherKey) {
   return t(lang, n === 1 ? oneKey : otherKey, n)
 }
 
-/** Formats a finite number using `.` for English and `,` for German/Spanish. */
+/** Formats a finite number using `.` for English and `,` for the other languages. */
 export function formatDecimal(lang, value, decimals = 1) {
   if (!Number.isFinite(value)) return '0'
   const fixed = value.toFixed(decimals)
@@ -101,6 +105,7 @@ export function formatDate(lang, date) {
   const tag = languageTag(lang)
   if (tag === 'de') return `${d}.${m}.${y}`
   if (tag === 'es') return `${d}/${m}/${y}`
+  if (tag === 'nl') return `${d}-${m}-${y}`
   return `${y}-${m}-${d}`
 }
 

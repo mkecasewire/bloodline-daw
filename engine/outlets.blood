@@ -28,7 +28,12 @@ pub const AFTER_LEVEL: u32 = 2
 /// which it is heard, or `later` frames after that, up to a second. The metronome is not in it. False for a bad number.
 /// Allocates.
 pub fn Engine.set_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
-    if number >= MAX_OUTLETS || place > AFTER_LEVEL || later.to_f64() > e.rate { return false }
+    number < MAX_OUTLETS && e.place_outlet(number, source, place, later)
+}
+
+/// The same for any number. Those from `MAX_OUTLETS` on belong to the Meters panel.
+fn Engine.place_outlet(mut e: Engine, number: u64, source: u32, place: u32, later: u32) -> bool {
+    if place > AFTER_LEVEL || later.to_f64() > e.rate { return false }
     if e.outlets.len() <= number { e.outlets.reserve(number + 1 - e.outlets.len()) }
     while e.outlets.len() <= number { e.outlets.push(Outlet {}) }
     let same = e.outlets[number].place == place && e.outlets[number].source == source.to_u64()

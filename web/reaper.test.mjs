@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { matchReaper, turned, reaperDrop, reaperProject } from './reaper.js'
 
 const rpp = '<REAPER_PROJECT 0.1\n  TEMPO 120 4 4\n>\n'
 const file = (path, body = '') => Object.assign(new File([body], path.split('/').at(-1)), { webkitRelativePath: path })
@@ -142,4 +142,12 @@ test('ZIP limits apply to the declared sizes and to the actual decompressed stre
     zip.writeUInt32LE(size, directory + 24)
     await assert.rejects(open(zip), /MiB|ZIP/)
   }
+})
+
+test('a recording that also plays backwards is found for both, and turned round without changing the first', () => {
+  const [take, other] = [new File(['a'], 'take.wav'), new File(['b'], 'other.wav')]
+  assert.deepEqual(matchReaper([take, other], ['A/take.wav', 'other.wav', 'A/take.wav']), [take, other, take])
+  const sample = { rate: 8000, channels: [Float32Array.of(1, 2, 3), Float32Array.of(4, 5, 6)] }
+  assert.deepEqual(turned(sample), { rate: 8000, channels: [Float32Array.of(3, 2, 1), Float32Array.of(6, 5, 4)] })
+  assert.deepEqual(sample.channels[0], Float32Array.of(1, 2, 3))
 })
