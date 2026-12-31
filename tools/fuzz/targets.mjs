@@ -14,8 +14,8 @@ import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTIL
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'guitarpro', 'audacity', 'tracker']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'guitarpro', 'audacity', 'tracker', 'decent', 'spectro']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], decent: ['readers'], spectro: ['spectro'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', lmms: 'lmms', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', audacity: 'audacity', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
@@ -27,6 +27,7 @@ const SAMPLE_LMMS = readFileSync(join(root, 'tools/fuzz/sample.mmp'), 'utf8')
 const REAPER = readFileSync(join(root, 'tools/fuzz/sample.rpp'), 'utf8')
 const AUDACITY = new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.aupdoc')))
 const AUDACITY_TEXT = readFileSync(join(root, 'tools/fuzz/sample.aup'), 'utf8')
+const DECENT = readFileSync(join(root, 'tools/fuzz/sample.dspreset'), 'utf8')
 const SCORE = readFileSync(join(root, 'tools/fuzz/sample.musicxml'), 'utf8')
 
 export class Failure extends Error {}
@@ -699,10 +700,13 @@ const CALLS = {
     app_copy_progress: ['h', 'channel', 'time'],
     app_copy_done: ['h', 'ids', 'map'],
     app_live_track: ['h'],
+    app_plugin_outputs: ['h', 'id', 'names'],
     app_video: ['h', 'out8'],
     app_video_put: ['h', 'text', 'time'],
     app_video_start: ['h', 'text'],
     app_video_sound: ['h', 'id'],
+    app_video_strip: ['h', 'out64'],
+    app_video_cuts: ['h', 'cuts'],
     app_note_effects: ['h', 'out64'],
     app_layers: ['h', 'out64'],
     app_spoken: ['h', 'out8'],
@@ -772,12 +776,20 @@ const CALLS = {
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
   },
+  spectro: {
+    spectro_plan_open: [],
+    spectro_plan_close: ['h'],
+    spectro_plan_levels: ['h', 'f32', 'rate', 'time', 'step', 'channel', 'columns', 'rows', 'scale', 'outrows'],
+    spectro_plan_zoom: ['h', 'f32', 'rate', 'time', 'step', 'channel', 'columns', 'rows', 'hz', 'hz', 'outrows'],
+    spectro_levels: ['f32', 'rate', 'time', 'step', 'channel', 'columns', 'rows', 'scale', 'outrows'],
+    spectro_zoom: ['f32', 'rate', 'time', 'step', 'channel', 'columns', 'rows', 'hz', 'hz', 'outrows'],
+  },
 }
 
 // What gives each kind of handle, and what frees it.
 const OPENERS = {
   bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
-  bl_flac_fdec_open: 'reader', bl_dither_open: 'dither',
+  bl_flac_fdec_open: 'reader', bl_dither_open: 'dither', spectro_plan_open: 'h',
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
 // The codes for a handle that is not open. All others give nothing, 0 or -1.
@@ -810,16 +822,23 @@ const CHAINS = {
     [...panel('Preferences: Files'), 'app_storage h ? ? ?', 'step_surface h 0 0 0 0', 'app_storage h ? ? ?', 'step_surface h 0 0 0 0'],
     ['app_import_begin h ? 48000 2 4096', 'app_import_feed h 6 4096*noise 4096*noise', 'app_import_end h 6 ? ?', 'app_import_end h 6 ? ?', 'app_import_feed h 6 ? ?', 'app_import_cancel h 6', 'app_import_cancel h 6'],
     ['app_preview_sample h', 'app_preview_state h 5 ? 1', 'step_surface h 0 0 0 0', 'app_preview_state h ? ? ?', 'step_surface h 0 0 0 0', 'app_preview_sample h'],
+    // A preset with five recordings, of which one is missing, and one with a loop of its own.
+    ['app_sampled_open h 1 "Keys" presets 0', 'step_surface h 0 0 0 0', 'app_sampled_needs h 4096*0', 'app_sampled_add h [1,2,3,0,5] [48000,-1,-1,0,-1,-1,48000,10,900,0,-1,-1,8000,-1,-1]', 'step_surface h 0 0 0 0', 'app_plugin_outputs h player ?', 'step_surface h 0 0 0 0', 'app_save h ?', 'app_plan h 0 ?'],
+    ['app_video_put h "film.mp4" 1000', 'step_surface h 0 0 0 0', 'app_video_strip h 4096*0', 'app_video_cuts h ?', 'step_surface h 0 0 0 0', 'app_video_start h ?', 'app_wheel h 600 200 0 ? 8', 'step_surface h 0 0 0 0', 'app_video_strip h ?', 'app_video_put h ? ?', 'step_surface h 0 0 0 0'],
     ['open_surface ? ? ?', 'step_surface @ 0 0 0 0', 'app_load @ project', 'app_plan @ ? ?', 'app_save @ ?', 'step_surface @ ? ? ? ?', 'close_surface @'],
+  ],
+  spectro: [
+    // One picture after another from the same plan, as the page draws a tile.
+    ['spectro_plan_open', 'spectro_plan_levels @ 48000*noise 48000 0 64 ? 16 128 ? 2048*0', 'spectro_plan_levels @ 48000*noise 48000 0 64 ? 16 128 ? 2048*0', 'spectro_plan_zoom @ 48000*noise 48000 0 ? ? 16 128 ? ? 2048*0', 'spectro_plan_levels @ ? ? ? ? ? ? ? ? 2048*0', 'spectro_plan_zoom @ ? ? ? ? ? ? ? ? ? 2048*0', 'spectro_plan_close @'],
   ],
 }
 
 /** Exports of the module that no table names, so that new ones are noticed. */
 export function uncovered(modules) {
-  return ['app', 'engine'].flatMap((name) => {
+  return ['app', 'engine', 'spectro'].flatMap((name) => {
     if (!modules[name]) return []
     const exports = WebAssembly.Module.exports(modules[name]).map((e) => e.name)
-    return exports.filter((e) => /^(app|bl)_/.test(e) && !CALLS[name][e])
+    return exports.filter((e) => /^(app|bl|spectro)_/.test(e) && !CALLS[name][e])
   })
 }
 
@@ -828,10 +847,11 @@ const SANE = {
   bits: [16, 24], size64: [-1, 0, 5e9, 1e12], level: [1, 2, 3, 8, 0, 9], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], percent: [80, 100, 150], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
   speed: [0.25, 0.8, 1, 1.5, 4], semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  step: [0.5, 1, 7.3, 64, 1024, 48000], columns: [1, 2, 16], rows: [1, 8, 128], scale: [0, 1, 2], hz: [20, 110, 440, 4000, 24000],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
 }
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
-const WHOLE = ['bits', 'beats', 'id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
+const WHOLE = ['bits', 'beats', 'id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner', 'columns', 'rows', 'scale']
 
 function argument(r, kind) {
   // Now and then a handle that is not one, or one of something else.
@@ -862,6 +882,10 @@ function argument(r, kind) {
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
   if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '20*NaN', '20*1e300'])
+  if (kind === 'names') return r.pick(['"[\\"Main\\",\\"Drums\\"]"', '"[\\"Main\\",\\"Drums\\"]"', '"[]"', '"[\\"\\",\\"\\\\u0000\\"]"', `"[${Array(9).fill('\\"a\\"')}]"`, '"[1]"', '[255]'])
+  if (kind === 'cuts') return r.pick(['[1,2.5,9]', '[0.04,0.08,86400]', '[5e-324,1e-9,1]', '8193*1', '[2,1]', '[1,NaN]', '[]'])
+  // As much as the page asks for at once, 16 columns.
+  if (kind === 'outrows') return `${r.pick([0, 1, 128, 2048, 2048, 2048])}*0`
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 4096, 48000, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
@@ -887,7 +911,7 @@ function noise(length) {
 }
 
 // Whether a kind is an array; the others are numbers and handles.
-const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|lyrics|map|json|plan|ids|words|fit)/.test(kind)
+const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|lmms|module|midi|audacity|guitar|lyrics|map|json|names|cuts|plan|ids|words|fit)/.test(kind)
 
 /** The array for a token. `made` is what the encoder gave last: `header`, `taken` and the lengths of its frames in `sizes`. */
 function slice(kind, token, seeds, made) {
@@ -899,10 +923,11 @@ function slice(kind, token, seeds, made) {
     const size = made.sizes[made.frame++] ?? 0
     return made.taken.slice(made.at, (made.at += size))
   }
-  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, lyricsname: Uint8Array, lyrics: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, lyricsname: Uint8Array, lyrics: Uint8Array, scala: Uint8Array, xml: Uint8Array, lmms: Uint8Array, score: Uint8Array, midi: Uint8Array, module: Uint8Array, audacity: Uint8Array, guitar: Uint8Array, map: Float64Array, cuts: Float64Array, words: Float64Array, json: Uint8Array, names: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'guitar') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.gp5')))
   if (token === 'module') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.it')))
+  if (token === 'presets') return new TextEncoder().encode(JSON.stringify([{ path: 'Keys/Soft.dspreset', text: DECENT }]))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'sheet') return new TextEncoder().encode(SCORE)
   if (token === 'lmms') return new TextEncoder().encode(SAMPLE_LMMS)
@@ -956,6 +981,7 @@ function calls(name, modules, seeds) {
   const useful = {
     engine: ['bl_sample_begin h 1 2 48000', 'bl_sample_write h 1 0 0 48000*noise', 'bl_sample_write h 1 1 0 48000*noise', 'bl_plan h plan', 'bl_play h 0', 'bl_render h 512*0 512*0'],
     app: ['app_load h project', 'app_import_begin h "a" 48000 2 4096', 'app_import_feed h 5 4096*noise 4096*noise', 'app_import_end h 5 400 200', 'step_surface h 0 0 0 0'],
+    spectro: ['spectro_plan_levels h 48000*noise 48000 0 1024 0 16 128 1 2048*0'],
   }[name]
   return {
     extension: 'txt',
@@ -978,8 +1004,8 @@ function calls(name, modules, seeds) {
       return new TextEncoder().encode(lines.join('\n') + '\n')
     },
     run(bytes, beat) {
-      const it = name === 'app' ? new App(modules, beat) : new Instance(modules.engine, beat)
-      it.handle ??= it.call('bl_open', RATE)
+      const it = name === 'app' ? new App(modules, beat) : new Instance(modules[name], beat)
+      it.handle ??= name === 'engine' ? it.call('bl_open', RATE) : it.call('spectro_plan_open')
       const samples = new Map()
       // What each open handle is, and the last two of each kind.
       const live = new Map([[it.handle, 'h']])
@@ -997,6 +1023,8 @@ function calls(name, modules, seeds) {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (HANDLES.has(kind)) return token === 'h' ? it.handle : token === 'new' || token === 'old' ? (slots[kind]?.at(token === 'new' ? -1 : -2) ?? 0n) : BigInt(token)
           if (kind === 'revision') return BigInt(token)
+          // The first instrument of the song.
+          if (token === 'player') return JSON.parse(new TextDecoder().decode(it.save())).project.tracks.find((t) => t.instrument)?.instrument.id ?? 0
           if (token === 'end') return it.header[25]
           return isSlice(kind) ? slice(kind, token, seeds, made) : Number(token)
         })
@@ -1032,7 +1060,7 @@ function calls(name, modules, seeds) {
             it.handle = result
             // Two engines or windows are enough at once.
             const oldest = slot.length > 2 ? slot.shift() : 0n
-            if (live.delete(oldest)) it.call(name === 'app' ? 'close_surface' : 'bl_close', oldest)
+            if (live.delete(oldest)) it.call({ app: 'close_surface', engine: 'bl_close', spectro: 'spectro_plan_close' }[name], oldest)
             for (const key of samples.keys()) if (key.startsWith(`${oldest} `)) samples.delete(key)
           }
         }
@@ -1096,6 +1124,8 @@ export function open(target, files = {}) {
   if (target === 'lmms') return { ...reader('lmms', modules, 'mmp', (r) => damageXml(r, SAMPLE_LMMS)), modules }
   if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
   if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif'])}`)))), modules }
+  if (target === 'decent') return { ...reader('decent', modules, 'dspreset', (r) => damageXml(r, DECENT), tags), modules }
+  if (target === 'spectro') return { ...calls('spectro', modules), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }

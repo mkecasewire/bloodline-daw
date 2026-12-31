@@ -138,7 +138,24 @@ pub fn read_sampled(data: [u8], preset: u32) -> u32 {
         if preset.to_u64() >= file.presets.len() { return 3 }
         multisample.read_sf2(data, file, preset.to_u64()) catch { _ => return 2 }
     } else { multisample.read_sfz(data, { _path => .None }) catch { _ => return 2 } }
-    let x: view multisample.Instrument = loaded.instrument
+    play_loaded(data, loaded.instrument)
+}
+
+/// Reads a Decent Sampler preset, and plays it as `read_sampled` does. Also `BAD_OUTPUT` with 4 a blend outside its loop,
+/// 5 a level or reverb that is none.
+@export("read_decent")
+pub fn read_decent(data: [u8]) -> u32 {
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return 2 }
+    let loaded = multisample.read_decent("Keys", text) catch { _ => return 2 }
+    let count = loaded.instrument.recordings.len()
+    let bad = false
+    loaded.decent.blends.for_each { at, b => if at >= count || b.len() != 3 || b[0] >= b[1] || b[2] == 0 { bad = true } }
+    if bad { return BAD_OUTPUT + 4 }
+    for x in [loaded.decent.level ?? 0.0, loaded.decent.reverb ?? 0.0] { if !(x >= 0.0 && x <= 1.0) { return BAD_OUTPUT + 5 } }
+    play_loaded(data, loaded.instrument)
+}
+
+priv fn play_loaded(data: [u8], x: multisample.Instrument) -> u32 {
     let words = multisample.choice_words(x.choices)
     for z in x.zones { multisample.push_zone(mut words, z, 48_000.0, .None) }
     if !multisample.valid_zones(words, x.recordings.len()) { return BAD_OUTPUT + 1 }

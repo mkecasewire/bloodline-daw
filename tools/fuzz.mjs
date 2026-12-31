@@ -213,7 +213,7 @@ async function main(args) {
       console.log(`  FAILURE ${failure}\n    ${bytes.length} bytes, repeat with: node tools/fuzz.mjs ${relative(process.cwd(), file)}`)
     }
   }
-  const missing = uncovered(open('app').modules)
+  const missing = uncovered({ ...open('app').modules, ...open('spectro').modules })
   if (missing.length) console.log(`No target calls these exports yet: ${missing.join(', ')}`)
   return bad
 }
