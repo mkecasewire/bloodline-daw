@@ -82,6 +82,8 @@ pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
     if kind == 15 { return m.press_throw(THROW_BY_PAD) }
     // A pad lets go with row 0, a key with row 1.
     if kind == 16 { return m.lift_throw(if row == 0 { THROW_BY_PAD } else { THROW_BY_KEY }) }
+    // Only asks whether a key holds it.
+    if kind == 17 { return m.throwing.by & THROW_BY_KEY != 0 }
     let p = m.song.project()
     let tracks = [t.id for t in p.tracks if t.kind == session.TRACK]
     let rows = [r.id for r in p.rows]
