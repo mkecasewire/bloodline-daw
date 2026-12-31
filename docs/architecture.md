@@ -1600,7 +1600,7 @@ from, and counts only while the clip still has the notes that were written, so u
 to `Session.set_clip_wheels`. Call `Roll.place_curve` after every change of the view.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
-elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
+elsewhere. Quantising, scales, transposing and cutting overlaps come from `notes/`. With **Scale** on, drawn
 and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
 
 ## Showing only some tracks
@@ -1611,6 +1611,10 @@ one rule: nothing hidden stays selected, and a hidden track on which an edit put
 reach hidden tracks goes through `asks_first`. None of it is in the project. The kept views belong to a song but not to its file:
 request `251` tells the page to take them with `app_track_views`, and `web/track-views.js` keeps them in the settings by the
 number of the song and gives them back through `app_use_track_views` after a song was opened.
+
+`app/chord_name.blood` names chords for the editor and the panel to play. The kinds of `notes.Quality` come from there, and
+`MORE_CHORDS` adds the others. `name_held` tries every held key as the root and takes the cheapest reading in the key of the song.
+Notes are spelled by their place in the row of fifths, the bass by its place in the chord.
 
 ## Automation lanes
 

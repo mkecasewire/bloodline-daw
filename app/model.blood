@@ -427,6 +427,8 @@ pub enum Msg {
     EditNotes { clip: u32 }
     /// Takes the bends and the modulation out of the selected note clips.
     DropWheels
+    /// Writes the chords of a note clip into the notes of the song.
+    KeepChords
     Linked { msg: LinkedMsg }
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.

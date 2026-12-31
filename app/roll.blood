@@ -160,6 +160,8 @@ pub struct Roll {
     /// What each key of a drum machine or a sampled kit plays, from `first_key` up; empty for other instruments.
     pub drums: Vec<str> = []
     pub first_key: i32 = 0
+    /// The key of the song, which spells the names of chords.
+    pub key_named: Option<session.SongKey> = .None
     /// Which keys have a row, and their pitches from the lowest on.
     pub fold: Fold = .Off
     pub rows_shown: Vec<i32> = all_rows()
