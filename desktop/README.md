@@ -38,7 +38,7 @@ Download the installer from the workflow artifacts within seven days.
 # Linux packages
 
 Use Node 24 and ImageMagick with the same site build in `dist/`. Build the
-companion on Ubuntu 22.04 with CMake, g++, pkg-config, libgtk-3-dev and
+companion on Ubuntu 22.04 with CMake, make, g++, pkg-config, libgtk-3-dev and
 libx11-dev. A newer system can introduce symbols that the oldest supported
 system does not have.
 
