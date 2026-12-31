@@ -1,0 +1,176 @@
+/// Tests for "Tune to the song…", with the test in the place of the host that plays each drum.
+namespace app;
+
+priv const RUNG_RATE: f64 = 16000.0
+
+// A kick that falls to `hz` and dies away, with a click in front.
+priv fn rung_kick(hz: f64) -> Vec<f32> {
+    let turn: f64 = 0.0
+    let out: Vec<f32> = []
+    for i in 0..16000u64 {
+        let t = i.to_f64() / RUNG_RATE
+        turn += (hz + 150.0 * std.f64.exp(-t / 0.012)) / RUNG_RATE
+        out.push((std.f64.sin(std.f64.TAU * turn) * std.f64.exp(-t / 0.12) + (if i < 20 { 0.3 } else { 0.0 })).to_f32())
+    }
+    out
+}
+
+// Noise that dies away, without its lows, as a hat.
+priv fn rung_hat() -> Vec<f32> {
+    let out: Vec<f32> = []
+    let (seed, last) = (7u64, 0.0f64)
+    for i in 0..8000u64 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let x = seed.to_f64() / 1073741824.0 - 1.0
+        out.push((0.5 * (x - last) * std.f64.exp(-i.to_f64() / RUNG_RATE / 0.05)).to_f32())
+        last = x
+    }
+    out
+}
+
+priv fn send_tune(mut r: Rig, msg: TuneDrumsMsg) { on(mut r.m, .TuneDrums { msg }, ui.Cmds.new()); r.redraw() }
+
+// The host's answer: every drum that is a kick rings at `kick`, the others are hats.
+priv fn answer_drums(mut r: Rig, kick: f64) {
+    assert asked(mut r).contains("370:1")
+    for i in 0..r.m.tune_drums.rows.len() {
+        let key = r.m.tune_drums.rows[i].key
+        let none: Vec<f64> = []
+        assert r.m.ring_input(key, mut none) > 0
+        assert r.m.ring_heard(i, RUNG_RATE, if r.m.tune_drums.rows[i].kick { rung_kick(kick) } else { rung_hat() }, [])
+    }
+    assert r.m.ring_done("")
+    r.redraw()
+}
+
+priv fn f_minor(mut r: Rig) { assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 5, scale: 1 })) }
+
+test "a kick at 58 Hz goes to the fifth of F minor, hats stay, and one undo takes it back" {
+    assert ring_pitch(rung_kick(58.0), [], RUNG_RATE, false) is .Some(hz) && (hz - 58.0).abs() < 0.5
+    assert ring_pitch(rung_hat(), [], RUNG_RATE, false) is .None && ring_pitch([], [], RUNG_RATE, false) is .None
+    let r = instrument_rig(catalog.DRUMS)
+    f_minor(mut r)
+    let track = id_of(r, "A")
+    let before = r.m.song.save()
+    let old = machine(r).params
+    r.press_button("A menu")
+    r.press_button("Sound and layers")
+    r.press_button("Tune to the song…")
+    answer_drums(mut r, 58.0)
+    assert r.m.trying_drums() && r.m.tune_drums.rows[0].name == "Kick" && r.m.tune_drums.plans[0].says.starts_with("C2, 2.0") && r.m.tune_drums.plans[0].says.contains("semitones up")
+    // Only the pitch of the kick has moved, and the saved song does not know yet.
+    let now = machine(r).params
+    assert (now[1] - old[1] - 2.08).abs() < 0.05 && r.m.saved() == before
+    for i in 0..now.len() { assert i == 1 || now[i] == old[i] }
+    r.press_button("Before")
+    assert machine(r).params == old && r.m.trying_drums()
+    r.press_button("After")
+    r.press_button("Play")
+    assert r.m.clock.playing && r.m.trying_drums()
+    r.press_button("Leave Kick as it is")
+    assert machine(r).params == old
+    r.press_button("Leave Kick as it is")
+    r.press_button("Apply")
+    assert !r.m.song.in_gesture() && r.m.menu is .None && machine(r).params == now && r.m.notice.contains("1 drum tuned to F ")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // Escape leaves no trace.
+    send_tune(mut r, .Open { track })
+    answer_drums(mut r, 58.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.song.save() == before
+}
+
+test "only the drums and the bass are heard while a tuning is tried" {
+    let r = instrument_rig(catalog.DRUM_SYNTH)
+    f_minor(mut r)
+    let bass = id_of(r, "B")
+    assert r.m.song.rename_track(bass, "Bass")
+    let id = id_of(r, "A")
+    send_tune(mut r, .Open { track: id })
+    answer_drums(mut r, 58.0)
+    assert r.m.song.project().tracks.view_of().all({ t => t.solo == (t.id == id || t.id == bass) })
+    r.press_button("Only drums and bass")
+    assert !r.m.song.project().tracks.view_of().any({ t => t.solo })
+    r.press_button("Only drums and bass")
+    r.press_button("Apply")
+    assert !r.m.song.project().tracks.view_of().any({ t => t.solo })
+}
+
+test "a fader of a controller ends the trial, and only its own change stays in the song" {
+    let r = instrument_rig(catalog.DRUMS)
+    f_minor(mut r)
+    let (id, bass) = (id_of(r, "A"), id_of(r, "B"))
+    assert r.m.song.rename_track(bass, "Bass")
+    let before = r.m.song.save()
+    let old = machine(r).params
+    send_tune(mut r, .Open { track: id })
+    answer_drums(mut r, 58.0)
+    assert r.m.control_gesture(3, 4, 0, 1.0) && r.m.trying_drums()
+    assert r.m.control_gesture(0, 1, bass, 0.0) && r.m.control_gesture(1, 1, bass, 0.3) && r.m.control_gesture(2, 1, bass, 0.0)
+    assert r.m.menu is .None && !r.m.song.in_gesture() && machine(r).params == old
+    assert !r.m.song.project().tracks.view_of().any({ t => t.solo }) && r.m.song.save() != before
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+priv fn hz_at(pitch: f64) -> f64 { 440.0 * std.f64.exp2((pitch - 69.0) / 12.0) }
+
+test "a kick goes to the first or the fifth, others to any note of the key, and none too far" {
+    let key = session.SongKey { tonic: 5, scale: 1 }
+    // F1 is 29 and C2 is 36. 32.5 is more than three semitones from both.
+    assert drum_goal(hz_at(30.0), true, key) is .Some((29, _)) && drum_goal(hz_at(33.9), true, key) is .Some((36, _)) && drum_goal(hz_at(32.5), true, key) is .None
+    assert drum_goal(hz_at(33.9), false, key) is .Some((34, by)) && (by - 0.1).abs() < 0.0001
+    // Locrian has no fifth.
+    assert drum_goal(hz_at(35.0), true, session.SongKey { tonic: 5, scale: 8 }) is .None
+}
+
+priv fn zone_tunes(r: Rig) -> Vec<f64> { if multisample.read_zones(machine(r).zones().to_vec()) is .Some((all, _)) { [z.zone.tune for z in all] } else { [] } }
+
+test "sampled drums are tuned key by key, and the acoustic kit by its pieces" {
+    let r = instrument_rig(catalog.ACOUSTIC_KIT)
+    f_minor(mut r)
+    let id = id_of(r, "A")
+    send_tune(mut r, .Open { track: id })
+    assert r.m.tune_drums.rows.len() == 6
+    // A cymbal that rings on one tone is no note either.
+    assert r.m.ring_heard(4, RUNG_RATE, rung_kick(440.0), []) && r.m.tune_drums.rows[4].hz.is_none()
+    answer_drums(mut r, 58.0)
+    assert (machine(r).params[catalog.AK_PIECES.to_u64()] - 2.08).abs() < 0.05
+    r.press_button("Cancel")
+    let made = [sample(mut r.m, "Kick low", 0.5), sample(mut r.m, "Hat", 0.5)]
+    let zones: Vec<f64> = []
+    for i in 0..2u64 { for w in multisample.zone_words(multisample.Zone { recording: i, key_low: 40 + i.to_u8(), key_high: 40 + i.to_u8(), tune: 5.0 }, 48000.0, .None) { zones.push(w) } }
+    assert r.m.song.set_sampled(id, zones, made.to_vec()).is_some()
+    send_tune(mut r, .Open { track: id })
+    answer_drums(mut r, 58.0)
+    assert (zone_tunes(r)[0] - 213.0).abs() < 5.0 && zone_tunes(r)[1] == 5.0
+    r.press_button("Apply")
+    r.key(CTRL, 122.0)
+    assert zone_tunes(r) == [5.0, 5.0]
+}
+
+test "of a loop the panel only says what the kick rings on" {
+    let r = Rig.new()
+    f_minor(mut r)
+    let clip = r.m.song.project().clips[0].id
+    r.m.picked = [clip]
+    let before = r.m.song.save()
+    send_tune(mut r, .OpenLoop)
+    assert asked(mut r) == "370:1" && r.m.ring_request().contains("\"clip\":$clip,")
+    for hz in [58.0f64, 58.1, 90.0] { assert r.m.ring_heard(0, RUNG_RATE, rung_kick(hz), []) }
+    assert r.m.ring_done("")
+    r.redraw()
+    let (says, more) = r.m.kick_words()
+    assert says.starts_with("The kick rings on A#1, ") && says.contains("cents low, 58 Hz.") && more.contains("not the first or the fifth of F ")
+    assert !r.m.trying_drums() && r.m.song.save() == before
+    // Two that differ leave it open.
+    send_tune(mut r, .OpenLoop)
+    for hz in [58.0f64, 90.0] { assert r.m.ring_heard(0, RUNG_RATE, rung_kick(hz), []) }
+    assert r.m.ring_done("") && r.m.kick_words().0 == "The kick has no clear pitch."
+    // Closing the panel stops the host.
+    send_tune(mut r, .OpenLoop)
+    r.key(0, 27.0)
+    assert asked(mut r).ends_with("370:1 370:0")
+}

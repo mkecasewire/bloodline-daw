@@ -140,6 +140,16 @@ export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
   return { files, problems, notice, stopped: !!signal?.aborted }
 }
 
+/** The audio files of `source`, as for `gather`, by their names only: `{ webkitRelativePath, getFile }` for each. No file is opened. */
+export async function listAudio(source, limit) {
+  const files = []
+  for await (const { path, open } of walk(roots(source).map((item) => node(item)), [])) {
+    if (files.length >= limit) break
+    if (AUDIO_NAME.test(path)) files.push({ webkitRelativePath: path, getFile: open })
+  }
+  return files
+}
+
 /** A Live set is packed XML, and so is a Live clip. Presets are packed the same way but hold no set. */
 async function holdsLiveSet(file) {
   const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader()

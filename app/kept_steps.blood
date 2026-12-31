@@ -1,0 +1,26 @@
+/// The undo steps, for the page to keep beside the saved song.
+namespace app;
+
+/// Writes the newest undo and redo steps as JSON if `out` is long enough; returns the bytes they need, 0 without any. They belong
+/// to exactly the song that `app_save_apart` writes at the same time.
+@export("app_steps_save")
+pub fn app_steps_save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.saved_steps()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Gives the song that was just loaded the steps that were kept with it. `there` has the ids of the recordings whose audio is still
+/// there. Returns how many steps there are now; whatever is wrong with them, the song stays as it is.
+@export("app_steps_load")
+pub fn app_steps_load(handle: u64, json: [u8], there: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    s.model.song.load_steps(json, there).to_u32()
+}
