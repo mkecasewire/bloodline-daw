@@ -27,6 +27,8 @@ function inside(audio) {
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
 export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
+  // Those that get the recording and give the result in pieces, in memory that goes back and forth, because copying a long one at once stops the page.
+  const inPieces = new Set()
   let current = null
 
   function stop() {
@@ -62,7 +64,17 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
         if (data.progress >= 0 && data.progress < 1) progress(data.progress)
         return
       }
-      const made = data && inside({ channels: data.channels, offset: data.offset, dur: data.dur, rate })
+      if (data?.found) return notes(job.clip, data.found)
+      if (data?.parts) {
+        const { parts, made, need } = data
+        if (made) {
+          job.pieces ??= parts.map(() => new Float32Array(made.frames))
+          parts.forEach((part, i) => job.pieces[i].set(part.subarray(0, made.count), made.at))
+        }
+        if (need) parts.forEach((part, i) => part.set(channels[i].subarray(...need)))
+        return worker.postMessage({ parts }, parts.map((c) => c.buffer))
+      }
+      const made = data && inside({ channels: data.channels ?? job.pieces, offset: data.offset, dur: data.dur, rate })
       if (!made || !validAudio(made)) return fail('The clip tool returned invalid audio')
       job.after = { ...job.before, ...made }
       worker.terminate()
@@ -72,7 +84,8 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
       job.resolve(true)
       progress(1)
     }
-    worker.postMessage({ settings, rate, channels, offset, dur })
+    if (inPieces.has(job.tool)) worker.postMessage({ settings, rate, count: channels.length, frames: channels[0].length, offset, dur })
+    else worker.postMessage({ settings, rate, channels, offset, dur })
   }
 
   function start({ tool, clip, settings }) {
@@ -116,7 +129,10 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
   }
 
   return {
-    register(tool, workerUrl) { tools.set(tool, workerUrl) },
+    register(tool, workerUrl, pieces = false) {
+      tools.set(tool, workerUrl)
+      if (pieces) inPieces.add(tool)
+    },
     start, stop, apply,
     get clip() { return current?.clip },
     get before() { return current?.before },
