@@ -295,7 +295,7 @@ fn Model.stand_choices(m: Model, x: Lost) -> Vec<(str, StandChoice)> {
     if own != 0 { out.push(("${catalog.kind_name(own) ?? ""}, in Bloodline (likely)", StandChoice { kind: own })) }
     for i in std.num.min(near.len(), LIKELY)..near.len() { out.push((near[i].1.clone(), near[i].2.clone())) }
     for f in far { out.push((f.0.clone(), f.1.clone())) }
-    let kinds: Vec<u32> = if x.plays { catalog.INSTRUMENTS.to_vec() } else { catalog.EFFECTS.to_vec() }
+    let kinds: Vec<u32> = if x.plays { offered_instruments() } else { catalog.EFFECTS.to_vec() }
     for kind in kinds { if kind != own { out.push(("${catalog.kind_name(kind) ?? ""}, in Bloodline", StandChoice { kind })) } }
     out
 }
