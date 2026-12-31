@@ -8,8 +8,8 @@ priv fn loop_plan(settings: [(u32, f64)]) -> Vec<f64> {
 }
 
 priv fn mode_of(e: Engine) -> f64 {
-    let out = Vec.filled(4, -1.0f64)
-    if e.read_loops(mut out) != 4 { return -1.0 }
+    let out = Vec.filled(LOOP_WORDS, -1.0f64)
+    if e.read_loops(mut out) != LOOP_WORDS { return -1.0 }
     out[1]
 }
 
@@ -104,5 +104,24 @@ test "an export passes the sound through whatever its pedals do, and more than f
     many.let_loops()
     assert many.set_plan(with_devices(plan([1.0], []), [(5.0 + i.to_f64(), 0.0, catalog.LOOPER) for i in 0..6u64])) == PLAN_OK
     let none: Vec<f64> = []
-    assert many.read_loops(mut none) == 16
+    assert many.read_loops(mut none) == 4 * LOOP_WORDS
+}
+
+test "a press past the settings counts, and the exports for layers refuse what does not fit" {
+    let h = bl_open(8000.0)
+    assert bl_let_loops(h) && bl_plan(h, loop_plan([])) == PLAN_OK
+    assert bl_loop_press(h, 5, 0) && !bl_loop_press(h, 5, 9) && !bl_loop_press(h, 6, 0) && !bl_loop_press(0, 5, 0)
+    let l = Vec.filled<f32>(128, 0.0)
+    let r = l.clone()
+    for _ in 0..10 { let _ = bl_render(h, mut l, mut r) }
+    let loops = Vec.filled(LOOP_WORDS, 0.0f64)
+    assert bl_loops(h, mut loops) == LOOP_WORDS.to_u32() && loops[1] == 1.0
+    let page = Vec.filled<f32>(fx.LOOP_PAGE_WORDS, std.f32.NAN)
+    let place = Vec.filled(2, 0u32)
+    let out = Vec.filled(5, 0.0f64)
+    assert !bl_loop_out(h, mut place, mut page) && !bl_loop_wants(h, mut place) && !bl_loop_layers(h, 5, mut out)
+    for key in [0u32, 1, std.u32.MAX - 1, std.u32.MAX] {
+        assert !bl_loop_in(h, 5, key, page) && !bl_loop_in(h, 5, key, []) && bl_loop_page(h, 5, key, key, mut page) == 0
+    }
+    assert bl_close(h)
 }

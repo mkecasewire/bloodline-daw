@@ -102,6 +102,9 @@ pub struct Track {
     /// The tracks it is edited together with; see `edit_together.blood`.
     @std.Json(omit_empty)
     pub joined: Option<Joined> = .None
+    /// `true` if it is locked, else nothing; see `lock.blood`.
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -158,6 +161,9 @@ pub struct Clip {
     /// `true` if it is silent, else nothing: a `false` would change the marks of renders in frozen songs.
     @std.Json(omit_empty)
     pub mute: Option<bool> = .None
+    /// `true` if it is locked, else nothing; see `lock.blood`.
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -279,6 +285,9 @@ pub struct Session {
     priv given: Vec<(u32, Vec<(u64, u64)>)> = []
     // An edit was refused for the sake of a frozen track; see `take_refusal`.
     priv refused: bool = false
+    // The same for the sake of a lock; see `take_held`. And what the edit under way may do.
+    priv stopped_by: Option<Held> = .None
+    priv edit: LockedEdit = .Usual
     // Saved, but not undone.
     priv stretches: Vec<Stretch> = []
     // The tempo a row of the launcher has brought, or 0.
@@ -609,7 +618,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 }
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
-// An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
+// An edit that outgrew the project limits or changed what is locked or on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
@@ -626,6 +635,8 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
+    open_copies(mut s.p, before)
+    if broken_lock(s.p, before, std.mem.replace(mut s.edit, .Usual)) is .Some(held) { s.refused = true; s.stopped_by = .Some(held); locked = true }
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
@@ -871,6 +882,8 @@ priv struct TrackPatch {
     output: std.FieldPatch<OutputPair> = .Unchanged
     @std.Json(omit_empty)
     joined: std.FieldPatch<Joined> = .Unchanged
+    @std.Json(omit_empty)
+    locked: std.FieldPatch<bool> = .Unchanged
 }
 
 @derive(std.Json)
@@ -906,6 +919,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         side: diff_patch(a.side, b.side)
         output: diff_patch(a.output, b.output)
         joined: diff_patch(a.joined, b.joined)
+        locked: diff_patch(a.locked, b.locked)
     })
 }
 
@@ -932,6 +946,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_patch(mut t.side, mut p.side)
     swap_patch(mut t.output, mut p.output)
     swap_patch(mut t.joined, mut p.joined)
+    swap_patch(mut t.locked, mut p.locked)
 }
 
 priv fn diff_tracks(before: [Track], after: [Track]) -> TrackListPatch {

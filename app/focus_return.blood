@@ -8,7 +8,17 @@ priv struct Opener { id: u64, near: Vec<u64> }
 priv struct Opening { path: Vec<Opener>, shown: Vec<u64> }
 
 /// The panels and menus that opened last. It belongs to the window.
-pub struct Openings { priv list: Vec<Opening> = [] }
+pub struct Openings {
+    priv list: Vec<Opening> = []
+    /// What a click beside the panels gave the focus, or 0. It does not keep the focus when a panel closes.
+    priv beside: u64 = 0
+    /// An open panel went along to the track that was clicked, so the click did not open it.
+    pub followed: bool = false
+    /// The last control was chosen by a click and not with the keys.
+    priv by_click: bool = false
+    /// Escape followed that click, so Space plays the song also where it would open a field.
+    pub space_plays: bool = false
+}
 
 priv const OPENINGS_KEPT: u64 = 16
 priv const PATH_KEPT: u64 = 8
@@ -23,17 +33,41 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     // A press through the page names its control, which may not have the focus yet.
     let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
         else if kind == ui.engine.EV_DOWN { under_pointer(s.controls, a.to_f32() / 16.0, b.to_f32() / 16.0) } else { s.win.focused().bits }
+    let track = panel_track(m)
     let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
+    if m.openings.note_way(press, kind, a) { s.win.invalidate() }
     let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw, on)
     if h.quit { return h }
     let to = s.win.focused().bits
-    if !closes { m.openings.note(before, s.controls, from); return h }
-    if to != 0 && (is_there(s.controls, to) || h.has_focus_value) { return h }
-    let .Some(id) = m.openings.way_back(before, s.controls, from) else { return h }
+    let followed = std.mem.replace(mut m.openings.followed, false)
+    if !closes {
+        if !followed { m.openings.note(before, s.controls, from) }
+        // A button that turned the panel to another track is what opened it now.
+        m.openings.beside = if kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP || panel_track(m) != track && !followed { 0 } else { to }
+        return h
+    }
+    let clicked = to != 0 && to == std.mem.replace(mut m.openings.beside, 0)
+    if h.has_focus_value || to != 0 && is_there(s.controls, to) && !clicked { return h }
+    let .Some(id) = m.openings.way_back(before, s.controls, if clicked { 0 } else { from }) else { return h }
     s.step_with(mut m, now_ns, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw, on)
 }
 
+priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }
+
 priv const ESCAPE_KEY: i32 = 27
+
+// Keeps how a person got to where the keyboard is. Returns whether Space does something else now.
+priv fn Openings.note_way(mut o: Openings, press: bool, kind: u32, key: i32) -> bool {
+    let was = o.space_plays
+    if kind == ui.engine.EV_DOWN {
+        o.by_click = true
+        o.space_plays = false
+    } else if press || kind == ui.engine.EV_KEY && (key == 9 || key == 13) {
+        o.by_click = false
+        o.space_plays = false
+    } else if kind == ui.engine.EV_KEY && key == ESCAPE_KEY { o.space_plays = o.by_click }
+    o.space_plays != was
+}
 
 priv fn closes_by_name(s: ui.web.Surface<Msg>, id: u64) -> bool {
     let .Some(i) = s.controls.view_of().find_index({ n => n.id == id }) else { return false }

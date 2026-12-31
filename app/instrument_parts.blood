@@ -178,7 +178,8 @@ pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, nam
 
 // What a knob says of a value: the word for a choice that has one, else the number.
 priv fn said_value(names: NoteNames, x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
-    if is_chosen(p) { note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value) } else { setting_text(names, p, value) }
+    if x.kind == catalog.DRIP && p.min == -1.0 && value == 0.0 { "As the sound" }
+    else if is_chosen(p) { note_choice(names, x, index, value) ?? choice_text(names, x.kind, index, value) } else { setting_text(names, p, value) }
 }
 
 // The way from the middle of a dial to a share of its turn. The gap is at the bottom.
