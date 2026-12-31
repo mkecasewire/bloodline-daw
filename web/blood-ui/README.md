@@ -1,6 +1,6 @@
 # Blood UI browser host
 
-`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.24,
+`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
 `changes.js` is Bloodline's own.
@@ -14,9 +14,8 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | pointer events carry Shift, Ctrl, Alt, Cmd and the right button (1 in bits 16–17). Suppress the native context menu outside text fields | let the app show its own menus |
 | `host.js` | sends the shortcuts that `app_shortcuts` lists (`listenFor`, `shortcutCode`), except in text fields; the browser keeps all others. A letter of another layout counts as the one printed on that key, and held keys repeat only for a few | the app's table of commands decides, and a person can change it; the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | in text fields, only shortcuts with a 1 or 2 in that list reach the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`) | the search opens from anywhere, and its list is chosen from while typing |
-| `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.24 has no such roles for the browser |
+| `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
-| `host.js` | Enter in a text field reaches the app | it finishes a rename |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
 | `host.js` | field and focus colors from the variables of `web/style.css`, square corners | they follow the theme |
