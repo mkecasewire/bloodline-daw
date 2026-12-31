@@ -1,0 +1,430 @@
+/// Brings the words of a doubled voice in time with a lead, inside a clip.
+///
+/// Both are described as in `follow`, but at moments of the song, so that each clip may lie anywhere and play at its own
+/// speed. The path between them stays within a limit, waits freely in pauses, and is given up where the two do not
+/// sound alike. What comes out is how far each moment of the double moves.
+namespace align
+
+/// Moments of the song a second.
+priv const WORD_MOMENTS: f64 = 100.0
+priv const WORD_STEP: f64 = 0.01
+/// A pause is at least this many quiet moments; shorter ones belong to the word around them.
+priv const LEAST_PAUSE: u64 = 2
+/// Moments on each side over which likeness is averaged, and the shortest part that is judged on its own.
+priv const WORD_AROUND: u64 = 25
+priv const LEAST_PART: u64 = 25
+/// Two that have something to do with each other are this much alike on the whole, or a quarter of it as much as the second. Five vowels
+/// at random reach 0.55, the same words a third apart 0.7 and those of the same voice 0.95.
+priv const WORDS_RELATED: f64 = 0.58
+priv const WORDS_SAME: f64 = 0.85
+/// Something else is sung where the likeness is below this share of that of the best quarter, and always below this.
+priv const WORD_SHARE: f64 = 0.72
+priv const LEAST_WORD: f64 = 0.52
+/// How much a sung sound may get longer or shorter, and a pause shorter, for each second of it.
+priv const LONGER: f64 = 0.9
+priv const SHORTER: f64 = 0.45
+priv const PAUSE_SHORTER: f64 = 0.85
+/// How much of a pause at an end of the clip may go before the clip itself gets longer.
+priv const PAUSE_AT_ENDS: f64 = 0.7
+/// The furthest a word may move, in seconds.
+pub const FURTHEST_WORD_S: f64 = 1.0
+
+/// What a moment of the double is.
+@derive(Copy, Eq, Show)
+pub enum Said { Sung, Pause, Other }
+
+/// How a double moves to be in time with a lead.
+pub struct Words {
+    /// The second of the song of the first moment. The others follow a hundredth of a second apart.
+    pub from: f64
+    /// How many seconds later each moment comes, if it is to be exactly in time.
+    pub shifts: Vec<f64>
+    pub said: Vec<Said>
+}
+
+priv fn times_fit(times: [f64]) -> bool {
+    if times.len() < 4 || times.len() % 2 != 0 { return false }
+    for i in 0..times.len() {
+        if !(times[i] >= 0.0 && times[i] <= 1000000.0) || (i >= 2 && !(times[i] > times[i - 2])) { return false }
+    }
+    true
+}
+
+// The second of the recording at each moment, far outside it where the clip does not play.
+priv fn word_places(times: [f64], from: f64, count: u64) -> Vec<f64> {
+    let k: u64 = 0
+    let out: Vec<f64> = Vec.with_capacity(count)
+    for t in 0..count {
+        let at = from + t.to_f64() * WORD_STEP
+        while k + 4 < times.len() && times[k + 2] <= at { k += 2 }
+        if at < times[0] || at > times[times.len() - 2] { out.push(-1.0); continue }
+        out.push(times[k + 1] + (at - times[k]) * (times[k + 3] - times[k + 1]) / (times[k + 2] - times[k]))
+    }
+    out
+}
+
+/// How many moments `words` gives, 0 if it refuses the numbers.
+pub fn words_count(times: [f64], second_times: [f64], limit: f64) -> u64 {
+    if !times_fit(times) || !times_fit(second_times) || !(limit >= 0.01 && limit <= FURTHEST_WORD_S) { return 0 }
+    let long = second_times[second_times.len() - 2] - second_times[0] + 2.0 * limit
+    if long > LONGEST_FOLLOW_S { return 0 }
+    std.f64.ceil(long * WORD_MOMENTS).to_u64() + 1
+}
+
+/// Compares a double with a lead. Of each come both channels, or one and an empty one, its frames a second and `times`: pairs of a
+/// second of the song and one of the recording, both rising. Outside them it is silent. No word moves more than `limit` seconds, and nothing goes more than `before` seconds
+/// in front of the double's clip or `after` seconds behind it. None if either is silent or a number makes no sense.
+pub fn words(
+    left: [f32],
+    right: [f32],
+    rate: f64,
+    times: [f64],
+    second_left: [f32],
+    second_right: [f32],
+    second_rate: f64,
+    second_times: [f64],
+    limit: f64,
+    before: f64,
+    after: f64,
+) -> Option<Words> {
+    let count = words_count(times, second_times, limit)
+    if count == 0 || !(before >= 0.0 && after >= 0.0) { return .None }
+    let .Some(a) = mono(left, right, rate, LONGEST_FOLLOW_S) else { return .None }
+    let .Some(b) = mono(second_left, second_right, second_rate, LONGEST_FOLLOW_S) else { return .None }
+    let (first, last) = (second_times[0], second_times[second_times.len() - 2])
+    let from = first - limit
+    let .Some(x) = heard_words(a, rate, word_places(times, from, count)) else { return .None }
+    let .Some(y) = heard_words(b, second_rate, word_places(second_times, from, count)) else { return .None }
+    let reach = std.f64.round(limit * WORD_MOMENTS).to_u64()
+    let path = word_path(x, y, reach)
+    let said = parts_of(y)
+    let alike = word_likeness(x, y, path)
+    // Played backwards, the double is as alike by chance.
+    let back = Moments.reversed(y)
+    let chance = mean_sung(back, word_likeness(x, back, word_path(x, back, reach)))
+    if mean_sung(y, alike) < chance + ABOVE_CHANCE {
+        for j in 0..count { if said[j] == .Sung { said[j] = .Other } }
+    } else { tell_apart(y, mut said, alike) }
+    let shifts = word_shifts(path, said, ((first - from) * WORD_MOMENTS).to_u64(), std.num.min(count - 1, ((last - from) * WORD_MOMENTS).to_u64()))
+    keep_room(mut shifts, said, from, first, last, before, after)
+    .Some(Words { from, shifts: move shifts, said: move said })
+}
+
+// A noisy room is no silence, but its pauses are pauses: whatever is not far above the quietest tenth. They are looked for with a
+// shorter window than the spectra have, so that the short ones between two words count.
+priv fn heard_words(x: [f32], rate: f64, seconds: [f64]) -> Option<Moments> {
+    let .Some(m) = Moments.heard_at(x, rate, seconds) else { return .None }
+    let half = (0.008 * rate).to_u64()
+    let levels: Vec<f64> = Vec.with_capacity(m.count)
+    let loudest: f64 = 0.0
+    for at in seconds {
+        let sum: f64 = 0.0
+        if at >= 0.0 {
+            let middle = (at * rate).to_u64()
+            for i in std.num.min(x.len(), if middle > half { middle - half } else { 0 })..std.num.min(x.len(), middle + half) { sum += (x[i] * x[i]).to_f64() }
+        }
+        levels.push(sum)
+        loudest = std.f64.max(loudest, sum)
+    }
+    let sorted = [levels[t] for t in 0..m.count if seconds[t] >= 0.0]
+    if sorted.is_empty() { return .None }
+    std.slice.sort_f64(mut sorted)
+    let quiet = loudest * std.f64.clamp(5.0 * sorted[sorted.len() / 10] / std.f64.max(loudest, 1.0e-30), 0.0002, 0.004)
+    for t in 0..m.count {
+        let at = t * WIDTH
+        if m.active[t] && levels[t] > quiet { smear(mut m.values[at..at + WIDTH]) } else {
+            m.active[t] = false
+            for k in 0..WIDTH { m.values[at + k] = if k == 48 { 1.0 } else { 0.0 } }
+        }
+    }
+    .Some(m)
+}
+
+// Evens out neighbouring bands, so that the vowel counts and not the pitch it is sung at.
+priv fn smear(mut v: [f32]) {
+    let old = v.to_vec()
+    for b in 0..BANDS {
+        let sum: f32 = 0.0
+        for k in 0..7u64 {
+            if b + k < 3 || b + k - 3 >= BANDS { continue }
+            sum += old[b + k - 3] * (if k <= 3 { k + 1 } else { 7 - k }).to_f32()
+        }
+        v[b] = sum / 16.0
+    }
+    unit(mut v)
+}
+
+/// The cheapest path through moments at most `reach` apart. In a pause of both, either may wait.
+priv fn word_path(x: Moments, y: Moments, reach: u64) -> Vec<(u64, u64)> {
+    let (n, wide) = (x.count, 2 * reach + 1)
+    // A cell (i, k) is the pair of the moments i and i + k - reach.
+    let cost: Vec<f32> = Vec.filled(n * wide, FAR)
+    let ways: Vec<u8> = Vec.filled(n * wide, 0)
+    let own: Vec<f32> = Vec.filled(n * wide, FAR)
+    for i in 0..n {
+        for k in 0..wide {
+            if i + k < reach || i + k - reach >= n { continue }
+            let j = i + k - reach
+            let at = i * wide + k
+            let d = distance(x, y, i, j)
+            own[at] = d
+            let (best, way) = (FAR, 0u8)
+            if i == 0 || j == 0 { best = 2.0 * d } else {
+                best = cost[at - wide] + 2.0 * d
+                way = 1
+                if j >= 2 && k >= 1 {
+                    let c = cost[at - wide - 1] + 2.0 * own[at - 1] + d + BEND
+                    if c < best { best = c; way = 2 }
+                }
+                if i >= 2 && k + 1 < wide {
+                    let c = cost[at - 2 * wide + 1] + 2.0 * own[at - wide] + d + BEND
+                    if c < best { best = c; way = 3 }
+                }
+            }
+            if !x.active[i] && !y.active[j] {
+                if i >= 1 && k + 1 < wide && cost[at - wide + 1] + SKIP_SILENCE < best {
+                    best = cost[at - wide + 1] + SKIP_SILENCE
+                    way = 4
+                }
+                if k >= 1 && j >= 1 && cost[at - 1] + SKIP_SILENCE < best {
+                    best = cost[at - 1] + SKIP_SILENCE
+                    way = 5
+                }
+            }
+            cost[at] = best
+            ways[at] = way
+        }
+    }
+    let (i, k) = (n - 1, reach)
+    for r in 0..=reach {
+        // It ends where either ends.
+        if cost[(n - 1) * wide + r] < cost[i * wide + k] { i = n - 1; k = r }
+        if r < n && cost[(n - 1 - r) * wide + reach + r] < cost[i * wide + k] { i = n - 1 - r; k = reach + r }
+    }
+    let path: Vec<(u64, u64)> = []
+    loop {
+        path.push((i, i + k - reach))
+        match ways[i * wide + k] {
+            1 => i -= 1
+            2 => { i -= 1; k -= 1 }
+            3 => { i -= 2; k += 1 }
+            4 => { i -= 1; k += 1 }
+            5 => k -= 1
+            _ => break
+        }
+    }
+    path.reverse()
+    path
+}
+
+// How alike each moment of the double is to its place in the lead, from 0 to 1.
+priv fn word_likeness(x: Moments, y: Moments, path: [(u64, u64)]) -> Vec<f64> {
+    let sums: Vec<f64> = Vec.filled(y.count, 0.0)
+    let counts: Vec<f64> = Vec.filled(y.count, 0.0)
+    for p in path {
+        sums[p.1] += std.f64.max(0.0, 1.0 - distance(x, y, p.0, p.1).to_f64())
+        counts[p.1] += 1.0
+    }
+    for j in 0..y.count { if counts[j] > 0.0 { sums[j] /= counts[j] } else if j > 0 { sums[j] = sums[j - 1] } }
+    sums
+}
+
+priv fn mean_sung(y: Moments, alike: [f64]) -> f64 {
+    let (sum, count) = (0.0f64, 0.0f64)
+    for j in 0..y.count { if y.active[j] { sum += alike[j]; count += 1.0 } }
+    if count > 0.0 { sum / count } else { 0.0 }
+}
+
+// Sounds and pauses.
+priv fn parts_of(y: Moments) -> Vec<Said> {
+    let said: Vec<Said> = Vec.filled(y.count, .Sung)
+    let start: u64 = 0
+    for j in 0..=y.count {
+        if j < y.count && !y.active[j] { continue }
+        if j - start >= LEAST_PAUSE || (j > start && (start == 0 || j == y.count)) { for i in start..j { said[i] = .Pause } }
+        start = j + 1
+    }
+    said
+}
+
+// First and one past the last of every part that is alike.
+priv fn runs_of(said: [Said]) -> Vec<(u64, u64, Said)> {
+    let out: Vec<(u64, u64, Said)> = []
+    let start: u64 = 0
+    for j in 1..=said.len() {
+        if j < said.len() && said[j] == said[start] { continue }
+        out.push((start, j, said[start]))
+        start = j
+    }
+    out
+}
+
+priv fn mean_like(sums: [f64], counts: [u64], from: u64, to: u64) -> f64 {
+    if counts[to] == counts[from] { 0.0 } else { (sums[to] - sums[from]) / (counts[to] - counts[from]).to_f64() }
+}
+
+// The same over the moments around `j`, between two of them.
+priv fn mean_near(sums: [f64], counts: [u64], j: u64, from: u64, to: u64) -> f64 {
+    mean_like(sums, counts, if j > from + WORD_AROUND { j - WORD_AROUND } else { from }, std.num.min(to, j + WORD_AROUND + 1))
+}
+
+// Marks where something else is sung.
+priv fn tell_apart(y: Moments, mut said: Vec<Said>, alike: [f64]) {
+    let sums: Vec<f64> = [0.0]
+    let counts: Vec<u64> = [0]
+    for j in 0..y.count {
+        let on = said[j] == .Sung
+        sums.push(sums[j] + if on { alike[j] } else { 0.0 })
+        counts.push(counts[j] + if on { 1u64 } else { 0 })
+    }
+    let local = [mean_near(sums, counts, j, 0, y.count) for j in 0..y.count if said[j] == .Sung]
+    if local.is_empty() { return }
+    std.slice.sort_f64(mut local)
+    let best = local[local.len() * 3 / 4]
+    let least = if best < WORDS_SAME && mean_like(sums, counts, 0, y.count) < WORDS_RELATED { 2.0 } else { std.f64.max(LEAST_WORD, WORD_SHARE * best) }
+    for (from, to, what) in runs_of(said) {
+        if what != .Sung { continue }
+        let n = to - from
+        if n < 3 * LEAST_PART {
+            // A word is judged as a whole, and a very short sound with those around it.
+            let like = if n >= LEAST_PART / 2 { mean_like(sums, counts, from, to) } else { mean_near(sums, counts, from + n / 2, 0, y.count) }
+            if like < least { for j in from..to { said[j] = .Other } }
+            continue
+        }
+        for j in from..to {
+            if mean_near(sums, counts, j, from, to) < least { said[j] = .Other }
+        }
+        // Too short to be another word, or the only bit of one that fits.
+        for wanted in [Said.Other, .Sung] {
+            for (a, b, now) in runs_of(said[from..to]) {
+                if now != wanted || b - a >= LEAST_PART || b - a == n { continue }
+                for j in from + a..from + b { said[j] = if wanted == .Other { .Sung } else { .Other } }
+            }
+        }
+    }
+}
+
+// How far each moment moves by the path: evened out in what is sung, nothing where something else is, and in a pause from
+// the one to the other. The clip, from moment `first` to `last`, keeps its ends if the pauses there are long enough.
+priv fn word_shifts(path: [(u64, u64)], said: [Said], first: u64, last: u64) -> Vec<f64> {
+    let n = said.len()
+    let raw: Vec<f64> = Vec.filled(n, 0.0)
+    let hits: Vec<f64> = Vec.filled(n, 0.0)
+    for p in path {
+        raw[p.1] += (p.0.to_f64() - p.1.to_f64()) * WORD_STEP
+        hits[p.1] += 1.0
+    }
+    let held: f64 = 0.0
+    for j in 0..n {
+        if hits[j] > 0.0 { held = raw[j] / hits[j] }
+        raw[j] = held
+    }
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    let runs = runs_of(said)
+    for (from, to, what) in runs {
+        if what != .Sung { continue }
+        for j in from..to {
+            let r = std.num.min(4, std.num.min(j - from, to - 1 - j))
+            let sum: f64 = 0.0
+            for i in j - r..=j + r { sum += raw[i] }
+            out[j] = sum / (2 * r + 1).to_f64()
+        }
+    }
+    for i in 0..runs.len() {
+        let (from, to, what) = runs[i]
+        if what != .Pause { continue }
+        if from == 0 && to == n { continue }
+        if from == 0 {
+            let room = PAUSE_AT_ENDS * (std.num.max(first, to) - first).to_f64() * WORD_STEP
+            let edge = std.f64.min(0.0, out[to] + room)
+            for j in 0..to { out[j] = if j <= first { edge } else { edge + (out[to] - edge) * (j - first).to_f64() / (to - first).to_f64() } }
+            continue
+        }
+        let a = out[from - 1]
+        if to == n {
+            let room = PAUSE_AT_ENDS * (std.num.max(last, from) - from).to_f64() * WORD_STEP
+            let edge = std.f64.max(0.0, a - room)
+            for j in from..n { out[j] = if j >= last { edge } else { a + (edge - a) * (j - from + 1).to_f64() / (last - from + 1).to_f64() } }
+            continue
+        }
+        for j in from..to { out[j] = a + (out[to] - a) * (j - from + 1).to_f64() / (to - from + 1).to_f64() }
+    }
+    out
+}
+
+// Holds the shifts to what can be stretched beside the places that stay, and to the room around the clip.
+priv fn keep_room(mut shifts: Vec<f64>, said: [Said], from: f64, first: f64, last: f64, before: f64, after: f64) {
+    let n = shifts.len()
+    let low: Vec<f64> = Vec.filled(n, -FURTHEST_WORD_S)
+    let high: Vec<f64> = Vec.filled(n, FURTHEST_WORD_S)
+    for j in 0..n {
+        let at = from + j.to_f64() * WORD_STEP
+        if said[j] == .Other { low[j] = 0.0; high[j] = 0.0 }
+        else if at >= first && at <= last {
+            low[j] = std.f64.min(0.0, first - before - at)
+            high[j] = std.f64.max(0.0, last + after - at)
+        }
+    }
+    for j in 1..n {
+        let (up, down) = steps_of(said[j - 1], said[j])
+        high[j] = std.f64.min(high[j], high[j - 1] + up)
+        low[j] = std.f64.max(low[j], low[j - 1] - down)
+    }
+    for i in 1..n {
+        let j = n - 1 - i
+        let (up, down) = steps_of(said[j], said[j + 1])
+        high[j] = std.f64.min(high[j], high[j + 1] + down)
+        low[j] = std.f64.max(low[j], low[j + 1] - up)
+    }
+    for j in 0..n {
+        shifts[j] = std.f64.max(low[j], std.f64.min(high[j], shifts[j]))
+        if j == 0 { continue }
+        // Two words on the way to each other leave a little of the pause between them.
+        let (up, down) = steps_of(said[j - 1], said[j])
+        shifts[j] = std.f64.clamp(shifts[j], shifts[j - 1] - down, shifts[j - 1] + up)
+    }
+}
+
+// How much further, and how much less far, the next moment may move.
+priv fn steps_of(a: Said, b: Said) -> (f64, f64) {
+    if a == .Pause || b == .Pause { (2.0 * FURTHEST_WORD_S, PAUSE_SHORTER * WORD_STEP) } else { (LONGER * WORD_STEP, SHORTER * WORD_STEP) }
+}
+
+/// The way to play the double: rows of a second of the song, the second it goes to, and what begins there (0 sung, 1 a pause, 2
+/// something else). It runs evenly from row to row, from `first` to `last`, the ends of the clip. `amount` is from 0, where
+/// nothing moves, to 1.
+pub fn Words.way(w: Words, amount: f64, first: f64, last: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if !(amount >= 0.0 && amount <= 1.0) || !(first >= w.from && last > first && last <= w.from + (w.shifts.len() - 1).to_f64() * WORD_STEP + 0.02) { return out }
+    let runs = runs_of(w.said)
+    for (from, to, what) in runs {
+        let a = std.f64.max(first, w.from + from.to_f64() * WORD_STEP)
+        let b = std.f64.min(last, w.from + to.to_f64() * WORD_STEP)
+        if b - a < 0.000001 { continue }
+        let points: Vec<(f64, f64)> = [(a + amount * w.shift_at(a), a)]
+        if what != .Pause {
+            // What stays needs no points but its ends.
+            for j in (if what == .Other { to - 1 } else { from })..to {
+                let at = w.from + j.to_f64() * WORD_STEP
+                if at > a + 0.001 && at < b - 0.001 { points.push((at + amount * w.shifts[j], at)) }
+            }
+        }
+        points.push((b + amount * w.shift_at(b), b))
+        let keep = if what == .Sung && points.len() > 2 { simplified(points) } else { points }
+        let kind = match what { .Sung => 0.0, .Pause => 1.0, .Other => 2.0 }
+        // The last of a run is the first of the next.
+        for i in 0..keep.len() - 1 { out.push(keep[i].1); out.push(keep[i].0); out.push(kind) }
+    }
+    if out.is_empty() { return out }
+    out.push(last)
+    out.push(last + amount * w.shift_at(last))
+    out.push(1.0)
+    out
+}
+
+priv fn Words.shift_at(w: Words, at: f64) -> f64 {
+    let place = std.f64.clamp((at - w.from) * WORD_MOMENTS, 0.0, (w.shifts.len() - 1).to_f64())
+    let i = std.num.min(place.to_u64(), w.shifts.len() - 1)
+    let j = std.num.min(i + 1, w.shifts.len() - 1)
+    w.shifts[i] + (w.shifts[j] - w.shifts[i]) * (place - i.to_f64())
+}
