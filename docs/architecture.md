@@ -3503,7 +3503,8 @@ and project files keep the clicks.
 "Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
 `app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
 files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
-or down and writes, with the readers and writers of the import and the export. The page itself decodes what only the browser can read.
+or down and writes, with the readers and writers of the import and the export. With "Hold the peaks" a file whose peaks keep it from its goal goes
+through `master_hold` of `master.wasm`, which is only loaded then. What the new file has no place for comes back as `lost`, for the list. The page itself decodes what only the browser can read.
 A new file is named in the folder so that it replaces nothing. The song has no part in any of this.
 
 ## Finishing a mix
@@ -3516,6 +3517,7 @@ the work at any point. `master_run` is one long call, so the second step cannot 
 master_open(rate: f32, frames: u32) -> u64       stereo, up to 130,000,000 frames; 0 if refused
 master_feed(h, left: [f32], right: [f32]) -> bool    in order, until every declared frame is there
 master_run(h, target: u32, amount: f64) -> bool  once, targets as in effect 148; allocates, takes seconds
+master_hold(h, lufs: f64, ceiling_dbtp: f64) -> f64    in place of master_run: only gain and limiter; by how many dB the highest peak was held, or -1
 master_report(h, mut out: [f64]) -> u32          10 numbers: LUFS, dBTP and reference LUFS before, the same after, goal LUFS, ceiling dBTP, LU missing or -1, 1 if reached
 master_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
 master_close(h) -> bool
