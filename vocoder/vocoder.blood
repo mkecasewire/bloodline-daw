@@ -18,7 +18,7 @@ priv fn Glide.to(mut g: Glide, target: f64, frames: u64) {
     if frames == 0 { g.value = target } else { g.step = (target - g.value) / frames.to_f64() }
 }
 
-@inline
+@inline(always)
 priv fn next(mut g: Glide) -> f32 {
     if g.left > 0 {
         g.left -= 1
@@ -38,18 +38,24 @@ pub struct Device {
     priv fresh: bool = true
     priv fade: u64
     priv left: u64 = 0
-    priv current: Bank
-    priv old: Bank
-    priv pending: Bank
+    priv banks: Vec<Bank>
+    priv cur: u64 = 0
+    priv old: u64 = 1
+    priv pend: u64 = 2
+    priv env_buf: Vec<f32>
 }
 
 /// Create the device and reserve storage for all bank sizes. Accepted rates are 8000–192000 Hz.
 pub fn Device.new(rate: f32) -> Option<Device> {
     if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
     let hz = rate.to_f64()
+    let banks: Vec<Bank> = Vec.with_capacity(3)
+    for _ in 0..3u64 { banks.push(bank()) }
+    let env_buf: Vec<f32> = Vec.with_capacity(2048)
+    for _ in 0..2048u64 { env_buf.push(0.0) }
     let d = Device {
         rate: hz, fade: std.f64.round(0.02 * hz).to_u64()
-        current: bank(), old: bank(), pending: bank()
+        banks: move banks, env_buf: move env_buf
     }
     for i in 0..PARAM_COUNT {
         if param(i) is .Some(p) { d.values[i.to_u64()] = p.default }
@@ -59,9 +65,13 @@ pub fn Device.new(rate: f32) -> Option<Device> {
 }
 
 priv fn Device.exchange(mut d: Device) {
-    transfer(mut d.pending, d.current)
-    std.mem.swap(mut d.old, mut d.current)
-    std.mem.swap(mut d.current, mut d.pending)
+    let pend = d.pend
+    let cur = d.cur
+    let old = d.old
+    transfer_at(mut d.banks, pend, cur)
+    d.cur = pend
+    d.old = cur
+    d.pend = old
     d.left = d.fade
 }
 
@@ -70,9 +80,11 @@ priv fn Device.update(mut d: Device, i: u64) {
     let x = d.values[i]
     if i == 0 {
         let count = x.to_u64()
-        if d.fresh { tune(mut d.current, d.rate, count) } else if count != d.current.count {
+        let cur = d.cur
+        if d.fresh { tune(mut d.banks[cur], d.rate, count) } else if count != d.banks[cur].count {
             // Prepare the newest request now. Do not interrupt a crossfade already in flight.
-            tune(mut d.pending, d.rate, count)
+            let pend = d.pend
+            tune(mut d.banks[pend], d.rate, count)
             if d.left == 0 { d.exchange() }
         }
     } else if i == 6 || i == 7 {
@@ -116,6 +128,7 @@ pub fn Device.reset(mut d: Device) {
 /// No block delay or lookahead.
 pub fn Device.latency(_d: Device) -> u32 { 0 }
 
+@inline
 priv fn Device.saws(mut d: Device) -> f32 {
     let sum: f32 = 0.0
     for i in 0..3u64 {
@@ -128,19 +141,38 @@ priv fn Device.saws(mut d: Device) -> f32 {
     sum * 0.25
 }
 
-@inline
+@inline(always)
 priv fn clean(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
 
-@inline
+@inline(always)
 priv fn feed(x: f32) -> f32 { std.num.clamp(clean(x), -32.0, 32.0) }
 
-@inline
+@inline(always)
 priv fn output(dry: f32, wet: f32, mix: f32, level: f32) -> f32 {
     if mix == 0.0 && level == 1.0 { return dry }
+    if mix == 1.0 && level == 1.0 {
+        if wet.abs() < 1.0e-30 { return 0.0 }
+        return std.num.clamp(wet, -std.f32.MAX, std.f32.MAX)
+    }
     let sum = dry.to_f64() * (1.0 - mix.to_f64()) + wet.to_f64() * mix.to_f64()
     let scaled = sum * level.to_f64()
     if scaled.abs() < 1.0e-30 { return 0.0 }
     std.num.clamp(scaled, -std.f32.MAX.to_f64(), std.f32.MAX.to_f64()).to_f32()
+}
+
+priv fn first_active(left: [f32], right: [f32], voice_l: [f32], voice_r: [f32]) -> u64 {
+    let n = left.len()
+    for i in 0..n {
+        if left[i] != 0.0 || right[i] != 0.0 || voice_l[i] != 0.0 || voice_r[i] != 0.0 {
+            return i
+        }
+    }
+    n
+}
+
+priv fn Device.steady(d: Device) -> bool {
+    d.left == 0 && d.glide[1].left == 0 && d.glide[2].left == 0 && d.glide[3].left == 0
+        && d.glide[4].left == 0 && d.glide[5].left == 0 && d.glide[9].left == 0 && d.glide[10].left == 0
 }
 
 /// Replace stereo carrier audio in place. The two voice channels are read-only.
@@ -150,29 +182,144 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], voice_l:
     if n == 0 || n > MAX_BLOCK || right.len() != n || voice_l.len() != n || voice_r.len() != n { return }
     d.fresh = false
     let hold = d.values[8] == 1.0
+    if d.steady() {
+        let source = d.glide[5].value.to_f32()
+        let sibilance = d.glide[4].value.to_f32()
+        let attack = d.glide[1].value.to_f32()
+        let release = d.glide[2].value.to_f32()
+        let shift = d.glide[3].value.to_f32()
+        let mix = d.glide[9].value.to_f32()
+        let level = d.glide[10].value.to_f32()
+        let cur = d.cur
+        let use_noise = sibilance != 0.0
+        let start: u64 = 0
+        if d.banks[cur].quiet && source == 0.0 {
+            let skip = first_active(left, right, voice_l, voice_r)
+            if skip > 0 {
+                d.banks[cur].age = (d.banks[cur].age + skip) % 64
+                if use_noise {
+                    for _ in 0..skip { let _ = audio.rng_bipolar(mut d.seed) }
+                }
+            }
+            if skip == n { return }
+            start = skip
+        }
+        let (whole, blend, inv_blend) = shift_params(d.banks[cur], shift)
+        d.banks[cur].quiet = false
+        let ext = 1.0 - source
+        let use_saws = source != 0.0
+        let full_wet = mix == 1.0 && level == 1.0
+        if whole >= 0 {
+            let no_shift = whole == 0 && blend == 0.0
+            let xs: [simd<f32, 4>; 64] = [splat(0.0); 64]
+            let noises: [f32; 64] = [0.0; 64]
+            let wet_l: [f32; 64] = [0.0; 64]
+            let wet_r: [f32; 64] = [0.0; 64]
+            let l_in_buf: [f32; 64] = [0.0; 64]
+            let r_in_buf: [f32; 64] = [0.0; 64]
+            let at: u64 = start
+            while at < n {
+                let to_settle = 64 - d.banks[cur].age
+                let len = std.num.min(n - at, std.num.min(CHUNK, to_settle))
+                for t in 0..len {
+                    let i = at + t
+                    let li = clean(left[i])
+                    let ri = clean(right[i])
+                    l_in_buf[t] = li
+                    r_in_buf[t] = ri
+                    let internal = if use_saws { d.saws() * source } else { 0.0 }
+                    xs[t] = std.simd.f32x4.from_array([
+                        std.num.clamp(li, -32.0, 32.0) * ext + internal,
+                        std.num.clamp(ri, -32.0, 32.0) * ext + internal,
+                        feed(voice_l[i]), feed(voice_r[i]),
+                    ])
+                    noises[t] = if use_noise { audio.rng_bipolar(mut d.seed) * sibilance } else { 0.0 }
+                }
+                if no_shift {
+                    speak_chunk_noshift(mut d.banks[cur], xs[0..len], noises[0..len], len,
+                        mut wet_l[0..len], mut wet_r[0..len], attack, release, hold)
+                } else {
+                    speak_chunk_pos(mut d.banks[cur], xs[0..len], noises[0..len], len,
+                        mut wet_l[0..len], mut wet_r[0..len], mut d.env_buf[0..], attack, release,
+                        whole, blend, inv_blend, hold)
+                }
+                if full_wet {
+                    for t in 0..len {
+                        let i = at + t
+                        let w0 = wet_l[t]
+                        let w1 = wet_r[t]
+                        left[i] = if w0.abs() < 1.0e-30 { 0.0 } else { std.num.clamp(w0, -std.f32.MAX, std.f32.MAX) }
+                        right[i] = if w1.abs() < 1.0e-30 { 0.0 } else { std.num.clamp(w1, -std.f32.MAX, std.f32.MAX) }
+                    }
+                } else {
+                    for t in 0..len {
+                        let i = at + t
+                        left[i] = output(l_in_buf[t], wet_l[t], mix, level)
+                        right[i] = output(r_in_buf[t], wet_r[t], mix, level)
+                    }
+                }
+                at += len
+            }
+            return
+        }
+        for i in start..n {
+            let l_in = clean(left[i])
+            let r_in = clean(right[i])
+            let internal = if use_saws { d.saws() * source } else { 0.0 }
+            let x = std.simd.f32x4.from_array([
+                std.num.clamp(l_in, -32.0, 32.0) * ext + internal,
+                std.num.clamp(r_in, -32.0, 32.0) * ext + internal,
+                feed(voice_l[i]), feed(voice_r[i]),
+            ])
+            let noise = if use_noise { audio.rng_bipolar(mut d.seed) * sibilance } else { 0.0 }
+            let wet = speak_with_shift(mut d.banks[cur], x, noise, attack, release, whole, blend, inv_blend, hold)
+            let w0 = std.simd.f32x4.lane(wet, 0)
+            let w1 = std.simd.f32x4.lane(wet, 1)
+            if full_wet {
+                left[i] = if w0.abs() < 1.0e-30 { 0.0 } else { std.num.clamp(w0, -std.f32.MAX, std.f32.MAX) }
+                right[i] = if w1.abs() < 1.0e-30 { 0.0 } else { std.num.clamp(w1, -std.f32.MAX, std.f32.MAX) }
+            } else {
+                left[i] = output(l_in, w0, mix, level)
+                right[i] = output(r_in, w1, mix, level)
+            }
+        }
+        return
+    }
+    let cur = d.cur
+    let old = d.old
+    d.banks[cur].quiet = false
+    d.banks[old].quiet = false
     for i in 0..n {
         let source = next(mut d.glide[5])
-        let internal = d.saws() * source
+        let internal = if source != 0.0 { d.saws() * source } else { 0.0 }
+        let l_in = clean(left[i])
+        let r_in = clean(right[i])
         let x = std.simd.f32x4.from_array([
-            feed(left[i]) * (1.0 - source) + internal,
-            feed(right[i]) * (1.0 - source) + internal,
+            std.num.clamp(l_in, -32.0, 32.0) * (1.0 - source) + internal,
+            std.num.clamp(r_in, -32.0, 32.0) * (1.0 - source) + internal,
             feed(voice_l[i]), feed(voice_r[i]),
         ])
-        let noise = audio.rng_bipolar(mut d.seed) * next(mut d.glide[4])
+        let sibilance = next(mut d.glide[4])
+        let noise = if sibilance != 0.0 { audio.rng_bipolar(mut d.seed) * sibilance } else { 0.0 }
         let attack = next(mut d.glide[1])
         let release = next(mut d.glide[2])
         let shift = next(mut d.glide[3])
-        let wet = speak(mut d.current, x, noise, attack, release, shift, hold)
+        let wet = speak(mut d.banks[cur], x, noise, attack, release, shift, hold)
         if d.left > 0 {
             d.left -= 1
-            let prior = speak(mut d.old, x, noise, attack, release, shift, hold)
+            let prior = speak(mut d.banks[old], x, noise, attack, release, shift, hold)
             wet += splat(d.left.to_f32() / d.fade.to_f32()) * (prior - wet)
-            if d.left == 0 && d.current.count != d.values[0].to_u64() { d.exchange() }
+            if d.left == 0 && d.banks[cur].count != d.values[0].to_u64() {
+                d.exchange()
+                cur = d.cur
+                old = d.old
+            }
         }
-        let stereo = std.simd.f32x4.to_array(wet)
+        let w0 = std.simd.f32x4.lane(wet, 0)
+        let w1 = std.simd.f32x4.lane(wet, 1)
         let mix = next(mut d.glide[9])
         let level = next(mut d.glide[10])
-        left[i] = output(clean(left[i]), stereo[0], mix, level)
-        right[i] = output(clean(right[i]), stereo[1], mix, level)
+        left[i] = output(l_in, w0, mix, level)
+        right[i] = output(r_in, w1, mix, level)
     }
 }

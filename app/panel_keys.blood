@@ -38,7 +38,7 @@ pub fn Model.panel_keys_h(m: Model) -> f64 {
 }
 
 priv fn Model.panel_keys_fit(m: Model) -> bool {
-    m.h - LANES_Y - ROW_H - MAIN_H - m.status_h() - m.macros_h() >= m.normal_dock() + PANEL_KEYS_H
+    m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h() - m.macros_h() >= m.normal_dock() + PANEL_KEYS_H
 }
 
 /// Handles a message of the keys.
@@ -70,7 +70,7 @@ pub fn Model.panel_track(m: Model) -> Option<view session.Track> {
 priv fn Model.first_key(m: Model) -> i32 {
     let first: i32 = 48
     if m.panel_track() is .Some(t) && t.instrument is .Some(x) {
-        if x.kind == catalog.DRUMS { first = 36 }
+        if catalog.is_drums(x.kind) { first = 36 }
         if x.kind == catalog.SAMPLED && zone_ends(x) is .Some((low, high)) && (high < 48 || low > 72) { first = low / 12 * 12 }
     }
     std.num.clamp(first + 12 * m.panel_keys.shift, 0, 96)
@@ -78,8 +78,8 @@ priv fn Model.first_key(m: Model) -> i32 {
 
 // Which keys make a sound. All do, except on drums and on a file that leaves some out.
 priv fn sounds(x: session.Device) -> [bool; 128] {
-    let out = [x.kind != catalog.DRUMS && x.kind != catalog.SAMPLED; 128]
-    if x.kind == catalog.DRUMS { for i in 36..52u64 { out[i] = true } }
+    let out = [!catalog.is_drums(x.kind) && x.kind != catalog.SAMPLED; 128]
+    if catalog.is_drums(x.kind) { for i in 36..52u64 { out[i] = true } }
     if x.kind == catalog.SAMPLED {
         for z in zone_boxes(x) { for i in z.0..z.1 + 1 { out[i.to_u64()] = true } }
         // These choose how the others play.
@@ -150,8 +150,10 @@ pub fn Model.sounding_keys(m: Model) -> [bool; 128] {
 
 // Drawing
 
-/// The switch for the keys, beside **Close**.
-priv fn panel_keys_button(mut v: ui.View<Msg>, m: Model) {
+/// The switch for the keys, where the row above an instrument has room. The command search always has it, and the keys can be hidden beside them.
+priv fn panel_keys_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    // Two buttons and a sentence stand there too while there are two versions of the settings.
+    if m.w < if m.song.compared(d.device).0 { 1380.0 } else { 1120.0 } { return }
     let on = m.panel_keys.on
     button(mut v, "keys", "Keyboard", if on { .On } else { .Plain }, 72.0, 23.0, false, Msg.PanelKeys { msg: .Toggle })
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on && !m.panel_keys_fit() { "The window is too low for the keys." } else { "Two octaves of keys below the instrument" })
@@ -168,12 +170,14 @@ priv fn draw_panel_keys(mut v: ui.View<Msg>, m: Model) {
         v.stack("side", ui.Box { w: px(FILES_W), h: .Fill, style: side }) { mut v =>
             block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
             block(mut v, FILES_W - 1.0, 0.0, 1.0, PANEL_KEYS_H, rgb(RULE))
-            write(mut v, "${pitch_text(first)} to ${pitch_text(first + LAST_KEY)}", 10.0, 21.0, 74.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-            v.row("octaves", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: 86.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                button(mut v, "down", "Lower", if first > 0 { .Plain } else { .Off }, 52.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: false } })
+            write(mut v, "${pitch_text(first)} to ${pitch_text(first + LAST_KEY)}", 10.0, 21.0, 56.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            v.row("octaves", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { left: 68.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "down", "Lower", if first > 0 { .Plain } else { .Off }, 40.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: false } })
                 v.describe(0, "The keys an octave lower")
-                button(mut v, "up", "Higher", if first < 96 { .Plain } else { .Off }, 52.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: true } })
+                button(mut v, "up", "Higher", if first < 96 { .Plain } else { .Off }, 44.0, 23.0, false, Msg.PanelKeys { msg: .Octave { up: true } })
                 v.describe(0, "The keys an octave higher")
+                button(mut v, "hide", "Hide", .Plain, 36.0, 23.0, false, Msg.PanelKeys { msg: .Toggle })
+                v.describe(0, "Hides the keys")
             }
         }
         v.stack("piano", ui.Box { w: .Fill, h: .Fill }) { mut v =>

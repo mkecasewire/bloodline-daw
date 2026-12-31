@@ -309,17 +309,19 @@ priv fn tremolo_line(depth: f64, rate: f64) -> Vec<f64> {
 // SF2 and SFZ instruments
 
 @derive(Copy)
-priv enum SampledPart { Zones, Styles { first: u64, count: u64 }, Sliders, Sound }
+priv enum SampledPart { Zones, Styles { first: u64, count: u64 }, Sliders { first: u64, count: u64 }, Sound }
 
-priv const ZONES_W: f64 = 260.0
+priv const ZONE_MAP_W: f64 = 260.0
 priv const STYLE_W: f64 = 128.0
 priv const STYLE_H: f64 = 27.0
 priv const SLIDER_W: f64 = 84.0
+// Sliders beside each other in one section, in two rows.
+priv const MOST_SLIDERS: u64 = 8
 
 // What the panel shows of a file. More styles than fit below each other go on beside them.
 priv fn sampled_parts(m: Model, x: session.Device) -> Vec<(SampledPart, str, f64)> {
     let c = multisample.choices_of(x.zones())
-    let out: Vec<(SampledPart, str, f64)> = [(.Zones, "Zones", section_w(ZONES_W))]
+    let out: Vec<(SampledPart, str, f64)> = [(.Zones, "Zones", section_w(ZONE_MAP_W))]
     let rows = std.num.max(1, std.f64.floor((m.section_room() + 4.0) / STYLE_H).to_u64())
     let first: u64 = 0
     while first < c.styles.len() {
@@ -327,12 +329,17 @@ priv fn sampled_parts(m: Model, x: session.Device) -> Vec<(SampledPart, str, f64
         out.push((.Styles { first, count }, "Playing style", section_w(STYLE_W * rows_of(count, rows).to_f64())))
         first += count
     }
-    if !c.sliders.is_empty() { out.push((.Sliders, "File's sliders", section_w(SLIDER_W * rows_of(c.sliders.len(), 2).to_f64()))) }
+    first = 0
+    while first < c.sliders.len() {
+        let count = std.num.min(MOST_SLIDERS, c.sliders.len() - first)
+        out.push((.Sliders { first, count }, "File's sliders", section_w(SLIDER_W * rows_of(count, 2).to_f64())))
+        first += count
+    }
     out.push((.Sound, "Sound", section_w(2.0 * SLIDER_W)))
     // The picture of the zones takes what the first page has left.
     let room = m.w - FILES_W - 24.0
     for i in 1..out.len() { room -= out[i].2 + 8.0 }
-    out[0].2 = std.f64.clamp(room, section_w(ZONES_W), section_w(640.0))
+    out[0].2 = std.f64.clamp(room, section_w(ZONE_MAP_W), section_w(640.0))
     out
 }
 
@@ -345,8 +352,8 @@ priv fn draw_zones(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         match parts[i].0 {
             .Zones => zone_map(mut v, m, x, parts[i].2 - section_w(0.0), std.f64.min(260.0, m.section_room()))
             .Styles { first, count } => style_buttons(mut v, m, x, first, count)
-            .Sliders => {
-                let sliders = [(catalog.SAMPLED_SLIDER + k.to_u32(), slider_name(x, catalog.SAMPLED_SLIDER + k.to_u32()) ?? "Slider ${k + 1}") for k in 0..multisample.choices_of(x.zones()).sliders.len()]
+            .Sliders { first, count } => {
+                let sliders = [(catalog.SAMPLED_SLIDER + k.to_u32(), slider_name(x, catalog.SAMPLED_SLIDER + k.to_u32()) ?? "Slider ${k + 1}") for k in first..first + count]
                 let half = rows_of(sliders.len(), 2)
                 knob_row(mut v, m, x, sliders[..half], SLIDER_W)
                 if sliders.len() > half { knob_row(mut v, m, x, sliders[half..], SLIDER_W) }
@@ -442,15 +449,4 @@ priv fn zone_map(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f6
         let on = m.sounding_keys()
         for pitch in first..last { if on[pitch.to_u64()] { block(mut v, zone_x(first, each, pitch), top + 1.0, std.f64.max(2.0, zone_x(first, each, pitch + 1) - zone_x(first, each, pitch)), MAP_KEYS_H - 2.0, rgb(ON)) } }
     }
-}
-
-// The buttons that turn the pages of a panel.
-priv fn zone_pages(mut v: ui.View<Msg>, d: Dock, pages: u64) {
-    if pages < 2 { return }
-    let page = std.num.min(d.page.to_u64(), pages - 1)
-    button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
-    v.stack("page", ui.Box { w: px(40.0), h: px(20.0) }) { mut v =>
-        write(mut v, "${page + 1} / $pages", 0.0, 3.0, 40.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
-    }
-    button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
 }

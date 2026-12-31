@@ -25,12 +25,12 @@ priv fn one_step(mut r: Rig, before: str) {
     r.key(CTRL, 122.0)
 }
 
-priv fn middle(b: (f64, f64, f64, f64)) -> (f64, f64) { (b.0 + b.2 / 2.0, b.1 + 35.0) }
+priv fn knob_middle(b: (f64, f64, f64, f64)) -> (f64, f64) { (b.0 + b.2 / 2.0, b.1 + 35.0) }
 
 test "a knob turns with the pointer, the wheel and the keys, each as one undo step" {
     let r = strings_rig()
     let before = r.m.song.save()
-    let (x, y) = middle(r.control("Hardness"))
+    let (x, y) = knob_middle(r.control("Hardness"))
     r.drag(0, (x, y), (x, y - 32.0))
     assert turned_to(r, 1) == 0.8
     one_step(mut r, before)
@@ -59,14 +59,14 @@ test "a knob turns with the pointer, the wheel and the keys, each as one undo st
 
 test "a double click on a knob resets it, and a click on its number types one" {
     let r = strings_rig()
-    let (x, y) = middle(r.control("Ring"))
+    let (x, y) = knob_middle(r.control("Ring"))
     r.drag(0, (x, y - 30.0), (x, y - 60.0))
     assert turned_to(r, 5) > 3.0
     let before = r.m.song.save()
     r.twice((x, y - 30.0))
     assert turned_to(r, 5) == 3.0
     one_step(mut r, before)
-    let (kx, ky) = middle(r.control("Body"))
+    let (kx, ky) = knob_middle(r.control("Body"))
     r.click(0, kx, ky + 27.0)
     assert r.m.edit is .Some(e) && e.focused && e.what is .Turned { index: 9, .. }
     r.type_part("0.25")
@@ -131,7 +131,7 @@ test "a knob with a lane shows where it is, refuses the hand and says why" {
     r.redraw()
     assert r.has_control_value("Hardness", "\u{1}slider\u{1}25\u{1}0.25")
     let before = r.m.song.save()
-    let (x, y) = middle(r.control("Hardness"))
+    let (x, y) = knob_middle(r.control("Hardness"))
     r.drag(0, (x, y), (x, y - 32.0))
     assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
     // The menu of the slider comes along.
@@ -253,4 +253,20 @@ test "the host keeps the height of the instrument panel" {
     assert app_instrument_height(h, -1.0) == 0.0 && app_instrument_height(h, 340.0) == 340.0
     assert app_instrument_height(h, -1.0) == 340.0 && app_instrument_height(h, 1.0e30) == 340.0 && app_instrument_height(0, 1.0) < 0.0
     assert app_instrument_height(h, std.f64.NAN) == 340.0
+}
+
+test "the curve of an envelope goes through its points, and falls fast at first unless the instrument falls evenly" {
+    let line = [(10.0f64, 90.0f64), (30.0, 10.0), (70.0, 50.0), (100.0, 50.0), (140.0, 90.0)]
+    for straight in [false, true] {
+        for (x, y) in line { assert std.f64.abs(envelope_height(line, straight, x) - y) < 1e-6 }
+        let curve = envelope_curve(line, straight)
+        for p in line { assert curve.contains(p) }
+        for i in 1..curve.len() { assert curve[i].0 >= curve[i - 1].0 }
+        // Halfway, the straight fall is halfway down.
+        let (decay, release) = (envelope_height(line, straight, 50.0), envelope_height(line, straight, 120.0))
+        assert if straight { decay == 30.0 && release == 70.0 } else { decay > 40.0 && release > 80.0 }
+    }
+    // Times of nothing leave steps, not gaps.
+    let steps = [(10.0f64, 90.0f64), (10.0, 10.0), (10.0, 50.0), (50.0, 50.0), (50.0, 90.0)]
+    assert envelope_height(steps, false, 30.0) == 50.0 && envelope_curve(steps, false).len() == 5
 }

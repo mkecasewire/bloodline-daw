@@ -267,3 +267,22 @@ test "many styles go on over columns and pages, and none is left out" {
     }
     assert found == 40
 }
+
+test "thirty sliders of a file are all there, by their names" {
+    let text = "[{\"path\":\"b.sfz\",\"text\":\"<control>"
+    for i in 20..50u64 { text.push(" label_cc$i=Name$i") }
+    text.push(" <global> sample=low.wav lokey=36")
+    for i in 20..50u64 { text.push(" cutoff_oncc$i=100") }
+    text.push("\\n<region> cutoff=900\"}]")
+    let r = file_rig(1024.0, 640.0, text)
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let count = multisample.choices_of(x.zones()).sliders.len()
+    let found = 0u64
+    for page in 0..r.m.section_count(sampled_sections(r.m, x)) {
+        instrument_command(mut r.m, .Page { page })
+        r.redraw()
+        for i in 20..50u64 { if r.controls("Name$i").len() == 1 { found += 1 } }
+    }
+    assert count > 8 && found == count
+}

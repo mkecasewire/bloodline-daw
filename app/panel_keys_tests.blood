@@ -85,6 +85,9 @@ test "the keys take 56 pixels below every instrument, and no view loses height t
         assert r.m.section_room() == room && r.m.editor_h() == high
         r.press_button("Keyboard")
         assert r.m.dock_h() == all
+        r.press_button("Keyboard")
+        r.press_button("Hide")
+        assert r.m.dock_h() == all
         // The effects have none.
         r.press_button("Keyboard")
         r.press_button("Effects")

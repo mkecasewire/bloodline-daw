@@ -369,7 +369,7 @@ export function shortcutCode(e, shortcuts) {
 // In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 // Held down, these go on; other shortcuts act once.
-const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 45, 44, 46, 122, 121])
+const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 // Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
 // after U+0001 (app/access.blood): `slider`, percent and text, or `clip`.
@@ -1268,20 +1268,26 @@ export async function start(opts = {}) {
       }
     }
     // Bloodline: fingers and pens. The app says what is where, touch.js what the fingers mean.
-    const gesture = gestures()
+    const controlsAt = ({ x, y }) => lastFrame?.controls.filter(({ rect: [left, top, w, h] }) => x >= left && x < left + w && y >= top && y < top + h) ?? []
+    const gesture = gestures((a, b) => {
+      const ids = controlsAt(a).map(c => c.id)
+      return controlsAt(b).some(c => !ids.includes(c.id))
+    })
     let using = 'mouse', holding = 0
+    // Whether a finger or a pen holds something. Until it lets go, nothing else moves the pointer of the app.
+    let held = false
     const at = e => {
       const pt = readPoint(e)
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
     }
     const tell = (type, x, y) => {
-      using = type
-      return ui.exports.app_pointer(ui.handle, type === 'touch' ? 1 : type === 'pen' ? 2 : 0, x, y)
+      using = type === 'lifted' ? 'touch' : type
+      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
       if (zone === ZONE.press) return zone
-      const slider = lastFrame?.controls.find(c => c.value?.startsWith('\u0001slider') && x >= c.rect[0] && x < c.rect[0] + c.rect[2] && y >= c.rect[1] && y < c.rect[1] + c.rect[3])
+      const slider = controlsAt({ x, y }).find(c => c.value?.startsWith('\u0001slider'))
       return !slider ? zone : slider.rect[2] >= slider.rect[3] ? ZONE.sideways : ZONE.upright
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
@@ -1311,6 +1317,8 @@ export async function start(opts = {}) {
       for (const [name, x, y, a, b] of actions) {
         if (tornDown || ui.dead) return
         const [px, py] = [Math.round(x * 16), Math.round(y * 16)]
+        if (name === 'down') held = true
+        else if (name === 'up' || name === 'cancel') held = false
         const mods = name === 'cancel' ? 0 : modBits(e) | ui.exports.app_held(ui.handle)
         if (name === 'down') {
           focusSurface(send(ev.down, mods | (e.button === 2 ? 1 << 16 : 0), px, py), e.target)
@@ -1336,17 +1344,20 @@ export async function start(opts = {}) {
       if (!pt) return true
       const pen = e.pointerType === 'pen'
       const event = { type, id: e.pointerId, ...pt, t: e.timeStamp, pen, wide: Math.max(e.width || 0, e.height || 0) }
-      if (type === 'down') {
+      // Another finger or a palm beside one that holds something says nothing about the pointer in use.
+      if (type === 'down' && (pen || !held)) {
         stopGlide()
-        if (pen) tell('pen', pt.x, pt.y)
-        event.zone = pen ? ZONE.hold : zoneAt(pt.x, pt.y)
+        event.zone = pen ? tell('pen', pt.x, pt.y) : zoneAt(pt.x, pt.y)
         clearTimeout(holding)
         holding = setTimeout(() => act(gesture({ type: 'time', t: e.timeStamp + HOLD_MS + 1 }), e), HOLD_MS)
         try { surface.setPointerCapture(e.pointerId) } catch {}
       }
       act(gesture(event), e)
       // Nothing stays lit where the finger was.
-      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !tornDown) send(ev.move, 0, -16, -16)
+      if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown && !ui.dead) {
+        tell('lifted', pt.x, pt.y)
+        send(ev.move, 0, -16, -16)
+      }
       return true
     }
     // Safari zooms the page although the surface forbids it.
@@ -1402,6 +1413,7 @@ export async function start(opts = {}) {
       // Bloodline: a pen that is only near moves the pointer as the mouse does.
       if (isTouch(e) && (e.pointerType === 'touch' || e.buttons)) { touched('move', e); return }
       if (e.pointerType === 'pen') gesture({ type: 'move', id: -1, x: 0, y: 0, t: e.timeStamp, pen: true })
+      if (held) return
       if (using !== (isTouch(e) ? e.pointerType : 'mouse') && at(e)) tell(isTouch(e) ? e.pointerType : 'mouse', at(e).x, at(e).y)
       if (!e.isPrimary || (pointer !== null && e.pointerId !== pointer)) return
       // Bloodline: one step per animation frame.
@@ -1411,7 +1423,7 @@ export async function start(opts = {}) {
       nextFrame()
     })
     listen(surface, 'pointerup', e => { if (!touched('up', e)) onPointerUp(e) })
-    listen(surface, 'pointerleave', () => { if (pointer === null) send(ev.move, 0, -16, -16) })
+    listen(surface, 'pointerleave', () => { if (pointer === null && !held) send(ev.move, 0, -16, -16) })
     listen(surface, 'lostpointercapture', onPointerCancel)
     listen(surface, 'pointercancel', e => { if (!touched('cancel', e)) onPointerCancel(e) })
     listen(surface, 'wheel', e => {
@@ -1501,7 +1513,7 @@ export async function start(opts = {}) {
         syncKeyMode()
       }
     })
-    listen(window, 'blur', () => { releasePointer(); gesture({ type: 'cancel' }); clearTimeout(holding); stopGlide(); send(ev.cancel) })
+    listen(window, 'blur', () => { releasePointer(); gesture({ type: 'cancel' }); held = false; clearTimeout(holding); stopGlide(); send(ev.cancel) })
     observer = new ResizeObserver(resize)
     observer.observe(surface)
     listen(window, 'resize', resize)
