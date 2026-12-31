@@ -62,11 +62,19 @@ test "MuseScore: drums, transposed parts, octave lines, bar repeats and a second
     let clarinet = muse_part("Clarinet", "<transposeDiatonic>-1</transposeDiatonic><transposeChromatic>-2</transposeChromatic>")
     let m = music(muse_score(clarinet, [muse_measure("", ["<KeySig><accidental>2</accidental></KeySig><Harmony><root>16</root></Harmony>${muse_notes("60 whole")}"])]))?
     assert shown(m, 0) == "0+4:60" && m.song.keys[0].sharps == 0 && named(m) == "0+4:C"
-    let line = "${muse_measure("", ["${muse_line("Ottava", "<subtype>8va</subtype>", 0)}${muse_notes("60 half")}${muse_end("Ottava")}${muse_notes("62 half")}"])}${muse_measure("", ["<MeasureRepeat><subtype>1</subtype><durationType>measure</durationType><duration>4/4</duration></MeasureRepeat>"])}"
-    assert shown(muse_music(line)?, 0) == "0+2:72 2+2:62 4+2:72 6+2:62"
+    let line = "${muse_measure("", ["${muse_line("Ottava", "<subtype>8va</subtype>", 0)}${muse_notes("60 half")}${muse_end("Ottava")}${muse_notes("62 half")}"])}${muse_measure("", ["<Tempo><tempo>1.5</tempo></Tempo><Harmony><root>15</root></Harmony><MeasureRepeat><subtype>1</subtype><durationType>measure</durationType><duration>4/4</duration></MeasureRepeat>"])}"
+    let again = muse_music(line)?
+    assert shown(again, 0) == "0+2:72 2+2:62 4+2:72 6+2:62" && again.song.tempos == [midi.Tempo { beat: 4.0, bpm: 90.0 }] && named(again) == "4+4:G"
     let piano = "<Part><Staff/><Staff/><Staff><linkedTo>1</linkedTo></Staff><trackName>Piano</trackName><Instrument/></Part>"
     let own = music(muse_score(piano, [muse_measure("", [muse_notes("72 whole")]), muse_measure("", ["<location><fractions>1/2</fractions></location>${muse_notes("48 half")}"]), muse_measure("", [muse_notes("72 whole")])]))?
     assert shown(own, 0) == "0+4:72 2+2:48" && own.parts.len() == 1
+}
+
+test "MuseScore: notes that are set not to play stay silent and keep their time" {
+    let mixed = "<Chord><durationType>quarter</durationType><Note><pitch>60</pitch></Note><Note><play>0</play><pitch>64</pitch></Note></Chord>"
+    let silent = "<Chord><durationType>quarter</durationType><Note><play>0</play><pitch>65</pitch></Note></Chord>"
+    let m = muse_music(muse_measure("", ["$mixed$silent${muse_notes("67 half")}"]))?
+    assert shown(m, 0) == "0+1:60 2+2:67" && m.left_out == ["2 notes set not to play"]
 }
 
 test "old and damaged files of MuseScore are refused" {

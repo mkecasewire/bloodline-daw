@@ -30,7 +30,7 @@ priv fn MuseSpan.has(s: MuseSpan, bar: u64, at: f64) -> bool {
 // The place in a voice, and how much shorter the tuplets around it make a note.
 priv struct MuseClock { at: f64 = 0.0, tuplets: Vec<f64> = [] }
 
-priv struct MuseWriter { out: str = "", instruments: u64 = 0, copies: u64 = 0 }
+priv struct MuseWriter { out: str = "", instruments: u64 = 0, copies: u64 = 0, silent: u64 = 0 }
 
 priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
 
@@ -128,6 +128,7 @@ fn musescore_text(d: Doc, root: u32, mut more: Vec<str>) -> str fails { Refused 
     w.out.push("</score-partwise>")
     if w.instruments > 0 { more.push("${w.instruments} ${if w.instruments == 1 { "change" } else { "changes" }} of instrument") }
     if w.copies > 0 { more.push("${w.copies} ${if w.copies == 1 { "sign" } else { "signs" }} that repeat several bars") }
+    if w.silent > 0 { more.push("${w.silent} ${if w.silent == 1 { "note" } else { "notes" }} set not to play") }
     w.out
 }
 
@@ -240,7 +241,8 @@ priv fn muse_bar(d: Doc, p: MusePart, first: bool, i: u64, endings: [(u64, u64, 
         // A sign can say to play the bar before once more.
         let from = i
         while from > 0 && repeats_last(d, s.bars[from]) { from -= 1 }
-        for v in d.all(s.bars[from], "voice") { muse_voice(d, p, s, from, v, from != i, mut w) }
+        for v in d.all(s.bars[from], "voice") { muse_voice(d, p, s, from, v, if from == i { .All } else { .Notes }, mut w) }
+        if from != i { for v in d.all(s.bars[i], "voice") { muse_voice(d, p, s, i, v, .Signs, mut w) } }
     }
     if first { for (_, to, rounds) in endings { if to == i { w.out.push("<barline><ending type=\"stop\" number=\"${escaped(rounds)}\"/></barline>") } } }
     if d.has(bar, "endRepeat") { w.out.push("<barline><repeat direction=\"backward\" times=\"${d.num(bar, "endRepeat") ?? 2.0}\"/></barline>") }
@@ -258,8 +260,12 @@ priv fn repeats_last(d: Doc, bar: u32) -> bool {
 
 priv fn muse_words(text: str) -> str { "<direction><direction-type><words>${escaped(text)}</words></direction-type></direction>" }
 
-// One voice of a bar, and back to where the bar begins. `again` plays its notes only.
-priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, again: bool, mut w: MuseWriter) {
+// What of a voice to write. A bar that repeats the last one has the notes of that and signs of its own.
+@derive(Copy, Eq)
+priv enum MuseShare { All, Notes, Signs }
+
+// One voice of a bar, and back to where the bar begins.
+priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, share: MuseShare, mut w: MuseWriter) {
     let k = MuseClock {}
     // Notes that hurry after a chord wait for it, and a fermata stands before its note.
     let late = ""
@@ -268,19 +274,19 @@ priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, agai
     while c != 0 {
         let at = k.at
         let length = k.step(d, c)
-        if d.is(c, "Chord") {
-            let notes = muse_chord(d, p, s, c, bar, at, length, held, !k.tuplets.is_empty())
+        if share != .Signs && d.is(c, "Chord") {
+            let notes = muse_chord(d, p, s, c, bar, at, length, held, !k.tuplets.is_empty(), mut w.silent)
             if is_late_grace(d, c) { late.push(notes) } else {
                 w.out.push(notes)
                 if length > 0.0 { w.out.push(late); late = ""; held = false }
             }
-        } else if d.is(c, "Rest") {
+        } else if share != .Signs && d.is(c, "Rest") {
             w.out.push("<note><rest/><duration>$length</duration>${if held { "<notations><fermata/></notations>" } else { "" }}</note>")
             held = false
         } else if k.at > at { w.out.push("<forward><duration>${k.at - at}</duration></forward>") }
         else if k.at < at { w.out.push("<backup><duration>${at - k.at}</duration></backup>") }
-        else if !again { muse_sign(d, p, c, mut held, mut w) }
-        if d.is(c, "MeasureRepeat") && !again { w.copies += 1 }
+        else if share != .Notes { muse_sign(d, p, c, mut held, mut w) }
+        if d.is(c, "MeasureRepeat") && share == .All { w.copies += 1 }
         c = d.next(c)
     }
     if held { w.out.push("<barline><fermata/></barline>") }
@@ -345,7 +351,7 @@ priv fn muse_sign(d: Doc, p: MusePart, c: u32, mut held: bool, mut w: MuseWriter
 }
 
 // A chord with all that belongs to it.
-priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64, length: f64, held: bool, tuplet: bool) -> str {
+priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64, length: f64, held: bool, tuplet: bool, mut silent: u64) -> str {
     let early = is_early_grace(d, c)
     let grace = early || is_late_grace(d, c)
     if !grace && length <= 0.0 { return "" }
@@ -373,11 +379,17 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
     let rolled = if roll == 0 { "" } else {
         match d.text(roll, "subtype") { "3" => "", "2" | "5" => "<arpeggiate direction=\"down\"/>", _ => "<arpeggiate/>" }
     }
+    let sung = ""
+    for x in d.all(c, "Lyrics") {
+        let verse = std.f64.clamp(d.num(x, "no") ?? 0.0, 0.0, 99.0).to_u64() + 1
+        sung.push("<lyric number=\"$verse\"><syllabic>${escaped(d.text(x, "syllabic"))}</syllabic><text>${escaped(muse_text(d, d.find(x, "text")))}</text></lyric>")
+    }
     let out = ""
     let index: u64 = 0
     for n in d.all(c, "Note") {
         let height = d.num(n, "pitch") ?? -1.0
         if height < 0.0 || height > 127.0 { continue }
+        if d.text(n, "play") == "0" { silent += 1; continue }
         let pitch = height.to_i32()
         let loud = if d.text(n, "veloType") == "user" && d.num(n, "velocity") is .Some(x) { " dynamics=\"${x / 0.9}\"" } else { "" }
         out.push("<note$loud>${if index > 0 { "<chord/>" } else { "" }}${if grace { "<grace/>" } else { "<duration>$length</duration>" }}")
@@ -393,17 +405,12 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
         if tuplet { out.push("<time-modification/>") }
         let own = if index == 0 { "${if signs.is_empty() { "" } else { "<ornaments>$signs</ornaments>" }}${if held && !grace { "<fermata/>" } else { "" }}" } else { "" }
         out.push("<notations>$own$rolled$slides${if shape.is_empty() { "" } else { "<articulations>$shape</articulations>" }}</notations>")
-        if index == 0 {
-            for x in d.all(c, "Lyrics") {
-                let verse = std.f64.clamp(d.num(x, "no") ?? 0.0, 0.0, 99.0).to_u64() + 1
-                out.push("<lyric number=\"$verse\"><syllabic>${escaped(d.text(x, "syllabic"))}</syllabic><text>${escaped(muse_text(d, d.find(x, "text")))}</text></lyric>")
-            }
-        }
+        if index == 0 { out.push(sung) }
         out.push("</note>")
         index += 1
     }
     // Without a note that can be played, the time still passes.
-    if index == 0 && !grace { out.push("<forward><duration>$length</duration></forward>") }
+    if index == 0 && !grace { out.push("<note><rest/><duration>$length</duration>${if held { "<notations><fermata/></notations>" } else { "" }}$sung</note>") }
     out
 }
 

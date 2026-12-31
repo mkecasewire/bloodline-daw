@@ -208,7 +208,7 @@ click **Import**, or **Cancel** to leave the song as it is.
   lyrics go to the notes beside the song.
 
 Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
-repeats several bars at once, stay out.
+repeats several bars at once, stay out, and so do notes that are set not to play.
 
 Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
