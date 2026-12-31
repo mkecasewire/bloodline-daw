@@ -1,0 +1,108 @@
+/// Lets each kind of effect and instrument of a song run once on the side while nothing sounds. A browser prepares a function
+/// when it first runs, which would otherwise all fall into the first block after Play.
+namespace engine
+
+/// Long enough for effects that work in slices of a few thousand frames, in steps that fit into a block.
+priv const WARM_FRAMES: u64 = 4096
+priv const WARM_STEP: u64 = 256
+/// How many different keys an instrument plays, each a sound of its own on a drum kit.
+priv const WARM_KEYS: u64 = 8
+
+/// How many times the room of its words a plan takes while the one before it still sounds.
+priv const PLAN_COPIES: u64 = 3
+
+/// A copy of one device of the plan, thrown away afterwards.
+priv struct Warming {
+    /// One of the two has one.
+    devices: Vec<fx.Device> = []
+    players: Vec<Player> = []
+    notes: Vec<Note> = []
+    keyed: bool = false
+    bpm: f64
+    done: u64 = 0
+}
+
+// The first keys of the track, each held for the first half. A track that only has cells plays two usual ones.
+priv fn warm_notes(plan: Plan, track: u64) -> Vec<Note> {
+    let held = WARM_FRAMES / 2
+    let out: Vec<Note> = []
+    for n in plan.notes[plan.note_rows[track]..plan.note_rows[track + 1]] {
+        if out.len() == WARM_KEYS { break }
+        if !out.any({ x => x.pitch == n.pitch }) { out.push(Note { start: 0, end: held, reach: held, pitch: n.pitch, velocity: 0.8, odds: n.pitch.to_u64() }) }
+    }
+    if out.is_empty() { for pitch in [36u32, 60] { out.push(Note { start: 0, end: held, reach: held, pitch, velocity: 0.8, odds: pitch.to_u64() }) } }
+    out
+}
+
+// Whether an instrument has recordings, but none of them is here yet.
+priv fn waits_for_recordings(p: Player, pool: [Sample]) -> bool {
+    p.samples.any({ id => id != 0 }) && !p.places.any({ x => recording(pool, x) is .Some(_) })
+}
+
+priv fn Warming.step(mut w: Warming, pool: [Sample]) {
+    let left = [0.0f32; 128]
+    let right = [0.0f32; 128]
+    let n = left.len()
+    for _ in 0..WARM_STEP / n {
+        for i in 0..n {
+            // A soft buzz, then silence.
+            let x: f32 = if w.done < WARM_FRAMES / 2 { 0.05 - 0.001 * ((w.done + i) % 100).to_f32() } else { 0.0 }
+            left[i] = x
+            right[i] = -x
+        }
+        let key = left
+        let beat = w.done.to_f64() / 24_000.0
+        for d in mut w.devices {
+            if w.keyed { d.process_keyed(mut left, mut right, key, key, true) } else { d.process_at(mut left, mut right, beat, w.bpm) }
+        }
+        for p in mut w.players { p.play(w.notes, Curves { rows: [], points: [], unit: 1.0 }, w.done, 0, false, pool, mut left, mut right) }
+        w.done += n
+    }
+}
+
+/// Lets a copy of one device run a little, of a kind that has not run yet. True while there is more to do. During playback only
+/// before a new plan takes over, for what it brings.
+pub fn Engine.warm_step(mut e: Engine) -> bool {
+    if !e.warm_work || ((e.live() || e.is_ringing()) && !e.pending) { return false }
+    if !e.warming.is_empty() {
+        e.warming[0].step(e.samples)
+        if e.warming[0].done >= WARM_FRAMES { e.warming.clear() }
+        return true
+    }
+    let rate = e.rate.to_f32()
+    let plan: view Plan = if e.pending { e.next.plan } else { e.current.plan }
+    for row in 0..plan.devices.len() {
+        let d = plan.devices[row]
+        if e.warmed.contains(d.kind) { continue }
+        let w = Warming { bpm: plan.bpm, keyed: d.key != NO_UNIT }
+        if d.instrument {
+            let .Some(p) = move new_player(plan, row, e.kit, rate, e.samples, true) else { continue }
+            if waits_for_recordings(p, e.samples) { continue }
+            w.notes = warm_notes(plan, d.owner)
+            w.players.push(move p)
+        } else {
+            let .Some(device) = fx.Device.new(d.kind, rate) else { continue }
+            for i in 0..d.count { let _ = device.set(i.to_u32(), plan.params[d.first + i]) }
+            w.devices.push(move device)
+        }
+        e.warmed.push(d.kind)
+        e.warming.push(move w)
+        return true
+    }
+    e.warm_work = false
+    // The first plan during playback would otherwise be the first to use its memory, which takes longer than the plan.
+    if e.plan_room < e.plan_words && !e.pending {
+        e.plan_room = e.plan_words
+        let touched = Vec.filled(PLAN_COPIES * e.plan_words, 1.0f64)
+        return touched.is_empty()
+    }
+    false
+}
+
+/// Prepares an effect or instrument of the song between blocks. True if another step is needed.
+@export("bl_warm_step")
+pub fn bl_warm_step(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.warm_step()
+}

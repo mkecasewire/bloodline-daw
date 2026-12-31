@@ -1,0 +1,60 @@
+namespace engine
+
+priv fn warm_song(devices: [(f64, f64, u32)]) -> Engine {
+    let e = open()
+    assert e.set_plan(with_devices(with_notes(plan([1.0, 2.0], []), [note(0, 900, 48), note(900, 2000, 52)]), devices)) == PLAN_OK
+    e
+}
+
+priv fn warm_all(mut e: Engine) {
+    for _ in 0..10_000 { if !e.warm_step() { return } }
+    assert false
+}
+
+test "each kind of the song runs on the side once, one that comes later too, and no other" {
+    let devices: Vec<(f64, f64, u32)> = [(9.0, 0.0, catalog.SYNTH), (10.0, 0.0, catalog.FILTER), (11.0, 1.0, catalog.FILTER)]
+    let e = warm_song(devices)
+    warm_all(mut e)
+    assert e.warmed[..] == [catalog.SYNTH, catalog.FILTER]
+    assert e.set_plan(with_devices(with_notes(plan([1.0, 2.0], []), [note(0, 900, 48)]), [devices[0], devices[1], devices[2], (12.0, 1.0, catalog.DELAY)])) == PLAN_OK
+    warm_all(mut e)
+    assert e.warmed[..] == [catalog.SYNTH, catalog.FILTER, catalog.DELAY]
+}
+
+test "a song that was warmed up sounds the same to the bit, with every effect and instrument" {
+    let kinds: Vec<u32> = []
+    for k in catalog.EFFECTS { kinds.push(k) }
+    for k in catalog.INSTRUMENTS { kinds.push(k) }
+    for kind in kinds {
+        let owner = if catalog.is_instrument(kind) { 0.0f64 } else { 1.0 }
+        let devices: Vec<(f64, f64, u32)> = [(9.0, 0.0, catalog.SYNTH), (10.0, owner, kind)]
+        let song = if catalog.is_instrument(kind) { devices[1..] } else { devices.view_of() }
+        let (warmed, plain) = (warm_song(song), warm_song(song))
+        warm_all(mut warmed)
+        assert warmed.play(0.0) && plain.play(0.0)
+        let (l, r) = render(mut warmed, 2048, 128)
+        let (a, b) = render(mut plain, 2048, 128)
+        assert l == a && r == b
+    }
+}
+
+test "during playback only what a waiting plan brings runs on the side" {
+    let e = warm_song([(9.0, 0.0, catalog.SYNTH)])
+    assert e.play(0.0)
+    let _ = render(mut e, 128, 128)
+    assert !e.warm_step() && e.warmed.is_empty()
+    assert e.set_plan(with_devices(with_notes(plan([1.0, 2.0], []), [note(0, 900, 48)]), [(9.0, 0.0, catalog.SYNTH), (12.0, 0.0, catalog.DELAY)])) == PLAN_OK
+    assert e.pending && e.warm_step() && !e.warmed.is_empty()
+}
+
+test "an instrument waits for its recording" {
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 900, 60)]), [(9.0, 0.0, catalog.SAMPLER)])
+    words[settings_at(1) + catalog.params(catalog.SAMPLER).len()] = 5.0
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK
+    warm_all(mut e)
+    assert e.warmed.is_empty()
+    add_steps(mut e, 5, 512)
+    warm_all(mut e)
+    assert e.warmed[..] == [catalog.SAMPLER]
+}
