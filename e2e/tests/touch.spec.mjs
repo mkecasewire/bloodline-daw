@@ -113,6 +113,13 @@ test.describe('after the mouse', () => {
   test.use({ viewport: { width: 1200, height: 800 } })
 
   test('the first touch presses what is under it', async ({ page }) => {
+    // The song is stored a moment after it opens. Without this, a quick reload finds an empty one.
+    await expect.poll(() => page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => Object.assign(indexedDB.open('bloodline'), { onsuccess: ({ target }) => resolve(target.result), onerror: reject }))
+      const bytes = await new Promise((resolve) => (db.transaction('project').objectStore('project').get('current').onsuccess = ({ target }) => resolve(target.result)))
+      db.close()
+      return !!bytes && JSON.parse(new TextDecoder().decode(bytes)).project.clips.length > 0
+    })).toBe(true)
     // Nobody has used a finger since the page was opened.
     await page.reload()
     const click = async (control) => { const box = await control.boundingBox(); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }

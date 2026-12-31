@@ -72,6 +72,18 @@ Choose **Save a copy** in Bloodline on Windows and open that file on Linux. The 
 same plugin for Linux and you installed it. Its settings are in the song, but it is up to the maker whether both versions understand them. For the others, see
 **Replace plugins that you do not have** below. Until then you hear those tracks without the plugin.
 
+## Open a song with plugins
+
+When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
+
+- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
+- **Stop** or **Escape** ends the waiting.
+- A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
+- A track that has not changed since last time plays its stored sound, so it need not wait for its plugins.
+
+Without the companion nothing is waited for.
+
 ## Put an effect on a track
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.

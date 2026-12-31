@@ -38,3 +38,12 @@ test "Play says when nothing lies ahead, in the song or in the loop" {
     assert play_tells(mut r, 24.0) == ""
     assert play_tells(mut Rig.empty(), 0.0) == NO_CLIPS
 }
+
+test "Play says when the crossfader keeps all that comes silent" {
+    let r = Rig.new()
+    for t in r.m.song.project().tracks.clone() { assert r.m.song.set_side(t.id, .Some(.A)) }
+    assert play_tells(mut r, 0.0) == ""
+    assert r.m.song.set_crossfader(1.0) && play_tells(mut r, 0.0) == FADED_AWAY
+    assert r.m.song.set_lane_points(session.crossfader(), [session.Point { beat: 0.0, value: 1.0 }]) && play_tells(mut r, 0.0) == ""
+    assert r.m.song.undo() && r.m.song.set_side(r.m.song.project().tracks[0].id, .None) && play_tells(mut r, 0.0) == ""
+}

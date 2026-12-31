@@ -48,6 +48,7 @@ function song(bpm) {
     ready: () => read('app_stretches', Uint32Array),
     next: () => stretchRows(read('app_stretch_next', Float64Array)),
     started: (id, frames) => !!x.app_stretch_started(h, id, frames),
+    map: (id) => pull(x, Float64Array, (ptr, length) => x.app_stretch_map(h, id, ptr, length)),
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
   }
@@ -232,6 +233,7 @@ function bench(rows, { seconds = 100, places = 1 } = {}) {
   const stretches = createStretches({
     app: {
       ready: () => ready,
+      map: () => [],
       next: () => rows.map((row) => ({ sample: 1, speed: 1.25, semitones: row.id, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, ...rest, ...row })),
       started: (id, frames) => void log.started.push([id, frames]),
       done(id) {

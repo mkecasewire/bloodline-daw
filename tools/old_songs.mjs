@@ -7,8 +7,8 @@
 //
 // `add` also takes a .bloodline file. A project alone plays the recordings of the newest kept song. The build opens the song
 // and writes the file itself, so what is kept is what a person would have. `--build folder` has another built checkout do it:
-// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16 and 18 to 21 are missing
-// because main never wrote them; they were numbers of branches.
+// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65 and 67
+// are missing because main never wrote them; they were numbers of branches.
 //
 // Beside each file, its .json says where it comes from, what the song uses and how it sounded in the build that wrote it. If a
 // sound changes on purpose, say so there, in seconds: "changed": [{ "from": 3.5, "to": 4.6, "why": "…" }].
@@ -40,7 +40,16 @@ async function openBuild(root) {
     compile('app.wasm'), compile('engine.wasm'), web('wasm.js'), web('engine.js'), web('wav.js'), web('bundle.js'),
   ])
   // Since version 22 a cell can repeat stretched audio. Before that, all of a recording was stretched.
-  const stretch = await web('stretch-loop.js').then((loop) => loop.stretchPart, () => wasm.stretch)
+  const loop = await web('stretch-loop.js').catch(() => null)
+  const stretch = loop?.stretchPart ?? wasm.stretch
+  // Since version 80 the tempo may change under a clip.
+  const stretcher = loop?.wayThrough && await compile('stretch.wasm')
+
+  function bend({ semitones, from, dur, map }, { rate, channels }) {
+    const { start, count } = loop.partFrames({ from, dur }, { rate, channels })
+    const pieces = channels.map((data) => data.slice(start, start + count))
+    return loop.openStretch({ module: stretcher, change: { semitones, map }, rate, sides: pieces.length, frames: count })(pieces)
+  }
 
   /** The app without a page. `samples` stands for the audio in the browser's storage. */
   function openApp(samples = new Map()) {
@@ -63,7 +72,8 @@ async function openBuild(root) {
       const [id, source, speed, semitones, from, dur, part] = read('app_stretch_next', Float64Array)
       if (!id) return
       const { rate, channels } = samples.get(source)
-      const made = stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
+      const map = stretcher ? wasm.pull(x, Float64Array, (ptr, length) => x.app_stretch_map(handle, id, ptr, length)) : []
+      const made = map.length ? bend({ semitones, from, dur, map }, { rate, channels }) : stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
       samples.set(id, { rate, channels: made })
       x.app_stretch_done(handle, id, made[0].length)
     }

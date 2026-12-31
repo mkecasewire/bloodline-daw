@@ -320,8 +320,9 @@ pub fn app_transport_state(handle: u64, mut out: [f64]) -> u32 {
         let bpm = p.bpm.at(beat)
         out[1] = bpm
         out[2] = if p.loop_on { 1.0 } else { 0.0 }
-        out[3] = p.loop_start
-        out[4] = p.loop_end
+        let (from, to) = s.model.song.goes_round()
+        out[3] = from
+        out[4] = to
         out[5] = beat - s.model.position() * bpm / 60.0
     }
     6
