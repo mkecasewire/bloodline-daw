@@ -308,7 +308,7 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                     for (to, name, wide) in [(0u32, "Pad", 36.0f64), (PAGE_LAYERS, "Layers", 46.0), (PAGE_MIXER, "All pads", 52.0)] {
                         if to == PAGE_LAYERS && drum_whole(m) { continue }
                         button(mut v, name, name, if page == to { .On } else { .Plain }, wide, 19.0, true, Msg.Instrument { msg: .Page { page: to.to_u64() } })
-                        v.describe(if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
+                        teach(mut v, m, .PadView, if page == to { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, match to { 0 => "The chosen pad", PAGE_LAYERS => "Layers and choke group of the chosen pad", _ => "Level and pan of all pads" })
                     }
                 }
                 if draw_kit_line(mut v, m, x, column_room(m) - DRUM_VIEWS_W) || draw_folder_kit(mut v, m, x.id, column_room(m) - DRUM_VIEWS_W - 50.0) { return }
@@ -343,13 +343,13 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
     v.stack("pad$pad", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, if chosen { .On } else { .Plain }, false, ui.Font.sized(0.0, 0))
         v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, style, Msg.Drum { msg: .Tap { pad } })
-        v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key $key${if group == 0 { "" } else { ", choke group $group" }}")
+        v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, m.taught(.Pad, "$name, MIDI key $key${if group == 0 { "" } else { ", choke group $group" }}"))
         v.on_input(|move e| {
             match e.kind {
                 .Down { button: .Left, .. } => .Send(Msg.Drum { msg: .Hit { pad, velocity: 0.15 + 0.85 * std.f64.clamp(1.0 - e.y.to_f64() / std.f64.max(1.0, e.rect.h.to_f64()), 0.0, 1.0) } })
                 .Down { button: .Right, .. } => .Send(Msg.Open { menu: .Drum { menu: .Pad { pad, x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64() } } })
                 .Up { .. } | .Cancel => if m.drums.down.is_some() { .Send(Msg.Drum { msg: .Lift }) } else { .Pass }
-                _ => .Pass
+                _ => heed(m, e, .Pad)
             }
         })
         kit_keys(mut v, m, x.id, pad)
@@ -470,7 +470,7 @@ priv fn drum_sound_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
         let left = m.column_w() + 12.0 + SECTION_PAD
         drum_choice(mut v, m, x, first, "", 84.0, 84.0, left, 23.0)
         button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 84.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
-        v.describe(0, "Recording of layer ${d.layer + 1}")
+        teach(mut v, m, .ChooseFile, 0, "Recording of layer ${d.layer + 1}")
         if id != 0 { button(mut v, "reveal", "Reveal file", .Plain, 84.0, 23.0, false, Msg.Instrument { msg: .Reveal }) }
     }
     drum_picture(mut v, m, x, d, w, h)
@@ -585,7 +585,7 @@ priv fn drum_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     let style = button_style(mut v, if chosen { .On } else if layer < used { .Plain } else { .Off }, false, ui.Font.sized(0.0, 0))
                     v.button_box("press", "${layer + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Layer { layer } })
                     let plays = if layer >= used { "not in use" } else if turns { "in turn" } else { "velocity $low to $high" }
-                    v.describe(if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}, $plays${if filled { "" } else { ", no recording" }}")
+                    teach(mut v, m, .Layer, if chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}, $plays${if filled { "" } else { ", no recording" }}")
                     v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.decorative()
                         let ink = if chosen { WHITE } else if layer < used { TEXT } else { OFF_TEXT }

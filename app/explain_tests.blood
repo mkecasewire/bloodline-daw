@@ -161,7 +161,14 @@ test "every explanation fits into two lines of a window of 1,024" {
     for k in catalog.INSTRUMENTS { kinds.push(k) }
     let texts: Vec<str> = []
     for k in kinds { for i in 0..catalog.param_count(k) { if catalog.explain(k, i) is .Some(t) { texts.push(t) } } }
-    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes] {
+    // A handle that moves two settings names both directions.
+    for k in kinds { for i in 1..catalog.param_count(k) { for (across, up) in [(i - 1, i), (i, i - 1)] {
+        if catalog.explain_pair(k, across, up) is .Some(t) {
+            assert t.contains("ideways") && t.contains("up")
+            texts.push(t)
+        }
+    } } }
+    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes, .ClipTab, .InstrumentTab, .EffectsTab, .NotesTab, .Page, .PadView, .Pad, .KitPiece, .KitPlace, .Layer, .Operator, .Mover, .Shape, .Band, .Source, .Registration, .Hear, .ChooseFile, .OwnTable, .SaveTable, .EchoShape, .AddEcho, .NoteSteps, .FitPhase, .AddToBranch] {
         texts.push(r.m.explanation(t) ?? "")
     }
     for f in [ClipField.Start, .End, .Length, .Gain, .FadeIn, .FadeOut, .Tempo, .Pitch] { texts.push(r.m.explanation(.Field { field: f }) ?? "") }
@@ -267,4 +274,109 @@ test "an explanation goes with its control, also when the pointer stays where it
     assert shown_text(r) == (r.m.explanation(.Mute) ?? "?")
     r.key(0, 109.0)
     assert !r.m.mixer && shown_text(r).is_empty()
+}
+
+// Every control of the window, and every handle in a picture, which has no name: the name and the middle.
+priv fn said_places(r: Rig) -> Vec<(str, f64, f64)> {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(200000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    let out: Vec<(str, f64, f64)> = []
+    for n in nodes[0..count] {
+        // One that cannot be used now does not notice the pointer.
+        if n.flags & ui.DISABLED != 0 { continue }
+        let at = n.label_at.to_u64()
+        out.push((std.text.from_utf8_slice(names[at..at + n.label_len.to_u64()]) ?? "", (n.x + n.w / 2.0).to_f64(), (n.y + n.h / 2.0).to_f64()))
+    }
+    // The square inside a handle, and that of a band.
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        if at[2] == at[3] && (at[2] == 9.0 || at[2] == 17.0) { out.push(("", (at[0] + at[2] / 2.0).to_f64(), (at[1] + at[3] / 2.0).to_f64())) }
+    }
+    out
+}
+
+// What on the open panel says nothing when the pointer rests on it. All that lies below the title counts; in the title and in the
+// list on the left only these names and the pads.
+priv const TAB_NAMES: [str; 23] = [
+    "Clip", "Instrument", "Effects", "Notes", "Earlier", "More", "1", "2", "3", "4", "5", "6", "7", "8",
+    "Pad", "Layers", "All pads", "Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3",
+]
+
+priv fn silent_places(mut r: Rig, kind: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    let tabs = TAB_NAMES.to_vec()
+    for page in 0..12u32 {
+        if r.m.dock is .Some(d) { r.m.dock = .Some(Dock { page, ..d }) }
+        r.redraw()
+        let all = said_places(r)
+        // The last page again.
+        let looks = std.text.join(["$name $x $y" for (name, x, y) in all], ", ")
+        if seen.contains(looks) { continue }
+        seen.push(move looks)
+        let top = r.m.dock_top() + 1.0 + TABS_H
+        for (name, x, y) in all {
+            let tab = tabs.contains(name) || name.starts_with("Pad ")
+            if y < r.m.dock_top() || y > r.m.h - r.m.status_h() || !tab && (y < top + TITLE_H || x < FILES_W) { continue }
+            r.move_to(0, 700.0, 10.0)
+            r.move_to(0, x, y)
+            // A picture without a handle in its middle.
+            if name.is_empty() && r.m.hover is .None { continue }
+            if shown_text(r).is_empty() { out.push("${catalog.kind_name(kind) ?? "$kind"}, page ${page + 1}: ${if name.is_empty() { "handle at ${x.to_i64()}, ${y.to_i64()}" } else { name }}") }
+        }
+    }
+    out
+}
+
+test "every pad, tab, button and handle on the panels of instruments says what it does" {
+    let r = taught(1440.0, 900.0)
+    let track = r.m.song.project().tracks[0].id
+    let missing: Vec<str> = []
+    for kind in catalog.INSTRUMENTS {
+        let _ = r.m.song.set_instrument(track, kind)
+        open_instrument(mut r.m, track)
+        for x in silent_places(mut r, kind) { missing.push(x.clone()) }
+    }
+    let list = std.text.join(missing, "; ")
+    assert list == ""
+}
+
+test "every tab, button and handle on the panels of effects says what it does" {
+    let r = taught(1440.0, 900.0)
+    let track = r.m.song.project().tracks[0].id
+    let missing: Vec<str> = []
+    let kinds = catalog.EFFECTS.to_vec()
+    for k in catalog.NOTE_EFFECTS { kinds.push(k) }
+    for kind in kinds {
+        let id = r.m.song.add_effect(track, kind, 0) ?? 0
+        r.m.pick_device(id)
+        for x in silent_places(mut r, kind) { missing.push(x.clone()) }
+        assert r.m.song.remove_device(id)
+    }
+    let list = std.text.join(missing, "; ")
+    assert list == ""
+}
+
+test "a tab and a handle in a picture are explained to the pointer, the keyboard and a screen reader" {
+    let r = taught(1440.0, 900.0)
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.song.set_instrument(track, catalog.ORGAN)
+    open_instrument(mut r.m, track)
+    r.redraw()
+    rest_on(mut r, "Registration")
+    assert shown_text(r).starts_with("All nine drawbars") && spoken_values(r).contains(shown_text(r))
+    r.tab_to("Notes")
+    assert shown_text(r) == (r.m.explanation(.NotesTab) ?? "?")
+    let id = r.m.song.add_effect(track, catalog.EQUALISER, 0) ?? 0
+    r.m.show_effects(track)
+    r.m.pick_device(id)
+    r.redraw()
+    let (x, y) = r.m.handle(r.m.heard((r.m.song.device(id) ?? return).to_owned()), 1)
+    r.move_to(0, x, y)
+    assert shown_text(r) == (catalog.explain_pair(catalog.EQUALISER, 7, 8) ?? "?")
+    r.m.explain.on = false
+    r.redraw()
+    assert shown_text(r).is_empty() && !spoken_values(r).contains("nine drawbars")
 }
