@@ -1,0 +1,35 @@
+/// Tests for what the Preferences panel draws.
+namespace app;
+
+priv fn painted_text(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "preferences appearance paints all headings and notes" {
+    let r = Rig.new()
+    r.m.prefs.own_note = "Accent moved for contrast."
+    r.m.menu = .Preferences { page: .Appearance }
+    r.redraw()
+    let text = painted_text(r)
+    for wanted in [
+        "Colours",
+        "Your own colours",
+        "Accent moved for contrast.",
+        "Size of the interface",
+        "Language",
+        "These belong to you and this browser, not to the song.",
+    ] {
+        assert text.contains(wanted)
+    }
+
+    r.m.prefs.lang = .De
+    r.redraw()
+    let de = painted_text(r)
+    assert de.contains(tr(.De, "prefs.appearance.size"))
+    assert de.contains(tr(.De, "prefs.appearance.language"))
+    assert de.contains(tr(.De, "prefs.appearance.unreviewed"))
+    assert de.contains(tr(.De, "prefs.appearance.note"))
+}
