@@ -247,7 +247,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
-| **VST3 instrument…** | A plugin on your computer. See [VST3 plugins](#vst3-plugins). |
+| **Plugin…** | A plugin on your computer. See [VST3 plugins](#vst3-plugins). |
 
 To use your own version of a sound in other songs, click its name and choose **Save sound…**.
 [More about instruments](docs/guide/instruments.md), [SF2 and SFZ](docs/guide/soundfonts.md) and [your own sounds](docs/guide/sounds.md)
@@ -327,7 +327,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 
 | In the menu | Effects |
 | --- | --- |
-| At the top | **VST3 plugin…**, Equaliser, Compressor, Delay, Reverb |
+| At the top | **Plugin…**, Equaliser, Compressor, Delay, Reverb |
 | **Loudness** | Limiter, Gate, Transient shaper, Dynamic EQ, Multiband compressor, Drum bus, Equaliser 8, Glue, Make room, Steady level, Clipper, Harshness |
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
@@ -400,7 +400,7 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 
 ## VST3 plugins
 
-A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 plugins. There is a download for
+A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 and CLAP plugins. There is a download for
 Windows, Mac and Linux.
 
 On Windows 10 or 11:
@@ -421,8 +421,8 @@ Then go on with step 2. It needs GTK 3 and plugins made for Linux: [where they m
 
 Then use your plugins:
 
-- **An effect:** **FX**, **+ Add**, **VST3 plugin…**.
-- **An instrument:** open the instrument of a track, click its kind and choose **VST3 instrument…**.
+- **An effect:** **FX**, **+ Add**, **Plugin…**.
+- **An instrument:** open the instrument of a track, click its kind and choose **Plugin…**.
 - **A plugin's own window:** select it and click **Open its window**.
 - **Its knobs over time:** click **Automate a setting…**.
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.

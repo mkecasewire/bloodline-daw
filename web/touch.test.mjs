@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aim, gestures, grip, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
+import { aim, gestures, grip, landing, HOLD_MS, PALM, ZONE } from './blood-ui/touch.js'
 
 const { hold, scroll, sideways, upright, press, pad } = ZONE
 // [type, id, x, y, time, more]
@@ -135,6 +135,13 @@ test('between two buttons the nearest one gets the finger, and what was hit itse
   // A wide control beside them keeps its own edge, also one that lies over the page.
   assert.deepEqual(at([mute, control(126, 90, 300, 60)], 127, 110), [127, 110])
   assert.deepEqual(at([mute, control(90, 60, 300, 60, { over: true })], 127, 110), [127, 110])
+})
+
+test('a finger on a menu over a slider stays where it is, and one on the slider itself moves its handle', () => {
+  const slider = control(100, 100, 200, 20, { value: '\u0001slider\u0001\u0001\u0001\u00010.75' })
+  const menu = control(120, 90, 160, 40, { over: true })
+  assert.deepEqual(landing([slider], false, 150, 110), { x: 250, y: 110 })
+  for (const modal of [false, true]) assert.deepEqual(landing([slider, menu], modal, 150, 110), { x: 150, y: 110 })
 })
 
 test('a track header gives way to the small buttons in it, for 40 pixels each way', () => {

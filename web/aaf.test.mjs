@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { openAaf } from './aaf.js'
+import { createAudio } from './audio.js'
 
 const session = new File([readFileSync(new URL('../tools/fuzz/sample.aaf', import.meta.url))], 'Reel.AAF')
 
@@ -91,4 +92,20 @@ test('one channel comes out of an AIFF file of three', async () => {
     assert.equal(sample.rate, 44100)
     assert.deepEqual([...sample.channels[0]], [2, 5, 8, 11, 14].map((i) => (-256000 * i) / 8388608))
   }
+})
+
+test('one channel comes out of a packed file of three', async (t) => {
+  const before = globalThis.AudioContext
+  t.after(() => (globalThis.AudioContext = before))
+  globalThis.AudioContext = class extends EventTarget {
+    sampleRate = 48000
+    state = 'running'
+    audioWorklet = { addModule: async () => {} }
+    decodeAudioData = async () => ({ sampleRate: 48000, numberOfChannels: 3, getChannelData: (i) => new Float32Array([i, i]) })
+  }
+  const audio = createAudio({ store: {}, readPlan: () => new Float64Array(), report() {}, onState() {} })
+  const { read } = openAaf([session, new File(['fLaC, and what the browser reads'], 'Room.flac')])
+  const channel = (pick) => read({ name: 'Room', parts: [{ ...beside, file: 'Room.flac', channels: 3, pick }] }, audio.decode)
+  assert.deepEqual((await channel(2)).sample, { rate: 48000, channels: [new Float32Array([2, 2])] })
+  assert.equal(await channel(3), undefined)
 })
