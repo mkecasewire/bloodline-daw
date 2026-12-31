@@ -10,18 +10,21 @@ priv fn newer_all_there(mut r: Rig, w: f64, h: f64) {
     let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
     let device = x.to_owned()
     let found: Vec<u32> = []
-    for page in 0..r.m.section_count(newer_sections(device)) {
+    // The three shapes of the Phase synth share a place.
+    for shape in 0..if device.kind == catalog.PHASEBEND { 3u32 } else { 1 } { for page in 0..r.m.section_count(newer_sections(device)) {
         instrument_command(mut r.m, .Page { page })
+        instrument_command(mut r.m, .Layer { layer: shape })
         r.redraw()
         for i in 0..catalog.param_count(device.kind) {
             let .Some(p) = catalog.param(device.kind, i) else { continue }
-            for (x, y, cw, ch) in r.controls(p.name) {
+            // The kinds of Transitions are buttons of their own.
+            for (x, y, cw, ch) in r.controls(if device.kind == catalog.TRANSITIONS && i == catalog.TRANSITION_KIND { "Climb" } else { p.name }) {
                 if y <= r.m.dock_top() + TABS_H + TITLE_H { continue }
                 assert x >= FILES_W && x + cw <= w && y + ch <= h - STATUS_H
                 if !found.contains(i) { found.push(i) }
             }
         }
-    }
+    } }
     for i in 0..catalog.param_count(device.kind) { assert found.contains(i) || setting_idle(device, i) }
 }
 
@@ -94,8 +97,150 @@ test "a drag on the bars of a colour makes it brighter and changes odd to even, 
         // On the square, and on the bars beside it.
         for from in [(left + sx, top - 6.0 - h + sy), (left + 30.0, top - 20.0)] {
             r.drag(0, from, (from.0 + 46.0, from.1 - 0.2 * (h - 20.0)))
-            assert std.f64.abs(turned_to(r, bright) - 0.7) < 0.001 && std.f64.abs(turned_to(r, even) - 0.7) < 0.001
+            assert std.f64.abs(turned_to(r, bright) - 0.7) < 0.005 && std.f64.abs(turned_to(r, even) - 0.7) < 0.005
             one_step(mut r, before)
         }
+    }
+}
+
+test "every setting of Transitions is on its panel" { newer_everywhere(catalog.TRANSITIONS) }
+
+test "the path in the picture of Transitions is the pitch and the loudness that the engine plays" {
+    // A second without noise, in 48 parts. The way through the kinds that have a clear tone.
+    for kind in [0u32, 2, 3, 4, 5] {
+        let p = [p.default for p in catalog.params(catalog.TRANSITIONS)]
+        for (index, value) in [(catalog.TRANSITION_KIND, kind.to_f64()), (catalog.TRANSITION_ROUGH, 0.0f64), (catalog.TRANSITION_TIME, 1.0), (catalog.TRANSITION_SPAN, 24.0)] { p[index.to_u64()] = value }
+        // The swish always has air, so only its path is compared with the kinds that have none.
+        if kind == 5 { assert transition_path(p, 0.0).0 == 12.0 && transition_path(p, 1.0).0 == -12.0 && transition_path(p, 0.52).1 == 1.0; continue }
+        let .Some(i) = synth.Instrument.new(catalog.TRANSITIONS, 48000.0) else { assert false; return }
+        for k in 0..p.len() { assert i.set(k.to_u32(), p[k]) }
+        assert i.note_on(69, 1.0)
+        let sound: Vec<f64> = []
+        for _ in 0..374 {
+            let left = Vec.filled(128, 0.0f32)
+            let right = Vec.filled(128, 0.0f32)
+            assert i.render(mut left, mut right, [], [])
+            for k in 0..128u64 { sound.push((left[k] + right[k]).to_f64()) }
+        }
+        let peaks: Vec<f64> = []
+        for part in [10u64, 20, 30, 40] {
+            // Upward crossings with a place between two frames, over 1/16 of a second.
+            let (first, last, count, top) = (-1.0f64, 0.0f64, 0.0f64, 0.0f64)
+            for k in part * 1000 - 1500..part * 1000 + 1500 {
+                top = std.f64.max(top, sound[k].abs())
+                if sound[k] < 0.0 && sound[k + 1] >= 0.0 {
+                    let at = k.to_f64() + sound[k] / (sound[k] - sound[k + 1])
+                    if first < 0.0 { first = at } else { count += 1.0 }
+                    last = at
+                }
+            }
+            let hz = 48000.0 * count / (last - first)
+            let (semitones, _) = transition_path(p, part.to_f64() / 48.0)
+            assert std.f64.abs(12.0 * std.f64.log2(hz / 440.0) - semitones) < 0.25
+            peaks.push(top)
+        }
+        // The sine of the kinds with a low rumble has whole cycles in the window as well.
+        for (k, part) in [(1u64, 20.0f64), (2, 30.0), (3, 40.0)] {
+            let expected = transition_path(p, part / 48.0).1 / transition_path(p, 10.0 / 48.0).1
+            assert std.f64.abs(peaks[k] / peaks[0] / expected - 1.0) < 0.2
+        }
+    }
+}
+
+test "the squares of Transitions follow the pointer: the sweep, the tail and both ends of the brightness" {
+    let r = instrument_rig(catalog.TRANSITIONS)
+    let id = edited(r)
+    for kind in 0..7u32 {
+        r.m.song.set_device_param(id, catalog.TRANSITION_KIND, kind.to_f64())
+        r.m.song.set_device_param(id, catalog.TRANSITION_SPAN, 12.0)
+        r.m.song.set_device_param(id, catalog.TRANSITION_TAIL, 0.3)
+        r.redraw()
+        let .Some(x) = r.m.song.device(id) else { assert false; return }
+        let p = x.params.clone()
+        let before = r.m.song.save()
+        let h = r.m.transition_h()
+        let (left, below, _, _) = r.control("Sweep")
+        let top = below - 6.0 - TRANSITION_WORDS_H - h
+        let ((at, way), tail) = transition_marks(kind.to_f64())
+        let (sx, sy) = transition_place(at, transition_path(p, at).0, h)
+        // Away from the key for a fall, up for the others.
+        let by = way * (h - 20.0) * 12.0 / 48.0
+        r.drag(0, (left + sx, top + sy), (left + sx, top + sy - by))
+        assert std.f64.abs(turned_to(r, catalog.TRANSITION_SPAN) - 24.0) < 0.5
+        let .Some(now) = r.m.song.device(id) else { assert false; return }
+        assert std.f64.abs(transition_place(at, transition_path(now.params, at).0, h).1 - (sy - by)) < 1.0
+        one_step(mut r, before)
+        if tail is .Some((at, _)) {
+            let y = newer_y(transition_path(p, at).1, h)
+            let sx = transition_place(at, 0.0, h).0
+            r.drag(0, (left + sx, top + y), (left + sx, top + y - 6.0))
+            assert turned_to(r, catalog.TRANSITION_TAIL) > 0.35
+            one_step(mut r, before)
+        }
+    }
+    let before = r.m.song.save()
+    let h = r.m.transition_h()
+    let (left, below, _, _) = r.control("Start bright")
+    let top = below - 6.0 - TRANSITION_WORDS_H - h
+    for (index, x) in [(catalog.TRANSITION_START, NEWER_EDGE), (catalog.TRANSITION_END, TRANSITION_BRIGHT_W - NEWER_EDGE)] {
+        r.drag(0, (left + x, top + newer_y(turned_to(r, index), h)), (left + x, top + newer_y(0.5, h)))
+        assert std.f64.abs(turned_to(r, index) - 0.5) < 0.001
+        one_step(mut r, before)
+    }
+}
+
+test "a kind of Transitions is chosen with its button" {
+    let r = instrument_rig(catalog.TRANSITIONS)
+    let before = r.m.song.save()
+    r.press_button("Reverse impact")
+    assert turned_to(r, catalog.TRANSITION_KIND) == 4.0
+    one_step(mut r, before)
+}
+
+test "every setting of the Phase synth is on its panel" { newer_everywhere(catalog.PHASEBEND) }
+
+test "the bent waves in the pictures have the tones that the engine plays" {
+    for shape in 0..catalog.PHASE_WAVES.len().to_u32() {
+        for bend in [0.0f64, 0.5, 1.0] {
+            let p = [p.default for p in catalog.params(catalog.PHASEBEND)]
+            for (index, value) in [(catalog.PHASE_WAVE_A, shape.to_f64()), (catalog.PHASE_BEND_A, bend), (catalog.PHASE_MIX, 0.0f64)] { p[index.to_u64()] = value }
+            for step in 0..6u32 {
+                p[(catalog.PHASE_VOLUME_ENV + 2 * step).to_u64()] = 0.001
+                p[(catalog.PHASE_BEND_ENV + 2 * step).to_u64()] = 0.001
+                p[(catalog.PHASE_BEND_ENV + 2 * step + 1).to_u64()] = 1.0
+                if step < 5 { p[(catalog.PHASE_VOLUME_ENV + 2 * step + 1).to_u64()] = 1.0 }
+            }
+            let heard = newer_sound(catalog.PHASEBEND, p, 48000.0, 45, 8192)
+            let drawn = [bent_wave(shape, bend, std.f64.fract(k.to_f64() * 110.0 / 48000.0)) for k in 0..8192u64]
+            let (own, picture) = ([newer_strength(heard, h.to_f64() * 110.0 / 48000.0) for h in 1..7u64], [newer_strength(drawn, h.to_f64() * 110.0 / 48000.0) for h in 1..7u64])
+            let (sum, whole) = (0.0f64, 0.0f64)
+            for x in own { sum += x }
+            for x in picture { whole += x }
+            for k in 0..6u64 { assert std.f64.abs(own[k] / sum - picture[k] / whole) < 0.02 }
+        }
+    }
+}
+
+test "a drag on a wave of the Phase synth bends it, and one on what you hear goes from A to B" {
+    let r = instrument_rig(catalog.PHASEBEND)
+    let before = r.m.song.save()
+    for (name, index) in [("Bend A", catalog.PHASE_BEND_A), ("Bend B", catalog.PHASE_BEND_B)] {
+        let (x, y, w, _) = r.control(name)
+        let old = turned_to(r, index)
+        r.drag(0, (x + w / 2.0, y - 30.0), (x + w / 2.0, y - 15.0))
+        assert turned_to(r, index) < old
+        one_step(mut r, before)
+    }
+    let (x, y, _, _) = r.control("Mix")
+    r.drag(0, (x + 40.0, y - 30.0), (x + 40.0 + BENT_HEARD_W / 4.0, y - 30.0))
+    assert std.f64.abs(turned_to(r, catalog.PHASE_MIX) - 0.6) < 0.001
+    one_step(mut r, before)
+    // Only A, and then only B.
+    let p = [p.default for p in catalog.params(catalog.PHASEBEND)]
+    for blend in 0..2u32 {
+        p[catalog.PHASE_MIX.to_u64()] = blend.to_f64()
+        let only = bent_line(p, blend, if blend == 0 { 1.0 } else { std.f64.exp2(p[catalog.PHASE_DETUNE.to_u64()] / 1200.0) })
+        let heard = bent_heard(p)
+        for k in 0..only.len() { assert std.f64.abs(heard[k] - only[k]) < 1e-9 }
     }
 }

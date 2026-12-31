@@ -68,37 +68,39 @@ fn Model.phase_line(m: Model, x: session.Device, first: u32, w: f64, h: f64) -> 
 }
 
 // The height of the picture above its two rows of numbers.
-fn Model.phase_picture_h(m: Model) -> f64 { std.f64.min(200.0, m.section_h() - CHOICE_H - 2.0 * NUMBERED_H - 12.0) }
+fn Model.phase_picture_h(m: Model) -> f64 { std.f64.min(200.0, m.section_room() - 2.0 * NUMBERED_H - 8.0) }
 
 priv fn draw_phase_shape(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let shape = m.phase_shape()
     let first = phase_shape_first(shape)
     let h = m.phase_picture_h()
     let (line, each) = m.phase_line(x, first, PHASE_SHAPE_W, h)
-    v.col("shape", ui.Box { w: px(PHASE_SHAPE_W), h: .Fill, gap: 4.0 }) { mut v =>
-        v.row("shapes", ui.Box { h: px(CHOICE_H), gap: 6.0 }) { mut v =>
+    v.row("shape", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        v.col("shapes", ui.Box { w: px(BENT_SHAPE_BUTTON_W), gap: 6.0 }) { mut v =>
             for i in 0..3 {
-                button(mut v, "shape $i", ["Volume shape", "Bend shape", "Pitch shape"][i], if i == shape { .On } else { .Plain }, 112.0, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i.to_u32() } })
+                button(mut v, "shape $i", ["Volume shape", "Bend shape", "Pitch shape"][i], if i == shape { .On } else { .Plain }, BENT_SHAPE_BUTTON_W, CHOICE_H, false, Msg.Instrument { msg: .Layer { layer: i.to_u32() } })
                 v.describe(if i == shape { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
-        v.stack_at("picture", shape, ui.Box { w: px(PHASE_SHAPE_W), h: px(h) }) { mut v =>
-            paper(mut v, PHASE_SHAPE_W, h)
-            // Zero, and where the key is let go.
-            block(mut v, 1.0, std.f64.round(line[0].1), PHASE_SHAPE_W - 2.0, 1.0, rgb(MAP_VIEW))
-            block(mut v, std.f64.round(line[6].0), 1.0, 1.0, h - 2.0, rgb(MAP_VIEW))
-            v.canvas_static("line", ui.Size { w: PHASE_SHAPE_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) })
-            // The first one lies on top, so that short times can be pulled apart.
-            for k in 0..PHASE_STEPS {
-                let step = PHASE_STEPS - 1 - k
-                let at = line[(if step + 1 == PHASE_STEPS { 7 } else { step + 1 }).to_u64()]
-                picture_handle(mut v, m, x.id, step.to_u64(), at.0, at.1, .Some(first + 2 * step), phase_step_level(first, step), each, h - 20.0)
+        v.col("picture and numbers", ui.Box { w: px(PHASE_SHAPE_W), h: .Fill, gap: 4.0 }) { mut v =>
+            v.stack_at("picture", shape, ui.Box { w: px(PHASE_SHAPE_W), h: px(h) }) { mut v =>
+                paper(mut v, PHASE_SHAPE_W, h)
+                // Zero, and where the key is let go.
+                block(mut v, 1.0, std.f64.round(line[0].1), PHASE_SHAPE_W - 2.0, 1.0, rgb(MAP_VIEW))
+                block(mut v, std.f64.round(line[6].0), 1.0, 1.0, h - 2.0, rgb(MAP_VIEW))
+                v.canvas_static("line", ui.Size { w: PHASE_SHAPE_W.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, if x.on { LINK } else { RULE }) })
+                // The first one lies on top, so that short times can be pulled apart.
+                for k in 0..PHASE_STEPS {
+                    let step = PHASE_STEPS - 1 - k
+                    let at = line[(if step + 1 == PHASE_STEPS { 7 } else { step + 1 }).to_u64()]
+                    picture_handle(mut v, m, x.id, step.to_u64(), at.0, at.1, .Some(first + 2 * step), phase_step_level(first, step), each, h - 20.0)
+                }
             }
-        }
-        let w = PHASE_SHAPE_W / PHASE_STEPS.to_f64()
-        v.row("times", ui.Box { h: px(NUMBERED_H) }) { mut v => for step in 0..PHASE_STEPS { readout(mut v, m, x, first + 2 * step, "Time ${step + 1}", w) } }
-        v.row("levels", ui.Box { h: px(NUMBERED_H) }) { mut v =>
-            for step in 0..PHASE_STEPS { if phase_step_level(first, step) is .Some(i) { readout(mut v, m, x, i, "${["Volume", "Bend", "Pitch"][shape]} ${step + 1}", w) } }
+            let w = PHASE_SHAPE_W / PHASE_STEPS.to_f64()
+            v.row("times", ui.Box { h: px(NUMBERED_H) }) { mut v => for step in 0..PHASE_STEPS { readout(mut v, m, x, first + 2 * step, "Time ${step + 1}", w) } }
+            v.row("levels", ui.Box { h: px(NUMBERED_H) }) { mut v =>
+                for step in 0..PHASE_STEPS { if phase_step_level(first, step) is .Some(i) { readout(mut v, m, x, i, "${["Volume", "Bend", "Pitch"][shape]} ${step + 1}", w) } }
+            }
         }
     }
 }
