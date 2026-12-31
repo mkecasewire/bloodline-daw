@@ -16,11 +16,11 @@ import { devicesTarget } from './devices.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'devices', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
-const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], devices: ['engine', 'readers'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'devices', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'stylefiles', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], devices: ['engine', 'readers'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], stylefiles: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures', stylefiles: 'stylefiles' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -1091,6 +1091,7 @@ const CALLS = {
     app_video_covers: ['h'],
     app_video_sound: ['h', 'id'],
     app_video_strip: ['h', 'out64'],
+    app_video_rate: ['h', 'time'],
     app_video_cuts: ['h', 'cuts'],
     app_note_effects: ['h', 'out64'],
     app_layers: ['h', 'out64'],
@@ -1630,6 +1631,13 @@ export function open(target, files = {}) {
   if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'abc') return { ...reader('abc', modules, 'abc', (r) => damageLines(r, ABC)), modules }
   if (target === 'decent') return { ...reader('decent', modules, 'dspreset', (r) => damageXml(r, DECENT), tags), modules }
+  if (target === 'stylefiles') {
+    const expr = '<InstrumentMap><list name="slots" type="obj"><obj class="PSoundSlot"><string name="name" value="Long"/><list name="output" type="obj"><obj class="POutputEvent"><int name="status" value="144"/><int name="data1" value="24"/><int name="data2" value="100"/><int name="hold" value="1"/></obj></list></obj></list></InstrumentMap>'
+    const plist = '<plist><dict><key>Articulations</key><array><dict><key>Name</key><string>Short</string><key>Output</key><array><dict><key>Status</key><string>Note On</string><key>MB1</key><integer>25</integer><key>Mode</key><string>Permanent</string></dict></array></dict></array></dict></plist>'
+    const reabank = 'Bank 0 0 Strings\n//! c=long n="Long" o=note-hold:24,95/ch:2\n1 Long\n//! c=short n="Stacc" o=cc:32,4/program:7\n2 Stacc\n'
+    const plain = 'Long | hold 24 100 | channel 1\nShort | key 25 90 | cc 32 4\n'
+    return { ...reader('stylefiles', modules, 'expressionmap', (r) => r.pick([damageXml(r, expr), damageXml(r, plist), damageLines(r, reabank), damageLines(r, plain)])), modules }
+  }
   if (target === 'spectro' || SOUNDS[target]) return { ...calls(target, modules), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'sysex') return { ...reader('sysex', modules, 'syx'), modules }

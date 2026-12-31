@@ -247,8 +247,12 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
   return body + drawRests(marks, positions, width, boxes, depth(staff))
 }
 
+// The note that a tempo counts, its middle left of `x`.
+const counted = (x, y, dots) => group(x + 4, y - 2, '<ellipse rx="3.6" ry="2.5" transform="rotate(-19)"/>' + line(3.3, 0, 3.3, -11, 1.1))
+  + Array.from({ length: dots }, (_, i) => `<circle cx="${x + 11 + i * 4}" cy="${y - 2}" r="1.3"/>`).join('')
+
 // One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
-function drawStaff({ p, staff, first }, bars, row, extra, scale, number) {
+function drawStaff({ p, staff, first }, { bars, tempos = [] }, row, extra, scale, number) {
   const bottom = depth(staff)
   const boxes = [{ left: 0, right: 0, top: -12, bottom: bottom + 12 }]
   const drawn = []
@@ -265,6 +269,12 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, number) {
     if (first) for (const d of p.dynamics) if (d.bar === c.i) {
       signs.push({ x: positions.get(d.at) ?? 8, y: bottom + 26, size: 15, text: d.text, attrs: center + ' font-style="italic" font-weight="bold"', down: true })
     }
+    // Over the first staff only. A change between two notes stands over the one before it.
+    if (number !== null) for (const t of tempos) if (t.bar === c.i) {
+      const column = Math.max(...[...positions.keys()].filter((at) => at <= t.at))
+      const said = `= ${t.bpm}`, room = 14 + 4 * t.dots + said.length * 7.2
+      signs.push({ x: positions.get(column) - 6 + room / 2, y: -38, size: 12, text: said, attrs: 'font-weight="bold"', room, dots: t.dots })
+    }
     // Last, so that it is the number that gives way to a chord name.
     if (number !== null) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + number, attrs: center + ' font-family="sans-serif"' })
     const bar = { x, c, width, marks }
@@ -272,8 +282,9 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, number) {
     boxes.push(...own.map(reach))
     for (const s of signs) {
       if (s.lyric) { words.push({ bar, s }); continue }
-      const y = place(boxes, x + c.margin + s.x, String(s.text).length * s.size * 0.6, s.y, s.size, s.down)
-      bar.marks += text(c.margin + s.x, y, s.text, s.size, s.attrs)
+      const y = place(boxes, x + c.margin + s.x, s.room ?? String(s.text).length * s.size * 0.6, s.y, s.size, s.down)
+      if (s.room) bar.marks += counted(c.margin + s.x - s.room / 2, y, s.dots) + text(c.margin + s.x - s.room / 2 + 13 + 4 * s.dots, y, s.text, s.size, s.attrs)
+      else bar.marks += text(c.margin + s.x, y, s.text, s.size, s.attrs)
     }
     drawn.push(bar)
     x += c.margin + width
@@ -326,7 +337,7 @@ export function sheetPages(song, paper = 'A4', part = -1) {
       const batch = []
       let tall = 0
       while (start < staves.length) {
-        const drawn = drawStaff(staves[start], song.bars, row, extra, scale, batch.length ? null : song.first ?? 1)
+        const drawn = drawStaff(staves[start], song, row, extra, scale, batch.length ? null : song.first ?? 1)
         if (batch.length && tall + drawn.height + STAFF_GAP > height - 118) break
         batch.push(drawn)
         tall += drawn.height + STAFF_GAP

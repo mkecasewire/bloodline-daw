@@ -41,6 +41,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_lifting(m) { 2 } else if is_dragging(m) { 1 } else { 0 })
     h = mix(h, if m.level_lines { 1 } else { 0 })
+    h = mix(h, if m.zoom_pace.rough { 1 } else { 0 })
     h = mix(h, if m.fingers.now { 1 } else { 0 })
     h = mix(h, m.riding.drawn)
     h = mix(h, m.supporting.drawn)
@@ -86,6 +87,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
             }
         }
     }
+    if m.zoom_pace.rough { over.fades.retain { l => m.shows_fade(l.bx - l.ax) } }
     paint_boxes(mut v, m, rows, w, h)
     if m.range is .Some(r) {
         for row in rows {
@@ -130,7 +132,8 @@ priv fn paint_lane_clip(mut v: ui.View<Msg>, m: Model, t: session.Track, c: sess
         taken += MARK_W
         lock_mark(mut v, std.f64.min(x1, w) - taken + 2.0, y + 3.0, if pale { rgb(DARK) } else { rgb(TEXT) })
     }
-    over.names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, std.f64.min(x1, w) - from - taken, picked, pale))
+    let room = std.f64.min(x1, w) - from - taken
+    if m.shows_name(room) { over.names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, room, picked, pale)) }
     if !m.gaps.is_empty() && !m.is_folded(t.id) { paint_gaps(mut v, m, c, y, tall) }
     let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
     let (a, b) = fade_ends(m, c, blends)
@@ -291,8 +294,9 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
         block(mut v, inner_x, y + CLIP_HEAD_H, inner_w, body - 1.0, inks.body)
         let wave_n = inner_w.to_u64()
         let wave_beat = m.beat_at(inner_x + m.timeline_x())
-        paint_faded(mut v, m, c, fades_of(m, c, blends), inner_x, wave_n, wave_beat, m.zoom, mid, half, inks.wave, mut peaks)
-        if c.cross_in > 0.0 || c.cross_out > 0.0 { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
+        if m.zoom_pace.rough { paint_rough(mut v, m, c, fades_of(m, c, blends), inner_x, inner_w, mid, half, inks.wave, mut peaks) }
+        else { paint_faded(mut v, m, c, fades_of(m, c, blends), inner_x, wave_n, wave_beat, m.zoom, mid, half, inks.wave, mut peaks) }
+        if !m.zoom_pace.rough && (c.cross_in > 0.0 || c.cross_out > 0.0) { paint_neighbours(mut v, m, c, blends, mid, half, inks.wave.with_alpha(0.5), mut peaks) }
         paint_notes(mut v, m, c, (inner_x, inner_r), m.left, m.zoom, y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave)
         paint_wheels(mut v, m, c, (inner_x, inner_r), y + CLIP_HEAD_H + 2.0, body - 5.0, inks.wave.with_alpha(0.5))
         if m.song.clip_waits(c) {
@@ -386,6 +390,11 @@ pub fn paint_faded(mut v: ui.View<Msg>, m: Model, c: session.Clip, fades: Fades,
 
 // As `paint_wave`, with the first column `into` seconds after the clip's start and each covering `column` seconds.
 priv fn paint_wave_part(mut v: ui.View<Msg>, m: Model, c: session.Clip, fades: Fades, x: f64, n: u64, into: f64, column: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
+    paint_wave_columns_of(mut v, m, c, fades, x, x + n.to_f64(), 1.0, n, into, column, mid, half, ink, mut peaks)
+}
+
+/// As `paint_wave_part`, with columns of `each` pixels that end at `right`.
+fn paint_wave_columns_of(mut v: ui.View<Msg>, m: Model, c: session.Clip, fades: Fades, x: f64, right: f64, each: f64, n: u64, into: f64, column: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
     let begin = c.offset + into
     if n == 0 || !m.song.peaks(c.sample, begin, begin + n.to_f64() * column, mut peaks[0..n]) { return }
     // Neighbouring columns of the same height become one rectangle.
@@ -400,7 +409,8 @@ priv fn paint_wave_part(mut v: ui.View<Msg>, m: Model, c: session.Clip, fades: F
             (-1.0, -1.0)
         }
         if next.0 == high && next.1 == low { continue }
-        block(mut v, x + start.to_f64(), mid - high, (i - start).to_f64(), high + low, ink)
+        let from = x + start.to_f64() * each
+        block(mut v, from, mid - high, std.f64.min(x + i.to_f64() * each, right) - from, high + low, ink)
         start = i
         high = next.0
         low = next.1

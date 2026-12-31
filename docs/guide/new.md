@@ -167,7 +167,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
+- **Print a score.** View the song or one part on A4 or Letter paper. The tempo stands above it. [Show as sheet music](app) See [Sheet
   music](sheet-music.md).
 - **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and
   more staves fit on a page. See [Sheet music](sheet-music.md).

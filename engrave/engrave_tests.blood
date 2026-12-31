@@ -12,6 +12,12 @@ test "middle C is a ledger line below treble and above bass" {
     assert text.contains("\"y\":10,") && text.contains("\"y\":-2,")
 }
 
+test "the pages say the tempo and where it changes" {
+    let bar = score.Bar { start: 0, length: 72, numerator: 6, denominator: 8, sharps: 0, minor: false }
+    let tempo = score.Tempo { bar: 0, at: 36, value: .Quarter, dots: 1, bpm: 59.99997 }
+    assert pages(score.Score { bars: [bar], tempos: [tempo] }, [0.0], "", false).contains("\"tempos\":[{\"bar\":0,\"at\":36,\"value\":4,\"dots\":1,\"bpm\":60")
+}
+
 priv fn hat(at: u64, pitch: u8) -> score.Event {
     let head = score.Head { pitch, step: 4, octave: 5, alter: 0, shape: if pitch == 46 { .CircleCross } else { .Cross } }
     score.Event { at, length: 24, value: .Quarter, heads: [head] }

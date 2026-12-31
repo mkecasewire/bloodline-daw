@@ -835,6 +835,7 @@ pub struct Model {
     pub follow: bool
     pub centre_playhead: bool = false
     pub before_zoom: Option<Viewport> = .None
+    pub zoom_pace: ZoomPace = ZoomPace {}
     /// Following waits for the next start once the user has scrolled or edited.
     pub follow_paused: bool
     pub levels: Vec<Level>
@@ -1076,6 +1077,11 @@ pub struct Model {
     pub lifted: Vec<session.Clip> = []
     /// Something outside a UI message changed the picture.
     pub stale: bool
+    /// Only the playhead, a meter or another report of the engine moved.
+    pub ticked: bool = false
+    /// Counts what else may have changed the picture: `stale` and messages. A part drawn before is kept until it moves on.
+    pub still: u64 = 0
+    pub meter_pace: MeterPace = MeterPace {}
     pub face: FaceNow = FaceNow {}
     pub effects: Vec<(u32, f64)>
 }
