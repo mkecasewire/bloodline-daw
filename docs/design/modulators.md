@@ -52,7 +52,7 @@ round.
 `points` has up to 32 pairs of a place in the round and a value, in order. `track` is what shape 7 follows, at the speed of
 `attack` and `release`, and its `depth` goes from -1 to 1. A motion keeps the values of the other shapes for later.
 
-Saved files have version 16 for the first seven shapes, 23 for the next two and 99 for what is played, because older versions would drop the field without a word. A file is refused when a motion
+Saved files have version 16 for the first seven shapes, 23 for the next two and 107 for what is played, because older versions would drop the field without a word. A file is refused when a motion
 names an unknown setting, two move one setting, or a number is out of range. A project holds up to 512.
 
 The plan has them in one table before the notes and cells of the launcher, which is there in a short plan too. So starting, changing or

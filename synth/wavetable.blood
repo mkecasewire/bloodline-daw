@@ -60,6 +60,7 @@ priv fn new_wave_bank() -> WaveBank {
         }
         for cycle in mut bank.cycles[table] { scale_cycle(mut cycle) }
     }
+    // A sine as long as nobody has brought a table.
     for cycle in mut bank.cycles[RECORDED] { cycle[0] = 1.0 }
     for table in RECORDED + 1..TABLES {
         for frame in 0..4u64 {
@@ -71,45 +72,6 @@ priv fn new_wave_bank() -> WaveBank {
     bank
 }
 
-// Take four equally spaced complete cycles of a mono recording. Keep the magnitudes
-// and discard the DC offset and phase, so the start need not be a zero crossing.
-priv fn record_cycles(mut bank: WaveBank, recording: [f32], cycle_frames: u64) -> bool {
-    if cycle_frames < 4 || cycle_frames > 65_536 || recording.len() < cycle_frames { return false }
-    let cycles: [[f32; 16]; 4] = [[0.0; 16]; 4]
-    for frame in 0..4u64 {
-        let start = ((recording.len() / cycle_frames - 1) * frame / 3) * cycle_frames
-        // Subtract the first sample so that an exactly constant cycle stays silent.
-        // Scale in f64 before accumulating to handle even the largest finite f32.
-        let dc = recording[start].to_f64()
-        let peak: f64 = 0.0
-        for x in recording[start..start + cycle_frames] {
-            if !std.f32.is_finite(x) { return false }
-            peak = std.num.max(peak, (x.to_f64() - dc).abs())
-        }
-        if peak == 0.0 { continue }
-        for h in 0..std.num.min(PARTIALS, (cycle_frames - 1) / 2) {
-            let re = 0.0
-            let im = 0.0
-            let turn = std.f64.TAU * (h + 1).to_f64() / cycle_frames.to_f64()
-            for k in 0..cycle_frames {
-                let x = (recording[start + k].to_f64() - dc) / peak
-                re += x * std.f64.cos(turn * k.to_f64())
-                im += x * std.f64.sin(turn * k.to_f64())
-            }
-            cycles[frame][h] = (std.f64.sqrt(re * re + im * im) / cycle_frames.to_f64()).to_f32()
-        }
-        // A cycle entirely above the retained band should stay silent. Normalizing
-        // the rounding error of its projection would turn it into a loud tone.
-        if cycles[frame].any({ x => x > 1.0e-7 }) {
-            scale_cycle(mut cycles[frame])
-        } else {
-            cycles[frame] = [0.0; 16]
-        }
-    }
-    bank.cycles[RECORDED] = cycles
-    true
-}
-
 priv struct WaveOsc {
     phase: f64 = 0.0
     speed: f64 = 0.0
@@ -119,14 +81,50 @@ priv struct WaveOsc {
     top: u64 = 0
     /// Whether any active partial has a non-zero step this tick.
     moving: bool = false
+    /// How a table of one's own is played at this pitch, and an octave up.
+    fit: OwnFit = OwnFit {}
+    octave: OwnFit = OwnFit {}
 }
 
-priv fn osc_spectrum(bank: WaveBank, table: f64, position: f64, warp: f64) -> [f32; 16] {
+/// A table of one's own as an oscillator plays it now: how loud, at which of its waves, and the warp.
+@derive(Copy)
+priv struct OwnAim {
+    gain: WaveGain = WaveGain {}
+    place: WaveGain = WaveGain {}
+    odd: f32 = 0.0
+    octave: f32 = 0.0
+}
+
+// How much of a table setting is the table of one's own. Its neighbour before it blends into it.
+priv fn own_share(table: f64) -> f64 { std.f64.max(0.0, 1.0 - (table - RECORDED.to_f64()).abs()) }
+
+priv fn OwnAim.aim(mut a: OwnAim, t: OwnTable, table: f64, position: f64, warp: f64, jump: bool, part: f32) {
+    let now = a.gain.from + TICK.to_f32() * a.gain.step
+    let target = own_share(table).to_f32() * t.gain
+    a.gain.aim(if jump { target } else { now + (target - now) * part }, jump)
+    a.place.aim((position * (t.waves - 1).to_f64()).to_f32(), jump)
+    a.odd = (1.0 - (warp - 1.0).abs()).to_f32()
+    a.octave = std.num.max(warp - 1.0, 0.0).to_f32()
+}
+
+// As the warp does with single overtones: odd leaves out the even ones, octave adds the wave an octave up.
+@inline
+priv fn WaveOsc.own(o: WaveOsc, t: OwnTable, a: OwnAim, phase: f64, frame: u64) -> f32 {
+    let place = std.f32.max(0.0, a.place.at(frame))
+    let x = t.heard(place, o.fit, phase.to_f32())
+    if a.odd > 0.0 { x -= a.odd * 0.5 * (x + t.heard(place, o.fit, std.f64.fract(phase + 0.5).to_f32())) }
+    if a.octave > 0.0 { x = x * (1.0 - 0.7 * a.octave) + 0.7 * a.octave * t.heard(place, o.octave, std.f64.fract(2.0 * phase).to_f32()) }
+    x * a.gain.at(frame)
+}
+
+// With `own` the table of one's own is left out here, because `WaveOsc.own` plays it.
+priv fn osc_spectrum(bank: WaveBank, table: f64, position: f64, warp: f64, own: bool = false) -> [f32; 16] {
     let a = std.num.min(table.to_u64(), TABLES - 2)
     let b = std.num.min((3.0 * position).to_u64(), 2)
     let u = (table - a.to_f64()).to_f32()
     let v = (3.0 * position - b.to_f64()).to_f32()
     let weights = [(1.0 - u) * (1.0 - v), (1.0 - u) * v, u * (1.0 - v), u * v]
+    if own { for k in 0..2u64 { if a + k == RECORDED { weights[2 * k] = 0.0; weights[2 * k + 1] = 0.0 } } }
     let odd = (1.0 - (warp - 1.0).abs()).to_f32()
     let octave = std.num.max(warp - 1.0, 0.0).to_f32()
     let mix: [f32; 16] = [0.0; 16]
@@ -236,6 +234,7 @@ priv struct WaveVoice {
         WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
         WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
     ]
+    own: [OwnAim; 2] = [OwnAim {}, OwnAim {}]
     gains: [WaveGain; 14] = [WaveGain {}; 14]
     /// The same for the right side, once the sides have differed.
     gains_r: [WaveGain; 14] = [WaveGain {}; 14]
@@ -263,6 +262,8 @@ priv struct WaveVoice {
 priv struct Wavetable {
     voices: Vec<WaveVoice>
     bank: WaveBank
+    /// What each oscillator has been given as its own table.
+    own: [OwnTable; 2] = [OwnTable {}, OwnTable {}]
     ranges: [ControlRange; 39] = [ControlRange {}; 39]
     rate: f64
 }
@@ -283,24 +284,17 @@ priv fn new_wavetable(rate: f64, mut values: Values) -> Wavetable {
     w
 }
 
-/// Replace table 20 from a mono recording of cycles of the given length while the instrument is idle.
-pub fn Instrument.record_wavetable(mut i: Instrument, recording: [f32], cycle_frames: u64) -> bool {
-    if i.active() { return false }
-    for w in mut i.tables { return record_cycles(mut w.bank, recording, cycle_frames) }
-    false
-}
-
 priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values, slide: f64) {
     w.voices[slot] = WaveVoice { low: Tone4.new(values.target(catalog.WT_FILTER), values.target(catalog.WT_STEEP)) }
     w.voices[slot].motion.slide_by(slide, values.target(catalog.WT_GLIDE) * w.rate / TICK.to_f64())
-    w.voices[slot].aim(w.bank, w.ranges, values, w.rate, n, true)
+    w.voices[slot].aim(w.bank, w.own, w.ranges, values, w.rate, n, true)
 }
 
 priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
     for i in 0..w.voices.len() {
         if !notes.slots[i].used { continue }
         values.enter(WAVETABLE, notes.slots[i].pitch, notes.slots[i].hit, notes.ages[i])
-        w.voices[i].aim(w.bank, w.ranges, values, w.rate, notes.slots[i], false)
+        w.voices[i].aim(w.bank, w.own, w.ranges, values, w.rate, notes.slots[i], false)
         values.leave()
     }
 }
@@ -351,7 +345,7 @@ priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values,
     p
 }
 
-priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], values: Values, rate: f64, n: Note, jump: bool) {
+priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, own: [OwnTable], ranges: [ControlRange], values: Values, rate: f64, n: Note, jump: bool) {
     let p = v.modulate(ranges, values, n)
     if !jump { v.motion.slide = if v.motion.slide.abs() <= v.motion.slide_step.abs() { 0.0 } else { v.motion.slide - v.motion.slide_step } }
     let key = n.place + n.bend(values) + v.motion.slide + p[catalog.WT_TO_PITCH.to_u64()]
@@ -373,7 +367,9 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
         let first = COPIES * o
         let part = if o == 0 { 1.0 - mix } else { mix }
         let (_, way) = values.table(base)
-        let spec = osc_spectrum(bank, p[base], p[base + 1], p[base + 2])
+        let spec = osc_spectrum(bank, p[base], p[base + 1], p[base + 2], own[o].id != 0)
+        let brought = own[o].ready()
+        if brought { v.own[o].aim(own[o], p[base], p[base + 1], p[base + 2], jump, way) } else { v.own[o].gain = WaveGain {} }
         for lane in 0..COPIES {
             let k = first + lane
             let share = std.f64.clamp(copies - lane.to_f64(), 0.0, 1.0) / copies
@@ -387,6 +383,10 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
             let offset = away * p[catalog.WT_DETUNE.to_u64()]
             let speed = hz * std.f64.exp2((p[base + 3] + offset) / 1200.0) / rate
             aim_wave(mut v.lanes[k], spec, speed, jump || silent, way)
+            if brought {
+                v.lanes[k].fit = own_fit(speed)
+                v.lanes[k].octave = own_fit(2.0 * speed)
+            }
         }
     }
     v.sub_step = hz * 0.5 / rate
@@ -433,17 +433,21 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
 priv fn wavetable_render(mut w: Wavetable, mut notes: Notes, mut left: [f32], mut right: [f32]) {
     for i in 0..w.voices.len() {
         if !notes.slots[i].used { continue }
-        w.voices[i].add(mut notes.slots[i], notes.fade_step, mut left, mut right)
+        w.voices[i].add(w.own, mut notes.slots[i], notes.fade_step, mut left, mut right)
     }
 }
 
-priv fn WaveVoice.add(mut v: WaveVoice, mut n: Note, fade: f64, mut left: [f32], mut right: [f32]) {
+priv fn WaveVoice.add(mut v: WaveVoice, own: [OwnTable], mut n: Note, fade: f64, mut left: [f32], mut right: [f32]) {
     let bus: [[f32; 8]; 2] = [[0.0; 8]; 2]
     let frames = left.len()
     for k in 0..v.lanes.len() {
         if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
+        let side = k / COPIES
+        let brought = own[side].ready() && !v.own[side].gain.is_silent()
         for j in 0..frames {
+            let phase = v.lanes[k].phase
             let x = next_wave(mut v.lanes[k])
+            if brought { x += v.lanes[k].own(own[side], v.own[side], phase, v.frame + j) }
             bus[0][j] += x * v.gains[k].at(v.frame + j)
             if v.wide { bus[1][j] += x * v.gains_r[k].at(v.frame + j) }
         }
