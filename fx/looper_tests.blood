@@ -49,37 +49,143 @@ test "a looper records, adds and plays the sum at the right place over ten round
     }
 }
 
-test "undo removes only the last layer and brings it back" {
+// Adds a round of `sound` as a layer, and lets it fade.
+priv fn add_layer(mut d: Device, sound: [f32]) {
+    step_on(mut d, catalog.LOOP_PEDAL)
+    let _ = pass(mut d, sound, 128)
+    step_on(mut d, catalog.LOOP_PEDAL)
+    let _ = pass(mut d, silence(sound.len()), 128)
+}
+
+priv fn round_of(d: Device, frames: u64) -> Vec<f32> {
+    let l = silence(frames)
+    let r = l.clone()
+    assert d.read_loop(0, mut l, mut r) == frames
+    l
+}
+
+test "three layers back and two forward are the same sound to the bit, and at most eight can go" {
     let n = 24_000u64
-    let quiet = silence(n)
     let d = looper(48_000.0, [(catalog.LOOP_NEXT.to_u64(), 1.0)])
     step_on(mut d, catalog.LOOP_PEDAL)
-    let sounds: Vec<Vec<f32>> = []
-    for k in 0..3u64 {
-        let hit = quiet.clone()
-        hit[6000 * (k + 1)] = 0.25
-        sounds.push(move hit)
-    }
-    let _ = pass(mut d, sounds[0], 128)
-    for k in 1..3u64 {
-        step_on(mut d, catalog.LOOP_PEDAL)
-        let _ = pass(mut d, quiet, 128)
-        step_on(mut d, catalog.LOOP_PEDAL)
-        let _ = pass(mut d, sounds[k], 128)
-    }
+    let _ = pass(mut d, noise(n, 0.3, 1), 128)
     step_on(mut d, catalog.LOOP_PEDAL)
-    let _ = pass(mut d, quiet, 128)
-    for all in [true, false, true] {
-        let round = pass(mut d, quiet, 128)
-        assert round[6000] == 0.25 && round[12_000] == 0.25 && round[18_000] == if all { 0.25 } else { 0.0 }
-        step_on(mut d, catalog.LOOP_UNDO)
-        let _ = pass(mut d, quiet, 128)
+    let _ = pass(mut d, silence(n), 128)
+    let was: Vec<Vec<f32>> = [round_of(d, n)]
+    for k in 1..11u64 {
+        add_layer(mut d, noise(n, 0.3, k + 1))
+        was.push(round_of(d, n))
+        assert was[k] != was[k - 1]
     }
-    // The recording itself is no layer.
+    for (which, at) in [(catalog.LOOP_UNDO, 9u64), (catalog.LOOP_UNDO, 8), (catalog.LOOP_UNDO, 7), (LOOP_REDO, 8), (LOOP_REDO, 9)] {
+        assert d.press_loop(which)
+        let _ = pass(mut d, silence(n), 128)
+        assert round_of(d, n) == was[at] && pass(mut d, silence(n), 128) == was[at]
+        assert d.loop_state() is .Some(s) && s.back == at - 2 && s.forward == 10 - at
+    }
+    // Stopped, without waiting, and no further than there is something.
+    step_on(mut d, catalog.LOOP_STOP)
+    let _ = pass(mut d, silence(n), 128)
+    for _ in 0..12 { let _ = pass(mut d, silence(n), 128); step_on(mut d, catalog.LOOP_UNDO) }
+    assert round_of(d, n) == was[2] && d.loop_state() is .Some(s) && s.back == 0 && s.forward == 8
+    // Something new takes the place of what was undone.
+    step_on(mut d, catalog.LOOP_PEDAL)
+    let _ = pass(mut d, silence(n), 128)
+    add_layer(mut d, noise(n, 0.3, 99))
+    assert d.press_loop(LOOP_REDO) && d.loop_state() is .Some(s) && s.back == 1 && s.forward == 0
     step_on(mut d, catalog.LOOP_CLEAR)
-    let _ = pass(mut d, quiet, 128)
+    let _ = pass(mut d, silence(n), 128)
     assert d.loop_state() is .Some(s) && s.frames == 0 && s.mode is .Empty && !d.loops()
-    assert peak(pass(mut d, quiet, 128)) == 0.0
+    assert peak(pass(mut d, silence(n), 128)) == 0.0
+}
+
+/// What the page does with the pages of layers.
+priv struct Shelf { pages: Vec<Vec<f32>>, sound: Vec<f32>, moved: u64 = 0 }
+
+priv fn Shelf.turn(mut s: Shelf, mut d: Device) {
+    for _ in 0..8 {
+        let out = d.loop_out(mut s.sound)
+        if out is .Some(key) { s.pages[key.to_u64()] = s.sound.clone(); s.moved += 1 }
+        let back = d.loop_wants()
+        if back is .Some(key) {
+            assert d.loop_in(key, s.pages[key.to_u64()]) && !d.loop_in(key, s.pages[key.to_u64()])
+            s.pages[key.to_u64()] = []
+        }
+        if out.is_none() && back.is_none() { return }
+    }
+}
+
+// One round, with the page at work between the blocks if it is there.
+priv fn play_on(mut d: Device, mut shelf: Shelf, shelved: bool, x: [f32]) {
+    let l = x.to_vec()
+    let r = x.to_vec()
+    for i in 0..x.len() / 128 {
+        d.process(mut l[128 * i..128 * (i + 1)], mut r[128 * i..128 * (i + 1)])
+        if shelved { shelf.turn(mut d) }
+    }
+}
+
+test "eight layers of the longest loop come back to the bit from the page, and without it the loop goes on with fewer" {
+    let n = 480_000u64
+    let quiet = silence(n)
+    for shelved in [true, false] {
+        let d = looper(8000.0, [(catalog.LOOP_NEXT.to_u64(), 1.0)])
+        let shelf = Shelf { pages: [[] for _ in 0..LOOP_LAYERS * (n / LOOP_PAGE + 1)], sound: silence(LOOP_PAGE_WORDS) }
+        step_on(mut d, catalog.LOOP_PEDAL)
+        play_on(mut d, mut shelf, shelved, noise(n, 0.2, 1))
+        // The recording ends by itself.
+        play_on(mut d, mut shelf, shelved, quiet)
+        let was: Vec<Vec<f32>> = [round_of(d, n)]
+        for k in 1..9u64 {
+            step_on(mut d, catalog.LOOP_PEDAL)
+            play_on(mut d, mut shelf, shelved, noise(n, 0.2, k + 1))
+            step_on(mut d, catalog.LOOP_PEDAL)
+            play_on(mut d, mut shelf, shelved, quiet)
+            was.push(round_of(d, n))
+        }
+        let .Some(s) = d.loop_state() else { assert false; return }
+        assert s.back == if shelved { 8u64 } else { 1 }
+        for k in 0..s.back {
+            step_on(mut d, catalog.LOOP_UNDO)
+            play_on(mut d, mut shelf, shelved, quiet)
+            assert round_of(d, n) == was[7 - k]
+        }
+        for k in 0..s.back {
+            assert d.press_loop(LOOP_REDO)
+            play_on(mut d, mut shelf, shelved, quiet)
+            assert round_of(d, n) == was[9 - s.back + k]
+        }
+        if !shelved { return }
+        assert shelf.moved > 0
+        // A page that is lost takes its layer along, and the loop stays.
+        for _ in 0..3 { step_on(mut d, catalog.LOOP_UNDO); let l = silence(64); let r = silence(64); for _ in 0..8 { d.process(mut l, mut r) } }
+        assert d.loop_wants() is .Some(key) && d.loop_in(key, [])
+        play_on(mut d, mut shelf, shelved, quiet)
+        assert d.loop_state() is .Some(x) && x.back + x.forward < 8 && x.mode is .Playing
+    }
+}
+
+test "the layers and the recording of a loop together are the loop" {
+    let n = 24_100u64
+    let d = looper(48_000.0, [(catalog.LOOP_NEXT.to_u64(), 1.0)])
+    step_on(mut d, catalog.LOOP_PEDAL)
+    let _ = pass(mut d, noise(n, 0.3, 1), 128)
+    step_on(mut d, catalog.LOOP_PEDAL)
+    let _ = pass(mut d, silence(n), 128)
+    assert d.loop_layers() is .Some(x) && x.back == 0
+    let base = round_of(d, n)
+    for k in 0..3u64 { add_layer(mut d, noise(n, 0.3, k + 2)) }
+    step_on(mut d, catalog.LOOP_UNDO)
+    let _ = pass(mut d, silence(n), 128)
+    assert d.loop_layers() is .Some(x) && x.frames == n && x.back == 2 && !x.half && !x.backwards
+    let page = silence(LOOP_PAGE_WORDS)
+    let before = silence(LOOP_PAGE_WORDS)
+    for part in 0..24u64 {
+        assert d.loop_page(0, part, mut page) is .Here
+        for back in 1..3u64 { if d.loop_page(back, part, mut page) is .Here { before = page.clone() } }
+        for i in 0..std.num.min(LOOP_PAGE, n - part * LOOP_PAGE) { assert before[2 * i] == base[part * LOOP_PAGE + i] }
+    }
+    assert d.loop_page(3, 0, mut page) is .Missing && d.loop_page(0, 24, mut page) is .Missing
 }
 
 test "the join, a layer, undo, a stop and a start of a looper do not click" {

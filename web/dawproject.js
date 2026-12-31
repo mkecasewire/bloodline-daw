@@ -628,6 +628,16 @@ export function parseProjectXml(bytes) {
     return out
   }
 
+  // The contents that clips refer to, by id.
+  const contents = new Map()
+  const waiting = [child(proj, 'Arrangement')]
+  while (waiting.length) {
+    const el = waiting.pop()
+    if (!el) continue
+    if (['Audio', 'Notes', 'Lanes', 'Clips', 'Warps'].includes(el.tag) && attr(el, 'id')) contents.set(attr(el, 'id'), el)
+    for (const inner of el.children) waiting.push(inner)
+  }
+
   function readClip(clipEl, trackIdx, unit) {
     check(clipCount < MAX_CLIPS, 'This DAWproject file has too many clips.')
     const mute = attr(clipEl, 'enable') === 'false'
@@ -642,10 +652,13 @@ export function parseProjectXml(bytes) {
     const fadeUnit = attr(clipEl, 'fadeTimeUnit') || 'seconds'
     const fadeInRaw = num(attr(clipEl, 'fadeInTime'), 0)
     const fadeOutRaw = num(attr(clipEl, 'fadeOutTime'), 0)
-    const fadeIn = Math.max(0, fadeUnit === 'beats' ? beatsToS(fadeInRaw) : fadeInRaw)
-    const fadeOut = Math.max(0, fadeUnit === 'beats' ? beatsToS(fadeOutRaw) : fadeOutRaw)
+    // Below 0 it is a crossfade that lies outside the clip.
+    const fadeIn = fadeUnit === 'beats' ? beatsToS(fadeInRaw) : fadeInRaw
+    const fadeOut = fadeUnit === 'beats' ? beatsToS(fadeOutRaw) : fadeOutRaw
 
-    const body = clipEl.children[0]
+    const body = clipEl.children[0] ?? contents.get(attr(clipEl, 'reference'))
+    // Clips with the same one share their content.
+    const link = (body && attr(body, 'id')) || ''
     if (!body) return
     let gain = 1
     let audio = null
@@ -714,6 +727,7 @@ export function parseProjectXml(bytes) {
         sampleRate: audio.sampleRate,
         channels: audio.channels,
         fileDur: audio.fileDur,
+        ...(link && { link }),
       })
       clipCount++
     } else if (notes) {
@@ -725,6 +739,7 @@ export function parseProjectXml(bytes) {
         dur: Math.max(0.001, durBeats > 0 ? durBeats : 4),
         mute,
         notes,
+        ...(link && { link }),
       })
       clipCount++
     }
@@ -1067,6 +1082,25 @@ export function serializeDawprojectXml(project) {
   }
   lines.push('  </Structure>')
 
+  // Clips with one link share a content: the first has it, and the others refer to it if theirs is the same.
+  const links = new Map()
+  const contentOf = (c) => JSON.stringify(c.notes ?? [c.file, c.gain ?? 1, c.channels, c.sampleRate, c.fileDur])
+  for (const t of tracks) {
+    if (t.kind !== 'track') continue
+    for (const c of [...(t.audioClips ?? []), ...(t.noteClips ?? [])]) {
+      if (!c.link) continue
+      const known = links.get(c.link)
+      if (!known) links.set(c.link, { first: c, content: contentOf(c), id: `content_${links.size + 1}`, others: new Set() })
+      else if (known.content === contentOf(c)) known.others.add(c)
+    }
+  }
+  /** The end of a clip's tag, whole for one that refers to a content, and the id of its own content. */
+  function sharing(c) {
+    const shared = links.get(c.link)
+    if (shared?.others.has(c)) return { end: ` reference="${shared.id}"/>`, id: '', refers: true }
+    return { end: '>', id: shared?.first === c && shared.others.size ? ` id="${shared.id}"` : '', refers: false }
+  }
+
   lines.push('  <Arrangement id="arr_1">')
   lines.push('    <Lanes timeUnit="beats">')
   for (let idx = 0; idx < tracks.length; idx++) {
@@ -1079,9 +1113,11 @@ export function serializeDawprojectXml(project) {
       const playStop = offset + c.dur
       const fileDur = c.fileDur > 0 ? c.fileDur : playStop
       const gain = clamp(c.gain ?? 1, 0, MAX_GAIN)
-      lines.push(`        <Clip name="${esc(c.name)}" time="${c.start}" duration="${durBeats}" contentTimeUnit="seconds" playStart="${offset}" playStop="${playStop}" fadeTimeUnit="seconds" fadeInTime="${c.fadeIn ?? 0}" fadeOutTime="${c.fadeOut ?? 0}" enable="${!c.mute}">`)
+      const { end, id, refers } = sharing(c)
+      lines.push(`        <Clip name="${esc(c.name)}" time="${c.start}" duration="${durBeats}" contentTimeUnit="seconds" playStart="${offset}" playStop="${playStop}" fadeTimeUnit="seconds" fadeInTime="${c.fadeIn ?? 0}" fadeOutTime="${c.fadeOut ?? 0}" enable="${!c.mute}"${end}`)
+      if (refers) continue
       if (Math.abs(gain - 1) > 0.000001) {
-        lines.push('          <Lanes timeUnit="seconds">')
+        lines.push(`          <Lanes${id} timeUnit="seconds">`)
         lines.push(`            <Audio channels="${c.channels ?? 2}" sampleRate="${c.sampleRate ?? 48000}" duration="${fileDur}">`)
         lines.push(`              <File path="${esc(c.file)}" external="false"/>`)
         lines.push('            </Audio>')
@@ -1091,7 +1127,7 @@ export function serializeDawprojectXml(project) {
         lines.push('            </Points>')
         lines.push('          </Lanes>')
       } else {
-        lines.push(`          <Audio channels="${c.channels ?? 2}" sampleRate="${c.sampleRate ?? 48000}" duration="${fileDur}">`)
+        lines.push(`          <Audio${id} channels="${c.channels ?? 2}" sampleRate="${c.sampleRate ?? 48000}" duration="${fileDur}">`)
         lines.push(`            <File path="${esc(c.file)}" external="false"/>`)
         lines.push('          </Audio>')
       }
@@ -1099,8 +1135,10 @@ export function serializeDawprojectXml(project) {
     }
     for (const nc of t.noteClips ?? []) {
       const offset = nc.offset ?? 0
-      lines.push(`        <Clip name="${esc(nc.name)}" time="${nc.start}" duration="${nc.dur}" contentTimeUnit="beats" playStart="${offset}" playStop="${offset + nc.dur}" enable="${!nc.mute}">`)
-      lines.push('          <Notes timeUnit="beats">')
+      const { end, id, refers } = sharing(nc)
+      lines.push(`        <Clip name="${esc(nc.name)}" time="${nc.start}" duration="${nc.dur}" contentTimeUnit="beats" playStart="${offset}" playStop="${offset + nc.dur}" enable="${!nc.mute}"${end}`)
+      if (refers) continue
+      lines.push(`          <Notes${id} timeUnit="beats">`)
       for (const n of nc.notes ?? []) {
         lines.push(`            <Note time="${n.time}" duration="${n.duration}" channel="${n.channel ?? 0}" key="${n.key}" vel="${n.vel ?? 0.8}"/>`)
       }

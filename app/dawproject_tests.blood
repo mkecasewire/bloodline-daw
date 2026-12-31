@@ -344,6 +344,53 @@ test "a dawproject keeps three tempos, crossfades and linked copies when it open
     }
 }
 
+// The song of a model after it went out as a dawproject and came back.
+priv fn dawproject_again(mut m: Model, ids: [u32]) -> Option<session.Project> {
+    let xml = m.export_dawproject_xml()
+    if !m.open_dawproject("Again", std.bytes.of_str(xml).view_of()) { return .None }
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return .None }
+    x.importing = true
+    m.dawproject = .Some(x)
+    if m.build_dawproject(ids) { .Some(m.song.project().to_owned()) } else { .None }
+}
+
+test "a song with a crossfade and three linked clips goes out as a dawproject and comes back the same" {
+    let m = Model.new(1280.0, 800.0)
+    // Two seconds and ten.
+    let .Some(short) = test_sample(mut m, "short.wav", 96000) else { assert(false); return }
+    let .Some(long) = test_sample(mut m, "long.wav", 480000) else { assert(false); return }
+    let .Some(track) = m.song.add_track("Sounds") else { assert(false); return }
+    let after = m.song.add_clip(track, long, 5.9) ?? 0
+    let first = m.song.add_clip(track, short, 4.0) ?? 0
+    assert m.song.trim_end(first, 7.9) && m.song.trim_start(after, 7.9) && m.song.trim_end(after, 11.9)
+    let second = m.song.add_clip(track, short, 20.0) ?? 0
+    let third = m.song.add_clip(track, short, 30.0) ?? 0
+    assert m.song.trim_start(second, 21.0)
+    for id in [first, second, third] { assert m.song.set_clip_gain(id, 0.5) }
+    assert m.song.crossfade(first, after, 0.4) == .Done && m.song.link_copies([(first, second), (first, third)])
+    assert m.song.set_curve(after, false, .Quick)
+    let blend = m.song.crossfades()[0]
+    assert close_to(blend.before, 0.35) && close_to(blend.after, 0.05)
+    assert m.export_dawproject_plan().contains("another shape: “short.wav” to “long.wav”.")
+    let p = m.song.project().to_owned()
+    let .Some(q) = dawproject_again(mut m, [short, long]) else { assert(false); return }
+    assert p.clips.len() == 4 && q.clips.len() == 4
+    let links: Vec<Option<u32>> = []
+    for a in p.clips {
+        let b = q.clips[q.clips.view_of().find_index({ x => close_to(x.start, a.start) }) ?? 0].clone()
+        if b.name.contains("short") { links.push(b.link) }
+        assert a.name == b.name && close_to(a.start, b.start) && close_to(a.offset, b.offset) && close_to(a.dur, b.dur) && a.gain == b.gain
+        assert close_to(a.cross_in, b.cross_in) && close_to(a.cross_out, b.cross_out) && a.link.is_some() == b.link.is_some()
+    }
+    assert links.len() == 3 && links[0].is_some() && links[1] == links[0] && links[2] == links[0]
+    assert m.song.crossfades().len() == 1 && close_to(m.song.crossfades()[0].before, 0.35)
+
+    // One that changes pitch is written as it sounds, with what is heard of it in the crossfade.
+    assert m.song.set_clip_pitch(m.song.crossfades()[0].right, 3.0)
+    let plan = m.export_dawproject_plan()
+    assert plan.contains("\"early\":0.3") && plan.contains("\"late\":0") && m.export_dawproject_xml().contains("fadeInTime=\"-0.3")
+}
+
 test "muted clips of a dawproject come in muted, go out disabled, and never cut one that is heard" {
     let m = Model.new(1280.0, 800.0)
     let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
@@ -353,7 +400,7 @@ test "muted clips of a dawproject come in muted, go out disabled, and never cut 
         "<Clip time=\"10\" duration=\"2\" enable=\"false\"><Lanes><Audio sampleRate=\"48000\" channels=\"2\" duration=\"4.0\"><File path=\"audio/kick.wav\"/></Audio><Points unit=\"linear\"><Target expression=\"gain\"/><RealPoint time=\"0\" value=\"0.5\"/></Points></Lanes></Clip><Clip time=\"1\" duration=\"1\" enable=\"false\"><Audio $file<Clip time=\"0\" duration=\"4\"")
     xml = std.text.replace(xml, "<Notes>", "<Notes id=\"n\">")
     xml = std.text.replace(xml, "</Notes>\n          </Clip>", "</Notes></Clip><Clip time=\"9\" duration=\"4\" enable=\"false\" contentTimeUnit=\"beats\" reference=\"n\"/><Clip time=\"20\" duration=\"4\" enable=\"false\" contentTimeUnit=\"beats\" reference=\"n\"/>")
-    assert(open_and_build(mut m, xml, kept))
+    assert(open_and_build(mut m, xml, kept, true))
     let p = m.song.project().to_owned()
     let sounds = [(c.start, c.mute.is_some(), c.gain) for c in p.clips if c.sample == kept]
     assert(sounds.len() == 2 && sounds.contains((10.0, true, 0.5)) && sounds.contains((0.0, false, 1.0)))
@@ -361,17 +408,17 @@ test "muted clips of a dawproject come in muted, go out disabled, and never cut 
     assert([c.mute.is_some() for c in notes] == [false, true, true] && notes[0].link.is_none() && notes[1].link.is_some() && notes[1].link == notes[2].link)
     // Out and in again, with the gain and the notes.
     let again = m.export_dawproject_xml()
-    assert(open_and_build(mut m, again, kept) && m.song.project().clips.len() == 5)
+    assert(open_and_build(mut m, again, kept, false) && m.song.project().clips.len() == 5)
     for c in m.song.project().clips {
         let same = p.clips.view_of().any({ x => x.mute == c.mute && x.start == c.start && x.gain == c.gain })
         assert(same && (c.sample == kept || m.song.clip_notes(c.id) is .Some(xs) && !xs.is_empty()))
     }
 }
 
-priv fn open_and_build(mut m: Model, xml: str, sample: u32) -> bool {
+// `over` says whether a muted clip lies over another one.
+priv fn open_and_build(mut m: Model, xml: str, sample: u32, over: bool) -> bool {
     if !m.open_dawproject("Muted", std.bytes.of_str(xml).view_of()) { return false }
     let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
-    let over = xml.contains("reference=")
     let said = std.text.join(x.project.left_out, " ").contains("1 muted clip(s) at the same place as others skipped.")
     x.importing = true
     m.dawproject = .Some(x)
