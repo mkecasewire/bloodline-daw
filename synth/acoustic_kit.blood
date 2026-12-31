@@ -1,0 +1,618 @@
+/// The acoustic drums: skins, shells and cymbals as bodies that ring after a blow, heard close by, from above and in a room.
+///
+/// A skin has the modes of an ideal round membrane (Rayleigh, "The Theory of Sound", 1877): where it is struck sets how much of
+/// each one sounds. The modes of a cymbal lie evenly spread in frequency, as those of any thin plate do, and noise stands for the
+/// thousands that a hard blow wakes. How long a stick stays in touch limits how bright a hit can be. Every hit is a voice of its
+/// own; the air above the kit and the room are shared and go on after the last one.
+namespace synth
+
+/// Brings the kit to the loudness of the Synth.
+priv const KIT_GAIN: f64 = 1.1
+/// How far a blow goes into the bend where skins give way.
+priv const KIT_PUSH: f64 = 2.2
+priv const KIT_VOICES: u64 = 24
+/// Modes are worked out four at a time.
+priv const KIT_QUADS: u64 = 8
+/// Pitch, filter and the number of modes are looked at once per this many frames of a hit.
+priv const KIT_STEP: u64 = 32
+/// A drum that is hit again takes over within this time; an open hat that is closed ends within the second one.
+priv const KIT_AGAIN_S: f64 = 0.25
+priv const KIT_CLOSE_S: f64 = 0.07
+/// What has fallen this far is over.
+priv const KIT_FLOOR: f32 = 0.00001
+/// The air above the kit holds the way of six metres, and the room is silent when nothing was heard for this long.
+priv const KIT_AIR_S: f64 = 0.024
+/// Full level in that air. A hit reaches 2 there, so all of them stay far below the 256 that fit.
+priv const KIT_AIR_ONE: f32 = 8388608.0
+priv const KIT_QUIET_S: f64 = 0.1
+
+// The zeros of the Bessel functions, in order: which function, and where. They are the modes of a round membrane.
+priv const KIT_SKIN: [(u32, f64); 16] = [
+    (0, 2.4048), (1, 3.8317), (2, 5.1356), (0, 5.5201), (3, 6.3802), (1, 7.0156), (4, 7.5883), (2, 8.4172)
+    (0, 8.6537), (5, 8.7715), (3, 9.7610), (6, 9.9361), (1, 10.1735), (4, 11.0647), (7, 11.0864), (2, 11.6198)
+]
+// A stick that lies on the skin and hits the hoop: the wood rings, in hertz and level.
+priv const KIT_STICK: [(f64, f64); 8] = [(410.0, 0.5), (880.0, 1.0), (1490.0, 0.8), (1830.0, 0.6), (2620.0, 0.45), (3540.0, 0.3), (4810.0, 0.2), (6350.0, 0.1)]
+// The bell of a ride, as ratios to its first tone.
+priv const KIT_BELL: [f64; 12] = [1.0, 1.52, 2.03, 2.71, 3.38, 4.16, 5.07, 6.12, 7.2, 8.31, 9.6, 10.9]
+
+/// The drums and cymbals that can ring.
+@derive(Copy, Eq)
+priv enum Body { Kick, Snare, HighTom, MidTom, FloorTom, Hat, Ride, Crash, SecondCrash }
+
+/// How a key strikes.
+@derive(Copy, Eq)
+priv enum Blow { Skin, Rim, Stick, Closed, Foot, Open, Bow, Bell, Edge }
+
+/// What a key does: `place` goes from the middle of a skin, 0, to its edge, 1. `pitch` and `length` compare it with the body.
+@derive(Copy)
+priv struct Strike {
+    body: Body
+    blow: Blow
+    place: f64 = 0.0
+    pitch: f64 = 1.0
+    length: f64 = 1.0
+    gain: f64 = 1.0
+}
+
+priv fn strike_of(key: u32) -> Option<Strike> {
+    .Some(match key {
+        35 => Strike { body: .Kick, blow: .Skin, place: 0.25, gain: 0.9 }
+        36 => Strike { body: .Kick, blow: .Skin, place: 0.1 }
+        37 => Strike { body: .Snare, blow: .Stick }
+        38 => Strike { body: .Snare, blow: .Skin, place: 0.25 }
+        39 => Strike { body: .Snare, blow: .Rim, place: 0.35 }
+        40 => Strike { body: .Snare, blow: .Skin, place: 0.7, gain: 0.95 }
+        // Each tom has two keys, the upper one nearer to the edge.
+        41 => Strike { body: .FloorTom, blow: .Skin, place: 0.3 }
+        43 => Strike { body: .FloorTom, blow: .Skin, place: 0.6, gain: 1.1 }
+        45 => Strike { body: .MidTom, blow: .Skin, place: 0.3 }
+        47 => Strike { body: .MidTom, blow: .Skin, place: 0.6, gain: 1.1 }
+        48 => Strike { body: .HighTom, blow: .Skin, place: 0.3 }
+        50 => Strike { body: .HighTom, blow: .Skin, place: 0.6, gain: 1.1 }
+        42 => Strike { body: .Hat, blow: .Closed, length: 0.12 }
+        44 => Strike { body: .Hat, blow: .Foot, length: 0.08, gain: 0.7 }
+        46 => Strike { body: .Hat, blow: .Open }
+        49 => Strike { body: .Crash, blow: .Edge }
+        51 => Strike { body: .Ride, blow: .Bow }
+        52 => Strike { body: .SecondCrash, blow: .Edge, pitch: 0.8, length: 0.5 }
+        53 => Strike { body: .Ride, blow: .Bell }
+        55 => Strike { body: .SecondCrash, blow: .Edge, pitch: 1.6, length: 0.35, gain: 0.85 }
+        57 => Strike { body: .SecondCrash, blow: .Edge }
+        59 => Strike { body: .Ride, blow: .Edge, gain: 0.9 }
+        _ => return .None
+    })
+}
+
+/// A body: which three settings it has, its first tone in hertz, how much longer than its setting it rings, where it stands from
+/// the left to the right, and how loud it is close by and above the kit.
+priv struct Standing {
+    piece: u32
+    hz: f64
+    length: f64 = 1.0
+    side: f64
+    near: f64 = 1.0
+    above: f64
+}
+
+priv fn standing(b: Body) -> Standing {
+    match b {
+        .Kick => Standing { piece: 0, hz: 55.0, side: 0.0, above: 0.35 }
+        .Snare => Standing { piece: 1, hz: 185.0, side: -0.1, above: 0.8 }
+        .HighTom => Standing { piece: 2, hz: 160.0, length: 0.8, side: -0.35, above: 0.8 }
+        .MidTom => Standing { piece: 2, hz: 119.0, side: 0.15, above: 0.8 }
+        .FloorTom => Standing { piece: 2, hz: 84.0, length: 1.3, side: 0.6, above: 0.75 }
+        .Hat => Standing { piece: 3, hz: 480.0, side: -0.6, near: 0.8, above: 0.7 }
+        .Ride => Standing { piece: 4, hz: 330.0, side: 0.7, near: 0.5, above: 1.0 }
+        .Crash => Standing { piece: 5, hz: 350.0, side: -0.75, near: 0.45, above: 1.0 }
+        .SecondCrash => Standing { piece: 5, hz: 420.0, length: 0.85, side: 0.8, near: 0.45, above: 1.0 }
+    }
+}
+
+/// One hit, beside its `Note`.
+@derive(Copy)
+priv struct KitHit {
+    body: Body = .Kick
+    piece: u32 = 0
+    rates: Rates
+    random: u64 = 0
+    /// Modes as turning arrows whose height is heard; what they keep of their length per frame, beside the envelope of the hit;
+    /// and half of the angle that they turn per frame at the pitch 1.
+    across: [simd<f32, 4>; 8]
+    height: [simd<f32, 4>; 8]
+    keep: [simd<f32, 4>; 8]
+    half: [simd<f32, 4>; 8]
+    cos: [simd<f32, 4>; 8]
+    sin: [simd<f32, 4>; 8]
+    quads: u64 = 0
+    /// Frames to the next look at the pitch, the pitch as a factor, and the octaves that a tight skin still has to fall.
+    left: u64 = 0
+    turn: f64 = 0.0
+    tune: f64 = 0.0
+    above: f64 = 0.0
+    above_rate: f64 = 0.0
+    /// Wires, or what stands for the many modes of metal: its level, how it rises, and how fast it ends beside the envelope.
+    wash: f32 = 0.0
+    wash_rate: f32 = 1.0
+    risen: f32 = 0.0
+    rise: f32 = 1.0
+    /// How much of it needs the skin to move.
+    rattle: f32 = 0.0
+    filter: audio.CytomicSvf = audio.CytomicSvf {}
+    band: bool = false
+    /// The filter goes from here down to `centre_end`.
+    centre: f64 = 1000.0
+    centre_end: f64 = 1000.0
+    /// The touch of the stick or the brush itself.
+    touch: f32 = 0.0
+    touch_rate: f32 = 0.0
+    dull: f32 = 0.0
+    gain: f64 = 1.0
+    near: f32 = 1.0
+    /// Loudness above the kit, left and right, and the frames that the sound takes there.
+    up: [f32; 2] = [0.0; 2]
+    late: [u64; 2] = [0; 2]
+    side: f64 = 0.0
+}
+
+priv fn no_hit(rate: f64) -> KitHit {
+    let none = [each(0.0); 8]
+    KitHit { rates: Rates.new(0.0, 1.0, KIT_AGAIN_S, rate), across: none, height: none, keep: none, half: none, cos: none, sin: none }
+}
+
+priv struct AcousticKit {
+    rate: f64
+    hits: Vec<KitHit>
+    /// How often each key was struck, which picks what is different about the next hit.
+    count: [u64; 25] = [0; 25]
+    /// What is on its way to the microphones above, left and right in turn. Whole numbers, because their sum does not depend
+    /// on the order in which hits arrive, so every block size gives the same sound.
+    air: Vec<i32>
+    at: u64 = 0
+    /// What the high pass of the pair above has let go.
+    deep: [f32; 2] = [0.0; 2]
+    walls: Walls
+    /// Everything but the hits fades with this after `silence`, which sets `going`.
+    fade: f32 = 1.0
+    going: bool = false
+    /// Ticks until the room counts as silent.
+    tail: u32 = 0
+    loud: f32 = 0.0
+}
+
+priv fn new_acoustic_kit(rate: f64) -> AcousticKit {
+    let frames = 256u64
+    while frames.to_f64() < KIT_AIR_S * rate { frames *= 2 }
+    AcousticKit { rate, hits: Vec.filled(2 * KIT_VOICES, no_hit(rate)), air: Vec.filled(2 * frames, 0), walls: new_walls(rate) }
+}
+
+/// Lets what the new hit takes over die away: the same drum goes on into it, and a closing hat ends an open one.
+priv fn kit_choke(mut a: AcousticKit, mut notes: Notes, key: u32) {
+    let .Some(s) = strike_of(key) else { return }
+    let seconds = if s.blow is .Closed | .Foot { KIT_CLOSE_S } else { KIT_AGAIN_S }
+    let release = fall(seconds * a.rate)
+    for k in 0..notes.slots.len() {
+        if !notes.slots[k].used || a.hits[k].body != s.body { continue }
+        a.hits[k].rates.release = std.f64.min(a.hits[k].rates.release, release)
+        notes.slots[k].release()
+    }
+}
+
+/// The Bessel function of the first kind for a small whole order, from its integral.
+priv fn skin_bessel(order: u32, x: f64) -> f64 {
+    let sum = 0.0f64
+    for k in 0..24u64 {
+        let angle = std.f64.PI * (k.to_f64() + 0.5) / 24.0
+        sum += std.f64.cos(order.to_f64() * angle - x * std.f64.sin(angle))
+    }
+    sum / 24.0
+}
+
+/// How much of a frequency a touch of so many seconds leaves.
+priv fn left_by_touch(hz: f64, seconds: f64) -> f64 {
+    let x = 2.2 * hz * seconds
+    std.f64.pow(1.0 + x * x, -0.6)
+}
+
+/// A new mode: its place in the list, frequency before tuning, level, and how many times faster than the hit it ends.
+priv struct Modes {
+    count: u64 = 0
+    hz: [f64; 32] = [0.0; 32]
+    level: [f64; 32] = [0.0; 32]
+    times: [f64; 32] = [1.0; 32]
+}
+
+priv fn Modes.add(mut m: Modes, hz: f64, level: f64, times: f64) {
+    if m.count == 32 { return }
+    m.hz[m.count] = hz
+    m.level[m.count] = level
+    m.times[m.count] = times
+    m.count += 1
+}
+
+// The modes of a plate from `hz` to `top`: evenly spread, but never at even distances. `seed` tells the cymbals apart.
+priv fn Modes.plate(mut m: Modes, count: u64, hz: f64, top: f64, touch: f64, seed: u32, vary: f64, mut random: u64, level: f64, dull: f64) {
+    for k in 0..count {
+        let x = (k.to_f64() + if k == 0 { 0.0 } else { 0.42 * catalog.chance(seed, k) }) / (count - 1).to_f64()
+        let f = hz + (top - hz) * x
+        // Some modes always ring more than others, and the place of the blow changes that a little.
+        let share = 0.55 + 0.45 * catalog.chance(seed, 100 + k) + 0.4 * vary * audio.rng_bipolar(mut random).to_f64()
+        m.add(f, level * share * left_by_touch(f, touch), 1.0 + dull * (f - hz) / 3000.0)
+    }
+}
+
+priv fn kit_start(mut a: AcousticKit, slot: u64, n: Note, v: Values) {
+    let .Some(s) = strike_of(n.pitch) else { return }
+    let seat = standing(s.body)
+    let which = (n.pitch - catalog.AK_LOWEST).to_u64()
+    // The same hits in the same order differ in the same way, in every export.
+    a.count[which] = a.count[which].wrapping_add(1)
+    let random = a.count[which].wrapping_mul(64).wrapping_add(which)
+    let vary = v.target(catalog.AK_VARIATION)
+    let chance: [f64; 6] = [0.0; 6]
+    for x in mut chance { x = vary * audio.rng_bipolar(mut random).to_f64() }
+    let hard = std.f64.clamp(n.velocity * (1.0 + 0.14 * chance[0]), 0.0, 1.0)
+    let place = std.f64.clamp(s.place + 0.12 * chance[1], 0.0, 0.95)
+    let tool = v.target(catalog.AK_TOOL)
+    let brush = tool == 1.0
+    let mallet = tool == 2.0
+    let kick = s.body == .Kick
+    let metal = !(s.blow is .Skin | .Rim | .Stick)
+    // Seconds that stick and drum stay together, less when hit hard.
+    let touch = (if kick { if mallet { 0.004 } else if brush { 0.0028 } else { 0.0016 } } else if mallet { if metal { 0.0011 } else { 0.0026 } } else if brush { 0.0003 } else { 0.00042 })
+        * (1.5 - 0.8 * hard) * (1.0 + 0.15 * chance[2])
+    let damping = v.target(catalog.AK_DAMPING)
+    let size = v.target(catalog.AK_SIZE)
+    let set = catalog.AK_PIECES + 3 * seat.piece
+    let length = v.target(set + 1) * seat.length * s.length * std.f64.exp2(-2.0 * damping) * std.f64.sqrt(size) * (1.0 + 0.04 * chance[3])
+    let open = v.target(catalog.AK_OPENING)
+    if s.blow == .Open { length *= 0.15 + 0.85 * open }
+    let h = no_hit(a.rate)
+    h.body = s.body
+    h.piece = seat.piece
+    h.rates = Rates.new(0.0, length, KIT_AGAIN_S, a.rate)
+    h.random = random
+    h.tune = 0.012 * chance[4]
+    let frames = length * a.rate
+    let hz = seat.hz * s.pitch
+    let m = Modes {}
+    let body = if brush { 0.45 } else { 1.0 }
+    let wires = v.target(catalog.AK_WIRES)
+    if s.blow == .Stick {
+        // The wood does not care about the length of the skin, but follows its setting.
+        for (f, level) in KIT_STICK { m.add(f, 0.55 * level * left_by_touch(f, 0.7 * touch), 5.0 + f / 1500.0) }
+        h.wash = (0.12 * wires).to_f32()
+    } else if !metal {
+        let loss = (if kick { 0.5 } else if s.body == .Snare { 0.14 } else { 0.07 }) * (1.0 + 2.0 * damping)
+        for (order, zero) in KIT_SKIN {
+            let ratio = zero / KIT_SKIN[0].1
+            // Rings of the skin that move against each other are heard less far away.
+            let level = skin_bessel(order, zero * place) * std.f64.pow(0.86, order.to_f64()) * left_by_touch(hz * ratio, touch)
+            m.add(hz * ratio, (if s.body == .Snare { 0.75 } else if kick { 0.85 } else { 0.6 }) * body * level, 1.0 + loss * (ratio * ratio - 1.0))
+        }
+        // The shell, short and always at its own pitch.
+        for (ratio, level) in [(2.71f64, 0.2f64), (4.93, 0.16), (7.64, 0.12), (11.9, 0.08)] {
+            m.add(hz * ratio, (if kick { 2.5 } else { 1.0 }) * body * level * hard * left_by_touch(hz * ratio, touch), std.f64.max(1.0, length / 0.05))
+        }
+        if s.blow == .Rim { for (f, level) in KIT_STICK { m.add(f, 0.4 * level, std.f64.max(1.0, length / 0.09)) } }
+        // A hard blow tightens the skin, so its pitch begins higher.
+        h.above = (if kick { 0.5 } else if s.body == .Snare { 0.12 } else { 0.18 }) * hard * hard * body
+        h.above_rate = std.f64.exp(-KIT_STEP.to_f64() / ((if kick { 0.022 } else { 0.06 }) * a.rate))
+        if s.body == .Snare {
+            h.wash = (wires * (if brush { 1.3 } else if mallet { 0.7 } else { 1.5 }) * (0.55 + 0.45 * hard)).to_f32()
+            h.wash_rate = kit_sooner(1.5, frames)
+        } else {
+            // The wires of the snare answer the other drums.
+            h.wash = (0.3 * v.target(catalog.AK_BUZZ) * hard).to_f32()
+            h.rise = (1.0 / std.f64.max(1.0, 0.006 * a.rate)).to_f32()
+            h.wash_rate = kit_sooner(std.f64.max(1.0, length / 0.3), frames)
+        }
+        h.rattle = 0.6
+        h.centre = 3000.0 + 900.0 * hard
+        h.touch = (hard * (if kick { if tool == 0.0 { 1.6 } else { 0.3 } } else if mallet { 0.02 } else { 0.35 })).to_f32()
+        h.touch_rate = std.f64.exp(-1.0 / ((if kick { 0.002 } else if brush { 0.018 } else { 0.0011 }) * a.rate)).to_f32()
+    } else {
+        let seed = 7 * (1 + seat.piece) + if s.body == .SecondCrash { 3u32 } else { 0u32 }
+        // Hard mallets do not exist: metal wakes slowly under soft ones.
+        let bright = if mallet { 0.55 } else if brush { 0.7 } else { 1.0 }
+        let blow = 1.1 * body * (0.4 + 0.6 * hard)
+        let (wash, rise, times, top, end) = match s.blow {
+            .Closed => { m.plate(24, hz, 9500.0, touch, seed, vary, mut random, 0.13 * blow, 0.4); (0.75f64, 0.0005f64, 1.3f64, 7000.0f64, 7000.0f64) }
+            .Foot => { m.plate(24, 0.8 * hz, 7500.0, 0.0008, seed, vary, mut random, 0.13 * blow, 0.5); (0.7f64, 0.003f64, 1.2f64, 5200.0f64, 5200.0f64) }
+            .Open => { m.plate(28, hz, 9500.0, touch, seed, vary, mut random, 0.1 * blow, 0.5); (0.8f64, 0.002f64, 1.15f64, 6500.0f64, 5500.0f64) }
+            .Bell => {
+                for k in 0..12u64 { m.add(2.35 * hz * KIT_BELL[k], 0.16 * blow * left_by_touch(2.35 * hz * KIT_BELL[k], touch) * (1.0 + 0.3 * audio.rng_bipolar(mut random).to_f64() * vary), 1.0 + 0.25 * k.to_f64()) }
+                m.plate(20, hz, 7000.0, touch, seed, vary, mut random, 0.04 * blow, 0.6)
+                (0.12f64, 0.02f64, 2.0f64, 6000.0f64, 4000.0f64)
+            }
+            .Bow => { m.plate(32, hz, 8500.0, touch, seed, vary, mut random, 0.13 * blow, 0.9); (0.2 + 0.2 * hard, 0.025f64, 1.8f64, 6500.0f64, 3600.0f64) }
+            _ => { m.plate(32, hz, 9000.0, touch, seed, vary, mut random, 0.1 * blow, 0.8); (0.5 + 0.7 * hard, 0.006f64, 1.6f64, 6500.0f64, 3000.0f64) }
+        }
+        h.wash = (wash * bright * blow).to_f32()
+        h.rise = (1.0 / std.f64.max(1.0, (rise + if mallet { 0.09 } else if brush { 0.004 } else { 0.0 }) * a.rate)).to_f32()
+        h.wash_rate = kit_sooner(times, frames)
+        h.centre = top * (0.8 + 0.2 * hard)
+        h.centre_end = end * (0.8 + 0.2 * hard)
+        h.band = s.blow is .Bow | .Bell | .Edge
+        if s.blow != .Foot && !mallet {
+            h.touch = (hard * if s.blow is .Bow | .Bell { 0.3 } else { 0.2 }).to_f32()
+            h.touch_rate = std.f64.exp(-1.0 / ((if brush { 0.012 } else { 0.0008 }) * a.rate)).to_f32()
+        }
+    }
+    if !metal { h.centre_end = h.centre }
+    h.turn = kit_pitch(n, h, v)
+    h.filter.set_params_at_sr(std.f64.min(h.centre, 0.42 * a.rate).to_f32(), if h.band { 0.55 } else { 0.7 }, a.rate.to_f32())
+    h.set_modes(m, frames, a.rate)
+    // A modest change of level, on top of what the velocity does.
+    h.gain = s.gain * (1.0 + 0.1 * chance[5])
+    h.near = seat.near.to_f32()
+    h.side = seat.side
+    let metres = v.target(catalog.AK_DISTANCE)
+    let width = v.target(catalog.AK_WIDTH)
+    let wide = std.f64.clamp(0.5 + 0.45 * width * seat.side, 0.0, 1.0)
+    let far = seat.above * std.f64.pow(metres, -0.35)
+    h.up = [(far * std.f64.sqrt(2.0 * (1.0 - wide))).to_f32(), (far * std.f64.sqrt(2.0 * wide)).to_f32()]
+    // Sound goes 343 metres in a second. The two microphones stand half a metre apart.
+    for k in 0..2u64 {
+        let way = metres + 0.4 + 0.25 * width * seat.side * if k == 0 { 1.0 } else { -1.0 }
+        h.late[k] = std.num.min((way / 343.0 * a.rate).to_u64(), a.air.len() / 2 - 2 * TICK)
+    }
+    h.aim(a.rate, true)
+    a.hits[slot] = h
+    a.tail = a.quiet_ticks()
+}
+
+priv fn AcousticKit.quiet_ticks(a: AcousticKit) -> u32 { (KIT_QUIET_S * a.rate).to_u32() / TICK.to_u32() + 1 }
+
+// The factor per frame of a part that ends so many times faster than the hit, beside the envelope of that hit.
+priv fn kit_sooner(times: f64, frames: f64) -> f32 { fall(frames / std.f64.max(times - 1.0, 0.000001)).to_f32() }
+
+/// Where a hit sounds now, as a factor of the pitch that its body has.
+priv fn kit_pitch(n: Note, h: KitHit, v: Values) -> f64 {
+    let semitones = v.now(catalog.AK_TUNING) + v.now(catalog.AK_PIECES + 3 * h.piece) + n.bend(v)
+    std.f64.exp2(semitones / 12.0 + h.tune + h.above) / v.now(catalog.AK_SIZE)
+}
+
+/// Takes over the modes that this rate can hold.
+priv fn KitHit.set_modes(mut h: KitHit, m: Modes, frames: f64, rate: f64) {
+    h.quads = (m.count + 3) / 4
+    for q in 0..h.quads {
+        let height = [0.0f32; 4]
+        let keep = [1.0f32; 4]
+        let half = [0.0f32; 4]
+        for k in 0..4u64 {
+            let i = 4 * q + k
+            if i >= m.count { break }
+            let cycles = m.hz[i] / rate
+            let room = std.f64.clamp((0.44 - cycles * h.turn) / 0.04, 0.0, 1.0)
+            height[k] = (m.level[i] * room).to_f32()
+            keep[k] = kit_sooner(m.times[i], frames)
+            half[k] = (std.f64.PI * cycles).to_f32()
+        }
+        // The arrows begin flat, so a hit begins at zero.
+        h.across[q] = std.simd.f32x4.from_array(height)
+        h.keep[q] = std.simd.f32x4.from_array(keep)
+        h.half[q] = std.simd.f32x4.from_array(half)
+    }
+}
+
+/// Looks at the pitch and lets go of modes that are over.
+priv fn KitHit.aim(mut h: KitHit, rate: f64, turned: bool) {
+    if turned {
+        // With t = tan(x / 2), (1 - t²) / (1 + t²) and 2t / (1 + t²) lie exactly on a circle, however rough t is.
+        let turn = each(h.turn.to_f32())
+        let one = each(1.0)
+        for q in 0..h.quads {
+            let x = std.simd.f32x4.min(h.half[q] * turn, each(1.45))
+            let y = x * x
+            let t = x * (each(15.0) - y) / (each(15.0) - each(6.0) * y)
+            let u = h.keep[q] / (one + t * t)
+            h.cos[q] = (one - t * t) * u
+            h.sin[q] = each(2.0) * t * u
+        }
+    }
+    while h.quads > 0 {
+        let q = h.quads - 1
+        let most = std.simd.f32x4.reduce_max(std.simd.f32x4.abs(h.across[q]) + std.simd.f32x4.abs(h.height[q]))
+        if most > KIT_FLOOR { break }
+        h.quads -= 1
+    }
+    if h.centre != h.centre_end {
+        h.centre += (h.centre_end - h.centre) * (1.0 - std.f64.exp(-KIT_STEP.to_f64() / (0.35 * rate)))
+        if h.centre - h.centre_end < 1.0 { h.centre = h.centre_end }
+        h.filter.set_params_at_sr(std.f64.min(h.centre, 0.42 * rate).to_f32(), if h.band { 0.55 } else { 0.7 }, rate.to_f32())
+    }
+    if h.wash <= KIT_FLOOR { h.wash = 0.0 }
+}
+
+priv fn kit_render(mut a: AcousticKit, mut notes: Notes, v: Values, mut left: [f32], mut right: [f32]) {
+    let level = v.now(catalog.AK_LEVEL)
+    let close = v.now(catalog.AK_CLOSE) * level
+    let dull = (1.0 - std.f64.exp(-std.f64.TAU * 13_000.0 / a.rate)).to_f32()
+    for k in 0..a.hits.len() {
+        if notes.slots[k].used { kit_render_hit(mut a.hits[k], mut notes.slots[k], v, close, notes.fade_step, a.rate, dull, mut a.air, a.at, mut left, mut right) }
+    }
+    a.render_air(v, level, mut left, mut right)
+    a.at = (a.at + left.len()) % (a.air.len() / 2)
+}
+
+priv fn kit_render_hit(mut h: KitHit, mut n: Note, v: Values, close: f64, fade: f64, rate: f64, dull: f32, mut air: [i32], at: u64, mut left: [f32], mut right: [f32]) {
+    // White noise is as strong below 20 kHz at every rate, and loses what lies above.
+    let loud = std.f64.sqrt(rate / 48_000.0).to_f32()
+    let force = n.target_gain(v.now(catalog.AK_VELOCITY), 1.0) * h.gain
+    let gain = (KIT_GAIN * v.now(catalog.AK_PIECES + 3 * h.piece + 2)).to_f32()
+    let side = 0.6 * v.now(catalog.AK_WIDTH) * h.side
+    let (l, r) = ((close * std.f64.min(1.0, 1.0 - side)).to_f32() * h.near, (close * std.f64.min(1.0, 1.0 + side)).to_f32() * h.near)
+    let mask = air.len() / 2 - 1
+    let done = 0u64
+    while done < left.len() && n.used {
+        if h.left == 0 {
+            h.above *= h.above_rate
+            // A thousandth of a semitone is not heard.
+            if h.above < 0.0001 { h.above = 0.0 }
+            let to = kit_pitch(n, h, v)
+            let turned = to != h.turn
+            h.turn = to
+            h.aim(rate, turned)
+            h.left = KIT_STEP
+        }
+        let take = std.num.min(h.left, left.len() - done)
+        let sum = [each(0.0); 8]
+        for q in 0..h.quads {
+            let (x, y, c, s) = (h.across[q], h.height[q], h.cos[q], h.sin[q])
+            for j in 0..take {
+                sum[j] = sum[j] + y
+                let next = x * c - y * s
+                y = x * s + y * c
+                x = next
+            }
+            h.across[q] = x
+            h.height[q] = y
+        }
+        for j in 0..take {
+            let x = std.simd.f32x4.reduce_add(sum[j])
+            if h.wash > 0.0 || h.touch > 0.0 {
+                let white = audio.rng_bipolar(mut h.random) * loud
+                if h.wash > 0.0 {
+                    if h.risen < 1.0 { h.risen = std.f32.min(1.0, h.risen + h.rise) }
+                    let moved = 1.0 - h.rattle + h.rattle * std.f32.min(1.0, 2.0 * x.abs())
+                    x += h.filter.step(if h.band { .BandPass } else { .HighPass }, white * h.wash * h.risen * moved)
+                    h.wash *= h.wash_rate
+                }
+                if h.touch > KIT_FLOOR {
+                    x += white * h.touch
+                    h.touch *= h.touch_rate
+                } else { h.touch = 0.0 }
+            }
+            h.dull += dull * (x - h.dull)
+            let _ = n.step(h.rates, 0.0, fade)
+            // A skin and the air before it give way to a hard blow. A fade comes after that.
+            let y = audio.tanh7(h.dull * (KIT_PUSH * n.envelope.level * force).to_f32()) * n.fade.to_f32() * gain
+            if !n.used { break }
+            left[done + j] += y * l
+            right[done + j] += y * r
+            for e in 0..2u64 { air[2 * ((at + done + j + h.late[e]) & mask) + e] += (y * h.up[e] * KIT_AIR_ONE).to_i32() }
+        }
+        h.left -= take
+        done += take
+    }
+}
+
+/// Adds what the pair above and the room hear.
+priv fn AcousticKit.render_air(mut a: AcousticKit, v: Values, level: f64, mut left: [f32], mut right: [f32]) {
+    let above = (v.now(catalog.AK_ABOVE) * level).to_f32()
+    let room = v.now(catalog.AK_ROOM)
+    let wet = (1.6 * room * level).to_f32()
+    let mask = a.air.len() / 2 - 1
+    let step = (1.0 / (FADE_S * a.rate)).to_f32()
+    // The pair above leaves the lowest tones to the other microphones.
+    let deep = (std.f64.TAU * 70.0 / a.rate).to_f32()
+    if room > 0.0 { a.walls.aim(v.now(catalog.AK_ROOM_LENGTH), a.rate) } else { a.walls.clear() }
+    for j in 0..left.len() {
+        let place = 2 * ((a.at + j) & mask)
+        let (x, y) = (a.air[place].to_f32() / KIT_AIR_ONE, a.air[place + 1].to_f32() / KIT_AIR_ONE)
+        a.air[place] = 0
+        a.air[place + 1] = 0
+        let (p, q) = if room > 0.0 { a.walls.next(x, y) } else { (0.0f32, 0.0f32) }
+        a.deep[0] += deep * (x - a.deep[0])
+        a.deep[1] += deep * (y - a.deep[1])
+        x -= a.deep[0]
+        y -= a.deep[1]
+        a.loud = std.f32.max(a.loud, x.abs() + y.abs() + p.abs() + q.abs())
+        left[j] += a.fade * (x * above + p * wet)
+        right[j] += a.fade * (y * above + q * wet)
+        if a.going { a.fade = std.f32.max(0.0, a.fade - step) } else if a.fade < 1.0 { a.fade = std.f32.min(1.0, a.fade + step) }
+    }
+}
+
+// Forgets what is in the air. `fade` rises again, for hits that began in the meantime.
+priv fn AcousticKit.empty(mut a: AcousticKit) {
+    for x in mut a.air { x = 0 }
+    a.deep = [0.0; 2]
+    a.walls.clear()
+    a.loud = 0.0
+    a.fade = 0.0
+    a.going = false
+    a.tail = 1
+}
+
+/// Counts down after the last sound, and then leaves nothing behind.
+priv fn kit_tick(mut a: AcousticKit, notes: Notes) {
+    if a.going && a.fade == 0.0 { a.empty() }
+    if notes.active() || a.loud > KIT_FLOOR { a.tail = a.quiet_ticks() } else if a.tail > 0 {
+        a.tail -= 1
+        if a.tail == 0 { a.empty(); a.tail = 0 }
+    }
+    a.loud = 0.0
+}
+
+priv fn kit_settle(mut a: AcousticKit) {
+    a.fade = 1.0
+    a.going = false
+}
+
+// The room: eight ways between its walls, of lengths without a common measure, that feed each other (Jot and Chaigne, 1991).
+priv const WALL_MS: [f64; 8] = [11.3, 13.9, 17.3, 20.9, 25.1, 29.3, 34.7, 41.1]
+priv const SCATTER_MS: [f64; 2] = [3.1, 5.3]
+
+priv struct Walls {
+    ways: Vec<Vec<f32>>
+    places: [u64; 8] = [0; 8]
+    keep: [f32; 8] = [0.0; 8]
+    /// What each wall lets through of the high tones.
+    soft: [f32; 8] = [0.0; 8]
+    softer: f32 = 0.5
+    scatter: Vec<Vec<f32>>
+    turns: [u64; 2] = [0; 2]
+    seconds: f64 = 0.0
+    clean: bool = true
+}
+
+priv fn new_walls(rate: f64) -> Walls {
+    Walls {
+        ways: [Vec.filled((ms * rate / 1000.0).to_u64(), 0.0f32) for ms in WALL_MS]
+        scatter: [Vec.filled((ms * rate / 1000.0).to_u64(), 0.0f32) for ms in SCATTER_MS]
+        softer: (1.0 - std.f64.exp(-std.f64.TAU * 5500.0 / rate)).to_f32()
+    }
+}
+
+priv fn Walls.aim(mut w: Walls, seconds: f64, rate: f64) {
+    if seconds == w.seconds { return }
+    w.seconds = seconds
+    for k in 0..8u64 { w.keep[k] = std.f64.pow(10.0, -3.0 * w.ways[k].len().to_f64() / (rate * seconds)).to_f32() }
+}
+
+priv fn Walls.clear(mut w: Walls) {
+    if w.clean { return }
+    for x in mut w.ways { for y in mut x { y = 0.0 } }
+    for x in mut w.scatter { for y in mut x { y = 0.0 } }
+    w.soft = [0.0; 8]
+    w.clean = true
+}
+
+/// What comes back from the walls while this goes out.
+@inline
+priv fn Walls.next(mut w: Walls, l: f32, r: f32) -> (f32, f32) {
+    w.clean = false
+    let into: [f32; 2] = [l, r]
+    for k in 0..2u64 {
+        let old = w.scatter[k][w.turns[k]]
+        let x = into[k] - 0.6 * old
+        w.scatter[k][w.turns[k]] = x
+        into[k] = old + 0.6 * x
+        w.turns[k] = if w.turns[k] + 1 == w.scatter[k].len() { 0 } else { w.turns[k] + 1 }
+    }
+    let out: [f32; 8] = [0.0; 8]
+    let sum = 0.0f32
+    for k in 0..8u64 {
+        w.soft[k] += w.softer * (w.ways[k][w.places[k]] * w.keep[k] - w.soft[k])
+        out[k] = w.soft[k]
+        sum += out[k]
+    }
+    // Each wall sends on what it got less a quarter of everything, which keeps the energy.
+    for k in 0..8u64 {
+        w.ways[k][w.places[k]] = out[k] - 0.25 * sum + 0.5 * into[k % 2]
+        w.places[k] = if w.places[k] + 1 == w.ways[k].len() { 0 } else { w.places[k] + 1 }
+    }
+    (out[0] - out[2] + out[4] - out[6], out[1] - out[3] + out[5] - out[7])
+}

@@ -1,0 +1,26 @@
+namespace engine
+
+test "a lane turns a whistle down in a song, the same in any block size, and the song stays in time" {
+    let sample = Vec.from_fn(16_000) { i => (0.4 * std.f64.sin(std.f64.TAU * 2000.0 * i.to_f64() / 8000.0 + 0.7)).to_f32() }
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.SOFTEN)])
+    // The strength goes from nothing to 20 dB in the second half.
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.SOFT_STRENGTH.to_f64(), 2.0, 1.0, 0.0, 1.5, 20.0])
+    let first: Vec<f32> = []
+    for block in [128u64, 37, 4096] {
+        let e = open()
+        assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, sample)
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        // A window and a quarter of 256 frames.
+        let late = e.latency()
+        assert late == 320
+        let (l, _) = render(mut e, 16_000 + late, block)
+        if block == 128 { first = l.clone() }
+        for i in 0..l.len() { assert (l[i] - first[i]).abs() < 0.001 }
+        assert (loudest(l[14_000..15_500]) / loudest(l[2000..6000]) - 0.1).abs() < 0.02
+        // The first half is the sound itself, where it belongs.
+        let gain = l[late + 3000] / sample[3000]
+        for i in 3000..6000u64 { assert (l[late + i] - gain * sample[i]).abs() < 0.001 }
+    }
+}
