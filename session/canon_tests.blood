@@ -1,0 +1,45 @@
+/// Tests for the canon in the song.
+namespace session
+
+// Track 1 with C and E in C major, and the canon with its first voice a third higher two beats later.
+priv fn in_canon() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 2.0, tune([(0.0, 0.5, 60), (1.0, 0.5, 64)]))
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    let id = s.add_effect(1, catalog.NOTE_CANON, 9) ?? 0
+    assert id != 0
+    (s, id)
+}
+
+test "the voices of a canon go on behind the clip, in the key and the chords of the song" {
+    let (s, id) = in_canon()
+    assert heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 64:2.0-2.5 67:3.0-3.5"
+    let posted = s.material
+    // In C minor the third is smaller. E lies beside the key and stays as far from D sharp.
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 1 })) && s.material != posted
+    assert heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 63:2.0-2.5 68:3.0-3.5"
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 })) && s.set_device_param(id, catalog.CANON_STEPS, 3.0)
+    let c = parse_chord("C") ?? SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+    assert heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 65:2.0-2.5 69:3.0-3.5"
+    // F rubs against the E of the chord.
+    assert s.put_chord(SongChord { beat: 2.0, length: 2.0, ..c })
+    assert heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 64:2.0-2.5 69:3.0-3.5"
+    // Half as fast, all of the line still has room.
+    assert s.set_device_param(id, catalog.CANON_WAY, 2.0) && s.set_device_param(id, catalog.CANON_STEPS, -7.0)
+    assert heard_notes(s, 1) == "60:0.0-0.5 64:1.0-1.5 48:2.0-3.0 52:4.0-5.0"
+}
+
+test "a frozen track and a cell have the canon too" {
+    let (s, _) = in_canon()
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 4.0 && part[part.len() - 16..] == whole[whole.len() - 16..]
+    let mark = key_mark(s.project(), 1)
+    assert mark != 0 && s.set_song_key(.Some(SongKey { tonic: 2, scale: 0 })) && key_mark(s.project(), 1) != mark
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Line", 4.0, tune([(0.0, 1.0, 62)])) ?? 0
+    let got = cell_words(s, cell, plugin)
+    assert got[got.len() - 2..] == [66.0, 0.4]
+}
