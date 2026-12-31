@@ -105,6 +105,15 @@ export async function connectControllers(program, {
     controls.disconnect(id)
   }
 
+  // Desks configured with a shared step form one bank. Independent surfaces keep their own.
+  const linked = newBank()
+  const read = (key) => program.peek ? program.peek(key) : program.get(key)
+  function refreshSurfaces(current = false) {
+    if (!pairs.size) return
+    if (!current) program.refreshSurface?.()
+    const shown = visibleTracks({ get: read })
+    for (const { surface } of ports.values()) surface?.refresh(shown)
+  }
   const surfaceCfg = new Map(surfaces.map((s) => [s.input, s]))
   function updatePorts() {
     for (const [id, { input }] of ports) {
@@ -115,7 +124,7 @@ export async function connectControllers(program, {
       if (!ports.has(id)) {
         const cfg = surfaceCfg.get(id)
         const feedback = pairs.has(id) ? midiOutput(clock, access.sysexEnabled !== false) : null
-        const surface = feedback && mackie(program, feedback, cfg)
+        const surface = feedback && mackie(program, feedback, cfg, cfg.step > 8 ? linked : newBank(), read, refreshSurfaces)
         ports.set(id, { input, feedback, surface, lamps: { out: midiOutput(clock, false), off: new Map(), used: false } })
         input.onmidimessage = ({ data }) => {
           if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || !(data[2] < 128)) return
@@ -134,17 +143,16 @@ export async function connectControllers(program, {
       const { feedback, surface } = ports.get(id)
       if (surface) {
         const output = access.outputs.get(pairs.get(id))
-        if (feedback.connect(output?.state === 'disconnected' ? null : output)) surface.refresh()
+        feedback.connect(output?.state === 'disconnected' ? null : output)
       }
       light(id)
     }
+    refreshSurfaces()
   }
 
   const unsubscribe = program.subscribe(() => {
-    for (const [id, { surface }] of ports) {
-      if (surface) surface.refresh()
-      else light(id)
-    }
+    refreshSurfaces(true)
+    for (const id of ports.keys()) light(id)
   })
   access.onstatechange = updatePorts
   updatePorts()
@@ -412,26 +420,27 @@ function stripName(name) {
   return text.padEnd(7)
 }
 
-function mackie(program, feedback, cfg = {}) {
+function newBank() {
+  return { at: 0, requested: 0, touches: 0 }
+}
+
+function mackie(program, feedback, cfg, bank, peek, refreshSurfaces) {
   const offset = Math.max(0, Math.floor(Number(cfg?.offset) || 0))
   const step = Math.max(8, Math.floor(Number(cfg?.step) || bankStep(1)))
-  let bank = 0
-  let requested = 0
+  let shown = []
   let vpotMode = 'pan'
   const held = new Map()
-  const shown = () => visibleTracks(program)
   const track = (i) => {
-    const list = shown()
-    const pos = bank + offset + i
-    return pos < list.length ? `track.${list[pos]}.` : null
+    const pos = bank.at + offset + i
+    return pos < shown.length ? `track.${shown[pos]}.` : null
   }
   function gain(i) {
     const prefix = i === 8 ? 'master.' : track(i)
     const key = prefix && prefix + 'gain'
-    return key && Number.isFinite(program.get(key)) ? key : null
+    return key && Number.isFinite(peek(key)) ? key : null
   }
   const lastBank = () => {
-    const total = shown().length
+    const total = shown.length
     return Math.max(0, Math.floor((total - 1) / step) * step)
   }
 
@@ -440,13 +449,15 @@ function mackie(program, feedback, cfg = {}) {
     if (down) {
       const key = gain(i)
       held.set(i, key)
+      bank.touches++
       feedback.cancel(i)
       if (key) program.begin(key)
     } else {
       const key = held.get(i)
       held.delete(i)
+      bank.touches--
       if (key) program.commit(key)
-      refresh()
+      refreshSurfaces()
     }
   }
 
@@ -477,14 +488,14 @@ function mackie(program, feedback, cfg = {}) {
       if (transport.has(a)) program.press(transport.get(a))
       if (a === 0x28) {
         vpotMode = 'pan'
-        refresh()
+        refreshSurfaces()
       } else if (a === 0x29) {
         vpotMode = nextVpotMode(vpotMode, program.get('sends') ?? 0)
-        refresh()
+        refreshSurfaces()
       }
       if (a === 0x2e || a === 0x2f) {
-        requested = Math.max(0, Math.min(lastBank(), requested + (a === 0x2e ? -step : step)))
-        refresh()
+        bank.requested = Math.max(0, Math.min(lastBank(), bank.requested + (a === 0x2e ? -step : step)))
+        refreshSurfaces()
       }
     }
   }
@@ -497,27 +508,28 @@ function mackie(program, feedback, cfg = {}) {
     feedback.set(key, [0xf0, 0, 0, 0x66, 0x14, ...bytes, 0xf7])
   }
 
-  function refresh() {
-    // Don't remap a gesture in progress, even if tracks disappear.
-    requested = Math.min(requested, lastBank())
-    if (!held.size) bank = requested
-    for (const [note, command] of transport) lamp(note, program.get(command))
+  function refresh(list) {
+    shown = list
+    // Don't move either bank while a fader is held on either desk.
+    bank.requested = Math.min(bank.requested, lastBank())
+    if (!bank.touches) bank.at = bank.requested
+    for (const [note, command] of transport) lamp(note, peek(command))
     lamp(0x28, vpotMode === 'pan')
     lamp(0x29, vpotMode.startsWith('send.'))
     for (let i = 0; i <= 8; i++) {
       if (held.has(i)) continue
       const key = gain(i)
-      const position = key ? Math.round(clamp(program.get(key) ?? 0) * 16383) : 0
+      const position = key ? Math.round(clamp(peek(key) ?? 0) * 16383) : 0
       feedback.set(i, [0xe0 + i, position & 127, position >> 7])
     }
 
     display('horizontal', 0x21, 0)
     for (let i = 0; i < 8; i++) {
       const prefix = track(i)
-      const read = (field) => prefix && program.get(prefix + field)
+      const read = (field) => prefix && peek(prefix + field)
       stripButtons.forEach((button, row) => lamp(row * 8 + i, read(button)))
       const key = vpotKey(prefix, vpotMode)
-      const value = key ? program.get(key) : undefined
+      const value = key ? peek(key) : undefined
       const ring = prefix ? 0x11 + Math.round(clamp(value ?? (vpotMode === 'pan' ? 0.5 : 0)) * 10) : 0
       feedback.set(`pan${i}`, [0xb0, 0x30 + i, ring])
       display(`mode${i}`, 0x20, i, 5) // Signal LED and LCD meter on the lower line.
@@ -529,6 +541,7 @@ function mackie(program, feedback, cfg = {}) {
 
   function disconnect() {
     for (const key of held.values()) if (key) program.commit(key)
+    bank.touches -= held.size
     held.clear()
   }
 

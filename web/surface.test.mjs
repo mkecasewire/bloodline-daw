@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { connectControllers } from './controllers.js'
+import { createControls } from './controls.js'
+import { controllers as readControllers } from './settings-file.js'
 import { bankStep, createStandInSurface, findSurfacePairs, nextVpotMode, visibleTracks, vpotKey } from './surface.js'
 
 function fakeClock() {
@@ -181,7 +183,6 @@ test('two desks side by side act as 16 faders and bank together by 16', async ()
   assert.equal(right.names[0].trim(), 'Trk 9')
 
   left.bankRight()
-  right.bankRight()
   clock.advance(200)
   assert.equal(left.names[0].trim(), 'Trk 17')
   assert.equal(right.names[0].trim(), '')
@@ -208,4 +209,75 @@ test('a busy mix stays within the MIDI cable rate in one second', async () => {
   const bytes = desk.sent.reduce((sum, msg) => sum + msg.length, 0)
   assert.ok(bytes <= 3125 * 1.25, `Expected rate-limited MIDI traffic under cable speed, got ${bytes} bytes in 1.2s`)
   ctrl.close()
+})
+
+test('Preferences suggests both desks and one snapshot feeds all sixteen strips', async () => {
+  const left = createStandInSurface({ id: 'left', name: 'X-Touch' })
+  const right = createStandInSurface({ id: 'right', name: 'X-Touch' })
+  const clock = fakeClock()
+  const calls = []
+  let state, saved
+  let reads = 0
+  let gain = 0.25
+  const controls = createControls({
+    navigator: fakeNavigator([left, right]),
+    clock,
+    settings: { get: () => saved, set: (_, value) => { saved = value } },
+    report: (_, text) => { state = text.split('\n') },
+    readSnapshot() {
+      reads++
+      const tracks = Array.from({ length: 100 }, (_, i) =>
+        ['T', i + 1, i ? 0.3 : gain, 0.5, 0, 0, 0, 0, 0, 'T' + (i + 1)].join('\t'))
+      return ['M\t0.5\t0\t0\t0\t0\t120\t0', ...tracks, 'H\t2', 'R\t100', 'S\t3\t100\t0.25'].join('\n')
+    },
+    gesture(...args) { calls.push(args); return true },
+  })
+  assert.ok(await controls.connect())
+  assert.ok(state.includes('N1 1'))
+  assert.ok(await controls.pair(1, 1))
+  assert.ok(state.includes('B1') && state.includes('N2 2'))
+  assert.ok(await controls.pair(2, 2))
+  assert.ok(state.includes('B2'))
+  assert.equal(saved.surfaces.length, 2)
+  clock.advance(500)
+  assert.equal(left.names[1].trim(), 'T3')
+  assert.equal(right.names[0].trim(), 'T10')
+  assert.ok(controls.takes('left', [0x90, 0x68, 127]))
+  reads = 0
+  gain = 0.75
+  controls.sync()
+  assert.equal(reads, 1)
+  clock.advance(200)
+  assert.ok(Math.abs(left.faders[0] - gain) < 0.001)
+
+  left.sendMode()
+  left.turnVpot(1, 10)
+  assert.ok(calls.some(([op, kind, id, v]) => op === 1 && kind === 34 && id === 3 && Math.abs(v - 0.25 - 10 / 127) < 0.001))
+  right.touch(0, true)
+  left.bankRight()
+  clock.advance(500)
+  assert.equal(left.names[0].trim(), 'T1')
+  assert.equal(right.names[0].trim(), 'T10')
+  right.touch(0, false)
+  clock.advance(500)
+  assert.equal(left.names[0].trim(), 'T18')
+  assert.equal(right.names[0].trim(), 'T26')
+  assert.ok(await controls.pair(0, 0))
+  assert.equal(saved.surfaces.length, 0)
+  controls.close()
+})
+
+test('a settings file pairs two identical desks with distinct local ports', async () => {
+  const desks = ['first', 'second'].map(id => createStandInSurface({ id, name: 'X-Touch' }))
+  let saved
+  const controls = createControls({
+    navigator: fakeNavigator(desks),
+    clock: fakeClock(),
+    settings: { set: (_, value) => { saved = value } },
+  })
+  const surfaces = desks.map(() => ({ input: 'X-Touch', output: 'X-Touch' }))
+  controls.bring(readControllers({ assignments: [], surfaces }, assert.fail))
+  assert.ok(await controls.connect())
+  assert.deepEqual(saved.surfaces, desks.map(d => ({ input: d.input.id, output: d.output.id })))
+  controls.close()
 })

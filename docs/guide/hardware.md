@@ -101,8 +101,8 @@ The time counts seconds, so changes of tempo do not matter to it. Try it with yo
 ## Use a control surface with motor faders
 
 Control surfaces that speak Mackie Control (such as X-Touch, FaderPort, Platform M, BCF2000 and QCon desks) connect over
-MIDI in [Preferences: Controllers](app). Pair the desk's input and output ports there; `findSurfacePairs` matches common
-names automatically.
+MIDI in [Preferences: Controllers](app). Connect to MIDI and check the suggested input and output. You can pick different
+ports before you click **Pair**. For a second desk, check the next pair of ports and click **Add**. **Clear** forgets both desks.
 
 - **Eight faders and Main:** faders follow the song and automation, except for any fader you are touching. Touching a
   fader cancels queued motor moves and groups the edit into one undo step when you let go.
