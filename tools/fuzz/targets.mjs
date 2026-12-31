@@ -453,6 +453,7 @@ const CALLS = {
     app_voice_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
+    app_clashes: ['h', 'json'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
     app_idea_request: ['h', 'out8'],

@@ -1882,7 +1882,14 @@ async function startCheck() {
           // The sample may also be in use by the file player or a plugin. Never detach it.
           if (runningCheck === check) worker.postMessage({ sample })
         } else if (data.error) fail(Error(data.error))
-        else if (data.result) update(1, data.result)
+        else if (data.result) {
+          const { exports, handle } = ui
+          if (data.clashes && exports.app_clashes) {
+            const cb = typeof data.clashes === 'string' ? new TextEncoder().encode(data.clashes) : data.clashes
+            lend(exports, [cb], (p, n) => exports.app_clashes(handle, p, n))
+          }
+          update(1, data.result)
+        }
         else update(data.progress)
       } catch (error) {
         fail(error)
