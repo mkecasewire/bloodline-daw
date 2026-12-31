@@ -204,7 +204,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Sound and layers", "Add a layer", "Add a layer")
     (.Track, "Sound and layers", "Notes from…", "Notes from…")
     (.Track, "Sound and layers", "Split all drums", "Split all drums")
-    (.Track, "Layers and drums", "Support with a sound…", "Support the track with a sound…")
+    (.Track, "Sound and layers", "Support with a sound…", "Support the track with a sound…")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
     (.Track, "Export", "Sheet music settings…", "Sheet music settings…")
