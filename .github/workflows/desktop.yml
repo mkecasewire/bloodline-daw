@@ -82,11 +82,11 @@ jobs:
           function Start-Bloodline {
             $app = Start-Process "$folder\Bloodline.exe" -PassThru
             $until = (Get-Date).AddMinutes(1)
-            while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $until) {
+            while (!$app.HasExited -and ($app.MainWindowHandle -eq [IntPtr]::Zero) -and (Get-Date) -lt $until) {
               Start-Sleep -Milliseconds 250
               $app.Refresh()
             }
-            if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Window did not open' }
+            if ($app.HasExited -or ($app.MainWindowHandle -eq [IntPtr]::Zero)) { throw 'Window did not open' }
             return $app
           }
           $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
@@ -96,16 +96,21 @@ jobs:
           }
           Assert-FileTypes $true
           if ((Get-Item 'HKCU:\Software\Classes\.bloodline').GetValue('') -ne 'Bloodline.Project') { throw 'Missing song registration' }
+          Set-ItemProperty "$classes\.bloodline" -Name 'Other' -Value 'keep'
           $app = Start-Bloodline
+          Write-Host "Updating over open window $($app.MainWindowTitle) (PID $($app.Id))"
           $update = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "Update failed with exit code $($update.ExitCode)" }
           if (!$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Setup did not close Bloodline normally' }
           Assert-FileTypes $true
           $app = Start-Bloodline
-          if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Window did not close normally' }
+          Write-Host "Uninstalling over open window $($app.MainWindowTitle) (PID $($app.Id))"
           $remove = Start-Process "$folder\Uninstall Bloodline.exe" -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -or (Test-Path "$folder\Bloodline.exe")) { throw 'Uninstall failed' }
+          if (!$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Uninstaller did not close Bloodline normally' }
           Assert-FileTypes $false
+          if ((Get-Item "$classes\.bloodline").GetValue('Other') -ne 'keep') { throw 'Removed another value from .bloodline' }
+          if ((Get-Item "$classes\.bloodline").GetValueNames() -contains '') { throw 'Left Bloodline default' }
           if (Test-Path 'HKCU:\Software\Classes\Bloodline.Project') { throw 'Registration remains' }
           foreach ($path in $data, $copies) {
             if ((Get-Content "$path\$name") -ne 'song') { throw "Lost song in $path" }

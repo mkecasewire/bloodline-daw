@@ -18,13 +18,17 @@
 
 ; An update runs the previously installed uninstaller. Its /ifempty can
 ; discard other programs' values unless there is a subkey during that run.
-!macro guardOldUninstaller ext
+!macro protectKey path
   ClearErrors
-  WriteRegStr HKCU "Software\Classes\.${ext}\OpenWithProgids\Bloodline.Setup" "Updating" "1"
+  WriteRegStr HKCU "${path}\Bloodline.Setup" "Updating" "1"
   ${If} ${Errors}
     SetErrorLevel 1
     Abort "Cannot preserve file associations. Installation stopped."
   ${EndIf}
+!macroend
+
+!macro guardOldUninstaller ext
+  !insertmacro protectKey "Software\Classes\.${ext}\OpenWithProgids"
 !macroend
 
 ; Ask the installed window to close. Do not force an exit if saving takes time.
@@ -33,6 +37,20 @@
   ; The uninstaller owns the whole application directory. Never adopt a song
   ; directory or another nonempty folder as a fresh installation.
   !ifndef BUILD_UNINSTALLER
+    ; Match electron-builder's fallback when the previous install lacks InstallLocation.
+    ${If} $R8 == ""
+      ReadRegStr $R7 HKCU "${UNINSTALL_REGISTRY_KEY}" "UninstallString"
+      ${If} $R7 != ""
+        !insertmacro GetInQuotes $R6 "$R7"
+        ${If} $R6 == ""
+          SetErrorLevel 1
+          Abort "Cannot locate the previous installation of Bloodline."
+        ${EndIf}
+        Push $R6
+        Call GetFileParent
+        Pop $R8
+      ${EndIf}
+    ${EndIf}
     ${If} $INSTDIR == "$DOCUMENTS\Bloodline"
     ${OrIf} $INSTDIR == "$LOCALAPPDATA\Bloodline"
     ${OrIf} $INSTDIR == "$LOCALAPPDATA\Bloodline\data"
@@ -67,7 +85,7 @@
   System::Call 'kernel32::SetEnvironmentVariableW(w "BLOODLINE_SETUP_EXE", w "$R8\Bloodline.exe") i.r0'
   ${If} $0 != 0
     ; Enumerate first. No matches is fine, but an unreadable path is not.
-    nsExec::ExecToLog /TIMEOUT=45000 `"$R7" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; try { $$apps = Get-Process | Where-Object { $$_.ProcessName -eq 'Bloodline' } | Where-Object { if ($$_.HasExited) { return $$false }; $$path = $$_.Path; if (-not $$path) { exit 1 }; $$path -eq $$env:BLOODLINE_SETUP_EXE }; foreach ($$p in $$apps) { if (-not $$p.HasExited -and $$p.MainWindowHandle) { [void]$$p.CloseMainWindow() } }; foreach ($$p in $$apps) { if (-not $$p.HasExited -and -not $$p.WaitForExit(30000)) { exit 1 } }; exit 0 } catch { exit 1 }"`
+    nsExec::ExecToLog /TIMEOUT=45000 `"$R7" -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; try { $$apps = Get-Process | Where-Object { $$_.ProcessName -eq 'Bloodline' } | Where-Object { if ($$_.HasExited) { return $$false }; $$path = $$_.Path; if (-not $$path) { exit 1 }; $$path -eq $$env:BLOODLINE_SETUP_EXE }; foreach ($$p in $$apps) { if (-not $$p.HasExited -and $$p.MainWindowHandle -ne [IntPtr]::Zero) { [void]$$p.CloseMainWindow() } }; foreach ($$p in $$apps) { if (-not $$p.HasExited -and -not $$p.WaitForExit(30000)) { exit 1 } }; exit 0 } catch { exit 1 }"`
     Pop $R8
   ${Else}
     StrCpy $R8 "error"
@@ -80,14 +98,19 @@
   !ifndef BUILD_UNINSTALLER
     ${If} ${FileExists} "$R6\Uninstall Bloodline.exe"
       !insertmacro formats guardOldUninstaller
+      !insertmacro protectKey "Software\Classes\.bloodline"
+      !insertmacro protectKey "Software\Classes\.bloodbackup"
     ${EndIf}
   !endif
 !macroend
 
 ; Other programs keep their defaults. No changes to Explorer's UserChoice.
+!macro unprotectKey path
+  DeleteRegValue HKCU "${path}\Bloodline.Setup" "Updating"
+  !insertmacro removeEmptyKey "${path}\Bloodline.Setup"
+!macroend
 !macro offer ext
-  DeleteRegValue HKCU "Software\Classes\.${ext}\OpenWithProgids\Bloodline.Setup" "Updating"
-  !insertmacro removeEmptyKey "Software\Classes\.${ext}\OpenWithProgids\Bloodline.Setup"
+  !insertmacro unprotectKey "Software\Classes\.${ext}\OpenWithProgids"
   WriteRegNone HKCU "Software\Classes\.${ext}\OpenWithProgids" "Bloodline.Project"
 !macroend
 ; /ifempty checks subkeys only. A successful enumeration can return the
@@ -142,6 +165,8 @@
   WriteRegStr HKCU "Software\Classes\Bloodline.Project\shell\open\command" "" '"$appExe" "%1"'
   WriteRegStr HKCU "Software\Classes\.bloodline" "" "Bloodline.Project"
   WriteRegStr HKCU "Software\Classes\.bloodbackup" "" "Bloodline.Project"
+  !insertmacro unprotectKey "Software\Classes\.bloodline"
+  !insertmacro unprotectKey "Software\Classes\.bloodbackup"
   !insertmacro formats offer
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
