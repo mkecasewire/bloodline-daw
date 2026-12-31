@@ -3,7 +3,7 @@ namespace synth
 
 priv fn six_sound(index: u32) -> Instrument {
     let i = make(SIX, 48_000.0)
-    let .Some(p) = catalog.preset(SIX, index) else { return i }
+    let .Some(p) = catalog.first_preset(SIX, index) else { return i }
     for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
     i
 }
