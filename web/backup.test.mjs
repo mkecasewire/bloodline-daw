@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { mainParts } from '../tools/main_parts.mjs'
+import { openStore } from './store.js'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
 import downloads from '../desktop/downloads.cjs'
@@ -423,4 +425,34 @@ test('the restore summary names unchecked songs and those never reached after an
   )
   assert.equal(broughtSummary(all.slice(0, 3), new Set()), 'Brought back 0 of 3 songs. Not brought: “A”, “B”, “C”.')
   assert.equal(broughtSummary([], new Set()), 'Done.')
+})
+
+test('restore stops before counting or replacing a song that only opened in memory', async () => {
+  const store = await openStore(() => {}) // No IndexedDB in this process.
+  const { rows, read } = makeSongs(2)
+  const first = await read(1)
+  assert.equal(await store.openProject(first.json, first.samples), true)
+  assert.equal(store.writable(), false)
+  const choice = { songs: rows.map(song => ({ song, replace: 7 })), all: rows, templates: [] }
+  let attempts = 0, deleted = 0
+  const { bringBack } = mainParts(['bringBack'], {
+    store, broughtSummary, switchSong: enter => enter(),
+    readSong: song => read(song.id), checkProject: (_, data) => data,
+    bringVersions: async () => '',
+  })
+  store.deleteSong = async () => { deleted++; return true }
+  const restore = () => bringBack(choice, () => attempts++, new AbortController().signal)
+  const check = ({ text }) => {
+    assert.match(text, /Brought back 0 of 2 songs. Not brought: “Song 1”, “Grüße — 日本 “2””\./)
+    assert.match(text, /Keep the backup/)
+    assert.doesNotMatch(text, /Find them/)
+    assert.equal(deleted, 0)
+  }
+  check(await restore())
+  assert.equal(attempts, 0)
+
+  // Even if the window reports it can write, an absent song row must stop the batch.
+  store.writable = () => true
+  check(await restore())
+  assert.equal(attempts, 1)
 })

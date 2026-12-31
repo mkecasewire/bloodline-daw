@@ -7380,6 +7380,13 @@ async function bringVersions({ name, versions }, signal, say) {
 async function bringBack({ songs, all, templates, sounds, settings: values }, progress, signal) {
   const added = new Set()
   const problems = []
+  // Opening a project without storage would replace the current song's in-memory recordings.
+  const unsaved = async () => ({
+    text: [await broughtSummary(all, added), 'Could not confirm the save. Keep the backup and try again.', ...problems].join(' '),
+    now: await store.songs().catch(() => undefined),
+  })
+  if (songs.length && !store.writable()) return unsaved()
+  let stopped = false
   if (songs.length) await switchSong(async () => {
     let back = store.song()
     for (const [i, { song, replace }] of songs.entries()) {
@@ -7391,19 +7398,22 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
           const { json, samples, plugins } = checkProject(song.name, unpacked)
           return store.openProject(json, samples, undefined, undefined, plugins)
         })
-        // The store has said why.
-        if (!stored) {
-          problems.push(`“${song.name}” could not be stored.`)
-          break
-        }
-        added.add(song)
-        await store.arrange((list) => {
+        // openProject can succeed in memory alone. The list row is committed with the song and its audio.
+        let saved = false
+        if (stored && store.writable()) await store.arrange((list) => {
           const entry = list.songs.find((x) => x.id === store.song())
-          if (entry && Number.isFinite(song.changed) && song.changed > 0) entry.changed = song.changed
+          if (!entry) return false
+          saved = true
+          if (Number.isFinite(song.changed) && song.changed > 0) entry.changed = song.changed
           // A backup from before folders leaves the song where it was.
           const { folder = '', state = 0 } = 'folder' in song || 'state' in song ? song : list.songs.find((x) => x.id === replace) ?? {}
           return setState(list, store.song(), state) && putInFolder(list, store.song(), folder)
         }).catch((error) => problems.push(error.message))
+        if (!saved) {
+          stopped = true
+          break
+        }
+        added.add(song)
         const short = await bringVersions(song, signal, (what) => progress(i, songs.length, what))
         if (short) problems.push(short)
         // The old one may be the only place that has them.
@@ -7424,6 +7434,7 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
     const json = await store.project()
     if (json) replaceSong(json)
   }, '')
+  if (stopped) return unsaved()
   if (templates.length && !signal.aborted) problems.push(...await ownTemplates.bringAll(templates))
   if (sounds) mySounds.open(new File([sounds], 'Your own sounds'))
   if (values) {
