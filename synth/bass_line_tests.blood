@@ -135,7 +135,7 @@ test "the same notes are as loud and as bright at 44.1, 48 and 96 kHz" {
 
 test "every sound of the Bass line is as loud as those of the Synth, never clips and ends" {
     for index in 0..catalog.preset_count(ACID) {
-        let .Some(sound) = catalog.preset(ACID, index) else { assert false; return }
+        let .Some(sound) = catalog.first_preset(ACID, index) else { assert false; return }
         let i = make(ACID, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         // Two bars at 125 with accents, a slide and rests.
@@ -155,4 +155,15 @@ test "every sound of the Bass line is as loud as those of the Synth, never clips
         let _ = play(mut i, [], 4800)
         assert !i.active()
     }
+}
+
+test "a driven saw of the Bass line has no offset once it sounds" {
+    let i = make(ACID, 48_000.0)
+    assert i.set(catalog.ACID_DRIVE, 0.75) && i.set(catalog.ACID_RESONANCE, 0.9) && i.set(catalog.ACID_AMOUNT, 0.0)
+    assert i.note_on(33, 0.7)
+    let xs = play(mut i, [], 96_000)
+    let sum: f64 = 0.0
+    // One second holds 55 whole cycles.
+    for x in xs[48_000..] { sum += x.to_f64() }
+    assert (sum / 48_000.0).abs() < 0.001 && peak(xs) > 0.05
 }

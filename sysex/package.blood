@@ -1,0 +1,2 @@
+/// Reads System Exclusive files with voices of the DX7 into plain data. No UI, no host access.
+Package { name: "sysex", caps: [] }
