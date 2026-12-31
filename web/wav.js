@@ -1,9 +1,10 @@
-// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, AIFF, FLAC, Opus, AAC), and taking WAV files
+// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, AIFF, FLAC, MP3, Opus, AAC), and taking WAV files
 // with many channels apart.
 import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { aiffTags, flacTags, join, wavTags } from './file-tags.js'
+import { TABLE_RATE } from './own-table.js'
 import { alloc, breathe, chunks, lend, mixPlan, placeLanes, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 import { aiffPlace, broadcast, toAiff, toFrame, wavHead, wavPlace } from './wav-place.js'
 
@@ -37,6 +38,8 @@ const SINC_HALF = 32
 const SINC_TAPS = SINC_HALF * 2
 const SINC_PHASES = 1024
 const DITHER_SEED = 0x9e3779b9n
+// For Opus and AAC. 320 kbit/s are for an MP3 beside them.
+const MOST_BITRATE = 256000
 const PREFS_KEY = 'bloodline.export'
 
 function clipsAt(plan) {
@@ -346,10 +349,65 @@ export async function resampleMix(mix, sourceRate, targetRate, options = {}) {
   return { blocks, frames: outFrames, peak }
 }
 
-/** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. */
+/** Brings a mix that was calculated at a finer rate down to `targetRate` with `convert/`. Its overtones above half of that are gone. */
+export async function bringDown(x, mix, sourceRate, targetRate, targetFrames, { onProgress, signal } = {}) {
+  const handle = x.bl_resample_open(sourceRate, targetRate, BigInt(mix.frames), 2, 0)
+  if (!handle) throw Error(`The export cannot go from ${sourceRate} to ${targetRate} Hz`)
+  const bytes = BLOCK * 4
+  const memory = Array.from({ length: 4 }, () => alloc(x, bytes))
+  const view = (i, length) => new Float32Array(x.memory.buffer, memory[i], length)
+  const blocks = Array.from({ length: Math.ceil(targetFrames / BLOCK) }, (_, i) => {
+    const length = Math.min(BLOCK, targetFrames - i * BLOCK)
+    return [new Float32Array(length), new Float32Array(length)]
+  })
+  let peak = 0
+  let written = 0
+  // The block that is fed, and its first frame.
+  let source = 0
+  let start = 0
+  let slices = 0
+  try {
+    while (written < targetFrames) {
+      const next = Number(x.bl_resample_next_frame(handle))
+      let fed = 0
+      if (next >= 0) {
+        while (next < start) start -= mix.blocks[--source][0].length
+        while (next >= start + mix.blocks[source][0].length) start += mix.blocks[source++][0].length
+        const [left, right] = mix.blocks[source]
+        const from = next - start
+        const length = Math.min(BLOCK, left.length - from)
+        view(0, length).set(left.subarray(from, from + length))
+        view(1, length).set(right.subarray(from, from + length))
+        fed = Number(x.bl_resample_feed(handle, memory[0], length, memory[1], length))
+      }
+      const block = blocks[Math.floor(written / BLOCK)]
+      const at = written % BLOCK
+      const got = Number(x.bl_resample_read(handle, memory[2], block[0].length - at, memory[3], block[0].length - at))
+      for (const [side, data] of block.entries()) {
+        const out = view(2 + side, got)
+        data.set(out, at)
+        for (let i = 0; i < got; i++) peak = Math.max(peak, Math.abs(out[i]))
+      }
+      written += got
+      if (!got && !fed) break // Rounding can leave the last frame silent.
+      if (++slices % 64 === 0) {
+        onProgress?.(written / targetFrames)
+        await breathe()
+        signal?.throwIfAborted()
+      }
+    }
+  } finally {
+    for (const at of memory) x.blood_free(at, bytes)
+    x.bl_resample_close(handle)
+  }
+  onProgress?.(1)
+  return { blocks, frames: targetFrames, peak }
+}
+
+/** Resamples raw sample channels (`Float32Array[]`) to `targetRate` with at most two channels. A table of waves stays as it is. */
 export function resampleChannels(channels, sourceRate, targetRate) {
   const limited = channels.length > 2 ? channels.slice(0, 2) : channels
-  if (sourceRate === targetRate) return limited
+  if (sourceRate === targetRate || sourceRate === TABLE_RATE) return limited
   const srcFrames = limited[0].length
   const outFrames = Math.max(1, Math.round((srcFrames * targetRate) / sourceRate))
   const cutoff = targetRate < sourceRate ? 0.96 * (targetRate / sourceRate) : 0.96
@@ -741,7 +799,7 @@ export function scaleMix(mix, gain) {
 
 /** Safe download filename for a project name and export format. */
 export function exportFilename(projectName, format) {
-  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : format === 'aiff' ? 'aiff' : 'wav'
+  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : format === 'aiff' ? 'aiff' : format === 'mp3' ? 'mp3' : 'wav'
   const raw = (projectName || '').trim()
   const base = !raw || raw === 'Untitled' ? 'Bloodline mix' : raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Bloodline mix'
   return `${base}.${ext}`
@@ -766,10 +824,13 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
   }
 }
 
+/** Whether the engine can also calculate at twice this rate. */
+export const canBeFiner = (rate) => 2 * rate <= 192000
+
 /** The rate a format is written at if `wanted` is asked for. */
 function rateOf(format, wanted) {
   if (format === 'opus') return 48000
-  if (format === 'aac') return wanted === 44100 ? 44100 : 48000
+  if (format === 'aac' || format === 'mp3') return wanted === 44100 ? 44100 : 48000
   return wanted
 }
 
@@ -800,11 +861,16 @@ export function tagsOf(settings, picture, piece, track, tracks) {
 
 /**
  * Full export pipeline: instantiates `engine.wasm`, loads samples, renders the requested range (with optional loop
- * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, Opus or AAC.
+ * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, MP3, Opus or AAC.
  *
  * `settings.also` names more formats, made from the same mix. For the range `parts` every one of `settings.parts`,
  * { name, start_s, end_s, bpm }, becomes a file of its own: cut from the mix of the whole song where they meet, or with
  * `settings.rings` played on its own until its effects have died away.
+ *
+ * With `settings.finer` the song is calculated at twice the rate and then brought down, so that the overtones of distortion and
+ * synths do not fold back.
+ * `settings.least_frames` (at the rate of the project) and `settings.least_peak` make a mix longer and quieter, so that it fits
+ * others. `longest` and `loudest` of the result are what it has.
  *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
@@ -847,7 +913,10 @@ export async function exportFiles({
   const seconds = spans.reduce((sum, [from, to]) => sum + to - from, 0)
   const tags = pieces.map((piece, i) => tagsOf(settings, picture, piece, i + 1, pieces.length))
 
-  const engine = new Engine(module, projectRate)
+  const finer = canBeFiner(projectRate) && !!settings.finer
+  const finerBy = finer ? 2 : 1
+  const workRate = finerBy * projectRate
+  const engine = new Engine(module, workRate)
   try {
     let missing = 0
     const needed = planSamples(plan)
@@ -858,9 +927,9 @@ export async function exportFiles({
         missing++
         continue
       }
-      const channels = resampleChannels(sample.channels, sample.rate, projectRate)
+      const channels = resampleChannels(sample.channels, sample.rate, workRate)
       if (!engine.begin(id, channels.length, channels[0].length)) {
-        throw Error('The project holds too much audio to export')
+        throw Error(finer ? 'The project holds too much audio for a finer export. Turn Finer off.' : 'The project holds too much audio to export')
       }
       for (const { at, parts } of chunks(channels)) {
         signal?.throwIfAborted()
@@ -884,16 +953,27 @@ export async function exportFiles({
     const rendered = []
     let played = 0
     for (const [from, to] of spans) {
-      rendered.push(await renderMix(engine, plan, projectRate, {
+      rendered.push(await renderMix(engine, plan, workRate, {
         startSec: from,
         endSec: to,
         ringOut: whole,
         foldTail,
-        maxFrames: Math.ceil(maxSeconds * projectRate) + 1,
+        maxFrames: Math.ceil(maxSeconds * workRate) + 1,
         onProgress: (p) => onProgress(0.05 + ((played + p * (to - from)) / seconds) * 0.45, 'Rendering…'),
         signal,
       }))
       played += to - from
+    }
+    // Versions of a song get the length of the longest and the gain of the loudest.
+    const longest = rendered.reduce((most, { frames }) => Math.max(most, frames), 0)
+    for (const mix of rendered) {
+      // Whole frames of the project, so that a finer mix is as long as the others.
+      const least = settings.least_frames === undefined ? 0 : Math.max(settings.least_frames, Math.ceil(mix.frames / finerBy)) * finerBy
+      for (let left = least - mix.frames; left > 0; left -= BLOCK) {
+        const size = Math.min(BLOCK, left)
+        mix.blocks.push([new Float32Array(size), new Float32Array(size)])
+        mix.frames += size
+      }
     }
 
     // The files at one rate. Formats that share it share the audio.
@@ -902,17 +982,22 @@ export async function exportFiles({
     for (const [r, rate] of rates.entries()) {
       const made = []
       for (const [i, mix] of rendered.entries()) {
-        const targetFrames = Math.max(1, Math.round(whole ? (mix.frames * rate) / projectRate : (endSec - startSec) * rate))
-        if (projectRate === rate && !(foldTail && mix.frames !== targetFrames)) {
+        const [from, to] = spans[i]
+        // Without a tail a finer song is as long as any other, to the frame.
+        const exact = !whole || (finer && mix.frames === Math.round((to - from) * workRate))
+        const targetFrames = Math.max(1, Math.round(exact ? (to - from) * rate : (mix.frames * rate) / workRate))
+        if (workRate === rate && !(foldTail && mix.frames !== targetFrames)) {
           made.push(mix)
           continue
         }
         const report = (p) => onProgress(0.5 + ((r + (i + p) / rendered.length) / rates.length) * 0.15, 'Resampling…')
         report(0)
-        made.push(await resampleMix(mix, projectRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
+        made.push(finer && !foldTail
+          ? await bringDown(engine.x, mix, workRate, rate, targetFrames, { onProgress: report, signal })
+          : await resampleMix(mix, workRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
-      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), 0)
+      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)
       mixes.set(rate, { peak, made: made.map((mix) => ({ ...mix, peak })) })
     }
 
@@ -946,7 +1031,7 @@ export async function exportFiles({
           mix = pieceOf(mix, Math.min(to, toFrame(piece.start_s, rate)), to)
           if (!mix.frames) continue
         }
-        const label = { wav: 'Encoding WAV…', aiff: 'Encoding AIFF…', flac: 'Encoding FLAC…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
+        const label = { wav: 'Encoding WAV…', aiff: 'Encoding AIFF…', flac: 'Encoding FLAC…', mp3: 'Encoding MP3…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
         const report = (p) => onProgress(0.65 + (Math.min(count, files.length + p) / count) * 0.35, label)
         report(0)
         const file = { format, rate, frames: mix.frames, ...(piece && { part: piece.name, track: i + 1 }) }
@@ -969,14 +1054,18 @@ export async function exportFiles({
           parts[0][4] &= 0x7f // no longer the last block of metadata
           parts.splice(1, 0, flacTags(tags[i]))
           files.push({ ...file, mime: 'audio/flac', parts })
+        } else if (format === 'mp3') {
+          const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
+          const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
+          files.push({ ...file, mime: blob.type, parts: [new Uint8Array(await blob.arrayBuffer())] })
         } else if (format === 'opus' || format === 'aac') {
-          onMix?.(mix)
+          onMix?.(mix, rate)
           const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
           if (deferCompressed && typeof AudioEncoder === 'undefined') {
-            files.push({ ...file, deferred: true, mix: scaled, bitrate, tags: tags[i] })
+            files.push({ ...file, deferred: true, mix: scaled, bitrate: Math.min(bitrate, MOST_BITRATE), tags: tags[i] })
             continue
           }
-          const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
+          const blob = await encode(scaled, rate, { format, bitrate: Math.min(bitrate, MOST_BITRATE), tags: tags[i] }, report, signal)
           files.push({ ...file, mime: blob.type, blob, parts: [new Uint8Array(await blob.arrayBuffer())] })
         } else {
           throw Error(`Unsupported export format: ${format}`)
@@ -985,7 +1074,7 @@ export async function exportFiles({
     }
     for (const file of files) if (file.parts) file.bytes = file.parts.reduce((sum, part) => sum + part.byteLength, 0)
     onProgress(1, 'Done')
-    return { files, ...measured, clippedDb, missing }
+    return { files, ...measured, clippedDb, missing, loudest, longest: Math.max(Math.ceil(longest / finerBy), settings.least_frames ?? 0) }
   } finally {
     engine.x.bl_close(engine.handle)
   }

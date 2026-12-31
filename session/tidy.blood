@@ -64,6 +64,7 @@ priv fn leaves_sound(d: Device) -> bool {
     }
     let all = catalog.params(d.kind)
     if d.kind == catalog.STEREO_TOOL || d.kind == catalog.TRANSIENT_SHAPER { return d.params == [p.default for p in all] }
+    if d.kind == catalog.STRIP && d.params == [p.default for p in all] { return true }
     // These let something through besides their mix.
     if !catalog.is_effect(d.kind) || d.kind == catalog.MULTIBAND || d.kind == catalog.COMPRESSOR || d.kind == catalog.CLIPPER { return false }
     all.find_index({ p => p.name == "Mix" }) is .Some(i) && d.params[i] == 0.0

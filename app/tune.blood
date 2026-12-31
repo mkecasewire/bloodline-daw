@@ -117,8 +117,8 @@ priv fn run_tune(mut m: Model) {
     start_tool(mut m, .Tune, "Correct pitch", settings)
 }
 
-/// Takes the notes found in a clip: start, end, pitch sung and target of each. Called before the result is reported with
-/// `app_job`. False, changing nothing, unless the panel is open on this clip and every number makes sense.
+/// Takes the notes found in a clip: start, end, pitch sung and target of each. Called with the first of them while the worker
+/// looks for more, and with all before the result is reported with `app_job`. False, changing nothing, unless the panel is open on this clip and every number makes sense.
 @export("app_tune_notes")
 pub fn app_tune_notes(handle: u64, clip: u32, rows: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -133,15 +133,15 @@ priv fn take_tune_notes(mut m: Model, clip: u32, rows: [f64]) -> bool {
         let (start, end, sung, target) = (rows[4 * i], rows[4 * i + 1], rows[4 * i + 2], rows[4 * i + 3])
         if !(start >= 0.0 && end >= start && end <= 1.0e6 && sung >= 0.0 && sung <= 127.0 && target >= 0.0 && target <= 140.0) { return false }
     }
-    // The same recording gives the same notes, so what was chosen by hand still fits.
-    let same = m.tune.notes.len() == count
+    // The same recording gives the same notes, so what was chosen by hand still fits, and fewer than there are say nothing new.
+    let known = m.tune.notes.len()
+    if count < known { return true }
     let notes: Vec<TuneNote> = []
     for i in 0..count {
-        let own = if same { m.tune.notes[i].own } else { 0.0 }
+        let own = if i < known { m.tune.notes[i].own } else { 0.0 }
         notes.push(TuneNote { start: rows[4 * i], end: rows[4 * i + 1], sung: rows[4 * i + 2], target: rows[4 * i + 3], own })
     }
     m.tune.notes = move notes
-    if m.tune.picked >= count { m.tune.picked = 0 }
     m.stale = true
     true
 }

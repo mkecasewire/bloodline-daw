@@ -66,8 +66,12 @@ pub fn Model.loading_text(m: Model) -> str { "Loading, ${m.loading.total - m.loa
 pub fn draw_loaded(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     if !m.shows_loading() { return }
     let done = (m.loading.total - m.loading.left).to_f64() / m.loading.total.to_f64()
-    block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(SOFT_RULE))
-    block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(ON))
+    // On its own, because nothing is painted after a button in the same box.
+    v.stack("loaded", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(SOFT_RULE))
+        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(ON))
+    }
 }
 
 /// Draws what Play waits for, below the bar.

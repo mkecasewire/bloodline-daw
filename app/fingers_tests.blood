@@ -1,7 +1,7 @@
 /// Fingers: what a place does for one, the buttons that stand in for keys, and the window when it is narrow.
 namespace app;
 
-priv fn Rig.finger(mut r: Rig, w: f64, h: f64) {
+fn Rig.finger(mut r: Rig, w: f64, h: f64) {
     r.m.fingers.on = true
     r.m.fingers.now = true
     r.m.w = w

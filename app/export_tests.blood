@@ -79,7 +79,7 @@ test "details go into the files, and only artist and album are remembered" {
     assert r.m.menu is .Export && r.m.export_ui.details
     // Typing goes into the field and leaves the dialog open.
     let change = ui.FieldChange {
-        operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 0 }, text: "Ada", time_ns: r.t
+        operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "Ada", time_ns: r.t
         basis: .Some(r.m.export_ui.artist.rev)
     }
     let _ = on(mut r.m, Msg.ExportText { detail: .Artist, change }, ui.Cmds.new())
@@ -212,4 +212,75 @@ test "a WAV file may be larger than 4 GB, an AIFF file may not" {
     r.m.on_export(.Rate { rate: 96000 })
     r.m.on_export(.Start)
     assert r.m.export_ui.run is .Failed && r.m.export_ui.note.contains("too long")
+}
+
+test "a finer export says how long it takes and which tracks stay as they are" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    assert r.m.export_settings_json().contains("\"finer\":false")
+    r.click_on(0, "Finer: takes longer")
+    assert r.m.export_settings_json().contains("\"finer\":true") && r.m.export_ui.finer_note == FINER_TRIAL
+    r.m.set_export_state(4, 0.0, 0.0, 0.0, 0, "About 7 s instead of 3 s")
+    r.redraw()
+    assert r.m.export_ui.run is .Idle && r.m.export_ui.finer_note.starts_with("About 7")
+    // Tracks on their own have no such choice, and neither has a rate that cannot be doubled.
+    assert r.m.export_finer()
+    r.click_on(0, "Every track on its own")
+    assert !r.m.export_finer() && r.controls("Finer: takes longer").is_empty()
+    r.click_on(0, "Whole mix")
+    r.m.host.rate = 192000.0
+    r.redraw()
+    assert !r.m.export_finer() && r.controls("Finer: takes longer").is_empty()
+    r.m.host.rate = 48000.0
+    assert r.m.as_they_are() == ""
+    let made = sample(mut r.m, "made", 3.0)
+    let track = r.m.song.add_track("Voice") ?? 0
+    let voice = sample(mut r.m, "Voice", 2.0)
+    assert r.m.song.add_clip(track, voice, 0.0).is_some() && r.m.song.add_effect(track, catalog.EQUALISER, 0).is_some()
+    assert r.m.song.freeze([(track, made)])
+    r.redraw()
+    assert r.m.as_they_are() == "Taken as they are: Voice"
+    // A plugin counts while it is on, also on Main.
+    let plugin = r.m.song.add_plugin(0, "AB12", "Echo", "", 0) ?? 0
+    assert r.m.as_they_are() == "Taken as they are: Voice, Main"
+    assert r.m.song.set_device_on(plugin, false) && r.m.song.unfreeze([track])
+    assert r.m.as_they_are() == ""
+    // Opened for tracks on their own there is nothing to try. "Whole mix" then asks for the time.
+    r.m.on_export(.Tracks { on: true })
+    r.m.export_ui.finer_note = ""
+    r.m.open_export()
+    assert r.m.export_ui.finer_note == ""
+    r.m.on_export(.Tracks { on: false })
+    assert r.m.export_finer() && r.m.export_ui.finer_note == FINER_TRIAL
+    // It is remembered.
+    let other = dialog()
+    assert other.m.load_export_prefs(std.bytes.of_str(r.m.export_settings_json())) && other.m.export_ui.finer
+}
+
+test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
+    let r = dialog()
+    r.m.set_export_formats(0)
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "MP3")
+    r.click_on(0, "320 kbps")
+    assert r.m.export_effective_format() is .Mp3 && r.m.export_effective_rate() == 48000
+    // Six seconds.
+    assert r.m.export_expected_bytes() == (4096 + 240_000, false)
+    r.click_on(0, "44.1 kHz")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"format\":\"mp3\"") && json.contains("\"bitrate\":320000") && json.contains("\"effective_rate\":44100")
+    // A song at another rate becomes 48 kHz.
+    r.m.on_export(.Rate { rate: 96000 })
+    assert r.m.export_effective_rate() == 48000
+    // Opus stays at 256 kbit/s, alone and beside the MP3.
+    r.m.set_export_formats(FORMAT_OPUS)
+    r.redraw()
+    r.click_on(0, "Also Opus")
+    assert r.m.export_expected_bytes() == (2 * 4096 + 240_000 + 192_000, false)
+    r.click_on(0, "Opus")
+    assert r.controls("320 kbps").is_empty() && r.m.export_settings_json().contains("\"bitrate\":256000")
+    let again = Rig.new()
+    assert again.m.load_export_prefs(std.bytes.of_str(json))
+    assert again.m.export_ui.format is .Mp3 && again.m.export_ui.bitrate == 320000
 }

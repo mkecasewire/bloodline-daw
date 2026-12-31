@@ -98,14 +98,14 @@ priv fn tuned_windows(s: Session) -> Vec<TunedWindow> {
         if has(drums, c.track) { continue }
         let .Some(k) = list_index(s.lists, c.sample) else { continue }
         let (from, to) = window(s.lists[k].notes, c)
-        all.push(TunedWindow { notes: s.lists[k].notes[from..to].to_vec(), start: c.start - c.offset, placed: true })
+        all.push(TunedWindow { notes: s.sounding(c.track, s.lists[k].notes[from..to]), start: c.start - c.offset, placed: true })
     }
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
         if has(drums, c.track) { continue }
         let .Some(k) = list_index(s.lists, x.sample) else { continue }
         let (from, to) = part(s.lists[k].notes, x.offset, x.dur)
-        all.push(TunedWindow { notes: s.lists[k].notes[from..to].to_vec(), start: 0.0, placed: false })
+        all.push(TunedWindow { notes: s.sounding(c.track, s.lists[k].notes[from..to]), start: 0.0, placed: false })
     }
     all
 }
@@ -140,7 +140,7 @@ pub fn Session.notes_to_move(s: Session, from: SongKey, to: SongKey) -> (u64, u6
     for (track, list) in played_lists(s.p) {
         if has(drums, track) { continue }
         let .Some(k) = list_index(s.lists, list) else { continue }
-        let mine = s.lists[k].notes.count { x => moved_pitch(x.pitch, from, to) != x.pitch }
+        let mine = s.sounding(track, s.lists[k].notes).count { x => moved_pitch(x.pitch, from, to) != x.pitch }
         n += mine
         if mine > 0 && !has(tracks, track) { tracks.push(track) }
     }
@@ -149,7 +149,7 @@ pub fn Session.notes_to_move(s: Session, from: SongKey, to: SongKey) -> (u64, u6
 
 /// Moves the notes of all clips and cells from one key to another by the shortest way, in one undo step, together with note
 /// effects that keep to the old key. Between two scales of seven notes each step of one becomes the same step of the other.
-/// Drum tracks and recordings stay. False if a frozen track would change, and beyond `MAX_NOTES`.
+/// Drum tracks, key switches and recordings stay. False if a frozen track would change, and beyond `MAX_NOTES`.
 pub fn Session.move_to_key(mut s: Session, from: SongKey, to: SongKey) -> bool {
     if !valid_key(from) || !valid_key(to) { return false }
     let before = s.p.clone()
@@ -158,7 +158,8 @@ pub fn Session.move_to_key(mut s: Session, from: SongKey, to: SongKey) -> bool {
     for (track, list) in played_lists(s.p) {
         if has(drums, track) || made.view_of().any({ x => x.0 == list }) { continue }
         let .Some(k) = list_index(s.lists, list) else { continue }
-        let .Some(clean) = tidy([notes.Note { pitch: moved_pitch(n.pitch, from, to), ..n } for n in s.lists[k].notes]) else { continue }
+        let switches = switches_of(s.p, track)
+        let .Some(clean) = tidy([if switches.contains(n.pitch) { n } else { notes.Note { pitch: moved_pitch(n.pitch, from, to), ..n } } for n in s.lists[k].notes]) else { continue }
         if clean == s.lists[k].notes { continue }
         let wheels = s.lists[k].wheels.clone()
         made.push((list, add_list(mut s, move clean, move wheels)))
