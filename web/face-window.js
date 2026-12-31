@@ -1,0 +1,240 @@
+// A second surface of the same app. Keep its lifetime in the song page, including when the window moves between screens.
+import { pull } from './wasm.js'
+
+const PLACE = 'bloodline-face'
+const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|drip\w*))$/
+
+/** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
+export function facing(exports, handle, device, reduced) {
+  let closed = false
+  const front = (call) => (...args) => {
+    if (closed || !exports.app_face_front(handle, 1)) return 0
+    try { return call(...args) } finally { exports.app_face_front(handle, 0) }
+  }
+  const own = {
+    memory: exports.memory, blood_alloc: exports.blood_alloc, blood_free: exports.blood_free,
+    open_surface: (width, height) => (!closed && exports.app_face_open(handle, device, width, height, reduced) ? handle : 0n),
+    close_surface() {
+      if (closed) return
+      closed = true
+      exports.app_face_close(handle)
+    },
+  }
+  for (const [name, call] of Object.entries(exports)) if (FRONT.test(name)) own[name] = front(call)
+  return own
+}
+
+function saved() {
+  try { return JSON.parse(localStorage.getItem(PLACE)) || {} } catch { return {} }
+}
+
+// The toolbar and keys have fixed heights. Scale the actual instrument, holding the opposite corner still.
+export function resized({ left, top, width, height }, corner, dx, dy, size, chrome, limit) {
+  const west = corner.includes('w'), north = corner.includes('n')
+  const dw = west ? -dx : dx, dh = north ? -dy : dy
+  const change = (dw * size.width + dh * size.height) / (size.width ** 2 + size.height ** 2)
+  const scale = Math.min(limit, Math.max(360 / size.width, width / size.width + change))
+  const w = Math.round(size.width * scale), h = Math.round(size.height * scale) + chrome
+  return { left: west ? left + width - w : left, top: north ? top + height - h : top, width: w, height: h }
+}
+
+/** One pointer owns a gesture until release, cancellation or loss of capture, including outside the window. */
+export function drag(node, event, move, end) {
+  const id = event.pointerId
+  node.setPointerCapture(id)
+  const motion = e => { if (e.pointerId === id) move(e) }
+  const stop = e => {
+    if (e.pointerId !== id) return
+    node.removeEventListener('pointermove', motion)
+    for (const type of ends) node.removeEventListener(type, stop)
+    end()
+  }
+  const ends = ['pointerup', 'pointercancel', 'lostpointercapture']
+  node.addEventListener('pointermove', motion)
+  for (const type of ends) node.addEventListener(type, stop)
+}
+
+/** Opens a face or brings the existing one to the front. */
+export function openFace(ui, device, { reduced = false, onAppError, update, press } = {}) {
+  if (window.faceLink) return window.faceLink.show(device)
+  const { exports: x, handle } = ui
+  const opener = document.activeElement
+  const frame = document.createElement('iframe')
+  frame.id = 'face'
+  frame.title = 'Instrument'
+  frame.style.cssText = 'position:fixed;z-index:5;border:0;box-shadow:0 12px 40px #0007'
+  let popped, face, child, watch, info, place, pressed, selected, bounds, changed
+  const link = window.faceLink = {
+    onAppError, drag, pinned: false,
+    wake() {
+      const next = x.app_face_selected(handle)
+      if (next !== selected && next && !link.pinned) return show(next, false)
+      selected = next
+      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle))
+      if (face && x.app_face_waits(handle)) {
+        changed = true
+        face.wake()
+      }
+    },
+    onFrame() {
+      if (!face || window.faceLink !== link) return
+      const edited = link.app.app_face_waits(handle)
+      if (changed || edited) refresh()
+      changed = false
+      if (!edited) return
+      ui.wake()
+      // A covered song may never get its scheduled frame. Drain edits from the visible window instead.
+      if (popped) update()
+    },
+    ready(own, page) {
+      face = own
+      child = page
+      own.listenFor(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_shortcuts(handle, ptr, n))))
+      refresh()
+      ui.wake()
+    },
+    action(code) {
+      if (!face) return
+      if (!link.app.app_face_action(handle, code) && code === 3) return link.close()
+      face.wake()
+    },
+    note(note) { if (note.track === info?.track) child?.note(note.pitch, note.type === 'on') },
+    play(pitch) {
+      if (pitch === null && !pressed) return
+      if (!x.app_face_key(handle, pitch === null ? 0 : 1)) return
+      pressed = pitch !== null
+      press(pitch)
+    },
+    pin() {
+      link.pinned = !link.pinned
+      if (!link.pinned) selected = 0
+      ui.wake()
+    },
+    keys() {
+      link.hidden = !link.hidden
+      if (!popped) fit()
+      keep()
+    },
+    move(node, event, corner) {
+      const start = bounds
+      drag(node, event, e => {
+        const dx = e.screenX - event.screenX, dy = e.screenY - event.screenY
+        put(corner ? resized(start, corner, dx, dy, link.size, chrome(), limit())
+          : { ...start, left: start.left + dx, top: start.top + dy })
+      }, keep)
+    },
+    detach() {
+      if (popped) {
+        release()
+        popped.close()
+        popped = null
+        clearInterval(watch)
+        return mount()
+      }
+      const pos = place?.popup
+      const opts = pos ? `left=${pos.left},top=${pos.top},width=${pos.width},height=${pos.height}` : `width=${bounds.width},height=${bounds.height}`
+      const out = window.open('about:blank', 'bloodline-face', 'popup,' + opts)
+      if (!out) return
+      release()
+      frame.remove()
+      popped = out
+      mount()
+      watch = setInterval(() => {
+        if (out.closed) link.close()
+        else keep()
+      }, 500)
+    },
+    show,
+    close(reason) {
+      if (window.faceLink !== link) return
+      window.faceLink = undefined
+      clearInterval(watch)
+      const page = child
+      if (reason) pressed = false // The app has stopped. Do not call its exports for a note-off.
+      release()
+      if (reason) page?.stopped(reason)
+      if (!reason) popped?.close()
+      frame.remove()
+      if (!reason) ui.wake()
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
+    },
+  }
+
+  function refresh() {
+    const data = pull(x, Uint8Array, (ptr, n) => link.app.app_face_info(handle, ptr, n), 256)
+    if (!data.length) return link.close()
+    const [ids, name, ...sound] = new TextDecoder().decode(data).split('\n')
+    const [id, kind, track] = ids.split(' ').map(Number)
+    if (kind !== info?.kind) {
+      place = saved()[kind] ?? {}
+      link.hidden = !!place.hidden
+      const size = x.app_face_size(handle, id)
+      link.size = { width: size >>> 16, height: size & 65535 }
+      if (!popped) fit()
+    }
+    device = id
+    info = { kind, track }
+    child.title(name, sound.join(' '))
+  }
+  function chrome() { return link.hidden ? 36 : 100 }
+  function limit() { return Math.min((innerWidth - 8) / link.size.width, (innerHeight - chrome() - 8) / link.size.height) }
+  function put(box) {
+    const left = Math.max(0, Math.min(innerWidth - box.width, box.left))
+    const top = Math.max(0, Math.min(innerHeight - box.height, box.top))
+    bounds = { ...box, left, top }
+    for (const [name, value] of Object.entries(bounds)) frame.style[name] = value + 'px'
+  }
+  function fit() {
+    const scale = Math.max(0.1, Math.min(place?.scale || 1, limit()))
+    const width = Math.round(link.size.width * scale), height = Math.round(link.size.height * scale) + chrome()
+    put({ left: place?.left ?? (innerWidth - width) / 2, top: place?.top ?? 60, width, height })
+  }
+  function keep() {
+    if (!place || !info) return
+    place.hidden = link.hidden
+    if (popped && !popped.closed) {
+      const { screenX: left, screenY: top, innerWidth: width, innerHeight: height } = popped
+      if (place.popup && left === place.popup.left && top === place.popup.top && width === place.popup.width && height === place.popup.height) {
+        if (saved()[info.kind]?.hidden === link.hidden) return
+      }
+      place.popup = { left, top, width, height }
+    } else if (!popped) Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
+    try { localStorage.setItem(PLACE, JSON.stringify({ ...saved(), [info.kind]: place })) } catch { /* Storage can be unavailable. */ }
+  }
+  function release() {
+    keep()
+    link.play(null)
+    face?.close()
+    face = child = undefined
+  }
+  function mount() {
+    link.app = facing(x, handle, device, reduced)
+    if (popped) popped.location.replace('face.html')
+    else {
+      fit()
+      frame.src = 'face.html'
+      if (!frame.isConnected) document.body.append(frame)
+    }
+  }
+  function show(id, focus = true) {
+    if (popped?.closed) { clearInterval(watch); popped = null; release() }
+    if (id === device && face) {
+      selected = x.app_face_selected(handle)
+      if (focus && !popped) frame.style.zIndex = '6'
+      if (focus) (popped || frame.contentWindow).focus()
+      return
+    }
+    const size = x.app_face_size(handle, id)
+    if (!size) return link.close()
+    release()
+    device = id
+    selected = x.app_face_selected(handle)
+    link.size = { width: size >>> 16, height: size & 65535 }
+    info = place = undefined
+    mount()
+    if (focus) popped?.focus()
+  }
+  show(device)
+}
+
+export function close() { window.faceLink?.close() }

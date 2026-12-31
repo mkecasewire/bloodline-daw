@@ -172,10 +172,15 @@ test('racks with chains side by side sound as loud as the sum of their chains', 
   const plain = await heard('')
   assert.equal(plain.tracks, 1)
   const [dry, wet] = [chain(0.5, ''), chain(0.25, gain(0.5))]
+  // Five chains are more than a Split has.
+  const five = [dry, wet, wet, wet, wet]
   for (const [name, devices, level, tracks] of [
-    ['a send to a return', rack(dry, wet), 0.5 + 0.25 * 0.5, 2],
-    ['a group, for the effect behind it', rack(dry, wet) + gain(0.5), (0.5 + 0.25 * 0.5) * 0.5, 3],
-    ['a group in a group', rack(chain(0.5, rack(wet, wet)), wet) + gain(0.5), (0.5 * 0.25 + 0.125) * 0.5, 5],
+    ['a Split', rack(dry, wet), 0.5 + 0.25 * 0.5, 1],
+    ['a Split with an effect behind it', rack(dry, wet) + gain(0.5), (0.5 + 0.25 * 0.5) * 0.5, 1],
+    ['a Split in a group', rack(chain(0.5, rack(wet, wet)), wet) + gain(0.5), (0.5 * 0.25 + 0.125) * 0.5, 3],
+    ['sends to returns', rack(...five), 0.5 + 4 * 0.25 * 0.5, 5],
+    ['a group, for the effect behind it', rack(...five) + gain(0.5), (0.5 + 4 * 0.25 * 0.5) * 0.5, 6],
+    ['a group in a group', rack(chain(0.5, rack(...five)), wet) + gain(0.5), (0.5 * 1 + 0.125) * 0.5, 8],
   ]) {
     const { tracks: found, sound } = await heard(devices)
     assert.equal(found, tracks, name)

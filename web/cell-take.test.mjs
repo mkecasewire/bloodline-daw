@@ -32,7 +32,7 @@ const REQUEST = { rest: 0, at: 0, countIn: 4, step: 2, fixed: 0, grid: 2, sounds
  * A page around the real engine: a song of silence at 120 with track 1. `played(frame)` is what the musician plays at a
  * frame of the context. `answers` replaces what the engine says to launches.
  */
-function stage({ request = {}, played = () => 0, answers, lost } = {}) {
+function stage({ request = {}, played = () => 0, answers, lost, gaps } = {}) {
   globalThis.currentFrame = 0
   const log = []
   const out = []
@@ -65,6 +65,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
     send({ type: 'plan', words: Float64Array.from(now) })
   }
   const held = []
+  const batches = []
   const audio = {
     sampleRate: () => RATE,
     launch({ action, id, grid = 'now', at = 0, expected = 0 }) {
@@ -77,6 +78,10 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
         send({ type: 'launch', seq: mine, action: ACTIONS[action], id, expected, grid: GRIDS[grid], at })
       })
     },
+    launchAll(list) {
+      batches.push(list.map(({ action, id }) => [action, id]))
+      return Promise.all(list.map((asked) => audio.launch(asked)))
+    },
     count: async (at, beats) => (log.push(['count', at, beats]), { frame: currentFrame + beats * (RATE / 2), latency: 0 }),
     patch(id, at, channels) {
       log.push(['patch', id, at, channels[0].length])
@@ -87,7 +92,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
   let stopAt = Infinity
   const recorded = () => {
     const to = Math.min(currentFrame, stopAt)
-    return { startTime: from / RATE, channels: [Float32Array.from({ length: to - from }, (_, i) => played(from + i - LATE))] }
+    return { startTime: from / RATE, gaps, channels: [Float32Array.from({ length: to - from }, (_, i) => played(from + i - LATE))] }
   }
   const recorder = {
     start: () => ((from = currentFrame), log.push(['record'])),
@@ -108,7 +113,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
     delay: () => LATE / RATE,
     liveTake: { begin: async () => log.push(['notes']), end: () => log.push(['notes end']) },
     app: {
-      request: () => Float64Array.from(Object.values({ ...REQUEST, ...request })),
+      request: () => Float64Array.from(Object.values({ ...REQUEST, ...request }).flat()),
       routes: () => Array.from({ length: request.sounds ?? REQUEST.sounds }, (_, i) => ({ track: i + 1, channels: [0] })),
       began: (joined) => (log.push(['began', joined]), true),
       loop(samples, seconds) {
@@ -128,6 +133,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
       }
       return id
     },
+    keepGaps: (ids, recording) => log.push(["marks", ids, recording.gaps]),
     again: () => {},
     plan,
     stop: () => log.push(['stop song']),
@@ -142,6 +148,7 @@ function stage({ request = {}, played = () => 0, answers, lost } = {}) {
   return {
     take,
     log,
+    batches,
     out,
     reports,
     states,
@@ -286,6 +293,46 @@ test('notes for a cell that plays begin at once, and are stored without a launch
   assert.ok(!s.names().includes('go') && !s.names().includes('stop'))
 })
 
+test('two keyboards begin and end together, and one of them can add to a cell while the other fills a new one', async () => {
+  const two = stage({ request: { sounds: 0, keys: 1, fixed: 2, more: [2, 0, 0] }, answers: ready })
+  two.take.begin()
+  await two.to(3 * BAR)
+  assert.deepEqual(two.log.filter(([name]) => name === 'stop' || name === 'loop'), [['stop', 1], ['stop', 2], ['loop', 2]])
+
+  const mixed = stage({ request: { sounds: 0, keys: 1, adds: 20, joined: 1, more: [2, 0, 0] }, answers: ready })
+  mixed.take.begin()
+  await mixed.to(BAR + RATE)
+  assert.deepEqual(mixed.batches, [[['go', 20], ['stop', 2]]])
+  assert.deepEqual(mixed.log.filter(([name]) => name === 'stop' || name === 'go' || name === 'began'), [['go', 20], ['stop', 2], ['began', false]])
+  mixed.take.finish()
+  await mixed.to(3 * BAR)
+  assert.equal(mixed.names().filter((name) => name === 'loop').length, 1)
+
+  const adding = stage({ request: { sounds: 0, keys: 1, adds: 20, more: [2, 21, 0] }, answers: ready })
+  adding.take.begin()
+  await adding.to(BAR + RATE)
+  assert.deepEqual(adding.batches, [[['go', 20], ['go', 21]]])
+  assert.deepEqual(adding.log.filter(([name]) => name === 'go'), [['go', 20], ['go', 21]])
+  adding.take.finish()
+  await adding.to(3 * BAR)
+  assert.ok(!adding.names().includes('loop') && adding.names().includes('done'))
+
+  const refused = stage({ request: { sounds: 0, keys: 1, adds: 20, more: [2, 21, 0] }, answers: ({ id }) => (id === 21 ? { code: 3 } : undefined) })
+  refused.take.begin()
+  await refused.to(1000)
+  assert.deepEqual(refused.log.filter(([name]) => name === 'cancel'), [['cancel', 1]])
+
+  const mismatched = stage({
+    request: { sounds: 0, keys: 1, adds: 20, more: [2, 21, 0] },
+    answers: ({ id }) => ({ code: 0, frame: id === 20 ? BAR : 2 * BAR, beat: 0, seq: id, latency: 0 }),
+  })
+  mismatched.take.begin()
+  await mismatched.to(1000)
+  assert.deepEqual(mismatched.log.filter(([name]) => name === 'cancel'), [['cancel', 1], ['cancel', 2]])
+  assert.equal(mismatched.reports.length, 1)
+  assert.equal(refused.reports.length, 1)
+})
+
 test('ten minutes of stereo reach the engine during recording and launch on the requested bar', async () => {
   const rate = 8000
   const frames = rate * 600
@@ -348,4 +395,15 @@ test('ten minutes of stereo reach the engine during recording and launch on the 
   assert.deepEqual(launched, ['bar', at])
   assert.equal(fed, frames)
   assert.deepEqual(stored[0][1].channels, channels)
+})
+
+test('marks in a recorded cell follow the first beat and omit the count-in', async () => {
+  const s = stage({ gaps: [{ at: 100, frames: 60 }, { at: BAR - RATE + LATE + 40, frames: 120 }] })
+  await s.to(RATE)
+  const begun = s.take.begin()
+  await s.to(2 * BAR - 6000)
+  await begun
+  s.take.finish()
+  await s.to(3 * BAR)
+  assert.deepEqual(s.log.find(([name]) => name === 'marks'), ['marks', [5], [{ at: 40, frames: 120 }]])
 })

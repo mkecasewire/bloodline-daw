@@ -17,6 +17,9 @@ pub enum LockMsg {
 pub struct LockOffer { held: session.Held = session.Held { track: 0 }, text: str = "" }
 
 pub fn Model.on_lock(mut m: Model, msg: LockMsg) {
+    // What is being played would find its track locked at the end.
+    let locks = match msg { .Clips => !m.clips_locked(), .Track { id } => !m.track_locked(id), _ => false }
+    if locks && (m.taking() || m.cell_taking()) { m.notice = stop_first("lock anything"); return }
     match msg {
         .Clips => {
             let on = !m.clips_locked()

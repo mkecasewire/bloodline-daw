@@ -390,7 +390,7 @@ pub fn draw_room(mut v: ui.View<Msg>, m: Model) {
                     write(mut v, "Near, loud", ROOM_SCALE, 2.0, f.w, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Center))
                     write(mut v, "Right", ROOM_SCALE + f.w - 60.0, 2.0, 60.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
                 }
-                v.stack("hint", ui.Box { h: px(24.0) }) { mut v => write(mut v, m.room_hint(marks), 0.0, 6.0, b.w - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0)) }
+                v.stack("hint", ui.Box { h: px(24.0) }) { mut v => write(mut v, m.with_own_keys(m.room_hint(marks)), 0.0, 6.0, b.w - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0)) }
                 v.row("bottom", ui.Box { h: px(30.0), gap: 8.0, align: .End }) { mut v =>
                     button(mut v, "play", if m.clock.playing { "Stop playing" } else { "Play" }, .Plain, 92.0, 26.0, false, Msg.PlayStop)
                     button(mut v, "far", "Far away adds reverb", if m.placing.far { .On } else { .Plain }, 150.0, 26.0, false, ask_room(.Far))

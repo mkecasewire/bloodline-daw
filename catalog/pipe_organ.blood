@@ -1,0 +1,101 @@
+/// Stops, expression settings and factory sounds for Pipe organ (instrument 135).
+namespace catalog
+
+/// Stopped deep flute one octave below written pitch.
+pub const PIPES_SUB_16: u32 = 0
+/// Foundation diapason at written pitch.
+pub const PIPES_PRIN_8: u32 = 1
+/// Warm stopped flute at written pitch.
+pub const PIPES_FLUTE_8: u32 = 2
+/// Principal one octave above written pitch.
+pub const PIPES_OCT_4: u32 = 3
+/// Open flute one octave above written pitch.
+pub const PIPES_FLUTE_4: u32 = 4
+/// Mutation sounding a twelfth (three times the fundamental).
+pub const PIPES_TWELFTH: u32 = 5
+/// Bright principal two octaves above written pitch.
+pub const PIPES_SUPER_2: u32 = 6
+/// Mutation sounding a seventeenth (five times the fundamental).
+pub const PIPES_TIERCE: u32 = 7
+/// Four-rank upper chorus (2', 1 1/3', 1', 2/3').
+pub const PIPES_MIXTURE: u32 = 8
+/// Bright chorus reed at written pitch.
+pub const PIPES_TRUMPET_8: u32 = 9
+/// Dark reed one octave below written pitch.
+pub const PIPES_BASSOON_16: u32 = 10
+/// Nasal formant reed at written pitch.
+pub const PIPES_VOX_8: u32 = 11
+/// Short breathy noise burst before a pipe speaks.
+pub const PIPES_CHIFF: u32 = 12
+/// Pitch dip caused by heavy wind draw on full chords.
+pub const PIPES_WIND: u32 = 13
+/// Wind pressure wobble depth.
+pub const PIPES_TREM_DEPTH: u32 = 14
+/// Wind pressure wobble speed in Hz.
+pub const PIPES_TREM_RATE: u32 = 15
+/// Swell box shutters opening (modulation wheel moves this live).
+pub const PIPES_SWELL: u32 = 16
+/// Joins the pedal and manual divisions together.
+pub const PIPES_COUPLED: u32 = 17
+/// Key dividing pedal and manual when not coupled.
+pub const PIPES_SPLIT: u32 = 18
+/// Time in seconds for a pipe to speak.
+pub const PIPES_ATTACK: u32 = 19
+/// Time in seconds to die away after the key is lifted.
+pub const PIPES_RELEASE: u32 = 20
+/// Output level.
+pub const PIPES_LEVEL: u32 = 21
+
+/// First key on the upper manual.
+pub const PIPES_MANUAL: u32 = 22
+
+/// All 23 controls in saved order.
+pub const PIPES_PARAMS: [Param; 23] = [
+    Param { name: "Subbass 16'", unit: "%", min: 0.0, max: 100.0, default: 30.0 }
+    Param { name: "Principal 8'", unit: "%", min: 0.0, max: 100.0, default: 80.0 }
+    Param { name: "Stopped flute 8'", unit: "%", min: 0.0, max: 100.0, default: 40.0 }
+    Param { name: "Octave 4'", unit: "%", min: 0.0, max: 100.0, default: 50.0 }
+    Param { name: "Flute 4'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Twelfth 2 2/3'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Super 2'", unit: "%", min: 0.0, max: 100.0, default: 25.0 }
+    Param { name: "Tierce 1 3/5'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Mixture IV", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Trumpet 8'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Bassoon 16'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Vox humana 8'", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Chiff", unit: "%", min: 0.0, max: 100.0, default: 35.0 }
+    Param { name: "Wind sag", unit: "%", min: 0.0, max: 100.0, default: 25.0 }
+    Param { name: "Tremulant", unit: "%", min: 0.0, max: 100.0, default: 0.0 }
+    Param { name: "Tremulant speed", unit: "Hz", min: 2.0, max: 8.0, default: 5.2 }
+    Param { name: "Swell", unit: "%", min: 0.0, max: 100.0, default: 80.0 }
+    Param { name: "Coupled", unit: "on/off", min: 0.0, max: 1.0, default: 1.0, whole: true }
+    Param { name: "Pedal split", unit: "key", min: 24.0, max: 60.0, default: 48.0, whole: true }
+    Param { name: "Attack", unit: "s", min: 0.005, max: 0.5, default: 0.035 }
+    Param { name: "Release", unit: "s", min: 0.02, max: 1.2, default: 0.14 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.18 }
+    Param { name: "Manual split", unit: "key", min: 61.0, max: 96.0, default: 64.0, whole: true }
+]
+
+/// A starting registration with one value per control.
+pub struct PipesPreset { pub name: str, pub values: [f64; 23] }
+
+/// Sixteen church organ registrations.
+//  sub16, prin8, flt8, oct4, flt4, 12th, sup2, tierce, mix, trmp8, bsn16, vox8 | chiff, wind, trem, rate, swell, cpl, split, att, rel, lvl, manual split
+pub const PIPES_SOUNDS: [PipesPreset; 16] = [
+    PipesPreset { name: "Principal chorus", values: [30.0, 80.0, 40.0, 50.0, 0.0, 0.0, 25.0, 0.0, 0.0, 0.0, 0.0, 0.0, 35.0, 25.0, 0.0, 5.2, 80.0, 1.0, 48.0, 0.035, 0.14, 0.18, 64.0] }
+    PipesPreset { name: "Full organ", values: [85.0, 100.0, 60.0, 90.0, 50.0, 45.0, 80.0, 25.0, 85.0, 75.0, 70.0, 0.0, 30.0, 40.0, 0.0, 5.0, 100.0, 1.0, 48.0, 0.025, 0.18, 0.10, 64.0] }
+    PipesPreset { name: "Quiet bourdon", values: [35.0, 0.0, 90.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 45.0, 15.0, 0.0, 5.0, 60.0, 1.0, 48.0, 0.06, 0.22, 0.24, 64.0] }
+    PipesPreset { name: "Cathedral nave", values: [70.0, 85.0, 50.0, 65.0, 40.0, 0.0, 45.0, 0.0, 55.0, 0.0, 35.0, 0.0, 25.0, 35.0, 0.0, 4.8, 85.0, 1.0, 48.0, 0.05, 0.25, 0.13, 64.0] }
+    PipesPreset { name: "Baroque trio", values: [0.0, 70.0, 0.0, 60.0, 30.0, 35.0, 55.0, 0.0, 0.0, 0.0, 0.0, 0.0, 55.0, 20.0, 0.0, 5.4, 95.0, 1.0, 48.0, 0.02, 0.10, 0.18, 64.0] }
+    PipesPreset { name: "Trumpet fanfare", values: [20.0, 60.0, 0.0, 40.0, 0.0, 0.0, 30.0, 0.0, 40.0, 100.0, 40.0, 0.0, 25.0, 30.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.015, 0.12, 0.13, 64.0] }
+    PipesPreset { name: "Flute solo", values: [0.0, 0.0, 85.0, 0.0, 70.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 60.0, 10.0, 20.0, 5.0, 85.0, 1.0, 48.0, 0.03, 0.14, 0.22, 64.0] }
+    PipesPreset { name: "Tierce in taille", values: [0.0, 0.0, 80.0, 0.0, 60.0, 65.0, 35.0, 75.0, 0.0, 0.0, 0.0, 0.0, 45.0, 20.0, 25.0, 5.1, 85.0, 1.0, 48.0, 0.03, 0.15, 0.17, 64.0] }
+    PipesPreset { name: "Evening vespers", values: [50.0, 45.0, 75.0, 0.0, 35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 20.0, 18.0, 4.6, 55.0, 1.0, 48.0, 0.08, 0.30, 0.20, 64.0] }
+    PipesPreset { name: "Warm foundation", values: [60.0, 90.0, 70.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 25.0, 25.0, 0.0, 5.0, 72.0, 1.0, 48.0, 0.04, 0.18, 0.18, 64.0] }
+    PipesPreset { name: "Pedal thunder", values: [100.0, 60.0, 40.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 0.0, 35.0, 45.0, 0.0, 4.8, 90.0, 0.0, 52.0, 0.045, 0.24, 0.14, 64.0] }
+    PipesPreset { name: "Tremulant chapel", values: [25.0, 55.0, 80.0, 35.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 30.0, 40.0, 30.0, 55.0, 5.6, 70.0, 1.0, 48.0, 0.05, 0.20, 0.18, 64.0] }
+    PipesPreset { name: "Vox humana", values: [0.0, 0.0, 65.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 95.0, 35.0, 20.0, 45.0, 5.8, 75.0, 1.0, 48.0, 0.035, 0.18, 0.18, 64.0] }
+    PipesPreset { name: "Bright mixture", values: [20.0, 75.0, 30.0, 80.0, 0.0, 40.0, 85.0, 20.0, 100.0, 0.0, 0.0, 0.0, 50.0, 25.0, 0.0, 5.2, 100.0, 1.0, 48.0, 0.02, 0.12, 0.13, 64.0] }
+    PipesPreset { name: "Soft swell", values: [40.0, 35.0, 85.0, 20.0, 30.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 20.0, 15.0, 15.0, 4.9, 38.0, 1.0, 48.0, 0.09, 0.35, 0.24, 64.0] }
+    PipesPreset { name: "Reed plenum", values: [50.0, 70.0, 30.0, 60.0, 0.0, 0.0, 45.0, 0.0, 65.0, 95.0, 85.0, 35.0, 30.0, 35.0, 0.0, 5.2, 95.0, 1.0, 48.0, 0.02, 0.16, 0.11, 64.0] }
+]

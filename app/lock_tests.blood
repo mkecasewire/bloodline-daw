@@ -49,3 +49,16 @@ test "a take over a locked clip lands on a new track and says so" {
     let made = r.m.song.end_takes([], 0.0, session.PlayedNotes { start: 0.0, dur: 4.0, notes: [notes.Note { start: 1.0, length: 1.0, pitch: 50 }] })
     assert made.len() == 1 && r.m.explain_locked() && r.m.notice == "“Riff” is locked, so what you recorded is on a new track." && !r.m.offers_unlock()
 }
+
+test "nothing is locked while a track records, and a lock can still be opened" {
+    let (r, id) = one_riff()
+    let track = (if r.m.song.clip(id) is .Some(c) { c.track } else { 0 })
+    r.m.picked = [id]
+    r.m.rec.stage = .Running
+    r.m.on_lock(.Track { id: track })
+    r.m.on_lock(.Clips)
+    assert r.m.notice == "Stop recording before you lock anything." && !r.m.track_locked(track) && !r.m.clips_locked()
+    assert r.m.song.set_track_locked(track, true)
+    r.m.on_lock(.Track { id: track })
+    assert !r.m.track_locked(track)
+}

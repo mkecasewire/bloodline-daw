@@ -42,12 +42,27 @@ Those for macOS and Linux do all that the one for Windows does. On Linux, the wi
 
 ## Starting it
 
-At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
+At every start the browser companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
 Companion App** in the bar can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
 companion ignores what stands after the colon: it only starts, or shows the window of the one that runs. On a Mac the address stands in the
 program's `Info.plist`, and macOS follows the program when it is moved. On Linux each start writes a `.desktop` file for this user.
 
-## Who may connect
+## Inside the installed program
+
+The [installed program](desktop.md) starts its own copy with `--app <data folder> <port>`. It passes the folder
+`companion` under its own data and port zero, so the system chooses a free loopback port. One random 64-digit
+hex key goes through standard input and the companion prints one line such as `{"port":51234}`. The input stays
+open until it must end, taking the plugin helpers with it. It opens no companion window and registers no addresses.
+
+Only `bloodline://app` with that key can use this port. There are no pairing codes. The desktop host replaces
+only the WebSocket address in the policy of the served index. The page asks for the address and key through
+`companionAddress` before opening a connection, including a second one for a driver. Neither value is saved.
+After an unexpected exit the host tries once more with the same port and a fresh key and signals the page.
+
+The program starts a Live search or requests driver inputs only on the person's command. In its own folder
+the answer is yes for both, including `inputs.txt` for the driver. A sound folder still needs the system chooser.
+
+## Who may connect to the browser companion
 
 Any website can try to reach a program on this computer, so every connection passes these checks in order:
 
@@ -72,6 +87,9 @@ is more than plugins need, so it is kept narrow:
   own window, with No as the default. After that a page is refused without a question, so it cannot go on asking. A box in the
   window shows the answer and changes it. While it is off, sets are neither listed nor read, and switching it off ends a search
   that runs. The answer is in `sets.txt`, and **Disconnect all pages** takes it back.
+- **Nor to the inputs of a sound driver**, because an input is a microphone. The first time a paired page starts [a driver](sound-driver.md) with inputs, the companion
+  asks in the same way. A box in its window, which is only there where there are drivers, shows the answer and changes it. Without a yes a start with inputs
+  is refused, and taking the yes back closes a driver that has any. The answer is in `inputs.txt`, and **Disconnect all pages** takes it back.
 - The search for sets covers the fixed and removable drives. On Windows it leaves out the folders of Windows and of programs,
   `AppData`, and links. On Linux it starts in the user's Music, Documents and Desktop folders (from XDG settings when present),
   then the rest of the home folder, then other local mounted drives, breadth-first, leaving out hidden folders, `node_modules`,

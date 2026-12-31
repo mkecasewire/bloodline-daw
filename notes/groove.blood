@@ -91,33 +91,37 @@ pub fn apply_groove(xs: [Note], groove: Groove, amount: GrooveAmount) -> Vec<Not
     let rng = std.rand.seeded(amount.seed)
     let first: u64 = 0
     while first < order.len() {
+        // Notes beside the same grid line move together: a kick and a hat played by hand never start at exactly the same time.
         let beat = xs[order[first]].start
+        let line = std.f64.round(beat / step)
         let end = first + 1
-        while end < order.len() && xs[order[end]].start == beat { end += 1 }
+        while end < order.len() && std.f64.round(xs[order[end]].start / step) == line { end += 1 }
+        let back = xs[order[end - 1]].start
         let (j, _) = step_at(beat, step, count)
         let share = (1.0 - rng.unit() * amount.random / 100.0) / 100.0
-        let start = beat
+        let shift: f64 = 0.0
         let change: f64 = 0.0
         if groove.steps[j] is .Some(target) && local.steps[j] is .Some(source) {
-            start += (target.shift - source.shift) * amount.time * share
+            shift = (target.shift - source.shift) * amount.time * share
             change = (target.strength - source.strength) * amount.strength * share
         }
         // Leave half the available space to each neighbour, with a tick
         // between them. Already closer neighbours must not get closer.
-        let lo = if first == 0 { 0.0 } else {
-            beat - 0.5 * std.f64.max(0.0, beat - xs[order[first - 1]].start - MIN_LENGTH)
+        let lo = if first == 0 { -beat } else {
+            -0.5 * std.f64.max(0.0, beat - xs[order[first - 1]].start - MIN_LENGTH)
         }
-        let hi = if end == order.len() { LIMIT } else {
-            beat + 0.5 * std.f64.max(0.0, xs[order[end]].start - beat - MIN_LENGTH)
+        let hi = if end == order.len() { LIMIT - back } else {
+            0.5 * std.f64.max(0.0, xs[order[end]].start - back - MIN_LENGTH)
         }
-        start = std.f64.clamp(start, lo, hi)
+        shift = std.f64.clamp(shift, lo, hi)
         for k in first..end {
             let i = order[k]
+            let start = xs[i].start + shift
             out[i].start = start
             out[i].velocity = std.f64.clamp(xs[i].velocity + change, 0.0, 1.0)
             let pitch = xs[i].pitch.to_u64()
             let prev = last[pitch]
-            if prev < xs.len() && xs[prev].start + xs[prev].length <= beat && out[prev].start + out[prev].length > start {
+            if prev < xs.len() && xs[prev].start + xs[prev].length <= xs[i].start && out[prev].start + out[prev].length > start {
                 out[prev].length = std.f64.max(MIN_LENGTH, start - out[prev].start)
             }
             last[pitch] = i

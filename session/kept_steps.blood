@@ -28,6 +28,9 @@ priv struct KeptSteps {
     // Those that the song itself does not have.
     lists: Vec<SavedList>
     texts: Vec<str>
+    // See `Session.note_made`.
+    @std.Json(omit_empty)
+    made: Vec<u32> = []
 }
 
 /// The newest steps, for the song as `save_apart` writes it with the same `base`. Empty if there are none, and while practising.
@@ -81,7 +84,8 @@ pub fn Session.save_steps(s: Session, base: bool) -> str {
         if back { done.push(text) } else { undone.push(text) }
     }
     if done.is_empty() && undone.is_empty() { return "" }
-    "{\"version\":$VERSION,\"undos\":[${std.text.join(done, ",")}],\"redos\":[${std.text.join(undone, ",")}],\"lists\":[${std.text.join(new_lists, ",")}],\"texts\":[${std.text.join(new_texts, ",")}]}"
+    let made = if s.made.is_empty() { "" } else { ",\"made\":${std.json.encode(s.made)}" }
+    "{\"version\":$VERSION,\"undos\":[${std.text.join(done, ",")}],\"redos\":[${std.text.join(undone, ",")}],\"lists\":[${std.text.join(new_lists, ",")}],\"texts\":[${std.text.join(new_texts, ",")}]$made}"
 }
 
 // Empty for a step that does nothing without the settings that wait behind devices.
@@ -132,6 +136,7 @@ pub fn Session.load_steps(mut s: Session, json: [u8], there: [u32]) -> u64 {
     for u in undos { s.history_weight += u.weight }
     s.undos = undos
     s.redos = redos
+    s.made = [id for id in kept.made if s.samples.view_of().any({ x => x.id == id })]
     trim_texts(mut s)
     sweep(mut s)
     n

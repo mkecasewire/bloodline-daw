@@ -174,7 +174,7 @@ test('broken files are named and the rest is decoded', async () => {
   assert.deepEqual(problems.map(({ message }) => message), [
     '1.wav was not imported: it is damaged, or the browser cannot read this kind of file.',
     '2.wav was not imported: the file is empty.',
-    '4.wav was not imported: it has no sound, or the browser cannot read the sound of this kind of video.',
+    '4.wav was not imported: it has no sound, or Bloodline cannot read the sound of this kind of video.',
     '5.wav was not imported: the project is full.',
   ])
 })

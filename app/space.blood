@@ -5,6 +5,7 @@ namespace app;
 priv const SPACE: u32 = 254
 priv const SPACE_ROWS: u64 = 4
 priv const SPACE_H: f64 = 467.0
+priv const JOIN_HINT: str = "Join stores identical audio once. Clips and names stay."
 
 /// What can be deleted. Its number is part of the request.
 @derive(Copy, Eq)
@@ -137,7 +138,7 @@ priv fn space_question(what: Spare, unnamed: u64) -> (str, str) {
         .Unused => ("Remove recordings that no clip uses? What undo needs stays. You cannot undo this.", "Remove files")
         .Versions => ("Delete ${unnamed} earlier versions, with recordings only they use? You cannot undo this.", "Delete versions")
         .Videos => ("Delete the videos? After a reload, a song asks for its video file again.", "Delete")
-        .Exports => ("Remove these files? If you still download an export, let it finish first, here and in other tabs.", "Remove files")
+        .Exports => ("Remove these files? If you still download an export, let all downloads finish first.", "Remove files")
         .Stretched | .Doubles => ("", "")
     }
 }
@@ -154,9 +155,9 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
             }
             let shown = state.list_song()
             label(mut v, "title", if shown is .Some(x) { x.name.clone() } else { "Space" }, true)
-            let used = if m.prefs.used < 0.0 { "This browser does not say how much it gives." }
+            let used = if m.prefs.used < 0.0 { "Storage figures are unavailable." }
                 else if m.prefs.room <= 0.0 { "${size_text(m.prefs.used)} used." }
-                else { "${size_text(m.prefs.used)} used of about ${size_text(m.prefs.room)} the browser allows." }
+                else { "${size_text(m.prefs.used)} used of about ${size_text(m.prefs.room)} available." }
             let question = if state.asking is .Some(what) { space_question(what, if shown is .Some(x) { x.unnamed } else { 0 }) } else { ("", "") }
             label(mut v, "hint", if state.busy { "Making room…" } else if state.asking.is_some() { question.0 } else if list.note.is_empty() { used } else { list.note.clone() }, false)
             if shown is .Some(x) { space_details(mut v, x, x.id == list.open, list.writable, state.busy) } else { space_songs(mut v, state, list) }
@@ -231,7 +232,7 @@ priv fn kind_row(mut v: ui.View<Msg>, key: str, name: str, more: str, bytes: Opt
 priv fn space_details(mut v: ui.View<Msg>, x: SpaceSong, open: bool, writable: bool, busy: bool) {
     let may = !busy && (!open || writable)
     kind_row(mut v, "recordings", "Recordings and the song itself", if x.shared > 0.0 { "The song needs them. ${size_text(x.shared)} more is shared with other songs." } else { "The song needs them." }, .Some(x.recordings + x.project), .None)
-    if x.alike > 1 { kind_row(mut v, "alike", "${x.alike} recordings could be the same", "They are equally long. Those with the same sound are then stored once. Clips and names stay.", .None, if may { .Some(("Join", .Doubles)) } else { .None }) }
+    if x.alike > 1 { kind_row(mut v, "alike", "${x.alike} recordings could be the same", JOIN_HINT, .None, if may { .Some(("Join", .Doubles)) } else { .None }) }
     kind_row(mut v, "unused", "Unused files", if open { "In no clip, instrument or frozen track." } else { "Open this song to remove them." }, .Some(x.unused), if may && open && x.unused > 0.0 { .Some(("Remove…", .Unused)) } else { .None })
     kind_row(mut v, "steps", "Undo steps", "They go by themselves when space runs out.", .Some(x.steps), .None)
     kind_row(mut v, "versions", "Earlier versions", "Those you named stay, and so do the variants of the song.", .Some(x.versions), if may && x.unnamed > 0 { .Some(("Delete…", .Versions)) } else { .None })

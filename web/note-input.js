@@ -1,5 +1,6 @@
 // Turns MIDI devices and the computer keyboard into note and control events on the audio clock.
 // Makes no sound itself. See createNoteInput() for the interface.
+import { wording } from './desktop.js'
 import { createMpe } from './mpe.js'
 import { outputTimestamp } from './output-time.js'
 
@@ -143,14 +144,14 @@ export function toAudioTime(context, eventMs, nowMs = performance.now()) {
   return fallback
 }
 
-const NO_MIDI = 'This browser does not support MIDI devices. Draw notes in a note clip or play with the computer keyboard.'
+const NO_MIDI = 'MIDI devices are unavailable here. Draw notes in a note clip or play with the computer keyboard.'
 
 /** Explains a Web MIDI failure in plain words for the user. */
 export function explainMidiError(error) {
   switch (error?.name) {
     case 'NotAllowedError':
     case 'SecurityError':
-      return "Bloodline was not allowed to use MIDI devices. Allow MIDI in the browser's settings for this site, then try again."
+      return wording("Bloodline was not allowed to use MIDI devices. Allow MIDI in the browser's settings for this site, then try again.", 'Allow MIDI access for Bloodline, then try again.')
     case 'NotSupportedError':
       return NO_MIDI
     case 'AbortError':
@@ -238,9 +239,11 @@ function sameDevices(a, b) {
  *   to a clip. Returns whether it was used; otherwise the key does what it always does.
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `tame(deviceId, event)`: the bytes that count in place of those of the event, or null for none; see midi-in.js.
+ * - `elsewhere`: `hear(deviceId, event)` says that a message of a MIDI input is played by somebody else, and `gone(deviceId)` hears that an
+ *   input was unplugged.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false, tame = (id, event) => event?.data } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onLift, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false, tame = (id, event) => event?.data, elsewhere } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -504,6 +507,7 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
         port.onmidimessage = null
         attachedPorts.delete(deviceId)
         releaseMidiDevice(deviceId, now)
+        elsewhere?.gone(deviceId)
       }
     }
     for (const deviceId of [...midiState.keys()]) {
@@ -517,7 +521,9 @@ export function createNoteInput({ context, onNote, onFinger, onLift, onControl, 
     for (const [deviceId, port] of byId) {
       if (selectedId !== null && selectedId !== deviceId) continue
       if (attachedPorts.get(deviceId) === port) continue
-      port.onmidimessage = (event) => handleMidiMessage(deviceId, event)
+      port.onmidimessage = (event) => {
+        if (closed || !elsewhere?.hear(deviceId, event)) handleMidiMessage(deviceId, event)
+      }
       attachedPorts.set(deviceId, port)
     }
 

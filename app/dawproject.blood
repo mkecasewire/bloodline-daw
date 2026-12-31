@@ -177,6 +177,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let end_beat = dawproject_end_beat(p)
     let duration_s = if end_beat > 0.0 { p.bpm.between(0.0, end_beat) } else { 0.0 }
     let audio: Vec<DawprojectExportAudio> = []
+    let stretches = Map.new<str, Vec<dawproject.Stretch>>()
     let seen: Vec<u32> = []
     let renders: Vec<DawprojectExportRender> = []
     let blends = m.song.crossfades()
@@ -191,8 +192,9 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         if !stretched && seen.any({ id => id == c.sample }) { continue }
         if !stretched { seen.push(c.sample) }
         let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
-        let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
         let (early, late) = if stretched { outside(blends, c.id) } else { (0.0f64, 0.0f64) }
+        if stretched && dawproject.stretched_source(mut stretches, c, dur_s, early, late).clip != c.id { continue }
+        let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
             start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, early, late, tempo: c.tempo, pitch: c.pitch
@@ -220,8 +222,11 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
     let lost = DawprojectLost {}
     let _ = session_to_dawproject(m.song, mut lost)
+    let left_out = export_notes(lost)
+    let count = m.counts_otherwise("The other program")
+    if !count.is_empty() { left_out.push(count) }
     std.json.encode(DawprojectExportPlan {
-        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders, left_out: export_notes(lost)
+        name, duration_s, beats: end_beat, rate: m.export_project_rate(), audio, renders, left_out
     })
 }
 
@@ -515,6 +520,8 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             if t.kind == session.TRACK && !p.tracks[t.id.to_u64() - 1].note_clips.is_empty() { t.instrument = .Some(session.new_device(0x40000000 + t.id, catalog.SYNTH)) }
         }
     }
+    let parts: Vec<(f64, str)> = [(mk.beat, mk.name.clone()) for mk in p.markers if mk.beat.is_finite() && mk.beat >= 0.0 && mk.beat <= session.MAX_BEATS]
+    let one = take_bar_one(mut parts)
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
@@ -532,6 +539,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         notes: move lists
         note_clips: move note_clips
     }
+    if one is .Some(beat) { arr.one = bar_of_song(arr, beat) }
     if !m.song.arrange(move arr) {
         m.song.cancel()
         return false
@@ -556,11 +564,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     }
 
     // Place named parts / markers.
-    for mk in p.markers {
-        if !mk.beat.is_finite() || mk.beat < 0.0 || mk.beat > session.MAX_BEATS { continue }
-        let label = if mk.name.trim().is_empty() { "Marker" } else { mk.name.clone() }
-        let _ = m.song.add_marker(mk.beat, label)
-    }
+    for (beat, name) in parts { let _ = m.song.add_marker(beat, if name.trim().is_empty() { "Marker" } else { name.clone() }) }
 
     m.song.commit()
     m.fit()
@@ -685,8 +689,8 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         signatures.push(dawproject.TimeSigChange { beat, numerator: sg.beats, denominator: sg.value })
     }
     let markers: Vec<dawproject.Marker> = []
-    for mk in p.markers {
-        markers.push(dawproject.Marker { beat: mk.beat, name: mk.name.clone(), colour: colour_to_hex(mk.colour) })
+    for (beat, name, part) in marked_parts(p) {
+        markers.push(dawproject.Marker { beat, name: name.clone(), colour: if part is .Some(i) { colour_to_hex(p.markers[i].colour) } else { "" } })
     }
 
     // Build track list with index lookup for parent groups and return sends.
@@ -752,7 +756,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         if frozen_ids.any({ id => id == t.id }) { continue }
         if t.layer.is_none() { continue }
         layered.push(t.id)
-        let xs = song.layer_notes(t.id)
+        let xs = song.with_switches(t.id, song.layer_notes(t.id))
         if xs.is_empty() { continue }
         let start = std.f64.floor(xs[0].start)
         let end = start
@@ -764,7 +768,8 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
     }
 
     let blends = song.crossfades()
-    let linked = p.links()
+    let stretches = Map.new<str, Vec<dawproject.Stretch>>()
+    let recordings = Map.new<u32, u32>()
     let sounds: Vec<u32> = []
     for c in p.clips {
         if frozen_ids.any({ id => id == c.track }) || layered.contains(c.track) && song.clip_notes(c.id).is_some() { continue }
@@ -774,7 +779,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
         }
         if idx >= tracks.len() { continue }
         if song.clip_notes(c.id) is .Some(xs) {
-            let notes = [dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in xs]
+            let notes = [dawproject.Note { time: n.start, duration: n.length, channel: 0, key: n.pitch.to_u32(), vel: n.velocity } for n in song.with_switches(c.track, xs)]
             tracks[idx].note_clips.push(dawproject.NoteClip {
                 name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur, notes, link: c.link ?? 0, mute: c.mute.is_some()
             })
@@ -782,16 +787,22 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
             let stretched = c.tempo > 0.0 || c.pitch != 0.0
             let (early, late) = outside(blends, c.id)
             sounds.push(c.id)
-            let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
+            let path = "audio/sample-${c.sample}.wav"
             let rate = if song.sample(c.sample) is .Some(s) { s.rate.to_u32() } else { 48000u32 }
             let chans = if song.sample(c.sample) is .Some(s) { s.channels } else { 2u32 }
             if stretched {
                 let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
-                if c.link is .Some(x) && linked.contains(x) { lost.links += 1 }
+                let source = dawproject.stretched_source(mut stretches, c, dur_s, early, late)
+                if c.link is .Some(link) {
+                    if recordings.get_cloned(link) is .Some(id) {
+                        if id != source.clip { lost.links += 1 }
+                    } else { let _ = recordings.insert(link, source.clip) }
+                }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: path, start: c.start, offset: early, dur: dur_s, early, late
+                    name: c.name.clone(), file: "audio/clip-${source.clip}.wav", start: c.start, offset: source.early, dur: source.seconds
+                    early: source.early, late: source.late, link: source.clip
                     gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                    sample_rate: rate, channels: 2u32, file_dur: early + dur_s + late, mute: c.mute.is_some()
+                    sample_rate: rate, channels: 2u32, file_dur: source.early + source.seconds + source.late, mute: c.mute.is_some()
                 })
             } else {
                 let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }

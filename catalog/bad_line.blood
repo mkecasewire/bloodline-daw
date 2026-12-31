@@ -1,0 +1,30 @@
+/// Settings of Bad line in saved order.
+namespace catalog
+
+/// The three ways to transmit the sound.
+pub const LINE_MODES: [str; 3] = ["Tiny file", "Bad call", "Radio"]
+/// What comes through when a packet is missing.
+pub const LINE_FILLS: [str; 2] = ["Silence", "Repeat"]
+
+priv fn bad_line_param(index: u32) -> Option<Param> {
+    match index {
+        0 => .Some(choice("Kind", 2.0, 0.0))
+        1 => .Some(knob("Damage", "%", 0.0, 100.0, 65.0))
+        2 => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        3 => .Some(knob("Gaps", "/s", 0.0, 5.0, 1.5))
+        4 => .Some(knob("Length", "ms", 10.0, 240.0, 80.0))
+        5 => .Some(choice("Fill", 1.0, 1.0))
+        6 => .Some(knob("Static", "%", 0.0, 100.0, 30.0))
+        _ => .None
+    }
+}
+
+priv struct LineSound { name: str, values: [f64; 7] }
+priv const LINE_SOUNDS: [LineSound; 6] = [
+    LineSound { name: "Swirling cymbals", values: [0.0, 60.0, 65.0, 0.0, 40.0, 0.0, 0.0] }
+    LineSound { name: "Tiny voice message", values: [0.0, 96.0, 100.0, 0.0, 40.0, 0.0, 0.0] }
+    LineSound { name: "Stuttering call", values: [1.0, 80.0, 100.0, 2.5, 120.0, 1.0, 0.0] }
+    LineSound { name: "Missing syllables", values: [1.0, 55.0, 100.0, 1.8, 90.0, 0.0, 0.0] }
+    LineSound { name: "Taxi dispatch", values: [2.0, 86.0, 100.0, 0.0, 60.0, 0.0, 55.0] }
+    LineSound { name: "Distant station", values: [2.0, 45.0, 80.0, 0.0, 60.0, 0.0, 90.0] }
+]

@@ -4,7 +4,7 @@ import { Engine } from './engine.js'
 import { toEars } from './to-ears.js'
 import { chunks, planSamples, planSeconds } from './wasm.js'
 import { workerFault } from './late.js'
-import { encodeFile, exportFilename, rateOf, resampleMix, tagsOf, turnedDown } from './wav.js'
+import { encodeFile, exportFilename, mixAtRate, rateOf, tagsOf, turnedDown } from './wav.js'
 
 // Memory for each frame of a song at the busiest moment: 24 bytes in master.wasm, the mix twice, and room to spare.
 const FRAME_BYTES = 48
@@ -95,8 +95,8 @@ export async function finishedFile(module, channels, rate, settings, picture) {
   const { format, bitrate, bits } = settings
   const written = rateOf(format, rate)
   const blocks = Array.from(chunks(channels), ({ parts }) => parts)
-  const mix = await resampleMix({ blocks, frames: channels[0].length, peak: 1 }, rate, written)
   const { x } = new Engine(module, written)
+  const mix = await mixAtRate(x, { blocks, frames: channels[0].length, peak: 1 }, rate, written)
   // Its peaks are under full level, so nothing is turned down.
   return encodeFile(x, { ...mix, peak: 1 }, written, { format, bitrate, bits, tags: tagsOf(settings, picture) })
 }
@@ -231,7 +231,7 @@ export function createFinish({ context, sample, readPlan, readSpan = () => ({}),
       if (!LOSSY.includes(format)) return tell(`${label}.`)
       const rate = rateOf(format, mine.rate)
       const channels = await decode(blob, rate).catch(() => null)
-      if (!channels) return tell(`${label}. This browser cannot read it back to check its peaks.`)
+      if (!channels) return tell(`${label}. Bloodline cannot read it back to check its peaks.`)
       const { words, over } = await heardAs(module, channels, rate, mine.report[CEILING])
       tell(label + (words || '.'), over)
     } catch (error) {

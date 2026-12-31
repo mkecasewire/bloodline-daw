@@ -1,0 +1,13 @@
+namespace app
+
+test "talkback asks for a second output before a microphone" {
+    let r = Rig.new()
+    r.m.on_second(.Talk)
+    assert r.m.menu == (Menu.Preferences { page: .Second }) && !r.m.effects.contains((303, 0.0))
+    r.m.second.names = ["Headphones"]
+    r.m.second.chosen = 1
+    r.redraw()
+    let _ = r.control("Talk to the band…")
+    r.m.on_second(.Talk)
+    assert r.m.menu is .None && r.m.effects.contains((303, 0.0))
+}

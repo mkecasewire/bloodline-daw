@@ -19,8 +19,9 @@ test "preferences appearance paints all headings and notes" {
         "Your own colours",
         "Accent moved for contrast.",
         "Size of the interface",
+        "Colours of tracks…",
         "Language",
-        "These belong to you and this browser, not to the song.",
+        "These settings apply to all your songs here.",
     ] {
         assert text.contains(wanted)
     }

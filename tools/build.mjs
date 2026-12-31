@@ -7,7 +7,7 @@ import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -32,7 +32,7 @@ const hash = (bytes) => createHash('sha256').update(bytes)
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
 // Only the Markdown used by docs/guide. Never pass markup or arbitrary URL schemes through.
-function guidePage(folder, file, pages) {
+function guidePage(folder, file, pages, definitions) {
   function invalid(text) {
     throw Error(`${file}: unsupported guide markup or link: ${text}`)
   }
@@ -54,6 +54,7 @@ function guidePage(folder, file, pages) {
       else if (strong) html += `<strong>${plain(strong)}</strong>`
       else if (code) html += `<code>${escape(code)}</code>`
       else if (pages.includes(href)) html += `<a href="#guide-${href.slice(0, -3)}">${plain(label)}</a>`
+      else if (definitions.has(href)) html += `<a href="#guide-words" data-heading="${definitions.get(href)}">${inline(label)}</a>`
       // Runs the command of this name in the app. tools/guide.test.mjs checks that there is one.
       else if (href === 'app') html += `<button type="button" class="command">${plain(label)}</button>`
       else if (/^https?:\/\/[^<>"\\]+$/.test(href) && URL.canParse(href)) {
@@ -121,10 +122,20 @@ function guidePage(folder, file, pages) {
 function guidePages(folder, dist) {
   const others = readdirSync(folder).filter(file => file.endsWith('.md') && file !== 'README.md')
   const pages = ['README.md', ...others.sort()]
+  // Markdown links name a word. The app opens a guide heading by number, counting from one.
+  const definitions = new Map()
+  if (pages.includes('words.md')) {
+    const words = readFileSync(join(folder, 'words.md'), 'utf8')
+    for (const [, title] of words.matchAll(/^## (.+)$/gm)) {
+      const href = 'words.md#' + title.toLowerCase().replaceAll(' ', '-')
+      if (definitions.has(href)) throw Error('words.md: duplicate heading ' + title)
+      definitions.set(href, definitions.size + 1)
+    }
+  }
   // Only the news titles are needed at startup. Keep their article in the
   // page. The rest, including the pictures, belongs in the offline cache.
-  const news = pages.includes('new.md') ? guidePage(folder, 'new.md', pages) : ''
-  const library = pages.filter(file => file !== 'new.md').map(file => guidePage(folder, file, pages)).join('\n')
+  const news = pages.includes('new.md') ? guidePage(folder, 'new.md', pages, definitions) : ''
+  const library = pages.filter(file => file !== 'new.md').map(file => guidePage(folder, file, pages, definitions)).join('\n')
   writeFileSync(join(dist, 'guide.html'), library)
   return `<template id="guide-link" data-integrity="sha256-${hash(library).digest('base64')}"></template>${news}`
 }
@@ -227,6 +238,12 @@ export function collectSite(folder) {
   if (existsSync(join(folder, 'synthin'))) {
     cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
     paths.push('synthin/NOTICE.txt')
+  }
+  if (existsSync(join(folder, 'multisample', 'NOTICE'))) {
+    for (const [from, to] of [['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'multisample', from), join(dist, 'multisample', to))
+      paths.push('multisample/' + to)
+    }
   }
 
   // A clean, single-package build cannot be installed as a complete app.

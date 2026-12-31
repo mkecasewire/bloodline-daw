@@ -110,6 +110,20 @@ function roundsIn({ setting, points, round }, at, frames, rate) {
   return made
 }
 
+/**
+ * The key switches of the last playing style before a frame, as the plugin has to hear them after a jump: `{ key, velocity, held }`,
+ * `held` if the key is still down then.
+ */
+export function styleBefore(presses, frame) {
+  const found = []
+  for (let i = after(presses, frame) - 1; i >= 0; i--) {
+    const { at, key, velocity, style } = presses[i]
+    if (found.length && at < found[0].at) break
+    if (style) found.unshift({ at, key, velocity, held: holds(presses, key, frame) })
+  }
+  return found
+}
+
 const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 2).every((x) => Math.abs(x) <= SILENCE)
 
 /**
@@ -199,8 +213,9 @@ export class PlayedStream {
       // What was too soon to ask for in time comes late, rather than not at all.
       this.upTo = Math.max(Math.min(at, to), to - SLACK)
       behind = to - this.upTo
+      this.style(presses, 0, frames)
       // Long notes start in the middle, as in the engine.
-      for (const { key, velocity } of sounding(presses, this.upTo, this.rate)) this.start(key, velocity, 0)
+      for (const { key, velocity, style } of sounding(presses, this.upTo, this.rate)) if (!style) this.start(key, velocity, 0)
     }
     let left = behind + frames
     while (left > 0) {
@@ -217,7 +232,8 @@ export class PlayedStream {
       if (!wraps) break
       this.unsingAll(Math.min(frames - 1, Math.max(0, frames - left)))
       this.upTo = loop.start
-      for (const { key, velocity } of sounding(presses, this.upTo, this.rate)) this.start(key, velocity, Math.min(frames - 1, Math.max(0, frames - left)))
+      this.style(presses, Math.min(frames - 1, Math.max(0, frames - left)), frames)
+      for (const { key, velocity, style } of sounding(presses, this.upTo, this.rate)) if (!style) this.start(key, velocity, Math.min(frames - 1, Math.max(0, frames - left)))
     }
   }
 
@@ -225,6 +241,19 @@ export class PlayedStream {
   start(key, velocity, at) {
     this.press(key, velocity, at)
     this.sung.add(key)
+  }
+
+  /** Sends the playing style that holds at `upTo` once more. */
+  style(presses, at, frames) {
+    for (const { key, velocity, held } of styleBefore(presses, this.upTo)) {
+      if (held) this.start(key, velocity, at)
+      else this.notes.push({ at, key, velocity }, { at: frames - 1, key, velocity: 0 })
+    }
+  }
+
+  /** A controller that a playing style moves by hand, from 0 to 1. */
+  control(setting, value) {
+    this.wheels?.set(setting, Math.max(0, Math.min(1, value)))
   }
 
   /** Bend from −1 to 1, modulation and pressure from 0 to 1. */
@@ -243,7 +272,7 @@ export class PlayedStream {
     for (const [setting, value] of this.wheels ?? []) {
       const old = this.known.get(setting)
       if (old === value) continue
-      const ramp = setting !== PEDAL && old !== undefined && frames > 1
+      const ramp = (setting === BEND || setting === MODULATION || setting === PRESSURE) && old !== undefined && frames > 1
       if (ramp) list.push({ at: 0, setting, value: old })
       list.push({ at: ramp ? frames - 1 : 0, setting, value })
       this.known.set(setting, value)

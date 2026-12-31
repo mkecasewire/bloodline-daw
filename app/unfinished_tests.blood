@@ -52,5 +52,5 @@ test "a damaged note places nothing, and a file of one's own is named" {
         assert r.m.finish_sounds(std.bytes.of_str(bad)) == 0 && r.m.builtin.wishes.is_empty() && r.m.notice == ""
     }
     assert r.m.finish_sounds(std.bytes.of_str("[{\"sound\":\"Loops/mine.wav\",\"to\":\"Lane\"}]")) == 0
-    assert r.m.notice == "The page closed before mine.wav came into the song. Please add it again."
+    assert r.m.notice == "Bloodline closed before mine.wav came into the song. Please add it again."
 }

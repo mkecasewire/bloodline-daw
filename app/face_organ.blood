@@ -1,0 +1,110 @@
+/// The face of the Organ in its window: nine drawbars in a case of walnut, the turning speaker, and the rest as knobs and switches.
+/// The case, the switch and the ground are shared with the Electric piano and the Accordion. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const ORGAN_FACE: (f64, f64) = (900.0, 520.0)
+
+/// The light ink of the three faces, and the ground of their pictures.
+priv const WALNUT_INK: u32 = 0xefe6d6
+priv const WALNUT_GLASS: u32 = 0x100e0d
+priv const WALNUT_SIDE: f64 = 28.0
+priv const WALNUT_TOP: f64 = 34.0
+
+priv const ORGAN_GROUND: u32 = 0x29231e
+priv const ORGAN_MARK: u32 = 0x4b4138
+priv const ORGAN_BAR_W: f64 = 44.0
+priv const ORGAN_BARS_H: f64 = 330.0
+priv const ORGAN_CAP_H: f64 = 24.0
+
+/// A case of walnut around a coloured ground, with a strip of felt below its top.
+pub fn walnut_case(mut v: ui.View<Msg>, w: f64, h: f64, ground: u32) {
+    block(mut v, 0.0, 0.0, w, h, rgb(ground))
+    picture(mut v, "keys-felt-1", 0, WALNUT_SIDE, WALNUT_TOP, w - 2.0 * WALNUT_SIDE, 12.0)
+    picture(mut v, "keys-cheek-1", 0, 0.0, 0.0, WALNUT_SIDE, h)
+    picture(mut v, "keys-cheek-1", 0, w - WALNUT_SIDE, 0.0, WALNUT_SIDE, h)
+    picture(mut v, "keys-rail-1", 0, 0.0, 0.0, w, WALNUT_TOP)
+    picture(mut v, "keys-rail-1", 0, 0.0, h - WALNUT_TOP, w, WALNUT_TOP)
+}
+
+/// A rocker switch that sets a setting to `off` or `high`, with the word for its state below it. `label` is for the screen reader.
+pub fn rocker(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, label: str, words: (str, str), high: f64) {
+    let id = x.id
+    let on = m.value_now(x, index) > 0.0
+    let w = 72.0f64
+    v.stack_at("rocker", index.to_u64(), ui.Box { w: px(w), h: px(81.0) }) { mut v =>
+        picture(mut v, "switch-rocker-2", if on { 1 } else { 0 }, (w - 40.0) / 2.0, 0.0, 40.0, 64.0)
+        write(mut v, if on { words.1 } else { words.0 }, 0.0, 66.0, w, 15.0, WALNUT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        let clear = invisible(mut v)
+        v.button_box("press", label, .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { high } } })
+        v.describe(pressed(on), if on { words.1 } else { words.0 })
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+    }
+}
+
+pub fn draw_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = ORGAN_FACE
+    walnut_case(mut v, w, h, ORGAN_GROUND)
+    block(mut v, 40.0, 56.0, 9.0 * ORGAN_BAR_W + 8.0, ORGAN_BARS_H + 8.0, rgb(WALNUT_GLASS))
+    // What the container itself paints has to come before the parts in it.
+    write(mut v, "Speaker", 700.0, 60.0, 160.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
+    write(mut v, "Percussion", 464.0, 316.0, 72.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
+    for i in 0..DRAWBARS { at_place(mut v, 1 + i.to_u64(), 44.0 + ORGAN_BAR_W * i.to_f64(), 60.0) { mut v => organ_bar(mut v, m, x, i) } }
+    at_place(mut v, 20, 44.0, 408.0) { mut v => organ_numbers(mut v, m, x) }
+    // The speaker: a case with a round opening, and the horn that turns in it.
+    let size = 216.0f64
+    at_place(mut v, 21, 468.0, 60.0) { mut v => v.stack("speaker", ui.Box { w: px(size), h: px(size) }) { mut v =>
+        v.decorative()
+        let at = if m.rotor.device == x.id { m.rotor.at } else { 0.0 }
+        picture(mut v, "keys-speaker-1", 0, 0.0, 0.0, size, size)
+        // A little smaller than the case, whose opening the round picture fills.
+        let inner = 0.955 * size
+        picture(mut v, "keys-horn-24", (std.f64.round(at * 24.0).to_u32()) % 24, (size - inner) / 2.0, (size - inner) / 2.0, inner, inner)
+    } }
+    at_place(mut v, 22, 744.0, 80.0) { mut v => rocker(mut v, m, x, catalog.ORGAN_SPEED, "Rotor speed", ("Slow", "Fast"), 1.0) }
+    at_place(mut v, 23, 700.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_DEPTH, "Rotor depth", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
+    at_place(mut v, 24, 780.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_TIME, "Spin time", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
+    // Percussion on at once, and beside it how much.
+    at_place(mut v, 25, 464.0, 336.0) { mut v => rocker(mut v, m, x, 9, "Percussion on or off", ("Off", "On"), 1.0) }
+    let knobs: [(u32, str)] = [(9, "Strength"), (10, "Key click"), (11, "Overdrive"), (catalog.ORGAN_LEVEL, "Level")]
+    for i in 0..knobs.len() {
+        let (index, name) = knobs[i]
+        at_place(mut v, 30 + i, 540.0 + 80.0 * i.to_f64(), 316.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 72.0, 80.0, WALNUT_INK) }
+    }
+}
+
+// A drawbar of chrome with a cap in the colour that people know, pulled down for more. It takes what the one of the panel takes.
+priv fn organ_bar(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let value = value_shown(m, x, index)
+    let h = ORGAN_BARS_H
+    let way = h - BAR_TOP - ORGAN_CAP_H - 20.0
+    v.stack_at("organ-bar", index.to_u64(), ui.Box { w: px(ORGAN_BAR_W), h: px(h) }) { mut v =>
+        let middle = ORGAN_BAR_W / 2.0
+        for step in 0..9u64 { block(mut v, 5.0, std.f64.round(BAR_TOP + ORGAN_CAP_H / 2.0 + way * step.to_f64() / 8.0), ORGAN_BAR_W - 10.0, 1.0, rgb(ORGAN_MARK)) }
+        if m.swing(m.setting_control(x.id, index), value) is .Some(s) {
+            let (from, to) = (std.f64.clamp(s.low / p.max, 0.0, 1.0), std.f64.clamp(s.high / p.max, 0.0, 1.0))
+            block(mut v, ORGAN_BAR_W - 3.0, BAR_TOP + ORGAN_CAP_H / 2.0 + way * from, 2.0, std.f64.max(1.0, way * (to - from)), rgb(WALNUT_INK))
+        }
+        let cap = BAR_TOP + way * std.f64.clamp(value / p.max, 0.0, 1.0)
+        picture(mut v, "keys-rod-1", 0, middle - 8.0, BAR_TOP, 16.0, cap - BAR_TOP + 4.0)
+        picture(mut v, "keys-cap-3", if index < 2 { 0 } else if index is 4 | 6 | 7 { 2 } else { 1 }, middle - 18.0, cap, 36.0, ORGAN_CAP_H)
+        write(mut v, p.name.replace("Drawbar ", ""), 0.0, 0.0, ORGAN_BAR_W, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
+        if !(m.edit is .Some(e) && typing_here(e, x.id, index)) { write(mut v, setting_text(m.prefs.notes, p, value), 0.0, h - 16.0, ORGAN_BAR_W, 15.0, WALNUT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+        bar_input(mut v, m, x, p, index, h, way, ORGAN_BAR_W)
+    }
+}
+
+// The nine bars as numbers, to read and to type.
+priv fn organ_numbers(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    v.stack("registration", ui.Box { w: px(396.0), h: px(46.0) }) { mut v =>
+        write(mut v, "Registration", 0.0, 8.0, 80.0, 15.0, WALNUT_INK, ui.Font.sized(11.0, 0))
+        write(mut v, "Click to type nine numbers, 0 to 8.", 212.0, 8.0, 184.0, 15.0, WALNUT_INK, ui.Font.sized(11.0, 0))
+        v.stack("numbers", ui.Box { w: px(200.0), h: px(28.0), pad: ui.Insets { left: 84.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if m.edit is .Some(e) && e.what is .Drawbars { id, .. } && id == x.id { edit_field(mut v, e, "Registration", 116.0, 28.0) } else {
+                let what = Editing.Drawbars { id: x.id, home: v.scope_id() }
+                value_button_with(mut v, "value", "Registration", m.registration(x.id), .Field, 116.0, 28.0, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what }) { mut v => teach(mut v, m, .Registration, 0, m.registration(x.id)) }
+            }
+        }
+    }
+}

@@ -1,4 +1,6 @@
 // A video of the song to post: pictures drawn on a canvas, encoded by the browser, with the finished music under them.
+import { wording } from './desktop.js'
+import { showOmissions } from './listen-first.js'
 import { available, box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile } from './film-export.js'
@@ -344,7 +346,7 @@ async function encodePictures({ config, count, canvas, paint, onProgress, signal
     await encoder.flush()
     signal?.throwIfAborted()
     if (error) throw error
-    if (sizes.length !== count) throw Error('The browser left out some pictures. Try again, or use another browser.')
+    if (sizes.length !== count) throw Error(wording('The browser left out some pictures. Try again, or use another browser.', 'Some pictures are missing. Try exporting again.'))
     return { data: new Blob([...blobs, ...some]), sizes, shown, keys, description }
   } catch (problem) {
     signal?.throwIfAborted()
@@ -393,7 +395,7 @@ function filmOf({ sizes, shown, keys, description }, codec, [width, height]) {
       frames: sizes.map((size, i) => ({ time: (shown[i] * 1000) / FPS, offset: offsets[i], end: offsets[i] + size, key: keys[i], flags: 0 })),
     }
   }
-  if (!description) throw Error('The browser did not say how to decode the pictures.')
+  if (!description) throw Error('The video has no instructions for decoding the pictures.')
   const avcC = ArrayBuffer.isView(description) ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength) : new Uint8Array(description)
   const entry = box('avc1', zeros(6), word(1), zeros(16), word(width), word(height), uint(0x480000), uint(0x480000), uint(0), word(1), zeros(32),
     word(24), word(0xffff), box('avcC', avcC))
@@ -434,7 +436,7 @@ async function readPicture(file) {
   try {
     image = await createImageBitmap(file)
   } catch {
-    throw Error(`“${file.name}” is not a picture this browser can read.`)
+    throw Error(`“${file.name}” is not a picture Bloodline can read.`)
   }
   const scale = Math.min(1, 1920 / Math.min(image.width, image.height), 4096 / Math.max(image.width, image.height))
   const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) })
@@ -478,7 +480,7 @@ export function createSound({ start, stop, ready, failed }) {
  * `info` is what `app_song_video` says. `start(settings, progress)` mixes the song and gives `{ sound, seconds, look, missing }`, and
  * `stop()` ends that. `playhead()` is `{ position, playing }`.
  */
-export async function openSongVideo({ info, start, stop, playhead, settings, download, fileName }) {
+export async function openSongVideo({ info, omissions, start, stop, playhead, settings, download, fileName }) {
   if (document.getElementById('song-video')) return
   const panel = document.createElement('dialog')
   panel.id = 'song-video'
@@ -509,6 +511,7 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
     <div class="body">
       <figure><canvas role="img"></canvas><figcaption></figcaption></figure>
       <fieldset>
+        <div class="omissions" style="grid-column:1 / 3"></div>
         <label for="song-video-shape">Shape</label><select id="song-video-shape">
           <option value="wide">Wide, 16:9</option><option value="square">Square, 1:1</option><option value="tall">Tall, 9:16</option></select>
         <label for="song-video-colour">Background</label><span class="row"><input type="color" id="song-video-colour">
@@ -597,17 +600,18 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
     panel.remove()
   }
 
-  say('Looking at what this browser can write…')
+  say('Looking at what Bloodline can write…')
   format = await chooseFormat()
   if (!panel.open) return
-  if (!format) return say('This browser cannot write a video with sound. Try a current Chrome, Edge or Safari.')
+  if (!format) return say(wording('This browser cannot write a video with sound. Try a current Chrome, Edge or Safari.', 'Video with sound is unavailable. Export the audio separately.'))
   const ready = `Ready to make ${format.extension === 'mp4' ? 'an MP4 file' : 'a WebM file'}.`
 
   // The preview needs the sound too, so it is made at once and kept until the panel closes. Nobody can make a video before it is
   // there, so what it says about missing files is always read first.
   let silent = ''
-  const sound = createSound({
-    start: () => start({ name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => { if (panel.open) say(`${stage} ${Math.round(part * 100)}%`) }),
+  const include = showOmissions(get('.omissions'), omissions)
+  const prepare = () => createSound({
+    start: () => start({ include_marked: include.checked, name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => { if (panel.open) say(`${stage} ${Math.round(part * 100)}%`) }),
     stop,
     ready(answer) {
       look = answer.look
@@ -624,7 +628,15 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
       save.disabled = false
     },
   })
-  closeSound = sound.close
+  let sound = prepare()
+  closeSound = () => sound.close()
+  include.onchange = () => {
+    sound.close()
+    save.disabled = true
+    look = null
+    sound = prepare()
+    sound.make()
+  }
   sound.make()
 
   save.onclick = async () => {
