@@ -88,7 +88,7 @@ priv fn Model.widener(m: Model, t: session.Track) -> Option<Widener> {
 }
 
 // How far the ends of the line through a mark lie from its middle.
-priv fn RoomMark.reach(x: RoomMark) -> f64 { if x.width is .Some(w) { x.r + 4.0 + ROOM_WING * w.value / 200.0 } else { x.r } }
+fn RoomMark.reach(x: RoomMark) -> f64 { if x.width is .Some(w) { x.r + 4.0 + ROOM_WING * w.value / 200.0 } else { x.r } }
 
 priv fn frames_meet(a: Frame, b: Frame) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
 priv fn Frame.has(f: Frame, x: f64, y: f64) -> bool { x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h }
@@ -274,12 +274,9 @@ priv fn Model.shift_gains(mut m: Model, id: u32, from: f64, to: f64) {
     }
 }
 
-/// The level of the send to the reverb for a track that stands at this volume: none from 0 dB on, then from −24 dB to 0 dB.
+/// The level of the send to the reverb for a track that stands at this volume: none from 0 dB on, and 0 dB at the very back.
 /// The send comes after the volume, so this is how much more room than sound there is.
-pub fn far_level(gain: f64) -> f64 {
-    let back = 1.0 - fader_at(gain) / fader_at(1.0)
-    if back <= 0.0 { 0.0 } else { gain_of(24.0 * back - 24.0) }
-}
+pub fn far_level(gain: f64) -> f64 { std.f64.max(0.0, 1.0 - fader_at(gain) / fader_at(1.0)) }
 
 priv fn Model.send_far(mut m: Model, id: u32, gain: f64) {
     let .Some(to) = m.song_reverb() else { return }
@@ -293,7 +290,7 @@ priv fn Model.send_far(mut m: Model, id: u32, gain: f64) {
 /// The reverb of the song: the first return with an effect that makes a room.
 pub fn Model.song_reverb(m: Model) -> Option<u32> {
     for t in m.song.project().tracks {
-        if t.kind == session.RETURN && t.effects.any({ d => d.on && d.kind == catalog.REVERB | catalog.ROOM | catalog.SPACE }) { return .Some(t.id) }
+        if t.kind == session.RETURN && t.effects.any({ d => d.on && (d.kind == catalog.REVERB || d.kind == catalog.ROOM || d.kind == catalog.SPACE) }) { return .Some(t.id) }
     }
     .None
 }
