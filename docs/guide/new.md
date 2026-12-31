@@ -692,6 +692,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Take back up to eight layers of a loop.** In the **Looper**, **Undo** goes back layer by layer and **Redo** brings them back. **Keep the
+  layers** puts each on a track of its own, a foot switch that stays down counts on every press, and the page asks before it closes with
+  a loop that you did not keep. See [Each effect in detail](each-effect.md).
 - **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
   last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,

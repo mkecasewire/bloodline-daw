@@ -166,7 +166,7 @@ pub fn Model.loop_kept(mut m: Model, device: u32, samples: [u32]) -> bool {
     for x in mut m.loops { if x.device == device { x.kept = true } }
     m.clamp_view()
     m.reveal_picked()
-    m.notice = "${if many == 1 { "The loop is a clip on a new track" } else { "The loop is on $many new tracks, a layer on each," }} now. The Looper still has it too: press Clear if you no longer need it there."
+    m.notice = "${if many == 1 { "The loop is a clip on a new track now" } else { "The recording and its layers are clips on $many new tracks now" }}. The Looper still has it too: press Clear if you no longer need it there."
     m.stale = true
     true
 }
@@ -186,14 +186,14 @@ fn Model.press_label(m: Model, x: session.Device, index: u32) -> str {
 
 /// What the looper does now.
 fn Model.loop_text(m: Model, x: session.Device) -> str {
-    let .Some(now) = m.loop_now(x.id) else { return if m.loops.len() >= catalog.LOOPERS { "Up to ${catalog.LOOPERS} loopers can record in one song." } else { "Press Record, play, and press again." } }
+    let .Some(now) = m.loop_now(x.id) else { return if m.loops.len() >= catalog.LOOPERS { "Only ${catalog.LOOPERS} loopers can record." } else { "Press Record, play, and press again." } }
     let long = "${short_number(now.seconds, 1)} s${if now.back == 0 { "" } else if now.back == 1 { ", 1 layer" } else { ", ${now.back} layers" }}"
     match now.doing {
         .Empty => if now.waits { "Recording begins on the next bar." } else { "Press Record, play, and press again." }
         .Recording => if now.waits { "Recording ends on the bar. $long" } else { "Recording $long of ${short_number(catalog.LOOP_SECONDS, 0)} s" }
-        .Playing => "Playing a loop of $long"
-        .Adding => "Adding to a loop of $long"
-        .Stopped => if now.waits { "Plays from the next bar." } else { "Stopped. The loop of $long is still here." }
+        .Playing => "Playing $long"
+        .Adding => "Adding to $long"
+        .Stopped => if now.waits { "Plays from the next bar." } else { "Stopped. $long" }
     }
 }
 
@@ -212,14 +212,15 @@ fn draw_looper_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 /// Under the settings: how long a loop can be and what becomes of it.
 fn draw_looper_note(mut v: ui.View<Msg>, m: Model) {
     v.stack("about", ui.Box { h: px(34.0) }) { mut v =>
+        // Text painted after a control does not show.
+        let w = m.w - FILES_W - 24.0 - 168.0
+        write(mut v, "Up to ${short_number(catalog.LOOP_SECONDS, 0)} seconds. A loop is gone when the song is closed, unless you keep it.", 168.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "Exports and frozen tracks have only the sound that passes, not the loop.", 168.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         let on = m.loop_stays
         placed(mut v, "stays", 0.0, 4.0) { mut v =>
             button(mut v, "press", "Foot switch stays down", if on { .On } else { .Plain }, 156.0, 23.0, false, Msg.Looper { msg: .Stays })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Turn this on if only every other press of your foot switch counts")
         }
-        let w = m.w - FILES_W - 24.0 - 168.0
-        write(mut v, "A loop lasts up to ${short_number(catalog.LOOP_SECONDS, 0)} seconds. It is gone when the song is closed, unless you keep it as a clip.", 168.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        write(mut v, "Exports and frozen tracks have only the sound that passes, not the loop.", 168.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     }
 }
 

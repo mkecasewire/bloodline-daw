@@ -453,6 +453,22 @@ If the song is mostly heard through speakers, leave it on or use pan.
 The effect turns a stereo track into one point, so put it on single sounds, not on a whole mix. In mono the sound gets thinner but
 no part of it vanishes.
 
+## Looper: layers, pedals and keeping a loop
+
+Each time you press to add, a new layer begins. **Undo** takes the last one away, and pressing it again the one before, up to eight.
+**Redo** beside the name of the loop brings them back, with exactly the same sound. Once you add something new, what you had undone is gone.
+In a very long loop, a step can take a moment.
+
+**Keep as a clip** puts the loop on a new track. **Keep the layers** puts the recording and every layer on tracks of their own, below each
+other, so that you can mix, mute or change them one by one. Both take the **Loop level** along. A loop with more than eight layers has
+the oldest ones in **Layer 1**, with the recording.
+
+To use a foot switch, right-click **Record, play, add**, choose **Move with a macro…**, then right-click the macro, choose **Assign to a controller** and move your pedal. If only
+every other press counts, your switch stays down until the next press: turn on **Foot switch stays down** in the panel of the Looper.
+Bloodline remembers that on this computer.
+
+A loop is gone when the song is closed. If you close the page while there is one that you did not keep, the browser asks first.
+
 ## Freeze and blur: hold and blur a sound
 
 **Freeze and blur** takes the sound apart into its frequencies. Until you change a setting you hear no difference.

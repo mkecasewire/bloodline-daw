@@ -3101,20 +3101,27 @@ async function keepLoop(argument) {
   const read = await (what ? audio.readLayers(device) : audio.readLoop(device))
   if (!device) return
   if (!read) throw Error('it is gone or changed meanwhile. Try again')
-  const sounds = what ? layersApart(read) : [read.channels]
+  const sounds = (what ? layersApart(read) : [read.channels]).map((channels) => ({ rate: read.rate, channels }))
   const ids = []
-  const drop = () => ids.forEach((id) => ui.exports.app_import_cancel(ui.handle, id))
+  storing++
   try {
-    for (const [i, channels] of sounds.entries()) ids.push(await importSample(what ? `Layer ${i + 1}` : 'Loop', { rate: read.rate, channels }))
+    for (const [i, sample] of sounds.entries()) {
+      // The app shows each one while the others are on their way.
+      await importSample(what ? `Layer ${i + 1}` : 'Loop', sample, (id) => (ids.push(id), store.hold(id, sample)))
+    }
+    const kept = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))
+    if (!kept) throw Error('there is no room for it, or a recording is running')
   } catch (error) {
-    if (!(error instanceof WebAssembly.RuntimeError)) drop()
+    for (const id of ids.splice(0)) {
+      if (!(error instanceof WebAssembly.RuntimeError)) ui.exports.app_import_cancel(ui.handle, id)
+      store.letGo(id)
+    }
     throw error
+  } finally {
+    await Promise.all(ids.map((id, i) => store.putSample(id, sounds[i])))
+    for (const id of ids) store.letGo(id)
+    storing--
   }
-  if (!lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_loop_kept(ui.handle, device, ptr, length))) {
-    drop()
-    throw Error('there is no room for it, or a recording is running')
-  }
-  for (const [i, id] of ids.entries()) await store.putSample(id, { rate: read.rate, channels: sounds[i] })
   ui.wake()
 }
 
