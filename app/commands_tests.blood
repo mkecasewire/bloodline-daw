@@ -168,7 +168,7 @@ test "the keys of the search choose, run and close, and none of them reach the s
     assert second == "Grid: ${grid_name(r.m.grid)}" && clips(r) == START
     // The end of a long list scrolls into view.
     r.find("")
-    for _ in 0..40 { r.key(0, 63277.0) }
+    for _ in 0..60 { r.key(0, 63277.0) }
     assert r.m.find.at == r.m.find.found.len() - 1 && r.controls(found(r)[r.m.find.at]).len() >= 1
     r.key(0, 27.0)
     assert r.m.menu is .None

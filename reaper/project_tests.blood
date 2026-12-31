@@ -99,7 +99,7 @@ test "ignored blocks cannot replace project or track fields, and omissions are r
       >
     >
     <VOLENV2
-      PT 0 1 0
+      PT 0 0.5 0
     >
     <PANENV2
       PT 0 0 0
@@ -118,8 +118,10 @@ test "ignored blocks cannot replace project or track fields, and omissions are r
     let s = read(std.bytes.of_str(text))?
     assert s.bpm == 96.0 && s.tracks.len() == 1 && s.tracks[0].clips.is_empty()
     assert s.tracks[0].name == "Voice" && s.tracks[0].gain == 1.0 && s.tracks[0].mute
-    assert (s.left_out.count { line => line == "Plug-ins." }) == 1
-    assert (s.left_out.count { line => line == "Envelopes." }) == 1
+    // The effects and envelopes of the track itself come along, each once.
+    assert [e.name.clone() for e in s.tracks[0].effects] == ["Echo", "Room"]
+    assert s.tracks[0].moves.volume == [Point { time: 0.0, value: 0.5 }] && s.tracks[0].moves.pan == [Point { time: 0.0, value: 0.0 }]
+    assert s.left_out.is_empty()
 }
 
 test "invalid project and track fields return reasons" {
@@ -140,10 +142,11 @@ test "an empty time selection cannot erase a nonempty loop range in either order
     }
 }
 
-test "empty effects lists and unrelated extension names produce no warnings" {
+test "empty effects lists, envelopes and unrelated extension names produce no warnings" {
     let text = "<REAPER_PROJECT\n<ENVIRONMENT\n>\n<TRACK\n<FXCHAIN\nSHOW 0\n>\n>\n>"
     assert read(std.bytes.of_str(text))?.left_out.is_empty()
     let fx = "<REAPER_PROJECT\n<MASTERFXLIST\n<JS Echo\n>\n>\n<TEMPOENVEX\n>\n>"
     let s = read(std.bytes.of_str(fx))?
-    assert s.left_out.contains("Plug-ins.") && s.left_out.contains("Envelopes.")
+    assert s.left_out.is_empty() && s.tempos.is_empty()
+    assert s.master.effects.len() == 1 && s.master.effects[0].name == "Echo" && s.master.effects[0].kind is .Other { .. }
 }

@@ -834,6 +834,14 @@ test "a crossfade keeps the level of equal and of different recordings, in every
     assert near(a[1000], 0.5 * std.f32.sqrt(0.5)) && near(a[1000], b[1000])
     let both = play(0.5, 0.25, -1.0, 128)
     for block in [1u64, 64, 100, 2000] { assert play(0.5, 0.25, -1.0, block) == both }
+    // A fade with 2,000,000 seconds more follows a square, so the two are quiet where they meet.
+    let quick = 1.0 + 2000000.0 * RATE / 400.0
+    let c = play(0.5, 0.0, quick, 128)
+    let d = play(0.0, 0.5, quick, 128)
+    for i in 801..1200 {
+        let x = (i - 800).to_f32() / 400.0
+        assert near(d[i], 0.5 * x * x) && near(c[i], 0.5 * (1.0 - x) * (1.0 - x))
+    }
 }
 
 test "advance_ramp and advance_held_ramp match frame-by-frame stepping" {

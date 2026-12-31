@@ -24,7 +24,7 @@ pub fn steps_height(m: Model) -> f64 {
     (if low { LEVEL_LANE_LOW_H + WAY_LANE_LOW_H } else { LEVEL_LANE_H + WAY_LANE_H }) + TIE_H + 4.0 * LANE_GAP + NUMBERS_H
 }
 
-priv fn steps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - LANE_NAMES_W) }
+priv fn steps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - LANE_NAMES_W) }
 
 /// The first setting of a lane.
 priv fn lane_first(ways: bool) -> u32 { if ways { catalog.STEP_WAYS } else { catalog.STEP_LEVELS } }

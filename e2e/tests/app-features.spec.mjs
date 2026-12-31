@@ -208,7 +208,8 @@ test('a project file is saved, and opens as the same song', async ({ page }) => 
 test('What is new opens the guide at its page', async ({ page }) => {
   await command(page, 'What is new')
   await expect(page.getByRole('heading', { name: 'What is new' })).toBeVisible()
-  await page.getByRole('button', { name: 'Preferences: Appearance' }).click()
+  // More than one entry may lead there.
+  await page.getByRole('button', { name: 'Preferences: Appearance' }).first().click()
   await expect(control(page, 'High contrast')).toBeAttached()
 })
 

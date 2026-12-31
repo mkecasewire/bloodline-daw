@@ -1,0 +1,66 @@
+/// Tests for the effect Follow the chords in the song.
+namespace session
+
+// Track 1 with D held for four beats and A in the last one, over C and then F, in C major, and the effect.
+priv fn over_chords() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 8.0, tune([(0.0, 4.0, 62), (6.0, 1.0, 66)]))
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    for (name, beat) in [("C", 0.0f64), ("F", 2.0)] {
+        let c = parse_chord(name) ?? SongChord { beat: 0.0, length: 1.0, root: 0, kind: 0, bass: 0 }
+        assert s.put_chord(SongChord { beat, length: 2.0, ..c })
+    }
+    let id = s.add_effect(1, catalog.NOTE_FOLLOW_CHORDS, 9) ?? 0
+    assert id != 0
+    (s, id)
+}
+
+test "notes follow the chords, then the key, and change with them" {
+    let (s, id) = over_chords()
+    // D goes to C, which is in F too. Behind the chords F sharp goes to the F of the key.
+    assert heard_notes(s, 1) == "60:0.0-4.0 65:6.0-7.0"
+    let posted = s.material
+    assert s.rename_chord(2.0, 7, 0, 7) && s.material != posted
+    assert heard_notes(s, 1) == "60:0.0-2.0 62:2.0-4.0 65:6.0-7.0"
+    assert s.set_device_param(id, catalog.FOLLOW_HELD, 0.0) && heard_notes(s, 1) == "60:0.0-4.0 65:6.0-7.0"
+    // Without chords and without a key nothing changes.
+    assert s.delete_chords([0.0, 2.0]) && heard_notes(s, 1) == "62:0.0-4.0 65:6.0-7.0"
+    posted = s.material
+    assert s.set_song_key(.None) && s.material != posted && heard_notes(s, 1) == "62:0.0-4.0 66:6.0-7.0"
+    // Then the chords make no new plan for a song without the effect.
+    s.set_device_on(id, false)
+    posted = s.material
+    assert s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 })) && s.material == posted
+}
+
+test "a hand gets the chords of the song, and a cell only its key" {
+    let (s, _) = over_chords()
+    let words = s.note_effect_words(1)
+    let plain = notefx.Harmony { scale: notefx.scale_bits(0, 0) }
+    let (c, f) = (notefx.Harmony { chord: 0b10010001, ..plain }, notefx.Harmony { chord: 0b1000100001, root: 5, bass: 5, ..plain })
+    assert words[words.len() - 9..] == [1.0, notefx.SONG_HARMONY.to_f64(), 3.0, 0.0, c.word(), 2.0, f.word(), 4.0, plain.word()]
+    let song = read_words(s, 0.0)
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    // A plugin plays what the plan has.
+    let none: [f64; 0] = []
+    let input = Vec.filled<f64>(s.plugin_input(plugin, mut none[..]), 0.0)
+    let _ = s.plugin_input(plugin, mut input)
+    assert input[input.len() - 8..] == song[song.len() - 8..]
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Bass", 4.0, tune([(1.0, 1.0, 61)])) ?? 0
+    let got = cell_words(s, cell, plugin)
+    assert got[got.len() - 2..] == [60.0, 0.5]
+}
+
+test "a frozen track has the same notes, and plays live again when the chords change" {
+    let (s, _) = over_chords()
+    let part = part_plan(s, Part.Track { id: 1 })
+    let whole = read_words(s, 0.0)
+    assert part[16] == 2.0 && part[part.len() - 8..] == whole[whole.len() - 8..]
+    let mark = key_mark(s.project(), 1)
+    assert mark != 0 && s.rename_chord(2.0, 7, 0, 7) && key_mark(s.project(), 1) != mark
+    assert s.undo() && key_mark(s.project(), 1) == mark
+    // The chords count for no other track.
+    assert key_mark(s.project(), 2) == 0
+}

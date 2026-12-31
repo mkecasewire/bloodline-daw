@@ -1,0 +1,101 @@
+/// What the song still loads, and Play waiting for it.
+namespace app;
+
+priv const LOADING_W: f64 = 330.0
+priv const LOADING_H: f64 = 44.0
+
+/// Where a song that waits will start.
+@derive(Copy, Eq)
+pub enum StartAt { Marker, Here }
+
+/// What the host said last; see `app_loading`.
+pub struct SongLoading {
+    pub left: u32 = 0
+    pub total: u32 = 0
+    /// It takes long enough to show it.
+    pub slow: bool = false
+    /// What is loading now. Empty for recordings.
+    pub name: str = ""
+    /// Play was pressed meanwhile.
+    pub waits: Option<StartAt> = .None
+}
+
+priv fn Model.start_s(m: Model, from: StartAt) -> f64 {
+    if from is .Here { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
+}
+
+/// Plays, or waits until everything has loaded. Pressed again while it waits, it plays what is there.
+pub fn Model.start(mut m: Model, from: StartAt) {
+    if m.loading.left == 0 || m.loading.waits.is_some() {
+        let at = m.start_s(m.loading.waits ?? from)
+        play(mut m, at)
+        return
+    }
+    m.loading.waits = .Some(from)
+    m.notice = "The song starts when everything has loaded. Press Play again to start now, or Stop to leave it."
+}
+
+/// Play is not wanted any more. False if nothing waited.
+pub fn Model.stop_waiting(mut m: Model) -> bool {
+    let waited = std.mem.replace(mut m.loading.waits, .None).is_some()
+    if waited { m.notice = "" }
+    waited
+}
+
+/// Takes what still loads; see `app_loading`. A song that waits for the last of it starts.
+pub fn Model.set_loading(mut m: Model, left: u32, total: u32, slow: bool, name: str) {
+    m.loading.left = std.num.min(left, total)
+    m.loading.total = total
+    m.loading.slow = slow
+    m.loading.name = name.clone()
+    m.stale = true
+    if m.loading.left > 0 { return }
+    if std.mem.replace(mut m.loading.waits, .None) is .Some(from) && !m.clock.playing && !m.taking() {
+        let at = m.start_s(from)
+        play(mut m, at)
+    }
+}
+
+/// Whether the bar shows that something is loading.
+pub fn Model.shows_loading(m: Model) -> bool { m.loading.left > 0 && m.loading.slow }
+
+/// What is loading, for the bar and screen readers.
+pub fn Model.loading_text(m: Model) -> str { "Loading, ${m.loading.total - m.loading.left} of ${m.loading.total} ready" }
+
+/// A line that grows along the bottom of a button.
+pub fn draw_loaded(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    if !m.shows_loading() { return }
+    let done = (m.loading.total - m.loading.left).to_f64() / m.loading.total.to_f64()
+    block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(SOFT_RULE))
+    block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(ON))
+}
+
+/// Draws what Play waits for, below the bar.
+pub fn draw_waiting(mut v: ui.View<Msg>, m: Model) {
+    if m.loading.waits.is_none() || !m.shows_loading() { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let w = std.f64.min(LOADING_W, m.w)
+    let pad = ui.Insets { left: ((m.w - w) / 2.0).to_f32(), top: (BAR_H + 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("waiting", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(w), h: px(LOADING_H), style: frame }) { mut v =>
+            let what = if m.loading.name.is_empty() { "recordings" } else { m.loading.name.clone() }
+            write(mut v, "Loading $what", 12.0, 5.0, w - 112.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${m.loading.total - m.loading.left} of ${m.loading.total} ready. Then it plays.", 12.0, 21.0, w - 112.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            draw_loaded(mut v, m, w - 2.0, LOADING_H - 1.0)
+            let place = ui.Insets { left: (w - 94.0).to_f32(), top: 7.0, right: 0.0, bottom: 0.0 }
+            v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad: place }) { mut v => button(mut v, "now", "Play now", .On, 82.0, 26.0, false, Msg.PlayStop) }
+        }
+    }
+}
+
+/// Says how many things the song still loads, of how many, whether that takes long enough to show it, and the name of a
+/// plugin among them. With 0 left a song that waits for them starts. Returns the second of the song at which Play starts.
+@export("app_loading")
+pub fn app_loading(handle: u64, left: u32, total: u32, slow: u32, name: [u8]) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return 0.0 }
+    s.model.set_loading(left, total, slow != 0, text)
+    s.model.start_s(.Marker)
+}

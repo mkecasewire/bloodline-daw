@@ -1,0 +1,91 @@
+/// Rhythm: the effect on notes that plays held chords in a rhythm. `notefx/rhythm_gate.blood` plays it.
+namespace catalog
+
+/// Plays held chords in a rhythm.
+pub const NOTE_RHYTHM: u32 = 212
+
+/// 0 the steps from `RHYTHM_STEP_1` on, 1 `RHYTHM_HITS` spread evenly over `RHYTHM_STEPS`, then those of `RHYTHMS`.
+pub const RHYTHM_PATTERN: u32 = 0
+/// How many hits are spread.
+pub const RHYTHM_HITS: u32 = 1
+/// After how many steps a rhythm of one's own, or a spread one, begins again.
+pub const RHYTHM_STEPS: u32 = 2
+/// How many steps later the rhythm begins.
+pub const RHYTHM_TURN: u32 = 3
+/// The size of a step, with the choices of `notefx.ARP_STEP`.
+pub const RHYTHM_SIZE: u32 = 4
+/// 0 straight, 1 triplet, 2 dotted.
+pub const RHYTHM_FEEL: u32 = 5
+/// How much of its last step a hit lasts.
+pub const RHYTHM_LENGTH: u32 = 6
+/// How much softer the hits without an accent are, in percent.
+pub const RHYTHM_ACCENTS: u32 = 7
+/// How late every second step comes, as a part of the step.
+pub const RHYTHM_SWING: u32 = 8
+/// What the lowest key does: 0 the same as the others, 1 sounds all the time, then those of `RHYTHMS`.
+pub const RHYTHM_BASS: u32 = 9
+/// The first of 32 steps: 0 off, 1 a hit, 2 holds the hit before it, 3 a hit with an accent.
+pub const RHYTHM_STEP_1: u32 = 10
+/// The most steps of a rhythm.
+pub const RHYTHM_MOST: u32 = 32
+
+/// Rhythms with their names, in sixteenths: `x` a hit, `X` an accent, `-` holds it, `.` nothing. Songs save the place in this
+/// list: only append.
+pub const RHYTHMS: [(str, str); 30] = [
+    ("Offbeats", "..X-..x-..X-..x-")
+    ("Every beat", "X-..x-..X-..x-..")
+    ("Eighths", "X.x.x.x.X.x.x.x.")
+    ("Sixteenths", "XxxxXxxxXxxxXxxx")
+    ("Two and four", "....X-......X-..")
+    ("Reggae skank", "..X...x...X...x.")
+    ("Double skank", "..Xx..Xx..Xx..Xx")
+    ("Tresillo", "X..x..x.")
+    ("Cinquillo", "X.xx.xx.")
+    ("Habanera", "X..xX.x.")
+    ("Son clave 3-2", "X..x..x...X.x...")
+    ("Son clave 2-3", "..X.x...X..x..x.")
+    ("Rumba clave", "X..x...x..X.x...")
+    ("Bossa nova", "X..x..x...X..x..")
+    ("Samba", "X.x.xx.xX.x.x.x.")
+    ("Partido alto", ".x.X..x.x.x.X..x")
+    ("Montuno", "X.xx.x.xX.x.x.x.")
+    ("Cha-cha", "X...x.x.X...x.x.")
+    ("Dembow", "x..X..X.x..X..X.")
+    ("Two-step garage", "..X..x....X..x.x")
+    ("Deep house", "...X..x....X..x.")
+    ("Dotted eighths", "X-.x-.x-.x-.x-..")
+    ("Trance gate", "X.xxX.xxX.xxX.xx")
+    ("Disco", "X-.xx-.xX-.xx-.x")
+    ("Funk", "X..x.xX..x.xx.x.")
+    ("Charleston", "X-----x-........")
+    ("Waltz", "....X-..x-..")
+    ("Six-eight", "X-x-x-X-x-x-")
+    ("Twelve-beat bell", "X.x.xx.x.x.x")
+    ("Seven-eight", "X-..x-..x-....")
+]
+
+priv const RHYTHM_PARAMS: [Param; 10] = [
+    Param { name: "Rhythm", unit: "", min: 0.0, max: 31.0, default: 2.0, whole: true }
+    Param { name: "Hits", unit: "", min: 1.0, max: 32.0, default: 5.0, whole: true }
+    Param { name: "Steps", unit: "", min: 1.0, max: 32.0, default: 16.0, whole: true }
+    Param { name: "Turn", unit: "", min: 0.0, max: 31.0, default: 0.0, whole: true }
+    Param { name: "Step", unit: "", min: 0.0, max: 5.0, default: 4.0, whole: true }
+    Param { name: "Feel", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true }
+    Param { name: "Length", unit: "", min: 0.05, max: 1.0, default: 0.8 }
+    Param { name: "Accents", unit: "%", min: 0.0, max: 100.0, default: 25.0 }
+    Param { name: "Swing", unit: "", min: 0.0, max: 0.5, default: 0.0 }
+    Param { name: "Bass rhythm", unit: "", min: 0.0, max: 31.0, default: 0.0, whole: true }
+]
+
+priv fn rhythm_param(index: u32) -> Option<Param> {
+    if index < RHYTHM_STEP_1 { return at(RHYTHM_PARAMS, index) }
+    let step = index - RHYTHM_STEP_1
+    // A rhythm of one's own begins with a hit on every beat.
+    if step < RHYTHM_MOST { .Some(choice("Step ${step + 1}", 3.0, if step % 4 == 0 { 1.0 } else { 0.0 })) } else { .None }
+}
+
+/// What a value of the settings "Rhythm" and "Bass rhythm" is called.
+pub fn rhythm_name(bass: bool, value: u32) -> str {
+    if value >= 2 && value.to_u64() < RHYTHMS.len + 2 { return RHYTHMS[value.to_u64() - 2].0.clone() }
+    if bass { if value == 0 { "Same" } else { "Held" } } else if value == 0 { "Own steps" } else { "Spread evenly" }
+}

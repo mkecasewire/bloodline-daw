@@ -1,5 +1,6 @@
 // Playing the instrument of a track by hand. See "Playing by hand" in docs/architecture.md.
 import { inCommon } from './mpe.js'
+import { createChordPads } from './chord-pads.js'
 import { createNoteInput, toAudioTime } from './note-input.js'
 
 const SHORTEST_MS = 150
@@ -8,16 +9,18 @@ const SHORTEST_MS = 150
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
- * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
+ * modulation and the pressure of the held keys (0 to 1) for the whole track. `pedal(track, value)` tells an instrument about the sustain
+ * pedal (0 to 1), which holds the notes here. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
+ * `chord` and `song` are for the chord pads, see `createChordPads`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, express = () => {}, pedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -64,6 +67,7 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
   }
 
   function control({ type, value, time, deviceId }) {
+    if (type === 'sustain' && track) pedal(track, value)
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     if (!track || !wheel) return
     wheel.device = deviceId
@@ -108,6 +112,8 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     if (type === 'on' && separate && finger) onFinger({ pitch, ...finger, time })
   }
 
+  const pads = createChordPads({ chord, song, send: receive, now: () => toAudioTime(context) })
+
   // The note that is held in the note editor.
   let written = null
   let started = 0
@@ -127,7 +133,7 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
 
   const input = createNoteInput({
     context,
-    onNote: receive,
+    onNote: (note) => (note.source === 'midi' && pads.midi(note)) || receive(note),
     onFinger: touch,
     onControl: control,
     onRelease: release,
@@ -148,6 +154,7 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     /** Chooses the track that sounds, 0 for none, and whether its instrument bends `each` note on its own. The notes on the one before it end. */
     setTrack(id, each = false) {
       if (id === track && each === separate) return
+      pads.releaseAll()
       input.releaseAll()
       endWritten()
       if (track) rest()
@@ -182,7 +189,17 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
-    releaseAll: input.releaseAll,
-    close: input.close,
+    /** Opens or closes the chord pads, and plays them for the app. */
+    usePads: pads.use,
+    playPad: pads.point,
+
+    releaseAll() {
+      pads.releaseAll()
+      input.releaseAll()
+    },
+    close() {
+      pads.close()
+      input.close()
+    },
   }
 }
