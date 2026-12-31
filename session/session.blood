@@ -96,6 +96,9 @@ pub struct Track {
     /// A separate stereo output of an instrument, by device id and bus number (1 to 7).
     @std.Json(omit_empty)
     pub output: Option<OutputPair> = .None
+    /// Semitones that the pitch wheel bends its instrument either way; none for the usual two. A layer bends as far as its source.
+    @std.Json(omit_empty)
+    pub bend_range: Option<u32> = .None
     /// The tracks it is edited together with; see `edit_together.blood`.
     @std.Json(omit_empty)
     pub joined: Option<Joined> = .None
@@ -143,6 +146,9 @@ pub struct Clip {
     /// Clips with the same number share their contents; see `linked.blood`.
     @std.Json(omit_empty)
     pub link: Option<u32> = .None
+    /// The clips it is taken together with; see `boxes.blood`.
+    @std.Json(omit_empty)
+    pub boxed: Option<ClipBox> = .None
     /// The curve of the fade or crossfade at its start, if it is not the usual one; see `Curve`.
     @std.Json(omit_empty)
     pub curve_in: Option<Curve> = .None
@@ -207,6 +213,9 @@ pub struct Project {
     /// See `credits.blood`; none while they are empty.
     @std.Json(omit_empty)
     pub credits: Option<Credits> = .None
+    /// See `to_do.blood`.
+    @std.Json(omit_empty)
+    pub to_dos: Vec<ToDo> = []
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -579,7 +588,7 @@ priv fn new_material(mut s: Session) {
 }
 
 priv fn same_routes(a: Track, b: Track) -> bool {
-    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.output != b.output { return false }
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer || a.bend_range != b.bend_range || a.output != b.output { return false }
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
@@ -610,6 +619,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_outputs(mut s.p)
     prune_sheet(mut s.p)
     prune_joined(mut s.p)
+    prune_boxes(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
@@ -842,6 +852,8 @@ priv struct TrackPatch {
     @std.Json(omit_empty)
     layer: std.FieldPatch<Layer> = .Unchanged
     @std.Json(omit_empty)
+    bend_range: std.FieldPatch<u32> = .Unchanged
+    @std.Json(omit_empty)
     side: std.FieldPatch<Side> = .Unchanged
     @std.Json(omit_empty)
     output: std.FieldPatch<OutputPair> = .Unchanged
@@ -878,6 +890,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         delay: diff_opt(a.delay, b.delay)
         frozen: diff_patch(a.frozen, b.frozen)
         layer: diff_patch(a.layer, b.layer)
+        bend_range: diff_patch(a.bend_range, b.bend_range)
         side: diff_patch(a.side, b.side)
         output: diff_patch(a.output, b.output)
         joined: diff_patch(a.joined, b.joined)
@@ -903,6 +916,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     swap_opt(mut t.delay, mut p.delay)
     swap_patch(mut t.frozen, mut p.frozen)
     swap_patch(mut t.layer, mut p.layer)
+    swap_patch(mut t.bend_range, mut p.bend_range)
     swap_patch(mut t.side, mut p.side)
     swap_patch(mut t.output, mut p.output)
     swap_patch(mut t.joined, mut p.joined)
@@ -1003,6 +1017,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     credits: std.FieldPatch<Credits> = .Unchanged
     @std.Json(omit_empty)
+    to_dos: Option<Vec<ToDo>> = .None
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
     @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
@@ -1045,6 +1061,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
         credits: diff_patch(a.credits, b.credits)
+        to_dos: diff_opt(a.to_dos, b.to_dos)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
@@ -1082,6 +1099,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
     swap_patch(mut p.credits, mut d.credits)
+    swap_opt(mut p.to_dos, mut d.to_dos)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
@@ -1153,7 +1171,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
     let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
-    clips + cells + markers + chords + lyrics + credits + (settings + points) / 8
+    let to_dos: u64 = if d.to_dos is .Some(xs) { xs.len() } else { 0 }
+    clips + cells + markers + chords + lyrics + credits + to_dos + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
@@ -1542,6 +1561,9 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
             }
         }
     }
+    // How far the pitch wheel bends a track, as another one.
+    let reaches = if whole { bend_reaches(p) } else { [] }
+    for (i, at) in reaches { if renders[i].is_none() { lanes.push(LaneRow { row: [0.0, i.to_f64(), 5.0], points: at.view_of() }) } }
     let fades = fades_of(p)
     if whole {
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
