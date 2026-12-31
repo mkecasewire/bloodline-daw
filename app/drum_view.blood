@@ -493,12 +493,12 @@ priv fn drum_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock, 
             let (up, down) = (half * std.f64.min(1.0, top), half * std.f64.min(1.0, low))
             block(mut v, at, middle - up, if taped { 2.0 } else { 1.0 }, 1.0 + up + down, rgb(if at < a || at > b { SOFT_RULE } else { DARK }))
         }
+        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(ON))
+        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(ON))
         if taped && x.on {
             let line = [(a + (b - a) * k.to_f64() / 40.0, middle - half * std.f64.exp(-fall * (b - a) * k.to_f64() / 40.0 / inside * seconds)) for k in 0..41]
             v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, ON) })
         }
-        block(mut v, b, 1.0, 1.0, h - 2.0, rgb(ON))
-        block(mut v, a, 1.0, 1.0, h - 2.0, rgb(ON))
         picture_handle(mut v, m, x.id, 0, std.f64.max(9.0, std.f64.min(b, w - 9.0)), h - 10.0, .Some(first + DRUM_PAD_LENGTH), .None, inside - 1.0, h)
         picture_handle(mut v, m, x.id, 1, std.f64.max(9.0, std.f64.min(a, w - 9.0)), 10.0, .Some(first + DRUM_PAD_START), .None, inside - 1.0, h)
     }
