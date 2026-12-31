@@ -29,6 +29,8 @@ export const start = (exe) => {
   return spawn(resolve(exe), ['--log'], { stdio: ['ignore', 'pipe', 'inherit'], env })
 }
 export const native = (path) => path
+/** How often a slow meter must be shown in two seconds. GitHub's virtual Mac has no graphics card and gets to 40; with the old wait of 33 ms it would be about 29. */
+export const meters = 35
 /** The same file on a drive that is not there. */
 export const moved = (path) => join(drives, 'Gone', path)
 /** Forms of a path that must be refused. */

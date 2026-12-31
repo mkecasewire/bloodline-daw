@@ -324,7 +324,7 @@ if (metered?.window) {
   const settings = await companion.settingsOf(number)
   assert.equal(settings[3].value, 0, 'the sound was not interrupted')
   const shown = Math.round(settings[4].value * 1000)
-  assert.ok(shown >= 50, `it was told its meters only ${shown} times in two seconds`)
+  assert.ok(shown >= (system.meters ?? 50), `it was told its meters only ${shown} times in two seconds`)
   await companion.close(number)
   step(`a window with slow meters moves while sound runs (${during} times in two seconds, meters ${shown} times)`)
 }
