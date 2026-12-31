@@ -651,9 +651,9 @@ priv fn Work.part(mut w: Work, s: Source) -> Part fails { Refused } {
             for k in w.o.many(form, 0x3F01) { let x = w.look(k)?; if x.class == 0x42 || x.class == 0x47 || x.class == 0x48 { form = x } }
         }
         part.rate = std.f64.clamp(w.o.fraction(form, 0x3D03) ?? w.o.fraction(form, 0x3001) ?? 0.0, 0.0, 1.0e6)
-        // A file that is described by its own head.
-        let head = w.o.field(form, if form.class == 0x26 { 0x3101 } else { 0x3801 }, PLAIN)
-        let own = if head.len() < 24 { 1.0 } else if head[12..15] == std.bytes.of_str("fmt") { number(head, 22, 2).to_f64() } else if head[12..16] == std.bytes.of_str("COMM") { number([head[21], head[20]], 0, 2).to_f64() } else { 1.0 }
+        // A WAV file is described by its own head.
+        let head = w.o.field(form, 0x3801, PLAIN)
+        let own = if head.len() >= 24 && head[12..15] == std.bytes.of_str("fmt") { number(head, 22, 2).to_f64() } else { 1.0 }
         part.channels = std.f64.clamp(w.o.count(form, 0x3D07) ?? own, 1.0, 256.0).to_u32()
         let packed = w.o.id(form, 0x3D06) is .Some(x) && x.0 >> 32 == PACKED
         if form.class == 0x2C || form.class == 0x26 || packed { part.bits = 0 } else { part.bits = std.f64.clamp(w.o.count(form, 0x3D01) ?? 16.0, 1.0, 64.0).to_u32() }

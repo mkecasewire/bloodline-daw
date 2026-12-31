@@ -360,8 +360,8 @@ An AAF file has no tempo, so the song gets 120 beats a minute, and clips lie whe
 the time of day stays in **What the import changed…** in the project menu.
 
 Not read: pictures, plugin effects, sends, clips that play at another speed, and audio in MXF files.
-The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. A clip that uses only the third or a
-later channel of a recording stays out, and the list says so. Old OMF files cannot be opened.
+The curves of fades are not kept, and recordings with more than eight channels are mixed to stereo. Single channels
+of such a recording come only from WAV files and audio in the session. Old OMF files cannot be opened.
 
 ## Import an Ardour session
 
