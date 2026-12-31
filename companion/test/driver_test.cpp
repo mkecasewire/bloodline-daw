@@ -165,6 +165,39 @@ static void ring () {
 	must (all[7 * 128 + 127] == 0 && all[8 * 128 + 127] == 0.5f && gaps == 2, "a gap where a block is missing, and one where the margin grew");
 }
 
+/** A driver that is far too fast for its reader: whatever still arrives has the frames that it names. */
+static void overrun () {
+	DriverRing ring (1, 0, 128, 0);
+	std::atomic<bool> over {false};
+	std::thread driver ([&] {
+		std::vector<float> in (128);
+		const float* from[] {in.data ()};
+		for (int64_t at = 0; !over; at += 128) {
+			for (int i = 0; i < 128; i++) in[static_cast<size_t> (i)] = static_cast<float> ((at + i) % 1000003);
+			ring.turn (from, nullptr);
+		}
+	});
+	Bytes block;
+	int jumps = 0;
+	double next = 0;
+	for (auto end = GetTickCount64 () + 1000; GetTickCount64 () < end;) {
+		if (!ring.take (block)) continue;
+		Head head;
+		memcpy (&head, block.data (), sizeof head);
+		jumps += head.at != next;
+		next = head.at + 128;
+		for (int i = 0; i < 128; i++) {
+			float value;
+			memcpy (&value, &block[sizeof head + static_cast<size_t> (i) * 4], 4);
+			must (value == static_cast<float> ((static_cast<int64_t> (head.at) + i) % 1000003), "frames of another block");
+		}
+		if (jumps < 20) Sleep (1);
+	}
+	over = true;
+	driver.join ();
+	must (jumps > 0, "a reader that is too slow");
+}
+
 int main (int count, char** words) {
 	if (count >= 5 && !strcmp (words[1], "--helper")) {
 		SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -178,6 +211,9 @@ int main (int count, char** words) {
 	}
 	ring ();
 	step ("a gap and a new margin make no click, and what comes late is counted");
+
+	overrun ();
+	step ("a reader that is too slow loses whole blocks and mixes none");
 
 	registered (false);
 	must (registered (true), "Windows did not take the driver. Run this as an administrator");
@@ -229,9 +265,21 @@ int main (int count, char** words) {
 	std::thread hang ([&] { told ("hang", "did not answer for five seconds", "\"gone\":true"); });
 	Sleep (1000);
 	std::thread unplugged ([&] { told ("unplugged", "\"buffer\":128", "\"gone\":true,\"why\":\"The driver sends no more sound"); });
+	Sleep (1000);
+	std::thread stopped ([] {
+		// The stop is on its way before the start has its answer.
+		Listener page ("");
+		page.wait ("{\"re\":1");
+		page.driver->ask ("2", "start 48000 128 384 0 -");
+		page.driver->ask ("3", "stop");
+		page.wait ("{\"re\":3}");
+		Sleep (6500);
+		must (!page.driver->over (), "a driver that was stopped is not taken for one that is gone");
+	});
 	hang.join ();
+	stopped.join ();
 	unplugged.join ();
-	step ("a driver that hangs or goes silent is ended after five seconds");
+	step ("a driver that hangs or goes silent is ended after five seconds, and one that was stopped is not");
 	must (registered (false), "the driver is taken out of Windows again");
 	return 0;
 }

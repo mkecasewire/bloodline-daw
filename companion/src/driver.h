@@ -49,7 +49,7 @@ struct Driver {
 extern const bool HAS_DRIVERS;
 /** What is installed. None of them is loaded. The ids have 32 hex digits. */
 std::vector<DriverName> list_drivers ();
-/** Null with a reason in `why`. The driver may call `reset` on any thread when it wants to be started again. */
+/** Null with a reason in `why`. The driver may call `reset` on any thread, also that of the sound, when it wants to be started again. */
 std::unique_ptr<Driver> open_driver (const std::string& id, std::function<void ()> reset, std::string& why);
 
 // ---- The way of the sound between the driver's thread and the pipe
@@ -80,7 +80,7 @@ private:
 	struct Frame { std::atomic<int64_t> at {-1}; std::atomic<int> moves {0}; };
 	const int inputs, outputs, buffer;
 	int margin, moves {0};
-	std::vector<float> heard;
+	std::vector<std::atomic<float>> heard;
 	std::vector<Frame> frames;
 	std::vector<std::atomic<float>> played;
 	/** Frames that the driver has had, and that went to the page. */
@@ -116,7 +116,7 @@ public:
 
 private:
 	using Clock = std::chrono::steady_clock;
-	struct Asked { std::string re; bool start; };
+	struct Asked { std::string re, word; };
 	Pipe pipe;
 	std::unique_ptr<Process> process;
 	Receive receive;
