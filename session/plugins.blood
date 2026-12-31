@@ -408,7 +408,7 @@ priv fn feeds_output(p: Project, t: Track) -> bool {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
-    let lanes = if track_index(s.p, track) is .Some(i) { track_heard_lanes(s.p.tracks[i]) } else { heard_lanes(s.p.main_lanes, s.p.main_macros, s.p.main_effects) }
+    let lanes = if track_index(s.p, track) is .Some(i) { track_lanes_until(s.p.tracks[i], macro_end(s.p)) } else { main_heard_lanes(s.p) }
     let level = level_of(s.p, track)
     let bus = kind_of(s.p, track) != .Some(TRACK)
     for d in chain {
@@ -569,7 +569,7 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
 priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
     let end = chain_end(p, track)
     // Its own fader comes after the plugin.
-    let own = if track == 0 { heard_lanes(p.main_lanes, p.main_macros, p.main_effects) } else { track_heard_lanes(p.tracks[track_index(p, track) ?? return 0]) }
+    let own = if track == 0 { main_heard_lanes(p) } else { track_lanes_until(p.tracks[track_index(p, track) ?? return 0], macro_end(p)) }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
     alone.bpm = p.bpm.clone()

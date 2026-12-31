@@ -167,6 +167,8 @@ for the bend of its written notes, −1 to 1, 1 for their modulation, 0 to 1, or
 `what = 6` is one note on its own: `index` is its place in the table of notes, and `param` is 0 for its pitch, −48 to 48 semitones, 1 for its
 brightness, −1 to 1, or 2 for its pressure, 0 to 1. Times are seconds from the start of the note. `what = 7` is the same for the notes
 of cells, by their place among those and in beats. An export leaves 4 and 7 out.
+With 2^32 added to `param`, a lane with `what` 0 to 2 repeats: its first pair is no point, but the second from which on it goes round and
+the seconds of one round, at least 0.001. Macros that move by themselves make such lanes, so the launcher can play them without an end.
 Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
@@ -318,6 +320,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   `Moved.low` and `high` are places on the slider of what it moves, and may be the wrong way round. `finish` puts every
   moved control where its macro has it, and drops macros that move nothing any more. The engine knows no macros:
   `heard_lanes` turns the lane of a macro into lanes of what it moves, except where that has a lane of its own.
+  A macro can have a motion. It is worked into the same lanes: 32 pieces a round, and two points where it jumps. In a plan the lanes
+  repeat (`macro_repeat`) from the first round behind the macro's own points and the last change of the tempo; random values do so
+  after 256 rounds or 4,096 beats, whichever is less. A freeze, a plugin and a hardware synth get lanes with an end (`macro_end`, `live_end`).
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -1250,6 +1255,10 @@ app_loop_source(h, device: u32, mut out: [f64]) -> u32    3 numbers: the sample 
 app_loop_found(h, device: u32, rows: [f64]) -> bool    rows of beginning and end from 0 to 1, blend in seconds and score; no rows for no loop, one number for a failure
 app_groove(h, hats: u32, mut out: [u8]) -> u32  JSON for a groove file (0) or hi-hat hits in seconds (1), bytes needed
 app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open panel
+app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
+app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
+app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
+app_support_failed(h)                            closes the panel, the clips could not be listened to
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1261,6 +1270,9 @@ app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample 
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
+app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; 0 while no sound is tried
+app_sound_marks(h, mut out: [u8]) -> u32         JSON of the favourite sounds of instruments and those used last; bytes needed, writes only if `out` is large enough
+app_sound_marks_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
 app_samples_heard(h, file: u32, bpm: f64, seconds: f64) -> f64    tempo (or 0) and length of a file to be heard; the tempo to play it at, 0 for its own
 app_samples_unkeyed(h, file: u32, seconds: f64) -> bool    whether to look for the key of a file in its sound
 app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool    a key found, or −1 for none, how clear it is and how clear the next best one, from 0 to 1; 1 and 0 for a tag
@@ -1434,6 +1446,10 @@ app_listening_jump(h, seconds: f64) -> bool       moves the start marker to a no
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
 app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
+app_loop_pack_plan(h, mut out: [u8]) -> u32      the loops to make as JSON for effect 283; 0 unless a pack is being made
+app_loop_pack_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of them; 0 if it cannot be made any more
+app_loop_pack_midi(h, place: u32, mut out: [u8]) -> u32      its notes as a MIDI file; 0 without any
+app_loop_pack_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_export_film(h, seconds: f64, note: [u8])     duration with note “WebM” for WebM or empty for MP4 and MOV, 0 with reason on failure
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
@@ -1506,7 +1522,7 @@ renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes t
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `236` play the notes of `app_sound_phrase` from their beginning (1) or stop them (0), `237` keep what `app_sound_marks` writes, `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
@@ -1528,6 +1544,9 @@ the track alone after its fader, and everything else (`app_ride_song`, from the 
 0..1, or −1 for a failure. The phrases and lines are made in the app by `ride.even_out`, again after every change of a setting, and
 drawn over the clips until `app/ride.blood` applies them with `Session.set_level_line`. A clip that needs more points than a line may
 have is split in pauses in the same undo step.
+
+Support with a sound: `291` listens to the clips of the panel (1) or stops (0); `292` compares the sample in its argument with their hits.
+See “Supporting a recorded drum”.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -1908,6 +1927,28 @@ in seconds; none means that the recording could not be read. An edit of the clip
 `Session.slice_clip` makes the slices as one undo step. The first keeps the id. A cut at a hit gets a fade out of 2 ms and
 at most 1 ms in, other cuts a crossfade of 4 ms, so slices left in place add up to the recording outside those.
 
+## Supporting a recorded drum
+
+`app/drum_support.blood` holds "Support with a sound…". `web/support.js` keeps one worker with `listen.wasm` while the panel is open:
+
+```
+support_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+support_fit(rate: f32, left: [f32], right: [f32], times: [f64], sound_rate: f32, sound_left: [f32], sound_right: [f32], mut out: [f64]) -> u32
+```
+
+`support_hits` writes the number of hits, then start in seconds, kind (0 kick, 1 snare or clap, 2 closed and 3 open hat, 4 other) and
+peak for each. `transcribe.strikes` finds them. It searches four bands apart, since `listen_finish` gives one time to all that begins
+within 21 ms and `stretch_hits` does not say which drum it is and begins up to 5 ms early. The worker also gets 50 ms before and 100 ms
+after what a clip plays, and leaves out hits there.
+
+`support_fit` compares the first 20 ms of a sound, from where it begins, with the recording at each time. It writes that beginning in seconds and the
+peak, then for each time the sum of the products and the most this could be. The app adds up those of the chosen hits, and turns
+the sound over if less than −0.1 of the most is left. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
+
+A chosen sound comes into the project at once through a built-in wish with the goal `Support`, and goes again if it is not used.
+Apply makes everything in one undo step: a track with a drum machine whose first pad starts where the sound begins, the gain, pan and delay
+of the original, a Stereo tool that inverts both channels if needed, and one note clip. The lines over the clips come from `Model.support_marks`.
+
 ## A new beat from a loop
 
 `app/remix_panel.blood` holds "New beat from this loop…". It opens the state of the panel above with `Slicing.beat` set, so the
@@ -2020,6 +2061,26 @@ first, then built-in ones, else "Modified".
   leave those on notes alone. `engine/chains_tests.blood` holds each to 3 dB more loudness and Main to −1 dBFS.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
+
+## Finding a sound
+
+`app/sound_browser.blood` lists the sounds of the instruments: the own ones, then the factory sounds with their group from
+`catalog.sound_group`. An instrument whose sounds have a function for their groups calls it there. A sound without a
+group stands under "More". A sampler and Granular are silent without a recording, so their sounds are listed only when they
+are open.
+
+- A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
+  it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
+  all tries one undo step. It asks first if it would discard settings or files.
+- An own sound with recordings goes through effect `175` as always. `place_sound` puts it into the open gesture. Recordings
+  that came for a try and are not used leave the song again. If the person keeps the sound before they have come, it is
+  placed later by itself.
+- If the song stands still, the app asks for effect `236`, and `web/phrase.js` plays the notes on the track, through its
+  plugins and effects on notes: the first six seconds of the chosen clip, or a phrase for the group.
+- **Previous** and **Next** of the instrument go through what the panel found last. If the sound that is open is not in it,
+  they go through all sounds of the instrument.
+- Favourites and the last thirty sounds that were kept are numbers: the kind times a million plus the place in the list, or
+  10^15 plus the id of an own sound. The page keeps them as text in the setting `sounds`.
 
 ## Check the mix
 
@@ -2505,6 +2566,18 @@ Faust, so the runner uses `web/effects/daisy.js` for compilation and rendering. 
 with a fresh instance at the clip boundary and ends at the end of the clip, including the resonator.
 A timeout, a different file or unsafe output fails the job before Apply can import a recording.
 The [collection notes](design/web-plugins-collection.md) give the exact build recipe and credits.
+
+## A pack of loops
+
+"Pack of loops to give away…" uses request `283` to make the pack (0) or stop (-1). `app/loop_pack.blood` keeps the choices and names the
+files. `session/loops.blood` writes the plan of one loop: a clip, a cell or a named part, moved to the start of the song with the
+tempo, bars, chords and automation of its place. `loop_span` rounds it up to whole bars, or to whole beats below one bar; a cell that repeats
+keeps its cycle. `loop_trouble` refuses what has no sound of its own yet: VST3 plugins, hardware synths and audio that is still being stretched.
+
+`savePack` in `web/loop-pack.js` takes all plans and notes at once and then makes one loop after the other in a worker, while the ZIP is
+written. A file's size follows from its bars, so the heads of the ZIP need no sound. `makeLoop` plays at the rate of the project, folds or cuts the
+tail with `renderMix`, closes a step at the seam (`closeSeam`) and changes the rate round the seam. The tempo, key and
+ends of the loop come from `web/wav-place.js`.
 
 ## Finishing a mix
 

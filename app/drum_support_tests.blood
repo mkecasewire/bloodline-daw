@@ -1,0 +1,148 @@
+/// Tests for "Support with a sound…", driven through the menus and the panel, with the test in the place of the host.
+namespace app
+
+// Three kicks, a hi-hat and a snare in the two-second loop: seconds, kind, peak.
+priv const DRUM_ROWS: [f64; 15] = [0.0, 0.0, 0.5, 0.3, 2.0, 0.4, 0.5013, 0.0, 0.025, 1.0, 1.0, 0.8, 1.5, 0.0, 0.25]
+
+// The loop over beats 8 to 12 of A, with the panel open.
+priv fn supporting() -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Notes")
+    r.press_button("Support with a sound…")
+    assert asked(mut r) == "291:1" && r.m.menu is .Support
+    (r, id)
+}
+
+// Chooses the first kick. The host makes it as a recording of a second, and says how it fits. Gives its id.
+priv fn with_sound(mut r: Rig, fit: [f64]) -> u32 {
+    r.press_button("Round Kick")
+    let wish = r.m.builtin.wishes[0].id
+    assert asked(mut r).contains("77:$wish")
+    let made = sample(mut r.m, "Round Kick", 1.0)
+    assert r.m.builtin_made(wish, made) && asked(mut r) == "292:$made"
+    assert take_support_fit(mut r.m, made, fit)
+    r.redraw()
+    made
+}
+
+priv const HELPS: [f64; 12] = [0.1, 1.0, 0.5, 1.0, 0.0, 1.0, 0.5, 1.0, -9.0, 9.0, 0.5, 1.0]
+priv const CANCELS: [f64; 12] = [0.1, 1.0, -0.5, 1.0, 9.0, 9.0, -0.5, 1.0, 9.0, 9.0, -0.5, 1.0]
+
+priv fn support_near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+priv fn last_notes(m: Model) -> Vec<notes.Note> { if m.song.clip_notes(m.picked[0]) is .Some(xs) { xs.to_vec() } else { [] } }
+
+test "a sound goes under the kicks, in time and as loud as each, as one undo step" {
+    let (r, id) = supporting()
+    let before = r.m.song.project().to_owned()
+    let count = before.tracks.len()
+    assert take_support_hits(mut r.m, id, DRUM_ROWS)
+    let made = with_sound(mut r, HELPS)
+    assert r.m.song.project().tracks.len() == count
+    r.press_button("Apply")
+    assert r.m.menu is .None && r.m.notice.contains("3 hits of “A” supported") && !r.m.notice.contains("turned over")
+    let p = r.m.song.project()
+    assert p.tracks.len() == count + 1 && p.tracks[1].name == "Round Kick" && p.tracks[1].effects.is_empty() && !p.tracks[0].mute
+    let .Some(kit) = p.tracks[1].instrument else { assert false; return }
+    assert kit.kind == catalog.DRUMS && kit.samples[0] == made
+    // It leaves out the silence before the sound, and the hardest note is as loud as the loudest kick.
+    assert support_near(kit.params[2], 0.1) && support_near(kit.params[3], 0.9) && support_near(kit.params[6], 0.5)
+    let xs = last_notes(r.m)
+    assert xs.len() == 3 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 8.0
+    // A second is two beats.
+    for (n, beat, velocity) in [(xs[0], 0.0f64, 1.0f64), (xs[1], 1.0026, 0.05), (xs[2], 3.0, 0.5)] {
+        assert support_near(n.start, beat) && support_near(n.velocity, velocity) && n.pitch == 36
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "a sound that cancels the kick is turned over, and the panel says so before" {
+    let (r, id) = supporting()
+    assert take_support_hits(mut r.m, id, DRUM_ROWS)
+    let _ = with_sound(mut r, CANCELS)
+    assert support_words(r.m).1.contains("turned over")
+    r.press_button("Apply")
+    assert r.m.notice.contains("turned over")
+    let t = r.m.song.project().tracks[1].clone()
+    assert t.effects.len() == 1 && t.effects[0].kind == catalog.STEREO_TOOL
+    assert t.effects[0].params[catalog.ST_INVERT_L] == 1.0 && t.effects[0].params[catalog.ST_INVERT_R] == 1.0
+}
+
+test "the sliders and the kind of drum choose the hits and how much their loudness matters" {
+    let (r, id) = supporting()
+    assert take_support_hits(mut r.m, id, DRUM_ROWS)
+    r.redraw()
+    assert support_places(r.m.supporting).0 == [0, 2, 4]
+    on_support(mut r.m, .Slide { knob: .Sensitive, at: 0.0 })
+    // The ghost note is 26 dB below the loudest kick, the last one 6 dB and a little.
+    assert support_places(r.m.supporting).0 == [0]
+    let marks = r.m.support_marks(id)
+    assert marks.len() == 3 && marks[0].2 && !marks[1].2 && !marks[2].2
+    on_support(mut r.m, .Slide { knob: .Sensitive, at: 0.5 })
+    r.press_button("Snare")
+    assert support_places(r.m.supporting).0 == [3] && r.m.supporting.group is .Snares
+    r.press_button("All hits")
+    assert support_places(r.m.supporting).0.len() == 4
+    r.press_button("Kick")
+    on_support(mut r.m, .Slide { knob: .Loudness, at: 0.0 })
+    assert support_notes(r.m, 8.0).view_of().all({ n => n.velocity == 1.0 })
+    on_support(mut r.m, .Slide { knob: .Loudness, at: 0.5 })
+    assert support_near(support_notes(r.m, 8.0)[2].velocity, std.f64.sqrt(0.5))
+}
+
+test "replacing mutes the track, or silences the chosen clips, and turns nothing over" {
+    let (r, id) = supporting()
+    assert take_support_hits(mut r.m, id, DRUM_ROWS)
+    let made = with_sound(mut r, CANCELS)
+    r.press_button("Replace it")
+    r.press_button("Apply")
+    let p = r.m.song.project()
+    assert p.tracks[1].effects.is_empty() && !p.tracks[0].mute && r.m.song.clip(id) is .Some(c) && c.gain == 0.0
+    r.key(CTRL, 122.0)
+    // The whole track from its own menu. The recording is one of the project now.
+    let track = r.m.song.project().tracks[0].id
+    on_support(mut r.m, .Open { track })
+    let ids = [c.id for c in r.m.supporting.of]
+    assert ids.len() == 2 && r.m.supporting.replace
+    for x in ids { assert take_support_hits(mut r.m, x, [0.5, 0.0, 0.4]) }
+    on_support(mut r.m, .Choose { sound: .File { sample: made } })
+    assert take_support_fit(mut r.m, made, [0.0, 1.0, 0.5, 1.0, 0.5, 1.0])
+    on_support(mut r.m, .Apply)
+    assert r.m.song.project().tracks[0].mute && r.m.notice.contains("muted")
+    assert last_notes(r.m).len() == 2 && support_near(last_notes(r.m)[1].start, 9.0)
+}
+
+test "closing the panel leaves nothing behind, and bad or late answers change nothing" {
+    let (r, id) = supporting()
+    let before = r.m.song.save()
+    assert !take_support_hits(mut r.m, id + 1, DRUM_ROWS)
+    let bad: Vec<Vec<f64>> = [[0.0, 0.0], [std.f64.NAN, 0.0, 1.0], [-1.0, 0.0, 1.0], [2.5, 0.0, 1.0]]
+    for rows in bad { assert !take_support_hits(mut r.m, id, rows) }
+    assert take_support_hits(mut r.m, id, DRUM_ROWS) && !take_support_hits(mut r.m, id, DRUM_ROWS)
+    let made = with_sound(mut r, HELPS)
+    assert !take_support_fit(mut r.m, made, HELPS)
+    r.press_button("Cancel")
+    assert r.m.song.sample(made).is_none() && r.m.song.save() == before && r.m.supporting.of.is_empty()
+    assert !take_support_hits(mut r.m, id, DRUM_ROWS) && !take_support_fit(mut r.m, made, HELPS)
+    // A silent sound is refused with a word about it.
+    let (q, clip) = supporting()
+    assert take_support_hits(mut q.m, clip, DRUM_ROWS)
+    q.press_button("Round Kick")
+    let quiet = sample(mut q.m, "Round Kick", 1.0)
+    assert q.m.builtin_made(q.m.builtin.wishes[0].id, quiet) && !take_support_fit(mut q.m, quiet, [])
+    assert q.m.notice.contains("silent") && q.m.supporting.chosen.is_none() && q.m.song.sample(quiet).is_none()
+}
+
+test "without audio the entries say why" {
+    let r = Rig.new()
+    on_support(mut r.m, .Open { track: 0 })
+    assert r.m.menu is .None && r.m.notice == "Select audio clips first."
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    on_support(mut r.m, .Open { track: 0 })
+    assert r.m.menu is .None && r.m.notice.contains("one track")
+}

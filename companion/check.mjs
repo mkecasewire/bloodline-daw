@@ -226,6 +226,7 @@ console.log(`    ${JSON.stringify(plugin)}`)
 const N = 65536
 const noise = Float32Array.from({ length: N }, () => Math.random() - 0.5)
 const place = { bpm: 120, beatsPerBar: 4 }
+const near = (data, want) => assert.ok(data.every((x, i) => Math.abs(x - want(i)) < 1e-5), `${data.findIndex((x, i) => Math.abs(x - want(i)) >= 1e-5)}`)
 const play = (number, at = 0, left = noise) => companion.process(number, { left, right: left, at, ...place })
 const out = await play(plugin.plugin)
 assert.equal(out.left.length, N)
@@ -323,7 +324,6 @@ if (rude && companion.settings) {
   assert.ok(texts.length === 3 && Number(texts[1]) === 0.25, texts.join())
   const ones = new Float32Array(3000).fill(1)
   const lead = (points, at = 0) => companion.process(number, { left: ones, right: ones, at, ...place, moves: points.map(([frame, value, setting = 1]) => ({ at: frame, setting, value })) })
-  const near = (data, want) => assert.ok(data.every((x, i) => Math.abs(x - want(i)) < 1e-5), `${data.findIndex((x, i) => Math.abs(x - want(i)) >= 1e-5)}`)
   // Up to frame 1,300, down with a jump at 2,000, and level from 2,500 on. An unknown setting is left alone.
   const course = (i) => (i <= 1300 ? i / 1300 : i < 2000 ? 1 - (i - 1300) / 1398 : i < 2500 ? 0.8 - (i - 2000) / 1000 : 0.3)
   const { left } = await lead([[0, 0], [1300, 1], [1999, 0.5], [2000, 0.8], [2500, 0.3], [2999, 0.3], [0, 1, 77777], [0, 0.5, 5]])
