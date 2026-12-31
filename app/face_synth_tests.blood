@@ -1,0 +1,20 @@
+namespace app;
+
+test "Synth face exposes every setting and its mixer knob edits the song" {
+    let r = synth_panel_rig(SYNTH_FACE.0, SYNTH_FACE.1, false)
+    let id = edited(r)
+    r.m.face = FaceNow { front: true, device: id }
+    r.redraw()
+    let all = catalog.params(catalog.SYNTH)
+    for p in all {
+        let places = r.controls(p.name)
+        assert !places.is_empty()
+        for (left, top, w, h) in places {
+            assert w > 0.0 && h > 0.0 && left >= 0.0 && top >= 0.0 && left + w <= SYNTH_FACE.0 && top + h <= SYNTH_FACE.1
+        }
+    }
+    let before = turned_to(r, catalog.SYNTH_MIX)
+    r.drag(0, (395.0, 134.0), (395.0, 102.0))
+    assert turned_to(r, catalog.SYNTH_MIX) > before
+    assert r.m.song.undo() && turned_to(r, catalog.SYNTH_MIX) == before
+}
