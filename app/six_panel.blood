@@ -181,17 +181,16 @@ priv fn draw_six_envelope(mut v: ui.View<Msg>, x: session.Device, first: u32, mi
         v.decorative()
         paper(mut v, w, h)
         let p = x.params
-        let y = |level: f64| -> f64 { 6.0 + (h - 12.0) * (1.0 - level / 99.0) }
-        let level = { i: u64 => p[first.to_u64() + 4 + i] }
+        let ys = [6.0 + (h - 12.0) * (1.0 - p[first.to_u64() + 4 + i] / 99.0) for i in 0..4u64]
         if middle { block(mut v, 1.0, std.f64.round(6.0 + (h - 12.0) * (1.0 - 50.0 / 99.0)), w - 2.0, 1.0, rgb(MAP_VIEW)) }
         v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
             let each = (w - 12.0) / 4.4
-            let points: Vec<(f64, f64)> = [(6.0, y(level(3)))]
+            let points: Vec<(f64, f64)> = [(6.0, ys[3])]
             let at = 6.0
             for i in 0..4u64 {
-                if i == 3 { at += each * 0.4; points.push((at, y(level(2)))) }
+                if i == 3 { at += each * 0.4; points.push((at, ys[2])) }
                 at += 2.0 + (each - 2.0) * (99.0 - p[first.to_u64() + i]) / 99.0
-                points.push((at, y(level(i))))
+                points.push((at, ys[i]))
             }
             join(mut c, points, if x.on { LINK } else { RULE })
         })
@@ -283,19 +282,20 @@ priv fn six_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 
 // Files
 
+priv fn put_six(mut out: Vec<f64>, xs: [u32]) { for x in xs { out.push(x.to_f64()) } }
+
 /// The settings of a voice, in the order of `catalog/six.blood`. The volume stays as it is.
 priv fn six_values(s: sysex.Voice, volume: f64) -> Vec<f64> {
     let out: Vec<f64> = Vec.with_capacity(catalog.SIX_COUNT.to_u64())
-    let put = |xs: [u32]| -> () { for x in xs { out.push(x.to_f64()) } }
     for k in 0..6u64 {
         let o = s.ops[5 - k]
-        put(o.rates)
-        put(o.levels)
-        put([o.break_key, o.depths[0], o.depths[1], o.curves[0], o.curves[1], o.rate_scale, o.tremolo, o.velocity, o.level, if o.fixed { 1 } else { 0 }, o.coarse, o.fine, o.detune])
+        put_six(mut out, o.rates)
+        put_six(mut out, o.levels)
+        put_six(mut out, [o.break_key, o.depths[0], o.depths[1], o.curves[0], o.curves[1], o.rate_scale, o.tremolo, o.velocity, o.level, if o.fixed { 1 } else { 0 }, o.coarse, o.fine, o.detune])
     }
-    put(s.pitch_rates)
-    put(s.pitch_levels)
-    put([s.algorithm, s.feedback, if s.key_sync { 1 } else { 0 }, s.lfo_speed, s.lfo_delay, s.lfo_pitch, s.lfo_level, if s.lfo_sync { 1 } else { 0 }, s.lfo_wave, s.lfo_sense, s.transpose])
+    put_six(mut out, s.pitch_rates)
+    put_six(mut out, s.pitch_levels)
+    put_six(mut out, [s.algorithm, s.feedback, if s.key_sync { 1 } else { 0 }, s.lfo_speed, s.lfo_delay, s.lfo_pitch, s.lfo_level, if s.lfo_sync { 1 } else { 0 }, s.lfo_wave, s.lfo_sense, s.transpose])
     out.push(volume)
     out
 }

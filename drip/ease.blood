@@ -35,9 +35,6 @@ fn scale_chosen(deep: [f32; 2208]) -> bool { choice(deep[D_SCALE], SCALE_COUNT) 
 /// Whether a note comes from the scale, rather than straight from the key.
 fn tuned(deep: [f32; 2208]) -> bool { scale_chosen(deep) || deep[D_WHITE] >= 0.5 || choice(deep[D_FINGER], 5) > 0 }
 
-/// Whether the keys play something else than what is written on them.
-fn easy(deep: [f32; 2208]) -> bool { tuned(deep) || deep[D_BASS] >= 0.5 }
-
 /// Which of the twelve notes are in the scale, one bit for each from c up.
 fn scale_notes(deep: [f32; 2208]) -> u32 {
     let m = SCALES[choice(deep[D_SCALE], SCALE_COUNT).to_u64()]
@@ -83,17 +80,12 @@ fn ease_note(deep: [f32; 2208], note: i32) -> i32 {
 
 /// What one key starts, from the lowest note up. `own` is the one that is the key's.
 @derive(Copy)
-pub struct Bunch { n: i32 = 0, own: i32 = 0, note: [i32; 7] = [0; 7] }
+pub struct Bunch { key: Key = Key {}, n: i32 = 0, own: i32 = 0, note: [i32; 7] = [0; 7] }
 
 fn Bunch.push(mut b: Bunch, note: i32) {
     if note < 0 || note > 127 { return }
     b.note[b.n.to_u64()] = note
     b.n += 1
-}
-
-fn Bunch.has(b: Bunch, note: i32) -> bool {
-    for i in 0..b.n.to_u64() { if b.note[i] == note { return true } }
-    false
 }
 
 /// The notes that a key starts. `chord` is the chord button, and `alone` allows a single note.
@@ -142,7 +134,7 @@ fn bunch(deep: [f32; 2208], chord: i32, note: i32, alone: bool) -> Bunch {
 
 /// A note of a strum that is still to come.
 @derive(Copy)
-pub struct Late { note: i32 = 0, vel: f32 = 0.0, wait: f32 = 0.0 }
+pub struct Late { key: u64 = 0, note: i32 = 0, vel: f32 = 0.0, wait: f32 = 0.0 }
 
 /// What the keys that are down have started, so that letting go ends just that.
 pub struct Fingers { down: [Bunch; 128] = [Bunch {}; 128], waits: i32 = 0, late: [Late; 16] = [Late {}; 16] }
@@ -150,6 +142,12 @@ pub struct Fingers { down: [Bunch; 128] = [Bunch {}; 128], waits: i32 = 0, late:
 /// Plays a note, and the rest of its chord.
 pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
     if note < 0 || note > 127 { return }
+    e.press(Key { id: note.to_u64(), live: true }, note, vel)
+}
+
+// Start every member of the chord with the tuning and owner of its physical key.
+fn Engine.press(mut e: Engine, key: Key, note: i32, vel: f32) {
+    if e.keys[key.id] > 0.0 { e.note_off(key.id.to_i32()) }
     let v = std.f32.clamp(vel, 0.05, 1.0)
     let chord = choice(e.target[P_CHORD], 4)
     let drums = choice(e.target[P_KIT], KIT_COUNT + 1) > 0
@@ -162,42 +160,48 @@ pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
     } else {
         b = bunch(e.deep, chord, note, choice(e.target[P_MONO], 3) > 0)
     }
-    // a key that comes twice lets go of what it no longer plays
-    let old = e.fingers.down[note.to_u64()]
-    e.fingers.down[note.to_u64()] = b
-    for i in 0..old.n.to_u64() { if !b.has(old.note[i]) { e.let_go_of(old.note[i]) } }
-    let strum = if drums || choice(e.target[P_ARP], 4) > 0 { 0.0 } else { e.deep[D_STRUM] * 0.12 * e.sr }
+    b.key = key
+    e.fingers.down[key.id] = b
+    if b.n == 0 { return }
+    e.keys[key.id] = v
+    e.order[key.id] = e.clock
+    if choice(e.target[P_ARP], 4) > 0 { return }
+    let strum = if drums { 0.0 } else { e.deep[D_STRUM] * 0.12 * e.sr }
     for i in 0..b.n.to_u64() {
         let loud = if i.to_i32() == b.own { v } else { v * 0.85 }
         if strum > 0.0 && i > 0 && e.fingers.waits < 16 {
-            e.fingers.late[e.fingers.waits.to_u64()] = Late { note: b.note[i], vel: loud, wait: strum * i.to_f32() }
+            e.fingers.late[e.fingers.waits.to_u64()] = Late { key: key.id, note: b.note[i], vel: loud, wait: strum * i.to_f32() }
             e.fingers.waits += 1
         } else {
-            e.key(b.note[i], loud)
+            e.start(b.note[i], loud, key)
         }
     }
 }
 
-pub fn Engine.note_off(mut e: Engine, note: i32) {
-    if note < 0 || note > 127 { return }
-    let b = e.fingers.down[note.to_u64()]
-    e.fingers.down[note.to_u64()].n = 0
-    if b.n == 0 { return e.lift(note) }
-    for i in 0..b.n.to_u64() { e.let_go_of(b.note[i]) }
+// A held key can change owner or expression before all the notes of a strum have begun.
+fn Engine.update_key(mut e: Engine, key: Key) {
+    e.fingers.down[key.id].key = key
+    for v in mut e.voices {
+        if v.active == 1 && v.held == 1 && v.key.id == key.id { v.key = key }
+    }
 }
 
-/// Ends a note, unless another key plays it too.
-fn Engine.let_go_of(mut e: Engine, note: i32) {
-    if easy(e.deep) { for i in 0..128 { if e.fingers.down[i].has(note) { return } } }
+/// Release just the notes and pending strums of this physical key.
+pub fn Engine.note_off(mut e: Engine, note: i32) {
+    if note < 0 || note > 127 { return }
+    let id = note.to_u64()
+    if e.keys[id] == 0.0 { return }
+    e.fingers.down[id].n = 0
+    e.keys[id] = 0.0
     let kept = 0i32
     for i in 0..e.fingers.waits.to_u64() {
         let l = e.fingers.late[i]
-        if l.note == note { continue }
+        if l.key == id { continue }
         e.fingers.late[kept.to_u64()] = l
         kept += 1
     }
     e.fingers.waits = kept
-    e.lift(note)
+    e.lift(id)
 }
 
 fn Engine.open_hands(mut e: Engine) {
@@ -213,7 +217,7 @@ fn Engine.strum(mut e: Engine, n: u64) {
         let l = e.fingers.late[i]
         l.wait -= n.to_f32()
         if l.wait <= 0.0 {
-            e.key(l.note, l.vel)
+            e.start(l.note, l.vel, e.fingers.down[l.key].key)
         } else {
             e.fingers.late[kept.to_u64()] = l
             kept += 1
