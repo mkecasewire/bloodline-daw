@@ -97,8 +97,10 @@ fn Layer.aim(mut y: Layer, p: [f32], a: Aim, rate: f32) {
     y.gain.aim(std.simd.f32x8.from_array(gain))
     y.width.aim(std.simd.f32x8.from_array(width))
     y.mix1.aim(synthkit.all8(std.f32.min(2.0 - 2.0 * p[MIX], 1.0)))
-    y.mix2.aim(synthkit.all8(std.f32.min(2.0 * p[MIX], 1.0)))
-    y.cross.aim(synthkit.all8(p[CROSS] * p[CROSS] * 3.5))
+    // White noise spreads over all that the rate has room for, so at a higher one it needs more to be as loud.
+    let spread = if p[WAVE_2].to_u64() == 3 { (rate / 48000.0).sqrt() } else { 1.0 }
+    y.mix2.aim(synthkit.all8(std.f32.min(2.0 * p[MIX], 1.0) * spread))
+    y.cross.aim(synthkit.all8(p[CROSS] * p[CROSS] * 3.5 * spread))
     y.back.aim(synthkit.all8(p[RES] * 3.95))
     y.two.aim(synthkit.all8(p[SLOPE]))
 }

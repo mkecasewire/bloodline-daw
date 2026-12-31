@@ -177,7 +177,8 @@ test "playing and changing settings never allocates" {
 test "every sound names real settings, plays a chord and ends" {
     for i in 0..catalog.JUNIPER_SOUNDS.len() {
         for item in catalog.JUNIPER_SOUNDS[i].text.split(";") { assert catalog.JUNIPER_CONTROLS.any({ c => c.key == item.split(" ")[0] }) }
-        let .Some(p) = catalog.first_preset(catalog.JUNIPER, i.to_u32()) else { assert false; return }
+        // As the list of sounds gives it to a person, with the common level.
+        let .Some(p) = catalog.preset(catalog.JUNIPER, i.to_u32()) else { assert false; return }
         let e = engine(48000.0)
         for k in 0..p.values.len() { assert e.set(k.to_u32(), p.values[k]) }
         for n in [48u32, 55, 60, 64] { on(mut e, n) }

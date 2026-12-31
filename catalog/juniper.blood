@@ -11,12 +11,12 @@ pub const JUNIPER_LEVEL: u32 = 104
 pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "u.lfo_rate", name: "Upper LFO speed", unit: "Hz", min: 0.05, max: 40.0, default: 5.0, choices: "", text: "How fast the slow wave moves that sways pitch, width, filter and loudness." }
     SynthinControl { key: "u.lfo_delay", name: "Upper LFO delay", unit: "s", min: 0.001, max: 4.0, default: 0.001, choices: "", text: "How long after each key the slow wave comes in." }
-    SynthinControl { key: "u.lfo_wave", name: "Upper LFO wave", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Sine|Saw|Square|Random", text: "The shape of the slow wave: smooth, falling, jumping between two places, or anywhere." }
+    SynthinControl { key: "u.lfo_wave", name: "Upper LFO", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Sine|Saw|Square|Random", text: "The shape of the slow wave: smooth, falling, jumping between two places, or anywhere." }
     SynthinControl { key: "u.mod_lfo", name: "Upper vibrato", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the pitch." }
     SynthinControl { key: "u.mod_env", name: "Upper pitch envelope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far attack 1, decay 1 and sustain 1 move the pitch." }
-    SynthinControl { key: "u.mod_to", name: "Upper pitch moves", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "Wave 1|Both|Wave 2", text: "Which of the two waves the vibrato and the envelope move in pitch." }
+    SynthinControl { key: "u.mod_to", name: "Upper bends", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "Wave 1|Both|Wave 2", text: "Which of the two waves the vibrato and the envelope move in pitch." }
     SynthinControl { key: "u.pwm", name: "Upper pulse width", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How narrow the pulse gets: a thinner, more nasal sound." }
-    SynthinControl { key: "u.pwm_by", name: "Upper width moved by", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "LFO|Hand|Envelope 1", text: "What moves the width of the pulse. By hand, it stays where it is set." }
+    SynthinControl { key: "u.pwm_by", name: "Upper width", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "LFO|Hand|Envelope 1", text: "What moves the width of the pulse. By hand, it stays where it is set." }
     SynthinControl { key: "u.cross", name: "Upper cross modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "The second wave shakes the pitch of the first at the speed of sound, for bells and metal." }
     SynthinControl { key: "u.range1", name: "Upper range 1", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "16'|8'|4'|2'", text: "Which octave the first wave plays in, in feet as on an organ." }
     SynthinControl { key: "u.wave1", name: "Upper wave 1", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "Triangle|Saw|Pulse|Square", text: "The shape of the first wave, from round and soft to bright." }
@@ -28,13 +28,13 @@ pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "u.mix", name: "Upper mix", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "To the left only the first wave is heard, to the right only the second." }
     SynthinControl { key: "u.hpf", name: "Upper high-pass", unit: "Hz", min: 16.0, max: 6000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
     SynthinControl { key: "u.cutoff", name: "Upper cutoff", unit: "Hz", min: 30.0, max: 18000.0, default: 6000.0, choices: "", text: "Where the filter begins to take away the high part." }
-    SynthinControl { key: "u.res", name: "Upper resonance", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing at the cutoff." }
-    SynthinControl { key: "u.slope", name: "Upper slope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Steep|Gentle", text: "How steeply the filter takes away the high part." }
+    SynthinControl { key: "u.res", name: "Upper resonance", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much the filter rings at the cutoff." }
+    SynthinControl { key: "u.slope", name: "Upper gentle filter", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The filter takes away the high part less steeply." }
     SynthinControl { key: "u.f_env", name: "Upper filter envelope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
-    SynthinControl { key: "u.f_by", name: "Upper filter moved by", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Envelope 1|Envelope 2", text: "Which attack, decay, sustain and release open the filter." }
+    SynthinControl { key: "u.f_by", name: "Upper filter by env. 2", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The second attack, decay, sustain and release open the filter. Without it the first ones do." }
     SynthinControl { key: "u.f_lfo", name: "Upper filter LFO", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the filter." }
     SynthinControl { key: "u.f_key", name: "Upper key follow", unit: "", min: 0.0, max: 1.2, default: 0.5, choices: "", text: "How much higher notes open the filter." }
-    SynthinControl { key: "u.level", name: "Upper sound level", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this sound is." }
+    SynthinControl { key: "u.level", name: "Upper sound level", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this half of the sound is." }
     SynthinControl { key: "u.a_lfo", name: "Upper tremolo", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Off|A little|More|Full", text: "How far the slow wave moves the loudness." }
     SynthinControl { key: "u.a1", name: "Upper attack 1", unit: "s", min: 0.0015, max: 5.0, default: 0.005, choices: "", text: "How long the first envelope takes to rise. It moves the filter and the pitch." }
     SynthinControl { key: "u.d1", name: "Upper decay 1", unit: "s", min: 0.0015, max: 10.0, default: 0.5, choices: "", text: "How long the first envelope falls to its held level." }
@@ -49,12 +49,12 @@ pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "u.key2", name: "Upper quick high keys 2", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Higher notes move faster through attack 2, decay 2 and release 2, as on a piano." }
     SynthinControl { key: "l.lfo_rate", name: "Lower LFO speed", unit: "Hz", min: 0.05, max: 40.0, default: 5.0, choices: "", text: "How fast the slow wave moves that sways pitch, width, filter and loudness." }
     SynthinControl { key: "l.lfo_delay", name: "Lower LFO delay", unit: "s", min: 0.001, max: 4.0, default: 0.001, choices: "", text: "How long after each key the slow wave comes in." }
-    SynthinControl { key: "l.lfo_wave", name: "Lower LFO wave", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Sine|Saw|Square|Random", text: "The shape of the slow wave: smooth, falling, jumping between two places, or anywhere." }
+    SynthinControl { key: "l.lfo_wave", name: "Lower LFO", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Sine|Saw|Square|Random", text: "The shape of the slow wave: smooth, falling, jumping between two places, or anywhere." }
     SynthinControl { key: "l.mod_lfo", name: "Lower vibrato", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the pitch." }
     SynthinControl { key: "l.mod_env", name: "Lower pitch envelope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far attack 1, decay 1 and sustain 1 move the pitch." }
-    SynthinControl { key: "l.mod_to", name: "Lower pitch moves", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "Wave 1|Both|Wave 2", text: "Which of the two waves the vibrato and the envelope move in pitch." }
+    SynthinControl { key: "l.mod_to", name: "Lower bends", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "Wave 1|Both|Wave 2", text: "Which of the two waves the vibrato and the envelope move in pitch." }
     SynthinControl { key: "l.pwm", name: "Lower pulse width", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How narrow the pulse gets: a thinner, more nasal sound." }
-    SynthinControl { key: "l.pwm_by", name: "Lower width moved by", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "LFO|Hand|Envelope 1", text: "What moves the width of the pulse. By hand, it stays where it is set." }
+    SynthinControl { key: "l.pwm_by", name: "Lower width", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "LFO|Hand|Envelope 1", text: "What moves the width of the pulse. By hand, it stays where it is set." }
     SynthinControl { key: "l.cross", name: "Lower cross modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "The second wave shakes the pitch of the first at the speed of sound, for bells and metal." }
     SynthinControl { key: "l.range1", name: "Lower range 1", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "16'|8'|4'|2'", text: "Which octave the first wave plays in, in feet as on an organ." }
     SynthinControl { key: "l.wave1", name: "Lower wave 1", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "Triangle|Saw|Pulse|Square", text: "The shape of the first wave, from round and soft to bright." }
@@ -66,13 +66,13 @@ pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "l.mix", name: "Lower mix", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "To the left only the first wave is heard, to the right only the second." }
     SynthinControl { key: "l.hpf", name: "Lower high-pass", unit: "Hz", min: 16.0, max: 6000.0, default: 16.0, choices: "", text: "Takes away what is lower, for a thinner sound." }
     SynthinControl { key: "l.cutoff", name: "Lower cutoff", unit: "Hz", min: 30.0, max: 18000.0, default: 6000.0, choices: "", text: "Where the filter begins to take away the high part." }
-    SynthinControl { key: "l.res", name: "Lower resonance", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Ringing at the cutoff." }
-    SynthinControl { key: "l.slope", name: "Lower slope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Steep|Gentle", text: "How steeply the filter takes away the high part." }
+    SynthinControl { key: "l.res", name: "Lower resonance", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much the filter rings at the cutoff." }
+    SynthinControl { key: "l.slope", name: "Lower gentle filter", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The filter takes away the high part less steeply." }
     SynthinControl { key: "l.f_env", name: "Lower filter envelope", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far each note opens the filter." }
-    SynthinControl { key: "l.f_by", name: "Lower filter moved by", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Envelope 1|Envelope 2", text: "Which attack, decay, sustain and release open the filter." }
+    SynthinControl { key: "l.f_by", name: "Lower filter by env. 2", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The second attack, decay, sustain and release open the filter. Without it the first ones do." }
     SynthinControl { key: "l.f_lfo", name: "Lower filter LFO", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the filter." }
     SynthinControl { key: "l.f_key", name: "Lower key follow", unit: "", min: 0.0, max: 1.2, default: 0.5, choices: "", text: "How much higher notes open the filter." }
-    SynthinControl { key: "l.level", name: "Lower sound level", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this sound is." }
+    SynthinControl { key: "l.level", name: "Lower sound level", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "How loud this half of the sound is." }
     SynthinControl { key: "l.a_lfo", name: "Lower tremolo", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Off|A little|More|Full", text: "How far the slow wave moves the loudness." }
     SynthinControl { key: "l.a1", name: "Lower attack 1", unit: "s", min: 0.0015, max: 5.0, default: 0.005, choices: "", text: "How long the first envelope takes to rise. It moves the filter and the pitch." }
     SynthinControl { key: "l.d1", name: "Lower decay 1", unit: "s", min: 0.0015, max: 10.0, default: 0.5, choices: "", text: "How long the first envelope falls to its held level." }
@@ -104,8 +104,8 @@ pub const JUNIPER_CONTROLS: [SynthinControl; 105] = [
     SynthinControl { key: "drift", name: "Drift", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much the pitch of each voice wanders, as in old synths." }
     SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the voices stand to the left and right." }
     SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "Off|Chorus|Ensemble", text: "Makes the sound wide and moving. Ensemble is thicker." }
-    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways." }
-    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus sways." }
+    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways to and fro." }
+    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus moves the pitch." }
     SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Bends the whole sound: warm, then rough." }
     SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.38, choices: "", text: "The time from one echo to the next." }
     SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
