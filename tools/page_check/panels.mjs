@@ -131,6 +131,7 @@ export const PANELS = [
   panel('web effect', audio, 'Web effect…'),
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
+  { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
   { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
@@ -185,6 +186,7 @@ export const PANELS = [
 export const LEFT_OUT = {
   'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
+  'Support the track with a sound…': 'the panel of "Support with a sound…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',
