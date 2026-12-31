@@ -31,6 +31,8 @@ priv const SPK_RAMP_S: f64 = 0.06
 priv const SPK_APART_S: f64 = 0.002
 /// Blocks. Between two dips, a shorter gap in which this speaker says nothing stays dipped.
 priv const SPK_GAP: u64 = 50
+/// Blocks in which this speaker is the loudest. With fewer in such a gap, it is a click and no word.
+priv const SPK_LEAST_WORD: u64 = 3
 /// Blocks. A shorter dip is left out.
 priv const SPK_LEAST_DIP: u64 = 15
 
@@ -197,7 +199,7 @@ priv fn settle_dips(mut dips: Vec<bool>, own: [bool]) {
         while from < n {
             let to = from + 1
             while to < n && dips[to] == dips[from] { to += 1 }
-            let fits = if wanted { to - from < SPK_LEAST_DIP } else { from > 0 && to < n && to - from < SPK_GAP && !own[from..to].any({ x => x }) }
+            let fits = if wanted { to - from < SPK_LEAST_DIP } else { from > 0 && to < n && to - from < SPK_GAP && [1 for x in own[from..to] if x].len() < SPK_LEAST_WORD }
             if dips[from] == wanted && fits { for i in from..to { dips[i] = !wanted } }
             from = to
         }
