@@ -1,0 +1,90 @@
+namespace bloodsynth
+
+priv fn drum_rig(rate: f32, sound: u64) -> Option<Instrument> {
+    let .Some(i) = move Instrument.new(rate) else { return .None }
+    assert i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+    .Some(move i)
+}
+
+priv fn drum_listen(mut i: Instrument, frames: u64) -> Vec<f32> {
+    let l = Vec.filled(frames, 0.0f32)
+    let r = Vec.filled(frames, 0.0f32)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(at + 512, frames)
+        assert i.render(mut l[at..end], mut r[at..end])
+        at = end
+    }
+    [l[k] + r[k] for k in 0..frames]
+}
+
+test "Bloodsynth drums and cymbals all sound different, and their home keys peak near -12 dBFS" {
+    let heard: Vec<Vec<f32>> = []
+    for sound in 20..30u64 {
+        let (out, _) = home_key(48000.0, sound, 4096)
+        let peak = 0.0f32
+        for x in out { peak = std.num.max(peak, x.abs()) }
+        assert peak > 0.178 && peak < 0.355
+        let start = [x for x in out[0..4096]]
+        assert !heard.view_of().any({ other => other == start })
+        heard.push(move start)
+    }
+}
+
+test "a Bloodsynth kick falls in pitch" {
+    let .Some(i) = move drum_rig(48000.0, 20) else { assert false; return }
+    assert i.press(57, 57.0, 0.8, false)
+    let out = drum_listen(mut i, 14400)
+    // The times between places where the sound goes up through zero, after the click of the beater.
+    let ups: Vec<u64> = []
+    for k in 480..out.len() { if out[k - 1] < 0.0 && out[k] >= 0.0 { ups.push(k) } }
+    assert ups.len() > 6
+    let first = ups[1] - ups[0]
+    let last = ups[ups.len() - 1] - ups[ups.len() - 2]
+    assert last * 10 > first * 12 && last > 800 && last < 960
+}
+
+test "four Bloodsynth hits differ in the round robin, and the fifth is the first again" {
+    for sound in [21u64, 24, 27, 29] {
+        let hits: Vec<Vec<f32>> = []
+        let .Some(i) = move drum_rig(48000.0, sound) else { assert false; return }
+        for _ in 0..5u64 {
+            assert i.press(57, 57.0, 0.8, false)
+            hits.push(drum_listen(mut i, 9600))
+            while i.active() { let _ = drum_listen(mut i, 4096) }
+        }
+        for a in 0..4u64 { for b in a + 1..4 { assert hits[a] != hits[b] } }
+        assert hits[4] == hits[0]
+    }
+}
+
+test "a Bloodsynth hit of one millisecond rings as long as a held one" {
+    for sound in 20..30u64 {
+        let .Some(tapped) = move drum_rig(48000.0, sound) else { assert false; return }
+        let .Some(held) = move drum_rig(48000.0, sound) else { assert false; return }
+        assert tapped.press(57, 57.0, 0.8, false) && held.press(57, 57.0, 0.8, false)
+        assert drum_listen(mut tapped, 48) == drum_listen(mut held, 48)
+        tapped.note_off(57)
+        while held.active() { assert drum_listen(mut tapped, 4096) == drum_listen(mut held, 4096) }
+        assert !tapped.active()
+    }
+}
+
+test "Bloodsynth drums stay finite with every setting, key and wheel at its ends" {
+    for rate in [8000.0f32, 192000.0] {
+        for sound in 20..30u64 {
+            let .Some(i) = move drum_rig(rate, sound) else { assert false; return }
+            for high in [false, true] {
+                for k in 1..10u64 {
+                    let p = catalog.BLOODSYNTH_PARAMS[k]
+                    assert i.set(k.to_u32(), if high { p.max } else { p.min })
+                }
+                for (key, place) in [(0u32, -100.0f64), (1, 0.0), (64, 64.0), (127, 127.0), (126, 200.0)] {
+                    assert i.press(key, place, if high { 1.0 } else { 0.001 }, false)
+                }
+                i.tune_written(if high { 48.0 } else { -48.0 })
+                for x in drum_listen(mut i, 2048) { assert x.is_finite() && x.abs() < 20.0 }
+            }
+        }
+    }
+}

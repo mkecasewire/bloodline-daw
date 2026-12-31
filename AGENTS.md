@@ -20,6 +20,7 @@ changes between releases, and its `main` branch is ahead of 0.0.28. `blood --ver
 
 A branch begun with Blood 0.0.24 needs `main` merged into it. Then run `blood check`; most code needs no change. What can:
 
+- A conflict in `workspace.blood`: keep all members of both sides and `toolchain: "0.0.28"`.
 - A package whose code names another package must list it in its own `package.blood`, also one it got through a third.
 - `ui.FieldSelection` is `ui.doc.Selection`.
 - For `call_aliases` where a text is a borrowed value in one branch and made in another, `.clone()` the borrowed one.
