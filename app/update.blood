@@ -44,7 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_levels(msg) { return cmds }
+    if m.end_clash(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_order(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_sounds(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_levels(msg) { return cmds }
     let exporting = m.menu is .Export
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -271,7 +271,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.browse.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.trying_levels() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -631,6 +631,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Arm { id } => m.arm_along(id)
         .Record => if m.practice.open { m.notice = "Recording is off while practising so takes stay at the song's speed." } else { m.record() }
         .Practice { action } => on_practice(mut m, action)
+        .Ears { action } => m.on_ears(action)
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
@@ -804,6 +805,7 @@ priv fn replace(mut m: Model, demo: bool) {
 
 priv fn replace_now(mut m: Model, demo: bool) {
     close_practice(mut m)
+    m.close_ears()
     stop(mut m, 0.0)
     // The project stays until the host has saved it and has a new song.
     m.menu = .None

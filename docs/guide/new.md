@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
   grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
+- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb and
+  chords. [Train your ears…](app) Read more in [Practise along](practice.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the

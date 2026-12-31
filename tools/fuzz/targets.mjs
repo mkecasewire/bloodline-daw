@@ -541,6 +541,7 @@ const CALLS = {
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],
     app_sound_phrase: ['h', 'out64'],
+    app_ear_best: ['h', 'time'],
     app_sound_marks: ['h', 'out8'],
     app_sound_marks_load: ['h', 'json'],
     app_samples_heard: ['h', 'id', 'time', 'time'],

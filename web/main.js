@@ -155,6 +155,7 @@ const EFFECT = {
   measureFile: 15,
   mixJob: 250,
   tidyJob: 296,
+  keepEars: 385,
   watch: 227,
   lendSound: 280,
   viewMix: 232,
@@ -1547,6 +1548,8 @@ try {
   if (Number.isInteger(tours) && tours >= 0) opened.exports.app_tours(opened.handle, tours)
   // The keys of another program are not the same on a Mac.
   opened.exports.app_system(opened.handle, detectSystem())
+  const ears = settings.get('ears')
+  if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -1988,6 +1991,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
+    case EFFECT.keepEars: return settings.set('ears', argument)
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
