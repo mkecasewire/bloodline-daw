@@ -1188,9 +1188,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     }
                 }
             }
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             return
         }
         let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }

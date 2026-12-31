@@ -82,7 +82,10 @@ priv fn topic_of_knob(knob: Knob) -> Option<Topic> {
 priv fn topic_of_area(area: Area) -> Option<Topic> {
     match area {
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
-        .Setting { id, index, .. } => .Some(.Setting { id, index })
+        .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
+        .Handle { id, across, up } => topic_of_handle(id, across, up)
+        // Columns side by side share their explanation.
+        .Columns { id, first, .. } => .Some(.Setting { id, index: first })
         _ => .None
     }
 }
@@ -90,8 +93,19 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
 priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
-        .Setting { id, index, .. } => .Some(.Setting { id, index })
+        .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
+        .Handle { id, across, up } => topic_of_handle(id, across, up)
+        // Columns side by side share their explanation.
+        .Columns { id, first, .. } => .Some(.Setting { id, index: first })
         .DetailFade { right, .. } => .Some(.Field { field: if right { .FadeOut } else { .FadeIn } })
+        _ => .None
+    }
+}
+
+// Knobs and drawbars turn by a handle. One that moves two settings at once has none to explain.
+priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option<Topic> {
+    match (across, up) {
+        (.Some(index), .None) | (.None, .Some(index)) => .Some(.Setting { id, index })
         _ => .None
     }
 }
