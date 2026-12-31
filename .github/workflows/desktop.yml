@@ -13,11 +13,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  site:
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the site's toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          archive=blood-0.0.28-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.28
+          curl -fsSL --retry 3 "$url/$archive" -o "$archive"
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o SHA256SUMS.txt
+          awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      # The app compiler needs over 11 GB. Like the Mac site build, allow for an 8 GB runner.
+      - name: Give the site compiler room on smaller runners
+        run: |
+          if [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 12582912 ]; then
+            # Free space on this disposable GitHub runner for swap and compiler output.
+            sudo rm -rf /usr/local/lib/android
+            sudo fallocate -l 8G /more-memory
+            sudo chmod 600 /more-memory
+            sudo mkswap /more-memory
+            sudo swapon /more-memory
+          fi
+      - run: |
+          blood pkg fetch
+          node tools/build.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
   installer:
-    if: github.event_name == 'workflow_dispatch'
-    permissions:
-      actions: read
-      contents: read
+    needs: site
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -30,10 +74,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          # Temporary installer verification with the platform-independent site from this repository.
-          name: desktop-mac-site
-          run-id: 53042327218
-          github-token: ${{ github.token }}
+          name: desktop-site
           path: dist
       - name: Build the companion
         run: |
@@ -115,3 +156,9 @@ jobs:
           foreach ($path in $data, $copies) {
             if ((Get-Content "$path\$name") -ne 'song') { throw "Lost song in $path" }
           }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Bloodline-Setup
+          path: out/desktop/Bloodline-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
