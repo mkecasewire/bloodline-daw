@@ -186,3 +186,11 @@ test "a moment that was marked in the video stays at its picture while the tempo
         assert r.m.song.project().markers[i + 1].beat == std.f64.round(r.m.song.project().markers[i + 1].beat)
     }
 }
+
+test "the page brings back the frame rate of a video" {
+    let h = open_surface(1280.0, 720.0, false)
+    let out = Vec.filled(200, 0.0f64)
+    assert !app_video_rate(h, 25.0) && app_video_put(h, std.bytes.of_str("Film.mp4"), 1000.0)
+    assert app_video_rate(h, 25.0) && app_video_strip(h, mut out) > 0 && out[4] == 25.0
+    assert app_video_rate(h, 24000.0 / 1001.0) && !app_video_rate(h, 26.0) && !app_video_rate(h, std.f64.NAN) && !app_video_rate(0, 25.0)
+}

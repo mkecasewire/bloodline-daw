@@ -51,9 +51,27 @@ export function fitWindow({ x, y, w }, h, page) {
   }
 }
 
+// How many videos keep their frame rate.
+const RATES = 50
+
+/** Keeps the frame rate of each video in this browser. `set` gives it to the app. The result hears the video and rate that show. */
+export function rememberRate(settings, set) {
+  let key = ''
+  return (now, fps) => {
+    const kept = settings.get('filmRates') ?? []
+    if (now !== key) {
+      key = now
+      const own = kept.find(([name]) => name === now)?.[1] ?? 24
+      if (now && own !== fps) set(own)
+    } else if (now && fps !== (kept.find(([name]) => name === now)?.[1] ?? 24)) {
+      settings.set('filmRates', [[now, fps], ...kept.filter(([name]) => name !== now)].slice(0, RATES))
+    }
+  }
+}
+
 /**
  * `app` has the functions for the video of the project: `read()` gives `{ name, size, at, place }` or null, `put(name,
- * size)`, `start(place)` and `sound(sample)` change it. `importSound(name, sample, place)` hands audio to the project
+ * size)`, `start(place)`, `sound(sample)` and `rate(fps)` change it. `importSound(name, sample, place)` hands audio to the project
  * and says whether the song had it already.
  */
 export function createFilm({ app, files, settings, enqueue, importSound, report, status, onDone, onFile = () => {}, shows = canShow, decode = extractAudio, makePlayer = createVideo }) {
@@ -70,6 +88,7 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
   let closed = settings.get(KEY)?.closed ?? ''
   let last = { position: 0, playing: false, at: 0 }
 
+  const rated = rememberRate(settings, (fps) => app.rate(fps))
   const keyOf = ({ name, size }) => `${name}/${size}`
   const remember = () => settings.set(KEY, { place, closed })
 
@@ -253,6 +272,8 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     /** The file of the video, once it is there, and where the song has it, in seconds. */
     file: () => file,
     at: () => film?.at ?? 0,
+    /** The frame rate that the app shows. */
+    rate: (fps) => rated(key, fps),
     /** The command: shows or hides the window, or asks for a video. */
     toggle() {
       if (!film) return choose()

@@ -1045,6 +1045,10 @@ const film = createFilm({
     put: (name, size) => changeVideo('app_video_put', name, size),
     start: (place) => changeVideo('app_video_start', place),
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
+    rate(fps) {
+      ui.exports.app_video_rate(ui.handle, fps)
+      ui.wake()
+    },
   },
   files: videos,
   onFile: () => ui.wake(),
@@ -1075,6 +1079,7 @@ function updatePictures() {
   const file = film.file()
   const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
   pictures(file, words)
+  if (words.length) film.rate(words[4])
   if (words.length && !songPlaying) film.follow({ position: words[5], fps: words[4], playing: false, at: performance.now() }, () => 0)
 }
 
