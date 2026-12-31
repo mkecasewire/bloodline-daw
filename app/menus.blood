@@ -111,6 +111,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .Lmms => if m.lmms is .Some(x) { draw_lmms(mut v, m, x) }
+        .Hydrogen => if m.hydrogen is .Some(x) { draw_hydrogen(mut v, m, x) }
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
@@ -178,6 +179,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Harmonies => harmony_panel(mut v, m)
         .Words => words_panel(mut v, m)
         .SwellBefore => swell_panel(mut v, m)
+        .TwoSongs => two_songs_panel(mut v, m)
         .PartOrder => order_panel(mut v, m)
         .FitLength => fit_panel(mut v, m)
         .Groove => groove_panel(mut v, m)

@@ -162,6 +162,7 @@ priv fn tell_device(mut out: Telling, a: session.Device, b: session.Device, of: 
     }
     if count > MOST_NAMED || a.params.len() != b.params.len() || moved.len() < count { out.push("$what has other settings${if count > 0 { ", $count of them" } else { "" }}.") }
     else if count > 0 { out.push("$what: ${std.text.join(moved, "; ")}.") }
+    if a.branch != b.branch { out.push(if b.branch == 0 { "$what is no longer in a branch of a Split." } else { "$what is now in branch ${b.branch} of a Split." }) }
     if a.plugin != b.plugin { out.push("$what has other settings.") }
     if a.samples != b.samples { out.push("$what plays other sounds.") }
     if a.key != b.key || a.key_before != b.key_before { out.push("$what follows another track.") }
@@ -259,6 +260,8 @@ priv fn tell_clips(mut out: Telling, then: session.Session, now: session.Session
     let at: Map<u32, u64> = Map.new()
     for i in 0..a.clips.len() { at.insert(a.clips[i].id, i) }
     let (new, gone, moved, other): (Map<u32, Changed>, Map<u32, Changed>, Map<u32, Changed>, Map<u32, Changed>) = (Map.new(), Map.new(), Map.new(), Map.new())
+    // Those that went to another track, by the track where they were.
+    let left: Map<u32, Changed> = Map.new()
     let here = Set.new<u32>()
     for y in b.clips {
         let _ = here.insert(y.id)
@@ -266,7 +269,10 @@ priv fn tell_clips(mut out: Telling, then: session.Session, now: session.Session
         let here_now = cover(.None, y.start, y.end(b.bpm))
         let .Some(i) = at.get_cloned(y.id) else { note_clip(mut new, y.track, "“${y.name}” at $place", here_now); continue }
         let x: view session.Clip = a.clips[i]
-        if x.track != y.track { note_clip(mut moved, y.track, "“${y.name}” from “${name_of_track(a, x.track)}” to $place", here_now) }
+        if x.track != y.track {
+            note_clip(mut moved, y.track, "“${y.name}” from “${name_of_track(a, x.track)}” to $place", here_now)
+            note_clip(mut left, x.track, "“${x.name}” at ${position_text_in(a, x.start)} to “${name_of_track(b, y.track)}”", cover(.None, x.start, x.end(a.bpm)))
+        }
         else if x.start != y.start { note_clip(mut moved, y.track, "“${y.name}” from ${position_text_in(a, x.start)} to $place", here_now) }
         let words = clip_words(then, now, x, y)
         if !words.is_empty() { note_clip(mut other, y.track, "“${y.name}” at $place (${std.text.join(words, ", ")})", here_now) }
@@ -277,6 +283,7 @@ priv fn tell_clips(mut out: Telling, then: session.Session, now: session.Session
         let known = a.tracks.view_of().any({ x => x.id == t.id })
         if known && new.get_view(t.id) is .Some(x) { out.at(t.id, x.place); out.push("New on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
         if known && gone.get_view(t.id) is .Some(x) { out.at(t.id, x.place); out.push("Deleted on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
+        if left.get_view(t.id) is .Some(x) { out.at(t.id, x.place); out.push("Moved away from “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
         if moved.get_view(t.id) is .Some(x) { out.at(t.id, x.place); out.push("Moved on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
         if other.get_view(t.id) is .Some(x) { out.at(t.id, x.place); out.push("Changed on “${t.name}”: ${amount(x.count, "clip", x.names)}.") }
     }

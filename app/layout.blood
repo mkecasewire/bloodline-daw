@@ -197,10 +197,10 @@ pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
     !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
-/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
+/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends, or a change that is shown there.
 pub fn Model.clamp_view(mut m: Model) {
     m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
-    m.left = std.f64.clamp(m.left, 0.0, m.end())
+    m.left = std.f64.clamp(m.left, 0.0, if m.change_place() is .Some((_, to)) { std.f64.max(m.end(), to) } else { m.end() })
     m.top = std.f64.clamp(m.top, 0.0, m.lowest())
     m.clamp_desk()
 }

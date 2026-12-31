@@ -33,6 +33,37 @@ test "six kinds of change are listed by track, and a click shows where without c
     assert r.m.song.save() == song && r.m.song.revision() == revision
 }
 
+test "a clip that went to another track is told on both, and the old track can be brought back with it" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    for id in [c.id for c in r.m.song.project().clips if c.track == b || c.start > 0.0] { let _ = r.m.song.delete_clips([id]) }
+    let saved = r.m.song.save()
+    r.m.song.move_clips([r.m.song.project().clips[0].id], 0.0, 1)
+    assert r.m.song.project().clips[0].track == b
+    r.compares(saved)
+    assert changes_listed(r) == "A\nMoved away from “A”: 1 clip: “loop” at 1.1.1 to “B”.\nB\nMoved on “B”: 1 clip: “loop” from “A” to 1.1.1."
+    r.m.on_changes(.Bring { track: a })
+    let old = session.Session.new()
+    assert (try { old.load(std.bytes.of_str(r.m.swap.json))?; true } catch { session.LoadError { .. } => false })
+    assert old.project().clips.len() == 1
+}
+
+test "the place of a clip that was deleted behind the end of the song stays in view" {
+    let r = Rig.new()
+    let last = r.m.song.add_clip(r.m.song.project().tracks[0].id, r.m.song.samples()[0].id, 200.0) ?? 0
+    let saved = r.m.song.save()
+    let _ = r.m.song.delete_clips([last])
+    r.compares(saved)
+    r.press_button("Deleted on “A”: 1 clip: “loop” at 51.1.1.")
+    r.redraw()
+    assert r.m.end() < 100.0 && r.m.x_of(200.0) >= 0.0 && r.m.x_of(200.0) < r.m.timeline_w() - DIFF_W
+    // Without the panel the song ends where it did.
+    r.press_button("Close")
+    r.redraw()
+    r.m.clamp_view()
+    assert r.m.left <= r.m.end()
+}
+
 test "the same version says that nothing changed" {
     let r = Rig.new()
     let saved = r.m.song.save()
