@@ -190,6 +190,9 @@ pub struct Project {
     /// See `chords.blood`.
     @std.Json(omit_empty)
     pub chords: Vec<SongChord> = []
+    /// See `lyrics.blood`.
+    @std.Json(omit_empty)
+    pub lyrics: Vec<LyricLine> = []
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -895,6 +898,7 @@ priv struct ProjectDelta {
     key: Option<Option<SongKey>> = .None
     chords: Option<Vec<SongChord>> = .None
     take_books: Option<Vec<TakeBook>> = .None
+    lyrics: Option<Vec<LyricLine>> = .None
     mixes: Option<Vec<Mix>> = .None
     mix_devices: Option<Vec<Device>> = .None
     last_mix: Option<Option<LastMix>> = .None
@@ -928,6 +932,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         key: diff_opt(a.key, b.key)
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
+        lyrics: diff_opt(a.lyrics, b.lyrics)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_opt(a.last_mix, b.last_mix)
@@ -961,6 +966,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.key, mut d.key)
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
+    swap_opt(mut p.lyrics, mut d.lyrics)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_opt(mut p.last_mix, mut d.last_mix)
@@ -1028,7 +1034,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     if d.take_books is .Some(xs) { for b in xs { settings += b.marks.len() } }
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
-    clips + cells + markers + chords + (settings + points) / 8
+    let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
+    clips + cells + markers + chords + lyrics + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {

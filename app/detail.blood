@@ -202,7 +202,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
             v.stack("wave", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                let h = mix(mix(mix(1, m.song.revision()), id.to_u64()), m.w.to_bits())
+                let h = mix(mix(mix(if m.lyrics.lane { 2 } else { 1 }, m.song.revision()), id.to_u64()), m.w.to_bits())
                 if v.begin_memo("wave", mix(h, m.marker.to_bits())) is .Some(memo) {
                     let body = v.style(ui.Style { bg: .Some(ClipInks.of(hue, false).body), clip_children: true })
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
@@ -324,6 +324,7 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
             if !named || beat < c.start || beat >= c.start + w / zoom { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor((beat - c.start) * zoom) + 4.0, 2.0, 60.0, 14.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
+        paint_lyrics(mut v, m, c, zoom, w, h)
     }
 }
 
