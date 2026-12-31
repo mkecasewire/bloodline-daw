@@ -205,9 +205,9 @@ test "one oversized track keeps the first 10000 clips and names the rest" {
 test "linked stretches share a recording only for the same sound and duration" {
     let first = session.Clip { id: 1, track: 2, sample: 3, name: "", start: 0.0, offset: 0.0, dur: 4.0, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: 60.0, link: .Some(7) }
     let copy = session.Clip { id: 4, start: 8.0, ..first.clone() }
-    let seen = Map.new<str, u32>()
-    assert stretched_source(mut seen, first, 2.0, 0.0, 0.0) == 1
-    assert stretched_source(mut seen, copy, 2.0, 0.0, 0.0) == 1
-    assert stretched_source(mut seen, copy, 3.0, 0.0, 0.0) == 4
-    assert stretched_source(mut seen, copy, 2.0, 0.1, 0.0) == 4
+    let seen = Map.new<str, Vec<Stretch>>()
+    assert stretched_source(mut seen, first, 2.0, 0.0, 0.0).clip == 1
+    assert stretched_source(mut seen, copy, 2.0, 0.0, 0.0).clip == 1
+    assert stretched_source(mut seen, copy, 3.0, 0.0, 0.0).clip == 4
+    assert stretched_source(mut seen, copy, 2.0, 0.1, 0.0).clip == 4
 }

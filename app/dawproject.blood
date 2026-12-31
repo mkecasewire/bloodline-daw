@@ -177,7 +177,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
     let end_beat = dawproject_end_beat(p)
     let duration_s = if end_beat > 0.0 { p.bpm.between(0.0, end_beat) } else { 0.0 }
     let audio: Vec<DawprojectExportAudio> = []
-    let stretches = Map.new<str, u32>()
+    let stretches = Map.new<str, Vec<dawproject.Stretch>>()
     let seen: Vec<u32> = []
     let renders: Vec<DawprojectExportRender> = []
     let blends = m.song.crossfades()
@@ -193,7 +193,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         if !stretched { seen.push(c.sample) }
         let dur_s = if c.tempo > 0.0 { p.bpm.between(c.start, c.start + c.dur * c.tempo / 60.0) } else { c.dur }
         let (early, late) = if stretched { outside(blends, c.id) } else { (0.0f64, 0.0f64) }
-        if stretched && dawproject.stretched_source(mut stretches, c, dur_s, early, late) != c.id { continue }
+        if stretched && dawproject.stretched_source(mut stretches, c, dur_s, early, late).clip != c.id { continue }
         let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
@@ -766,7 +766,7 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
     }
 
     let blends = song.crossfades()
-    let stretches = Map.new<str, u32>()
+    let stretches = Map.new<str, Vec<dawproject.Stretch>>()
     let recordings = Map.new<u32, u32>()
     let sounds: Vec<u32> = []
     for c in p.clips {
@@ -793,13 +793,14 @@ priv fn session_to_dawproject(song: session.Session, mut lost: DawprojectLost) -
                 let source = dawproject.stretched_source(mut stretches, c, dur_s, early, late)
                 if c.link is .Some(link) {
                     if recordings.get_cloned(link) is .Some(id) {
-                        if id != source { lost.links += 1 }
-                    } else { let _ = recordings.insert(link, source) }
+                        if id != source.clip { lost.links += 1 }
+                    } else { let _ = recordings.insert(link, source.clip) }
                 }
                 tracks[idx].audio_clips.push(dawproject.AudioClip {
-                    name: c.name.clone(), file: "audio/clip-$source.wav", start: c.start, offset: early, dur: dur_s, early, late, link: source
+                    name: c.name.clone(), file: "audio/clip-${source.clip}.wav", start: c.start, offset: source.early, dur: source.seconds
+                    early: source.early, late: source.late, link: source.clip
                     gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
-                    sample_rate: rate, channels: 2u32, file_dur: early + dur_s + late, mute: c.mute.is_some()
+                    sample_rate: rate, channels: 2u32, file_dur: source.early + source.seconds + source.late, mute: c.mute.is_some()
                 })
             } else {
                 let file_dur = if song.sample(c.sample) is .Some(s) && s.rate > 0.0 { s.frames.to_f64() / s.rate } else { c.dur }

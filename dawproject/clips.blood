@@ -593,12 +593,31 @@ priv fn join_crossfades(mut r: Reader, track: u64) {
     r.project.tracks[track].audio_clips = clips
 }
 
-/// Which clip supplies the recording for this stretch, both in the file list and in the XML. A crossfade can need sound
-/// beyond the clip, and two copies played at different tempos need different recordings.
-pub fn stretched_source(mut seen: Map<str, u32>, c: session.Clip, seconds: f64, early: f64, late: f64) -> u32 {
-    let .Some(link) = c.link else { return c.id }
-    let key = "$link ${c.sample} ${c.offset} ${c.dur} ${c.tempo} ${c.pitch} ${c.stretch_mode} $seconds $early $late"
-    if seen.get_cloned(key) is .Some(id) { return id }
-    let _ = seen.insert(key, c.id)
-    c.id
+/// The recording made for a stretched clip: which clip it is made from, how long that lasts in the song, and what a crossfade
+/// needs before and after it, in seconds.
+@derive(Copy)
+pub struct Stretch {
+    pub clip: u32
+    pub seconds: f64
+    pub early: f64
+    pub late: f64
+    offset: f64
+    dur: f64
+}
+
+/// The recording for this stretch, both in the file list and in the XML: that of an earlier copy if it sounds the same. The
+/// same length comes out a little different from another beat, so all copies take the length of the first. A crossfade can need
+/// sound beyond the clip, and two copies played at different tempos need different recordings.
+pub fn stretched_source(mut seen: Map<str, Vec<Stretch>>, c: session.Clip, seconds: f64, early: f64, late: f64) -> Stretch {
+    let own = Stretch { clip: c.id, seconds, early, late, offset: c.offset, dur: c.dur }
+    let .Some(link) = c.link else { return own }
+    let key = "$link ${c.sample} ${c.tempo} ${c.pitch} ${c.stretch_mode}"
+    if seen.get_view(key) is .Some(xs) {
+        for x in xs {
+            if (x.seconds - seconds).abs() < SAME && (x.early - early).abs() < SAME && (x.late - late).abs() < SAME
+                && (x.offset - c.offset).abs() < SAME && (x.dur - c.dur).abs() < SAME { return x }
+        }
+    }
+    seen.push_entry(key, own)
+    own
 }
