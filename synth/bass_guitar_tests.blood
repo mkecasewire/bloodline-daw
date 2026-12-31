@@ -166,3 +166,52 @@ test "bass guitar plays chords, key switches, multiple rates and block sizes cle
         }
     }
 }
+
+test "bass guitar review: striking a released key attacks again and muted releases end" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert i.note_on(28, 0.25)
+    let _ = bg_test_render(mut i, 2048)
+    i.note_off(28)
+    let _ = bg_test_render(mut i, 2880)
+    assert i.set(catalog.BG_PLAY, 2.0) && i.note_on(28, 1.0)
+    let (attack, _) = bg_test_render(mut i, 1024)
+    assert bg_test_rms(attack) > 0.08
+    assert i.set(catalog.BG_LEVEL, 0.0)
+    i.note_off(28)
+    let _ = bg_test_render(mut i, 24000)
+    assert !i.active() && i.set(catalog.BG_LEVEL, 80.0)
+    assert peak(play(mut i, [], 128)) == 0.0
+}
+
+test "bass guitar review: hammer on a ringing E string and let a stolen voice fade" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert i.note_on(28, 0.8)
+    let _ = bg_test_render(mut i, 3000)
+    assert i.note_on(30, 0.8) && i.voices() == 1
+    i.note_off(28)
+    let (hammer, _) = bg_test_render(mut i, 12000)
+    assert (bg_test_pitch_hz(hammer[2000..], 48000.0) - hertz(30.0)).abs() < 0.3
+    let chord = make(BASSGUITAR, 48000.0)
+    for k in 36..52u32 { assert chord.note_on(k, 0.8) }
+    assert chord.voices() == 16
+    let _ = bg_test_render(mut chord, 32)
+    assert chord.note_on(52, 0.8) && chord.voices() == 16
+    assert chord.bass_guitars[0].voices_arr.any({ v => v.active && v.fading })
+    assert chord.set(catalog.BG_LEVEL, 0.0)
+    let _ = bg_test_render(mut chord, 256)
+    assert !chord.bass_guitars[0].voices_arr.any({ v => v.active && v.fading })
+}
+
+test "bass guitar review: restored switches and per-key bends follow the right holder" {
+    let i = make(BASSGUITAR, 48000.0)
+    assert !i.has_styles() && !i.is_switch(14)
+    assert i.set(catalog.BG_PLAY, 5.0) && i.has_styles()
+    assert i.is_switch(12) && i.is_switch(15) && !i.is_switch(16)
+    i.switch_to(14)
+    assert !i.active() && i.note_on(45, 0.8)
+    assert i.bass_guitars[0].voices_arr[0].trans_left == 240
+    assert i.touch(45, true, Finger { bend: -3.0 })
+    assert i.touch(45, false, Finger { bend: 2.0 })
+    let (bent, _) = bg_test_render(mut i, 10000)
+    assert (bg_test_pitch_hz(bent[2000..], 48000.0) - hertz(47.0)).abs() < 0.3
+}

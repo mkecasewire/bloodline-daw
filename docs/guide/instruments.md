@@ -144,7 +144,9 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
 - **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses.
 - **Bass guitar** models four or five strings played with **Fingers**, **Pick**, **Slap**, **Pop**, **Auto slap** or
   **Key switches**. Move **Pickup** and **Tone**, pick **Flatwound** or **Roundwound** strings, adjust **Age** and **Palm mute**,
-  and choose **Hammer-on** or **Slide** when notes overlap on the same string.
+  and choose **Hammer-on** or **Slide** when notes overlap on the same string. **Suggested frets** shows
+  one way to play the notes you hear, starting near the fifth fret. The player follows your previous notes
+  and may choose a different string. In **Key switches**, MIDI notes 12 to 15 choose fingers, pick, slap and pop.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Try the sound with the keys below

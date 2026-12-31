@@ -760,13 +760,16 @@ pub fn Instrument.set_pad_borders(mut i: Instrument, words: [f64]) {
 }
 
 /// Whether keys choose playing styles.
-pub fn Instrument.has_styles(i: Instrument) -> bool { i.sampled.any({ s => s.style.is_some() }) }
+pub fn Instrument.has_styles(i: Instrument) -> bool { i.bass_guitars.any({ b => b.has_styles() }) || i.sampled.any({ s => s.style.is_some() }) }
 
-/// Whether a key chooses a playing style of a sampled instrument.
-pub fn Instrument.is_switch(i: Instrument, pitch: u32) -> bool { i.sampled.any({ s => s.is_switch(pitch) }) }
+/// Whether a key chooses a playing style.
+pub fn Instrument.is_switch(i: Instrument, pitch: u32) -> bool { i.bass_guitars.any({ b => b.is_switch(pitch) }) || i.sampled.any({ s => s.is_switch(pitch) }) }
 
 /// Chooses the playing style of a key without playing it.
-pub fn Instrument.switch_to(mut i: Instrument, pitch: u32) { for s in mut i.sampled { s.switch_to(pitch) } }
+pub fn Instrument.switch_to(mut i: Instrument, pitch: u32) {
+    for b in mut i.bass_guitars { b.switch_to(pitch) }
+    for s in mut i.sampled { s.switch_to(pitch) }
+}
 
 /// The recording that a voice of a sampled instrument reads, for `voice` below `SAMPLED_SLOTS`.
 pub fn Instrument.recording_of(i: Instrument, voice: u64) -> Option<u64> {

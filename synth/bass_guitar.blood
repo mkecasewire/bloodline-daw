@@ -65,6 +65,9 @@ priv struct BgVoice {
     cur_place: f64 = 40.0
     slide_rate: f64 = 0.0
     bend: f64 = 0.0
+    finger: f64 = 0.0
+    shine: strings.Shine = strings.Shine.new()
+    played: u64 = 0
     age: u64 = 0
     fade: f64 = 1.0
     fade_step: f64 = 0.0
@@ -138,7 +141,8 @@ pub struct BassGuitar {
 /// Builds a new `BassGuitar` at `rate` Hz with default settings.
 pub fn BassGuitar.new(rate: f64) -> BassGuitar {
     let vs: Vec<BgVoice> = []
-    for _ in 0..BG_VOICES { vs.push(new_bg_voice(rate)) }
+    // Spare slots let the previous voices finish their five-millisecond fade.
+    for _ in 0..BG_VOICES * 2 { vs.push(new_bg_voice(rate)) }
     BassGuitar { rate, voices_arr: move vs }
 }
 
@@ -191,7 +195,7 @@ pub fn BassGuitar.last_position(b: BassGuitar) -> (u32, u32) {
 
 /// Chooses the best `(string_index, fret)` for `pitch` keeping the hand close to `(hand_string, hand_fret)`.
 /// `occupied` is a bitmask of strings that currently have a held note; unoccupied strings are preferred for chords.
-priv fn bg_choose_string(pitch: u32, five_strings: bool, hand_string: u32, hand_fret: u32, occupied: u32) -> (u32, u32) {
+pub fn bg_choose_string(pitch: u32, five_strings: bool, hand_string: u32, hand_fret: u32, occupied: u32) -> (u32, u32) {
     let first: u32 = if five_strings { 0 } else { 1 }
     let best_s = first
     let best_f: u32 = if pitch >= BG_OPEN_5[first] { pitch - BG_OPEN_5[first] } else { 0 }
@@ -365,14 +369,36 @@ pub fn BassGuitar.tune_written(mut b: BassGuitar, semitones: f64) {
     }
 }
 
+fn BassGuitar.holds(b: BassGuitar, pitch: u32, live: bool) -> bool {
+    b.voices_arr.any({ v => v.active && v.held && v.live == live && v.pitch == pitch })
+}
+
+fn BassGuitar.touch(mut b: BassGuitar, pitch: u32, bend: f64, pressure: f64) {
+    for v in mut b.voices_arr {
+        if !v.active || !v.held || v.pitch != pitch { continue }
+        v.finger = bend
+        v.shine.set(pressure, 440.0 * std.f64.exp2((v.target_place + bend - 69.0) / 12.0), b.rate)
+    }
+}
+
+fn BassGuitar.has_styles(b: BassGuitar) -> bool { b.play_mode == 5 }
+
+fn BassGuitar.is_switch(b: BassGuitar, pitch: u32) -> bool {
+    b.has_styles() && pitch >= BG_KS_FINGERS && pitch <= BG_KS_POP
+}
+
+fn BassGuitar.switch_to(mut b: BassGuitar, pitch: u32) {
+    if b.is_switch(pitch) { b.ks_style = pitch - BG_KS_FINGERS }
+}
+
 /// Starts or legatos `pitch` at tuned position `place` with `velocity` (`0..1`).
 pub fn BassGuitar.press(mut b: BassGuitar, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !std.f64.is_finite(place) { return false }
     if velocity == 0.0 { return true }
 
     // Key switches in Play mode 5 change the active technique silently.
-    if b.play_mode == 5 && pitch >= BG_KS_FINGERS && pitch <= BG_KS_POP {
-        b.ks_style = pitch - BG_KS_FINGERS
+    if b.is_switch(pitch) {
+        b.switch_to(pitch)
         return true
     }
 
@@ -394,57 +420,52 @@ pub fn BassGuitar.press(mut b: BassGuitar, pitch: u32, place: f64, velocity: f64
         b.hand_string = s_idx
     }
 
-    // Reuse an active voice on the exact same pitch so a live press never creates an out-of-phase duplicate.
+    // A hand and the song may share one held key. A released note needs a fresh attack.
     for v in mut b.voices_arr {
-        if v.active && !v.fading && v.pitch == pitch {
-            v.held = true
+        if !v.active || !v.held || v.fading || v.pitch != pitch { continue }
+        if v.live != live {
             v.live = live
             v.bend = if live { p.bend_live } else { p.bend_written }
-            v.target_place = place
-            v.age = b.next_age
-            b.next_age += 1
+            b.last_string = v.string_idx
+            b.last_fret = v.fret
             return true
         }
+        v.held = false
+        v.fading = true
     }
 
-    // In Slide mode, overlapping notes on the same string glide smoothly on the existing voice without clicking.
-    if p.slide_mode {
-        for v in mut b.voices_arr {
-            if v.active && v.held && !v.fading && v.string_idx == s_idx && v.pitch != pitch {
-                v.pitch = pitch
-                v.fret = fret
-                v.live = live
-                v.bend = if live { p.bend_live } else { p.bend_written }
-                let diff = place - v.cur_place
-                v.target_place = place
-                v.slide_rate = diff / std.num.max(p.slide_s * p.rate, 1.0)
-                if p.noise > 0.0 {
-                    v.noise_left = std.f64.round(0.010 * p.rate).to_u64()
-                    v.noise_amp = p.noise * 0.045 * velocity * std.f64.sqrt(p.rate / 48_000.0)
-                }
-                v.age = b.next_age
-                b.next_age += 1
-                return true
-            }
-        }
-    }
-
-    // Find a free slot or steal the quietest voice.
-    let slot = BG_VOICES
-    let steal_idx = 0u64
-    let steal_score = 1.0e30
+    // A hammer-on shortens a string that is already ringing. Notes struck together
+    // in the first few milliseconds are a chord, even when it exceeds the string count.
+    let previous: Option<u64> = .None
     for i in 0..b.voices_arr.len() {
-        if !b.voices_arr[i].active {
-            slot = i
-            break
-        }
-        if b.voices_arr[i].level < steal_score {
-            steal_score = b.voices_arr[i].level
-            steal_idx = i
-        }
+        let v: view BgVoice = b.voices_arr[i]
+        if !v.active || !v.held || v.fading || v.live != live || v.string_idx != s_idx { continue }
+        if previous is .Some(other) && b.voices_arr[other].age > v.age { continue }
+        previous = .Some(i)
     }
-    if slot == BG_VOICES { slot = steal_idx }
+    if previous is .Some(i) && (p.slide_mode || b.voices_arr[i].played.to_f64() >= 0.003 * p.rate) {
+        let time = if p.slide_mode { p.slide_s } else { 0.006 }
+        b.voices_arr[i].pitch = pitch
+        b.voices_arr[i].fret = fret
+        b.voices_arr[i].target_place = place
+        b.voices_arr[i].slide_rate = (place - b.voices_arr[i].cur_place) / (time * p.rate)
+        b.voices_arr[i].finger = 0.0
+        if p.noise > 0.0 {
+            b.voices_arr[i].noise_left = std.f64.round(0.010 * p.rate).to_u64()
+            b.voices_arr[i].noise_amp = p.noise * 0.045 * velocity * std.f64.sqrt(p.rate / 48_000.0)
+        }
+        b.voices_arr[i].age = b.next_age
+        b.next_age += 1
+        return true
+    }
 
+    // Never overwrite a sounding string. If every spare slot is already fading,
+    // leave this attack out instead of discontinuously cutting a voice.
+    let .Some(slot) = b.voices_arr.find_index({ v => !v.active }) else { return true }
+    if b.voices() >= BG_VOICES && b.quietest() is .Some((old, _)) { b.fade_voice(old) }
+    b.voices_arr[slot].played = 0
+    b.voices_arr[slot].finger = 0.0
+    b.voices_arr[slot].shine = strings.Shine.new()
     b.voices_arr[slot].active = true
     b.voices_arr[slot].held = true
     b.voices_arr[slot].live = live
@@ -470,7 +491,7 @@ pub fn BassGuitar.press(mut b: BassGuitar, pitch: u32, place: f64, velocity: f64
 pub fn BassGuitar.hold_as(mut b: BassGuitar, pitch: u32, live: bool) {
     let bend = if live { b.bend_live } else { b.bend_written }
     for v in mut b.voices_arr {
-        if v.active && v.pitch == pitch && v.live != live {
+        if v.active && v.held && v.pitch == pitch && v.live != live {
             v.live = live
             v.bend = bend
         }
@@ -517,7 +538,7 @@ pub fn BassGuitar.active(b: BassGuitar) -> bool {
 pub fn BassGuitar.voices(b: BassGuitar) -> u64 {
     let n = 0u64
     for v in b.voices_arr {
-        if v.active { n += 1 }
+        if v.active && !v.fading { n += 1 }
     }
     n
 }
@@ -575,7 +596,6 @@ priv fn bg_read_frac(v: BgVoice, back: f64) -> f64 {
 pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
     let gain = b.level * 0.65
-    if gain <= 0.0 { return true }
     let rate = b.rate
     let env_track = std.f64.exp(-1.0 / (0.04 * rate))
     let trans_a = 1.0 - std.f64.exp(-BG_TAU * 4200.0 / rate)
@@ -583,6 +603,7 @@ pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -
     for v in mut b.voices_arr {
         if !v.active { continue }
         let cap = v.cap
+        v.played += left.len()
 
         for i in 0..left.len() {
             if !v.active { break }
@@ -599,7 +620,7 @@ pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -
                 }
             }
 
-            let cur_hz = 440.0 * std.f64.pow(2.0, (v.cur_place + v.bend - 69.0) / 12.0)
+            let cur_hz = 440.0 * std.f64.pow(2.0, (v.cur_place + v.bend + v.finger - 69.0) / 12.0)
             let cur_period = std.num.clamp(rate / std.num.clamp(cur_hz, 12.0, 0.42 * rate), 4.0, (cap - 8).to_f64())
 
             // Symmetric 5-tap loop filter centered around exact `cur_period`.
@@ -645,7 +666,7 @@ pub fn BassGuitar.render(mut b: BassGuitar, mut left: [f32], mut right: [f32]) -
 
             // Passive bass tone low-pass filter.
             v.tone_lp += v.tone_a * (out - v.tone_lp)
-            out = v.tone_lp
+            out = v.shine.next(v.tone_lp)
 
             // Voice-stealing / shedding fade-out (5 ms).
             if v.fading {

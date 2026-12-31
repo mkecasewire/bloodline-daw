@@ -329,6 +329,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 fm_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.SIX {
                 six_strip(mut v, m, m.heard(x.to_owned()))
+            } else if x.kind == catalog.BASSGUITAR {
+                bass_guitar_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.ACID {
                 bass_strip(mut v, m, d)
             } else if x.kind == catalog.BLOODSYNTH {
