@@ -1,0 +1,184 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_struck.blood, _keys, _bars and _expression).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// Offered by the instrument.
+const KEYS_BUILT: bool = true
+
+/// The most tones of one note. A grand piano starts up to 117.
+priv const KEYS_TONES: u64 = 120
+priv const KEYS_CONTACTS: u64 = 2
+/// A key that was let go is over when the damper has taken 100 dB.
+priv const KEYS_SILENT: f64 = 0.00001
+
+/// Brings the home key at a velocity of 0.8 near a peak of -12 dBFS.
+priv const KEYS_LEVELS: [f64; 20] = [
+    0.74, 0.81, 0.68, 0.64, 0.75, 0.74, 0.84, 0.86, 0.96, 0.84
+    0.76, 0.69, 0.82, 0.74, 0.69, 0.72, 0.78, 0.72, 0.67, 0.78
+]
+
+priv struct KeysTone {
+    tone: Tone = Tone {}
+    // Of the case or the soundboard, which the pitch wheel leaves alone.
+    still: bool = false
+}
+
+@derive(Copy)
+priv struct KeysVoice {
+    sound: u64 = 0
+    on: bool = false
+    // Living tones and contacts are at the front of their part of the banks.
+    tones: u64 = 0
+    contacts: u64 = 0
+    left: Pickup = Pickup {}
+    right: Pickup = Pickup {}
+    drive: f32 = 1.0
+    gain: f64 = 0.0
+    // Seconds until the damper has taken a factor of e, then what that is in each frame.
+    release: f64 = 0.04
+    damp: f64 = 1.0
+    damper: f64 = 1.0
+    // Frames until the damper falls. The key going up makes it 0.
+    until: u64 = 0
+    ratio: f64 = 1.0
+    // Tremolo: its place from 0 to 1, turns in a second, and how much it moves the level and the place.
+    phase: f64 = 0.0
+    pan_rate: f64 = 0.0
+    tremolo: f64 = 0.0
+    swing: f64 = 0.0
+    seed: u64 = 0
+}
+
+/// Keys and mallets, sounds 0 to 19.
+struct Keys {
+    rate: f64
+    // The note that is being started, and its slot.
+    now: KeysVoice
+    slot: u64
+    voices: Vec<KeysVoice>
+    tones: Vec<KeysTone>
+    contacts: Vec<Contact>
+}
+
+/// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
+fn Keys.new(rate: f64) -> Keys {
+    let tones: Vec<KeysTone> = Vec.with_capacity(SLOTS * KEYS_TONES)
+    for _ in 0..SLOTS * KEYS_TONES { tones.push(KeysTone {}) }
+    let contacts: Vec<Contact> = Vec.with_capacity(SLOTS * KEYS_CONTACTS)
+    for _ in 0..SLOTS * KEYS_CONTACTS { contacts.push(Contact {}) }
+    Keys { rate, now: KeysVoice {}, slot: 0, voices: Vec.filled(SLOTS, KeysVoice {}), tones: move tones, contacts: move contacts }
+}
+
+/// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
+fn Keys.start(mut g: Keys, slot: u64, s: Stroke) {
+    let strike = Strike.new(s)
+    // All notes of a sound share one rotor, which starts with the first of them.
+    let phase = 0.0f64
+    for v in g.voices { if v.on && v.sound == s.sound { phase = v.phase; break } }
+    g.slot = slot
+    g.now = KeysVoice { sound: s.sound, on: true, phase, seed: s.seed, until: std.u64.MAX }
+    g.strike(mut strike, s.sound)
+    let release = if s.short() { std.num.min(g.now.release, 0.036) } else { g.now.release }
+    g.now.damp = fall(release * strike.decay, g.rate)
+    if strike.short is .Some(seconds) { g.now.until = (seconds * g.rate).to_u64() }
+    g.now.drive = strike.drive.to_f32()
+    // Leaves room for the louder side of a tremolo.
+    let loud = s.velocity * s.velocity * s.velocity
+    g.now.gain = KEYS_LEVELS[s.sound] * s.velocity / (1.0 + if g.now.swing > 0.0 { (g.now.swing + 0.002) * loud } else { 0.0 })
+    g.voices[slot] = g.now
+}
+
+/// A tone that follows the key.
+fn Keys.mode(mut g: Keys, s: Strike, hz: f64, level: f64, tau: f64, rise: f64, pan: f64, phase: f64) {
+    g.add_tone(s, hz, level, tau, rise, pan, phase, false)
+}
+
+/// A tone of the case or the soundboard, the same for every key.
+fn Keys.still(mut g: Keys, s: Strike, hz: f64, level: f64, tau: f64, rise: f64, pan: f64, phase: f64) {
+    g.add_tone(s, hz, level, tau, rise, pan, phase, true)
+}
+
+priv fn Keys.add_tone(mut g: Keys, s: Strike, hz: f64, level: f64, tau: f64, rise: f64, pan: f64, phase: f64, still: bool) {
+    if g.now.tones == KEYS_TONES { return }
+    let .Some(tone) = move Tone.new(hz, level, tau, rise * s.attack, pan, phase, g.rate) else { return }
+    g.tones[g.slot * KEYS_TONES + g.now.tones] = KeysTone { tone: move tone, still }
+    g.now.tones += 1
+}
+
+fn Keys.contact(mut g: Keys, s: Strike, hz: f64, gain: f64, rise: f64, tau: f64, pan: f64) {
+    if g.now.contacts == KEYS_CONTACTS { return }
+    let seed = audio.hash_event_seed(g.now.seed, 1, g.now.contacts.to_u32())
+    // The filter of the original peaks at its Q of 0.84.
+    g.contacts[g.slot * KEYS_CONTACTS + g.now.contacts] = Contact.new(s, hz, 0.84 * gain, rise, tau, pan, seed, g.rate)
+    g.now.contacts += 1
+}
+
+/// The key goes up. A sound that rings by itself may go on.
+fn Keys.release(mut g: Keys, slot: u64) { g.voices[slot].until = 0 }
+
+/// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds. The number of frames depends on
+/// the computer: count your own frames for anything that changes slowly. `ratio` is the pitch wheel, 1 at rest.
+fn Keys.render(mut g: Keys, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
+    let v = g.voices[slot]
+    let count = left.len()
+    let dry_l = [0.0f64; 32]
+    let dry_r = [0.0f64; 32]
+    let base = slot * KEYS_TONES
+    if ratio != v.ratio {
+        for k in base..base + v.tones { if !g.tones[k].still { g.tones[k].tone.tune(ratio) } }
+        v.ratio = ratio
+    }
+    let k = 0u64
+    while k < v.tones {
+        keys_ring(mut g.tones[base + k].tone, mut dry_l[0..count], mut dry_r[0..count])
+        if g.tones[base + k].tone.over() {
+            v.tones -= 1
+            g.tones.swap(base + k, base + v.tones)
+        } else { k += 1 }
+    }
+    let first = slot * KEYS_CONTACTS
+    k = 0
+    while k < v.contacts {
+        for i in 0..count {
+            let x = g.contacts[first + k].next()
+            dry_l[i] += x * g.contacts[first + k].left
+            dry_r[i] += x * g.contacts[first + k].right
+        }
+        if g.contacts[first + k].over() {
+            v.contacts -= 1
+            g.contacts.swap(first + k, first + v.contacts)
+        } else { k += 1 }
+    }
+    let turn = v.pan_rate / g.rate
+    for i in 0..count {
+        if v.until == 0 { v.damper *= v.damp } else { v.until -= 1 }
+        let m = if v.pan_rate > 0.0 { audio.fast_sin01(v.phase.to_f32()).to_f64() } else { 0.0 }
+        let level = v.gain * v.damper * (1.0 - (1.0 - m) * v.tremolo)
+        left[i] += v.left.next(dry_l[i].to_f32(), v.drive) * (level * (1.0 - m * v.swing)).to_f32()
+        right[i] += v.right.next(dry_r[i].to_f32(), v.drive) * (level * (1.0 + m * v.swing)).to_f32()
+        v.phase += turn
+        if v.phase >= 1.0 { v.phase -= 1.0 }
+    }
+    v.on = v.damper > KEYS_SILENT && v.tones + v.contacts > 0
+    g.voices[slot] = v
+    v.on
+}
+
+/// `Tone.next` for a whole piece, which a compiler can keep in registers.
+priv fn keys_ring(mut t: Tone, mut left: [f64], mut right: [f64]) {
+    let (x, y, c, s, l, r) = (t.x, t.y, t.c, t.s, t.left, t.right)
+    let attack = t.attack
+    let rise = t.rise
+    for i in 0..left.len() {
+        let v = y * (1.0 - attack)
+        left[i] += v * l
+        right[i] += v * r
+        let next = x * c - y * s
+        y = x * s + y * c
+        x = next
+        if attack > 0.0000001 { attack *= rise }
+    }
+    t.x = x
+    t.y = y
+    t.attack = attack
+}

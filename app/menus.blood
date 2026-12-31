@@ -152,6 +152,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
         }
         .Export => draw_export(mut v, m)
+        .Drum { menu } => drum_menu(mut v, m, menu)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)

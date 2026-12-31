@@ -1,0 +1,152 @@
+/// Bloodsynth: 90 calculated instruments, adapted from https://github.com/LordEmonad/bloodsynth at commit 6c83175.
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. The whole licence is in bloodsynth/LICENSE.
+///
+/// Keep the numbers of the settings and the order of the sounds: they are saved in songs.
+namespace catalog
+
+/// Which of `BLOODSYNTH_SOUNDS` plays.
+pub const BLOODSYNTH_SOUND: u32 = 0
+/// Shorter decay and release.
+pub const BLOODSYNTH_TIGHT: u32 = 1
+/// More high harmonics.
+pub const BLOODSYNTH_BRIGHT: u32 = 2
+/// Fewer high harmonics and a softer touch.
+pub const BLOODSYNTH_WARM: u32 = 3
+/// Saturation, or breath and bow noise.
+pub const BLOODSYNTH_GRIT: u32 = 4
+/// Force of the attack.
+pub const BLOODSYNTH_PUNCH: u32 = 5
+/// How the notes are played: natural, short, accent or soft.
+pub const BLOODSYNTH_ARTICULATION: u32 = 6
+/// How much the strength of a note changes its tone.
+pub const BLOODSYNTH_DYNAMICS: u32 = 7
+/// Four variations in turn for repeated notes.
+pub const BLOODSYNTH_ROUND_ROBIN: u32 = 8
+/// Output level.
+pub const BLOODSYNTH_LEVEL: u32 = 9
+
+/// The controls in saved order.
+pub const BLOODSYNTH_PARAMS: [Param; 10] = [
+    Param { name: "Sound", unit: "", min: 0.0, max: 89.0, default: 0.0, whole: true }
+    Param { name: "Tight", unit: "", min: 0.0, max: 1.0, default: 0.6 }
+    Param { name: "Bright", unit: "", min: 0.0, max: 1.0, default: 0.6 }
+    Param { name: "Warm", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+    Param { name: "Grit", unit: "", min: 0.0, max: 1.0, default: 0.2 }
+    Param { name: "Punch", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+    Param { name: "Articulation", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true }
+    Param { name: "Dynamics", unit: "", min: 0.0, max: 1.0, default: 0.65 }
+    Param { name: "Round robin", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 }
+]
+
+/// The ways to play, in saved order.
+pub const BLOODSYNTH_ARTICULATIONS: [str; 4] = ["Natural", "Short", "Accent", "Soft"]
+
+/// Ten sounds each, in the order of `BLOODSYNTH_SOUNDS`.
+pub const BLOODSYNTH_FAMILIES: [str; 9] = ["Keys", "Mallets", "Percussion", "Strings", "Winds", "Brass and voices", "Bass", "Leads", "Pads"]
+
+/// A sound, and the key where it is at home.
+pub struct BloodsynthSound { pub name: str, pub key: u32 }
+
+/// All sounds in saved order.
+pub const BLOODSYNTH_SOUNDS: [BloodsynthSound; 90] = [
+    // Keys
+    BloodsynthSound { name: "Concert grand", key: 60 }
+    BloodsynthSound { name: "Felt upright", key: 60 }
+    BloodsynthSound { name: "Harpsichord", key: 60 }
+    BloodsynthSound { name: "Clavinet", key: 60 }
+    BloodsynthSound { name: "Tine piano", key: 60 }
+    BloodsynthSound { name: "Reed piano", key: 60 }
+    BloodsynthSound { name: "Celesta", key: 72 }
+    BloodsynthSound { name: "Tonewheel", key: 60 }
+    BloodsynthSound { name: "Pipe organ", key: 60 }
+    BloodsynthSound { name: "Harmonium", key: 60 }
+    // Mallets
+    BloodsynthSound { name: "Marimba", key: 60 }
+    BloodsynthSound { name: "Xylophone", key: 60 }
+    BloodsynthSound { name: "Vibraphone", key: 60 }
+    BloodsynthSound { name: "Glockenspiel", key: 72 }
+    BloodsynthSound { name: "Kalimba", key: 72 }
+    BloodsynthSound { name: "Steel pan", key: 60 }
+    BloodsynthSound { name: "Handpan", key: 60 }
+    BloodsynthSound { name: "Cathedral bell", key: 48 }
+    BloodsynthSound { name: "Tubular bells", key: 60 }
+    BloodsynthSound { name: "Singing bowl", key: 60 }
+    // Percussion
+    BloodsynthSound { name: "Studio kick", key: 57 }
+    BloodsynthSound { name: "Wire snare", key: 57 }
+    BloodsynthSound { name: "Floor tom", key: 57 }
+    BloodsynthSound { name: "Taiko", key: 57 }
+    BloodsynthSound { name: "Tabla", key: 57 }
+    BloodsynthSound { name: "Djembe", key: 57 }
+    BloodsynthSound { name: "Conga", key: 57 }
+    BloodsynthSound { name: "Seed shaker", key: 57 }
+    BloodsynthSound { name: "Ride cymbal", key: 57 }
+    BloodsynthSound { name: "Crash cymbal", key: 57 }
+    // Strings
+    BloodsynthSound { name: "Violin", key: 67 }
+    BloodsynthSound { name: "Viola", key: 60 }
+    BloodsynthSound { name: "Cello", key: 48 }
+    BloodsynthSound { name: "Double bass", key: 38 }
+    BloodsynthSound { name: "Pizzicato", key: 60 }
+    BloodsynthSound { name: "Nylon guitar", key: 60 }
+    BloodsynthSound { name: "Steel string", key: 60 }
+    BloodsynthSound { name: "Mandolin", key: 67 }
+    BloodsynthSound { name: "Concert harp", key: 60 }
+    BloodsynthSound { name: "Koto", key: 60 }
+    // Winds
+    BloodsynthSound { name: "Concert flute", key: 72 }
+    BloodsynthSound { name: "Alto flute", key: 67 }
+    BloodsynthSound { name: "Pan pipes", key: 67 }
+    BloodsynthSound { name: "Shakuhachi", key: 60 }
+    BloodsynthSound { name: "Recorder", key: 72 }
+    BloodsynthSound { name: "Clarinet", key: 60 }
+    BloodsynthSound { name: "Bass clarinet", key: 48 }
+    BloodsynthSound { name: "Oboe", key: 67 }
+    BloodsynthSound { name: "Bassoon", key: 48 }
+    BloodsynthSound { name: "Tenor sax", key: 60 }
+    // Brass and voices
+    BloodsynthSound { name: "Trumpet", key: 67 }
+    BloodsynthSound { name: "Cup mute", key: 67 }
+    BloodsynthSound { name: "Flugelhorn", key: 60 }
+    BloodsynthSound { name: "French horn", key: 60 }
+    BloodsynthSound { name: "Trombone", key: 48 }
+    BloodsynthSound { name: "Tuba", key: 38 }
+    BloodsynthSound { name: "Soprano", key: 72 }
+    BloodsynthSound { name: "Alto", key: 60 }
+    BloodsynthSound { name: "Tenor", key: 48 }
+    BloodsynthSound { name: "Bass chant", key: 38 }
+    // Bass
+    BloodsynthSound { name: "Dune Bass", key: 36 }
+    BloodsynthSound { name: "Acid Circuit", key: 36 }
+    BloodsynthSound { name: "Rubber FM", key: 36 }
+    BloodsynthSound { name: "Iron Stack", key: 36 }
+    BloodsynthSound { name: "Fretless Bass", key: 36 }
+    BloodsynthSound { name: "Hollow Dub", key: 36 }
+    BloodsynthSound { name: "Wire Snap", key: 36 }
+    BloodsynthSound { name: "Growl Bass", key: 36 }
+    BloodsynthSound { name: "Pulse Motor", key: 36 }
+    BloodsynthSound { name: "Sine Drop", key: 36 }
+    // Leads
+    BloodsynthSound { name: "Satin Lead", key: 64 }
+    BloodsynthSound { name: "Neon Unison", key: 64 }
+    BloodsynthSound { name: "Square Solo", key: 64 }
+    BloodsynthSound { name: "Ember Sync", key: 64 }
+    BloodsynthSound { name: "Quartz FM", key: 64 }
+    BloodsynthSound { name: "Vowel Glide", key: 64 }
+    BloodsynthSound { name: "Air Reed", key: 64 }
+    BloodsynthSound { name: "Fifth Beam", key: 64 }
+    BloodsynthSound { name: "Tape Whistle", key: 64 }
+    BloodsynthSound { name: "Laser Pluck", key: 64 }
+    // Pads
+    BloodsynthSound { name: "Cloud Choir", key: 60 }
+    BloodsynthSound { name: "Dawn Strings", key: 60 }
+    BloodsynthSound { name: "Glass Garden", key: 60 }
+    BloodsynthSound { name: "Shadow Bloom", key: 60 }
+    BloodsynthSound { name: "Velvet PWM", key: 60 }
+    BloodsynthSound { name: "Sea Mist", key: 60 }
+    BloodsynthSound { name: "Cinema Brass", key: 60 }
+    BloodsynthSound { name: "Orbit Pad", key: 60 }
+    BloodsynthSound { name: "Solar Halo", key: 60 }
+    BloodsynthSound { name: "Tape Haze", key: 60 }
+]

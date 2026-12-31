@@ -120,19 +120,29 @@ pub fn Model.kit_pad_name(m: Model, x: session.Device, pad: u32) -> Option<str> 
 
 priv fn pad_label(index: u64) -> str { catalog.pad_name(sounds.SOUNDS[index].id) ?? sounds.SOUNDS[index].name.clone() }
 
-/// Draws the line below the pads: the key, or how many sounds of the kit are missing, with a button to make them again.
-pub fn draw_pad_line(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+/// Says how many sounds of the kit are being made, or offers to make those that are missing, in this width. False if none is.
+pub fn draw_kit_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) -> bool {
     let (coming, missing) = m.kit_waits(x)
-    let text = if coming > 0 { "Making ${counted(coming, "sound")}…" } else if missing > 0 { "${counted(missing, "sound")} missing" }
-        else if x.kind == catalog.DRUM_SYNTH { "Key ${catalog.DRUM_FIRST + d.pad}" }
-        else { "Key ${catalog.DRUM_FIRST + d.pad} · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}" }
-    v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
-        write(mut v, text, 0.0, 3.0, FILES_W - 82.0, 14.0, if coming > 0 || missing > 0 { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+    let short = w < 120.0
+    if coming > 0 {
+        v.stack("making", ui.Box { w: px(w), h: px(21.0) }) { mut v =>
+            write(mut v, if short { "Making $coming…" } else { "Making ${counted(coming, "sound")}…" }, 0.0, 4.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        }
+        return true
     }
-    if coming == 0 && missing > 0 && current_sound(x) is .Some(index) {
-        button(mut v, "again", "Make them", .Plain, 64.0, 19.0, false, Msg.Instrument { msg: .Apply { kind: x.kind, index } })
-        v.describe(0, "Make the missing sounds of this kit")
-        return
+    if missing > 0 && current_sound(x) is .Some(index) {
+        if !short { v.stack("missing", ui.Box { w: px(w - 70.0), h: px(21.0) }) { mut v => write(mut v, "$missing missing", 0.0, 4.0, w - 70.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
+        button(mut v, "again", "Make them", .Plain, 61.0, 21.0, false, Msg.Instrument { msg: .Apply { kind: x.kind, index } })
+        v.describe(0, "Make the ${counted(missing, "missing sound")} of this kit")
+        return true
+    }
+    false
+}
+
+/// Draws the line below the pads of the drum synth.
+pub fn draw_pad_line(mut v: ui.View<Msg>, d: Dock) {
+    v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
+        write(mut v, "Key ${catalog.DRUM_FIRST + d.pad}", 0.0, 3.0, FILES_W - 82.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     }
     button(mut v, "own", "Own track", .Plain, 64.0, 19.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
     v.describe(0, "Give this drum its own track")
