@@ -141,6 +141,12 @@ test "the opening filter keeps the loudness of a mix with much bass" {
     assert sound.name == "Filter that keeps opening"
     let d = device(ENDLESS, RATE, [])
     for i in 0..sound.values.len() { assert d.set(i.to_u32(), sound.values[i]) }
-    let (l, _) = both(mut d, input)
-    assert std.f64.abs(endless_level(l) - endless_level(input)) < 6.0
+    // The same for a drum loop that is mostly one deep tone.
+    let deep = sine(384_000, 52.0, 0.4, 48_000.0)
+    for i in 0..deep.len() { deep[i] += 0.1 * hiss[i] }
+    for sounds in [input, deep] {
+        d.reset()
+        let (l, _) = both(mut d, sounds)
+        assert std.f64.abs(endless_level(l) - endless_level(sounds)) < 6.0
+    }
 }
