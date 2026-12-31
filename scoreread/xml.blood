@@ -118,7 +118,7 @@ fn Doc.name(d: Doc, n: u32) -> str {
 
 // Follows names separated by `/`, taking the first of each. 0 when a step is missing.
 fn Doc.find(d: Doc, n: u32, path: str) -> u32 {
-    // Most paths are one name, and a large score asks for millions of them.
+    // Most paths are one name, and a large score asks for very many of them.
     if !path.contains("/") { return d.child(n, path) }
     let at = n
     for name in path.split("/") {

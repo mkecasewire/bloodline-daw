@@ -144,6 +144,6 @@ of three rounds in turn for [#910](https://github.com/mkecasewire/bloodline/pull
 | MIDI | 0.29 → 0.31 s | 0.27 → 0.28 s | 28 → 28 MB |
 
 - **DAWproject** added its clips of notes one by one, and each time the whole song was copied and checked. `Session.arrange` takes them all at once.
-- **Scores** split the name of every element that the reader looks for, some millions of times, and put every text together word by word.
+- **Scores** split the name of every element that the reader looks for and put every text together word by word.
 - The line at the bottom says which score, DAWproject or REAPER project is being read before the page stands still (`sayFirst` in `web/main.js`).
 - Trackers still add their clips one by one. A module with some thousand clips would gain in the same way.
