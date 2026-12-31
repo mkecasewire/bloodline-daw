@@ -498,6 +498,16 @@ number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts unti
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
 
+## Tracks edited as one in `session`
+
+- `Track.joined` (since version 100) names the set a track is edited with, by the id of one of its tracks, and whether hits are looked
+  for on it. `join_tracks` and `part_tracks` change it. Sets of one track are dropped.
+- `twins(clip)` gives the clips at the same place on the other tracks. The app selects them with a clip, so most edits need nothing
+  more. `trim_together`, `play_take_together` and `move_seam_together` do what those edits do to one clip, for all or for none.
+- `shift_together` moves places in all recordings to other beats without stretching, because the stretching follows the sound and would
+  change each microphone in its own way. The cuts have the same `start` on all tracks, to the last digit, so the engine rounds them
+  to the same frame.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

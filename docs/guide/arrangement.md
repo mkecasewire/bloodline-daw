@@ -412,6 +412,23 @@ Right-click a track name or open its small menu.
 - **Export › Send as a file…** prepares [tracks to share](sharing.md). **Export › Export MIDI**
   saves the track's notes when it has note clips.
 
+## Edit the microphones of a drum kit as one
+
+Select the tracks with Shift or Ctrl, right-click one of them and choose **Edit together › Edit together**. On a group it
+joins the tracks inside. A thin line beside the colour of the headers shows which tracks belong together.
+
+Click a clip and those at the same place on the other tracks are selected too. Moving, trimming, splitting, fading, copying,
+deleting, sliding the sound inside and choosing takes then change all of them alike, so the microphones stay in time with
+each other. A track without a clip there stays as it is. Volume, pan and effects remain separate.
+
+To change one clip alone, hold **Alt** while you press it. **Edit together** in the same menu takes the tracks apart again.
+
+To tighten the playing, choose **Edit together › Find hits here** on the tracks that show the hits best, such as the kick and
+the snare. Then select a clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the
+same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
+short gap is filled with the sound from just before the next hit. **Beats… › Straighten** works the same way for a whole take.
+The recordings need to be near the tempo of the song: otherwise choose **Use this tempo** first.
+
 ## Keep notes with the song
 
 Open **Play and write › Notes** from the **Project** menu or by pressing **Ctrl+K** and typing `Notes`.
