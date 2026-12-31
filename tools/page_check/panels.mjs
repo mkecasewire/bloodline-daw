@@ -87,6 +87,7 @@ export const PANELS = [
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
   panel('set list', 'Set list…'),
+  panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
@@ -121,6 +122,7 @@ export const PANELS = [
   panel('reference songs', 'Reference songs…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),
@@ -158,6 +160,7 @@ export const PANELS = [
   panel('backing voices', audio, 'Add backing voices…'),
   panel('swell before', audio, 'Swell before…'),
   panel('clip effect', audio, 'Effect on the clip…'),
+  panel('export versions of the song', 'Export versions: instrumental, voices…'),
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('even out', audio, 'Even out…'),
@@ -168,6 +171,7 @@ export const PANELS = [
   panel('web effect', audio, 'Web effect…'),
   panel('beats', audio, 'Beats…'),
   panel('turn into notes', audio, 'Turn into notes…'),
+  panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
@@ -200,6 +204,7 @@ export const PANELS = [
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
+  { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
@@ -229,7 +234,7 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Channel strip'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip'].map((name) => effect(name)),
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
@@ -237,6 +242,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Export in finer quality…': 'the panel of the export, with one line more',
   'Even out the track…': 'the panel of "Even out…"',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Support the track with a sound…': 'the panel of "Support with a sound…"',

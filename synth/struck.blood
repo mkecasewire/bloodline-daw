@@ -83,6 +83,9 @@ priv struct StruckVoice {
     place: f64 = 69.0
     /// Current pitch-wheel offset in semitones.
     bend: f64 = 0.0
+    /// Semitones and shine of the finger on its key.
+    finger: f64 = 0.0
+    shine: strings.Shine = strings.Shine.new()
     /// Unique monotonic order used for stealing/shedding.
     age: u64 = 0
     /// Fade-out gain (1.0 -> 0.0 over 5 ms when stolen or shed).
@@ -259,8 +262,8 @@ priv fn struck_tune_resonator(mut v: StruckVoice, rate: f64, freq: f64) {
 /// Recomputes rotation coefficients `(dr, di)` when pitch bend or release state changes.
 priv fn struck_retune_voice(mut v: StruckVoice, rate: f64, bend: f64, release_s: f64) {
     v.bend = bend
-    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * rate
+    let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend + v.finger - 69.0) / 12.0)
+    let nyq = 0.46 * std.f64.min(rate, 48_000.0)
     let rel_mult = if v.rel_active {
         std.f64.exp(-6.907755278982137 / std.num.max(release_s * rate, 1.0))
     } else {
@@ -323,7 +326,7 @@ priv fn struck_params(s: Struck) -> StruckParams {
 priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to_existing: bool) {
     let bend = if v.live { p.bend_live } else { p.bend_written }
     let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * p.rate
+    let nyq = 0.46 * std.f64.min(p.rate, 48_000.0)
     let vel = std.num.clamp(velocity, 0.02, 1.0)
     let vel_gain = std.f64.pow(vel, 0.85)
     // Harder strikes and faster velocities push the spectral cutoff much higher (brighter, not just louder).
@@ -414,6 +417,7 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
             v.held = true
             v.live = live
             v.place = place
+            v.finger = 0.0
             v.age = s.next_age
             s.next_age += 1
             struck_excite(mut v, p, vel, true)
@@ -458,6 +462,21 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
     struck_excite(mut v, p, vel, false)
     s.voices_arr[slot] = move v
     true
+}
+
+/// Whether a hand, or else the song, holds this key.
+pub fn Struck.holds(s: Struck, pitch: u32, live: bool) -> bool { s.voices_arr.any({ v => v.active && v.held && v.pitch == pitch && v.live == live }) }
+
+/// Bends the note that this key holds by semitones of its own, and makes it brighter or duller, from −1 to 1.
+pub fn Struck.touch(mut s: Struck, pitch: u32, semitones: f64, by: f64) {
+    for v in mut s.voices_arr {
+        if !v.active || !v.held || v.pitch != pitch { continue }
+        if v.finger != semitones {
+            v.finger = semitones
+            struck_retune_voice(mut v, s.rate, if v.live { s.bend_live } else { s.bend_written }, s.release)
+        }
+        v.shine.set(by, 440.0 * std.f64.exp2((v.place + semitones - 69.0) / 12.0), s.rate)
+    }
 }
 
 /// Transfers a held voice's ownership between live and written wheels and retunes immediately.
@@ -558,6 +577,11 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
+    let finer = rate_above(s.rate)
+    let (bow_keep, bow_take) = if finer == 1.0 { (0.82f64, 0.18f64) } else {
+        let keep = std.f64.pow(0.82, 1.0 / finer)
+        (keep, (1.0 - keep) * std.f64.sqrt(finer))
+    }
 
     for v in mut s.voices_arr {
         if !v.active { continue }
@@ -566,7 +590,7 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
         // Mod wheel boosts tremolo depth gently; pressure boosts bow/scrape energy.
         let trem_d = std.num.clamp(s.tremolo + 0.5 * mod_v, 0.0, 1.0)
         let bow_amt = if v.held { std.num.clamp(s.bow * (1.0 + 0.8 * press_v), 0.0, 1.5) } else { 0.0 }
-        let bow_drive = bow_amt * 0.0022
+        let bow_drive = bow_amt * 0.0022 / rate_above(s.rate)
         let level = s.level
         let resonator = s.resonator
 
@@ -586,7 +610,7 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 x = x ^ (x << 17)
                 v.rng = x
                 let white = ((x & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
-                v.bow_lp = 0.82 * v.bow_lp + 0.18 * white
+                v.bow_lp = bow_keep * v.bow_lp + bow_take * white
                 excite = v.bow_lp * bow_drive
             }
 
@@ -616,6 +640,8 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 let bp = v.res_k * v1
                 out = sum + res_mix * bp
             }
+
+            out = v.shine.next(out)
 
             // Optional vibraphone motor tremolo.
             if trem_d > 0.0 {

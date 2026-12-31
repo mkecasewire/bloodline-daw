@@ -25,7 +25,8 @@ priv struct Hit {
     end: f64 = 1.0
     phase: f64 = 0.0
     noise: u64 = 1
-    previous: f64 = 0.0
+    /// The noise of the last four frames.
+    previous: [f64; 4] = [0.0; 4]
     low_l: f64 = 0.0
     low_r: f64 = 0.0
     rates: Rates
@@ -82,9 +83,9 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
 
 priv fn drum_sound(mut hit: Hit, speed: f64, rate: f64) -> f64 {
     let t = hit.pos
-    let noise = audio.rng_bipolar(mut hit.noise).to_f64()
-    let high = (noise - hit.previous) * 0.5
-    hit.previous = noise
+    let noise = (noise_lift(rate) * audio.rng_bipolar(mut hit.noise)).to_f64()
+    let high = (noise - hit.previous[rate_gap(rate) - 1]) * 0.5
+    hit.previous = [noise, hit.previous[0], hit.previous[1], hit.previous[2]]
     let hz = match hit.source {
         0 => 52.0 + 130.0 * std.f64.exp(-t * 90.0)
         1 => 188.0

@@ -1,6 +1,7 @@
 // A set uses saved songs without replacing the one in the editor. Only the current mix and
 // the next are kept. The audio clock, not the page's timer, joins them.
 import { clockOf, nextBeat } from './plugin-clock.js'
+import { pressOf, stayAwake } from './stage.js'
 import { mixPlan, planSamples, planSeconds } from './wasm.js'
 
 export const names = 'C C♯ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
@@ -234,7 +235,7 @@ const markup = `
 <p>Choose saved songs in playing order. Set how each one comes in. This plays the recorded arrangement.</p>
 <div class="line"><select aria-label="Saved songs"></select><button class="add">Add song</button></div>
 <ol></ol>
-<footer><button class="primary enter">Stage view</button><button class="learn">Assign Next to a pad</button></footer>
+<footer><button class="primary enter">Stage view</button><button class="learn">Assign Next to a pad or pedal</button></footer>
 </section>
 <section class="show" hidden>
 <h3 class="now"></h3><div class="info"></div><div class="cue"></div>
@@ -263,7 +264,8 @@ export async function openSetList(host) {
   const remember = () => host.settings.set('setList', entries.map(({ id, note, beat }) => ({ id, note, beat })))
   let player, timer, context, locked = false, midi, learning = false
   let pad = host.settings.get('setListPad')
-  const inputs = new Set()
+  const inputs = new Set(), down = new Set()
+  const awake = stayAwake()
 
   function add(parent, tag, text, options = {}) {
     const element = Object.assign(document.createElement(tag), { textContent: text, ...options })
@@ -340,7 +342,7 @@ export async function openSetList(host) {
     if (!get('.go').disabled && document.activeElement === document.body) get('.go').focus()
     get('.skip').disabled = !item || !!pending || (locked && !issue)
     status.textContent = issue || (loading ? 'Preparing the next song…' : pending ? 'Next song queued.' :
-      item ? 'Press Space' + (midi && pad ? ' or your pad' : '') + (current ? ' to cue the next song.' : ' to start.') : '')
+      item ? 'Press Space' + (midi && pad ? ' or your pad or pedal' : '') + (current ? ' to cue the next song.' : ' to start.') : '')
   }
 
   function lock(value) {
@@ -371,13 +373,16 @@ export async function openSetList(host) {
     get('.go').focus()
     const update = () => {
       const song = player.state().current
-      get('output').textContent = song ? time(Math.max(0, context.currentTime - song.start)) + ' / ' + time(song.buffer.duration) : ''
+      const played = song && Math.min(song.buffer.duration, Math.max(0, context.currentTime - song.start))
+      get('output').textContent = song ? time(played) + ' played · ' + time(Math.ceil(song.buffer.duration) - Math.floor(played)) + ' left' : ''
     }
+    awake.on()
     timer = setInterval(update, 250)
     update()
   }
   function leave() {
     clearInterval(timer)
+    awake.off()
     player?.stop()
     player = null
     get('output').textContent = status.textContent = ''
@@ -390,14 +395,13 @@ export async function openSetList(host) {
     get('.enter').focus()
   }
   function press(event) {
-    const [code, pitch, velocity] = event.data
-    if ((code & 240) !== 144 || !velocity) return
-    const key = JSON.stringify([event.currentTarget.id, code, pitch])
+    const key = pressOf(event.currentTarget.id, event.data, down)
+    if (!key) return
     if (learning) {
       learning = false
       pad = key
       host.settings.set('setListPad', pad)
-      status.textContent = 'Pad assigned to Next.'
+      status.textContent = 'Pad or pedal assigned to Next.'
     } else if (pad === key) advance()
   }
   function connect() {
@@ -415,7 +419,7 @@ export async function openSetList(host) {
       connect()
       midi.addEventListener('statechange', connect)
       learning = learn
-      if (learn) status.textContent = 'Press the pad to use for Next.'
+      if (learn) status.textContent = 'Press the pad or pedal to use for Next.'
     } catch { status.textContent = 'MIDI is unavailable. Use Space on stage.' }
   }
   get('.learn').onclick = () => listen(true)

@@ -12,6 +12,8 @@ priv const PACK_ROW_H: f64 = 22.0
 // The longest text that the person may type into a field, and the most bytes that a file name keeps of a name.
 priv const PACK_TEXT: u64 = 2000
 priv const PACK_NAME: u64 = 80
+// How many loops that stay out are named.
+priv const PACK_LEFT: u64 = 3
 priv const PACK_WORDS: [(str, str); 4] = [("Name", "{name}"), ("Tempo", "{tempo}"), ("Key", "{key}"), ("Number", "{number}")]
 
 /// What the loops are made from.
@@ -72,6 +74,8 @@ pub struct LoopPack {
     pub note: str = ""
     // What the page is making.
     priv making: Vec<PackLoop> = []
+    // The names of the chosen loops that a VST3 plugin keeps out.
+    priv left: Vec<str> = []
 }
 
 /// One thing that can become a loop. A part has the track 0.
@@ -218,9 +222,8 @@ pub fn Model.pack_paths(m: Model, list: Vec<PackLoop>) -> Vec<str> {
 
 priv fn Model.pack_from(m: Model, of: session.LoopOf) -> f64 { if m.song.loop_span(of) is .Some(x) { x.0 } else { 0.0 } }
 
-// Why a loop cannot be made, or "".
-priv fn Model.pack_trouble(m: Model, x: PackLoop) -> str {
-    let why = m.song.loop_trouble(x.of, !m.loop_pack.effects) ?? return ""
+// Why a loop cannot be made.
+priv fn Model.pack_trouble(m: Model, x: PackLoop, why: session.LoopTrouble) -> str {
     let track = match why { .Gone => 0, .Silent { track } | .Outside { track } | .Plugin { track } | .Stretching { track } => track }
     let on = if m.song.track(track) is .Some(t) { t.name.clone() } else { "Main" }
     match why {
@@ -287,11 +290,21 @@ priv fn Model.start_loop_pack(mut m: Model) {
     let list = m.pack_chosen(m.pack_list())
     m.loop_pack.run = .Failed
     if list.is_empty() { m.loop_pack.note = "Choose at least one loop."; return }
+    let making: Vec<PackLoop> = []
+    let left: Vec<str> = []
     for x in list {
-        let why = m.pack_trouble(x)
-        if !why.is_empty() { m.loop_pack.note = why; return }
+        match m.song.loop_trouble(x.of, !m.loop_pack.effects) {
+            .None => making.push(x.clone())
+            .Some(.Plugin { .. }) => left.push(x.name.clone())
+            .Some(why) => { m.loop_pack.note = m.pack_trouble(x, why); return }
+        }
     }
-    m.loop_pack.making = list
+    if making.is_empty() {
+        if m.song.loop_trouble(list[0].of, !m.loop_pack.effects) is .Some(why) { m.loop_pack.note = m.pack_trouble(list[0], why) }
+        return
+    }
+    m.loop_pack.making = making
+    m.loop_pack.left = left
     m.loop_pack.run = .Running
     m.loop_pack.progress = 0.0
     m.loop_pack.note = "Preparing\u{2026}"
@@ -318,9 +331,18 @@ pub fn Model.set_loop_pack(mut m: Model, state: u32, progress: f64, note: str) {
     if state != 1 {
         m.loop_pack.making.clear()
         // The panel may have been closed meanwhile.
-        if !(m.menu is .LoopPack) { m.notice = note.clone() }
+        if !(m.menu is .LoopPack) { m.notice = "$note ${m.pack_left()}".trim().clone() }
     }
     m.stale = true
+}
+
+/// Names the loops that a finished pack lacks, or "".
+pub fn Model.pack_left(m: Model) -> str {
+    let left: view Vec<str> = m.loop_pack.left
+    if !(m.loop_pack.run is .Done) || left.is_empty() { return "" }
+    let named = [left[i].clone() for i in 0..std.num.min(left.len(), PACK_LEFT)]
+    if left.len() > PACK_LEFT { named.push("${left.len() - PACK_LEFT} more") }
+    "Left out for a VST3 plugin: ${and_list(named)}."
 }
 
 /// What the page is to make, as JSON. Empty if nobody asked for a pack.
@@ -427,7 +449,8 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
     let running = s.run is .Running
     let list = m.pack_list()
     let chosen = m.pack_chosen(list)
-    let h = 262.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64()
+    let left = m.pack_left()
+    let h = 262.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64() + if left.is_empty() { 0.0 } else { 21.0 }
     panel(mut v, m, (m.w - PACK_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), PACK_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Clicks beside a field must not close the panel.
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
@@ -488,6 +511,7 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
             if running { line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT) } else {
                 whole_line(mut v, "note", if s.note.is_empty() { "“Made by” and “Others may” go into a text file in the ZIP." } else { s.note }, 11.0, 0, if s.run is .Failed { RED } else if s.note.is_empty() { DIM_TEXT } else { TEXT })
             }
+            if !left.is_empty() { whole_line(mut v, "left", left, 11.0, ui.FACE_SEMIBOLD, TEXT) }
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()
                 if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, pack_msg(.Stop)) } else {
