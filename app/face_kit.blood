@@ -24,7 +24,7 @@ priv fn studio_dials(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64
     let at = left
     for (index, label, width) in items {
         at_place(mut v, 100 + index.to_u64(), at, top) { mut v =>
-            picture_knob(mut v, m, x, index, label, "knob-black-64", size, width, STUDIO_IVORY)
+            picture_knob(mut v, m, x, index, label, "knob-cream-64", size, width, STUDIO_IVORY)
         }
         at += width
     }
@@ -94,7 +94,6 @@ pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 664.0, 238.0, 280.0, 334.0, rgb(STUDIO_PANEL))
     block(mut v, 680.0, 425.0, 248.0, 1.0, rgb(0x495052))
 
-    // Paint all texts before any child container is added: write paints nothing on a container with children.
     write(mut v, p.name, 680.0, 28.0, 120.0, 25.0, STUDIO_IVORY, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
     let shared = match p.first - catalog.AK_PIECES { 6 => "All toms", 15 => "Both crashes", _ => "MIDI key ${catalog.DRUM_FIRST + d.pad}" }
     write(mut v, shared, 799.0, 32.0, 129.0, 17.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
@@ -103,7 +102,6 @@ pub fn draw_kit_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     studio_title(mut v, "MICROPHONES", 32.0, 454.0, 132.0)
     write(mut v, "Drag the overheads up or down", 170.0, 454.0, 220.0, 16.0, STUDIO_FAINT, ui.Font.aligned(11.0, 0, .Right))
     studio_title(mut v, "RESPONSE", 434.0, 454.0, 160.0)
-
     studio_kit(mut v, m, d, x, chosen)
     let count = 0.0f64
     for (key, _, _) in p.strikes { if key != 0 { count += 1.0 } }

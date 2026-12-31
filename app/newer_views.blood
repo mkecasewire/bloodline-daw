@@ -21,6 +21,7 @@ priv fn newer_sections(x: session.Device) -> Vec<(str, f64)> {
         catalog.VECTOR => vector_sections()
         catalog.EKEYS => electric_sections()
         catalog.PIANOFORTE => piano_sections()
+        catalog.PATCHWORK => patchwork_sections()
         _ => []
     }
 }
@@ -40,6 +41,7 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
             catalog.VECTOR => vector_section(mut v, m, x, i)
             catalog.EKEYS => electric_section(mut v, m, x, i)
             catalog.PIANOFORTE => piano_section(mut v, m, x, i)
+            catalog.PATCHWORK => patchwork_section(mut v, m, d, x, i)
             _ => ()
         }
     }

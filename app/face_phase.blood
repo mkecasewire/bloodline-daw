@@ -4,7 +4,6 @@ namespace app;
 pub const PHASE_FACE: (f64, f64) = (1080.0, 542.0)
 
 priv const BEND_INK: u32 = 0xeff5ff
-priv const PHASE_FACE_SHAPES: [(str, f64); 3] = [("Volume", 10.0), ("Bend", 366.0), ("Pitch", 722.0)]
 
 priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32) {
     let index = catalog.PHASE_BEND_A + side
@@ -41,8 +40,9 @@ priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32)
 
 priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape: u64) {
     let first = phase_shape_first(shape)
-    let (name, left) = PHASE_FACE_SHAPES[shape]
+    let name = ["Volume", "Bend", "Pitch"][shape]
     let (line, each) = m.phase_line(x, first, 348.0, 98.0)
+    let left = 10.0 + 356.0 * shape.to_f64()
     at_place(mut v, 30 + shape, left, 358.0) { mut v =>
         v.stack("curve", ui.Box { w: px(348.0), h: px(98.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 348.0, 98.0, rgb(0x0c1421))
@@ -67,8 +67,13 @@ priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape
 
 pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, 1080.0, 542.0, rgb(0x202d40))
-    // A stack accepts paint only before its first child, including the scopes.
-    for (name, left) in PHASE_FACE_SHAPES {
+    // Keep the brushed trim clear of the moving arcs.
+    for i in 0..8 {
+        picture(mut v, "case-steel-1", 0, 135.0 * i.to_f64(), 222.0, 135.0, 6.0)
+    }
+    for i in 0..3 {
+        let name = ["Volume", "Bend", "Pitch"][i]
+        let left = 10.0 + 356.0 * i.to_f64()
         write(mut v, name, left, 338.0, 120.0, 16.0, BEND_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         block(mut v, left, 456.0, 348.0, 72.0, rgb(BASE))
     }
@@ -84,7 +89,7 @@ pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let (index, name) = knobs[i]
         let big = i == 1 || i == 6 || i >= 11
         at_place(mut v, 50 + i, 7.0 + 82.0 * i.to_f64(), if big { 232.0 } else { 242.0 }) { mut v =>
-            picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 60.0 } else { 40.0 }, 82.0, BEND_INK)
+            picture_knob(mut v, m, x, index, name, "knob-metal-64", if big { 60.0 } else { 40.0 }, 82.0, BEND_INK)
         }
     }
     for i in 0..3 { phase_shape_face(mut v, m, x, i) }

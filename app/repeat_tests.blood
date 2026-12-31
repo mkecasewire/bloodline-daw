@@ -74,11 +74,11 @@ test "a hit in a cell lies on the grid from the cell's beginning, and bad values
     assert !app_take_repeat(0, 0.0, 60, 0.5, true) && !app_take_repeat(h, 0.0, 60, 0.5, true) && !app_take_repeat(h, std.f64.NAN, 200, 0.5, true)
     let _ = close_surface(h)
     let r = Rig.empty()
-    r.m.cell_take = CellTake { stage: .Running, keys: .Some(Place { row: 0, track: 1 }), dur: 4.0, bpm: 90.0 }
+    r.m.cell_take = CellTake { stage: .Running, hands: [CellHand { at: Place { row: 0, track: 1 }, dur: 4.0 }], bpm: 90.0 }
     for k in 0..4u64 {
         let at = k.to_f64() * 60.0 / 90.0 / 3.0 + 0.00001
         assert r.m.take_note(at, 42, 0.5, true, true) && r.m.take_note(at + 0.05, 42, 0.0, false, true)
     }
-    let kept = taken_notes(r.m, 4.0, true)
+    let kept = taken_notes(r.m, r.m.cell_take.hands[0], 4.0, true)
     for i in 0..4u64 { assert (kept[i].start - i.to_f64() / 3.0).abs() < 1.0e-9 }
 }
