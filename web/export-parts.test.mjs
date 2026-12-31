@@ -130,7 +130,7 @@ test('the parts carry their number, their own tempo and the name of the song', a
   assert.deepEqual(facts.map(({ bpm }) => bpm), [120, 120, undefined, 120, 120, undefined])
   assert.ok(Buffer.concat(files[4].parts).includes('TRACKNUMBER=2'))
   // Nothing is known: the file is as it always was.
-  const plain = (await run({ range: 'song' })).files[0]
+  const plain = (await run({ range: 'song', parts: [] })).files[0]
   assert.equal(Buffer.concat(plain.parts).length, 44 + audio(plain).length)
 })
 

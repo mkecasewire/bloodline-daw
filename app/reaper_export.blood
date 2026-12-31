@@ -1,0 +1,472 @@
+/// Saving the song as a REAPER project: a ZIP with an `.rpp` file and a folder of WAV files. The app writes the project and says
+/// which recordings and tracks belong to it; `web/reaper-export.js` makes the files.
+namespace app;
+
+/// Asks the page to save the song as a REAPER project, or with an argument below 0 to stop.
+pub const EFF_REAPER_SAVE: u32 = 287
+
+// Where the recordings lie beside the project.
+priv const MEDIA: str = "Media"
+// How far the beats of a sliding tempo may drift, in seconds, and the most pieces that a slide gets for it.
+priv const DRIFT_S: f64 = 0.0005
+priv const MOST_SLIDES: f64 = 200.0
+priv const SAVE_W: f64 = 452.0
+priv const LEFT_ROWS: u64 = 8
+
+/// The choices of the panel, and how far the page has got.
+pub struct ReaperSave {
+    /// Whether instrument tracks, and tracks with effects, are rendered beside what is on them.
+    instruments: bool = true
+    effects: bool = false
+    run: ExportRun = .Idle
+    progress: f64 = 0.0
+    note: str = ""
+    // The song as it was when the page asked for it, and the tracks that the page is rendering for it.
+    song: Option<reaper.OutSong> = .None
+    renders: Vec<SaveRender> = []
+}
+
+/// What the panel and its command ask for.
+@derive(Copy)
+pub enum ReaperSaveMsg { Open, Instruments, Effects, Start, Stop, Close }
+
+// A track to render, and where its audio goes in the song.
+@derive(Copy)
+priv struct SaveRender { track: u32, row: u64 }
+
+@derive(std.Json)
+priv struct SaveFile { sample: u32, name: str, path: str }
+@derive(std.Json)
+priv struct SaveJob { name: str, path: str, end: f64 }
+@derive(std.Json)
+priv struct SavePlan { name: str, files: Vec<SaveFile>, renders: Vec<SaveJob> }
+
+/// Handles a click in the panel.
+pub fn Model.on_reaper_save(mut m: Model, msg: ReaperSaveMsg) {
+    let running = m.reaper_save.run is .Running
+    m.stale = true
+    // A click closes any menu first.
+    if !(msg is .Open | .Close) { m.menu = .ReaperSave }
+    match msg {
+        .Open => {
+            if m.song.project().clips.is_empty() { m.notice = "There is nothing to save as a REAPER project yet."; return }
+            if !running { m.reaper_save.run = .Idle; m.reaper_save.note = "" }
+            m.menu = .ReaperSave
+        }
+        .Instruments => if !running { m.reaper_save.instruments = !m.reaper_save.instruments; m.reaper_save.run = .Idle }
+        .Effects => if !running { m.reaper_save.effects = !m.reaper_save.effects; m.reaper_save.run = .Idle }
+        .Start => {
+            if running { return }
+            if m.taking() { m.notice = stop_first("save a REAPER project"); return }
+            for t in m.song.project().tracks {
+                if m.renders_for_reaper(t) && m.song.stretches_first(.Track { id: t.id }) {
+                    m.reaper_save.run = .Failed
+                    m.reaper_save.note = "Audio on ${t.name} is still being stretched. Try again in a moment."
+                    return
+                }
+            }
+            m.reaper_save.run = .Running
+            m.reaper_save.progress = 0.0
+            m.reaper_save.note = "Preparing\u{2026}"
+            m.ask(EFF_REAPER_SAVE, 0.0)
+        }
+        .Stop => if running { m.ask(EFF_REAPER_SAVE, -1.0) }
+        .Close => m.menu = .None
+    }
+}
+
+/// How far the page is: 1 at work, 2 done, 3 failed and otherwise stopped. Without a note, a failure says what the app last said.
+pub fn Model.set_reaper_save(mut m: Model, state: u32, progress: f64, note: str) {
+    let run: ExportRun = match state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
+    m.reaper_save.run = run
+    m.reaper_save.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    m.reaper_save.note = if run is .Failed && note.is_empty() { m.notice.clone() } else { note.clone() }
+    if !(run is .Running) {
+        m.reaper_save.song = .None
+        m.reaper_save.renders.clear()
+        // The panel may have been closed meanwhile.
+        if !(m.menu is .ReaperSave) { m.notice = m.reaper_save.note.clone() }
+    }
+    m.stale = true
+}
+
+priv fn effects_on(t: session.Track) -> bool { t.effects.view_of().any({ d => d.on }) }
+
+priv fn plays_notes(t: session.Track) -> bool { t.instrument is .Some(d) && d.on }
+
+// Whether a track comes as audio beside what is on it.
+priv fn Model.renders_for_reaper(m: Model, t: session.Track) -> bool {
+    t.kind == session.TRACK && !t.plays_outside() && (m.reaper_save.instruments && plays_notes(t) || m.reaper_save.effects && effects_on(t))
+        && m.song.part_end(.Track { id: t.id }) > 0.0
+}
+
+/// What a REAPER project cannot take along, one line for each track or kind of thing.
+pub fn Model.reaper_leaves(m: Model) -> Vec<str> {
+    let p = m.song.project()
+    let out: Vec<str> = []
+    let moving = !p.main_motions.is_empty()
+    let macros = !p.main_macros.is_empty()
+    for t in p.tracks {
+        moving = moving || !t.motions.is_empty() || t.sends.view_of().any({ x => !x.motions.is_empty() })
+        macros = macros || !t.macros.is_empty()
+        if m.renders_for_reaper(t) { continue }
+        let names: Vec<str> = []
+        if t.instrument is .Some(d) && d.on { names.push(device_name(d)) }
+        for d in t.effects { if d.on { names.push(device_name(d)) } }
+        if !names.is_empty() { out.push("${and_list(names)} on ${t.name}") }
+    }
+    let main = [device_name(d) for d in p.main_effects if d.on]
+    if !main.is_empty() { out.push("${and_list(main)} on Main") }
+    if moving { out.push("Volume, pan and sends that move by themselves") }
+    if macros { out.push("Macros") }
+    let cells = [c.track for c in p.cells if c.clip.is_some()].len()
+    if cells > 0 { out.push("${counted(cells, "clip")} in the launcher") }
+    if p.tuning.is_some() { out.push("The tuning of the song") }
+    if p.video.is_some() { out.push("The video") }
+    out
+}
+
+priv fn and_list(names: [str]) -> str {
+    let out: str = ""
+    for i in 0..names.len {
+        if i > 0 { out.push(if i + 1 == names.len { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// Takes down the song as it is now and returns the files that belong to it as JSON. Empty if nobody is saving.
+pub fn Model.reaper_save_plan(mut m: Model) -> str {
+    if !(m.reaper_save.run is .Running) { return "" }
+    let p = m.song.project()
+    let files: Vec<SaveFile> = []
+    let jobs: Vec<SaveJob> = []
+    let renders: Vec<SaveRender> = []
+    let song = m.reaper_time()
+    song.master_gain = p.master_gain
+    song.master_volume = reaper_curve(p.bpm, lane_of(p.main_lanes, 0, session.VOLUME))
+
+    // The clips of each track, each with its crossfades: how much earlier and later it is heard, and whether these are round.
+    let places: Map<u32, u64> = Map.new()
+    for i in 0..p.clips.len() { places.insert(p.clips[i].id, i) }
+    let ins: Vec<(f64, f64, bool)> = Vec.filled(p.clips.len(), (0.0, 0.0, false))
+    let outs = ins.clone()
+    for x in m.song.crossfades() {
+        let (i, k) = (places.get(x.left) ?? continue, places.get(x.right) ?? continue)
+        outs[i] = (x.after, x.before + x.after, !x.straight)
+        ins[k] = (x.before, x.before + x.after, !x.straight)
+    }
+    let ends = p.heard_ends()
+    let order = [i for i in 0..p.clips.len()]
+    order.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
+
+    let rows = tree_order(p)
+    let strips: Map<u32, u64> = Map.new()
+    for (i, depth) in rows {
+        let t: view session.Track = p.tracks[i]
+        let items: Vec<reaper.OutItem> = []
+        for k in order { if p.clips[k].track == t.id { items.push(m.reaper_item(p.clips[k], ends[k], ins[k], outs[k], jobs.len(), mut files)) } }
+        let colour = TRACK_COLOURS[(t.colour % session.PALETTE_SIZE).to_u64()]
+        let strip = reaper.OutTrack {
+            name: t.name.clone(), colour, depth, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, delay: t.delay
+            volume: reaper_curve(p.bpm, lane_of(t.lanes, 0, session.VOLUME)), pans: reaper_curve(p.bpm, lane_of(t.lanes, 0, session.PAN))
+        }
+        strips.insert(t.id, song.tracks.len())
+        if !m.renders_for_reaper(t) {
+            strip.items = items
+            song.tracks.push(move strip)
+            continue
+        }
+        // Its audio plays, and what it was made from waits below without a sound.
+        let n = files.len() + jobs.len() + 1
+        let path = "$MEDIA/${media_name(n, "${t.name} rendered")}"
+        let dur: f64 = 0.0
+        if t.frozen is .Some(f) && t.plays_frozen(p.bpm) {
+            dur = f.seconds
+            files.push(SaveFile { sample: f.sample, name: t.name.clone(), path: path.clone() })
+        } else {
+            renders.push(SaveRender { track: t.id, row: song.tracks.len() })
+            jobs.push(SaveJob { name: t.name.clone(), path: path.clone(), end: m.song.part_end(.Track { id: t.id }) })
+        }
+        strip.items = [reaper.OutItem { name: t.name.clone(), start: 0.0, dur, holds: .Audio { path, offset: 0.0, rate: 1.0, semitones: 0.0, level: [] } }]
+        song.tracks.push(move strip)
+        song.tracks.push(reaper.OutTrack { name: "${t.name} (original)", colour, depth, mute: true, items })
+    }
+    for (i, _) in rows {
+        let t: view session.Track = p.tracks[i]
+        let from = strips.get(t.id) ?? 0
+        for x in t.sends {
+            let to = strips.get(x.to) ?? continue
+            song.tracks[from].sends.push(reaper.OutSend { to, gain: x.gain, before: x.before, volume: reaper_curve(p.bpm, lane_of(t.lanes, x.id, session.VOLUME)) })
+        }
+    }
+    let left = m.reaper_leaves()
+    if !left.is_empty() {
+        song.notes.push("Saved by Bloodline without:")
+        for x in left { song.notes.push("- $x") }
+    }
+    let name = if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
+    m.reaper_save.song = .Some(move song)
+    m.reaper_save.renders = renders
+    std.json.encode(SavePlan { name, files, renders: jobs })
+}
+
+// The tracks with their depth, each right below the group it is in.
+priv fn tree_order(p: session.Project) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let waiting: Vec<(u64, u64)> = [(i, 0u64) for i in 0..p.tracks.len() if p.tracks[i].group == 0]
+    waiting.reverse()
+    while !waiting.is_empty() {
+        let (i, depth) = waiting.pop() ?? break
+        out.push((i, depth))
+        for k in 0..p.tracks.len() {
+            let j = p.tracks.len() - 1 - k
+            if p.tracks[j].group == p.tracks[i].id { waiting.push((j, depth + 1)) }
+        }
+    }
+    out
+}
+
+// The tempo, meter, loop and parts of the song.
+priv fn Model.reaper_time(m: Model) -> reaper.OutSong {
+    let p = m.song.project()
+    let first = p.beats_per_bar.change(0.0)
+    let song = reaper.OutSong { bpm: p.bpm.start(), numerator: first.beats, denominator: first.value, loop_on: p.loop_on }
+    song.loop_start = p.bpm.between(0.0, p.loop_start)
+    song.loop_end = p.bpm.between(0.0, p.loop_end)
+    if !(p.bpm.is_steady() && p.beats_per_bar.is_steady()) { song.tempos = reaper_tempos(p) }
+    for i in 0..p.markers.len() {
+        let x: view session.Marker = p.markers[i]
+        // The last part lasts to the end of the song, but at least a bar.
+        let end = if i + 1 < p.markers.len() { p.markers[i + 1].beat } else { std.f64.max(p.length(), x.beat + p.beats_per_bar.at(x.beat)) }
+        song.regions.push(reaper.OutRegion {
+            start: p.bpm.between(0.0, x.beat), end: p.bpm.between(0.0, end), name: x.name.clone(), colour: TRACK_COLOURS[(x.colour % session.PALETTE_SIZE).to_u64()]
+        })
+    }
+    song
+}
+
+// Our tempo slides evenly over beats and REAPER's evenly over time, so a slide becomes short pieces.
+priv fn reaper_tempos(p: session.Project) -> Vec<reaper.OutTempo> {
+    let points = p.bpm.points()
+    let beats: Vec<(f64, Option<session.Signature>)> = []
+    for i in 0..points.len {
+        beats.push((points[i].beat, .None))
+        if i + 1 == points.len || !points[i + 1].ramp { continue }
+        let (a, b) = (points[i], points[i + 1])
+        let by = (b.bpm - a.bpm) / ((a.bpm + b.bpm) / 2.0)
+        let n = std.f64.clamp(std.f64.ceil(std.f64.sqrt(p.bpm.between(a.beat, b.beat) * by * by / (12.0 * DRIFT_S))), 1.0, MOST_SLIDES).to_u64()
+        for k in 1..n { beats.push((a.beat + (b.beat - a.beat) * k.to_f64() / n.to_f64(), .None)) }
+    }
+    for x in p.beats_per_bar.signatures() { beats.push((p.beats_per_bar.beat_of(x.bar.to_f64()), .Some(x))) }
+    beats.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<reaper.OutTempo> = []
+    let last: f64 = -1.0
+    let next: u64 = 0
+    for (beat, meter) in beats {
+        while next < points.len && points[next].beat <= beat + 0.000001 { next += 1 }
+        if beat - last <= 0.000001 {
+            let n = out.len()
+            if meter is .Some(x) { out[n - 1].beats = x.beats; out[n - 1].value = x.value }
+            continue
+        }
+        last = beat
+        let point = reaper.OutTempo { at: p.bpm.between(0.0, beat), bpm: p.bpm.at(beat), slides: next < points.len && points[next].ramp }
+        if meter is .Some(x) { point.beats = x.beats; point.value = x.value }
+        out.push(point)
+    }
+    out
+}
+
+priv fn lane_of(lanes: [session.Lane], target: u32, param: u32) -> Vec<session.Point> {
+    for l in lanes { if l.target == target && l.param == param { return session.straightened(l.points) } }
+    []
+}
+
+// The points of a lane in seconds. A straight line over beats has a corner where the tempo changes.
+priv fn reaper_curve(bpm: session.Tempo, xs: [session.Point]) -> Vec<reaper.OutPoint> {
+    let out: Vec<reaper.OutPoint> = []
+    let changes = bpm.points()
+    let k: u64 = 0
+    for i in 0..xs.len {
+        let b = xs[i]
+        if i > 0 {
+            let a = xs[i - 1]
+            while k < changes.len && changes[k].beat <= a.beat { k += 1 }
+            while k < changes.len && changes[k].beat < b.beat {
+                let beat = changes[k].beat
+                if a.value != b.value { out.push(reaper.OutPoint { at: bpm.between(0.0, beat), value: a.value + (b.value - a.value) * ((beat - a.beat) / (b.beat - a.beat)) }) }
+                k += 1
+            }
+        }
+        out.push(reaper.OutPoint { at: bpm.between(0.0, b.beat), value: b.value })
+    }
+    out
+}
+
+// A clip that is heard until beat `end`. `into` and `away` are its crossfades: how far it plays beyond its edge, how long the
+// fade is, and whether it is round.
+priv fn Model.reaper_item(m: Model, c: session.Clip, end: f64, into: (f64, f64, bool), away: (f64, f64, bool), jobs: u64, mut files: Vec<SaveFile>) -> reaper.OutItem {
+    let bpm: view session.Tempo = m.song.project().bpm
+    let colour: Option<u32> = if c.colour is .Some(x) { .Some(TRACK_COLOURS[(x % session.PALETTE_SIZE).to_u64()]) } else { .None }
+    let start = bpm.between(0.0, c.start)
+    let dur = std.f64.max(session.MIN_CLIP_S, bpm.between(c.start, end))
+    if m.song.holds_notes(c) {
+        let wheels = m.song.placed_wheels(c)
+        let notes = [reaper.OutNote { start: n.start - c.start, length: n.length, key: std.num.clamp(n.pitch, 0, 127).to_u32(), velocity: n.velocity } for n in m.song.placed_notes(c) if n.start < end]
+        let part = reaper.OutPart { length: end - c.start, notes, bend: placed_from(wheels.bend, c.start), modulation: placed_from(wheels.modulation, c.start), pressure: placed_from(wheels.pressure, c.start) }
+        return reaper.OutItem { name: c.name.clone(), start, dur, colour, holds: .Midi { part } }
+    }
+    let rate = c.speed(bpm)
+    let early = std.f64.min(into.0, start)
+    let offset = std.f64.max(0.0, c.offset - early * rate)
+    let whole = early + dur + away.0
+    reaper.OutItem {
+        name: c.name.clone(), start: start - early, dur: whole, gain: c.gain, colour
+        // Fades count in seconds of the recording.
+        fade_in: if into.1 > 0.0 { into.1 } else { c.fade_in / rate }, fade_out: if away.1 > 0.0 { away.1 } else { c.fade_out / rate }
+        round_in: into.2, round_out: away.2
+        holds: .Audio { path: m.recording_of(c.sample, jobs, mut files), offset, rate, semitones: c.pitch, level: heard_level(c, offset, whole * rate) }
+    }
+}
+
+// Points in beats after a beat.
+priv fn placed_from(xs: [session.Point], from: f64) -> Vec<reaper.OutPoint> { [reaper.OutPoint { at: x.beat - from, value: x.value } for x in xs] }
+
+// The line over a clip from second `from` of its recording on, for `length` of them.
+priv fn heard_level(c: session.Clip, from: f64, length: f64) -> Vec<reaper.OutPoint> {
+    if c.line.is_empty() { return [] }
+    let out = [reaper.OutPoint { at: 0.0, value: c.level_at(from) }]
+    for x in c.line { if x.at > from && x.at < from + length { out.push(reaper.OutPoint { at: x.at - from, value: x.level }) } }
+    out.push(reaper.OutPoint { at: length, value: c.level_at(from + length) })
+    out
+}
+
+// The path of a recording, which is listed the first time. `jobs` tracks to render have numbers as well.
+priv fn Model.recording_of(m: Model, sample: u32, jobs: u64, mut files: Vec<SaveFile>) -> str {
+    for f in files { if f.sample == sample { return f.path.clone() } }
+    let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { "Recording" }
+    let path = "$MEDIA/${media_name(files.len() + jobs + 1, name)}"
+    files.push(SaveFile { sample, name, path: path.clone() })
+    path
+}
+
+// The name of a WAV file that every system can hold. The number in front keeps equal names apart.
+priv fn media_name(n: u64, name: str) -> str {
+    let kept = name.trim().clone()
+    for end in [".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".m4a", ".ogg", ".opus"] {
+        if std.text.lower(kept).ends_with(end) { kept = kept[0..kept.len() - end.len()].clone(); break }
+    }
+    let bytes = [if b < 32 || b == 127 || std.bytes.of_str("\\/:*?\"<>|`").contains(b) { '_' } else { b } for b in std.bytes.of_str(kept)]
+    let most = std.num.min(bytes.len(), 80)
+    // A letter may take up to four bytes.
+    let text = ""
+    for cut in 0..std.num.min(4, most + 1) {
+        text = std.text.from_utf8_slice(bytes[0..most - cut]) catch { std.Malformed => continue }
+        break
+    }
+    while text.ends_with(".") || text.ends_with(" ") { text = text[0..text.len() - 1].clone() }
+    "${if n < 10 { "0" } else { "" }}$n ${if text.is_empty() { "Audio" } else { text }}.wav"
+}
+
+/// The plan of a track that the page is to render, counted from 0; 0 after a notice that says why it cannot be made.
+pub fn Model.reaper_save_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
+    if place >= m.reaper_save.renders.len() { return 0 }
+    m.part_plan(.Track { id: m.reaper_save.renders[place].track }, mut out)
+}
+
+/// Says how long the audio of a rendered track has become.
+pub fn Model.reaper_save_rendered(mut m: Model, place: u64, seconds: f64) -> bool {
+    if place >= m.reaper_save.renders.len() || !(seconds > 0.0 && seconds < std.f64.INFINITY) { return false }
+    let row = m.reaper_save.renders[place].row
+    let .Some(song) = std.mem.replace(mut m.reaper_save.song, .None) else { return false }
+    song.tracks[row].items[0].dur = seconds
+    m.reaper_save.song = .Some(move song)
+    true
+}
+
+/// The text of the project file; empty if nobody is saving.
+pub fn Model.reaper_save_text(m: Model) -> str { if m.reaper_save.song is .Some(song) { reaper.write(song) } else { "" } }
+
+/// The panel.
+pub fn draw_reaper_save(mut v: ui.View<Msg>, m: Model) {
+    let s: view ReaperSave = m.reaper_save
+    let running = s.run is .Running
+    let leaves = m.reaper_leaves()
+    let shown = if leaves.len() > LEFT_ROWS { LEFT_ROWS - 1 } else { leaves.len() }
+    let rows = if leaves.is_empty() { 1 } else { std.num.min(leaves.len(), LEFT_ROWS) }
+    let h = 208.0 + 17.0 * rows.to_f64()
+    panel(mut v, m, (m.w - SAVE_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), SAVE_W, h) { mut v =>
+        v.col("save", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", "Save as REAPER project", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "what", "A ZIP with the project and all recordings. Unpack it and open the .rpp file.", 11.0, 0, DIM_TEXT)
+            v.row("choices", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                line(mut v, "label", "As audio too", 11.0, 0, DIM_TEXT)
+                export_toggle(mut v, "instruments", "Instrument tracks", s.instruments, running, 122.0, Msg.ReaperSave { msg: .Instruments })
+                export_toggle(mut v, "effects", "Tracks with effects", s.effects, running, 126.0, Msg.ReaperSave { msg: .Effects })
+            }
+            line(mut v, "beside", "What they are made from is kept on a muted track below each.", 11.0, 0, DIM_TEXT)
+            line(mut v, "leaves", if leaves.is_empty() { "Everything in the song comes along." } else { "Stays behind, because REAPER has nothing like it:" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+            v.col("left", ui.Box { gap: 2.0 }) { mut v =>
+                for i in 0..shown { v.col_ix(i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "one", leaves[i], 11.0, 0, DIM_TEXT) } }
+                if shown < leaves.len() { line(mut v, "more", "and ${leaves.len() - shown} more", 11.0, 0, DIM_TEXT) }
+            }
+            v.space()
+            if running {
+                line(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", 11.0, 0, TEXT)
+            } else if !s.note.is_empty() { whole_line(mut v, "note", s.note, 11.0, 0, if s.run is .Failed { RED } else { TEXT }) }
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, Msg.ReaperSave { msg: .Stop }) } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ReaperSave { msg: .Close })
+                    button(mut v, "go", "Save", .On, 90.0, 26.0, false, Msg.ReaperSave { msg: .Start })
+                }
+            }
+        }
+    }
+}
+
+/// Writes what to save as JSON, `{ name, files: [{ sample, name, path }], renders: [{ name, path, end }] }`, and keeps the song as
+/// it is now. Returns the bytes it needs, 0 if nobody is saving.
+@export("app_reaper_save_plan")
+pub fn app_reaper_save_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.reaper_save_plan(), mut out[0..len])
+}
+
+/// Writes the engine plan of one of those `renders` if `out` is long enough; returns the words it needs, 0 if it cannot be made.
+@export("app_reaper_save_input")
+pub fn app_reaper_save_input(handle: u64, place: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.reaper_save_input(place.to_u64(), mut out[0..len]).to_u32()
+}
+
+/// Says how many seconds of audio one of the `renders` has become.
+@export("app_reaper_save_rendered")
+pub fn app_reaper_save_rendered(handle: u64, place: u32, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.reaper_save_rendered(place.to_u64(), seconds)
+}
+
+/// Writes the project file if `out` is long enough; returns the bytes it needs, 0 if nobody is saving.
+@export("app_reaper_save_text")
+pub fn app_reaper_save_text(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.reaper_save_text(), mut out[0..len])
+}
+
+/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed.
+@export("app_reaper_save_state")
+pub fn app_reaper_save_state(handle: u64, state: u32, progress: f64, note: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_reaper_save(state, progress, text)
+}

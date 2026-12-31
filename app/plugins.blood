@@ -25,6 +25,8 @@ pub struct Vst {
     pub status: Map<u32, u32> = Map.new()
     /// Whether a plugin has a second input, for those that the companion opened.
     pub listens: Map<u32, bool> = Map.new()
+    pub search_sound: ui.TextField = ui.TextField {}
+    pub search_device: u32 = 0
     pub lanes: PluginLanes = PluginLanes {}
     pub stands: Stands = Stands {}
 }
@@ -33,6 +35,7 @@ pub struct Vst {
 pub enum PluginMsg {
     Choose
     Filter { change: ui.FieldChange }
+    FindSound { device: u32, change: ui.FieldChange }
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
@@ -94,6 +97,10 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             m.vst.page = 0
             m.ask(FIND_COMPANION, 0.0)
             cmds.focus(filter_id())
+        }
+        .FindSound { device, change } => {
+            if m.vst.search_device != device { m.vst.search_sound = ui.TextField {}; m.vst.search_device = device }
+            let _ = m.vst.search_sound.apply_change(change)
         }
         .Filter { change } => {
             let _ = m.vst.filter.apply_change(change)
@@ -210,6 +217,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else { plugin_status(status) }
     let kind = if p.vst2 { "VST2" } else { "VST3" }
     let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
+    if !frozen && !unsupported && !p.vst2 && !p.id.is_empty() { draw_plugin_presets(mut v, m, x) }
     v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         write(mut v, if x.key == 0 { title } else { "$title.${listening_note(m, x)}" }, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))

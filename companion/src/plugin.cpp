@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <set>
@@ -23,6 +25,7 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
+#include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 #include "public.sdk/source/vst/utility/vst2persistence.h"
 
@@ -756,13 +759,62 @@ static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const
 	return 0;
 }
 
+std::string description_path (const std::string& path) {
+	// The kit may report either the bundle or its inner executable of the same name.
+	auto bundle = std::filesystem::u8path (path);
+	auto contents = bundle.parent_path ().parent_path ();
+	if (contents.filename () == "Contents" && contents.parent_path ().filename () == bundle.filename ())
+		bundle = contents.parent_path ();
+	return (bundle / "Contents" / "Resources" / "moduleinfo.json").u8string ();
+}
+
+// Keep the maker's JSON in the isolated scanner too. An incomplete description falls back
+// to asking the factory, just as for an older bundle without a description.
+static std::optional<ModuleInfo> description (const std::string& path) {
+	auto name = description_path (path);
+	auto file = std::filesystem::u8path (name);
+	std::error_code error;
+	if (!std::filesystem::is_regular_file (file, error)) return {};
+	auto size = std::filesystem::file_size (file, error);
+	std::string why;
+	if (error || !size || size > (1u << 20) || !VST3::Hosting::Module::validateBundleStructure (path, why)) return {};
+	std::string json (size, ' ');
+	auto from = open_file (name, "rb");
+	if (!from) return {};
+	auto read = fread (json.data (), 1, size, from);
+	fclose (from);
+	if (read != size) return {};
+	auto info = ModuleInfoLib::parseJson (json, nullptr);
+	if (!info) return {};
+	std::set<std::string> ids;
+	for (auto& c : info->classes) {
+		if (c.category != kVstAudioEffectClass) continue;
+		if (c.name.empty () || c.cid.size () != 32 || c.cid.find_first_not_of ("0123456789ABCDEFabcdef") != std::string::npos) return {};
+		for (auto& ch : c.cid) ch = static_cast<char> (std::toupper (ch));
+		if (!ids.insert (c.cid).second) return {};
+	}
+	if (ids.empty ()) return {};
+	return info;
+}
+
 static int run_scan (Pipe& pipe, const std::string& path) {
 	std::string why, text;
-	auto module = VST3::Hosting::Module::create (path, why);
 	auto clean = [] (std::string part) {
 		for (auto& c : part) if (static_cast<unsigned char> (c) < 32) c = ' ';
 		return part.empty () ? std::string (" ") : part;
 	};
+	auto add = [&] (const std::string& id, const std::string& name, const std::string& vendor, const std::string& version, const auto& kinds) {
+		bool instrument = std::find (kinds.begin (), kinds.end (), "Instrument") != kinds.end ();
+		text += id + "\t" + clean (name) + "\t" + clean (vendor) + "\t" + clean (version) + "\t" + (instrument ? "1" : "0") + "\n";
+	};
+	if (auto info = description (path)) {
+		for (auto& c : info->classes)
+			if (c.category == kVstAudioEffectClass)
+				add (c.cid, c.name, c.vendor.empty () ? info->factoryInfo.vendor : c.vendor, c.version, c.subCategories);
+		pipe.send (text);
+		return 0;
+	}
+	auto module = VST3::Hosting::Module::create (path, why);
 	if (!module) {
 		// Pages never learn where files are.
 		text = clean (why.substr (0, why.find (" for path ")));
@@ -774,10 +826,8 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 	factory.setHostContext (&host);
 	for (auto& c : factory.classInfos ()) {
 		if (c.category () != kVstAudioEffectClass) continue;
-		bool instrument = false;
-		for (auto& kind : c.subCategories ()) if (kind == "Instrument") instrument = true;
 		auto vendor = c.vendor ().empty () ? factory.info ().vendor () : c.vendor ();
-		text += c.ID ().toString () + "\t" + clean (c.name ()) + "\t" + clean (vendor) + "\t" + clean (c.version ()) + "\t" + (instrument ? "1" : "0") + "\n";
+		add (c.ID ().toString (), c.name (), vendor, c.version (), c.subCategories ());
 	}
 	pipe.send (text);
 	return 0;

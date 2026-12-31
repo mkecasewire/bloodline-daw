@@ -1,0 +1,27 @@
+namespace app
+
+test "plugin presets keep long settings once, filter by class and name and name a missing plugin" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let device = r.m.song.set_plugin_instrument(track, "AB13", "Diva", "u-he") ?? 0
+    r.m.check_dock()
+    assert r.m.song.set_plugin_state(device, "QUJD".repeat(1024))
+    r.m.save_sound("Long", false, 0)
+    r.m.save_sound("Same", false, 0)
+    assert r.m.own.book.sounds.len() == 1 && r.m.notice.contains("Long")
+    assert r.m.song.set_plugin_state(device, "REVG")
+    r.m.save_sound("Short", false, 0)
+    r.m.vst.search_device = device
+    r.m.vst.search_sound.set("ONG")
+    assert r.m.preset_places(synth(r)) == [0u64]
+    let id = r.m.own.book.sounds[0].id
+    r.m.use_sound(id, true)
+    assert r.m.notice.contains("Diva")
+    assert r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.m.vst.status.insert(device, 2)
+    r.m.use_sound(id, true)
+    assert r.m.effects[r.m.effects.len() - 1] == (PLUGIN_PRESET, 4294967296.0 + device.to_f64())
+    let newer = r.m.song.set_plugin_instrument(track, "AB15", "Diva", "u-he") ?? 0
+    r.m.check_dock()
+    assert newer != device && r.m.preset_places(synth(r)).is_empty()
+}

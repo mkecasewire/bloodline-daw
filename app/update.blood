@@ -141,6 +141,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.mixing.open { m.mixing.open = false }
             else if m.take_panel.open { m.take_panel.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.drummer.open { m.drummer.open = false }
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
@@ -510,6 +511,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Reaper { msg: action } => reaper_command(mut m, action)
         .Audacity { msg: action } => audacity_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
+        .ReaperSave { msg: action } => m.on_reaper_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Score { msg: action } => score_command(mut m, action)
@@ -527,6 +529,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Guide => m.ask(136, 0.0)
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
+        .Drummer { msg: asked } => m.on_drummer(asked)
         .Live { msg: asked } => m.on_live(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Finger { key } => m.press_key(key)
@@ -956,6 +959,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        .Curve => if m.grab_band(x, y) is .PictureHandle { id, index } { .Some(m.setting_control(id, index)) } else { .None }
         .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
         _ => .None
     }
