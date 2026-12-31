@@ -275,11 +275,15 @@ pub fn empty_patch() -> Vec<f64> {
     [{ if box_of(i) is .Some((_, part)) { if part == 0 || part >= PATCH_FROM && part < PATCH_AMOUNT { 0.0 } else if part <= PATCH_KNOBS { 0.5 } else { 1.0 } } else { PATCH_FIRST[i.to_u64()].default } } for i in 0..PATCH_SETTINGS]
 }
 
-/// Whether a file's numbers are a patch: the right number of them, each within its range.
+/// Whether a file's numbers are a patch: the right number of them, each within its range, and no more than `PATCH_DELAYS` delays.
 pub fn is_patch(values: [f64]) -> bool {
     if values.len() != PATCH_SETTINGS.to_u64() { return false }
-    for i in 0..PATCH_SETTINGS { if !(patchwork_param(i) is .Some(p) && p.accepts(values[i.to_u64()])) { return false } }
-    true
+    let delays: u32 = 0
+    for i in 0..PATCH_SETTINGS {
+        if !(patchwork_param(i) is .Some(p) && p.accepts(values[i.to_u64()])) { return false }
+        if box_of(i) is .Some((_, 0)) && values[i.to_u64()] == BOX_DELAY.to_f64() { delays += 1 }
+    }
+    delays <= PATCH_DELAYS
 }
 
 /// How many sounds there are to start from. The first `PATCH_LESSONS` also explain themselves.
