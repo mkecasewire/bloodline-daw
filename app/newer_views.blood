@@ -33,7 +33,7 @@ priv fn draw_newer(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
 
 // The parts they share
 
-// Lets a drag that begins anywhere on the container just opened move two settings over their whole range in `wide` and `high`
+// Lets a drag that begins anywhere on the container just closed move two settings over their whole range in `wide` and `high`
 // pixels.
 priv fn newer_hold(mut v: ui.View<Msg>, m: Model, id: u32, across: Option<u32>, up: Option<u32>, wide: f64, high: f64) {
     v.on_input(|move e| {
@@ -122,6 +122,8 @@ fn Model.harmonics_square(m: Model, x: session.Device, colour: u32, h: f64) -> (
 priv fn harmonics_colour(mut v: ui.View<Msg>, m: Model, x: session.Device, colour: u32) {
     let h = m.harmonics_h()
     let base = 5 * colour
+    let (even, bright): (Option<u32>, Option<u32>) = (.Some(catalog.ADDITIVE_EVEN_A + base), .Some(catalog.ADDITIVE_BRIGHT_A + base))
+    let (wide, high) = (HARMONICS_W - 2.0 * NEWER_EDGE, h - 2.0 * NEWER_EDGE)
     v.stack_at("bars", colour.to_u64(), ui.Box { w: px(HARMONICS_W), h: px(h) }) { mut v =>
         paper(mut v, HARMONICS_W, h)
         let each = (HARMONICS_W - 2.0) / (HARMONICS_SHOWN + 1).to_f64()
@@ -132,12 +134,10 @@ priv fn harmonics_colour(mut v: ui.View<Msg>, m: Model, x: session.Device, colou
             if left + each > HARMONICS_W - 1.0 || tall < 1.0 { continue }
             block(mut v, left, h - 1.0 - tall, std.f64.floor(each) - 2.0, tall, rgb(if !x.on { RULE } else if n % 2 == 1 { ON } else { FILL }))
         }
-        let (even, bright): (Option<u32>, Option<u32>) = (.Some(catalog.ADDITIVE_EVEN_A + base), .Some(catalog.ADDITIVE_BRIGHT_A + base))
-        let (wide, high) = (HARMONICS_W - 2.0 * NEWER_EDGE, h - 2.0 * NEWER_EDGE)
-        newer_hold(mut v, m, x.id, even, bright, wide, high)
         let (left, top) = m.harmonics_square(x, colour, h)
         picture_handle(mut v, m, x.id, 0, left, top, even, bright, wide, high)
     }
+    newer_hold(mut v, m, x.id, even, bright, wide, high)
     knob_row(mut v, m, x, [(catalog.ADDITIVE_BRIGHT_A + base, "Bright"), (catalog.ADDITIVE_EVEN_A + base, "Even"), (catalog.ADDITIVE_COMB_A + base, "Comb"), (catalog.ADDITIVE_SPREAD_A + base, "Spread"), (catalog.ADDITIVE_NOISE_A + base, "Noise")], HARMONICS_W / 5.0)
 }
 
@@ -397,6 +397,6 @@ priv fn bent_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, wave: Vec
         paper(mut v, w, h)
         block(mut v, 1.0, std.f64.round(h / 2.0), w - 2.0, 1.0, rgb(MAP_VIEW))
         wave_line(mut v, [y / top for y in wave], w, h, if x.on { LINK } else { RULE })
-        newer_hold(mut v, m, x.id, across, up, w, h)
     }
+    newer_hold(mut v, m, x.id, across, up, w, h)
 }

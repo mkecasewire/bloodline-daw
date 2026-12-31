@@ -200,7 +200,7 @@ export const PANELS = [
   morePages('FM synth'),
   morePages('Chip'),
   ...['Harmonics', 'Transitions', 'Phase synth'].map((name) => morePages(name)),
-  { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'More' }, { click: 'Pitch shape' }] },
+  { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
