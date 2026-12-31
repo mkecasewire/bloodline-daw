@@ -890,6 +890,20 @@ has the choice from the panel. A finger bends its note by up to 48 semitones, or
 is false, the instrument has one pitch for all keys, and the wheels follow what all fingers have in common (`inCommon`).
 [The design](design/note-expression.md) has the reasons and the limits.
 
+`catalog.bends_each` says which instruments follow a finger; the app and the engine both ask it. An instrument with a setting for
+pressure follows that, and the Sampler takes it as vibrato. In the others `Finger.push` adds slide and pressure up, from −1 to 1:
+
+| Instrument | What it moves |
+|---|---|
+| Winds, Accordion | the breath or the air, towards all or none |
+| Voices | the vowel, towards U or A |
+| Drone, Harmonics | the setting for brightness, towards its ends |
+| Electric piano | the colour of the pickup |
+| Strings, Struck, Chip, Grains | the overtones of the voice, up to 9 dB either way (`strings/shine.blood`; its own in `granular/`) |
+
+The voices of a `Note` read their own `Touched`. Instruments that keep their own voices get theirs from `Fingers`, by key, with `touch`,
+on the same eight-frame clock. A finger at rest leaves every sample as it was.
+
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.

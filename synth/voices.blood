@@ -207,12 +207,13 @@ fn Choir.tick(mut c: Choir, notes: Notes, values: Values) {
     }
 }
 
-/// The vowel that the settings, the steps, the touch and the wheel ask for.
+/// The vowel that the settings, the steps, the touch, the wheel and the finger ask for.
 priv fn ChoirVoice.wished(v: ChoirVoice, values: Values, n: Note) -> f64 {
     let base = if values.target(catalog.VOICES_STEP) == 0.0 { values.now(catalog.VOICES_VOWEL) }
         else { values.now(catalog.VOICES_STEP_1 + (v.step.to_u64() % values.target(catalog.VOICES_STEPS).to_u64()).to_u32()) }
     let wheel = if n.live { values.wheels.depth } else { values.written.depth }
-    std.f64.clamp(base + n.velocity * values.now(catalog.VOICES_VELOCITY_VOWEL) + wheel * values.now(catalog.VOICES_WHEEL_VOWEL), 0.0, 4.0)
+    let vowel = std.f64.clamp(base + n.velocity * values.now(catalog.VOICES_VELOCITY_VOWEL) + wheel * values.now(catalog.VOICES_WHEEL_VOWEL), 0.0, 4.0)
+    4.0 * toward(vowel / 4.0, n.finger.now.push())
 }
 
 /// Semitones of the wheels. The modulation wheel shakes the pitch less the more it moves the vowel.
@@ -253,7 +254,7 @@ priv fn ChoirVoice.aim(mut v: ChoirVoice, c: Throat, values: Values, n: Note, ju
     v.source.cords.aim((1.0 - breath).to_f32(), TICK.to_f32(), jump)
     v.source.breath.aim((breath * BREATH_GAIN * c.hiss).to_f32(), TICK.to_f32(), jump)
 
-    let place = n.place + wheel_pitch_of(if n.live { values.wheels } else { values.written }, values.now(catalog.VOICES_WHEEL_VOWEL)) + v.motion.slide - 0.7 * soft
+    let place = n.place + wheel_pitch_of(if n.live { values.wheels } else { values.written }, values.now(catalog.VOICES_WHEEL_VOWEL)) + n.finger.offset + v.motion.slide - 0.7 * soft
     let hz = 440.0 * std.f64.exp2((place - 69.0) / 12.0)
     let size = values.now(catalog.VOICES_SIZE)
     let formants = c.formants(size, v.vowel)

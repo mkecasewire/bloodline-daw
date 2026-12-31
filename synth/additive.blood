@@ -96,6 +96,7 @@ fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit:
     let mix = start + (1.0 - start) * wave * v.now(catalog.ADDITIVE_MOTION)
     t.cycle = std.f64.fract(t.cycle + dt * v.now(catalog.ADDITIVE_RATE))
     let bright = additive_blend(v, catalog.ADDITIVE_BRIGHT_A, catalog.ADDITIVE_BRIGHT_B, mix)
+    bright = toward(bright, n.finger.now.push())
     let tilt = additive_blend(v, catalog.ADDITIVE_EVEN_A, catalog.ADDITIVE_EVEN_B, mix).to_f32()
     let spread = additive_blend(v, catalog.ADDITIVE_SPREAD_A, catalog.ADDITIVE_SPREAD_B, mix)
     let comb = additive_blend(v, catalog.ADDITIVE_COMB_A, catalog.ADDITIVE_COMB_B, mix).to_f32()

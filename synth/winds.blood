@@ -173,7 +173,7 @@ priv fn breath_of(n: Note, v: Values) -> f64 {
     let touch = v.now(catalog.WINDS_VELOCITY)
     let own = v.now(catalog.WINDS_BREATH) * (1.0 - touch + touch * n.velocity)
     let more = wheels.pressed[2] + (if v.target(catalog.WINDS_WHEEL) == 1.0 { wheels.depth } else { 0.0 })
-    own + (1.0 - own) * std.num.min(1.0, more)
+    toward(own + (1.0 - own) * std.num.min(1.0, more), n.finger.now.push())
 }
 
 /// Aims one voice at where it is at this tick. With `jump` it is there at once.
@@ -191,7 +191,7 @@ priv fn Winds.aim(w: Winds, mut t: WindVoice, n: Note, v: Values, age: u64, jump
     let wheels = if n.live { v.wheels } else { v.written }
     let bend = if v.target(catalog.WINDS_WHEEL) == 1.0 { 2.0 * wheels.bend } else { wheels.offset }
     let fast = w.rate * w.over.to_f64()
-    let hz = 440.0 * std.f64.exp2((n.place + bend + t.motion.slide + vibrato - 69.0) / 12.0)
+    let hz = 440.0 * std.f64.exp2((n.place + bend + n.finger.offset + t.motion.slide + vibrato - 69.0) / 12.0)
     while hz < WINDS_LOWEST { hz *= 2.0 }
     t.hz = std.num.min(hz, WINDS_HIGHEST * fast)
     // A player's breath sways with the pitch.
@@ -200,6 +200,8 @@ priv fn Winds.aim(w: Winds, mut t: WindVoice, n: Note, v: Values, age: u64, jump
     t.tension = v.now(catalog.WINDS_TENSION)
     t.bore = v.now(catalog.WINDS_BORE)
     t.noise = v.now(catalog.WINDS_NOISE)
+    // Nothing can be told from a wave that a finger pulls along quickly.
+    if t.motion.slide != 0.0 || (n.finger.aim.bend - n.finger.now.bend).abs() > 0.5 { t.steady = 0.0 }
     if jump { t.heard = [0.0; 2] } else { t.listen() }
     t.tune(fast, (TICK * w.over).to_f64(), jump)
     let bright = 8.3 + 6.0 * v.now(catalog.WINDS_BRIGHTNESS) + 1.2 * t.breath + 0.4 * std.f64.log2(t.hz / 261.6)
@@ -224,7 +226,6 @@ priv fn WindVoice.listen(mut t: WindVoice) {
     let moved = lag - t.lag
     moved -= std.f64.TAU * std.f64.round(moved / std.f64.TAU)
     t.lag = lag
-    if t.motion.slide != 0.0 { t.steady = 0.0 }
     if t.steady < 4.0 { return }
     t.trim = std.f64.clamp(t.trim - std.num.min(t.hz / 12.0, 30.0) / (std.f64.TAU * t.hz) * moved, -TRIM, TRIM)
 }

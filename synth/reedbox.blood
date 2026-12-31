@@ -73,7 +73,7 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
     let wheel = v.target(catalog.REEDBOX_WHEEL)
     let force = std.f64.min(1.0, wheels.pressed[2] + if wheel == 1.0 { wheels.depth } else { 0.0 })
     let base = n.target_gain(v.now(catalog.REEDBOX_VELOCITY), v.now(catalog.REEDBOX_BELLOWS))
-    let air = base + (1.0 - base) * force
+    let air = toward(base + (1.0 - base) * force, n.finger.now.push())
     if !jump { key.stroke = std.f64.fract(key.stroke + v.beat_rate * v.target(catalog.REEDBOX_SPEED) * TICK.to_f64() / rate) }
     let shake = v.now(catalog.REEDBOX_SHAKE)
     if shake > 0.0 { air *= 1.0 - 0.5 * shake * (1.0 - std.f64.cos(std.f64.TAU * key.stroke)) }
@@ -81,7 +81,7 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
     if wheel == 2.0 { hands += (1.0 - hands) * wheels.depth }
     let bend = if wheel == 0.0 { wheels.offset } else { 2.0 * wheels.bend }
     let dip = v.now(catalog.REEDBOX_DIP) + if wheel == 3.0 { 2.0 * wheels.depth } else { 0.0 }
-    let pitch = 440.0 * std.f64.exp2((n.place + bend - dip - 69.0) / 12.0) / rate
+    let pitch = 440.0 * std.f64.exp2((n.place + bend + n.finger.offset - dip - 69.0) / 12.0) / rate
     let detune = std.f64.exp2(v.now(catalog.REEDBOX_BEATING) / 1200.0)
     let steps = [0.5 * pitch, pitch, pitch * detune, 2.0 * pitch]
     let colour = (v.now(catalog.REEDBOX_BRIGHT) * (0.3 + 0.7 * air) * (0.16 + 0.84 * hands)).to_f32()

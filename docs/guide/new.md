@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more follow each finger of
+  an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel or a brighter tone.
+  [Draw the pitch of single notes, on or off](app) Read more in [Play an instrument](playing.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
