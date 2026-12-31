@@ -48,7 +48,7 @@ above the syllable that is sung when it begins. [Lyrics: Sheet with words and ch
 - Within a line, Bloodline spreads the time evenly over the letters. If a chord stands a little off, drag it to its letter,
   or click it and press **←** or **→**. The line then keeps its chords as they are, also when the chord track changes.
   **Use the song’s chords again** puts them all back.
-- [Markers](arrangement.md), and lines in brackets such as `[Chorus]`, become headings.
+- [Named parts](song-parts.md), and lines in brackets such as `[Chorus]`, become headings.
 - **Key** and **Capo** change the chords on paper only. The song keeps sounding as it does. With a capo on fret 2, the sheet shows the
   shapes to play there.
 - **Fit one page** takes the largest letters that need one page. **2** columns help with long songs.

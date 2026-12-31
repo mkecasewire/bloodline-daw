@@ -42,6 +42,8 @@ priv struct Lane {
     first: u64
     count: u64
     whole: bool = false
+    /// As in `catalog.Param`.
+    gaps: bool = false
     /// For a cell lane, its track and an optional independent repeat length in beats.
     owner: u64 = 0
     period: f64 = 0.0
@@ -129,6 +131,7 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
             min = p.min
             max = p.max
             lane.whole = p.whole
+            lane.gaps = p.gaps
         } else if what == LINES {
             if index >= clips || param != 0 { return .None }
         } else if what == CELL_LINES {
@@ -256,6 +259,12 @@ priv fn lane_value(points: [Point], time: f64) -> f64 {
                   std.num.min(a.value, b.value), std.num.max(a.value, b.value))
 }
 
+// The value that a setting has between two points: a whole one for a switch or a choice, and one that exists.
+priv fn Lane.settled(l: Lane, x: f64) -> f64 {
+    let y = if l.whole { std.f64.round(x) } else { x }
+    if l.gaps { catalog.nearest_drip(y) } else { y }
+}
+
 // The value of a lane at a second of the song.
 priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
     // A nanosecond more, so that no rounding holds a jump back for a step.
@@ -280,19 +289,19 @@ priv fn lane_now(all: [Point], l: Lane, time: f64) -> f64 {
 // Each control moves with the sound that reaches it then, which left the timeline a while ago. Replace only the controls
 // owned by lanes. Every new plan supplies all
 // stored settings, so deleting a lane automatically restores its knob.
-priv fn read_lanes(mut p: Plan, late: [u64], done: [u64], now: Moment) {
+priv fn read_lanes(mut p: Plan, late: [u64], joins: [u64], done: [u64], now: Moment) {
     let k = 0u64
     while k < p.lanes.len() {
         let row = p.lanes[k]
         let i = row.index
         k += 1
         if row.what >= WHEELS { break }
-        let time = now.frame(lateness(p, late, done, row.what, i)).to_f64() / now.rate
+        let time = now.frame(lateness(p, late, joins, done, row.what, i, row.param)).to_f64() / now.rate
         // Lanes are stored in song seconds. A row advances through them by beat.
         if p.paced && row.what == 0 && i < p.tracks.len() { time = song_second(p.spare, beat_at(p.paces, time, 1.0).0) }
         let x = lane_now(p.points, row, time)
         if row.what == 1 {
-            p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
+            p.params[p.devices[i].first + row.param] = row.settled(x)
         } else if row.what == 2 {
             p.sends[i].gain = x.to_f32()
         } else if i == p.tracks.len() {
@@ -404,7 +413,7 @@ priv fn cell_automation(mut e: Engine, frames: u32) {
         let i = row.index
         if what == 1 {
             let slot = e.current.plan.devices[i].first + row.param
-            e.current.plan.params[slot] = if row.whole { std.f64.round(value) } else { value }
+            e.current.plan.params[slot] = row.settled(value)
         } else if what == 2 {
             e.current.plan.sends[i].gain = value.to_f32()
         } else {
@@ -429,7 +438,7 @@ priv fn automate(mut e: Engine, frames: u32) {
         turn_wheels(mut e, now.pos, frames)
         read_hands(mut e.current, e.players)
     }
-    read_controls(mut e.current.plan, e.current.late, e.current.done, now)
+    read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, now)
     cell_automation(mut e, frames)
     let last_track = NO_UNIT
     for k in 0..e.current.plan.lanes.len() {

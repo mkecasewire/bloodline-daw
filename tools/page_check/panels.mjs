@@ -69,15 +69,24 @@ const friendsTracks = `(async () => {
   dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
 })()`
 
-// A game controller that holds a chord, bends it and moves a setting, which this computer lacks.
-const heldController = `navigator.getGamepads = () => [{
-  index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
+// A game controller that holds a chord, bends it and moves a setting, and a second one, which this computer lacks.
+const heldController = `navigator.getGamepads = () => [0, 1].map((index) => ({
+  index, connected: true, mapping: 'standard', timestamp: 0, axes: [0.6, 0, 0.3, 0],
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: [4, 13, 7].includes(i), value: i === 7 ? 0.5 : [4, 13].includes(i) ? 1 : 0 })),
-}]`
+}))`
 // The other panels see the computer as it is.
 const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
 const forgotten = ['Preferences: Controllers', { click: 'Forget them' }, { click: 'Disconnect' }, unplugged]
+
+// The styles of the drum steps come from a worker, and so do the hits.
+const stepsFilled = { run: `(async () => {
+  const wait = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((go) => setTimeout(go, 50)) }
+  const fill = document.querySelector('#drum-steps [data-fill]')
+  await wait(() => !fill.disabled)
+  fill.click()
+  await wait(() => !document.querySelector('#drum-steps [data-add]').disabled)
+})()` }
 
 // Answers the next file window with voices that were made up for the tests.
 const voices = `(() => {
@@ -140,6 +149,7 @@ export const PANELS = [
     after: [{ run: 'delete navigator.getGamepads' }, 'Play with a game controller', undo] },
   { name: 'record only the selection', open: [audio, 'Record only the selection, or everything'], after: ['Record only the selection, or everything', { press: 'Escape' }] },
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
+  { name: 'drum steps in 7/8', open: ['Time signature: 7/8', 'Drum steps', stepsFilled, { click: 'Stop loop' }], after: [undo] },
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
   panel('tracks in a room', 'Place the tracks in a room…'),
@@ -246,7 +256,7 @@ export const PANELS = [
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
   panel('even out', audio, 'Even out…'),
-  { name: 'sound like this one', open: [audio, 'Duplicate the selection', 'Select the previous clip too', 'Sound like this one…'], after: [undo] },
+  { name: 'sound like this one', open: [audio, 'Duplicate the selection', 'Duplicate the selection', 'Select the previous clip too', 'Select the previous clip too', 'Sound like this one…'], after: [undo, undo] },
   panel('remove a sound', audio, 'Remove a sound…'),
   panel('tidy a voice', audio, 'Tidy a voice…'),
   panel('draw the wave', audio, 'Draw the wave…'),
@@ -278,10 +288,13 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   { name: 'instrument Acoustic drums, hat', open: [...instrument('Acoustic drums').open, { click: 'Hat' }] },
   panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Bloodsynth', 'Six operators', 'Four sounds', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, brass and voices', open: [...instrument('Bloodsynth').open, { click: 'Brass and voices' }] },
+  { name: 'instrument Drip Synth, sounds', open: [...instrument('Drip Synth').open, { click: 'Sound' }, { click: 'Wave' }] },
   { name: 'instrument Six operators, voices of a file', open: [...instrument('Six operators').open, { run: voices }, { click: 'Open a .syx file…' }] },
   { name: 'instrument Six operators, algorithms', open: [...instrument('Six operators').open, { click: 'Algorithm 6' }] },
+  { name: 'instrument Kick maker, level', open: [...instrument('Kick maker').open, { click: 'Level curve' }] },
+  { name: 'instrument Kick maker, where to', open: [...instrument('Kick maker').open, 'Kick to Sampler, drum pad or My sounds…'] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
@@ -328,7 +341,7 @@ export const PANELS = [
   { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Four sounds'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
@@ -337,8 +350,9 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit'].map((name) => effect(name)),
   { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
+  { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
   { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },

@@ -566,6 +566,28 @@ test('evening out the room changes the speakers and not what is recorded or meas
   assert.deepEqual(on.meters, off.meters)
 })
 
+test('evening out the room leaves the second output alone', () => {
+  const run = (sides) => {
+    posted = []
+    const p = loaded()
+    p.send({ type: 'evenOut', sides })
+    p.send({ type: 'second', what: 2, marks: [] })
+    p.send({ type: 'play', at: 0, seq: 1 })
+    const heard = [[], [], []]
+    for (let i = 0; i < 60; i++) {
+      const outs = heard.map(() => [new Float32Array(BLOCK), new Float32Array(BLOCK)])
+      p.made.process([[]], outs)
+      outs.forEach((sides, n) => heard[n].push(...sides[0]))
+    }
+    return heard
+  }
+  const off = run(null)
+  const on = run([[[60, -9, 0.5]], [[60, -9, 0.5]]])
+  assert.ok(on[0].some((x, i) => Math.abs(x - off[0][i]) > 0.05))
+  assert.ok(off[2].some((x) => x > 0.4))
+  assert.deepEqual(on[2], off[2])
+})
+
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
   const p = loaded()
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]

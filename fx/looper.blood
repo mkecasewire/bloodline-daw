@@ -1,0 +1,371 @@
+/// Records what comes in, plays it round and round, and adds more on top.
+///
+/// The memory lies in pages. The first time a layer adds to a page, the page is copied and the copy gets the sound, so
+/// the page from before the layer is still there for Undo. Pages are touched as the recording reaches them, but the room
+/// for all is reserved by `Device.let_loop`. Without that call the sound passes: an export has no hands.
+///
+/// What follows the end of a recording is faded over its beginning, so that the join is as smooth as the sound was.
+namespace fx
+
+/// Frames of a page. Copying one takes about a microsecond.
+priv const LOOP_PAGE: u64 = 1024
+priv const NO_PAGE: u32 = std.u32.MAX
+/// Fades at the join, of a layer, of Undo and of a start or stop, in seconds.
+priv const LOOP_FADE_S: f64 = 0.01
+/// The shortest loop.
+priv const LOOP_LEAST_S: f64 = 0.1
+/// A second press of the same control that comes sooner is a pedal that bounces.
+priv const LOOP_BOUNCE_S: f64 = 0.05
+
+/// What a looper does now.
+@derive(Copy, Eq)
+pub enum LoopMode { Empty, Recording, Playing, Adding, Stopped }
+
+/// What a looper has and does.
+@derive(Copy)
+pub struct LoopState {
+    pub mode: LoopMode
+    /// It waits for the bar.
+    pub waits: bool
+    /// The length of the loop, or of what is recorded so far, and the place in it, in frames.
+    pub frames: u64
+    pub at: u64
+}
+
+priv struct Looper {
+    rate: f64
+    values: Vec<f64>
+    armed: bool = false
+    /// The pages, left and right in turn.
+    sound: Vec<f32> = []
+    /// For each part of the loop its page, the page from before a layer, and the number of that layer.
+    now: Vec<u32> = []
+    before: Vec<u32> = []
+    layer_of: Vec<u32> = []
+    layer: u32 = 0
+    /// Something was added since the recording, and `Adding` has begun its layer.
+    added: bool = false
+    open: bool = false
+    most: u64 = 0
+    frames: u64 = 0
+    mode: LoopMode = .Empty
+    waits: bool = false
+    /// The place in half frames.
+    at: u64 = 0
+    /// Frames of the join that are still to come.
+    seam: u64 = 0
+    play: Glide = Glide {}
+    add: Glide = Glide {}
+    level: Glide = Glide {}
+    /// How much is heard of the page that Undo replaced.
+    undone: Glide = Glide {}
+    since: Vec<u64>
+    /// Frames until the next bar line of the song, none while it stands still.
+    bar: Option<u64> = .None
+}
+
+priv fn new_looper(rate: f64) -> Looper {
+    Looper {
+        rate, values: Vec.filled(catalog.LOOP_PARAMS, 0.0), since: Vec.filled(4, std.u64.MAX / 2)
+        most: frames_in(catalog.LOOP_SECONDS, rate)
+    }
+}
+
+priv fn looper_arm(mut u: Looper) {
+    if u.armed { return }
+    let pages = (u.most + LOOP_PAGE - 1) / LOOP_PAGE
+    u.sound = Vec.with_capacity(pages * 2 * LOOP_PAGE * 2)
+    u.now = Vec.filled(pages, NO_PAGE)
+    u.before = Vec.filled(pages, NO_PAGE)
+    u.layer_of = Vec.filled(pages, 0u32)
+    u.armed = true
+}
+
+priv fn looper_set(mut u: Looper, index: u64, value: f64, snap: bool) {
+    let old = std.mem.replace(mut u.values[index], value)
+    if index == catalog.LOOP_LEVEL.to_u64() { glide_to(mut u.level, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) }); return }
+    if !u.armed || index > catalog.LOOP_CLEAR.to_u64() || value == old || value == 0.0 { return }
+    if u.since[index] < frames_in(LOOP_BOUNCE_S, u.rate) { return }
+    u.since[index] = 0
+    match index.to_u32() {
+        catalog.LOOP_PEDAL => u.press()
+        catalog.LOOP_STOP => u.stop()
+        catalog.LOOP_UNDO => u.undo()
+        _ => u.clear()
+    }
+}
+
+priv fn Looper.fade(u: Looper) -> u64 { frames_in(LOOP_FADE_S, u.rate) }
+
+priv fn Looper.press(mut u: Looper) {
+    match u.mode {
+        // A second press takes back a start that still waits.
+        .Empty | .Stopped => u.waits = !u.waits
+        .Recording => u.waits = true
+        .Playing => { u.mode = .Adding; u.open = false }
+        .Adding => if u.values[catalog.LOOP_NEXT.to_u64()] == 0.0 { u.stop() } else { u.mode = .Playing }
+    }
+}
+
+priv fn Looper.stop(mut u: Looper) {
+    u.waits = false
+    if u.mode is .Empty { return }
+    if u.mode is .Recording {
+        if u.frames < frames_in(LOOP_LEAST_S, u.rate) { u.mode = .Empty; u.frames = 0; return }
+        u.finish()
+    }
+    u.mode = .Stopped
+    glide_to(mut u.play, 0.0, u.fade())
+}
+
+priv fn Looper.clear(mut u: Looper) {
+    // What still fades out keeps its length until the next recording begins.
+    if u.mode is .Recording { u.frames = 0 }
+    u.mode = .Empty
+    u.waits = false
+    u.added = false
+    glide_to(mut u.play, 0.0, u.fade())
+}
+
+priv fn Looper.undo(mut u: Looper) {
+    if !u.added || u.mode is .Empty | .Recording { return }
+    let begun = u.mode is .Adding && !u.open
+    if u.mode is .Adding { u.mode = .Playing }
+    if begun { return }
+    u.add = Glide {}
+    for i in 0..u.now.len() { if u.layer_of[i] == u.layer {
+        let page = u.now[i]
+        u.now[i] = u.before[i]
+        u.before[i] = page
+    } }
+    u.undone = Glide { now: 1.0, target: 1.0 }
+    glide_to(mut u.undone, 0.0, u.fade())
+}
+
+priv fn Looper.first(u: Looper) -> u64 { if u.values[catalog.LOOP_BACK.to_u64()] != 0.0 { 2 * (u.frames - 1) } else { 0 } }
+
+/// Makes a loop of what was recorded. The next frame that comes in is the one after its end.
+priv fn Looper.finish(mut u: Looper) {
+    u.mode = .Playing
+    u.waits = false
+    u.at = u.first()
+    u.seam = u.fade()
+    u.play = Glide {}
+    glide_to(mut u.play, 1.0, u.fade())
+}
+
+/// Whether it plays, records or waits, so that it must run although nothing comes in.
+priv fn Looper.runs(u: Looper) -> bool {
+    u.armed && (u.waits || u.mode is .Recording | .Playing | .Adding || u.play.now > 0.0 || u.seam > 0)
+}
+
+/// Stops and keeps the loop. Everything on its way arrives.
+priv fn looper_reset(mut u: Looper) {
+    if u.armed { u.stop() }
+    u.play = Glide {}
+    u.add = Glide {}
+    u.undone = Glide {}
+    u.seam = 0
+    u.bar = .None
+    glide_to(mut u.level, u.level.target, 0)
+}
+
+/// Where a page begins. Its room is reserved, so this allocates nothing.
+priv fn Looper.new_page(mut u: Looper) -> u32 {
+    let page = u.sound.len() / (2 * LOOP_PAGE)
+    for _ in 0..2 * LOOP_PAGE { u.sound.push(0.0) }
+    page.to_u32()
+}
+
+@inline
+priv fn loop_spot(page: u32, frame: u64) -> u64 { 2 * (page.to_u64() * LOOP_PAGE + frame % LOOP_PAGE) }
+
+priv fn Looper.write(mut u: Looper, frame: u64, l: f32, r: f32) {
+    let part = frame / LOOP_PAGE
+    if u.now[part] == NO_PAGE { u.now[part] = u.new_page() }
+    let i = loop_spot(u.now[part], frame)
+    u.sound[i] = audio.denorm_guard(within(l, LOUDEST))
+    u.sound[i + 1] = audio.denorm_guard(within(r, LOUDEST))
+}
+
+priv fn Looper.add_to(mut u: Looper, frame: u64, l: f32, r: f32) {
+    let part = frame / LOOP_PAGE
+    if u.layer_of[part] != u.layer {
+        if u.before[part] == NO_PAGE { u.before[part] = u.new_page() }
+        let (from, to) = (loop_spot(u.now[part], 0), loop_spot(u.before[part], 0))
+        for i in 0..2 * LOOP_PAGE { u.sound[to + i] = u.sound[from + i] }
+        let page = u.now[part]
+        u.now[part] = u.before[part]
+        u.before[part] = page
+        u.layer_of[part] = u.layer
+    }
+    let i = loop_spot(u.now[part], frame)
+    u.write(frame, u.sound[i] + l, u.sound[i + 1] + r)
+}
+
+@inline
+priv fn Looper.frame(u: Looper, frame: u64) -> (f32, f32) {
+    let part = frame / LOOP_PAGE
+    let i = loop_spot(u.now[part], frame)
+    let (l, r) = (u.sound[i], u.sound[i + 1])
+    if u.undone.now == 0.0 || u.layer_of[part] != u.layer { return (l, r) }
+    let k = loop_spot(u.before[part], frame)
+    let share = u.undone.now.to_f32()
+    (mixed(l, u.sound[k], share), mixed(r, u.sound[k + 1], share))
+}
+
+/// The loop at a place in half frames.
+@inline
+priv fn Looper.heard(u: Looper, at: u64) -> (f32, f32) {
+    let b = at / 2
+    if at % 2 == 0 { return u.frame(b) }
+    let n = u.frames
+    let c = if b + 1 == n { 0 } else { b + 1 }
+    let (l0, r0) = u.frame(if b == 0 { n - 1 } else { b - 1 })
+    let (l1, r1) = u.frame(b)
+    let (l2, r2) = u.frame(c)
+    let (l3, r3) = u.frame(if c + 1 == n { 0 } else { c + 1 })
+    (audio.hermite4(l0, l1, l2, l3, 0.5), audio.hermite4(r0, r1, r2, r3, 0.5))
+}
+
+/// What waits begins once the last sound has faded out, on the bar if there is one to wait for.
+priv fn Looper.turn(mut u: Looper, i: u64) {
+    if u.values[catalog.LOOP_WAIT.to_u64()] != 0.0 && u.bar is .Some(to) && to != i { return }
+    if u.mode is .Recording {
+        if u.frames >= frames_in(LOOP_LEAST_S, u.rate) { u.finish() }
+        return
+    }
+    if u.play.now > 0.0 || u.seam > 0 { return }
+    u.waits = false
+    if u.mode is .Stopped {
+        u.at = u.first()
+        u.mode = .Playing
+        glide_to(mut u.play, 1.0, u.fade())
+    } else {
+        u.mode = .Recording
+        u.frames = 0
+        u.added = false
+        u.undone = Glide {}
+        u.add = Glide {}
+    }
+}
+
+priv fn looper_process(mut u: Looper, mut left: [f32], mut right: [f32]) {
+    if !u.armed { return }
+    let fade = u.fade()
+    let half = u.values[catalog.LOOP_HALF.to_u64()] != 0.0
+    let backwards = u.values[catalog.LOOP_BACK.to_u64()] != 0.0
+    let step: u64 = if half { 1 } else { 2 }
+    if !half { u.at -= u.at % 2 }
+    for i in 0..left.len() {
+        let (l, r) = (left[i], right[i])
+        let level = glide_next(mut u.level).to_f32()
+        if u.waits { u.turn(i) }
+        if u.mode is .Recording {
+            if u.frames < u.most {
+                u.write(u.frames, l, r)
+                u.frames += 1
+                continue
+            }
+            u.finish()
+        }
+        if u.seam > 0 {
+            let k = fade - u.seam
+            let share = (k + 1).to_f32() / (fade + 1).to_f32()
+            let (a, b) = u.frame(k)
+            u.write(k, mixed(l, a, share), mixed(r, b, share))
+            u.seam -= 1
+        }
+        let play = glide_next(mut u.play).to_f32()
+        if u.play.now == 0.0 && u.play.left == 0 && !(u.mode is .Playing | .Adding) { continue }
+        let settled = u.seam == 0 && u.undone.left == 0
+        if u.mode is .Adding && !u.open && settled && u.add.now == 0.0 {
+            u.layer += 1
+            u.open = true
+            u.added = true
+        }
+        glide_to(mut u.add, if u.mode is .Adding && u.open { 1.0 } else { 0.0 }, fade)
+        let _ = glide_next(mut u.undone)
+        let (a, b) = u.heard(u.at)
+        let more = glide_next(mut u.add).to_f32()
+        if more > 0.0 {
+            // At half speed two frames go into one.
+            let share = if half { 0.5 * more } else { more }
+            u.add_to(u.at / 2, l * share, r * share)
+        }
+        left[i] = l + a * play * level
+        right[i] = r + b * play * level
+        let end = 2 * u.frames
+        u.at = if backwards { if u.at >= step { u.at - step } else { u.at + end - step } } else { (u.at + step) % end }
+    }
+    for x in mut u.since { x = std.num.min(x, std.u64.MAX / 2) + left.len() }
+    u.bar = .None
+}
+
+priv fn looper_state(u: Looper) -> LoopState {
+    LoopState { mode: u.mode, waits: u.waits, frames: if u.mode is .Empty { 0 } else { u.frames }, at: if u.mode is .Recording { u.frames } else { u.at / 2 } }
+}
+
+/// Reserves the memory of a looper and lets presses count from now on. Other kinds ignore it.
+pub fn Device.let_loop(mut d: Device) {
+    match move d.unit {
+        .Looper(u) => {
+            looper_arm(mut u)
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+/// Tells a looper how many frames after the next one the song has its next bar line, or none while it stands still. It counts for one block.
+pub fn Device.next_bar(mut d: Device, frames: Option<u64>) {
+    match move d.unit {
+        .Looper(u) => {
+            u.bar = frames
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+/// Stops a loop, without a click, and keeps it.
+pub fn Device.stop_loop(mut d: Device) {
+    match move d.unit {
+        .Looper(u) => {
+            if u.armed { u.stop() }
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+/// Whether a looper has to run although nothing comes in.
+pub fn Device.loops(d: Device) -> bool { match d.unit { .Looper(u) => u.runs(), _ => false } }
+
+/// What a looper has; none for other kinds and for one without memory.
+pub fn Device.loop_state(d: Device) -> Option<LoopState> {
+    match d.unit { .Looper(u) => if u.armed { .Some(looper_state(u)) } else { .None }, _ => .None }
+}
+
+/// Writes one round of the loop from frame `at` on, at the speed and in the direction it plays, without its level. Returns how many frames a
+/// round has, 0 for none.
+pub fn Device.read_loop(d: Device, at: u64, mut left: [f32], mut right: [f32]) -> u64 {
+    match d.unit {
+        .Looper(u) => {
+            if !u.armed || u.mode is .Empty | .Recording || u.frames == 0 { return 0 }
+            let step: u64 = if u.values[catalog.LOOP_HALF.to_u64()] != 0.0 { 1 } else { 2 }
+            let end = 2 * u.frames
+            let count = end / step
+            if left.len() != right.len() { return count }
+            for i in 0..std.num.min(left.len(), std.u64.saturating_sub(count, at)) {
+                let gone = (at + i) * step
+                let place = if u.values[catalog.LOOP_BACK.to_u64()] != 0.0 { (2 * end - 2 - gone) % end } else { gone }
+                let (l, r) = u.heard(place)
+                left[i] = l
+                right[i] = r
+            }
+            count
+        }
+        _ => 0
+    }
+}

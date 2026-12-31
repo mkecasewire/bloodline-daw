@@ -36,8 +36,21 @@ priv fn made_tone(hz: f64, seconds: f64) -> Vec<f32> {
     [(0.4 * std.f64.min(1.0, i.to_f64() / 2000.0) * (std.f64.sin(std.f64.TAU * hz * i.to_f64() / RATE) + 0.4 * std.f64.sin(2.0 * std.f64.TAU * hz * i.to_f64() / RATE))).to_f32() for i in 0..(seconds * RATE).to_u64()]
 }
 
-priv fn row(x: [f32]) -> [f32; 20] {
-    let .Some(d) = describe(RATE, x, []) else { assert false; return [0.0; 20] }
+// Noise in `hits` short bursts 11 ms apart, the last of which rings out.
+priv fn made_clap(hits: u64, fall: f64, seed: u64) -> Vec<f32> {
+    let s = seed
+    let out: Vec<f32> = []
+    for i in 0..(0.25 * RATE).to_u64() {
+        let t = i.to_f64() / RATE
+        let hit = std.num.min(hits - 1, (t / 0.011).to_u64())
+        let since = t - hit.to_f64() * 0.011
+        out.push((0.4 * hiss(mut s) * std.f64.exp(-since * (if hit + 1 < hits { 400.0 } else { fall }))).to_f32())
+    }
+    out
+}
+
+priv fn row(x: [f32]) -> [f32; 23] {
+    let .Some(d) = describe(RATE, x, []) else { assert false; return [0.0; 23] }
     d
 }
 
@@ -53,6 +66,31 @@ test "kicks, hats and tones are nearest to their own kind" {
         let found = nearest(all[i * FEATURES..(i + 1) * FEATURES], all, 5)
         assert found.len() == 5 && found[0].0 == i
         assert found.view_of().all({ f => f.0 % 3 == i % 3 })
+    }
+}
+
+test "claps are nearest to claps, not to one burst of the same noise" {
+    let all: Vec<f32> = []
+    for i in 0..5u64 {
+        let k = i.to_f64()
+        for v in row(made_clap(3 + i % 2, 30.0 + k, 11 + i)) { all.push(v) }
+        for v in row(made_clap(1, 30.0 + k, 31 + i)) { all.push(v) }
+        for v in row(made_kick(45.0 + 4.0 * k, 180.0, 10.0, 0.5)) { all.push(v) }
+        for v in row(made_tone(220.0 + 60.0 * k, 0.8)) { all.push(v) }
+    }
+    for i in 0..20u64 {
+        let found = nearest(all[i * FEATURES..(i + 1) * FEATURES], all, 5)
+        assert found.view_of().all({ f => f.0 % 4 == i % 4 })
+    }
+    assert row(made_clap(4, 30.0, 5))[DIPS] > row(made_clap(1, 30.0, 5))[DIPS] + 5.0
+}
+
+test "the fall of a tom and the lowest tone of a bass are what was put in" {
+    // From 200 to 80 Hz against 80 Hz all the time.
+    let (tom, still) = (row(made_kick(80.0, 200.0, 8.0, 0.5)), row(made_kick(80.0, 80.0, 8.0, 0.5)))
+    assert tom[FALL] > 0.4 && still[FALL].abs() < 0.1
+    for hz in [45.0f64, 90.0, 180.0] {
+        assert (row(made_tone(hz, 1.0))[LOW_TONE].to_f64() - std.f64.log2(hz)).abs() < 0.4
     }
 }
 
@@ -84,8 +122,8 @@ test "silence and nonsense have no description, and are never found" {
     assert describe(RATE, [1.0], []).is_some()
     let tone = made_tone(300.0, 0.3)
     assert describe(RATE, tone, [-v for v in tone]).is_some()
-    let good: [f32; 20] = [0.5; 20]
-    let bad: [f32; 20] = [std.f32.NAN; 20]
+    let good: [f32; 23] = [0.5; 23]
+    let bad: [f32; 23] = [std.f32.NAN; 23]
     let all: Vec<f32> = []
     for v in bad { all.push(v) }
     for v in good { all.push(v) }

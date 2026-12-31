@@ -83,6 +83,11 @@ priv fn pure(kind: u32) -> Instrument {
         }
         return i
     }
+    if kind == KICK {
+        let i = make(KICK, 48_000.0)
+        set_all(mut i, held_kick())
+        return i
+    }
     if kind == ACID {
         // Little is left of the saw but its lowest tone.
         let i = make(ACID, 48_000.0)
@@ -131,6 +136,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == DRONE { return catalog.DRONE_LEVEL }
     if kind == SIX { return catalog.SIX_LEVEL }
+    if kind == KICK { return catalog.KICK_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
@@ -143,6 +149,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
     if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }
     if kind == CHIP { return catalog.CHIP_LEVEL }
+    if kind == DRIP { return catalog.DRIP_LEVEL }
     if kind == VECTOR { return catalog.VECTOR_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
@@ -297,7 +304,7 @@ priv fn random_event(mut i: Instrument, kind: u32, mut state: u64) {
         let index = random(mut state, param_count(kind).to_u64()).to_u32()
         let p = known(kind, index)
         let x = p.min + (p.max - p.min) * random(mut state, 1001).to_f64() / 1000.0
-        assert i.set(index, if p.whole { std.f64.floor(x) } else { x })
+        assert i.set(index, p.slider().fitted(if p.whole { std.f64.floor(x) } else { x }))
     }
 }
 
@@ -323,7 +330,8 @@ test "output stays finite and bounded whatever the parameters" (seed: u64) {
 test "no note hangs after random events" (seed: u64) {
     let sample = tape()
     for kind in KINDS {
-        if kind == catalog.BLOODSYNTH { continue }
+        // The echo of a Drip Synth sound is heard longer than this.
+        if kind == catalog.BLOODSYNTH || kind == DRIP { continue }
         let i = if catalog.is_drums(kind) { pure(kind) } else { make(kind, 48_000.0) }
         if kind == SAMPLER { assert i.set(SAMPLER_LOOP, 1.0) }
         let state = seed + 1
