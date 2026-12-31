@@ -1,0 +1,121 @@
+/// The kits of the drum machine with their real sounds: every pad, and one beat on all of them.
+namespace engine
+
+priv const KIT_RATE: f64 = 48_000.0
+
+/// Plays hits, as (second, pad, velocity), on a kit with these settings.
+priv fn play_kit(values: [f64], bank: [synth.DrumSample], hits: [(f64, u32, f64)], seconds: f64) -> Vec<f32> needs { std.test.Asserts } {
+    let .Some(kit) = synth.Instrument.new(catalog.DRUMS, 48_000.0) else { std.test.fail_msg("no drum machine"); return [] }
+    for i in 0..values.len() { assert kit.set(i.to_u32(), values[i]) }
+    let out: Vec<f32> = []
+    let next: u64 = 0
+    // The settings glide to their values first.
+    for block in 0..(seconds * KIT_RATE / 64.0).to_u64() + 100 {
+        let now = (block.to_f64() - 100.0) * 64.0 / KIT_RATE
+        while block >= 100 && next < hits.len() && hits[next].0 <= now {
+            assert kit.note_on(catalog.DRUM_FIRST + hits[next].1, hits[next].2)
+            next += 1
+        }
+        let l = [0.0f32; 64]
+        let r = [0.0f32; 64]
+        assert kit.render_bank(mut l, mut r, bank)
+        if block < 100 { continue }
+        for i in 0..64u64 { out.push(l[i]); out.push(r[i]) }
+    }
+    out
+}
+
+/// The loudest 100 ms, K-weighted, by a meter that averages 400 ms.
+priv fn hit_loudness(data: [f32]) -> f64 {
+    let loudest: f64 = -200.0
+    for k in 0..data.len() / 1920 {
+        let block: Vec<f32> = Vec.filled(38_400, 0.0)
+        for i in 0..std.num.min(9_600, data.len() - k * 1920) { block[28_800 + i] = data[k * 1920 + i] }
+        loudest = std.f64.max(loudest, audio.measure_lufs(block, 48_000).integrated_lufs.to_f64() + 6.02)
+    }
+    loudest
+}
+
+/// Two bars of sixteenths at 120, as (step, pad, velocity): the steps of each bar, and a fill with every other pad.
+priv fn beat() -> Vec<(f64, u32, f64)> {
+    let hits: Vec<(f64, u32, f64)> = [(0.0, 13, 0.7)]
+    for step in 0..32u64 {
+        let at = step.to_f64() / 8.0
+        let s = step % 16
+        if s == 0 || s == 6 || s == 10 { hits.push((at, 0, if s == 0 { 1.0 } else { 0.8 })) }
+        if s == 4 || s == 12 { hits.push((at, 2, 0.9)) }
+        if s == 12 { hits.push((at, 3, 0.7)) }
+        if s % 2 == 0 && s < 14 { hits.push((at, 6, if s % 4 == 0 { 0.8 } else { 0.6 })) }
+        if s == 14 { hits.push((at, 10, 0.7)) }
+        if s == 7 { hits.push((at, 1, 0.6)) }
+        if s == 15 { hits.push((at, 4, 0.4)) }
+        if step == 16 || step == 20 || step == 24 { hits.push((at, 15, 0.7)) }
+        if step >= 26 { hits.push((at, [5u32, 7, 9, 11, 12, 14][step - 26], 0.7)) }
+    }
+    hits
+}
+
+/// The sounds of a kit. `kit_bank` lends them to the drum machine.
+priv fn kit_audio(kit: u32) -> Vec<sounds.Audio> {
+    [sounds.render(catalog.kit_sound(kit, pad), 120.0, KIT_RATE) ?? sounds.Audio { rate: 0.0, left: [], right: [] } for pad in 0..catalog.DRUM_PADS]
+}
+
+priv fn kit_values(kit: u32) -> Vec<f64> { [catalog.kit_value(kit, i) for i in 0..catalog.DRUM_PADS * catalog.PAD_PARAMS] }
+
+priv fn play_real(kit: u32, hits: [(f64, u32, f64)], seconds: f64) -> Vec<f32> needs { std.test.Asserts } {
+    let made = kit_audio(kit)
+    // Eight slots for each pad, of which the kits use the first.
+    let bank = [synth.DrumSample {
+        left: made[slot / 8].left[0..if slot % 8 == 0 { made[slot / 8].left.len() } else { 0 }]
+        right: made[slot / 8].right[0..if slot % 8 == 0 { made[slot / 8].right.len() } else { 0 }]
+    } for slot in 0..128u64]
+    play_kit(kit_values(kit), bank, hits, seconds)
+}
+
+// How loud each pad is at full velocity, as `hit_loudness` says: the job of the pad decides, not the kit.
+priv const PAD_LOUDNESS: [f64; 16] = [-17.0, -26.0, -20.0, -21.0, -21.5, -19.5, -27.0, -19.5, -29.0, -19.5, -24.0, -19.5, -19.5, -21.5, -19.5, -25.5]
+
+priv fn check_pads(first: u32) needs { std.test.Asserts } {
+    let wrong = ""
+    for kit in first..first + 4 {
+        for pad in 0..catalog.DRUM_PADS {
+            let what = "${catalog.kit_name(kit)} pad ${pad + 1}"
+            let data = play_real(kit, [(0.0, pad, 1.0)], 3.4)
+            if data.view_of().any({ x => !std.f32.is_finite(x) || x.abs() > 0.99 }) { wrong = "$wrong$what: range; " }
+            let off = hit_loudness(data) - PAD_LOUDNESS[pad.to_u64()]
+            // The kits differ by up to 1.6 dB so that a beat is as loud on each, and a level cannot go above 1.
+            if off < -2.6 || off > 1.0 { wrong = "$wrong$what: $off dB off; " }
+            let end = data.len()
+            while end > 0 && data[end - 1] == 0.0 { end -= 1 }
+            // It ends by itself, and its last 5 ms lead to silence without a step.
+            if end + 200 > data.len() || end < 1000 { wrong = "$wrong$what: end; "; continue }
+            for i in end - 480..end + 2 { if (data[i] - data[i - 2]).abs() > 0.002 { wrong = "$wrong$what: click; "; break } }
+        }
+    }
+    assert wrong == ""
+}
+
+@timeout(ms: 300000)
+test "every pad of the kits sounds, as loud as its job asks, and ends without a click, 1 of 4" { check_pads(0) }
+@timeout(ms: 300000)
+test "every pad of the kits sounds, as loud as its job asks, and ends without a click, 2 of 4" { check_pads(4) }
+@timeout(ms: 300000)
+test "every pad of the kits sounds, as loud as its job asks, and ends without a click, 3 of 4" { check_pads(8) }
+@timeout(ms: 300000)
+test "every pad of the kits sounds, as loud as its job asks, and ends without a click, 4 of 4" { check_pads(12) }
+
+@timeout(ms: 300000)
+test "a beat is equally loud on every kit, and between the two kits without recordings" {
+    let wrong = ""
+    for kit in 0..catalog.KIT_COUNT {
+        let x = audio.measure_lufs(play_real(kit, beat(), 4.0), 48_000)
+        if (x.integrated_lufs + 23.0).abs() > 0.5 { wrong = "$wrong${catalog.kit_name(kit)}: ${x.integrated_lufs}; " }
+        if x.true_peak_dbtp > -1.0 { wrong = "$wrong${catalog.kit_name(kit)}: peak ${x.true_peak_dbtp}; " }
+    }
+    assert wrong == ""
+    // Studio kit and Tight kit.
+    let v = [p.default for p in catalog.params(catalog.DRUMS)]
+    assert audio.measure_lufs(play_kit(v, [], beat(), 4.0), 48_000).integrated_lufs > -23.0
+    for pad in 0..catalog.DRUM_PADS { v[(pad * catalog.PAD_PARAMS + 4).to_u64()] *= 0.4 }
+    assert audio.measure_lufs(play_kit(v, [], beat(), 4.0), 48_000).integrated_lufs < -23.0
+}

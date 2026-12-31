@@ -4,7 +4,7 @@ namespace session
 // The adaptive grid keeps its lines at least this many pixels apart.
 priv const MIN_GRID_PX: f64 = 20.0
 
-/// `bar.beat.sixteenth`, each counted from 1, for beats 0 to `MAX_BEATS`; anything outside is clamped.
+/// `bar.beat.sixteenth`, where beats are the notes that the signature counts, eighths in 6/8. Each counts from 1, for beats 0 to `MAX_BEATS`; anything outside is clamped.
 pub fn position_text(beat: f64, meter: Meter) -> str {
     let (bar, of_bar, sixteenth) = position_places(beat, meter)
     "$bar.$of_bar.$sixteenth"
@@ -15,44 +15,55 @@ pub fn position_places(beat: f64, meter: Meter) -> (u64, u64, u64) {
     // The nudge keeps a beat that is a rounding error short from showing the sixteenth before it.
     let n = (std.f64.min(std.f64.max(0.0, beat), MAX_BEATS) * 4.0 + 0.00001).to_u64()
     let i = meter.index(n.to_f64() / 4.0)
-    let bar = 4 * std.num.max(1, meter.list[i].beats.to_u64())
-    n -= 4 * meter.starts[i].to_u64()
-    (meter.list[i].bar.to_u64() + n / bar + 1, n % bar / 4 + 1, n % 4 + 1)
+    let (bar, note) = sixteenths(meter.list[i])
+    n -= (4.0 * meter.starts[i]).to_u64()
+    (meter.list[i].bar.to_u64() + n / bar + 1, n % bar / note + 1, n % note + 1)
+}
+
+// Sixteenths in a bar, and in one of the notes that the signature counts.
+priv fn sixteenths(sign: Signature) -> (u64, u64) {
+    let note = (16 / sign.value).to_u64()
+    (note * std.num.max(1, sign.beats.to_u64()), note)
 }
 
 /// `bars.beats.sixteenths`, each counted from 0, for lengths up to `MAX_BEATS`; anything outside is clamped.
-pub fn length_text(beats: f64, beats_per_bar: u32) -> str {
+pub fn length_text(beats: f64, sign: Signature) -> str {
     let n = (std.f64.min(std.f64.max(0.0, beats), MAX_BEATS) * 4.0 + 0.00001).to_u64()
-    let bar = 4 * std.num.max(1, beats_per_bar.to_u64())
-    "${n / bar}.${n % bar / 4}.${n % 4}"
+    let (bar, note) = sixteenths(sign)
+    "${n / bar}.${n % bar / note}.${n % note}"
 }
 
 /// The beat a `position_text` stands for. Beat and sixteenth may be left out. `.None` if it is not a position.
 pub fn parse_position(text: str, meter: Meter) -> Option<f64> {
-    let .Some((bar, beat)) = parse_places(text, 1.0) else { return .None }
-    let start = meter.beat_of(bar)
-    if beat < meter.at(start).to_f64() && start + beat <= MAX_BEATS { .Some(start + beat) } else { .None }
+    let .Some(places) = parse_places(text, 1.0) else { return .None }
+    let start = meter.beat_of(places[0])
+    let beat = within_bar(places, meter.change(start)) ?? return .None
+    if start + beat <= MAX_BEATS { .Some(start + beat) } else { .None }
 }
 
 /// The beats a `length_text` stands for. Beats and sixteenths may be left out. `.None` if it is not a length.
-pub fn parse_length(text: str, beats_per_bar: u32) -> Option<f64> {
-    let .Some((bars, beats)) = parse_places(text, 0.0) else { return .None }
-    let bar = std.num.max(1, beats_per_bar).to_f64()
-    if beats < bar && bars * bar + beats <= MAX_BEATS { .Some(bars * bar + beats) } else { .None }
+pub fn parse_length(text: str, sign: Signature) -> Option<f64> {
+    let .Some(places) = parse_places(text, 0.0) else { return .None }
+    let beats = places[0] * sign.long() + (within_bar(places, sign) ?? return .None)
+    if beats <= MAX_BEATS { .Some(beats) } else { .None }
 }
 
-// The bars, and the beats after them. Each place counts from `first`.
-priv fn parse_places(text: str, first: f64) -> Option<(f64, f64)> {
+// The beats after the bars. `.None` for more than a bar has.
+priv fn within_bar(places: [f64; 3], sign: Signature) -> Option<f64> {
+    if places[1] < sign.beats.to_f64() && places[2] < 4.0 * sign.note() { .Some(places[1] * sign.note() + places[2] * 0.25) } else { .None }
+}
+
+// The bars, the beats after them and the sixteenths after those. Each place counts from `first`.
+priv fn parse_places(text: str, first: f64) -> Option<[f64; 3]> {
     let places: [f64; 3] = [0.0, 0.0, 0.0]
-    let limits: [f64; 3] = [MAX_BEATS, MAX_BEATS, 4.0]
     let parts = std.text.split(text.trim(), ".")
     if parts.len() > 3 { return .None }
     for i in 0..parts.len() {
         let n = try { std.num.parse_f64(parts[i])? } catch { std.Malformed => return .None } - first
-        if !(n >= 0.0 && n < limits[i]) || std.f64.floor(n) != n { return .None }
+        if !(n >= 0.0 && n < MAX_BEATS) || std.f64.floor(n) != n { return .None }
         places[i] = n
     }
-    .Some((places[0], places[1] + places[2] * 0.25))
+    .Some(places)
 }
 
 /// Grid division. Notes are fractions of a whole note of four beats.
@@ -60,9 +71,10 @@ priv fn parse_places(text: str, first: f64) -> Option<(f64, f64)> {
 pub enum Grid { Off, Bar, Half, Quarter, Eighth, Sixteenth, Adaptive }
 
 /// Beats between grid lines; 0 when off. `Adaptive` picks the finest of 1/16 up to 1/2, then 1, 2, 4.. bars whose
-/// lines are at least 20 pixels apart; the other divisions ignore `px_per_beat`. Lines are multiples of the step.
-pub fn Grid.step(g: Grid, beats_per_bar: u32, px_per_beat: f64) -> f64 {
-    let bar = std.num.max(1, beats_per_bar).to_f64()
+/// lines are at least 20 pixels apart; the other divisions ignore `px_per_beat`. Lines are multiples of the step. In 6/8 and
+/// the like, `Adaptive` goes from eighths to groups of three, and never to notes that do not divide the bar.
+pub fn Grid.step(g: Grid, sign: Signature, px_per_beat: f64) -> f64 {
+    let bar = sign.long()
     match g {
         .Off => 0.0
         .Bar => bar
@@ -73,7 +85,11 @@ pub fn Grid.step(g: Grid, beats_per_bar: u32, px_per_beat: f64) -> f64 {
         .Adaptive => {
             let step: f64 = 0.25
             while step * px_per_beat < MIN_GRID_PX && step < MAX_BEATS {
-                step = if step * 2.0 < bar || step >= bar { step * 2.0 } else { bar }
+                let twice = step * 2.0
+                step = if step >= bar || step < sign.note() { twice }
+                    else if sign.value >= 8 && sign.beats % 3 == 0 && step < 3.0 * sign.note() { 3.0 * sign.note() }
+                    else if if sign.value == 4 { twice < bar } else { std.f64.rem_euclid(bar, twice) == 0.0 } { twice }
+                    else { bar }
             }
             step
         }

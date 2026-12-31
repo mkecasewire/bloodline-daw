@@ -1,0 +1,72 @@
+namespace multisample
+
+priv fn said(file: str) -> (u8, u32, u32) {
+    let n = read_name(file)
+    (n.key ?? 255, n.layer ?? 0, n.turn)
+}
+
+test "names in the usual forms give the key, the layer and the turn" {
+    let forms: [(str, (u8, u32, u32)); 16] = [
+        ("Piano C#3 v2.wav", (49, 2, 0)), ("Rhodes_Bb4_vel100.wav", (70, 100, 0)), ("cello-Eb2-mf.aif", (39, 5, 0))
+        ("A0v12.flac", (21, 12, 0)), ("Violin Fs5 rr3.wav", (78, 0, 3)), ("Marimba.G4.hard.wav", (67, 7, 0))
+        ("key60 layer 2.wav", (60, 2, 0)), ("Organ C-1.wav", (0, 0, 0)), ("Pad (F#3) Velocity 3.ogg", (54, 3, 0))
+        ("GTR_E2_pp_RR_2.wav", (40, 2, 2)), ("Bass a1.WAV", (33, 0, 0)), ("Bells D♭6.wav", (85, 0, 0))
+        // Words that only begin like a note.
+        ("Kick 01.wav", (255, 0, 0)), ("Bad day.wav", (255, 0, 0)), ("Loop 120 bpm.wav", (255, 0, 0)), ("e.wav", (255, 0, 0))
+    ]
+    for (file, what) in forms { assert said(file) == what }
+}
+
+test "bare numbers are keys only if all recordings have different ones" {
+    let keys = [(n.key ?? 0, n.layer ?? 0) for n in read_names(["Piano_060_064.wav", "Piano_060_127.wav", "Piano_072_127.wav"])]
+    assert keys == [(60u8, 64u32), (60, 127), (72, 127)]
+    assert read_names(["Take 24.wav", "Take 24 b.wav"]).view_of().all({ n => n.key.is_none() })
+    assert read_names(["Take 24.wav", "Voice.wav"]).view_of().all({ n => n.key.is_none() })
+}
+
+test "the instrument is called what all names begin with" {
+    assert common_name(["Old Piano C3.wav", "Old Piano C4.wav"]) == "Old Piano"
+    assert common_name(["my_synth_60.wav", "my_synth_72.wav"]) == "my synth" && common_name(["Harp A3 v1.wav"]) == "Harp"
+    assert common_name(["Guitar.wav", "Gun.wav"]) == "" && common_name(["C3.wav", "C4.wav"]) == "" && common_name([]) == ""
+    assert common_name(["Flöte C3.wav", "Flöten C3.wav"]) == ""
+}
+
+priv fn found(files: [str]) -> Vec<Zone> { spread([Recorded { named: n } for n in read_names(files)]) }
+
+// How many of the zones play at a key and velocity, in the turn.
+priv fn heard(zones: Vec<Zone>, key: u8, velocity: u8, turn: u64) -> Vec<u64> {
+    let c = choose(Instrument { zones: zones.clone() }, key, velocity, turn, 0.0)
+    [c.hits[i].zone for i in 0..c.count]
+}
+
+test "every key and velocity plays one recording, and equal notes take turns" {
+    let zones = found(["C3 v1.wav", "C3 v2 rr2.wav", "C3 v2 rr1.wav", "G3 v1.wav", "C5 v3.wav"])
+    for key in 0..128u8 { for velocity in 1..128u8 { for turn in 0..2u64 { assert heard(zones, key, velocity, turn).len() == 1 } } }
+    assert (zones[0].key_low, zones[0].key_high) == (0u8, 51u8) && (zones[3].key_low, zones[3].key_high) == (52u8, 127u8)
+    assert heard(zones, 48, 60, 0) == [2u64] && heard(zones, 48, 60, 1) == [1u64] && heard(zones, 48, 120, 0) == [4u64]
+    // Velocities as numbers end each layer.
+    let exact = found(["C3 vel40.wav", "C3 vel90.wav", "C3 vel127.wav"])
+    assert [(z.velocity_low, z.velocity_high) for z in exact] == [(0u8, 40u8), (41, 90), (91, 127)]
+}
+
+test "a heard pitch gives the root and the tuning, and one without a pitch a key of its own" {
+    let zones = spread([Recorded { pitch: .Some(60.2) }, Recorded {}, Recorded { pitch: .Some(35.9) }])
+    assert zones[0].root == 60.0 && zones[0].tune == -20.0 && zones[2].root == 36.0 && zones[2].tune == 10.0 && zones[1].root == 37.0
+    assert std.f64.abs(choose(Instrument { zones: zones.clone() }, 60, 100, 0, 0.0).hits[0].speed - std.f64.exp2(-0.2 / 12.0)) < 1.0e-9
+    assert spread([]).is_empty()
+}
+
+priv const C4: Named = Named { key: .Some(60) }
+priv fn at(p: f64) -> Recorded { Recorded { named: C4, pitch: .Some(p) } }
+
+test "names that count octaves differently are noticed only if all agree" {
+    assert octaves_off([at(72.1), at(71.9)]) == 1 && octaves_off([at(48.0)]) == -1 && octaves_off([at(60.3)]) == 0
+    assert octaves_off([at(72.0), at(60.0)]) == 0 && octaves_off([at(66.0)]) == 0 && octaves_off([Recorded { named: C4 }]) == 0
+}
+
+test "500 recordings are spread without a gap" {
+    let files = ["Big ${["C", "D", "E", "G", "A"][i % 5]}${i / 5 % 5 + 1} v${i / 25 % 4 + 1} rr${i / 100 + 1}.wav" for i in 0..500u64]
+    let zones = found(files)
+    assert zones.len() == 500
+    for key in 0..128u8 { for velocity in [1u8, 40, 80, 127] { for turn in 0..5u64 { assert heard(zones, key, velocity, turn).len() == 1 } } }
+}

@@ -23,7 +23,8 @@ test('faults built into copies of the code are found, made smaller and repeated'
   buildCopy('engine', engine, [
     ['engine/engine.blood', 'if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }', 'data[i]'],
     ['engine/routing.blood', 'if std.f32.is_finite(x) { x } else { 0.0 }', 'x'],
-    ['engine/routing.blood', 'std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)', 'scaled'],
+    ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        let sum', 'let x = scaled\n        let sum'],
+    ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        std.simd.f32x4.store_slice(x', 'let x = scaled\n        std.simd.f32x4.store_slice(x'],
   ])
   const encoder = join(folder, 'encoder.wasm')
   // Forgets that a stream is finished, so its encoder is gone when the next samples come.
