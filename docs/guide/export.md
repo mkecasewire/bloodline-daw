@@ -26,6 +26,18 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Finer sound
+
+Distortion, limiters and synths make overtones that are too high for the song's sample rate. Some of them come back as harsh tones that
+don't belong to the notes. Turn on **Finer: takes longer** in the export, or search the commands for **Export in finer quality…**, to
+have the whole song calculated at twice the rate and then brought down. You hear it most on hard distortion and bright, high synths.
+A song without them sounds the same.
+
+- Beside the button you read how long the export will take both ways. Bloodline finds out by calculating two seconds of your song.
+- The file is as long and as large as without it, and has the sample rate you chose.
+- Frozen tracks and the sound of VST3 plugins are taken as they are. The dialog names those tracks. To make a frozen track finer, unfreeze it first.
+- It works for **Whole mix**. **Every track on its own** and **DAWproject** don't have it, and neither does a song at more than 96 kHz.
+
 ## Podcasts and audiobooks
 
 Choose [New from template…](app), then **Podcast**. Record the host and guest on their own tracks. Each has

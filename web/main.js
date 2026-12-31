@@ -68,6 +68,7 @@ import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
 import { createFilm } from './film.js'
+import { TRIAL_S, trialAt } from './finer.js'
 import { videoStrip } from './video.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
@@ -106,7 +107,7 @@ import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { abletonArchive } from './ableton-export.js'
 import { liveStems } from './stems.js'
-import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, mixPlan, planBpm, planSamples, pull, samplesSoon } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runTidyJob } from './tidy.js'
 import { melody } from './listen.js'
@@ -395,6 +396,7 @@ let jobs = Promise.resolve()
 // How much audio the tracks that are exported at once may hold. Only Chrome tells how much memory there is.
 const STEMS_BYTES = Math.min(2, (navigator.deviceMemory ?? 4) / 4) * 2 ** 30
 let activeExport = null
+let trialWorker = null
 // The controller of the pack of loops that is being made.
 let packing = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
@@ -1788,6 +1790,7 @@ function perform(effect, argument) {
       if (!raw.length) return
       const settings = JSON.parse(new TextDecoder().decode(raw))
       if (argument === 1) return copyChapters(settings.parts, download, inform)
+      if (argument === 2) return finerTrial(settings)
       saveExportPrefs(raw)
       return startExport(settings)
     }
@@ -4506,7 +4509,39 @@ function stemsNote({ count, gain, missing, uneven, bare, plugins, frozen }) {
   return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
 }
 
+/** Finds out how long the finer export of this song takes, while its panel is open. */
+async function finerTrial(settings) {
+  trialWorker?.terminate()
+  const worker = (trialWorker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' }))
+  const say = (note) => {
+    if (worker !== trialWorker) return
+    worker.terminate()
+    trialWorker = null
+    sendExportState(4, 0, -200, -200, 0, note)
+  }
+  try {
+    const plan = readPlan()
+    const wasm = await loadEngine()
+    const heard = samplesSoon(plan, trialAt(settings.start_s, settings.end_s), 2 * TRIAL_S)
+    const samples = []
+    let seconds = 0
+    for (const id of planSamples(mixPlan(plan))) {
+      const sample = pluginTracks.sample(id) ?? (await store.sample(id))
+      if (!sample) continue
+      seconds += (sample.channels[0].length / sample.rate) * Math.min(2, sample.channels.length)
+      if (heard.has(id)) samples.push({ id, rate: sample.rate, channels: sample.channels })
+    }
+    worker.onmessage = ({ data }) => { if (data.type !== 'progress') say(data.note ?? '') }
+    worker.onerror = () => say('')
+    if (worker === trialWorker) worker.postMessage({ wasm, plan, samples, projectRate: audio.sampleRate(), settings, trial: { seconds } })
+  } catch {
+    say('')
+  }
+}
+
 async function startExport(settings, progress = null) {
+  trialWorker?.terminate()
+  trialWorker = null
   activeExport?.controller.abort()
   const controller = new AbortController()
   const job = { controller, worker: null }

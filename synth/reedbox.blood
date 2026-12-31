@@ -27,7 +27,8 @@ struct ReedKey {
     stroke: f64 = 0.0
     click: f32 = 0.0
     air: f32 = 0.0
-    last: f32 = 0.0
+    /// The noise of the last four frames. A change is taken over the time of a frame at 48,000 Hz.
+    last: [f32; 4] = [0.0; 4]
     random: u64 = 0
 }
 
@@ -82,6 +83,7 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
     let bend = if wheel == 0.0 { wheels.offset } else { 2.0 * wheels.bend }
     let dip = v.now(catalog.REEDBOX_DIP) + if wheel == 3.0 { 2.0 * wheels.depth } else { 0.0 }
     let pitch = 440.0 * std.f64.exp2((n.place + bend - dip - 69.0) / 12.0) / rate
+    let finer = rate_above(rate)
     let detune = std.f64.exp2(v.now(catalog.REEDBOX_BEATING) / 1200.0)
     let steps = [0.5 * pitch, pitch, pitch * detune, 2.0 * pitch]
     let colour = (v.now(catalog.REEDBOX_BRIGHT) * (0.3 + 0.7 * air) * (0.16 + 0.84 * hands)).to_f32()
@@ -95,8 +97,8 @@ priv fn reedbox_aim(mut key: ReedKey, n: Note, v: Values, rate: f64, jump: bool)
         if level == 0.0 { continue }
         key.reeds[i].step = steps[i]
         for h in 0..7u64 {
-            // Fade a harmonic out from 40% of the rate to Nyquist.
-            let keep = std.f64.clamp(5.0 - 10.0 * steps[i] * (h + 1).to_f64(), 0.0, 1.0)
+            // Fade a harmonic out from 40% of the rate to Nyquist, and at a finer rate from where 48,000 Hz has them.
+            let keep = std.f64.clamp(5.0 - 10.0 * finer * steps[i] * (h + 1).to_f64(), 0.0, 1.0)
             let weight = if h == 0 { 1.0f32 } else { shape[h - 1] * colour * if h < 3 { 1.0 } else { colour } }
             key.reeds[i].partials[h] = level * weight * keep.to_f32()
         }
@@ -126,14 +128,16 @@ priv fn reedbox_sample(mut r: Reed) -> f32 {
 }
 
 fn Reedbox.render(mut box: Reedbox, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let lift = noise_lift(box.rate)
+    let gap = rate_gap(box.rate)
     for slot in 0..box.voices.len() {
         if !notes.slots[slot].used { continue }
         let key = box.voices[slot]
         let n = notes.slots[slot]
         for k in 0..left.len() {
-            let noise = audio.rng_bipolar(mut key.random)
-            let sum = (noise - key.last) * (key.air + key.click)
-            key.last = noise
+            let noise = lift * audio.rng_bipolar(mut key.random)
+            let sum = (noise - key.last[gap - 1]) * (key.air + key.click)
+            key.last = [noise, key.last[0], key.last[1], key.last[2]]
             key.click *= box.click_fall
             for reed in mut key.reeds { if reed.step > 0.0 { sum += reedbox_sample(mut reed) } }
             let x = sum * key.gain.at(at + k) * n.step(key.amp, 1.0, notes.fade_step).to_f32()

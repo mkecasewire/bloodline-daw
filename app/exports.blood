@@ -713,7 +713,7 @@ pub fn app_export_film(handle: u64, seconds: f64, note: [u8]) {
     s.model.set_export_film(seconds, try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return })
 }
 
-/// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
+/// Reports export state (0 idle, 1 running, 2 finished, 3 failed, 4 how long a finer one takes), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
 @export("app_export_state")
 pub fn app_export_state(
     handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8],

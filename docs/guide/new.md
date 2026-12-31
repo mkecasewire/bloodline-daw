@@ -16,6 +16,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to each
   sound and choose its drum. Read more in [Ideas](ideas.md).
+- **Export with fewer harsh tones.** The song is calculated at twice the rate, and you see how long that takes.
+  [Export in finer quality…](app) Read more in [Export](export.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders

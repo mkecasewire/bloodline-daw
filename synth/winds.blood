@@ -68,6 +68,7 @@ struct WindVoice {
     hiss: f64 = 0.0
     down: audio.HalfbandPoly = audio.HalfbandPoly.new()
     tone: audio.CytomicSvf = audio.CytomicSvf {}
+    low: LowShares = LowShares {}
     rest: f64 = 0.0
     rest_pull: f64 = 0.0
     gain: Line = Line {}
@@ -203,7 +204,8 @@ priv fn Winds.aim(w: Winds, mut t: WindVoice, n: Note, v: Values, age: u64, jump
     if jump { t.heard = [0.0; 2] } else { t.listen() }
     t.tune(fast, (TICK * w.over).to_f64(), jump)
     let bright = 8.3 + 6.0 * v.now(catalog.WINDS_BRIGHTNESS) + 1.2 * t.breath + 0.4 * std.f64.log2(t.hz / 261.6)
-    t.tone.set_params_at_sr(std.num.min(audio.fast_exp2(bright.to_f32()), 0.45 * w.rate.to_f32()), 0.6, w.rate.to_f32())
+    let cutoff = std.num.min(audio.fast_exp2(bright.to_f32()), 0.45 * w.rate.to_f32())
+    t.low = tune_low(mut t.tone, cutoff, 0.6, w.rate.to_f32())
     t.rest_pull = pull(0.1 * t.hz, w.rate)
     t.gain.aim((v.now(catalog.WINDS_LEVEL) * loud(full) * t.evenness()).to_f32(), TICK.to_f32(), jump)
 }
@@ -364,7 +366,7 @@ fn Winds.render(mut w: Winds, mut notes: Notes, at: u64, mut left: [f32], mut ri
             t.heard[1] += slow * (mouth * audio.fast_sin01(turn).to_f64() - t.heard[1])
             let x = if w.over == 2 { t.down.downsample(out[0], out[1]) } else { out[0] }
             t.rest += t.rest_pull * (x.to_f64() - t.rest)
-            let y = t.tone.step(.LowPass, x - t.rest.to_f32()) * t.gain.at(at + k) * n.step(w.amp, 1.0, notes.fade_step).to_f32()
+            let y = step_low(mut t.tone, x - t.rest.to_f32(), t.low) * t.gain.at(at + k) * n.step(w.amp, 1.0, notes.fade_step).to_f32()
             left[k] += y * t.sides[0]
             right[k] += y * t.sides[1]
             if !n.used { break }

@@ -252,7 +252,7 @@ priv fn struck_tune_resonator(mut v: StruckVoice, rate: f64, freq: f64) {
 priv fn struck_retune_voice(mut v: StruckVoice, rate: f64, bend: f64, release_s: f64) {
     v.bend = bend
     let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * rate
+    let nyq = 0.46 * std.f64.min(rate, 48_000.0)
     let rel_mult = if v.rel_active {
         std.f64.exp(-6.907755278982137 / std.num.max(release_s * rate, 1.0))
     } else {
@@ -315,7 +315,7 @@ priv fn struck_params(s: Struck) -> StruckParams {
 priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to_existing: bool) {
     let bend = if v.live { p.bend_live } else { p.bend_written }
     let f0 = 440.0 * std.f64.pow(2.0, (v.place + bend - 69.0) / 12.0)
-    let nyq = 0.46 * p.rate
+    let nyq = 0.46 * std.f64.min(p.rate, 48_000.0)
     let vel = std.num.clamp(velocity, 0.02, 1.0)
     let vel_gain = std.f64.pow(vel, 0.85)
     // Harder strikes and faster velocities push the spectral cutoff much higher (brighter, not just louder).
@@ -549,6 +549,11 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     let res_mix = s.resonator * 1.4
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
+    let finer = rate_above(s.rate)
+    let (bow_keep, bow_take) = if finer == 1.0 { (0.82f64, 0.18f64) } else {
+        let keep = std.f64.pow(0.82, 1.0 / finer)
+        (keep, (1.0 - keep) * std.f64.sqrt(finer))
+    }
 
     for v in mut s.voices_arr {
         if !v.active { continue }
@@ -557,7 +562,7 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
         // Mod wheel boosts tremolo depth gently; pressure boosts bow/scrape energy.
         let trem_d = std.num.clamp(s.tremolo + 0.5 * mod_v, 0.0, 1.0)
         let bow_amt = if v.held { std.num.clamp(s.bow * (1.0 + 0.8 * press_v), 0.0, 1.5) } else { 0.0 }
-        let bow_drive = bow_amt * 0.0022
+        let bow_drive = bow_amt * 0.0022 / rate_above(s.rate)
 
         for i in 0..left.len() {
             if !v.active { break }
@@ -571,7 +576,7 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 x = x ^ (x << 17)
                 v.rng = x
                 let white = ((x & 0xffff_ffffu64).to_f64() / 2147483648.0) - 1.0
-                v.bow_lp = 0.82 * v.bow_lp + 0.18 * white
+                v.bow_lp = bow_keep * v.bow_lp + bow_take * white
                 excite = v.bow_lp * bow_drive
             }
 

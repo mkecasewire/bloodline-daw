@@ -1,4 +1,5 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
+import { finerNote, tryFiner } from './finer.js'
 import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
@@ -89,8 +90,14 @@ globalThis.onmessage = async ({ data }) => {
     const { wasm, plan, samples, projectRate, settings, picture } = data
     const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
     const module = new WebAssembly.Module(wasm)
+    if (data.trial) {
+      const { start_s: start, end_s: end } = settings
+      const times = await tryFiner({ module, plan, samples: sampleMap, projectRate, start, end, seconds: data.trial.seconds })
+      globalThis.postMessage({ type: 'trial', note: finerNote(times) })
+      return
+    }
     if (settings.listening) {
-      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings, signal: controller.signal }, report, exportFiles)
+      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings: { ...settings, finer: false }, signal: controller.signal }, report, exportFiles)
       globalThis.postMessage({ type: 'done', page })
       return
     }

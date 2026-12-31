@@ -50,6 +50,8 @@ test "every band shape has the textbook response at 44.1, 48 and 96 kHz" {
                 let (l, r) = both(mut d, impulse(20_000))
                 assert l == r
                 let c = cookbook(shape, freq, gain, q, rate)
+                // Above 72,000 Hz a high cut sounds as at 48,000 Hz instead: the next test.
+                if shape == HIGH_CUT && rate > 72_000.0 { continue }
                 for hz in PROBES {
                     let want = biquad_at(c, hz, rate)
                     let got = spectrum_at(l, hz, rate)
@@ -58,6 +60,21 @@ test "every band shape has the textbook response at 44.1, 48 and 96 kHz" {
             }
         }
     }
+}
+
+test "a high cut at 96 kHz stays within 1 dB of the textbook response at 48 kHz" {
+    let faults: Vec<str> = []
+    for (freq, q) in [(120.0f64, 0.71f64), (1000.0, 2.5), (1000.0, 0.3), (9000.0, 1.0), (15_000.0, 0.3), (12_000.0, 16.0)] {
+        let d = device(EQUALISER, 96_000.0, one_band(0, HIGH_CUT, freq, 0.0, q))
+        let (l, r) = both(mut d, impulse(20_000))
+        assert l == r
+        let c = cookbook(HIGH_CUT, freq, 0.0, q, 48_000.0)
+        for hz in [30.0f64, 100.0, 250.0, 700.0, 1000.0, 2500.0, 6000.0, 9000.0, 12_000.0, 14_000.0, 15_000.0] {
+            let off = db(spectrum_at(l, hz, 96_000.0) / biquad_at(c, hz, 48_000.0))
+            if off.abs() > 1.0 { faults.push("cut $freq at $hz: $off dB") }
+        }
+    }
+    assert faults == []
 }
 
 test "a tone comes out at the textbook level" {
