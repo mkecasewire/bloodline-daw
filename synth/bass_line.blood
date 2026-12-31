@@ -34,6 +34,8 @@ struct AcidTone {
     accent: f64 = 0.0
     /// The gain of the accent.
     push: Line = Line {}
+    /// The offset that the filter and the drive give a saw, which is taken out.
+    offset: f32 = 0.0
     motion: Motion = Motion {}
 }
 
@@ -47,6 +49,8 @@ struct BassLine {
     /// Counted in ticks, so that it ends on the same frame whatever the block size.
     tail: u32 = 0
     amp: Rates
+    /// How fast a tone follows its offset: below 5 Hz.
+    settling: f32
     saw: Line = Line {}
     square: Line = Line {}
     drive: Line = Line {}
@@ -59,7 +63,7 @@ fn BassLine.new(rate: f64, mut v: Values) -> BassLine {
     v.all[catalog.ACID_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
     let over: u64 = if rate < 64_000.0 { 2 } else { 1 }
     let own = rate * over.to_f64()
-    let b = BassLine { rate: own, over, down: audio.HalfbandPoly.new(), amp: Rates.new(ACID_ATTACK_S, 1.0, ACID_RELEASE_S, own) }
+    let b = BassLine { rate: own, over, down: audio.HalfbandPoly.new(), amp: Rates.new(ACID_ATTACK_S, 1.0, ACID_RELEASE_S, own), settling: (std.f64.TAU * 5.0 / own).to_f32() }
     b.settle(v)
     b
 }
@@ -171,6 +175,8 @@ fn BassLine.render(mut b: BassLine, mut notes: Notes, at: u64, mut left: [f32], 
         t.phase = t.phase.wrapping_add(t.speed.wrapping_mul(steps.to_u32()))
         for k in 0..steps {
             let y = audio.tanh7(0.5 * t.filter(x[k]) * t.push.at(first + k) * b.drive.at(first + k)) * b.after.at(first + k)
+            y -= t.offset
+            t.offset += y * b.settling
             let g = n.step(b.amp, 1.0, fade_step) * (n.gain + n.gain_step * (first + k).to_f64())
             bus[k] += y * g.to_f32()
             if !n.used { break }
