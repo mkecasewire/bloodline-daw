@@ -126,8 +126,9 @@ The set contains the arrangement, notes, recordings, groups, returns, mix levels
 tempo and time signature changes, and named parts. A track with both notes and recordings becomes two tracks.
 
 **Also as sound** adds a muted recording for each track with notes. To hear it, mute its original and turn the recording on.
-Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, launcher cells, modulation and
-pressure. Bends are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
+Otherwise choose instruments in Live. Bloodline leaves out devices, plugins, their automation, and launcher cells.
+What single notes do goes along: bend, slide (their brightness here) and pressure. The wheel's modulation and pressure become envelopes
+inside the clips. Bends of the wheel are written into the single notes, because only the instrument in Live says how far a wheel goes; they need an instrument
 that bends single notes by 48 semitones, as Live's do unless you change it. Curves become straight lines between points. If a recording is missing, restore it before exporting.
 
 Check the mix in Live. The set leaves out clip level lines and crossfades, so a clip you turned down with its
