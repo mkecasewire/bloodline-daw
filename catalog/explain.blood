@@ -71,6 +71,8 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_PATTERN => pick(PATTERN_TEXTS, if index < PATTERN_STEP { i } else { PATTERN_STEP.to_u64() })
         NOTE_RHYTHM => pick(RHYTHM_TEXTS, if index < RHYTHM_STEP_1 { i } else { RHYTHM_STEP_1.to_u64() })
         NOTE_FOLLOW_CHORDS => pick(FOLLOW_CHORDS_TEXTS, i)
+        NOTE_CANON => pick(CANON_TEXTS, if index < CANON_FIT { i % CANON_PARTS.to_u64() } else { CANON_PARTS.to_u64() })
+        NOTE_HOLD => pick(HOLD_TEXTS, i)
         ACID => pick(ACID_TEXTS, i)
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
@@ -1063,6 +1065,12 @@ priv const PASS_TEXTS: [str; 9] = [
     "How strongly the notes that are left out still play. 0 % is silent; try 40 % to bring out the others.",
 ]
 
+priv const HOLD_TEXTS: [str; 3] = [
+    "What keeps sounding after you let go: a chord until you play the next one, each key until you press it again, or only a low note along with your keys.",
+    "Only keys below this one hold, so the other hand plays freely above it. At the top, G9, every key holds.",
+    "The low note that sounds along while you hold keys down. It counts only when Kind of hold is Fixed bass note.",
+]
+
 priv const HUMAN_TEXTS: [str; 9] = [
     "How long a chord takes from its first note to its last, as when you strum a guitar. Start at 30 ms, more is slower.",
     "The way of the strum: up from the lowest note, down from the highest, or by turns as a guitarist does.",
@@ -1302,6 +1310,14 @@ priv const FOLLOW_CHORDS_TEXTS: [str; 5] = [
     "Keys below this pitch jump to the bass note of the current chord. Set to 0 to turn it off.",
     "On, treats what you play as if it were over C and shifts it to follow each chord's root automatically.",
     "On, a held note whose pitch changes stops and begins fresh on the new note, with a new start instead of a bend. Off lets it keep ringing; ignored when Notes go to is stay and play softer.",
+]
+
+priv const CANON_TEXTS: [str; 5] = [
+    "How many beats later this voice plays what you play. Try the length of a bar, as in a round.",
+    "How far this voice lies from the line, in steps of the song's key. 2 is a third up, 4 a fifth, 7 an octave, 0 the same notes.",
+    "How hard this voice plays compared to the line. At 0 % it is silent.",
+    "Whether this voice plays the line as it is, upside down around its first note, or half as fast.",
+    "On, notes of the voices that rub against the song's chord move to its nearest note. The line itself never changes.",
 ]
 
 priv const ADDITIVE_TEXTS: [str; 13] = [

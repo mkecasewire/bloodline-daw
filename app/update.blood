@@ -119,6 +119,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Ride { msg: act } => on_ride(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
+        .OwnTable { msg: act } => on_own_table(mut m, act)
         .PaintOut { msg: act } => on_paint(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Click { msg: x } => m.on_click(x)
@@ -275,6 +276,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_hearing(mut m)
     check_ride(mut m)
     check_support(mut m)
+    check_own_table(mut m)
     place_clip_sound(mut m)
     check_beat(mut m)
     m.check_zones()
@@ -793,6 +795,7 @@ priv fn duplicate_track(mut m: Model, id: u32) {
     if m.song.duplicate_track(id) is .Some(copy) {
         m.set_height(copy, m.height(id))
         choose_track(mut m, copy)
+        m.follow_dock(copy)
     }
 }
 

@@ -10,11 +10,25 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
   [Save the instrument as SFZ…](app) Read more in [SF2, SF3, SFZ and Decent Sampler instruments](soundfonts.md).
+- **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
+  you like and play it. Read more in [Instruments](instruments.md).
+- **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
+  keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
+- **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words
+  and loudness come along, and a preview shows what stays out. [Import sheet music…](app) Read more in [Files](files.md).
+- **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
+  Read more in [Notes](notes.md).
+- **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
+  first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
+- **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
+  Read more in [Shortcuts](shortcuts.md).
 - **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
   hollow instrument. See [Mixing](mixing.md).
 
 - **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
   key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
+- **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower, upside down or
+  half as fast. Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
