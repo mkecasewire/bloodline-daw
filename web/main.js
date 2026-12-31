@@ -44,6 +44,7 @@ import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -233,6 +234,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   groove: 279,
+  keyNames: 306,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -1907,6 +1909,7 @@ function perform(effect, argument) {
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
+    case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.hearChord:
