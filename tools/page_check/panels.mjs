@@ -33,6 +33,11 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// Something to follow and something to send the beat to.
+const midiPorts = `(() => {
+  const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
+  navigator.requestMIDIAccess = async () => ({ inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null })
+})()`
 // The other panels see the computer as it is.
 const unplugged = { run: 'delete navigator.requestMIDIAccess' }
 const turned = [{ run: midiBox }, 'Knobs of a controller follow the open panel…', { run: 'for (let n = 20; n < 28; n++) turnBox(n)' }]
@@ -120,6 +125,7 @@ export const PANELS = [
   { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
