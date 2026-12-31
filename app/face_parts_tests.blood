@@ -164,3 +164,21 @@ test "face_parts lamp, face_screen, and face_level_meter render without trapping
     r.redraw()
     assert r.s.controls.len() >= 3
 }
+
+// Everything that is drawn as a rectangle, with its place and size.
+priv fn FacePartsRig.plates(r: FacePartsRig) -> Vec<str> {
+    ["${std.simd.f32x4.lane(q.rect, 0)} ${std.simd.f32x4.lane(q.rect, 1)} ${std.simd.f32x4.lane(q.rect, 2)} ${std.simd.f32x4.lane(q.rect, 3)}" for q in r.s.shell.core.fb.quads]
+}
+
+test "face_parts stand where automation has them, not where they were saved" {
+    let settings = [(catalog.SYNTH_LEVEL, 0.9f64), (catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_FILTER, 2.0)]
+    let (still, by_hand, led) = (FacePartsRig.new(), FacePartsRig.new(), FacePartsRig.new())
+    for (index, value) in settings {
+        assert by_hand.m.song.set_device_param(by_hand.dev, index, value)
+        let of = led.m.setting_control(led.dev, index)
+        assert led.m.song.set_lane_points(of, [session.Point { beat: 0.0, value }]) && led.param_value(index) != value
+    }
+    by_hand.redraw()
+    led.redraw()
+    assert led.plates() == by_hand.plates() && led.plates() != still.plates()
+}

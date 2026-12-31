@@ -27,7 +27,7 @@ priv fn fp_meter_channel(m: Model, track: u32) -> Option<u64> {
 
 /// A vertical fader with groove, active fill, cap handle, label above, and value readout below.
 pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, track: u32, cap: u32) {
-    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
     let of = m.setting_control(x.id, index)
     let idle = setting_idle(x, index)
     let now = m.value_now(x, index)
@@ -42,7 +42,7 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
         fp_plate(mut v, cx - rail_w / 2.0, slot_y, rail_w, slot_h, track, 2.0, 0.0, track)
         if !idle {
-            let at = std.f64.clamp(travel_of(p, m.held_value(of) ?? stored), 0.0, 1.0)
+            let at = std.f64.clamp(travel_of(p, now), 0.0, 1.0)
             let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.clamp(travel_of(p, 0.0), 0.0, 1.0) } else { 0.0 }
             let y_at = slot_y + (1.0 - at) * (slot_h - cap_h) + cap_h / 2.0
             let y_zero = slot_y + (1.0 - zero) * (slot_h - cap_h) + cap_h / 2.0
@@ -69,8 +69,7 @@ pub fn picture_fader(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
 
 /// A two-position toggle/rocker switch with label above and value readout below, wired through `turning` and `typing_field`.
 pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64, ink: u32, off_bg: u32, on_bg: u32) {
-    let .Some((p, stored)) = m.setting(x.id, index) else { return }
-    let of = m.setting_control(x.id, index)
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
     let idle = setting_idle(x, index)
     let now = m.value_now(x, index)
     let low = std.f64.max(19.0, h - 17.0)
@@ -78,7 +77,7 @@ pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
     let sw_h = std.f64.clamp(low - 24.0, 24.0, 44.0)
     let sx = std.f64.floor((w - sw_w) / 2.0)
     let sy = std.f64.floor(17.0 + (low - 17.0 - sw_h) / 2.0)
-    let is_on = !idle && travel_of(p, m.held_value(of) ?? stored) >= 0.5
+    let is_on = !idle && travel_of(p, now) >= 0.5
     v.stack_at("picture-switch", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
         write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
         let body_bg = if is_on { on_bg } else { off_bg }
@@ -99,8 +98,7 @@ pub fn picture_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
 
 /// A 2-to-6 position segmented choice selector for whole-number settings, wired through `turning` and `typing_field`.
 pub fn picture_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, labels: [str], w: f64, h: f64, ink: u32, bg: u32, active: u32) {
-    let .Some((p, stored)) = m.setting(x.id, index) else { return }
-    let of = m.setting_control(x.id, index)
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
     let idle = setting_idle(x, index)
     let now = m.value_now(x, index)
     let low = std.f64.max(19.0, h - 17.0)
@@ -109,7 +107,7 @@ pub fn picture_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
     let body_y = 17.0
     let body_h = std.f64.max(18.0, low - body_y - 4.0)
     let seg_w = (w - 2.0) / count.to_f64()
-    let chosen = std.f64.clamp(std.f64.round((m.held_value(of) ?? stored) - p.min), 0.0, (count - 1).to_f64()).to_u64()
+    let chosen = std.f64.clamp(std.f64.round(now - p.min), 0.0, (count - 1).to_f64()).to_u64()
     v.stack_at("picture-choice", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
         write(mut v, name, 0.0, 0.0, w, 15.0, ink, ui.Font.aligned(11.0, 0, .Center))
         fp_plate(mut v, 0.0, body_y, w, body_h, bg, 3.0, 1.0, ink)
