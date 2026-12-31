@@ -106,6 +106,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         KICK => pick(KICK_TEXTS, i)
         PHASEBEND => explain_phase_bend(index)
         REEDBOX => pick(REEDBOX_TEXTS, i)
+        STRINGS_SECTION => pick(SECTION_TEXTS, i)
         DRIP => pick(DRIP_TEXTS, i)
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
@@ -266,6 +267,7 @@ pub fn search_words(kind: u32) -> str {
         STRUCK => "bells marimba vibraphone xylophone kalimba bowl glass metal mallets"
         DRONE => "ambient film dark horror cinematic atmosphere pad"
         PHASEBEND => "cz casio 80s digital retro bass"
+        STRINGS_SECTION => "orchestra violin viola cello double bass ensemble pizzicato tremolo legato staccato"
         REEDBOX => "harmonica melodica bandoneon squeezebox folk musette"
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
@@ -1881,6 +1883,33 @@ priv fn explain_vector(index: u32) -> Option<str> {
     if index >= VECTOR_PLACES { return .Some(if (index - VECTOR_PLACES) % 2 == 0 { "Where this point of the path is, from the sounds on the left to those on the right. Drag it in the square." } else { "Where this point of the path is, from the sounds at the bottom to those at the top. Drag it in the square." }) }
     if index == VECTOR_VELOCITY { .Some(VELOCITY_TEXT) } else if index == VECTOR_PRESSURE { .Some(PRESSURE_TEXT) } else { .Some(LEVEL_TEXT) }
 }
+
+priv const SECTION_TEXTS: [str; 24] = [
+    "How they play: long strokes, short ones, plucked with a finger, or trembling with quick small strokes.",
+    "How many people play each note. One is a soloist; from 5 on it sounds like a group. More costs hardly more time.",
+    "Which instruments play. All, by key gives each note to the group that suits its height.",
+    "Shares a chord out among the groups, as an orchestra does, so that it does not get louder with each note.",
+    "How strongly they bow. Up is louder and brighter. The wheel and pressure on the keys go on from here to the strongest.",
+    "How much of the bright upper tones is heard. Down is soft and veiled, up cuts through a mix; start at 0.5.",
+    "How far the pitch swings to and fro. At 0 they play straight; start near 14 cents.",
+    "How quickly the vibrato swings. Slow is calm, fast is nervous; start near 5.4 Hz.",
+    "How long a note is held before its vibrato begins. Short notes then stay straight.",
+    "How far apart the players are in pitch. A little sounds like many people, a lot like an old tape; start near 9 cents.",
+    "How far apart the players begin. Up gives softer, wider starts; start near 22 ms.",
+    "How long a note that overlaps the one before slides up or down to its own pitch. Start near 0.05 s.",
+    "Plays one note at a time. Notes that overlap are then one long stroke that slides from key to key.",
+    "What chooses the way of playing: the setting Playing, the four low keys from C0 to D#0, or strength. Then soft notes are plucked, the hardest are short, and the others follow Playing.",
+    "How long a short stroke lasts. It ends by itself, however long you hold the key.",
+    "How long a plucked string rings. Low strings ring longer, high ones shorter; start near 0.9 s.",
+    "How many small strokes the bow makes in a second when they tremble. Start near 12 Hz.",
+    "The rough sound of the bow hair on the string, most at the start of a stroke. A little sounds real; start at 0.25.",
+    "How much of the wooden body is heard: the warm and the nasal parts of the sound. Down is closer to a synthesizer.",
+    "How far apart the players and the groups sit, from violins on the left to basses on the right. At 0 all are in the middle.",
+    "How long a long or trembling note takes to reach its full level. Up swells gently; start near 0.09 s.",
+    "How long a long or trembling note takes to die away after you let go of the key. Start near 0.25 s.",
+    VELOCITY_TEXT,
+    LEVEL_TEXT,
+]
 
 priv const REEDBOX_TEXTS: [str; 15] = [
     "Chooses which set of reeds speaks together, from a single clarinet reed to accordion, harmonica and melodica.",

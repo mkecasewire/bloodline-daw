@@ -145,6 +145,11 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         for index in [catalog.REEDBOX_REGISTER, catalog.REEDBOX_BRIGHT, catalog.REEDBOX_AIR, catalog.REEDBOX_CLICK, catalog.REEDBOX_WHEEL] {
             words[at + index.to_u64()] = 0.0
         }
+    } else if kind == catalog.STRINGS_SECTION {
+        // One player with a straight, soft tone.
+        for index in [catalog.SECTION_BRIGHT, catalog.SECTION_VIBRATO, catalog.SECTION_ROSIN, catalog.SECTION_BODY, catalog.SECTION_TIMING, catalog.SECTION_WIDTH] { words[at + index.to_u64()] = 0.0 }
+        words[at + catalog.SECTION_PLAYERS.to_u64()] = 1.0
+        words[at + catalog.SECTION_ATTACK.to_u64()] = 0.005
     } else if kind == catalog.TRANSITIONS {
         words[at + catalog.TRANSITION_WIDTH.to_u64()] = 0.0
         words[at + catalog.TRANSITION_ROUGH.to_u64()] = 0.0
@@ -275,7 +280,8 @@ test "both wheels move a held note smoothly and identically across block sizes o
         // At 247 Hz a sine moves by at most 0.194 of its peak per frame. Allow for overtones.
         for i in 1..5u64 {
             let moving = full[i * HOLD - 1..(i + 1) * HOLD]
-            assert largest_step(moving) < 0.3 * loudest(moving)
+            // A bow lets go of the string once in each cycle, which is a jump of its own.
+            assert largest_step(moving) < if kind == catalog.STRINGS_SECTION { 1.1 } else { 0.3 } * loudest(moving)
         }
     }
 }
