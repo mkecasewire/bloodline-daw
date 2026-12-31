@@ -390,19 +390,26 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
 
   let planMaterial = 2
   let sawNoteEvent = false
+  const outDown = new Set()
+  const trackNoteEvents = (count, tag = '') => {
+    for (let i = 0; i < count; i++) {
+      const k = noteOut[2 * i]
+      const v = noteOut[2 * i + 1]
+      check(Number.isFinite(k) && k >= 0 && k <= 127, `${label}: invalid${tag} note key ${k}`)
+      check(Number.isFinite(v) && v >= 0 && v <= 1, `${label}: invalid${tag} note vel ${v}`)
+      if (v > 0) outDown.add(k)
+      else outDown.delete(k)
+    }
+  }
   if (isNoteFx) {
     engine.call('bl_play', h, 0)
     check(engine.call('bl_note_key', h, 60, 0.8, true), `${label}: bl_note_key(baseline on) failed`)
     const onCount = engine.call('bl_note_keys', h, 512, noteOut)
-    for (let i = 0; i < onCount; i++) {
-      const k = noteOut[2 * i]
-      const v = noteOut[2 * i + 1]
-      check(Number.isFinite(k) && k >= 0 && k <= 127, `${label}: invalid baseline note key ${k}`)
-      check(Number.isFinite(v) && v >= 0 && v <= 1, `${label}: invalid baseline note vel ${v}`)
-    }
+    trackNoteEvents(onCount, ' baseline')
     if (onCount > 0) sawNoteEvent = true
     engine.call('bl_note_key', h, 60, 0, false)
     engine.call('bl_note_keys', h, 512, noteOut)
+    outDown.clear()
     engine.call('bl_stop', h)
     // Drain state so baseline note does not bleed into the attack.
     engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
@@ -454,24 +461,23 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
       }
       case 'render': {
         const n = Math.min(4096, Math.max(1, Math.round(op.n ?? 128)))
+        let noteMs = 0
         if (isNoteFx) {
+          const nt0 = performance.now()
           const count = engine.call('bl_note_keys', h, n, noteOut)
+          noteMs = performance.now() - nt0
           if (count > 0) sawNoteEvent = true
-          for (let i = 0; i < count; i++) {
-            const k = noteOut[2 * i]
-            const v = noteOut[2 * i + 1]
-            check(Number.isFinite(k) && k >= 0 && k <= 127, `${label}: invalid note key ${k}`)
-            check(Number.isFinite(v) && v >= 0 && v <= 1, `${label}: invalid note vel ${v}`)
-          }
+          trackNoteEvents(count)
         }
         const { peak, ms } = renderBlock(n)
+        const totalMs = ms + noteMs
         if (peak > maxPeak) maxPeak = peak
         if (!isNoteFx) {
           check(peak <= peakLimit, `${label}: peak ${peak.toFixed(2)} exceeds +12 dB over baseline ${basePeak.toFixed(2)} (limit ${peakLimit.toFixed(2)})`)
         }
         if (n >= 64) {
-          perFrameTimes.push(ms / n)
-          blockRecords.push({ n, ms })
+          perFrameTimes.push(totalMs / n)
+          blockRecords.push({ n, ms: totalMs })
         }
         break
       }
@@ -492,22 +498,17 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
 
   // 4. Release all notes, stop transport, check for hanging notes & endless tail.
   if (isNoteFx) {
-    // Release all keys and step note effect forward 6 s so long echoes can finish.
+    // Release all keys, stop transport, and step note effect forward 6 s so long echoes can finish.
     for (const key of heldKeys) engine.call('bl_note_key', h, key, 0, false)
+    engine.call('bl_stop', h)
     // Turn off latch/hold-like params by restoring defaults when checking hang.
     engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
-    const down = new Set()
     const total = Math.floor(rate * 6)
     for (let done = 0; done < total; done += 512) {
       const count = engine.call('bl_note_keys', h, Math.min(512, total - done), noteOut)
-      for (let i = 0; i < count; i++) {
-        const k = noteOut[2 * i]
-        const v = noteOut[2 * i + 1]
-        if (v > 0) down.add(k)
-        else down.delete(k)
-      }
+      trackNoteEvents(count)
     }
-    check(down.size === 0, `${label}: hanging notes after release: ${[...down].join(',')}`)
+    check(outDown.size === 0, `${label}: hanging notes after release: ${[...outDown].join(',')}`)
   } else {
     for (const key of heldKeys) engine.call('bl_live', h, TRACK_ID, key, 0, false)
     engine.call('bl_pedal', h, TRACK_ID, 0)

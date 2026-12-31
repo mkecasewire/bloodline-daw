@@ -62,3 +62,67 @@ test('devices fuzzer catches an effect broken on purpose (loud blowup and NaN)',
     (err) => err instanceof Failure && /non-finite/.test(err.message),
   )
 })
+
+test('devices fuzzer carries note-on state from playback into drain and stops before drain', () => {
+  const makeFake = (emitRelease) => {
+    const calls = []
+    let phase = 'init'
+    let emitted = false
+    class FakeInstance {
+      call(name, ...args) {
+        calls.push(name)
+        if (name === 'bl_open') return 1
+        if (name === 'bl_close') return undefined
+        if (name === 'bl_plan') return 0
+        if (name === 'bl_note_effects') return 0
+        if (name === 'bl_play') { phase = 'play'; return true }
+        if (name === 'bl_stop') { phase = 'stop'; return true }
+        if (name === 'bl_note_key') return true
+        if (name === 'bl_note_keys') {
+          const out = args[2]
+          if (phase === 'play' && !emitted && args[1] === 128) {
+            emitted = true
+            out[0] = 60
+            out[1] = 0.8
+            return 1
+          }
+          if (phase === 'stop' && emitRelease && emitted) {
+            emitted = false
+            out[0] = 60
+            out[1] = 0
+            return 1
+          }
+          return 0
+        }
+        if (name === 'bl_render') return undefined
+        return 0
+      }
+    }
+    return { FakeInstance, calls }
+  }
+
+  const catalog = {
+    kinds: [
+      { kind: 101, name: 'Synth', role: 'instrument', params: [] },
+      { kind: 999, name: 'FakeNoteFx', role: 'notefx', params: [{ name: 'Amt', min: 0, max: 1, default: 0, whole: false, sets_delay: false }] },
+    ],
+    drip_runs: [],
+  }
+  const bytes = new TextEncoder().encode(
+    `${JSON.stringify({ kind: 999, role: 'notefx', rate: 48000, bpm: 120 })}\n` +
+    `${JSON.stringify({ op: 'play', at: 0 })}\n` +
+    `${JSON.stringify({ op: 'note', key: 60, vel: 0.8, on: true })}\n` +
+    `${JSON.stringify({ op: 'render', n: 128 })}\n`,
+  )
+
+  const hang = makeFake(false)
+  assert.throws(
+    () => runDeviceCase(bytes, () => {}, { modules: { engine: {} }, catalog, Instance: hang.FakeInstance, Failure, check }),
+    (err) => err instanceof Failure && /hanging notes after release: 60/.test(err.message),
+  )
+  assert.ok(hang.calls.includes('bl_stop'), 'expected bl_stop before note-effect drain')
+
+  const ok = makeFake(true)
+  assert.equal(runDeviceCase(bytes, () => {}, { modules: { engine: {} }, catalog, Instance: ok.FakeInstance, Failure, check }), true)
+})
+
