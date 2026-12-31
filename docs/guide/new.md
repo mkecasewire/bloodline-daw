@@ -19,6 +19,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   all. Double-click to change a single one. [Put clips into a box, or take it away](app) Read more in [The arrangement](arrangement.md).
 - **Write down what to do where it is to be done.** Press **Shift+Enter** while you listen, type “breath too loud” and press **Enter**. A flag
   marks the place, and a list keeps what is still open. [To do: notes to yourself](app) Read more in [Lyrics](lyrics.md).
+- **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 semitones for its track. MIDI
+  files with wide bends come in and go out whole. Read more in [Play an instrument](playing.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
