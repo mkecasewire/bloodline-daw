@@ -60,7 +60,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             let (w, h) = m.choice_size(index)
             panel(mut v, m, x, y, w, h) { mut v => draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, SETTING_MENU_W, on, move msg) }) }
         }
-        .Key => key_menu(mut v, m)
+        .Key | .FitKey => key_menu(mut v, m)
         .Plugins => draw_plugins(mut v, m)
         .PluginSettings { device } => draw_settings(mut v, m, device)
         .WriteWays { x, y } => write_ways(mut v, m, x, y)
@@ -119,6 +119,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .Vital => if m.vital is .Some(x) { draw_vital(mut v, m, x) }
         .Abc => if m.abc is .Some(x) { draw_abc(mut v, m, x) }
+        .Karaoke => if m.karaoke is .Some(x) { draw_karaoke(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
@@ -132,6 +133,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .PaintOut => paint_panel(mut v, m)
         .Pencil => pencil_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
+        .Cover => cover_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Beats => beats_panel(mut v, m)
         .Zones { .. } => zones_panel(mut v, m)
@@ -156,6 +158,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .SongKey => draw_song_key(mut v, m)
         .OtherKey => other_key_panel(mut v, m)
         .Layers => draw_layers(mut v, m)
+        .BendRange { track } => draw_bend_range(mut v, m, track)
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
@@ -180,6 +183,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Drum { menu } => drum_menu(mut v, m, menu)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
+        .KickTo => kick_menu(mut v, m)
         .Slices => slices_panel(mut v, m)
         .CutPauses => cut_pauses_panel(mut v, m)
         .FindParts => find_parts_panel(mut v, m)
@@ -400,6 +404,7 @@ pub fn swatches(mut v: ui.View<Msg>, chosen: u32, make: |u32| -> Msg) {
             })
             v.stack_ix(i, ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
                 v.button_box("swatch", "Colour ${colour + 1}", .Fill, .Fill, swatch, make(colour))
+                v.describe(if chosen == colour { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
         }
     } }

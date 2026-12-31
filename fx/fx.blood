@@ -113,8 +113,14 @@ pub const SPLIT: u32 = catalog.SPLIT
 pub const AROUND: u32 = catalog.AROUND
 /// Up to sixteen echoes, each drawn by itself.
 pub const TAPS: u32 = catalog.TAPS
+/// Records a loop while someone plays, and more on top. The sound passes until `Device.let_loop`.
+pub const LOOPER: u32 = catalog.LOOPER
+/// Plays captures of amps and pedals.
+pub const AMPCAP: u32 = catalog.AMPCAP
+/// Turns and delays the waves so that two recordings of one sound add up.
+pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 53] = catalog.EFFECTS
+pub const KINDS: [u32; 56] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -148,6 +154,8 @@ priv enum Unit {
     StereoTool(StereoTool)
     TransientShaper(TransientShaper)
     WoodenBody(WoodenBody)
+    Looper(Looper)
+    PhaseFit(PhaseFit)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
     Room(Room)
@@ -185,6 +193,7 @@ priv enum Unit {
     Around(Around)
     ChannelStrip(ChannelStrip)
     DrawnEchoes(DrawnEchoes)
+    AmpCapture(AmpCapture)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -233,6 +242,8 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DE_ESSER => .DeEsser(new_de_esser(hz))
         catalog.STEREO_TOOL => .StereoTool(new_stereo_tool(hz))
         catalog.BODY => .WoodenBody(new_wooden_body(hz))
+        catalog.LOOPER => .Looper(new_looper(hz))
+        catalog.PHASEFIT => .PhaseFit(new_phase_fit(hz))
         catalog.TRANSIENT_SHAPER => .TransientShaper(new_transient_shaper(hz))
         catalog.GLITCH => {
             let .Some(u) = move glitch.Device.new(rate) else { return .None }
@@ -289,6 +300,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.AROUND => .Around(new_around(hz))
         catalog.STRIP => .ChannelStrip(new_channel_strip(hz))
         catalog.TAPS => .DrawnEchoes(new_drawn_echoes(hz))
+        catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -382,6 +394,14 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .WoodenBody(u) => {
             wooden_body_set(mut u, i, value, snap)
             d.unit = .WoodenBody(move u)
+        }
+        .Looper(u) => {
+            looper_set(mut u, i, value, snap)
+            d.unit = .Looper(move u)
+        }
+        .PhaseFit(u) => {
+            phase_fit_set(mut u, i, value, snap)
+            d.unit = .PhaseFit(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_set(mut u, i, value, snap)
@@ -539,6 +559,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .DrawnEchoes(u) => {
             drawn_echoes_set(mut u, i, value, snap)
             d.unit = .DrawnEchoes(move u)
+        }
+        .AmpCapture(u) => {
+            amp_capture_set(mut u, i, value, snap)
+            d.unit = .AmpCapture(move u)
         }
     }
     true
@@ -742,6 +766,14 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             wooden_body_process(mut u, mut left, mut right)
             d.unit = .WoodenBody(move u)
         }
+        .Looper(u) => {
+            looper_process(mut u, mut left, mut right)
+            d.unit = .Looper(move u)
+        }
+        .PhaseFit(u) => {
+            phase_fit_process(mut u, mut left, mut right)
+            d.unit = .PhaseFit(move u)
+        }
         .TransientShaper(u) => {
             transient_shaper_process(mut u, mut left, mut right)
             d.unit = .TransientShaper(move u)
@@ -892,6 +924,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             drawn_echoes_process(mut u, mut left, mut right, bpm, fresh)
             d.unit = .DrawnEchoes(move u)
         }
+        .AmpCapture(u) => {
+            amp_capture_process(mut u, mut left, mut right)
+            d.unit = .AmpCapture(move u)
+        }
     }
 }
 
@@ -954,6 +990,11 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .SteadyLevel(u) => {
             steady_level_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .SteadyLevel(move u)
+        }
+        // It only follows the key to be fitted to it; see `PhaseEar`.
+        .PhaseFit(u) => {
+            phase_fit_process(mut u, mut left, mut right)
+            d.unit = .PhaseFit(move u)
         }
         other => { d.unit = move other }
     }
@@ -1024,6 +1065,14 @@ pub fn Device.reset(mut d: Device) {
         .WoodenBody(u) => {
             wooden_body_reset(mut u)
             d.unit = .WoodenBody(move u)
+        }
+        .PhaseFit(u) => {
+            phase_fit_reset(mut u)
+            d.unit = .PhaseFit(move u)
+        }
+        .Looper(u) => {
+            looper_reset(mut u)
+            d.unit = .Looper(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_reset(mut u)
@@ -1178,6 +1227,10 @@ pub fn Device.reset(mut d: Device) {
             drawn_echoes_reset(mut u)
             d.unit = .DrawnEchoes(move u)
         }
+        .AmpCapture(u) => {
+            amp_capture_reset(mut u)
+            d.unit = .AmpCapture(move u)
+        }
     }
 }
 
@@ -1214,6 +1267,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
         .Soften(u) => soften_latency(u)
+        .AmpCapture(u) => amp_capture_latency(u)
         _ => 0
     }
 }

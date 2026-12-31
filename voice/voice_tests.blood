@@ -207,3 +207,12 @@ test "the exports work in order, refuse the rest and can be left in the middle" 
     gains[0] = std.f64.NAN
     assert !voice_turn(g, gains) && voice_close(g)
 }
+
+test "samples that are not finite come back as silence" {
+    let h = voice_new(8000, true, 4)
+    let sound = [0.5f32, std.f32.INFINITY, std.f32.NAN, 0.25]
+    assert voice_feed(h, sound, sound) && voice_step(h, 4) == 1.0
+    let left = [9.0f32; 4]
+    let right = [9.0f32; 4]
+    assert voice_read(h, 0, mut left, mut right) && left == [0.5f32, 0.0, 0.0, 0.25] && right == left && voice_close(h)
+}

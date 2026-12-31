@@ -7,6 +7,8 @@ namespace aaf
 pub const MAX_SOUNDS: u64 = 1000
 /// Most points of a level line.
 pub const MAX_LINE: u64 = 32
+/// Most channels of a recording that can become tracks of their own.
+pub const MAX_CHANNELS: u32 = 8
 /// Highest level of a point.
 pub const MAX_LEVEL: f64 = 2.0
 priv const MAX_TRACKS: u64 = 256
@@ -30,6 +32,10 @@ pub struct Project {
 pub struct Track {
     pub name: str = ""
     pub pan: f64 = 0.0
+    /// Pan that moves, in seconds of the session and from -1 to 1. Straight from one point to the next; two at one time are a jump.
+    pub pans: Vec<Point> = []
+    pub mute: bool = false
+    pub solo: bool = false
     /// In order. They do not overlap.
     pub clips: Vec<Clip> = []
 }
@@ -52,7 +58,7 @@ pub struct Clip {
     pub line: Vec<Point> = []
 }
 
-/// A point of a level line.
+/// A point of a line.
 @derive(Copy, Eq, Show)
 pub struct Point { pub at: f64, pub level: f64 }
 
@@ -77,6 +83,50 @@ pub struct Part {
     pub bits: u32 = 16
     /// The one channel that is wanted, from 0. All of them below 0.
     pub pick: i32 = -1
+}
+
+/// Whether a recording has more than two channels, up to `MAX_CHANNELS`, that would all be heard as one.
+pub fn Sound.is_wide(s: Sound) -> bool { s.parts.len() == 1 && s.parts[0].pick < 0 && s.parts[0].channels > 2 && s.parts[0].channels <= MAX_CHANNELS }
+
+/// How many recordings are so.
+pub fn Project.wide(p: Project) -> u64 {
+    let n: u64 = 0
+    for s in p.sounds { if s.is_wide() { n += 1 } }
+    n
+}
+
+/// The session with a track for each channel of those recordings. `.None` if it would have more tracks or recordings than a song can hold.
+pub fn Project.single_channels(p: Project) -> Option<Project> {
+    let out = p.clone()
+    out.tracks.clear()
+    // The recording of each channel.
+    let places: Vec<Vec<u64>> = []
+    for i in 0..p.sounds.len() {
+        places.push([i])
+        if !p.sounds[i].is_wide() { continue }
+        for k in 1..p.sounds[i].parts[0].channels {
+            let one = p.sounds[i].clone()
+            one.name = "${one.name}, channel ${k + 1}"
+            one.parts[0].pick = k.to_i32()
+            places[i].push(out.sounds.len())
+            out.sounds.push(move one)
+        }
+        out.sounds[i].name = "${p.sounds[i].name}, channel 1"
+        out.sounds[i].parts[0].pick = 0
+    }
+    for t in p.tracks {
+        let count: u64 = 1
+        for c in t.clips { count = std.num.max(count, places[c.sound].len()) }
+        if out.tracks.len() + count > MAX_TRACKS { return .None }
+        for k in 0..count {
+            let one = t.clone()
+            if count > 1 { one.name = "${t.name} ${k + 1}" }
+            one.clips.retain { c => k < places[c.sound].len() }
+            for c in mut one.clips { c.sound = places[c.sound][k] }
+            out.tracks.push(move one)
+        }
+    }
+    if out.sounds.len() > MAX_SOUNDS { .None } else { .Some(out) }
 }
 
 /// Reads the session of a file whose lists are complete.

@@ -390,6 +390,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **De-esser** | Tame sharp S sounds. Turn **Listen** on to find the frequency, then turn it off and lower **Threshold**. |
 | **Stereo tool** | Adjust **Width** or **Balance**. Use **Mono below** to centre the bass. |
 | **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
+| **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
@@ -415,6 +416,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Doubler** | Add two to eight more takes of a voice or guitar, each a little late, out of tune and wandering by itself. Nothing vanishes in mono. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
+| **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -425,6 +427,7 @@ In a narrow window the pictures go first, then some of the numbers. All settings
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 | **Split** | Send the sound through two to four branches side by side, each with effects of its own. More below. |
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. Find it under **More**. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 
 **Split** divides the sound and adds it up again behind its last branch. Choose under **Split by** what each branch gets: the whole
@@ -718,6 +721,29 @@ and only while it has them.
 they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
 **Bass under a kick** makes room for a kick drum.
 
+## Bring a cable and a microphone together
+
+A bass that you record from its cable and from a microphone at the amp often sounds thin when both play. The sound reaches the
+microphone later, and the amp turns low notes differently from high ones, so some waves cancel. **Phase fit** puts that right.
+
+1. Open the **Effects** panel of the earlier track, usually the one from the cable, and add **Phase fit** under **More**.
+2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
+3. It sets the effect so that both together have the most bass. **Undo** takes that back.
+
+**Both agree** shows how well it fits while the song plays: 0 means that the two cancel, 50 that they have nothing to do with each
+other and 100 that every wave adds up. You can also set it by hand:
+
+- **Upside down** flips the wave. Try it first.
+- **Delay** makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
+- **Turn** changes low and high notes by different amounts. **Turn at** is the frequency where half of the turn is reached, and
+  **Sharpness** says how narrow a **Full turn** is.
+
+If this track is the later one, Bloodline says so and changes nothing. Put the effect on the other track then. Leave **Mix** at 100 %, as in
+between the sound cancels part of itself.
+
+**Line up** or **Phase fit**? Use **Line up** for whole recordings of the same moment that start at different places: it moves the clips. If
+they lie right but sound thin together, use **Phase fit**, which moves no clip and can treat low and high notes differently.
+
 ## Make a synth speak
 
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
@@ -861,6 +887,23 @@ to use another speaker effect later in the chain. If you hear hiss between notes
 turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
 still ring out.
 
+## Play through a capture of a real amp
+
+A capture is a small file in which somebody taught a computer how one amp or pedal sounds at one position of its knobs. Such files
+end in `.nam`. Many people make them and share them. Bloodline brings none, so check what its maker allows before you use one.
+
+1. Open **Effects**, click **+ Add**, and choose **Amp capture** under **More**.
+2. Drop a `.nam` file on its panel, or click **Choose capture**. Until then the sound passes through.
+3. Turn **Input** until the amp responds to your playing: up for more drive, down for a cleaner sound.
+4. Set **Output** for the level in the mix. Raise **Gate below** if the amp hums between chords.
+
+Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
+and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
+mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
+to play live, freeze the track once it sounds right.
+
 ## Control the bass without turning down the whole mix
 
 Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
@@ -995,14 +1038,23 @@ else. A microphone can find the notes that boom.
 4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 dB too loud here".
 
 Tick **Even it out while listening** to turn those peaks down. From then on a button at the bottom says **Room evened out**. Click it to
-hear the room as it is. Turn it off when you put on headphones, and measure again when you move the speakers or your chair.
+hear the room as it is. Measure again when you move the speakers or your chair.
+
+A room belongs to the sound output it was measured with. Choose another output or plug in headphones, and it is off: a line says so
+once, and the button says **Other output**. Back at the speakers it is on again. If the browser does not recognise your speakers, click
+that button and then **These are its speakers: use it here**. In the same panel you can name a room, measure another one and choose
+between them.
+
+- Some browsers do not name your outputs. Then switch it off yourself for headphones. **Show my devices** in
+  [Preferences: Audio](app) can change that.
+- Some computers report one output for the speakers and the headphone socket. Then also switch it off yourself.
 
 - Only what you hear changes. Exports, recordings, frozen tracks and meters stay as they are, and nothing leaves your computer.
 - Up to six bands for each speaker turn peaks down. Notes that vanish stay as they are, because turning them up helps little: move your
   chair or the speakers instead. Above 500 Hz nothing changes.
 - A cheap microphone is good enough below 500 Hz. Bluetooth headsets and microphones that remove noise are not.
 - This does not replace a treated room. It helps most at the place where you measured.
-- It works on the song. Previews of files and sounds, the album and the set list play without it.
+- It works on all that you hear: the song, previews of files and sounds, the album and the set list.
 
 ## Find clashes
 

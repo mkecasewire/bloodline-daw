@@ -330,6 +330,7 @@ fn Model.notes_of(mut m: Model, track: u32, from: f64, round: Option<(f64, f64)>
         let (what, second, a, b) = (events[4 * i], events[4 * i + 1], events[4 * i + 2], events[4 * i + 3])
         if what >= 4.0 {
             if what <= 6.0 && a >= 0.0 && a <= 127.0 { let _ = m.take_finger(second, a.to_u32(), what.to_u32() - 4, b) }
+            else { m.replay_added(what, second, a, b) }
         } else if what >= 2.0 {
             let now = if what == 2.0 { Turned { bend: a, modulation: b, ..held } } else { Turned { pressure: a, ..held } }
             if m.take_wheels(second, now.bend, now.modulation, now.pressure) { held = now }
@@ -351,7 +352,7 @@ fn Model.notes_of(mut m: Model, track: u32, from: f64, round: Option<(f64, f64)>
 /// Brings back the notes of a take that a crash or a reload cut off, on the track they were for, or on a new one if that
 /// cannot take them. It began at second `at` of
 /// the song and lasted `whole` seconds, and went round to there from second `until` on, 0 for no loop. The events have four numbers each: what (0 a key goes
-/// up, 1 down, 2 the wheels, 3 the pressure, 4 to 6 the pitch, brightness and pressure of one finger), when, then pitch and velocity, bend and modulation, pressure and 0, or the key and a value. False if nothing was placed.
+/// up, 1 down, 2 the wheels, 3 the pressure, 4 to 6 the pitch, brightness and pressure of one finger, 7 to 9 as in `replay_added`), when, then pitch and velocity, bend and modulation, pressure and 0, or the key and a value. False if nothing was placed.
 /// With `adds` they join the clips that are there, so that nothing on the track is replaced.
 pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, until: f64, events: [f64], adds: bool = false) -> bool {
     if !(at >= 0.0 && at <= LONGEST_TAKE) || !(whole >= 0.0 && whole <= LONGEST_TAKE) || events.len() % 4 != 0 || m.taking() { return false }

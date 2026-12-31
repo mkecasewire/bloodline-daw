@@ -1,0 +1,47 @@
+namespace session
+
+// A second of an original with a clip of its middle half, whose sound was replaced by a recording with a covered place.
+priv fn covered_song() -> (Session, u32, u32, u32) {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let first = s.begin_sample("Voice", 8000.0, 1, 8000) ?? 0
+    let _ = s.feed_sample(first, Vec.filled(8000, 0.5f32), [])
+    let clip = s.add_clip(track, first, 0.0) ?? 0
+    let made = s.begin_sample("Covered", 8000.0, 1, 4000) ?? 0
+    let _ = s.feed_sample(made, Vec.filled(4000, 0.25f32), [])
+    assert s.replace_audio(clip, made, 0.0, 0.5)
+    assert s.set_covers(made, Covers { sample: first, offset: 0.25, places: [CoveredPlace { from: 0.3, to: 0.4, way: 1 }] })
+    (s, clip, first, made)
+}
+
+test "covered places are saved with the recording, and undo goes back to the one without" {
+    let (s, clip, first, made) = covered_song()
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert again.covers(made) == s.covers(made) && again.covers(made) is .Some(c) && c.places == [CoveredPlace { from: 0.3, to: 0.4, way: 1 }]
+    assert s.undo() && s.clip(clip) is .Some(c) && c.sample == first && s.covers(c.sample).is_none()
+    assert s.redo() && s.clip(clip) is .Some(d) && s.covers(d.sample).is_some()
+}
+
+test "the original stays while a covered recording is used, and nothing impossible is kept" {
+    let (s, clip, first, made) = covered_song()
+    let again = Session.new()
+    again.load(std.bytes.of_str(s.save()))?
+    assert again.is_covered(first) && !again.is_covered(made) && !again.drop_sample(first)
+    assert again.delete_clips([clip]) && !again.is_covered(first) && !again.drop_sample(first)
+    let bad = [CoveredPlace { from: 0.4, to: 0.3, way: 0 }, CoveredPlace { from: 0.0, to: 1.1, way: 0 }, CoveredPlace { from: 0.0, to: 0.1, way: 5 }]
+    for place in bad { assert !s.set_covers(made, Covers { sample: first, offset: 0.0, places: [place] }) }
+    assert !s.set_covers(first, Covers { sample: made, offset: 0.0, places: [] }) && !s.set_covers(made, Covers { sample: made, offset: 0.0, places: [] })
+    let text = s.save()
+    let fresh = Session.new()
+    assert (try fresh.load(std.bytes.of_str(std.text.replace(text, "\"way\":1", "\"way\":9")))).is_err()
+}
+
+test "tracks that are sent bring the covered sound without the original" {
+    let (s, _, first, _) = covered_song()
+    let track = s.project().tracks[0].id
+    let .Some(file) = s.export_tracks([track]) else { assert false; return }
+    let other = Session.new()
+    let ids = other.add_tracks(std.bytes.of_str(file), [])?
+    assert ids.len() == 1 && other.samples().len() == 1 && other.covers(other.samples()[0].id).is_none() && s.is_covered(first)
+}
