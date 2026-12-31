@@ -1,0 +1,55 @@
+/// Settings of Sing back, which lets a note hold and grow into feedback, and sounds to start from.
+namespace catalog
+
+/// How strongly the note holds: at 100 it does not fade.
+pub const SING_BACK_HOLD: u32 = 0
+/// Seconds that the note holds before it climbs.
+pub const SING_BACK_SOON: u32 = 1
+/// Where it climbs to, in the order of `SING_BACK_OVERTONES`.
+pub const SING_BACK_OVERTONE: u32 = 2
+/// How restless it is.
+pub const SING_BACK_WILD: u32 = 3
+/// Seconds in which a held note ends.
+pub const SING_BACK_FADE: u32 = 4
+/// Holds notes only while the pedal is down.
+pub const SING_BACK_ONLY_PEDAL: u32 = 5
+/// The pedal.
+pub const SING_BACK_PEDAL: u32 = 6
+/// How much of the held note joins the original.
+pub const SING_BACK_MIX: u32 = 7
+/// Number of parameters.
+pub const SING_BACK_PARAMS: u32 = 8
+
+/// The overtones in saved order.
+pub const SING_BACK_OVERTONES: [str; 4] = ["Itself", "Octave", "Fifth above it", "By chance"]
+
+priv fn sing_back_param(index: u32) -> Option<Param> {
+    match index {
+        SING_BACK_HOLD => .Some(knob("Hold", "%", 0.0, 100.0, 100.0))
+        SING_BACK_SOON => .Some(knob("How soon", "s", 0.1, 10.0, 1.5))
+        SING_BACK_OVERTONE => .Some(choice("Which overtone", 3.0, 1.0))
+        SING_BACK_WILD => .Some(knob("Wild", "%", 0.0, 100.0, 20.0))
+        SING_BACK_FADE => .Some(knob("Fade out", "s", 0.05, 5.0, 0.6))
+        SING_BACK_ONLY_PEDAL => .Some(choice("Only with pedal", 1.0, 0.0))
+        SING_BACK_PEDAL => .Some(choice("Pedal down", 1.0, 0.0))
+        SING_BACK_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 80.0))
+        _ => .None
+    }
+}
+
+/// The names of the choices of a setting, empty for one without names.
+pub fn sing_back_choices(index: u32) -> Vec<str> {
+    if index == SING_BACK_OVERTONE { [x.clone() for x in SING_BACK_OVERTONES] } else { [] }
+}
+
+priv struct SingBackSound { name: str, values: [f64; 8] }
+
+priv const SING_BACK_SOUNDS: [SingBackSound; 6] = [
+    //                                                     hold, soon, overtone, wild, fade, only pedal, pedal, mix
+    SingBackSound { name: "Long notes in a solo", values: [100.0, 1.5, 1.0, 20.0, 0.6, 0.0, 0.0, 80.0] }
+    SingBackSound { name: "Hold a note with the pedal", values: [100.0, 10.0, 0.0, 5.0, 0.8, 1.0, 0.0, 90.0] }
+    SingBackSound { name: "Squeal with the pedal", values: [100.0, 0.3, 2.0, 35.0, 0.3, 1.0, 0.0, 100.0] }
+    SingBackSound { name: "Clean notes that fade slowly", values: [75.0, 4.0, 0.0, 0.0, 1.5, 0.0, 0.0, 60.0] }
+    SingBackSound { name: "Soft layer behind a melody", values: [90.0, 0.8, 1.0, 10.0, 3.0, 0.0, 0.0, 35.0] }
+    SingBackSound { name: "Too close to the amp", values: [100.0, 0.5, 3.0, 90.0, 1.0, 0.0, 0.0, 100.0] }
+]

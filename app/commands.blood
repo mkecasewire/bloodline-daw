@@ -37,7 +37,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, AudioClips, Recording, N
 
 /// What the search finds.
 @derive(Eq)
-pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Sound { of: SoundOf }, Sounds }
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Definition { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
@@ -89,11 +89,13 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 /// The table with the commands for tracks aimed at one of them.
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
+    if m.move_songs != .Off { all.push(Command { name: m.move_songs.label(), msg: .Song { action: .MoveSongs } }) }
+    if m.prefs.copies.installed { all.push(Command { name: "Show in folder", msg: .FolderCopies { action: .Show { id: 0 } }, reach: .Page }) }
     all.append_move(tour_commands())
     if m.ideas.open { idea_commands(mut all, m.ideas) }
     if m.prefs.settings_kept { all.push(Command { name: "Go back to the settings from before a file…", msg: .SettingsBack }) }
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
-    all.append_move(clip_commands())
+    all.append_move(clip_commands(m.unmix.available))
     all.append_move(view_commands())
     all.append_move(layout_commands())
     let takes = other_takes(m)
@@ -151,6 +153,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
         Command { name: "Change the tempo from the start marker on", msg: .Time { msg: .Tempo } },
         Command { name: "Tempo and time signature changes…", msg: .Time { msg: .Open }, lanes: true },
+        Command { name: "Call this bar 1", msg: .Time { msg: .BarOne }, lanes: true },
+        Command { name: "Time at the start of the video…", msg: .Time { msg: .FilmClock }, lanes: true },
         Command { name: "Add audio track", keys: "Alt+T", msg: .AddTrack },
         Command { name: "Add instrument track", keys: "Alt+Shift+T", msg: .AddInstrument },
         Command { name: "Add group", msg: .AddGroup },
@@ -199,6 +203,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save a copy for somebody else…", msg: .GiveAway },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
+        Command { name: "Mix as a sheet…", msg: .ExportAct { act: .MixSheet }, words: "print mixer settings text" },
         Command { name: "Export in finer quality…", msg: .ExportAct { act: .Finer } },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
         Command { name: "Export versions: instrumental, voices…", msg: .ExportAct { act: .Versions { msg: .Open } } },
@@ -371,6 +376,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Change video frame rate", msg: .Picture { action: .Rate }, lanes: true },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
+        Command { name: "Talk to the band…", msg: .Second { msg: .Talk } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Track colours: Usual", msg: .UseTheme { theme: 9 } },
         Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
@@ -478,7 +484,7 @@ priv fn song_commands() -> Vec<Command> {
     all
 }
 
-priv fn clip_commands() -> Vec<Command> {
+priv fn clip_commands(unmix: bool) -> Vec<Command> {
     [
         Command { name: "Cut", keys: "Ctrl+X", msg: .Copy { cut: true }, lanes: true },
         Command { name: "Copy", keys: "Ctrl+C", msg: .Copy { cut: false }, lanes: true },
@@ -595,6 +601,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Less room…", msg: .Cleanup { msg: .LessRoom }, needs: .AudioClips, lanes: true },
         Command { name: "Clean up the clip…", msg: .Cleanup { msg: .Open }, needs: .AudioClips, lanes: true },
         Command { name: "Even out…", msg: .Ride { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
+        Command { name: "Even out the speakers…", msg: .Speakers { msg: .Open }, needs: .Nothing, lanes: true },
         Command { name: "Sound like this one…", msg: .Alike { msg: .Open { good: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Remove a sound…", msg: .PaintOut { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Draw the wave…", msg: .Pencil { msg: .Open }, needs: .Audio, lanes: true },
@@ -603,9 +610,10 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Turn upside down…", msg: .Tool { action: .Invert }, needs: .Audio, lanes: true },
         Command { name: "Find key and chords", msg: .Listen { action: .Harmony }, needs: .Audio, lanes: true },
         Command { name: "Find its parts…", msg: .FindParts { msg: .Open }, needs: .Audio, lanes: true },
-        Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: .Audio, lanes: true },
+        Command { name: "Split into parts…", msg: .Listen { action: .Choose }, needs: if unmix { .AudioClips } else { .Audio }, lanes: true },
         Command { name: "Web effect…", msg: .Web { action: .Choose { index: 0 } }, needs: .Audio, lanes: true },
         Command { name: "Beats…", msg: .Beats { action: .Open }, needs: .Recording, lanes: true },
+        Command { name: "Write as tablature…", msg: .Hear { action: .Tab }, needs: .Audio, lanes: true },
         Command { name: "Turn into notes…", msg: .Hear { action: .Open }, needs: .Audio, lanes: true },
         Command { name: "Turn into drums…", msg: .Beatbox { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Find sounds like the clip…", msg: .Similar { msg: .Clip }, needs: .Audio, lanes: true },
@@ -905,7 +913,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if !(m.menu is .Find) || at >= m.find.found.len() { return cmds }
     let target = m.find.found[at].target.clone()
     m.menu = .None
-    if !(target is .Jump { .. } | .Sound { .. } | .Sounds) {
+    if !(target is .Jump { .. } | .Definition { .. } | .Sound { .. } | .Sounds) {
         let used: Vec<Target> = [target.clone()]
         for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
         m.find.used = used
@@ -931,6 +939,7 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
             choose_track(mut m, id)
             m.show_track(id)
         }
+        .Definition { at: place } => m.ask(SHOW_GUIDE, -1.0 - place.to_f64())
         .Question { at: place } => m.ask(SHOW_GUIDE, place.to_f64() + 1.0)
         .Clip { id } => if m.song.clip(id) is .Some(c) {
             let (track, start) = (c.track, c.start)
@@ -1066,6 +1075,7 @@ priv fn Model.rank_findable(mut m: Model) {
         }
     }
     m.find.found.append_move(last)
+    m.find.offer_definition(text)
     m.find.at = 0
     m.find.top = 0
 }
@@ -1091,7 +1101,7 @@ priv fn findable(m: Model) -> Vec<Found> {
     for (name, place) in move menu_paths() { if !paths.contains_str(name) { paths.put(move name, move place) } }
     for c in commands(m) {
         let why = missing(m, c.needs)
-        let keys = m.keys_of(c)
+        let keys = m.with_own_keys(m.keys_of(c))
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
         all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone() })
     }

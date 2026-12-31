@@ -104,7 +104,7 @@ public:
 	/** Gets what the page has to see, as it is: answers, events and sound. Called on a thread that must not destroy this. */
 	using Receive = std::function<void (Pipe::Type, const Bytes&)>;
 	/** `re` is the request that opens it, and gets an answer in any case. `listening` is what that answer says. Null if no process started. */
-	static std::unique_ptr<DriverProcess> open (const std::string& id, const std::string& re, bool listening, Receive receive);
+	static std::unique_ptr<DriverProcess> open (const std::string& id, const std::string& re, bool listening, Receive receive, std::function<void ()> lost = {});
 	/** Closes the driver and waits until its process has ended, up to three seconds, because a second one could not open the same interface. */
 	~DriverProcess ();
 	/** Such as "start 48000 128 384 0,1 0,1". Every request gets an answer: a driver without one for five seconds is ended. */
@@ -129,7 +129,7 @@ private:
 	bool opened {false}, sounding {false}, closing {false}, killed {false};
 	std::string why {"The driver crashed"};
 	std::atomic<bool> ended {false};
-	void read ();
+	void read (const std::function<void ()>& lost);
 	void watch ();
 	void text (const std::string& message) { receive (Pipe::TEXT, Bytes (message.begin (), message.end ())); }
 };

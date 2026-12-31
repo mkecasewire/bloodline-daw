@@ -111,7 +111,7 @@ export function openKeyNames({ exports: x, handle, wake }, download) {
       savedLists(localStorage).keep({ name, text: listText(now()) })
       list()
       choose.selectedIndex = ready.length
-      say('Kept in this browser for all your songs.')
+      say('Kept here for all your songs.')
     } catch { say('Could not keep this list here. Save a file instead.') }
   }
   find('#save').onclick = () => download(new Blob([listText(now())], { type: 'text/plain' }), `${find('p input').value.trim() || 'Key names'}.txt`)

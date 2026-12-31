@@ -24,7 +24,7 @@ test "parts get their instruments, names, volume and pan" {
     assert r.m.import_midi("band", file_of(song), -1.0, -1.0)
     assert r.m.notice == "Imported 4 parts from band at 120 BPM." && track_names(r) == "Violin Low end Drums Fingered bass"
     let p = r.m.song.project()
-    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.WAVETABLE, catalog.STRINGS, catalog.DRUMS, catalog.STRINGS]
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.WAVETABLE, catalog.BASSGUITAR, catalog.DRUMS, catalog.BASSGUITAR]
     assert p.tracks[0].gain == 0.125 && p.tracks[0].pan == 1.0 && p.tracks[1].pan == 0.0
     assert (p.tracks[1].gain - 0.5 * 1.27 * 1.27 * 64.0 * 64.0 / 127.0 / 127.0).abs() < 0.0001 && p.tracks[3].gain == p.tracks[1].gain
     assert p.tracks[2].gain == 0.5 && p.tracks.view_of().all({ t => t.lanes.is_empty() })

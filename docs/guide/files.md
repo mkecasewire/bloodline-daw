@@ -11,25 +11,25 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 
 - To line up several recordings, stop playback. Click the numbered ruler where they should
   start. Choose **Import › Import audio** and select the files together. They start at the marker
-  on separate tracks. A selected empty track can take the first file.
+  on separate [tracks](words.md#track). A selected empty track can take the first file.
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
 - To place a sound by hand, drop a file on a track or below the tracks to make a new one.
   Drop several files together on an existing track to put them end to end. If their names or equal lengths say that they are microphones of one talk, the line at
   the bottom offers **Put each on a track of its own**, all beginning together.
-  Dropping a clip over another can replace the part it covers.
+  Dropping a [clip](words.md#clip) over another can replace the part it covers.
 - To collect sounds first, drop a whole folder, or choose **Import › Import a folder…** in the menu beside
   the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
-  arrangement. The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
+  [arrangement](words.md#arrangement). The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
 
-Watch **Importing** at the bottom left. Bloodline may set the tempo from the first clip
-if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change
+Watch **Importing** at the bottom left. Bloodline may set the [tempo](words.md#tempo) from the first clip
+if the project is still at 120 [BPM](words.md#bpm). If the estimate is wrong, **Undo** the tempo change
 to keep the clip. See [Time and tempo](time.md).
 
 ## Which files work
 
-WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
-read a file, try saving a mono or stereo WAV in the program that made it.
+[WAV](words.md#wav) and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
+read a file, try saving a [mono](words.md#mono) or [stereo](words.md#stereo) WAV in the program that made it.
 
 To turn many files into another format without a song, use [Convert files…](app). [Export](export.md) says how, and what a new file can keep.
 
@@ -62,9 +62,9 @@ bottom offers **Open as the tracks of one song**. Nothing in the song changes be
 
 - The offer comes for three or more recordings of 40 seconds or longer that are about the same length. For others, use
   [Open files as the tracks of one song…](app), which takes every file in Project audio that the song does not use.
-- Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
-  voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
-- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Names
+- Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, [chords](words.md#chord), melody,
+  voice or [effects](words.md#effect). That gives them a colour, an order and a group. Click the kind at the right to change it.
+- Tempo, bars and key are found by listening. The [grid](words.md#grid) moves to the music and nothing is stretched. Names
   such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Click 3, 4 or 6 beside **Beats in a bar** if the
   bars are wrong; a short recording in three is easily taken for four. Take the
   tick away if none is right. A key without a tick is only a guess. A song that has other clips already keeps its own.
@@ -90,11 +90,11 @@ Many recorders and studio programs write a time into their WAV files. If new fil
 ## Write music for a video
 
 Drop one video on the arrangement. It opens in a small window and keeps step with the song when you play, jump or
-loop. Drag its title to move the window and its corner to resize it.
+[loop](words.md#loop). Drag its title to move the window and its corner to resize it.
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
-- The cross hides the window. Choose **Finish and share › Video** in the project menu to show it again.
+- The cross hides the window. Choose **Import › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
@@ -107,7 +107,7 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 - To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
 - **Mark this moment** lets you name a part at the marker, or at the playhead while playing. If you change the tempo, names on
   a cut or between two sixteenths stay at their picture, as does the sound of the video, also in pieces. Notes keep their beats.
-- In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
+- In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole [beat](words.md#beat)
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
   Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
 - With a video, the button **Use … BPM** of a clip asks before it changes a tempo that was set or fitted.

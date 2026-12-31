@@ -140,7 +140,8 @@ priv const SIX_SOUNDS: [SixSound; 8] = [
 priv fn six_preset(index: u32) -> Preset {
     let i = index.to_u64()
     let s = if i < SIX_SOUNDS.len() { SIX_SOUNDS[i] } else { SIX_MORE[i - SIX_SOUNDS.len()] }
-    let values = [p.default for p in params(SIX)]
+    // Without the names, as the name of a sound is looked up in each picture.
+    let values = [(six_range(k) ?? (0.0, 0.0)).1 for k in 0..SIX_LEVEL + 1]
     for op in 0..6u64 {
         let at = six_op(op.to_u32()).to_u64()
         let o = s.ops[op]

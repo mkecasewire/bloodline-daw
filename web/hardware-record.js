@@ -1,3 +1,4 @@
+import { wording } from './desktop.js'
 import { recordSynth, returnSeconds } from './recorder.js'
 
 // Use the recording panel’s input and delay, with the same return channels for the entire batch.
@@ -24,7 +25,7 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
     <strong id="return-title">Record the synth</strong>
     <p></p>
     <label>Audio return <select></select></label>
-    <p>Keep this page in view while recording. If you leave, you can continue from the last bar line.</p>
+    <p>${wording('Keep this page in view', 'Keep this window in view')} while recording. If you leave, you can continue from the last bar line.</p>
     <p role="status"></p>
     <button>Measure delay</button>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button>Cancel</button><button class="primary">Record</button></div>`
@@ -36,7 +37,7 @@ export async function chooseReturn(rows, { recorder, context, midiOut, delay, se
   const total = () => rows.reduce((n, row) => n + returnSeconds(row, delay), 0)
   list.textContent = rows.map(row => row.name).join(', ')
   function describe() {
-    const kind = measured ? 'Measured input delay' : 'Estimated input delay (browser)'
+    const kind = measured ? 'Measured input delay' : 'Estimated input delay'
     status.textContent = 'About ' + Math.ceil(total()) + ' seconds, one track at a time. ' + kind + ' ' + (delay * 1000).toFixed(1) + ' ms.'
     measure.hidden = measured
   }

@@ -325,6 +325,34 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
             start("Low C along", [(HOLD_WAY.to_u64(), 2.0)])
             start("Low A along", [(HOLD_WAY.to_u64(), 2.0), (HOLD_BASS.to_u64(), 33.0)])
         ]
+        NOTE_ORNAMENTS => [
+            start("Grace note from above", [(ORNAMENT_KIND.to_u64(), 0.0)])
+            start("Half step from below", [(ORNAMENT_KIND.to_u64(), 0.0), (ORNAMENT_SIDE.to_u64(), 1.0), (ORNAMENT_DISTANCE.to_u64(), 1.0)])
+            start("Turn", [(ORNAMENT_KIND.to_u64(), 1.0)])
+            start("Mordent", [(ORNAMENT_KIND.to_u64(), 2.0), (ORNAMENT_SIDE.to_u64(), 1.0)])
+            start("Roll", [(ORNAMENT_KIND.to_u64(), 4.0)])
+            start("Trill from the note above", [(ORNAMENT_FIRST.to_u64(), 2.0)])
+            start("Trill that gets faster", [(ORNAMENT_FASTER.to_u64(), 60.0)])
+            start("Trill on long notes", [(ORNAMENT_WHEN.to_u64(), 1.0)])
+            start("Grace notes on hard hits", [(ORNAMENT_KIND.to_u64(), 0.0), (ORNAMENT_WHEN.to_u64(), 2.0)])
+            start("Trill while low C is held", [(ORNAMENT_WHEN.to_u64(), 3.0)])
+        ]
+        NOTE_SMOOTH => [
+            start("Calm pad", [(SMOOTH_LOW.to_u64(), 48.0), (SMOOTH_HIGH.to_u64(), 76.0)])
+            start("Bass stays below", [(SMOOTH_ROOT.to_u64(), 1.0)])
+            start("Wide", [(SMOOTH_OPEN.to_u64(), 1.0)])
+            start("Wide with a bass", [(SMOOTH_ROOT.to_u64(), 1.0), (SMOOTH_OPEN.to_u64(), 1.0)])
+            start("Three voices", [(SMOOTH_VOICES.to_u64(), 3.0)])
+            start("High and narrow", [(SMOOTH_LOW.to_u64(), 67.0), (SMOOTH_HIGH.to_u64(), 84.0)])
+        ]
+        NOTE_BASSPLAYER => [
+            start("Walking bass", [(BASS_STYLE.to_u64(), 3.0), (BASS_BUSY.to_u64(), 0.75)])
+            start("Root and fifth", [(BASS_STYLE.to_u64(), 1.0), (BASS_BUSY.to_u64(), 0.5)])
+            start("Octaves", [(BASS_STYLE.to_u64(), 2.0), (BASS_BUSY.to_u64(), 0.8)])
+            start("Off the beat", [(BASS_STYLE.to_u64(), 4.0), (BASS_BUSY.to_u64(), 0.6)])
+            start("With the kick", [(BASS_STYLE.to_u64(), 5.0), (BASS_BUSY.to_u64(), 0.5)])
+            start("Held root with chords", [(BASS_STYLE.to_u64(), 6.0), (BASS_CHORDS_TOO.to_u64(), 1.0)])
+        ]
         _ => []
     }
 }

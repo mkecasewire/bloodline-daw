@@ -170,7 +170,7 @@ pub fn draw_video_head(mut v: ui.View<Msg>, m: Model) {
         v.row("time", ui.Box { w: .Hug, h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
             // The guessed width of a text would cut the last digit.
             let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(rgb(TEXT)) })
-            v.text_box("clock", frame_clock(m.picture_time(), m.strip.fps), .Fixed { pt: 80.0 }, .Fixed { pt: 15.0 }, style)
+            v.text_box("clock", m.film_clock(m.picture_time()), .Fixed { pt: 80.0 }, .Fixed { pt: 15.0 }, style)
             button(mut v, "fps", "${short_number(m.strip.fps, 3)} fps", .Plain, 82.0, 18.0, false, Msg.Picture { action: .Rate })
             v.describe(0, "Change the number of video frames per second")
         }
