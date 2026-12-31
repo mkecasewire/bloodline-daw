@@ -426,9 +426,22 @@ hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play han
 - If some could not be made, or the song was closed too early, press **Make them** below the pads.
 - **Ctrl+K** finds the kits too: type **Use drum kit** and a name.
 
-To use your own sounds, drop files on a pad, from **Project audio** or from your computer. Drop several files
-from your computer at once and they go to that pad and those after it. The source becomes **Sample**. In the
+To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes **Sample**. In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
+
+To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
+pad and choose **Kit from a folder…**. The names say what is a kick, a snare or a hat. Where they say nothing, Bloodline listens to the
+sounds. Kicks, snares, claps, hats, toms, cymbals and percussion go to their usual pads, so your beat goes on with the new sounds. A pad
+that the folder has nothing for keeps its sound.
+
+- **Another kit** below the pads throws a new one from the same folder. Click the lock on a pad first to keep its sound.
+- With a pad selected, the arrow keys go to the next or the previous sound of the same kind, while the beat plays.
+- The closed and the open hat cut each other off, and the levels of the pads are brought close to each other.
+- Only the sounds on the pads are saved with the song. One **Undo** takes back a whole kit.
+- After you close the page, a folder that you chose stays in the list of **Sounds**. Open its menu there and choose **Make a drum kit of it**
+  to go on. A folder that you dropped has to be dropped again.
+
+To fill the layers of one pad, drop several files on a layer.
 
 Right-click a pad, or press **Edit…** below the pads, to **rename** it, **copy** it to another pad, **swap** it with
 another one or **clear** it. Copies and swaps take the automation of the pad along.
