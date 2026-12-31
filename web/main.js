@@ -20,7 +20,7 @@ import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
 import { createCopied } from './copied.js'
-import { copyChapters } from './chapters.js'
+import { copyChapters, copyDetails } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -1869,7 +1869,9 @@ function perform(effect, argument) {
       if (argument === 1) return copyChapters(settings.parts, download, inform)
       if (argument === 2) return finerTrial(settings)
       if (argument === 3) return startVersions(settings)
-      saveExportPrefs(raw)
+      if (argument === 4) return copyDetails(settings.sheet, download, inform)
+      // The words of a song may be long, and they are not a choice to remember.
+      saveExportPrefs(JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
       return startExport(settings)
     }
     case EFFECT.exportFilm:
@@ -4936,7 +4938,7 @@ async function startVersions(settings) {
       async film({ sound, words, title, seconds }, report) {
         const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
         const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
-        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [] }, exportPicture), signal })
+        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [], isrc: '', lyrics: '' }, exportPicture), signal })
       },
       zip: (files) => zipFiles(files, () => {}, signal),
       download: (file, name) => { signal.throwIfAborted(); download(file, name) },

@@ -476,7 +476,7 @@ test('WAV, FLAC and MP3 carry title, artist and cover, and can be read again, al
   await choose(page, () => press(page, 'Import audio'), { name: 'Hum.wav', mimeType: 'audio/wav', buffer: wav(2) })
   await stored(page, (p) => p.clips.length === 1)
   await command(page, 'Export song or tracks as WAV…')
-  await press(page, 'Title, artist, picture…')
+  await press(page, 'Details…')
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('First light')
   await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('Nobody')
   await choose(page, () => press(page, 'Choose picture…'), cover)

@@ -1,0 +1,266 @@
+/// "Details…" in the export: what the files say about the song. Most of it is kept with the song, in one undo step each time the
+/// panel closes. The key, the number of an episode and the picture stay until another song is open.
+namespace app;
+
+priv const DETAIL_HALF: f64 = 254.0
+// The English name of a language with its codes of two and of three letters.
+priv const LANGUAGES: [(str, str, str); 41] = [
+    ("Arabic", "ar", "ara"), ("Bengali", "bn", "ben"), ("Bulgarian", "bg", "bul"), ("Catalan", "ca", "cat"), ("Chinese", "zh", "zho")
+    ("Croatian", "hr", "hrv"), ("Czech", "cs", "ces"), ("Danish", "da", "dan"), ("Dutch", "nl", "nld"), ("English", "en", "eng")
+    ("Estonian", "et", "est"), ("Finnish", "fi", "fin"), ("French", "fr", "fra"), ("German", "de", "deu"), ("Greek", "el", "ell")
+    ("Hebrew", "he", "heb"), ("Hindi", "hi", "hin"), ("Hungarian", "hu", "hun"), ("Icelandic", "is", "isl"), ("Indonesian", "id", "ind")
+    ("Irish", "ga", "gle"), ("Italian", "it", "ita"), ("Japanese", "ja", "jpn"), ("Korean", "ko", "kor"), ("Latin", "la", "lat")
+    ("Norwegian", "no", "nor"), ("Persian", "fa", "fas"), ("Polish", "pl", "pol"), ("Portuguese", "pt", "por"), ("Romanian", "ro", "ron")
+    ("Russian", "ru", "rus"), ("Serbian", "sr", "srp"), ("Slovak", "sk", "slk"), ("Spanish", "es", "spa"), ("Swahili", "sw", "swa")
+    ("Swedish", "sv", "swe"), ("Thai", "th", "tha"), ("Turkish", "tr", "tur"), ("Ukrainian", "uk", "ukr"), ("Vietnamese", "vi", "vie")
+    ("No words", "zx", "zxx"),
+]
+
+/// The code of three letters for a language that was typed as its English name or a code, or nothing.
+priv fn language_code(text: str) -> str {
+    let low = std.text.lower(text.trim())
+    for (name, two, three) in LANGUAGES { if low == std.text.lower(name) || low == two { return three.clone() } }
+    if low.len() != 3 { return "" }
+    for i in 0..3u64 { if low.byte(i) < 97 || low.byte(i) > 122 { return "" } }
+    low
+}
+
+/// The number in the album, or 0.
+priv fn song_number(e: ExportState) -> u32 {
+    let n = std.num.parse_u32(e.number.value.trim()) catch { std.Malformed | std.Overflow => return 0 }
+    if n <= session.MAX_SONG_NUMBER { n } else { 0 }
+}
+
+// Whether something is typed that has no form the files could hold.
+priv fn detail_wrong(e: ExportState, detail: ExportDetail) -> bool {
+    match detail {
+        .Year => !e.year.value.trim().is_empty() && export_year(e).is_empty()
+        .Key => !e.key.value.trim().is_empty() && export_key(e).is_empty()
+        .Episode => !e.episode.value.trim().is_empty() && episode_number(e) == 0
+        .Number => !e.number.value.trim().is_empty() && song_number(e) == 0
+        .Isrc => !e.isrc.value.trim().is_empty() && session.isrc_of(e.isrc.value).is_none()
+        .Language => !e.language.value.trim().is_empty() && language_code(e.language.value).is_empty()
+        _ => false
+    }
+}
+
+priv fn detail_hint(detail: ExportDetail) -> str {
+    match detail {
+        .Year => "Year: four digits, such as 2026."
+        .Key => "Key: such as C, F#m or Bb minor."
+        .Episode => "Episode: a number from 1 to 65535."
+        .Number => "Track number: from 1 to ${session.MAX_SONG_NUMBER}."
+        .Isrc => "ISRC: 12 characters. 2 letters, 3 letters or digits, then 7 digits."
+        .Language => "Language: its English name or its three letters, such as deu."
+        _ => ""
+    }
+}
+
+priv fn put_detail(mut field: ui.TextField, text: str) { if field.value != text { field.set(text) } }
+
+/// Fills the fields from the song. One without details begins with its name and the artist and album that are remembered.
+pub fn Model.fill_details(mut m: Model) {
+    let p = m.song.project()
+    let name = if p.name == "Untitled" { "" } else { p.name.clone() }
+    let d = p.details.clone() ?? session.SongDetails { artist: m.export_ui.last_artist.clone(), album: m.export_ui.last_album.clone() }
+    let rev = m.song.revision()
+    put_detail(mut m.export_ui.title, if d.title.is_empty() { name } else { d.title })
+    put_detail(mut m.export_ui.artist, d.artist)
+    put_detail(mut m.export_ui.album, d.album)
+    put_detail(mut m.export_ui.number, if d.number == 0 { "" } else { "${d.number}" })
+    put_detail(mut m.export_ui.composer, d.composer)
+    put_detail(mut m.export_ui.lyricist, d.lyricist)
+    put_detail(mut m.export_ui.year, d.year)
+    put_detail(mut m.export_ui.genre, d.genre)
+    put_detail(mut m.export_ui.language, d.language)
+    put_detail(mut m.export_ui.copyright, d.copyright)
+    put_detail(mut m.export_ui.isrc, d.isrc)
+    m.export_ui.explicit = d.explicit
+    m.export_ui.typed = false
+    m.export_ui.details_seen = rev
+    m.stale = true
+}
+
+/// Keeps what was typed with the song. What has a wrong form is not taken, and the song keeps what it had there.
+pub fn Model.keep_details(mut m: Model) {
+    if !m.export_ui.typed || m.taking() || m.cell_taking() || m.release.running { return }
+    let p = m.song.project()
+    let old = p.details.clone() ?? session.SongDetails {}
+    let e = m.export_ui
+    let title = session.detail_words(e.title.value)
+    let next = session.SongDetails {
+        title: if title == p.name { "" } else { title }
+        artist: session.detail_words(e.artist.value)
+        album: session.detail_words(e.album.value)
+        number: if detail_wrong(e, .Number) { old.number } else { song_number(e) }
+        composer: e.composer.value.clone()
+        lyricist: e.lyricist.value.clone()
+        year: if detail_wrong(e, .Year) { old.year.clone() } else { export_year(e) }
+        genre: e.genre.value.clone()
+        language: if detail_wrong(e, .Language) { old.language.clone() } else { e.language.value.clone() }
+        copyright: e.copyright.value.clone()
+        isrc: if detail_wrong(e, .Isrc) { old.isrc.clone() } else { e.isrc.value.clone() }
+        explicit: e.explicit
+    }
+    let wrong: Vec<str> = []
+    for (detail, name) in [(ExportDetail.Number, "Track number"), (.Year, "Year"), (.Language, "Language"), (.Isrc, "ISRC")] {
+        if detail_wrong(e, detail) { wrong.push(name.clone()) }
+    }
+    if !wrong.is_empty() { m.notice = "Not kept, because the form is wrong: ${std.text.join(wrong, ", ")}." }
+    m.export_ui.last_artist = next.artist.clone()
+    m.export_ui.last_album = next.album.clone()
+    let _ = m.song.set_song_details(next)
+    m.fill_details()
+}
+
+/// Keeps what was typed once the panel is closed in any way, and lets the fields follow the song, also after undo.
+pub fn Model.check_details(mut m: Model) {
+    if m.export_ui.typed {
+        if !(m.menu is .Export && m.export_ui.details) { m.keep_details() }
+    } else if m.export_ui.details_seen != m.song.revision() { m.fill_details() }
+}
+
+/// The words of the song for the files, or nothing unless the person asked for them.
+pub fn Model.export_words(m: Model) -> str {
+    if m.export_ui.words { std.text.join([x.text.clone() for x in m.song.lyrics()], "\n") } else { "" }
+}
+
+/// The details as text for the form of a distributor, with the length, the tempo and the key of the song.
+pub fn Model.details_text(m: Model) -> str {
+    let e = m.export_ui
+    let p = m.song.project()
+    let title = session.detail_words(e.title.value)
+    let number = song_number(e)
+    let end = std.f64.round(session.beats_to_seconds(p.silent_from() ?? p.length(), p.bpm)).to_u64()
+    let length = if end >= 3600 { "${end / 3600}:${two_digits(end / 60 % 60)}:${two_digits(end % 60)}" } else { "${end / 60}:${two_digits(end % 60)}" }
+    let (low, high) = (p.bpm.start(), p.bpm.start())
+    for x in p.bpm.points() { low = std.f64.min(low, x.bpm); high = std.f64.max(high, x.bpm) }
+    let code = language_code(e.language.value)
+    let typed = export_key(e)
+    let rows = [
+        ("Title", if title.is_empty() { p.name.clone() } else { title }), ("Artist", session.detail_words(e.artist.value))
+        ("Album", session.detail_words(e.album.value)), ("Track number", if number == 0 { "" } else { "$number" })
+        ("Composer", session.detail_words(e.composer.value)), ("Lyricist", session.detail_words(e.lyricist.value))
+        ("Year", export_year(e)), ("Genre", session.detail_words(e.genre.value))
+        ("Language", if code.is_empty() { "" } else { session.detail_words(e.language.value) }), ("Copyright", session.detail_words(e.copyright.value))
+        ("ISRC", session.isrc_of(e.isrc.value) ?? ""), ("Explicit", explicit_word(e.explicit)), ("Length", length)
+        ("Tempo", if low == high { "${short_number(low, 2)} BPM" } else { "${short_number(low, 2)} to ${short_number(high, 2)} BPM" })
+        ("Key", if typed.is_empty() { m.song_key_text() } else { typed }),
+    ]
+    std.text.join(["${x.0}: ${x.1}" for x in rows if !x.1.is_empty()], "\n")
+}
+
+priv fn explicit_word(explicit: Option<bool>) -> str { match explicit { .None => "", .Some(yes) => if yes { "Yes" } else { "No" } } }
+
+/// What the chosen files cannot keep of the details, one sentence for each reason.
+pub fn Model.details_left_out(m: Model) -> Vec<str> {
+    let e = m.export_ui
+    let out: Vec<str> = []
+    let isrc = session.isrc_of(e.isrc.value).is_some()
+    if m.export_is_film() {
+        if e.webm { out.push("A WebM video keeps only the title.") }
+        else if e.words || isrc { out.push("A video keeps no ISRC and no words.") }
+        return out
+    }
+    if isrc && !(m.export_effective_range() is .Song) { out.push("The ISRC goes only into a file of the whole song.") }
+    if m.export_writes(.Wav) && (isrc || e.explicit.is_some()) { out.push("WAV: older programs do not show the ISRC and Explicit.") }
+    if e.words && !(m.export_effective_range() is .Song) { out.push("The words go only into a file of the whole song.") }
+    else if e.words && (m.export_writes(.Wav) || m.export_writes(.Aiff) || m.export_writes(.Opus) || m.export_writes(.Aac)) {
+        out.push("The words go into MP3 and FLAC only.")
+    }
+    out
+}
+
+// A label and its field, over the whole width or half of it.
+priv fn detail_field(mut v: ui.View<Msg>, e: ExportState, name: str, detail: ExportDetail, field: ui.TextField, half: bool) {
+    let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(if detail_wrong(e, detail) { RED } else { DIM_TEXT })) })
+    let field_style = v.style(ui.Style {
+        bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
+        border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
+    })
+    v.row(name, ui.Box { w: px(if half { DETAIL_HALF } else { EXPORT_W - 32.0 }), h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.text_box("label", name, px(LABEL_W), px(16.0), label_style)
+        let w = if half { DETAIL_HALF } else { EXPORT_W - 32.0 }
+        let spec = ui.FieldSpec { w: px(w - LABEL_W - 8.0), h: px(24.0), style: field_style, font: .Some(ui.Font.sized(12.0, 0)) }
+        v.text_field("value", name, field, spec, |move change| Msg.ExportText { detail, change })
+        v.on_key(.Escape, ui.Mods {}, Msg.ExportAct { act: .Details { on: false } })
+    }
+}
+
+/// Draws the panel.
+pub fn draw_details(mut v: ui.View<Msg>, m: Model) {
+    let e = m.export_ui
+    let speech = m.export_effective_range() is .Song && !m.export_is_film() && !e.dawproject
+    let lost = m.details_left_out()
+    let has_words = !m.song.lyrics().is_empty()
+    let h = 430.0 + if speech { 68.0 } else { 0.0 } + if has_words { 34.0 } else { 0.0 } + 22.0 * lost.len().to_f64()
+    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
+        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Clicks beside a field must not close the dialog.
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(Msg.ExportAct { act: .Details { on: true } })
+        v.decorative()
+        v.col("details", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+            line(mut v, "title", "Details of the files", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+            detail_field(mut v, e, "Title", .Title, e.title, false)
+            detail_field(mut v, e, "Artist", .Artist, e.artist, false)
+            v.row("album", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                detail_field(mut v, e, "Album", .Album, e.album, true)
+                detail_field(mut v, e, "Track number", .Number, e.number, true)
+            }
+            v.row("makers", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                detail_field(mut v, e, "Composer", .Composer, e.composer, true)
+                detail_field(mut v, e, "Lyricist", .Lyricist, e.lyricist, true)
+            }
+            v.row("kind", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                detail_field(mut v, e, "Year", .Year, e.year, true)
+                detail_field(mut v, e, "Genre", .Genre, e.genre, true)
+            }
+            v.row("sung", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                detail_field(mut v, e, "Language", .Language, e.language, true)
+                detail_field(mut v, e, "Key", .Key, e.key, true)
+            }
+            detail_field(mut v, e, "Copyright", .Copyright, e.copyright, false)
+            v.row("numbers", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                detail_field(mut v, e, "ISRC", .Isrc, e.isrc, true)
+                detail_field(mut v, e, "Episode", .Episode, e.episode, true)
+            }
+            v.row("explicit", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", "Explicit", px(LABEL_W), px(16.0), label_style)
+                group(mut v, "choices") { mut v =>
+                    export_choice(mut v, "unsaid", "Not said", e.explicit.is_none(), false, 70.0, Msg.ExportAct { act: .Explicit { say: .None } })
+                    export_choice(mut v, "no", "No", e.explicit == .Some(false), false, 48.0, Msg.ExportAct { act: .Explicit { say: .Some(false) } })
+                    export_choice(mut v, "yes", "Yes", e.explicit == .Some(true), false, 48.0, Msg.ExportAct { act: .Explicit { say: .Some(true) } })
+                }
+            }
+            if speech { draw_spoken(mut v, m) }
+            v.row("picture", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", "Picture", px(LABEL_W), px(16.0), label_style)
+                button(mut v, "choose", "Choose picture\u{2026}", .Plain, 112.0, 24.0, false, Msg.ExportAct { act: .ChoosePicture })
+                if !e.picture.is_empty() {
+                    button(mut v, "remove", "Remove picture", .Plain, 100.0, 24.0, false, Msg.ExportAct { act: .RemovePicture })
+                    v.text_box("name", e.picture, .Fill, px(16.0), label_style)
+                }
+            }
+            if has_words {
+                v.row("words", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Lyrics", px(LABEL_W), px(16.0), label_style)
+                    export_toggle(mut v, "on", "Words in the file", e.words, false, 126.0, Msg.ExportAct { act: .Words { on: !e.words } })
+                }
+            }
+            for i in 0..lost.len() { v.col_ix(i, ui.Box { h: px(14.0) }) { mut v => line(mut v, "lost", lost[i], 11.0, 0, TEXT) } }
+            v.space()
+            let wrong = [detail_hint(x) for x in [ExportDetail.Number, .Year, .Language, .Key, .Isrc, .Episode] if detail_wrong(e, x)]
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                if wrong.is_empty() { line(mut v, "kept", "Kept with the song, but for key, episode and picture.", 11.0, 0, DIM_TEXT) }
+                else { line(mut v, "hint", wrong[0], 11.0, ui.FACE_SEMIBOLD, RED) }
+                v.space()
+                button(mut v, "copy", "Copy as text", .Plain, 92.0, 26.0, false, Msg.ExportAct { act: .CopyDetails })
+                button(mut v, "done", "Done", .On, 56.0, 26.0, false, Msg.ExportAct { act: .Details { on: false } })
+            }
+        }
+        }
+    }
+}

@@ -204,6 +204,9 @@ pub struct Project {
     /// See `lyrics.blood`.
     @std.Json(omit_empty)
     pub lyrics: Vec<LyricLine> = []
+    /// See `song_details.blood`.
+    @std.Json(omit_empty)
+    pub details: Option<SongDetails> = .None
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -990,6 +993,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
+    details: std.FieldPatch<SongDetails> = .Unchanged
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
     @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
@@ -1030,6 +1035,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
+        details: diff_patch(a.details, b.details)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
@@ -1065,6 +1071,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
+    swap_patch(mut p.details, mut d.details)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)

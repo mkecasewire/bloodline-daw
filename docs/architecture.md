@@ -290,7 +290,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   clip can show after `keep_takes`; kept notes get a list of their own instead.
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it.
-- Saved files have version 110, and versions 1 to 105 still open. The number must rise with every new stored field, because
+- Saved files have version 121, and versions 1 to 115 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -650,6 +650,13 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
+
+## Details of the song in `session`
+
+`Project.details` (since version 121, absent when empty) holds what shops ask about the song: `session/song_details.blood`. `set_song_details`
+tidies the texts and replaces all in one undo step. It refuses an ISRC, year or number of a wrong form, and so does loading. No plan holds
+them, freezing ignores them, and a template loses the title, number and ISRC. `app/song_details.blood` has the panel; `check_details` keeps
+what was typed once the panel is closed, and fills the fields again after undo.
 
 ## Notes from another track in `session`
 
@@ -1285,8 +1292,9 @@ One pass of the mix can fill several files (`exportFiles` in `web/wav.js`). `als
 `format`. `range: "parts"` with `parts` (name, start and end in seconds, and the tempo if it is steady) gives a file for each
 part, and all of them get the same gain. Without `rings` the parts are cut out of the mix, so joined they are the whole song
 sample for sample. With `rings` each part is played alone until it has died away. The page packs several files into one ZIP
-(`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes title, artist, album, year,
-picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
+(`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes the details of the
+song, picture, tempo and key: ID3v2.3 with a LIST chunk and the ISRC in `axml` after the audio of a WAV, Vorbis comments in FLAC and Opus, and
+`ilst` in M4A. The words of the song (`lyrics` in the settings, empty unless the person ticked them) go into MP3 and FLAC only.
 A new format needs its writer there and its reader in `web/tags.js`.
 
 `web/encode.js` makes an MP3 with `mp3.wasm` in the thread that calls it, for an export the worker, and puts the ID3 tag before it:
@@ -1659,7 +1667,7 @@ app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_st
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
-Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (2 the versions of `app_versions_job`),
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings` (4 copy the details as text, 2 the versions of `app_versions_job`),
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`

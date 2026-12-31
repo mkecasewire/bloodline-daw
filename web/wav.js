@@ -850,9 +850,14 @@ function pieceOf({ blocks, peak }, from, to) {
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  const whole = !piece && (settings.range ?? 'song') === 'song'
   return {
-    ...(!piece && settings.episode && { episode: settings.episode }),
-    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
+    ...(!piece && (settings.episode ? { episode: settings.episode } : settings.number && { track: settings.number })),
+    // An ISRC stands for one recording of the whole song.
+    ...(whole && !settings.film && { isrc: settings.isrc, lyrics: settings.lyrics }),
+    composer: settings.composer, lyricist: settings.lyricist, genre: settings.genre, language: settings.language,
+    copyright: settings.copyright, explicit: settings.explicit,
+    ...(whole && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
