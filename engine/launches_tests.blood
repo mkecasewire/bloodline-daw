@@ -565,7 +565,7 @@ test "bad notes in cells are refused, the most are accepted, and they switch wit
     for (k, value, want) in [
         (cells + 4, 0.0f64, PLAN_LENGTH), (cells + 4, 0.5, PLAN_CELL), (cells + 4, 1.0e9, PLAN_CELL), (cells + 4, std.f64.NAN, PLAN_CELL)
         (cells + 5, 0.01, PLAN_CELL), (cells - 12, -1.0, PLAN_CELL), (cells - 11, std.f64.INFINITY, PLAN_CELL)
-        (cells - 10, 128.0, PLAN_CELL), (cells - 9, 2.0, PLAN_CELL)
+        (cells - 10, 128.0, PLAN_CELL), (cells - 9, 1.5, PLAN_CELL)
     ] {
         let bad = words.clone()
         bad[k] = value

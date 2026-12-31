@@ -120,6 +120,13 @@ test('no key of the companion, song, device or port is in the file', async (t) =
   assert.ok(text.includes(LAUNCHPAD))
 })
 
+test('chains of commands go along with the keys and are counted apart', async (t) => {
+  const shortcuts = 'Split clips\tCtrl+Shift+Y\n!chains\n!chain\tTidy\tQuantise\tSplit clips'
+  const found = await readSettings(await save(await computer(t, { ...mine, shortcuts }, lists)))
+  const rows = Object.fromEntries(compare(found.parts, (await computer(t, {}, {})).all()).map((row) => [row.id, row]))
+  assert.equal(rows.keys.comes, '1 command with other keys, 1 chain')
+})
+
 test('a part that is not ticked stays, and what would be replaced is named', async (t) => {
   const found = await readSettings(await save(await computer(t, mine, lists)))
   const other = await computer(t, { ...mine, shortcuts: 'Split clips\tCtrl+Shift+U', size: 90, ownTheme: '' }, { 'bloodline-grooves': [{ ...groove, beats: 2 }, { ...groove, name: 'Other' }] })
