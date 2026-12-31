@@ -459,6 +459,22 @@ upper one is struck nearer to the edge. Keys outside those of the drum machine a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.
 
+## Tune the drums to the song
+
+A kick that rings on a note outside the key makes the bass muddy. Give the song a key with **Key of the song…** first. Then open the
+menu of the track and choose **Sound and layers**, **Tune to the song…**. It is in the menu of a pad too. It works for the drum
+machine, the drum synth, the acoustic drums and sampled drums with one drum on each key.
+
+- Bloodline plays each drum once, silently, and shows the note it rings on. Hats, claps and most snares have **no clear pitch** and
+  stay as they are.
+- A kick goes to the first or the fifth note of the key, whichever is nearer. Another drum goes to the nearest note of the key. None
+  moves by more than three semitones.
+- Press **Play** and compare **Before** and **After**. You hear only the drums and the bass until you switch that off.
+- **Leave** keeps one drum as it is. **Apply** changes the pitch settings of the instrument, and one undo takes all of it back.
+
+The toms of the acoustic drums share one setting, so they move together, by the middle one. For a loop, right-click the clip and choose
+**Edit audio**, **Pitch of the kick…**. It says what the kick rings on and changes nothing.
+
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every

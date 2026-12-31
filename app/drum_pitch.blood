@@ -1,0 +1,115 @@
+/// The pitch that one hit of a drum rings on, measured on its sound.
+namespace app;
+
+// The power of two of frames that is looked at: 1.4 s at 48 kHz.
+priv const RING_BITS: u64 = 16
+// The level of a hit is taken every so many seconds.
+priv const RING_STEP_S: f64 = 0.01
+// How many steps after the loudest one the pitch counts: a kick falls to its pitch first.
+priv const RING_SETTLE: u64 = 5
+// The end is where the hit has fallen by 40 dB, or after so many steps.
+priv const RING_FALLEN: f64 = 0.01
+priv const RING_MOST: u64 = 120
+priv const RING_LEAST: u64 = 4
+// A pitch is clear if this much of the sound lies around it. Hats, claps and snares of noise have less than a fifth there.
+priv const RING_CLEAR: f64 = 0.5
+priv const RING_LOW_HZ: f64 = 20.0
+priv const RING_HIGH_HZ: f64 = 2000.0
+// In a loop, other drums sound with the kick. Only the lows are looked at there.
+priv const RING_LOOP_HZ: f64 = 200.0
+
+/// The frequency in Hz, or `.None` for noise, silence and sound that is not valid. The right side may be empty. `in_loop` looks
+/// for a kick among other drums.
+pub fn ring_pitch(left: [f32], right: [f32], rate: f64, in_loop: bool) -> Option<f64> {
+    if !(rate >= 8000.0 && rate <= 192000.0) || left.len().to_f64() > 20.0 * rate || !right.is_empty() && right.len() != left.len() { return .None }
+    let xs = [left[i].to_f64() + (if right.is_empty() { 0.0 } else { right[i].to_f64() }) for i in 0..left.len()]
+    if xs.view_of().any({ x => !(x.abs() < 1000.0) }) { return .None }
+    let step = std.f64.round(rate * RING_STEP_S).to_u64()
+    let levels = ring_levels(xs, step)
+    if levels.len() < RING_LEAST { return .None }
+    let loudest: u64 = 0
+    for i in 0..levels.len() { if levels[i] > levels[loudest] { loudest = i } }
+    if levels[loudest] < 0.00001 { return .None }
+    let end = loudest
+    while end < levels.len() && end < loudest + RING_MOST && levels[end] > levels[loudest] * RING_FALLEN { end += 1 }
+    let start = loudest + std.num.min(RING_SETTLE, (end - loudest) / 3)
+    if end - start < RING_LEAST { return .None }
+    // Even in level all along, so that the end counts as much as the beginning, and without edges.
+    let size = 1u64 << RING_BITS
+    let re: Vec<f64> = Vec.filled(size, 0.0)
+    let im: Vec<f64> = Vec.filled(size, 0.0)
+    let count = std.num.min(size, (end - start) * step)
+    for i in 0..count {
+        let at = std.f64.max(0.0, i.to_f64() / step.to_f64() - 0.5)
+        let k = start + at.to_u64()
+        let next = levels[std.num.min(levels.len() - 1, k + 1)]
+        let level = levels[k] + (next - levels[k]) * (at - std.f64.floor(at))
+        let window = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / count.to_f64())
+        re[i] = xs[start * step + i] / std.f64.max(0.0000001, level) * window
+    }
+    ring_spectrum(mut re, mut im)
+    let hz = rate / size.to_f64()
+    let highest = if in_loop { RING_LOOP_HZ } else { RING_HIGH_HZ }
+    let last = if in_loop { (RING_LOOP_HZ / hz).to_u64() } else { size / 2 - 1 }
+    let power = [re[k] * re[k] + im[k] * im[k] for k in 0..last + 1]
+    let (all, best) = (0.0f64, 0u64)
+    for k in std.f64.ceil(RING_LOW_HZ / hz).to_u64()..last + 1 {
+        all += power[k]
+        if k.to_f64() * hz <= highest && (best == 0 || power[k] > power[best]) { best = k }
+    }
+    let found = best.to_f64() * hz
+    // About a semitone to each side, or as near as so short a sound can tell.
+    let reach = (std.f64.max(found * 0.06, 2.5 * rate / count.to_f64()) / hz).to_u64()
+    let near: f64 = 0.0
+    for k in std.num.max(1, std.u64.saturating_sub(best, reach))..std.num.min(last, best + reach) + 1 { near += power[k] }
+    if all > 0.0 && near / all >= RING_CLEAR { .Some(found) } else { .None }
+}
+
+// The level of each step, a little smoothed so that a slow wave does not show in it.
+priv fn ring_levels(xs: [f64], step: u64) -> Vec<f64> {
+    let own: Vec<f64> = []
+    for i in 0..xs.len() / step {
+        let sum: f64 = 0.0
+        for x in xs[i * step..(i + 1) * step] { sum += x * x }
+        own.push(sum / step.to_f64())
+    }
+    [std.f64.sqrt((own[std.u64.saturating_sub(i, 1)] + own[i] + own[std.num.min(own.len() - 1, i + 1)]) / 3.0) for i in 0..own.len()]
+}
+
+// The spectrum in place, by the usual halving.
+priv fn ring_spectrum(mut re: [f64], mut im: [f64]) {
+    let n = re.len()
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n / 2
+        while j & bit != 0 { j = j ^ bit; bit = bit / 2 }
+        j = j ^ bit
+        if i < j {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[j]
+            im[i] = im[j]
+            re[j] = a
+            im[j] = b
+        }
+    }
+    let turns = [(std.f64.cos(std.f64.TAU * k.to_f64() / n.to_f64()), -std.f64.sin(std.f64.TAU * k.to_f64() / n.to_f64())) for k in 0..n / 2]
+    let half: u64 = 1
+    while half < n {
+        let apart = n / (2 * half)
+        let from: u64 = 0
+        while from < n {
+            for k in 0..half {
+                let (c, s) = turns[k * apart]
+                let (a, b) = (from + k, from + k + half)
+                let x = re[b] * c - im[b] * s
+                let y = re[b] * s + im[b] * c
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] += x
+                im[a] += y
+            }
+            from += 2 * half
+        }
+        half = 2 * half
+    }
+}
