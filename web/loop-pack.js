@@ -1,4 +1,4 @@
-// "Give loops away as a pack…": every loop as a WAV file of exactly its bars, one after the other into one ZIP. app/loop_pack.blood
+// "Pack of loops to give away…": every loop as a WAV file of exactly its bars, one after the other into one ZIP. app/loop_pack.blood
 // says which. As a worker, this file makes one loop.
 import { Engine } from './engine.js'
 import { zipFiles } from './export-zip.js'

@@ -106,7 +106,7 @@ project, [save a copy](storage.md).
 
 Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
 
-1. Right-click a clip and choose **Edit › Give away as loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+1. Right-click a clip and choose **Time › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
 2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
    only those are in. A clip that repeats an earlier one on its track is listed once.
 3. Choose how the loops sound and what the files are called. The example shows the first name while you type.
@@ -144,5 +144,9 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 
 ## Save as DAWproject
 
-Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers. Tick **Export audio beside notes** to include rendered audio for instrument tracks when supported by the host.
+Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, audio and note clips, tempo and time signature changes, and markers.
 
+- Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
+- Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
+- Anything that cannot be taken along (such as missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.

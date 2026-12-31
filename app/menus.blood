@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .FirstSteps => draw_tours(mut v, m)
         .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
@@ -74,12 +75,15 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .ReplaceCell => ask_replace_cell(mut v, m)
         .FlattenCells { id } => ask_flatten(mut v, m, id)
         .Capture => ask_capture(mut v, m)
+        .CopySound => draw_copy_sound(mut v, m)
         .KeepPlayed => ask_keep(mut v, m)
         .UndoSteps => draw_undo_steps(mut v, m)
+        .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .LoopPack => draw_loop_pack(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
+        .Score => if m.score is .Some(x) { draw_score(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)
@@ -122,6 +126,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Export => draw_export(mut v, m)
         .Pads { x, y } => pads_menu(mut v, m, x, y)
         .Slices => slices_panel(mut v, m)
+        .CutPauses => cut_pauses_panel(mut v, m)
         .NewBeat => beat_panel(mut v, m)
         .LoopSong => loop_song_panel(mut v, m)
         .Harmonies => harmony_panel(mut v, m)

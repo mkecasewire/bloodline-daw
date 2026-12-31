@@ -1,4 +1,4 @@
-/// "Give loops away as a pack…": clips, launcher cells or named parts, each as a file that loops, in one ZIP. The app says what
+/// "Pack of loops to give away…": clips, launcher cells or named parts, each as a file that loops, in one ZIP. The app says what
 /// belongs to it; `web/loop-pack.js` makes the files.
 namespace app;
 
@@ -172,14 +172,12 @@ priv fn fill_names(pattern: str, name: str, tempo: str, key: str, number: str) -
     let at: u64 = 0
     while at < pattern.len() {
         let rest = pattern[at..pattern.len()]
-        let found = false
-        for (_, word) in PACK_WORDS {
+        let found = for (_, word) in PACK_WORDS {
             if !rest.starts_with(word) { continue }
             out.push(match word { "{name}" => name, "{tempo}" => tempo, "{key}" => key, _ => number })
             at += word.len()
-            found = true
-            break
-        }
+            break true
+        } else { false }
         if found { continue }
         let next = at + 1
         while next < pattern.len() && pattern.floor_char_boundary(next) != next { next += 1 }

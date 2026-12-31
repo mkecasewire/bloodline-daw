@@ -50,8 +50,14 @@ priv fn file_of(p: Parts, version: i64, fine: bool) -> Vec<u8> {
     named(mut inst, "EOI", [(p.ibag.len() / 4 - 1).to_i64()])
     let shdr: Vec<u8> = []
     // Start, end, loop start, loop end and rate in 32 bits; key and correction; link; kind.
-    named(mut shdr, "Left", [0, 0, 8, 0, 2, 0, 6, 0, 22050, 0, 60 + 256 * 10, 1, 4])
-    named(mut shdr, "Right", [8, 0, 16, 0, 10, 0, 14, 0, 22050, 0, 60, 0, 2])
+    // In version 3 the recordings are compressed: places count in bytes, and loops from the start of the recording.
+    if version == 3 {
+        named(mut shdr, "Left", [0, 0, 19, 0, 200, 0, 600, 0, 22050, 0, 60 + 256 * 10, 1, 4 + 16])
+        named(mut shdr, "Right", [20, 0, 31, 0, 0, 0, 0, 0, 22050, 0, 60, 0, 2 + 16])
+    } else {
+        named(mut shdr, "Left", [0, 0, 8, 0, 2, 0, 6, 0, 22050, 0, 60 + 256 * 10, 1, 4])
+        named(mut shdr, "Right", [8, 0, 16, 0, 10, 0, 14, 0, 22050, 0, 60, 0, 2])
+    }
     named(mut shdr, "EOS", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     let tables = std.bytes.of_str("pdta")
     put_chunk(mut tables, "phdr", phdr)
@@ -144,9 +150,22 @@ test "recordings come in pieces, as 16 or 24 bits, and know their other side" {
     }
 }
 
+test "the compressed recordings of an SF3 file are named by their bytes" {
+    let bytes = file_of(parts(), 3, false)
+    let .Ok(file) = open_sf2(bytes) else { assert false; return }
+    let .Ok(l) = read_sf2(bytes, file, 0) else { assert false; return }
+    let .Inside(left) = l.instrument.recordings[0].source else { assert false; return }
+    let .Inside(right) = l.instrument.recordings[1].source else { assert false; return }
+    // Nobody knows how long they are before they are decoded, and they are never taken for plain ones.
+    assert left.at + 20 == right.at && left.bytes == 20 && left.frames == 0 && right.bytes == 12
+    let out: [f32; 4] = [0.0; 4]
+    assert read_samples(bytes, left, 0, mut out) == 0
+    assert l.instrument.zones[0].loop_start == .Some(200) && l.instrument.zones[0].loop_end == .Some(600)
+}
+
 test "wrong kinds of file and false sizes are refused" {
     assert open_sf2(std.bytes.of_str("a text, not a bank")).err() == .Some(Error.NotSf2)
-    assert open_sf2(file_of(parts(), 3, false)).err() == .Some(Error.Compressed)
+    assert open_sf2(file_of(parts(), 4, false)).err() == .Some(Error.NotSf2)
     let bytes = file_of(parts(), 2, false)
     // The recordings claim 4 GB.
     let at = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("smpl"))
@@ -195,6 +214,15 @@ test "shortened and damaged files never trap" {
         sounded += use_all(bad)
     }
     assert sounded > 1000
+    let packed = file_of(parts(), 3, false)
+    for _ in 0..5000u64 {
+        let bad = packed.clone()
+        for _ in 0..1 + draw(mut state, 5) {
+            let at = draw(mut state, bad.len())
+            bad[at] = draw(mut state, 256).to_u8()
+        }
+        let _ = use_all(bad)
+    }
 }
 
 test "movement and the pitch envelope of an SF2 file" {
