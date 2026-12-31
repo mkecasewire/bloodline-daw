@@ -62,6 +62,7 @@ const elsewhere = new Map([
   ['Pages › What is new', 'the list of pages in the window of the guide'],
   ['Sounds › My sounds', 'a heading in the list on the left'],
   ['Beats… › Straighten', 'a button in the panel that Beats… opens'],
+  ['Songs… › Take from this song…', 'a button in the panel that Songs… opens'],
   ['Time › Place clips… › To the start marker', 'a line of the small menu that Place clips… opens'],
 ])
 
