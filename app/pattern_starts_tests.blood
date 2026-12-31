@@ -1,0 +1,51 @@
+/// The list of patterns to start from: hearing one and choosing one.
+namespace app;
+
+test "a pattern can be heard before it is chosen, and choosing it is one undo step" {
+    let r = pattern_rig()
+    press_on(mut r, "Effect sound", 0)
+    // The kind of the open pattern shows first.
+    assert !r.controls("One after the other").is_empty() && r.controls("Offbeat bass").is_empty()
+    let before = r.m.song.save()
+    press_on(mut r, "Bass lines", 0)
+    let _ = host_asked(mut r, SOUND_FILE)
+    press_on(mut r, "Listen to Offbeat bass", 0)
+    assert host_asked(mut r, SOUND_FILE) == [HEAR_PATTERN] && !r.m.starts.plan.is_empty()
+    let first = r.m.starts.plan.clone()
+    press_on(mut r, "Listen to Late answers", 0)
+    assert host_asked(mut r, SOUND_FILE) == [HEAR_PATTERN] && r.m.starts.plan != first
+    press_on(mut r, "Stop Late answers", 0)
+    assert host_asked(mut r, SOUND_FILE) == [HUSH_PATTERN] && r.m.starts.plan.is_empty()
+    press_on(mut r, "Listen to Offbeat bass", 0)
+    assert r.m.song.save() == before
+    press_on(mut r, "Offbeat bass", 0)
+    assert r.m.starts.heard is .None && r.m.menu is .None && r.m.song.save() != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "patterns that the person kept have a kind of their own" {
+    let r = pattern_rig()
+    press_on(mut r, "More notes, spread evenly", 0)
+    r.m.song.set_device_param(edited(r), catalog.PATTERN_COUNT, 5.0)
+    save_as(mut r, "My five", false)
+    press_on(mut r, "Effect sound", 0)
+    assert !r.controls("My five").is_empty() && r.controls("Up and over").is_empty()
+    press_on(mut r, "Listen to My five", 0)
+    assert r.m.starts.heard == .Some(0) && !r.m.starts.plan.is_empty()
+    press_on(mut r, "Arpeggios", 0)
+    assert r.m.starts.heard is .None
+    press_on(mut r, "Up and over", 0)
+    assert r.m.sound_label(shown(r)) == "Up and over"
+}
+
+test "a pattern is heard over chords in the key of the song" {
+    for key in [session.SongKey { tonic: 0, scale: 0 }, session.SongKey { tonic: 6, scale: 1 }, session.SongKey { tonic: 11, scale: 4 }] {
+        let tones = [(t + key.tonic.to_i32()) % 12 for t in session.SONG_SCALES[key.scale.to_u64()].intervals()]
+        for step in [0u64, 5] {
+            let held = held_triad(key, step)
+            assert held.len() == 3
+            for p in held { assert tones.contains(p % 12) }
+        }
+    }
+}
