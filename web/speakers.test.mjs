@@ -71,6 +71,24 @@ test('each place has the curve that its values say', () => {
   }
 })
 
+test('car curve lies within 6 dB of published third-octave references', () => {
+  // Midpoint of miniDSP/Villnow (-1 dB/oct from 150 Hz, up to +6 dB bass lift below 150 Hz)
+  // and Audiofrog (+10 dB at 60 Hz tapering to flat at 160 Hz), normalised at 1 kHz = 0 dB.
+  const bands = [
+    [63, 9.1], [80, 7.1], [100, 5.1], [125, 3.2], [160, 1.3], [200, 1.2],
+    [250, 1.0], [315, 0.8], [400, 0.7], [500, 0.5], [630, 0.3], [800, 0.2],
+    [1000, 0.0], [1250, -0.2], [1600, -0.3], [2000, -0.5], [2500, -0.7], [3150, -0.8],
+    [4000, -1.0], [5000, -1.2], [6300, -1.3], [8000, -1.5], [10000, -1.7], [12500, -1.8],
+  ]
+  const car = SPEAKERS.find((place) => place.name === 'car')
+  for (const rate of [44100, 48000, 96000]) {
+    for (const [hz, ref] of bands) {
+      const diff = levelAt(car, hz, rate) - ref
+      assert.ok(Math.abs(diff) <= 6, `car at ${hz} Hz and ${rate}: ${diff.toFixed(1)} dB from reference`)
+    }
+  }
+})
+
 test('each place is as loud as the mix, and a loud mix never clips', () => {
   for (const rate of [44100, 48000, 96000]) {
     const [left, right] = mix(rate)
