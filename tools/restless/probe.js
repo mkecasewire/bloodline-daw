@@ -29,6 +29,26 @@
   // Chrome asks whether to open the companion, and the page gets no keys or clicks until a person answers.
   Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {} })
 
+  // The made-up companion takes the place of the socket in the worker that owns it. It runs once a step has started it, also after a reload.
+  const RealWorker = Worker
+  const blob = (text) => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))
+  let companion
+  window.Worker = class extends RealWorker {
+    constructor(url, options) {
+      const own = /companion-worker\.js$/.test(url)
+      super(own ? blob(`import ${JSON.stringify(blob(ROBOT_COMPANION))}\nimport ${JSON.stringify(String(url))}`) : url, options)
+      if (!own) return
+      companion = this
+      if (sessionStorage.robotCompanion) this.postMessage({ robot: 'on' })
+    }
+  }
+  /** Starts or stops the made-up companion, turns a knob in the windows of its plugins, or has them crash. */
+  robot.companion = (act, value) => {
+    if (act === 'on') sessionStorage.robotCompanion = 1
+    if (act === 'off') sessionStorage.removeItem('robotCompanion')
+    companion?.postMessage({ robot: act, value })
+  }
+
   const tools = import(new URL('./wasm.js', location.href))
   tools.catch(() => {})
   const bytes = (handle, pull) => pull(robot.app, Uint8Array, (ptr, length) => robot.app.app_save(handle, ptr, length))
@@ -41,9 +61,11 @@
       const { x, y, width: w, height: h } = e.getBoundingClientRect()
       const hidden = w < 2 || h < 2 || x < 0 || y < 0 || x + w > innerWidth + 1 || y + h > innerHeight + 1
       if (hidden || e.disabled || e.ariaDisabled === 'true' || e.closest('[inert]') || !e.checkVisibility()) return []
-      return [{ name: (e.ariaLabel || e.labels?.[0]?.firstChild?.textContent || e.textContent).trim().slice(0, 80), select: e.matches('select'), field: e.matches('input:not([type=checkbox]), textarea'), x, y, w, h }]
+      return [{ name: (e.ariaLabel || e.labels?.[0]?.firstChild?.textContent || e.labels?.[0]?.textContent || e.textContent).trim().slice(0, 80), select: e.matches('select'), field: e.matches('input:not([type=checkbox]), textarea'), x, y, w, h }]
     })
   }
+
+  robot.modal = () => !!document.querySelector('dialog:modal')
 
   /** What tells at once that something went wrong, and where the clips are drawn. */
   robot.look = () => ({
@@ -57,6 +79,24 @@
     revision: robot.handle ? String(robot.app.app_revision(robot.handle)) : '',
     view: robot.handle ? [0, 1, 2].map((field) => robot.app.app_view(robot.handle, field)) : [],
   })
+
+  // Work that ends just before the page goes belongs to the song that is left behind.
+  let ready
+  tools.then((all) => { ready = all }, () => {})
+  addEventListener('pagehide', () => {
+    try {
+      sessionStorage.robotLeft = new TextDecoder().decode(bytes(robot.handle, ready.pull))
+    } catch {
+      // A song can be too large to remember here.
+      sessionStorage.removeItem('robotLeft')
+    }
+  })
+  /** The song at the end of the page before this one, or null. */
+  robot.left = () => {
+    const left = sessionStorage.robotLeft
+    sessionStorage.removeItem('robotLeft')
+    return left ? JSON.parse(left) : null
+  }
 
   robot.song = async () => JSON.parse(await read())
 

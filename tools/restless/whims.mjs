@@ -48,11 +48,26 @@ const KEYS = [
 const TEXTS = ['', '0', '1', '-1', '7', '64', '120', '0.5', '99999999', '-99999999', '1e9', 'NaN', '3/4', 'C#', 'Bass', 'ä 🎹 <b>', 'x'.repeat(300)]
 const SIZES = [SIZE, SIZE, { w: 1280, h: 720 }, { w: 1920, h: 1080 }, { w: 900, h: 600 }, { w: 500, h: 400 }]
 
+const find = (name) => ({ do: 'find', name })
+const click = (on) => ({ do: 'click', on })
+// Pairing needs any six digits. A page that is paired finds the companion again after a reload.
+const PAIR = [
+  { do: 'companion', act: 'on' }, find('Preferences: Plugins'), { do: 'wait', ms: 400 }, click('Show a code'), { do: 'wait', ms: 300 },
+  click('Code'), { do: 'type', text: '123456' }, { do: 'wait', ms: 400 }, { do: 'key', key: 'Escape' },
+]
+const PLUGIN_TONE = [find('Add instrument track'), click('Synth'), click('VST3 instrument…'), { do: 'wait', ms: 300 }, click('Made-up Tone v1.0, Robot, Instrument|Synth'), { do: 'wait', ms: 500 }]
+const PLUGIN_GAIN = [find('Add effect: VST3 plugin…'), { do: 'wait', ms: 300 }, click('Made-up Gain v1.0, Robot, Fx|Dynamics'), { do: 'wait', ms: 500 }]
+// A click on the first cell chooses the place that the launcher's commands are about.
+const CELL = [find('Clip launcher or arrangement'), find('Launcher: Add row'), { do: 'click', x: 440, y: 130 }, find('Launcher: New notes in the cell')]
+const LAYER = [find('Add instrument track'), find('New note clip'), find('Add a layer')]
+
 export class Whims {
   constructor(random) {
     this.random = random
     this.uses = new Map()
     this.seen = new Set()
+    // How many more steps stay with what has just been opened.
+    this.stay = 0
   }
 
   /** What a run begins with: an empty song, the demo song, a kept song, a template, an Ableton set, or some tracks. */
@@ -70,7 +85,26 @@ export class Whims {
       [...demo, { do: 'click', on: 'Drums' }, this.device(), { do: 'click', on: 'Bass' }, this.device(), { do: 'find', name: 'Group track' }, { do: 'find', name: 'Add return' }],
       [{ do: 'drop', file: 'tone.wav', x: 500, y: 200 }, { do: 'drop', file: 'notes.mid', x: 700, y: 200 }],
       [{ do: 'find', name: 'Add instrument track' }, { do: 'click', x: 260, y: 140, count: 2 }],
+      [...PAIR, ...PLUGIN_TONE, find('New note clip'), ...PLUGIN_GAIN],
+      [...PAIR, { do: 'drop', file: 'tone.wav', x: 500, y: 200 }, ...PLUGIN_GAIN],
+      [find('Add instrument track'), ...CELL],
+      LAYER,
     ])
+  }
+
+  /** Several steps that belong together, which a robot would hardly find one by one. */
+  routine() {
+    const { random: r } = this
+    const lane = { on: 'Next control', x: r.below(100) / 100, y: 2 + r.below(28) / 10 }
+    return r.pick([
+      () => [find('Launcher: Cell automation…'), click(r.pick(['Next control', 'Previous control', 'Automation length'])), { do: 'drag', ...lane, dx: r.below(300) - 150, dy: r.below(60) - 30 }, { do: 'click', ...lane, count: 2 }],
+      () => [...CELL, find(r.pick(['Launcher: Launch the cell', 'Launcher: Copy to the song', 'Launcher: What follows the cell…']))],
+      () => [...LAYER, this.device()],
+      () => [{ do: 'variant', name: r.pick(['Slower', 'ä 🎹', 'x'.repeat(100)]) }],
+      () => [...PAIR, ...(r.chance(0.5) ? PLUGIN_TONE : PLUGIN_GAIN)],
+      () => [{ do: 'companion', act: 'turn', value: r.below(101) / 100 }, ...(r.chance(0.5) ? [{ do: 'wait', ms: 700 }] : [])],
+      () => [{ do: 'companion', act: r.pick(['crash', 'off', 'on']) }],
+    ])()
   }
 
   /** A song that is there already. */
@@ -91,6 +125,12 @@ export class Whims {
   command() {
     const name = this.random.pick(COMMANDS)
     return ENDINGS.includes(name) && this.random.chance(0.8) ? this.device() : { do: 'find', name }
+  }
+
+  /** Stays a while with a command that opens something. */
+  panel(step) {
+    if (step.name.endsWith('…')) this.stay = 4
+    return step
   }
 
   /** A place among the tracks, on a clip if there is one. */
@@ -135,7 +175,9 @@ export class Whims {
   next(screen) {
     const { random: r } = this
     const { controls } = screen
-    const kind = r.below(100)
+    // A new panel is worth some more steps than the first that comes to mind.
+    const kind = this.stay > 0 ? r.below(52) : r.below(100)
+    this.stay--
     if (controls.length && kind < 46) {
       const { field, select, ...where } = this.control(controls)
       const click = { do: 'click', ...where }
@@ -152,7 +194,7 @@ export class Whims {
     }
     if (kind < 57) return [{ do: 'click', ...this.spot(screen), mods: this.mods(), count: r.pick([1, 1, 2]) }]
     // Many commands need something selected.
-    if (kind < 62) return [{ do: 'key', key: 'Escape' }, { do: 'click', ...this.spot(screen) }, this.command()]
+    if (kind < 62) return [{ do: 'key', key: 'Escape' }, { do: 'click', ...this.spot(screen) }, this.panel(this.command())]
     if (kind < 65) return [{ do: 'click', ...this.spot(screen), button: 'right' }]
     if (kind < 78) {
       const step = { do: 'drag', ...this.spot(screen), dx: r.pick([-600, -48, -12, 6, 48, 96, 700, r.below(800) - 400]), dy: r.pick([0, 0, 0, 66, -66, 300, r.below(300) - 150]), mods: this.mods() }
@@ -166,13 +208,14 @@ export class Whims {
       const [key, mods = 0] = r.pick(KEYS)
       return [{ do: 'key', key, mods }]
     }
-    if (kind < 93) return [this.command()]
+    if (kind < 92) return [this.panel(this.command())]
+    if (kind < 93) return this.routine()
     if (kind < 94) return [this.device()]
     if (kind < 95) return [{ do: 'wheel', ...this.spot(screen), dx: r.below(400) - 200, dy: r.below(800) - 400, mods: this.mods() }]
     if (kind < 96) return [{ do: 'size', ...r.pick(SIZES) }]
     if (kind < 97) return [{ do: 'wait', ms: 200 + r.below(1500) }]
     if (kind < 98) return [{ do: 'drop', file: r.pick(['tone.wav', 'tone.wav', 'notes.mid', 'damaged.bloodline']), ...this.spot(screen) }]
-    if (kind < 99) return [{ do: 'copy' }]
+    if (kind < 99) return [{ do: 'copy', sound: r.chance(0.5) }]
     return r.chance(0.5) ? [{ do: 'reload', soon: r.chance(0.5) }] : []
   }
 }
