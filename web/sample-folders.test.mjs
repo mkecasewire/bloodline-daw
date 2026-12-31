@@ -323,6 +323,16 @@ test('a sound whose key cannot be looked for is still heard', async () => {
   assert.equal((await mine.make({ file: 0 })).channels[0].length, 32000)
 })
 
+test('the audio files of the list can be read by another part of the page, under names that stay', async () => {
+  const page = host({ pickFolder: async () => folder('Pack', { 'Kick.wav': wave(1), Loops: { 'Beat.wav': wave(2) }, 'Song.mid': new Blob(['x']) }) })
+  await page.mine.open(0)
+  await page.ready()
+  const files = await page.mine.files()
+  assert.deepEqual(files.map(({ key, ready, costly }) => [key, ready, costly]), [['Pack/Kick.wav', true, false], ['Pack/Loops/Beat.wav', true, false]])
+  assert.deepEqual(files.map(({ number }) => page.log.names[number]), ['Kick.wav', 'Beat.wav'])
+  assert.equal((await page.mine.file(files[1].number)).name, 'Beat.wav')
+})
+
 test('the recordings of a folder are listed with their paths and read one by one', async () => {
   const packs = folder('Packs', { 'Kick.wav': wave(1), 'Kit.dspreset': wave(1), Hats: { 'Open.wav': wave(2) } })
   const { mine, log, ready } = host({ pickFolder: async () => packs })

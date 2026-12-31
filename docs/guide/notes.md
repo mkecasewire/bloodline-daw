@@ -108,7 +108,7 @@ to give it a name, or use [Name the keys…](app). A list opens with that key re
 
 Tick **Key switch** for a key that chooses how the instrument plays, such as legato or short notes. Notes on it lie in a row
 of their own at the bottom. They stay on their key when you transpose, change or move notes to another key, and stay
-in time when you quantise, so they still come before the notes they are for. Drag one to put it on another key switch.
+in time when you quantise or choose a groove, so they still come before the notes they are for. Drag one to put it on another key switch.
 
 ## Step by step
 
@@ -299,7 +299,7 @@ Each of the three voices has four settings, and is silent while its **Level** is
 - **Line** plays the line **As it is**, **Upside down** around its first note, or **Half as fast** with notes twice as long.
 
 A new line begins after a pause of two beats. A voice that is half as fast takes the first 32 beats of each line, so that it does not
-fall further and further behind. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
+fall further and further behind. The panel says so while a line goes on for longer. **Fit the chords** moves notes of the voices that rub against a chord of the song to the nearest
 note of that chord. Clips in the launcher have no place in the song, so there only the key counts.
 
 The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
@@ -570,7 +570,8 @@ To [export just one part](export.md), right-click a track name or selected note 
 ## Read and print sheet music
 
 Choose **Save and send › Show as sheet music** in the project menu. If the song is playing, a blue strip marks the
-current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The zoom only changes the screen.
+current bar. Choose **Full score** or a single part, pick A4 or Letter and zoom in to read. The song
+keeps the paper. The zoom only changes the screen.
 **Print…** and **Save as PDF…** open the browser's print dialog. Choose your printer or the PDF destination there.
 
 Bloodline shows the written notes, lyrics, simple chord names and dynamics. Chord names are guesses from notes struck
@@ -592,7 +593,7 @@ voices were simplified. If there are no notes to export, the status bar says so 
 
 Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
 **Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
-last until you close the song. They also apply when you export selected clips.
+are kept with the song. They also apply when you export selected clips.
 
 - For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
   strings run from low to high. Use **+** and **−** to tune each one by semitones. Bloodline tries

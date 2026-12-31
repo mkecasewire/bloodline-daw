@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Klänge für Übungen: erfunden -->
+<DecentSampler minVersion="1.0.0">
+  <ui width="812" height="375"><tab name="main">
+    <labeled-knob x="10" y="20" label="Tone" type="float" minValue="20" maxValue="22000" value="2000"><binding type="effect" level="instrument" position="0" parameter="FX_FILTER_FREQUENCY"/></labeled-knob>
+    <labeled-knob label="Volume" value="0.8"/><control label="Größe" value="3"/>
+  </tab></ui>
+  <groups volume="-3dB" attack="0.01" decay="0.5" sustain="0.7" release="0.3" globalTuning="0">
+    <group name="Long" loNote="24" hiNote="96" rootNote="60" loVel="1" hiVel="90" seqMode="round_robin" seqLength="2" loopEnabled="true" loopStart="100" loopEnd="4000" loopCrossfade="50">
+      <sample path="Samples/a.wav" seqPosition="1" tuning="0.25" pan="-30"/>
+      <sample path="Samples/b.wav" seqPosition="2" start="50" end="4500" volume="0.5"/>
+    </group>
+    <group name="Loud" loVel="91" hiVel="127" ampEnvAttack="0.002" ampEnvDecay="0.1" ampEnvSustain="1" ampEnvRelease="2" tuning="-12">
+      <sample path="Samples/c &amp; d.wav" loNote="0" hiNote="127" rootNote="72" loopEnabled="1"/>
+      <sample path="Samples/a.wav" loNote="0" hiNote="127" rootNote="48" loopEnabled="true" loopStart="10" loopEnd="2000" loopCrossfade="9"/>
+    </group>
+    <group trigger="release" tags="noise"><sample path="Samples/stop.wav" loNote="0" hiNote="127" end="-1"/></group>
+  </groups>
+  <effects><effect type="lowpass" resonance="0.7" frequency="8000"/><effect type="reverb" wetLevel="0.4" mix="0.2"/></effects>
+  <midi><cc number="1"><binding level="ui" type="control" parameter="value"/></cc></midi>
+  <modulators><lfo shape="sine" frequency="2"/><modulator amount="1"/></modulators>
+</DecentSampler>
