@@ -1,0 +1,116 @@
+/// Made-up `.gpx` files, packed and not.
+namespace guitarpro
+
+// A file system with another file first, and the song in sectors that are not in order.
+priv fn boxed(song: [u8]) -> Vec<u8> {
+    let n = (song.len() + SECTOR - 1) / SECTOR
+    let out = Vec.filled(4 + (4 + n) * SECTOR, 0u8)
+    put(mut out, 0, std.bytes.of_str("BCFS"))
+    entry(mut out, 1, "misc.xml", 4, [3])
+    put(mut out, 4 + 3 * SECTOR, std.bytes.of_str("<x/>"))
+    entry(mut out, 2, SONG, song.len(), [3 + n - k for k in 0..n])
+    for k in 0..n { put(mut out, 4 + (3 + n - k) * SECTOR, song[k * SECTOR..std.num.min(song.len(), (k + 1) * SECTOR)]) }
+    out
+}
+priv fn put(mut out: Vec<u8>, at: u64, bytes: [u8]) { for i in 0..bytes.len() { out[at + i] = bytes[i] } }
+priv fn little(x: u64) -> Vec<u8> { let out: Vec<u8> = []; out.push_u32_le(x.to_u32()); out }
+priv fn entry(mut out: Vec<u8>, sector: u64, name: str, size: u64, sectors: [u64]) {
+    let at = 4 + sector * SECTOR
+    out[at] = 2
+    put(mut out, at + NAME_AT, std.bytes.of_str(name))
+    put(mut out, at + SIZE_AT, little(size))
+    for k in 0..sectors.len() { put(mut out, at + SECTORS_AT + k * 4, little(sectors[k])) }
+}
+
+priv struct Pack { out: Vec<u8>, bit: u32 = 0 }
+priv fn Pack.add(mut p: Pack, x: u32) {
+    if p.bit == 0 { p.out.push(0) }
+    let last = p.out.len() - 1
+    p.out[last] = p.out[last] | (x << (7 - p.bit)).to_u8()
+    p.bit = (p.bit + 1) % 8
+}
+priv fn Pack.high(mut p: Pack, x: u64, n: u32) { for k in 0..n { p.add(((x >> (n - 1 - k)) & 1).to_u32()) } }
+priv fn Pack.low(mut p: Pack, x: u64, n: u32) { for k in 0..n { p.add(((x >> k) & 1).to_u32()) } }
+priv fn header(size: u64) -> Pack {
+    let p = Pack { out: ['B', 'C', 'F', 'Z'] }
+    p.out.append_copy(little(size))
+    p
+}
+
+// Copies what stood 1, 16 or 64 bytes before where it can, else writes up to three bytes as they are.
+priv fn packed(data: [u8]) -> Vec<u8> {
+    let p = header(data.len())
+    let at: u64 = 0
+    while at < data.len() {
+        let (back, long) = (0u64, 0u64)
+        for b in [16u64, 64, 1023] {
+            let n: u64 = 0
+            while b <= at && n < b && at + n < data.len() && data[at + n] == data[at + n - b] { n += 1 }
+            if n > long { back = b; long = n }
+        }
+        if long > 4 { p.add(1); p.high(10, 4); p.low(back, 10); p.low(long, 10); at += long } else {
+            let n = std.num.min(3, data.len() - at)
+            p.add(0)
+            p.low(n, 2)
+            for k in 0..n { p.high(data[at + k].to_u64(), 8) }
+            at += n
+        }
+    }
+    p.out.clone()
+}
+
+// Longer than a sector.
+priv fn long_song() -> Vec<u8> {
+    let out = gpif()
+    for b in std.bytes.of_str("<!--${"words ".repeat(400)}-->") { out.push(b) }
+    out
+}
+
+test "a file of Guitar Pro 6 gives the song in it, packed or not" {
+    let song = long_song()
+    let want = read(song)?
+    let box = boxed(song)
+    for file in [box.clone(), packed(box)] {
+        let got = read(file)?
+        assert show(got.song.tracks[0]) == show(want.song.tracks[0]) && show(got.song.tracks[1]) == show(want.song.tracks[1])
+        assert got.song.markers[0].text == "A Intro"
+    }
+}
+
+test "a .gpx file that is cut anywhere is refused or still whole in its song" {
+    let song = gpif()
+    let want = show(read(song)?.song.tracks[0])
+    let small = packed(boxed(song))
+    for n in 0..small.len() { if (try read(small[0..n])) is .Ok(r) { assert n > small.len() / 2 && show(r.song.tracks[0]) == want } }
+    let box = boxed(song)
+    let n: u64 = 0
+    while n < box.len() - SECTOR { assert (try read(box[0..n])) is .Err(_); n += 509 }
+}
+
+test "sizes, places and references that lie are refused" {
+    let song = gpif()
+    let huge = header(MAX_BYTES + 1)
+    huge.out.append_copy(Vec.filled(40, 0u8))
+    assert (try read(huge.out)) is .Err(e) && e.reason == "The file is too large."
+    // A copy from before the start.
+    let before = header(5000)
+    before.add(1); before.high(15, 4); before.low(9, 15); before.low(9, 15)
+    before.out.append_copy(Vec.filled(40, 0u8))
+    assert (try read(before.out)) is .Err(_)
+    for (at, value) in [(SIZE_AT, 0xffffffffu64), (SIZE_AT, 0), (SECTORS_AT, 0xffffffff), (SECTORS_AT, 0)] {
+        let bad = boxed(song)
+        put(mut bad, 4 + 2 * SECTOR + at, little(value))
+        assert (try read(bad)) is .Err(_)
+    }
+    let none = boxed(song)
+    none[4 + 2 * SECTOR + NAME_AT] = 'x'
+    assert (try read(none)) is .Err(e) && e.reason == "There is no song in this file."
+}
+
+test "version 6 names drums by piece and way, and keys by octave and step" {
+    let text = std.text.from_utf8(gpif())?
+    let kit = std.text.replace(text, "<InstrumentArticulation>1</InstrumentArticulation>", "<Properties><Property name=\"Element\"><Element>10</Element></Property><Property name=\"Variation\"><Variation>2</Variation></Property></Properties>")
+    assert show(read(boxed(std.bytes.of_str(kit)))?.song.tracks[1]).starts_with("46:0+33")
+    let keys = std.text.replace(text, "<Property name=\"Fret\"><Fret>2</Fret></Property><Property name=\"String\"><String>5</String></Property>", "<Property name=\"Tone\"><Step>4</Step></Property><Property name=\"Octave\"><Number>5</Number></Property>")
+    assert show(read(boxed(std.bytes.of_str(keys)))?.song.tracks[0]).starts_with("64:0+150")
+}

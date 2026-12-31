@@ -1,7 +1,7 @@
 namespace engine
 
-test "live tuning is heard with the input while the effects that look ahead are left out" {
-    let words = with_devices(plan([1.0], []), [(10.0, 0.0, catalog.LIVE_TUNE), (11.0, 0.0, catalog.LIMITER)])
+test "live tuning is heard with the input while the effects whose delay is felt are left out" {
+    let words = with_devices(plan([1.0], []), [(10.0, 0.0, catalog.LIVE_TUNE), (11.0, 0.0, catalog.PITCHER)])
     let e = open()
     e.skip_late(true)
     assert e.set_plan(words) == PLAN_OK && e.latency() == 0
