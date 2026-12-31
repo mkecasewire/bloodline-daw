@@ -259,7 +259,7 @@ priv fn cut_circles(mut p: Project, track: u32, ids: [u32]) -> u64 {
         let after = fed_by(p, track)
         let .Some(k) = p.tracks[i].effects.find_index({ d => d.id == id }) else { continue }
         let old = p.tracks[i].effects[k].clone()
-        if has(after, old.key) { p.tracks[i].effects[k].key = 0; p.tracks[i].effects[k].key_before = false }
+        if has(after, old.key) { let_go(mut p.tracks[i].effects[k]) }
         p.tracks[i].effects[k].motions.retain { x => x.track == track || !has(after, x.track) }
         if p.tracks[i].effects[k] != old { cut += 1 }
     }

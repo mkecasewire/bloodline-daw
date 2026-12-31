@@ -1,28 +1,64 @@
 /// Keys: a track whose sound an effect or a motion on another track, or on the main track, follows.
 namespace session
 
+// Added to the role of an effect that keeps the last notes that played it.
+priv const KEEPS_NOTES: f64 = 1024.0
+
 /// Lets an effect follow another track instead of its own sound, or its own again with 0. `before` takes that track
 /// before its effects, otherwise after them. Its volume, mute and solo never count. False for a kind without a key, an
 /// unknown track, or a track that already gets sound or a key from here, which would go round in a circle.
 pub fn Session.set_device_key(mut s: Session, id: u32, track: u32, before: bool) -> bool {
-    if !can_listen(s, id) || (track != 0 && track_index(s.p, track).is_none()) { return false }
+    if !can_listen(s, id) || plays_by_notes(s, id) || (track != 0 && track_index(s.p, track).is_none()) { return false }
     edit_device(mut s, id) { mut d => d.key = track; d.key_before = before && track != 0 }
 }
 
+/// Where the notes that play an effect come from.
+@derive(Copy, Eq)
+pub enum NotesFrom {
+    /// It does what its settings say.
+    Nowhere
+    Track { id: u32 }
+    /// The chords of the song.
+    Chords
+}
+
+/// Has notes play an effect. With `keeps` the last ones go on until others come; otherwise the effect does what its settings say
+/// while there are none. False for a kind without this, for a track without notes of its own, or for one that already gets
+/// sound or notes from here, which would go round in a circle.
+pub fn Session.set_device_notes(mut s: Session, id: u32, from: NotesFrom, keeps: bool) -> bool {
+    if !can_listen(s, id) || !plays_by_notes(s, id) { return false }
+    let key = if from is .Track { id } { id } else { 0u32 }
+    if key != 0 && kind_of(s.p, key) != .Some(TRACK) { return false }
+    let chords = from == .Chords
+    let played: Option<PlayedBy> = if chords || (keeps && key != 0) { .Some(PlayedBy { chords, keeps }) } else { .None }
+    edit_device(mut s, id) { mut d => d.key = key; d.played = played }
+}
+
+/// Where the notes come from that play an effect.
+pub fn Device.notes_from(d: Device) -> NotesFrom {
+    if d.follows_song() { .Chords } else if catalog.takes_notes(d.kind) && d.key != 0 { .Track { id: d.key } } else { .Nowhere }
+}
+
+// Whether the chords of the song play it.
+priv fn Device.follows_song(d: Device) -> bool { d.played is .Some(x) && x.chords }
+
+priv fn plays_by_notes(s: Session, id: u32) -> bool { s.device(id) is .Some(d) && catalog.takes_notes(d.kind) }
+
 // Whether a device of this kind can follow another track. For a plugin that takes a second input, which only the host knows.
-priv fn kind_listens(kind: u32) -> bool { kind == PLUGIN || catalog.takes_key(kind) }
+priv fn kind_listens(kind: u32) -> bool { kind == PLUGIN || catalog.takes_key(kind) || catalog.takes_notes(kind) }
 
 priv fn can_listen(s: Session, id: u32) -> bool {
     s.device(id) is .Some(d) && kind_listens(d.kind) && find_effect(s.p, id).is_some()
 }
 
-/// The tracks, groups and returns that an effect can follow.
+/// The tracks, groups and returns that an effect can follow, or the tracks whose notes can play it.
 pub fn Session.key_choices(s: Session, id: u32) -> Vec<u32> {
     let choices: Vec<u32> = []
     let .Some((owner, _)) = find_effect(s.p, id) else { return choices }
     if !can_listen(s, id) { return choices }
     let after = if owner == 0 { [] } else { fed_by(s.p, owner) }
-    for t in s.p.tracks { if !has(after, t.id) { choices.push(t.id) } }
+    let notes = plays_by_notes(s, id)
+    for t in s.p.tracks { if !has(after, t.id) && (!notes || t.kind == TRACK) { choices.push(t.id) } }
     choices
 }
 
@@ -106,22 +142,60 @@ priv fn prune_keys(mut p: Project) {
     for t in mut p.tracks { edit_motions(mut t) { mut all => all.retain { x => goes_on(x, ids) } } }
     p.main_motions.retain { x => goes_on(x, ids) }
     for d in mut p.main_effects { d.motions.retain { x => goes_on(x, ids) } }
-    for t in mut p.tracks { for d in mut t.effects { prune_key(mut d, ids) } }
-    for d in mut p.main_effects { prune_key(mut d, ids) }
+    let players = [t.id for t in p.tracks if t.kind == TRACK]
+    for t in mut p.tracks { for d in mut t.effects { prune_key(mut d, ids, players) } }
+    for d in mut p.main_effects { prune_key(mut d, ids, players) }
     each_original(mut p) { mut x => if x.key != 0 && !has(ids, x.key) { x.key = 0; x.key_before = false } }
 }
 
-priv fn prune_key(mut d: Device, ids: [u32]) {
-    if d.key == 0 || has(ids, d.key) { return }
+// Whether an effect that is on is played by the notes of a track.
+priv fn gives_notes(p: Project, track: u32) -> bool {
+    any_played_by(p.main_effects, track) || p.tracks.view_of().any({ t => any_played_by(t.effects, track) })
+}
+
+priv fn any_played_by(effects: [Device], track: u32) -> bool { effects.any({ d => d.on && d.key == track && catalog.takes_notes(d.kind) }) }
+
+// Whether the chords of the song play an effect that is on.
+priv fn chords_play(effects: [Device]) -> bool { effects.any({ d => d.on && d.follows_song() }) }
+
+// The chords of the song as the engine takes them: from which beat on, the pitch classes as bits, C = 1, then the bass and
+// 1; or 0 where there is none.
+priv fn chord_points(p: Project) -> Vec<Point> {
+    let out = [Point { beat: 0.0, value: 0.0 }]
+    for c in p.chords {
+        // The place of the last chord's end is taken by the next one if they touch.
+        if c.beat <= out[out.len() - 1].beat + TOUCH { out.truncate(out.len() - 1) }
+        out.push(Point { beat: c.beat, value: (chord_tones(c) | c.bass << 12 | 1u32 << 16).to_f64() })
+        out.push(Point { beat: c.end(), value: 0.0 })
+    }
+    out
+}
+
+priv fn prune_key(mut d: Device, ids: [u32], players: [u32]) {
+    if d.key == 0 || has(if catalog.takes_notes(d.kind) { players } else { ids }, d.key) { return }
+    let_go(mut d)
+}
+
+// Has a device follow no track.
+priv fn let_go(mut d: Device) {
     d.key = 0
     d.key_before = false
+    if d.played is .Some(x) && !x.chords { d.played = .None }
+}
+
+// What the role of a device says besides its track.
+priv fn extra_role(d: Device) -> f64 {
+    if !catalog.takes_notes(d.kind) { return if d.key == 0 || d.key_before { 0.0 } else { 1.0 } }
+    let how = d.played ?? PlayedBy {}
+    if how.chords { 3.0 } else { 0.0 } + if how.keeps { KEEPS_NOTES } else { 0.0 }
 }
 
 // The role of a device in the plan, which names the row of its key.
 priv fn role_of(p: Project, rows_of: TrackRows, d: Device) -> f64 {
     if catalog.is_instrument(d.kind) { return 1.0 }
+    if d.follows_song() { return extra_role(d) }
     if d.key == 0 { return 0.0 }
     // A plan of one track alone lacks the others.
     let .Some(row) = track_row(rows_of, p, d.key) else { return 0.0 }
-    2.0 + 2.0 * row.to_f64() + if d.key_before { 0.0 } else { 1.0 }
+    2.0 + 2.0 * row.to_f64() + extra_role(d)
 }

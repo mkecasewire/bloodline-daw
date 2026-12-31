@@ -43,7 +43,7 @@ pub fn Session.replace_plugins(mut s: Session, devices: [u32], by: StandIn) -> b
             new.on = old.on || (x.active_id().is_empty() && !x.was_off)
             new.original = .Some(Original { plugin: x.clone(), on: old.on, lanes, key: old.key, key_before: old.key_before })
         } else { s.p = before; return false }
-        if kind_listens(new.kind) && !plays { new.key = old.key; new.key_before = old.key_before }
+        if kind_listens(new.kind) && !catalog.takes_notes(new.kind) && !plays { new.key = old.key; new.key_before = old.key_before }
         swap_device(mut s.p, new)
     }
     finish_swap(mut s, devices, move before)
@@ -103,7 +103,7 @@ priv fn swap_device(mut p: Project, new: Device) {
 
 // The track that a plugin listened to may follow this one by now.
 priv fn edit_key(mut p: Project, id: u32) {
-    for t in mut p.tracks { for d in mut t.effects { if d.id == id { d.key = 0; d.key_before = false } } }
+    for t in mut p.tracks { for d in mut t.effects { if d.id == id { let_go(mut d) } } }
 }
 
 priv fn rename_key(mut x: Original, ids: [(u32, u32)]) {

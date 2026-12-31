@@ -22,8 +22,12 @@ pub struct Device {
     @std.Json(omit_empty)
     pub outlet: Option<Outlet> = .None
     /// The track it follows instead of its own sound, or 0, and whether it takes that before the effects there.
+    /// For the kinds of `catalog.takes_notes` it is the track whose notes play it.
     pub key: u32 = 0
     pub key_before: bool = false
+    /// The rest about the notes that play it, `.None` for a plain effect.
+    @std.Json(omit_empty)
+    pub played: Option<PlayedBy> = .None
     /// Settings that move by themselves, sorted by setting, at most one each.
     pub motions: Vec<Motion> = []
     /// The missing plugin that this device stands in for.
@@ -32,6 +36,11 @@ pub struct Device {
     @std.Json(omit_empty)
     pub pad_names: Vec<str> = []
 }
+
+/// More about the notes that play an effect: whether they are the chords of the song instead of a track's, and whether the last
+/// ones go on until others come.
+@derive(Copy, Eq, std.Json)
+pub struct PlayedBy { pub chords: bool = false, pub keeps: bool = false }
 
 // A new device with the default settings.
 priv fn make_device(mut p: Project, kind: u32) -> Device {
@@ -81,8 +90,8 @@ priv fn same_chain(a: [Device], b: [Device]) -> bool {
     [device_key(d) for d in a if d.on] == [device_key(d) for d in b if d.on]
 }
 
-priv fn device_key(d: Device) -> ((u32, u32), (u32, bool), u32) {
-    ((d.id, d.kind), (d.key, d.key_before), if d.kind == catalog.ROOM { d.samples[0] } else { 0u32 })
+priv fn device_key(d: Device) -> ((u32, u32), (u32, f64), u32) {
+    ((d.id, d.kind), (d.key, extra_role(d)), if d.kind == catalog.ROOM { d.samples[0] } else { 0u32 })
 }
 
 // Gives the sends and devices of a copied track ids of their own, which its lanes follow.
@@ -347,6 +356,8 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     check(valid_outlet(d), "a hardware synth has invalid names")?
     check(d.pad_names.is_empty() || d.kind == catalog.DRUMS && d.pad_names.len() == catalog.DRUM_PADS.to_u64() && d.pad_names.view_of().all({ x => x.len() <= MAX_NAME }), "a drum machine has invalid names")?
     check(d.key == 0 && !d.key_before || d.key != 0 && kind_listens(d.kind), "an effect has an invalid key")?
+    check(!d.key_before || !catalog.takes_notes(d.kind), "an effect has an invalid key")?
+    if d.played is .Some(x) { check(catalog.takes_notes(d.kind) && (x.chords != (d.key != 0)) && (x.chords || x.keeps), "an effect has an invalid key")? }
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 

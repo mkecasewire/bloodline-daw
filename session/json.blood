@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 96
+priv const VERSION: u64 = 98
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -333,6 +333,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     }
     check_effects(p.main_effects, samples, false)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    for d in all_devices(p) { check(d.key == 0 || !catalog.takes_notes(d.kind) || kind_of(p, d.key) == .Some(TRACK), "an effect takes notes from a track that has none")? }
     check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
     check(layers_fit(p), "a track takes notes from a track that cannot give them")?

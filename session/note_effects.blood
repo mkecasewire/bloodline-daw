@@ -23,8 +23,8 @@ priv fn same_notes(a: [Device], b: [Device]) -> bool {
     [(d.id, d.params.clone()) for d in a[0..note_effects(a)] if d.on] == [(d.id, d.params.clone()) for d in b[0..note_effects(b)] if d.on]
 }
 
-// Whether a track has notes follow the chords of the song.
-priv fn follows_chords(t: Track) -> bool { t.effects.view_of().any({ d => d.on && d.kind == catalog.NOTE_FOLLOW_CHORDS }) }
+// Whether the chords of the song change what a track plays, or play one of its effects.
+priv fn follows_chords(t: Track) -> bool { chords_play(t.effects) || t.effects.view_of().any({ d => d.on && d.kind == catalog.NOTE_FOLLOW_CHORDS }) }
 
 // The key and the chords of the song as `notefx` takes them: beats, each with what holds from there on. A cell has no place in the song
 // and so no chords.
