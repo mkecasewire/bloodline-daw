@@ -1,0 +1,157 @@
+/// Tests for "Place the tracks in a room…".
+namespace app;
+
+// Three plain tracks and the panel open.
+priv fn room_rig() -> Rig {
+    let r = Rig.new()
+    let _ = r.m.song.add_track("C")
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Tracks in a room…")
+    assert r.m.menu is .Room
+    r
+}
+
+priv fn room_id(r: Rig, name: str) -> u32 { [t.id for t in r.m.song.project().tracks if t.name == name][0] }
+priv fn stands(r: Rig, name: str) -> (f64, f64) { if r.m.song.track(room_id(r, name)) is .Some(t) { (t.pan, t.gain) } else { (9.0, 9.0) } }
+priv fn mark_of(r: Rig, name: str) -> (f64, f64) {
+    let id = room_id(r, name)
+    [(x.x, x.y) for x in r.m.room_marks() if x.id == id][0]
+}
+priv fn middle(f: Frame) -> (f64, f64) { (f.x + 8.0, f.y + f.h / 2.0) }
+priv fn tag_of(r: Rig, name: str) -> (f64, f64) {
+    let id = room_id(r, name)
+    for x in r.m.room_marks() { if x.id == id && x.tag is .Some(f) { return middle(f) } }
+    (0.0, 0.0)
+}
+priv fn close_to(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+test "a drag puts pan and volume where the mark is dropped, as one undo step" {
+    let r = room_rig()
+    let before = r.m.song.save()
+    let from = tag_of(r, "A")
+    let (x, y) = mark_of(r, "A")
+    let (tx, ty) = r.m.room_spot(-0.5, gain_of(-24.0))
+    r.drag(0, from, (from.0 + tx - x, from.1 + ty - y))
+    let (pan, gain) = stands(r, "A")
+    assert close_to(pan, -0.5) && close_to(20.0 * std.f64.log10(gain), -24.0) && r.m.menu is .Room
+    let (nx, ny) = mark_of(r, "A")
+    assert close_to(nx, tx) && close_to(ny, ty)
+    assert stands(r, "B") == (0.0, 1.0)
+    // The panel stays open for undo.
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.m.menu is .Room
+}
+
+test "Shift changes only one direction, and Escape takes a drag back" {
+    let r = room_rig()
+    let from = tag_of(r, "A")
+    r.drag(SHIFT, from, (from.0 + 100.0, from.1 - 40.0))
+    let (pan, gain) = stands(r, "A")
+    assert pan > 0.1 && gain == 1.0
+    let at = tag_of(r, "A")
+    r.drag(SHIFT, at, (at.0 + 30.0, at.1 - 80.0))
+    assert stands(r, "A").0 == pan && stands(r, "A").1 < 0.5
+    let kept = r.m.song.save()
+    let again = tag_of(r, "A")
+    r.press(0, again.0, again.1)
+    r.move_to(0, again.0 - 90.0, again.1)
+    r.key(0, 27.0)
+    assert r.m.song.save() == kept && r.m.menu is .Room
+}
+
+test "marks chosen together move together and keep their distance" {
+    let r = room_rig()
+    let _ = r.m.song.set_track_pan(room_id(r, "B"), 0.5)
+    r.redraw()
+    let a = tag_of(r, "A")
+    r.click(0, a.0, a.1)
+    let b = tag_of(r, "B")
+    r.click(CTRL, b.0, b.1)
+    let from = tag_of(r, "A")
+    r.drag(0, from, (from.0 - 60.0, from.1 - 50.0))
+    let (a_now, b_now, c_now) = (stands(r, "A"), stands(r, "B"), stands(r, "C"))
+    assert a_now.0 < -0.1 && close_to(b_now.0 - a_now.0, 0.5) && close_to(a_now.1, b_now.1) && a_now.1 < 0.8 && c_now == (0.0, 1.0)
+}
+
+test "forty tracks at one place all have a tag of their own that takes the pointer, and clicks go through the heap" {
+    let r = Rig.new()
+    for i in 0..38 { let _ = r.m.song.add_track("Track $i") }
+    let _ = on(mut r.m, .Room { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    let marks = r.m.room_marks()
+    assert marks.len() == 40
+    for i in 0..marks.len() {
+        let .Some(f) = marks[i].tag else { assert false; return }
+        for k in 0..i { if marks[k].tag is .Some(g) { assert !frames_meet(f, g) } }
+        assert r.m.grab_room(middle(f).0, middle(f).1) == .Room { id: marks[i].id, width: false }
+    }
+    let seen: Vec<u32> = []
+    for _ in 0..41 {
+        r.click(0, marks[0].x, marks[0].y)
+        if r.m.track is .Some(id) && !seen.contains(id) { seen.push(id) }
+    }
+    assert seen.len() == 40
+}
+
+test "arrow keys move the mark that has the focus, one undo step each" {
+    let r = room_rig()
+    let before = r.m.song.save()
+    let id = room_id(r, "A")
+    let _ = on(mut r.m, .Room { msg: .Step { id, right: 1.0, front: 0.0, fine: false } }, ui.Cmds.new())
+    let _ = on(mut r.m, .Room { msg: .Step { id, right: 0.0, front: -1.0, fine: false } }, ui.Cmds.new())
+    assert close_to(stands(r, "A").0, 0.1) && close_to(stands(r, "A").1, gain_of(-1.0)) && r.m.spoken().contains("5R")
+    let _ = on(mut r.m, .Undo, ui.Cmds.new())
+    let _ = on(mut r.m, .Undo, ui.Cmds.new())
+    assert r.m.song.save() == before
+    // The keys reach the mark through its tag.
+    for _ in 0..40 { if stands(r, "A").0 == 0.0 { r.key(0, 9.0); r.key(0, 63235.0) } }
+    assert close_to(stands(r, "A").0, 0.1)
+}
+
+test "automated values show where the lane has them and are not moved" {
+    let r = room_rig()
+    let id = room_id(r, "A")
+    let of = session.Control { track: id, target: 0, param: session.PAN }
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: -0.8 }])
+    r.redraw()
+    let (x, _) = mark_of(r, "A")
+    assert close_to(x, r.m.room_spot(-0.8, 1.0).0)
+    let from = tag_of(r, "A")
+    r.drag(0, from, (from.0 + 120.0, from.1 - 60.0))
+    assert stands(r, "A").0 == 0.0 && stands(r, "A").1 < 0.8 && close_to(mark_of(r, "A").0, x) && r.m.notice.contains("automation")
+}
+
+test "the grip sets the width of the stereo tool" {
+    let r = room_rig()
+    let id = room_id(r, "A")
+    let device = r.m.song.add_effect(id, catalog.STEREO_TOOL, 0) ?? 0
+    r.redraw()
+    let mark = [x for x in r.m.room_marks() if x.id == id][0]
+    let (x, y) = (mark.x + mark.reach(), mark.y)
+    assert r.m.grab_room(x, y) == .Room { id, width: true }
+    r.drag(0, (x, y), (x + 9.5, y + 20.0))
+    let width = if r.m.song.device(device) is .Some(d) { d.params[catalog.ST_WIDTH] } else { 0.0 }
+    assert width == 150.0 && stands(r, "A") == (0.0, 1.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(device) is .Some(d) && d.params[catalog.ST_WIDTH] == 100.0
+}
+
+test "far away adds a send to the reverb only while it is switched on" {
+    let r = room_rig()
+    r.press_button("Far away adds reverb")
+    assert !r.m.placing.far && r.m.notice.contains("return")
+    let hall = r.m.song.add_return("Hall") ?? 0
+    let _ = r.m.song.add_effect(hall, catalog.REVERB, 0)
+    let a = room_id(r, "A")
+    let _ = on(mut r.m, .Room { msg: .Step { id: a, right: 0.0, front: -6.0, fine: false } }, ui.Cmds.new())
+    assert r.m.send(a, hall).is_none()
+    r.redraw()
+    r.press_button("Far away adds reverb")
+    assert r.m.placing.far && r.m.send(a, hall).is_none()
+    let _ = on(mut r.m, .Room { msg: .Step { id: a, right: 0.0, front: -6.0, fine: false } }, ui.Cmds.new())
+    let near = r.m.send(a, hall) ?? 0.0
+    let _ = on(mut r.m, .Room { msg: .Step { id: a, right: 0.0, front: -20.0, fine: false } }, ui.Cmds.new())
+    assert near > 0.0 && (r.m.send(a, hall) ?? 0.0) > near && r.m.send(room_id(r, "B"), hall).is_none()
+    let _ = on(mut r.m, .Room { msg: .Step { id: a, right: 0.0, front: 32.0, fine: false } }, ui.Cmds.new())
+    assert r.m.send(a, hall) == .Some(0.0) && far_level(1.0) == 0.0
+}

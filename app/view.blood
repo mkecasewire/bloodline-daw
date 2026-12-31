@@ -238,6 +238,7 @@ pub fn status_text(m: Model) -> str {
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
+        .Room { .. } => ROOM_HOW.clone()
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."

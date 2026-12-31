@@ -110,6 +110,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
+        .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
@@ -254,6 +255,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
+                || m.menu is .Room && other is .PlayStop | .Undo | .Redo
                 || m.trying_groove() || m.moving_notes() || m.practice.open || m.trying_levels() || m.browse.open
             if !stays { m.menu = .None }
             let track = m.track

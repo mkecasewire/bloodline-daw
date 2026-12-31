@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
+  at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

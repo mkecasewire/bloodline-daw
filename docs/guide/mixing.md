@@ -38,6 +38,23 @@ A slider that starts at silence moves only those that are silent too. Dragged he
 Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
+## Place the tracks in a room
+
+Choose **Finish and share › Tracks in a room…** in the project menu. Every track is a round mark in its colour. Left and right is
+its pan, the back of the room is quiet and the front is loud. Marks glow with the sound while the song plays.
+
+- Drag a mark or its name to change both. Hold **Shift** to change only one. **Ctrl-click** marks to move several together.
+- Marks at the same place keep names of their own around them, so you can take any of them. Clicking a mark again chooses the
+  next one below it.
+- A track with a **Stereo tool** has a line through its mark. Drag the square at its right end to set the width.
+- With the keyboard, press **Tab** to reach a name and move it with the arrow keys, in small steps with **Shift**.
+- **auto** beside a name means that [automation](automation.md) or a macro sets the pan or the volume. The mark shows where it is
+  now, and a drag leaves that value alone. The room writes no automation.
+- **Far away adds reverb** needs a return with a reverb, as in **Share one reverb** below. While it is on, moving a track also sets its send to
+  that return: off at 0 dB and in front of it, and more the further back you put it. This replaces a level you set by hand.
+
+Each drag is one step for undo. **Space** and **Ctrl+Z** work while the room is open.
+
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click

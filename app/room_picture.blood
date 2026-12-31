@@ -1,0 +1,524 @@
+/// "Place the tracks in a room…": every track is a round mark, from left to right by its pan and from front to back by its
+/// volume. Dragging marks changes both. Each mark has a tag with its name, which no other tag covers, so that any number of
+/// tracks at one place can still be told apart, taken by the pointer and reached with the keyboard.
+namespace app;
+
+@derive(Copy)
+pub enum RoomMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Chooses a mark, or adds it to the chosen ones.
+    Choose { id: u32, add: bool }
+    /// The arrow keys: steps of a tenth to the right and of 1 dB to the front, or a fifth and a tenth of that.
+    Step { id: u32, right: f64, front: f64, fine: bool }
+    Widen { id: u32, by: f64 }
+    Far
+}
+
+/// What the panel remembers. It belongs to the window: neither saved nor undone.
+@derive(Copy)
+pub struct RoomView {
+    /// Moving a track to the back sends more of it to the reverb.
+    pub far: bool = false
+    /// The mark pressed last was the chosen one already.
+    was: bool = false
+}
+
+/// A mark as it lies on the screen. `tag` holds its name, and `wide` the width beside it.
+pub struct RoomMark {
+    pub id: u32
+    ix: u64
+    pub x: f64
+    pub y: f64
+    pub r: f64
+    name: str
+    auto_pan: bool
+    auto_gain: bool
+    width: Option<Widener>
+    pub tag: Option<Frame>
+}
+
+// The stereo tool of a track, the width it gives now, and whether a lane or a macro sets that.
+@derive(Copy)
+priv struct Widener { device: u32, value: f64, led: bool }
+
+priv const ROOM_W: f64 = 860.0
+priv const ROOM_H: f64 = 600.0
+priv const ROOM_SCALE: f64 = 34.0
+/// What stays free at the sides, so that the widest mark is whole, and at the back and front.
+priv const ROOM_SIDE: f64 = 58.0
+priv const ROOM_ENDS: f64 = 12.0
+priv const ROOM_TAG_H: f64 = 18.0
+priv const TAG_MOST: f64 = 130.0
+priv const WIDTH_TAG: f64 = 46.0
+/// How far the grip goes out for the largest width.
+priv const ROOM_WING: f64 = 38.0
+priv const ROOM_GRIP: f64 = 4.5
+
+// Where things are
+
+priv fn Model.room_box(m: Model) -> Frame {
+    let w = std.f64.min(ROOM_W, m.w - 24.0)
+    let h = std.f64.min(ROOM_H, m.h - 24.0)
+    Frame { x: std.f64.round((m.w - w) / 2.0), y: std.f64.round((m.h - h) / 2.0), w, h }
+}
+
+/// The floor of the room on the screen.
+pub fn Model.room_floor(m: Model) -> Frame {
+    let b = m.room_box()
+    // Above it are a frame of 1, a margin, two lines of text and the word for the back; below it the scale, a line and the buttons.
+    Frame { x: b.x + 15.0 + ROOM_SCALE, y: b.y + 15.0 + 38.0 + 16.0, w: std.f64.max(200.0, b.w - 28.0 - ROOM_SCALE), h: std.f64.max(100.0, b.h - 28.0 - 38.0 - 32.0 - 24.0 - 30.0) }
+}
+
+/// Where a pan and a gain lie on the floor, on the screen.
+pub fn Model.room_spot(m: Model, pan: f64, gain: f64) -> (f64, f64) {
+    let f = m.room_floor()
+    (f.x + ROOM_SIDE + (f.w - 2.0 * ROOM_SIDE) * (pan + 1.0) / 2.0, f.y + ROOM_ENDS + (f.h - 2.0 * ROOM_ENDS) * fader_at(gain))
+}
+
+priv fn room_control(track: u32, param: u32) -> session.Control { session.Control { track, target: 0, param } }
+
+priv fn Model.widener(m: Model, t: session.Track) -> Option<Widener> {
+    // One that is off changes nothing.
+    let .Some(i) = t.effects.find_index({ d => d.kind == catalog.STEREO_TOOL && d.on }) else { return .None }
+    let device = t.effects[i].id
+    let led = m.led(session.Control { track: t.id, target: device, param: catalog.ST_WIDTH.to_u32() })
+    .Some(Widener { device, value: led ?? t.effects[i].params[catalog.ST_WIDTH], led: led.is_some() })
+}
+
+// How far the ends of the line through a mark lie from its middle.
+priv fn RoomMark.reach(x: RoomMark) -> f64 { if x.width is .Some(w) { x.r + 4.0 + ROOM_WING * w.value / 200.0 } else { x.r } }
+
+priv fn frames_meet(a: Frame, b: Frame) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+priv fn Frame.has(f: Frame, x: f64, y: f64) -> bool { x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h }
+
+// A name that fits a tag.
+priv fn tag_name(name: str, most: f64) -> str {
+    if text_width(name) <= most { return name.clone() }
+    let out: str = ""
+    for c in name.chars() {
+        let longer = out.clone()
+        longer.push_char(c)
+        if text_width(longer) > most - 9.0 { break }
+        out = longer
+    }
+    "$out…"
+}
+
+priv fn RoomMark.tag_text(x: RoomMark) -> str { "${tag_name(x.name, TAG_MOST - 12.0)}${if x.auto_pan || x.auto_gain { " · auto" } else { "" }}" }
+
+/// The marks in the order of the song, a later one above an earlier one. Tracks that the arrangement leaves out have none.
+pub fn Model.room_marks(m: Model) -> Vec<RoomMark> {
+    let out: Vec<RoomMark> = []
+    let tracks = m.song.project().tracks.view_of()
+    for ix in 0..tracks.len() {
+        let t: view session.Track = tracks[ix]
+        if m.hides(t.id) { continue }
+        let pan = m.led(room_control(t.id, session.PAN))
+        let gain = m.led(room_control(t.id, session.VOLUME))
+        let (x, y) = m.room_spot(pan ?? t.pan, gain ?? t.gain)
+        // What is near looks larger.
+        out.push(RoomMark {
+            id: t.id, ix, x, y, r: 7.0 + 4.0 * fader_at(gain ?? t.gain), name: t.name.clone()
+            auto_pan: pan.is_some(), auto_gain: gain.is_some(), width: m.widener(t), tag: .None
+        })
+    }
+    place_tags(m.room_floor(), mut out)
+    out
+}
+
+// The room that is left for a tag of one width.
+priv struct TagRoom { floor: Frame, taken: Vec<Frame>, discs: Vec<Frame>, w: f64 }
+
+priv fn TagRoom.free(r: TagRoom, x: f64, y: f64) -> Option<Frame> {
+    let f = Frame { x: std.f64.round(x), y: std.f64.round(y), w: r.w, h: ROOM_TAG_H }
+    let inside = f.x >= r.floor.x + 1.0 && f.y >= r.floor.y + 1.0 && f.x + f.w <= r.floor.x + r.floor.w - 1.0 && f.y + f.h <= r.floor.y + r.floor.h - 1.0
+    if !inside || r.taken.view_of().any({ t => frames_meet(f, t) }) || r.discs.view_of().any({ d => frames_meet(f, d) }) { .None } else { .Some(f) }
+}
+
+// Gives each mark the nearest free place for its tag: beside it, above or below it, then in the lines around.
+priv fn place_tags(floor: Frame, mut marks: Vec<RoomMark>) {
+    let taken: Vec<Frame> = []
+    let discs = [Frame { x: x.x - x.reach(), y: x.y - x.r, w: 2.0 * x.reach(), h: 2.0 * x.r } for x in marks]
+    let rows = std.f64.floor(floor.h / (ROOM_TAG_H + 1.0)).to_i64()
+    // With very many tracks the tags may cover marks, or finding places takes too long.
+    let passes: Vec<bool> = if marks.len() > 64 { [false] } else { [true, false] }
+    for i in 0..marks.len() {
+        let w = std.f64.ceil(text_width(marks[i].tag_text())) + 12.0 + if marks[i].width.is_some() { WIDTH_TAG } else { 0.0 }
+        let (x, y) = (marks[i].x, marks[i].y)
+        let (right, left) = (x + marks[i].reach() + 6.0, x - marks[i].reach() - 6.0 - w)
+        for clear in passes {
+            if marks[i].tag.is_some() { break }
+            let room = TagRoom { floor, taken: taken.clone(), discs: if clear { discs.clone() } else { [] }, w }
+            let found = room.free(right, y - ROOM_TAG_H / 2.0)
+            if found.is_none() { found = room.free(left, y - ROOM_TAG_H / 2.0) }
+            if found.is_none() { found = room.free(x - w / 2.0, y - marks[i].r - ROOM_TAG_H - 4.0) }
+            if found.is_none() { found = room.free(x - w / 2.0, y + marks[i].r + 4.0) }
+            for k in 1..rows + 1 {
+                if found.is_some() { break }
+                for a in [right, left] { for up in [1.0f64, -1.0] {
+                    if found.is_none() { found = room.free(a, y - ROOM_TAG_H / 2.0 + up * k.to_f64() * (ROOM_TAG_H + 1.0)) }
+                } }
+            }
+            // Anywhere, for a heap larger than the two columns beside it.
+            let column = floor.x + 2.0
+            while found.is_none() && column + w < floor.x + floor.w {
+                for k in 0..rows { if found.is_none() { found = room.free(column, floor.y + 1.0 + k.to_f64() * (ROOM_TAG_H + 1.0)) } }
+                column += TAG_MOST / 4.0
+            }
+            marks[i].tag = found
+        }
+        if marks[i].tag is .Some(f) { taken.push(f) }
+    }
+}
+
+// The marks under a point, the chosen one first, then from the top down.
+priv fn Model.marks_under(m: Model, marks: [RoomMark], x: f64, y: f64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..marks.len() {
+        let k: view RoomMark = marks[marks.len() - 1 - i]
+        let near = m.reach(k.r + 2.0, 20.0)
+        if (k.x - x) * (k.x - x) + (k.y - y) * (k.y - y) > near * near { continue }
+        out.push(k.id)
+    }
+    if m.track is .Some(id) && out.contains(id) {
+        let rest = [x for x in out if x != id]
+        out = [id]
+        out.append_move(rest)
+    }
+    out
+}
+
+priv fn RoomMark.grip_at(k: RoomMark, x: f64, y: f64, near: f64) -> bool { k.width.is_some() && std.f64.abs(k.x + k.reach() - x) <= near && std.f64.abs(k.y - y) <= near }
+
+/// What is under a point of the floor: a tag, the grip of a width or a mark.
+pub fn Model.grab_room(m: Model, x: f64, y: f64) -> Grab {
+    let marks = m.room_marks()
+    for k in marks {
+        if k.tag is .Some(f) && f.has(x, y) { return .Room { id: k.id, width: k.width.is_some() && x >= f.x + f.w - WIDTH_TAG } }
+    }
+    let near = m.reach(ROOM_GRIP + 1.5, 14.0)
+    for k in marks { if m.track == .Some(k.id) && k.grip_at(x, y, near) { return .Room { id: k.id, width: true } } }
+    let under = m.marks_under(marks, x, y)
+    if !under.is_empty() { return .Room { id: under[0], width: false } }
+    for k in marks { if k.grip_at(x, y, near) { return .Room { id: k.id, width: true } } }
+    .None
+}
+
+// Moving
+
+/// A press on a mark. True if it only changed what is chosen.
+pub fn Model.hold_room(mut m: Model, id: u32, t: Touch) -> bool {
+    if t.cmd { m.choose_more(id, false); return true }
+    let all = m.chosen_tracks()
+    m.placing.was = all.len() == 1 && all[0] == id
+    if all.contains(id) { m.track = .Some(id) } else { choose_track(mut m, id) }
+    false
+}
+
+/// A click without a drag chooses one mark, and a second one at the same place the next below it.
+pub fn Model.click_room(mut m: Model, id: u32, t: Touch) {
+    if !m.placing.was { choose_track(mut m, id); return }
+    let marks = m.room_marks()
+    if marks.view_of().any({ k => k.tag is .Some(f) && f.has(t.x, t.y) }) { return }
+    let under = m.marks_under(marks, t.x, t.y)
+    if under.len() < 2 || under[0] != id { return }
+    // In the order of the song, whichever is chosen now.
+    under.sort_unstable()
+    let at = under.find_index({ x => x == id }) ?? 0
+    choose_track(mut m, under[(at + 1) % under.len()])
+}
+
+/// Moves what was pressed to where the pointer is. The song is as it was at the press.
+pub fn Model.drag_room(mut m: Model, id: u32, width: bool, d: Drag, t: Touch) {
+    let (dx, dy) = (t.x - d.x, t.y - d.y)
+    if width {
+        let .Some(track) = m.song.track(id) else { return }
+        let .Some(w) = m.widener(track) else { return }
+        if dx != 0.0 { m.widen(id, w.value + dx * 200.0 / ROOM_WING * if t.shift { 0.1 } else { 1.0 }) }
+        return
+    }
+    if t.shift { if std.f64.abs(dx) >= std.f64.abs(dy) { dy = 0.0 } else { dx = 0.0 } }
+    let f = m.room_floor()
+    let pan = m.knob(.Pan { id })
+    let gain = m.knob(.Volume { id })
+    let to = std.f64.clamp(pan + 2.0 * dx / (f.w - 2.0 * ROOM_SIDE), -1.0, 1.0)
+    if dx != 0.0 { m.shift_pans(id, (if std.f64.abs(to) < 0.02 { 0.0 } else { to }) - pan) }
+    if dy == 0.0 { return }
+    let long = f.h - 2.0 * ROOM_ENDS
+    let at = std.f64.clamp(fader_at(gain) + dy / long, 0.0, 1.0)
+    let near = if std.f64.abs(at - fader_at(1.0)) * long < 2.0 { 1.0 } else { fader_gain(at) }
+    // A volume above the scale stays there until it is moved back.
+    m.shift_gains(id, gain, if dy > 0.0 { std.f64.max(gain, near) } else { near })
+}
+
+// Moves the pan of a track and of those chosen with it. What automation or a macro sets stays.
+priv fn Model.shift_pans(mut m: Model, id: u32, by: f64) {
+    for x in m.top_along(id) {
+        let of = room_control(x, session.PAN)
+        if m.led(of).is_some() { if x == id { m.refuse_led(of) }; continue }
+        if m.song.track(x) is .Some(t) { let _ = m.song.set_track_pan(x, std.f64.clamp(t.pan + by, -1.0, 1.0)) }
+    }
+}
+
+// The same for the volume, by the decibels from one gain of the first track to another.
+priv fn Model.shift_gains(mut m: Model, id: u32, from: f64, to: f64) {
+    for x in m.top_along(id) {
+        let of = room_control(x, session.VOLUME)
+        if m.led(of).is_some() { if x == id { m.refuse_led(of) }; continue }
+        let .Some(t) = m.song.track(x) else { continue }
+        let gain = if x == id { to } else { gain_beside(t.gain, from, to) }
+        let _ = m.song.set_track_gain(x, gain)
+        if m.placing.far { m.send_far(x, gain) }
+    }
+}
+
+/// The level of the send to the reverb for a track that stands at this volume: none from 0 dB on, then from −24 dB to 0 dB.
+/// The send comes after the volume, so this is how much more room than sound there is.
+pub fn far_level(gain: f64) -> f64 {
+    let back = 1.0 - fader_at(gain) / fader_at(1.0)
+    if back <= 0.0 { 0.0 } else { gain_of(24.0 * back - 24.0) }
+}
+
+priv fn Model.send_far(mut m: Model, id: u32, gain: f64) {
+    let .Some(to) = m.song_reverb() else { return }
+    if !m.song.can_send(id, to) { return }
+    let level = far_level(gain)
+    if level == 0.0 && m.send(id, to).is_none() { return }
+    if m.control_of(.Send { track: id, to }) is .Some(of) && m.led(of).is_some() { return }
+    let _ = m.song.set_send(id, to, level)
+}
+
+/// The reverb of the song: the first return with an effect that makes a room.
+pub fn Model.song_reverb(m: Model) -> Option<u32> {
+    for t in m.song.project().tracks {
+        if t.kind == session.RETURN && t.effects.any({ d => d.on && d.kind == catalog.REVERB | catalog.ROOM | catalog.SPACE }) { return .Some(t.id) }
+    }
+    .None
+}
+
+priv fn Model.widen(mut m: Model, id: u32, value: f64) {
+    let .Some(t) = m.song.track(id) else { return }
+    let .Some(w) = m.widener(t) else { return }
+    if w.led { m.refuse_led(session.Control { track: id, target: w.device, param: catalog.ST_WIDTH.to_u32() }); return }
+    let _ = m.song.set_device_param(w.device, catalog.ST_WIDTH.to_u32(), std.f64.round(value))
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_room(mut m: Model, msg: RoomMsg) {
+    match msg {
+        .Open => {
+            m.menu = .None
+            m.notice = ""
+            if m.song.project().tracks.is_empty() { m.notice = "There are no tracks to place yet." } else { m.menu = .Room }
+        }
+        .Ignore => ()
+        .Choose { id, add } => if add { m.choose_more(id, false) } else { choose_track(mut m, id) }
+        .Far => if m.placing.far { m.placing.far = false }
+            else if m.song_reverb().is_none() { m.notice = "Add a return with a reverb first: + Return in the mixer." }
+            else { m.placing.far = true }
+        .Step { id, right, front, fine } => {
+            m.notice = ""
+            if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
+            m.song.begin()
+            if right != 0.0 {
+                let pan = m.knob(.Pan { id })
+                let part = if fine { 50.0 } else { 10.0 }
+                m.shift_pans(id, std.f64.clamp(std.f64.round(pan * part + right) / part, -1.0, 1.0) - pan)
+            }
+            if front != 0.0 {
+                let gain = m.knob(.Volume { id })
+                let to = if gain >= 0.001 { gain * gain_of(front * if fine { 0.1 } else { 1.0 }) } else if front > 0.0 { 0.001 } else { 0.0 }
+                m.shift_gains(id, gain, std.f64.min(to, std.f64.max(gain, fader_gain(1.0))))
+            }
+            m.song.commit()
+            m.say_place(id)
+        }
+        .Widen { id, by } => {
+            m.notice = ""
+            let .Some(t) = m.song.track(id) else { return }
+            let .Some(w) = m.widener(t) else { return }
+            m.widen(id, w.value + by)
+            m.say_place(id)
+        }
+    }
+}
+
+priv fn Model.say_place(mut m: Model, id: u32) {
+    let marks = m.room_marks()
+    if marks.find_index({ x => x.id == id }) is .Some(i) { let text = m.placed(marks[i]); m.say(text) }
+}
+
+// Where a mark stands, in words.
+priv fn Model.placed(m: Model, x: RoomMark) -> str {
+    let out = "${pan_text(m.knob(.Pan { id: x.id }))}${if x.auto_pan { " by automation" } else { "" }}, ${gain_text(m.knob(.Volume { id: x.id }))}${if x.auto_gain { " by automation" } else { "" }}"
+    if x.width is .Some(w) { "$out, width ${short_number(w.value, 0)}%" } else { out }
+}
+
+// Drawing
+
+priv fn ask_room(msg: RoomMsg) -> Msg { Msg.Room { msg } }
+
+/// Draws the panel.
+pub fn draw_room(mut v: ui.View<Msg>, m: Model) {
+    let b = m.room_box()
+    let f = m.room_floor()
+    let marks = m.room_marks()
+    panel(mut v, m, b.x, b.y, b.w, b.h) { mut v =>
+        // These work here as they do outside.
+        for at in 0..m.shortcuts.bound.len() {
+            let k: view Bound = m.shortcuts.bound[at]
+            if k.name == "Undo" || k.name == "Redo" || k.name == "Play or stop" { v.key(k.key, k.mods, Msg.Shortcut { at }) }
+        }
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(ask_room(.Ignore))
+            v.decorative()
+            v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                v.stack("top", ui.Box { h: px(38.0) }) { mut v =>
+                    write(mut v, "The tracks in a room", 0.0, 0.0, b.w - 28.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                    write(mut v, "Left and right is the pan, near and far the volume. A mark glows while its track sounds.", 0.0, 20.0, b.w - 28.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+                v.stack("back", ui.Box { h: px(16.0) }) { mut v => write(mut v, "Far, quiet", ROOM_SCALE, 0.0, f.w, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Center)) }
+                v.row("middle", ui.Box { h: px(f.h) }) { mut v =>
+                    v.stack("scale", ui.Box { w: px(ROOM_SCALE), h: .Fill }) { mut v =>
+                        for db in ROOM_LINES { write(mut v, bare_level(gain_text(gain_of(db))).replace(".0", ""), 0.0, m.room_spot(0.0, gain_of(db)).1 - f.y - 7.0, ROOM_SCALE - 6.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right)) }
+                    }
+                    draw_floor(mut v, m, f, marks)
+                }
+                v.stack("front", ui.Box { h: px(16.0) }) { mut v =>
+                    let small = ui.Font.sized(10.5, 0)
+                    write(mut v, "Left", ROOM_SCALE, 2.0, 60.0, 14.0, DIM_TEXT, small)
+                    write(mut v, "Near, loud", ROOM_SCALE, 2.0, f.w, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Center))
+                    write(mut v, "Right", ROOM_SCALE + f.w - 60.0, 2.0, 60.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
+                }
+                v.stack("hint", ui.Box { h: px(24.0) }) { mut v => write(mut v, m.room_hint(marks), 0.0, 6.0, b.w - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0)) }
+                v.row("bottom", ui.Box { h: px(30.0), gap: 8.0, align: .End }) { mut v =>
+                    button(mut v, "play", if m.clock.playing { "Stop playing" } else { "Play" }, .Plain, 92.0, 26.0, false, Msg.PlayStop)
+                    button(mut v, "far", "Far away adds reverb", if m.placing.far { .On } else { .Plain }, 150.0, 26.0, false, ask_room(.Far))
+                    v.describe(if m.placing.far { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Moving a track also sets how much of it goes to the reverb")
+                    v.stack("which", ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
+                        let to = if m.song_reverb() is .Some(id) && m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+                        if m.placing.far && !to.is_empty() { write(mut v, "Moving a track sets its send to ${tag_name(to, 200.0)}.", 2.0, 6.0, b.w - 370.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                    }
+                    button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}
+
+priv const ROOM_LINES: [f64; 4] = [-48.0, -24.0, -12.0, 0.0]
+
+priv fn Model.room_hint(m: Model, marks: [RoomMark]) -> str {
+    if !m.notice.is_empty() { return m.notice.clone() }
+    let all = [id for id in m.chosen_tracks() if marks.any({ x => x.id == id })]
+    let .Some(id) = m.track else { return ROOM_HOW.clone() }
+    let .Some(i) = marks.find_index({ x => x.id == id }) else { return ROOM_HOW.clone() }
+    if all.len() > 1 { return "${all.len()} tracks move together. ${tag_name(marks[i].name, 160.0)}: ${m.placed(marks[i])}." }
+    let here = m.marks_under(marks, marks[i].x, marks[i].y).len()
+    let more = if m.drag.is_some() { "Shift: one direction only." } else if here > 1 { "$here marks lie here. Click the mark again for the next, or a name." } else { ROOM_HOW.clone() }
+    "${tag_name(marks[i].name, 160.0)}: ${m.placed(marks[i])}. $more"
+}
+
+priv const ROOM_HOW: str = "Drag marks or names. Ctrl+click chooses several, Shift keeps one direction."
+
+priv fn disc(mut v: ui.View<Msg>, x: f64, y: f64, r: f64, ink: ui.Color, edge: f64, line: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((x - r).to_f32(), (y - r).to_f32(), (2.0 * r).to_f32(), (2.0 * r).to_f32()), fill: ink, radius: r.to_f32(), border_w: edge.to_f32(), border_color: line })
+}
+
+// How loud a track is now, from 0 to 1 on the scale of its meter.
+priv fn Model.glow(m: Model, ix: u64) -> f64 {
+    let first = 2 + 2 * ix
+    if first + 1 >= m.levels.len() { 0.0 } else { fader_at(std.f64.max(m.levels[first].now, m.levels[first + 1].now)) }
+}
+
+priv fn draw_floor(mut v: ui.View<Msg>, m: Model, f: Frame, marks: [RoomMark]) {
+    let p = m.song.project()
+    let style = v.style(ui.Style { bg: .Some(rgb(PAPER)), clip_children: true })
+    v.stack("floor", ui.Box { w: px(f.w), h: px(f.h), style }) { mut v =>
+        for db in ROOM_LINES { block(mut v, 0.0, std.f64.round(m.room_spot(0.0, gain_of(db)).1 - f.y), f.w, 1.0, rgb(if db == 0.0 { LINE_BAR } else { LINE_STEP })) }
+        for pan in [-1.0f64, -0.5, 0.0, 0.5, 1.0] { block(mut v, std.f64.round(m.room_spot(pan, 1.0).0 - f.x), 0.0, 1.0, f.h, rgb(if pan == 0.0 { LINE_BAR } else { LINE_STEP })) }
+        for (x, y, w, h) in [(0.0f64, 0.0f64, f.w, 1.0f64), (0.0, f.h - 1.0, f.w, 1.0), (0.0, 0.0, 1.0, f.h), (f.w - 1.0, 0.0, 1.0, f.h)] { block(mut v, x, y, w, h, rgb(RULE)) }
+        // From a mark to a tag that is not beside it.
+        v.canvas_static("threads", ui.Size { w: f.w.to_f32(), h: f.h.to_f32() }, |mut c| {
+            for x in marks {
+                let .Some(t) = x.tag else { continue }
+                let (a, b) = (std.f64.clamp(x.x, t.x, t.x + t.w), std.f64.clamp(x.y, t.y, t.y + t.h))
+                if std.f64.abs(b - x.y) < ROOM_TAG_H && std.f64.abs(a - x.x) <= x.reach() + 8.0 { continue }
+                c.line(ui.canvas.Pt.new((x.x - f.x).to_f32(), (x.y - f.y).to_f32()), ui.canvas.Pt.new((a - f.x).to_f32(), (b - f.y).to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(RULE) })
+            }
+        })
+        v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for x in marks {
+                let level = m.glow(x.ix)
+                if level > 0.02 { disc(mut v, x.x - f.x, x.y - f.y, x.r + 2.0 + 14.0 * level, rgb(METER_LEVEL).with_alpha(0.45), 0.0, rgb(METER_LEVEL)) }
+            }
+            for last in [false, true] { for x in marks {
+                // The chosen one lies above the others.
+                if (m.track == .Some(x.id)) != last { continue }
+                let (a, b) = (x.x - f.x, x.y - f.y)
+                let chosen = m.shows_chosen(x.id)
+                let hue = track_colour(p.tracks[x.ix].colour)
+                if x.width is .Some(w) {
+                    let reach = x.reach()
+                    let ink = rgb(if w.led { ON } else { TEXT })
+                    block(mut v, a - reach, b - 1.0, 2.0 * reach, 2.0, ink)
+                    block(mut v, a - reach, b - 4.0, 2.0, 8.0, ink)
+                    block(mut v, a + reach - ROOM_GRIP, b - ROOM_GRIP, 2.0 * ROOM_GRIP, 2.0 * ROOM_GRIP, ink)
+                    block(mut v, a + reach - ROOM_GRIP + 1.0, b - ROOM_GRIP + 1.0, 2.0 * ROOM_GRIP - 2.0, 2.0 * ROOM_GRIP - 2.0, rgb(WHITE))
+                }
+                if chosen { disc(mut v, a, b, x.r + 4.0, rgb(PAPER), 2.0, rgb(ON)) }
+                disc(mut v, a, b, x.r, if p.audible(p.tracks[x.ix]) { hue } else { ClipInks.of(hue, true).head }, if x.auto_pan || x.auto_gain { 3.0 } else { 1.0 }, rgb(if x.auto_pan || x.auto_gain { ON } else { TEXT }))
+            } }
+        }
+        for x in marks { draw_tag(mut v, m, f, x) }
+        // Above the tags, which are there for the eyes, the keyboard and screen readers.
+        v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+        v.decorative()
+        v.on_input(|move e| { pointer(m, e, .Room) })
+    }
+}
+
+priv fn draw_tag(mut v: ui.View<Msg>, m: Model, f: Frame, x: RoomMark) {
+    let id = x.id
+    // Without room for a tag the mark itself stands for it.
+    let at = x.tag ?? Frame { x: x.x - ROOM_TAG_H / 2.0, y: x.y - ROOM_TAG_H / 2.0, w: ROOM_TAG_H, h: ROOM_TAG_H }
+    let wide = if x.width.is_some() && x.tag.is_some() { WIDTH_TAG } else { 0.0 }
+    let chosen = m.shows_chosen(id)
+    let pad = ui.Insets { left: (at.x - f.x).to_f32(), top: (at.y - f.y).to_f32(), right: 0.0, bottom: 0.0 }
+    v.row_at("tag", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        let font = ui.Font.sized(11.0, 0)
+        let ink = if chosen { WHITE } else { TEXT }
+        v.stack("name", ui.Box { w: px(at.w - wide), h: px(ROOM_TAG_H) }) { mut v =>
+            if x.tag.is_some() {
+                block(mut v, 0.0, 0.0, at.w - wide, ROOM_TAG_H, rgb(if chosen { ON_EDGE } else { BUTTON_EDGE }))
+                block(mut v, 1.0, 1.0, at.w - wide - 2.0, ROOM_TAG_H - 2.0, rgb(if chosen { ON } else { FIELD }))
+                write(mut v, x.tag_text(), 5.0, 2.0, at.w - wide - 6.0, 14.0, ink, font)
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", x.name, .Fill, .Fill, clear, ask_room(.Choose { id, add: false }))
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.placed(x))
+            v.on_key(.Enter, ui.Mods { cmd: true }, ask_room(.Choose { id, add: true }))
+            for fine in [false, true] { for (key, right, front) in [(ui.KeyIn.Left, -1.0f64, 0.0f64), (.Right, 1.0, 0.0), (.Up, 0.0, -1.0), (.Down, 0.0, 1.0)] {
+                v.on_key(key, ui.Mods { shift: fine }, ask_room(.Step { id, right, front, fine }))
+            } }
+        }
+        if wide > 0.0 && x.width is .Some(w) {
+            let text = "${short_number(w.value, 0)}%"
+            v.stack("width", ui.Box { w: px(wide), h: px(ROOM_TAG_H) }) { mut v =>
+                block(mut v, 0.0, 0.0, wide, ROOM_TAG_H, rgb(BUTTON_EDGE))
+                block(mut v, 0.0, 1.0, wide - 1.0, ROOM_TAG_H - 2.0, rgb(FIELD))
+                write(mut v, "↔ $text", 2.0, 2.0, wide - 4.0, 14.0, if w.led { LINK } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
+                let clear = invisible(mut v)
+                v.button_box("press", "Width of ${x.name}", .Fill, .Fill, clear, ask_room(.Choose { id, add: false }))
+                describe_slider(mut v, w.value / 200.0, if w.led { "$text by automation" } else { text })
+                for fine in [false, true] { for (key, by) in [(ui.KeyIn.Left, -5.0f64), (.Down, -5.0), (.Right, 5.0), (.Up, 5.0)] {
+                    v.on_key(key, ui.Mods { shift: fine }, ask_room(.Widen { id, by: if fine { by / 5.0 } else { by } }))
+                } }
+            }
+        }
+    }
+}

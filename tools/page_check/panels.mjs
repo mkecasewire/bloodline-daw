@@ -78,6 +78,7 @@ export const PANELS = [
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
   panel('first balance', 'First balance…'),
+  panel('tracks in a room', 'Place the tracks in a room…'),
   panel('set list', 'Set list…'),
   panel('tuner', 'Tuner'),
   panel('what is heavy', 'What is heavy?'),
