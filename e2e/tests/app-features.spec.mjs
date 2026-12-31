@@ -130,6 +130,16 @@ test('a dropped folder brings its sounds, also from the folders in it', async ({
   await press(page, 'Dismiss')
 })
 
+test('shortcuts still work after a right-click on Dismiss', async ({ page }) => {
+  await choose(page, () => press(page, 'Import audio'), { name: 'Read me.txt', mimeType: 'text/plain', buffer: Buffer.from('Hello') })
+  await expect(page.locator('#error')).not.toHaveText('')
+  await page.locator('#dismiss').click({ button: 'right' })
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('textbox', { name: 'Find a command, track, clip or audio file' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await press(page, 'Dismiss')
+})
+
 test('recording round a loop gives takes to choose from', async ({ page }) => {
   await choose(page, () => press(page, 'Import audio'), { name: 'Bar.wav', mimeType: 'audio/wav', buffer: wav(1) })
   await stored(page, (p) => p.clips.length === 1)
