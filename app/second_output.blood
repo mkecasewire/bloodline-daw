@@ -24,6 +24,7 @@ pub struct SecondOutput {
 pub enum SecondMsg {
     Use { place: u32 }
     Whole { on: bool }
+    Talk
     /// Marks a track or the cell at the grid's cursor, or takes the mark away.
     Track { id: u32 }
     Cell
@@ -66,6 +67,7 @@ pub fn Model.marked_text(m: Model) -> str {
 pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.stale = true
     let id = match msg {
+        .Talk => { m.open_talkback(); return }
         .Use { place } => {
             m.menu = .Preferences { page: .Second }
             m.ask(USE_SECOND, place.to_f64())
@@ -121,6 +123,7 @@ pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
         } }
     }
     if s.chosen == 0 { return }
+    draw_talkback_button(mut v, x, end + 138.0)
     placed(mut v, "has", x, end + 104.0) { mut v => group(mut v, "box") { mut v =>
         for (key, on, name) in [("marked", false, "The click and Listen first"), ("whole", true, "The whole mix with them")] {
             v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>

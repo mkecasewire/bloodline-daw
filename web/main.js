@@ -72,6 +72,7 @@ import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createSecondOutput } from './second-output.js'
+import { talkControls } from './talkback.js'
 import { createListenFirst } from './listen-first.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
@@ -211,6 +212,7 @@ const EFFECT = {
   useOutput: 42,
   useSecond: 301,
   secondHas: 302,
+  talkback: 303,
   keepStorage: 43,
   folderCopies: 299,
   settingsFile: 372,
@@ -1300,7 +1302,7 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
       return midiOut.ready(track) ? '' : 'the synth is not connected, or its track is muted'
     },
     play: (...note) => midiOut.play(...note),
-    start: (channels) => recorder.start(undefined, null, channels),
+    start: (channels) => { talkback.record(); return recorder.start(undefined, null, channels) },
     stop: (at) => recorder.stop(at),
     time: () => audio.context().currentTime,
     wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
@@ -1642,6 +1644,12 @@ const output = createOutput({
 })
 const secondOutput = createSecondOutput({
   audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
+  onLeave: () => talkback.stop(),
+})
+const talkback = talkControls({
+  media: navigator.mediaDevices, second: secondOutput, allowDevices: output.allow, gesture: audio.gesture, report: show,
+  input: () => recorder?.inputDevice() ?? (inputWanted ? {} : null),
+  recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
 })
 const listenFirst = createListenFirst({
   song: store.song, settings, trouble: (text) => trouble('listen first', text),
@@ -2057,6 +2065,7 @@ function perform(effect, argument) {
     case EFFECT.songSources:
       return songSources()
     case EFFECT.cellTake:
+      if (argument === 0) talkback.record()
       return argument === 0 ? cellTake.begin() : argument === 1 ? cellTake.finish() : cellTake.cancel()
     case EFFECT.record:
       return record(argument)
@@ -2555,6 +2564,8 @@ function perform(effect, argument) {
       return settle(output.allow())
     case EFFECT.useOutput:
       return settle(output.use(argument))
+    case EFFECT.talkback:
+      return settle(talkback.show())
     case EFFECT.useSecond:
       return settle(secondOutput.use(argument).then(listenFirst.keep))
     case EFFECT.secondHas: {
@@ -3536,6 +3547,7 @@ async function openInput(wanted) {
   let state = INPUT.refused
   let channels = 0
   try {
+    talkback.stop()
     makeRecorder()
     const opened = await recorder.open(inputSettings().id)
     inputName = opened.label
@@ -3619,6 +3631,7 @@ function keepPlayed(what) {
 }
 
 function record(at) {
+  talkback.record()
   const adds = takeNotes > 2
   const notes = adds ? takeNotes - 2 : takeNotes
   const loop = loopEnd === null ? null : { start: at, end: loopEnd }

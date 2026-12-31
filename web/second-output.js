@@ -90,6 +90,26 @@ function at(ring, place) {
   return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
 }
 
+// Mix only at the listener's end, beyond the engine, recording outlets and (on another device) the clock follower.
+function listener(context, destination) {
+  const music = context.createGain()
+  music.connect(destination)
+  function talk(stream) {
+    const mic = context.createMediaStreamSource(stream)
+    // A splitter would otherwise send a mono microphone to the left ear alone.
+    const voice = new GainNode(context, { channelCount: 2, channelCountMode: 'explicit' })
+    mic.connect(voice)
+    voice.connect(destination)
+    music.gain.value = 10 ** (-12 / 20)
+    return () => {
+      mic.disconnect()
+      voice.disconnect()
+      music.gain.value = 1
+    }
+  }
+  return { music, talk }
+}
+
 /** Gives the second output channels `at` and `at + 1` of the context's own device. Everything else stays on the first two. */
 function openPair(context, at, audio) {
   const { destination } = context
@@ -115,18 +135,19 @@ function openPair(context, at, audio) {
     split.connect(pair, 0, at)
     split.connect(pair, 1, at + 1)
     pair.connect(destination)
-    audio.connectSecond(split)
+    const { music, talk } = listener(context, split)
+    audio.connectSecond(music)
+    return { context, close, talk, resume() {} }
   } catch (error) {
     close()
     throw error
   }
-  return { context, close, resume() {} }
 }
 
 /** Gives it another device, which has a clock of its own. `onLost()` hears when that ends by itself. */
 async function openDevice(context, id, audio, newContext, onLost) {
   const other = newContext({ latencyHint: 'interactive', sampleRate: context.sampleRate })
-  let send = null
+  let send = null, output
   let closed = false
   function close() {
     if (closed) return
@@ -148,7 +169,8 @@ async function openDevice(context, id, audio, newContext, onLost) {
     const { port1, port2 } = new MessageChannel()
     send.port.postMessage(port1, [port1])
     play.port.postMessage(port2, [port2])
-    play.connect(other.destination)
+    output = listener(other, other.destination)
+    play.connect(output.music)
     // It is silent there, but a browser may leave out a node that leads nowhere.
     send.connect(context.destination)
     const lost = () => {
@@ -170,7 +192,7 @@ async function openDevice(context, id, audio, newContext, onLost) {
     if (other.state !== 'running' && other.state !== 'closed') other.resume().catch((error) => console.info('The second output is waiting:', error.message))
   }
   resume()
-  return { context, close, resume }
+  return { context, close, resume, talk: output.talk }
 }
 
 /**
@@ -178,7 +200,7 @@ async function openDevice(context, id, audio, newContext, onLost) {
  * `chosen` is 0 for no second output, otherwise a place in `names` counted from 1. `missing(text)` says that the chosen one is not there, until
  * it gets an empty text.
  */
-export function createSecondOutput({ audio, media, settings, onChange, missing, newContext = (options) => new AudioContext(options) }) {
+export function createSecondOutput({ audio, media, settings, onChange, missing, onLeave = () => {}, newContext = (options) => new AudioContext(options) }) {
   let choices = []
   let open = null
   let marks = []
@@ -197,6 +219,7 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
   }
 
   function close() {
+    onLeave()
     open?.close()
     open = null
   }
@@ -240,6 +263,7 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
         open = found.kind === 'pair'
           ? openPair(context, found.at, audio)
           : await openDevice(context, found.id, audio, newContext, () => {
+            onLeave()
             open = null
             ended = key
             queue(update)
@@ -307,6 +331,16 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
 
     /** The main sound is about to go to another device, where these channels may be speakers. `refresh` opens it again. */
     leave: close,
+
+    /** Check before asking for the microphone, as the listener may have gone away. */
+    available: () => !!open,
+
+    /** Connects one held microphone, returning the function that restores the music. */
+    talk(stream) {
+      if (!open) throw Error('Choose an available second output before talking.')
+      open.resume()
+      return open.talk(stream)
+    },
 
     /** After a gesture a browser lets sound begin. */
     resume: () => open?.resume(),

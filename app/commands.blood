@@ -363,6 +363,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Change video frame rate", msg: .Picture { action: .Rate }, lanes: true },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
+        Command { name: "Talk to the band…", msg: .Second { msg: .Talk } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },

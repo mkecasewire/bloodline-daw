@@ -723,6 +723,8 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
     /** Whether an input is open. */
     opened: () => !!input?.track,
+    // Let Talk exclude this device, including the system default, without sharing the stream.
+    inputDevice: () => input?.track?.getSettings(),
     inputChannels: () => input?.channels ?? 0,
 
     /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
