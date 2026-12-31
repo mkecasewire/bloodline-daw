@@ -230,6 +230,7 @@ pub fn preset_count(kind: u32) -> u32 {
         STOPPER => STOPPER_SOUNDS.len().to_u32()
         ENDLESS => ENDLESS_SOUNDS.len().to_u32()
         CROWD => CROWD_SOUNDS.len().to_u32()
+        THROW => THROW_SOUNDS.len().to_u32()
         PHASEFIT => PHASE_FIT_SOUNDS.len().to_u32()
         DOUBLER => DOUBLER_SOUNDS.len().to_u32()
         MAKE_ROOM => MAKE_ROOM_SOUNDS.len().to_u32()
@@ -425,6 +426,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == STOPPER {
         let p = STOPPER_SOUNDS[i]
         return .Some(filled(STOPPER, p.name, p.values, []))
+    }
+    if kind == THROW {
+        let p = THROW_SOUNDS[i]
+        return .Some(filled(THROW, p.name, p.values, []))
     }
     if kind == VOLUME_SHAPE {
         let p = VSHAPE_SOUNDS[i]
