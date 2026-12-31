@@ -74,7 +74,8 @@ fn Bank.aim(mut y: Bank, v: [f32], a: Aim, rate: f32) {
     y.saw.aim(synthkit.all8(if lit(v[SAW]) { 0.5 } else { 0.0 }))
     y.pulse.aim(synthkit.all8(if lit(v[PULSE]) { 0.5 } else { 0.0 }))
     y.sub.aim(synthkit.all8(v[SUB] * v[SUB] * 0.65))
-    y.noise.aim(synthkit.all8(v[NOISE] * v[NOISE] * 0.8))
+    // White noise spreads over all that the rate has room for, so at a higher one it needs more to be as loud.
+    y.noise.aim(synthkit.all8(v[NOISE] * v[NOISE] * 0.8 * (rate / 48000.0).sqrt()))
     y.peak.aim(synthkit.all8(v[RES] * 4.5))
 }
 

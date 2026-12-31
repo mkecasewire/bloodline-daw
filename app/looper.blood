@@ -144,7 +144,7 @@ pub fn Model.set_loops(mut m: Model, values: [f64]) -> bool {
     for was in m.loops {
         if was.seconds > 0.0 && !was.kept && !now.view_of().any({ x => x.device == was.device }) { m.notice = "The loop of the Looper is gone. Only what you keep as a clip stays in the song." }
     }
-    if !now.is_empty() || !m.loops.is_empty() { m.stale = true }
+    if !now.is_empty() || !m.loops.is_empty() { m.ticked = true }
     m.loops = move now
     true
 }

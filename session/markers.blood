@@ -12,6 +12,9 @@ pub struct Marker {
     pub name: str
     /// A track colour.
     pub colour: u32
+    /// A tempo change put a picture cue on the musical grid.
+    @std.Json(omit_empty)
+    pub film: Option<bool> = .None
 }
 
 /// Adds a marker, in a colour of its own while there are enough. `.None` for a blank name, an invalid beat or one that has
@@ -55,6 +58,7 @@ pub fn Session.move_marker(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = marker_index(s.p, id) else { return false }
     if !is_free(s.p, beat, id) { return false }
     let before = s.p.clone()
+    if beat != s.p.markers[i].beat { s.p.markers[i].film = .None }
     s.p.markers[i].beat = beat
     sort_markers(mut s.p)
     finish(mut s, move before)

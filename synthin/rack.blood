@@ -4,14 +4,18 @@
 namespace synthin
 
 /// One synth. Only the list of its own kind has something in it.
-pub struct Instrument { priv junebugs: Vec<synthkit.Engine<junebug.Voices>> }
+pub struct Instrument { priv junebugs: Vec<synthkit.Engine<junebug.Voices>>, priv eighties: Vec<synthkit.Engine<synth80.Voices>>, priv junipers: Vec<synthkit.Engine<juniper.Voices>>, priv minnows: Vec<synthkit.Engine<minnow.Voices>>, priv sibyls: Vec<synthkit.Engine<sibyl.Voices>> }
 
 /// Create one of the synths at 8000 to 192000 Hz.
 pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     if !(rate >= 8000.0 && rate <= 192000.0) || !catalog.is_synthin(kind) { return .None }
-    let i = Instrument { junebugs: [] }
+    let i = Instrument { junebugs: [], eighties: [], junipers: [], minnows: [], sibyls: [] }
     match kind {
         catalog.JUNEBUG => i.junebugs.push(junebug.engine(rate))
+        catalog.SYNTH80 => i.eighties.push(synth80.engine(rate))
+        catalog.JUNIPER => i.junipers.push(juniper.engine(rate))
+        catalog.MINNOW => i.minnows.push(minnow.engine(rate))
+        catalog.SIBYL => i.sibyls.push(sibyl.engine(rate))
         _ => return .None
     }
     .Some(i)
@@ -20,82 +24,142 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
 /// Change a setting. A switch counts at once.
 pub fn Instrument.set(mut i: Instrument, index: u32, value: f64) -> bool {
     for e in mut i.junebugs { return e.set(index, value) }
+    for e in mut i.eighties { return e.set(index, value) }
+    for e in mut i.junipers { return e.set(index, value) }
+    for e in mut i.minnows { return e.set(index, value) }
+    for e in mut i.sibyls { return e.set(index, value) }
     false
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
 pub fn Instrument.press(mut i: Instrument, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
     for e in mut i.junebugs { return e.press(pitch, place, velocity, live) }
+    for e in mut i.eighties { return e.press(pitch, place, velocity, live) }
+    for e in mut i.junipers { return e.press(pitch, place, velocity, live) }
+    for e in mut i.minnows { return e.press(pitch, place, velocity, live) }
+    for e in mut i.sibyls { return e.press(pitch, place, velocity, live) }
     false
 }
 
 /// Release the held note on a key.
 pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for e in mut i.junebugs { e.note_off(pitch) }
+    for e in mut i.eighties { e.note_off(pitch) }
+    for e in mut i.junipers { e.note_off(pitch) }
+    for e in mut i.minnows { e.note_off(pitch) }
+    for e in mut i.sibyls { e.note_off(pitch) }
 }
 
 /// Release every held key.
 pub fn Instrument.release_all(mut i: Instrument) {
     for e in mut i.junebugs { e.release_all() }
+    for e in mut i.eighties { e.release_all() }
+    for e in mut i.junipers { e.release_all() }
+    for e in mut i.minnows { e.release_all() }
+    for e in mut i.sibyls { e.release_all() }
 }
 
 /// Fade everything to silence in five milliseconds, with the effects.
 pub fn Instrument.silence(mut i: Instrument) {
     for e in mut i.junebugs { e.silence() }
+    for e in mut i.eighties { e.silence() }
+    for e in mut i.junipers { e.silence() }
+    for e in mut i.minnows { e.silence() }
+    for e in mut i.sibyls { e.silence() }
 }
 
 /// Fade one voice out in five milliseconds.
 pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for e in mut i.junebugs { e.fade_voice(voice) }
+    for e in mut i.eighties { e.fade_voice(voice) }
+    for e in mut i.junipers { e.fade_voice(voice) }
+    for e in mut i.minnows { e.fade_voice(voice) }
+    for e in mut i.sibyls { e.fade_voice(voice) }
 }
 
 /// How many voices sound and are not on their way out.
 pub fn Instrument.voices(i: Instrument) -> u64 {
     for e in i.junebugs { return e.voices() }
+    for e in i.eighties { return e.voices() }
+    for e in i.junipers { return e.voices() }
+    for e in i.minnows { return e.voices() }
+    for e in i.sibyls { return e.voices() }
     0
 }
 
 /// The quietest of those voices, and how loud it is.
 pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for e in i.junebugs { return e.quietest() }
+    for e in i.eighties { return e.quietest() }
+    for e in i.junipers { return e.quietest() }
+    for e in i.minnows { return e.quietest() }
+    for e in i.sibyls { return e.quietest() }
     .None
 }
 
 /// Bend by this many semitones the notes that are played by hand, or those of the song.
 pub fn Instrument.tune(mut i: Instrument, live: bool, semitones: f64) {
     for e in mut i.junebugs { e.tune(live, semitones) }
+    for e in mut i.eighties { e.tune(live, semitones) }
+    for e in mut i.junipers { e.tune(live, semitones) }
+    for e in mut i.minnows { e.tune(live, semitones) }
+    for e in mut i.sibyls { e.tune(live, semitones) }
 }
 
 /// The modulation wheel and the pressure of the keyboard, for the hands or for the song.
 pub fn Instrument.express(mut i: Instrument, live: bool, modulation: f64, pressure: f64) {
     for e in mut i.junebugs { e.express(live, modulation, pressure) }
+    for e in mut i.eighties { e.express(live, modulation, pressure) }
+    for e in mut i.junipers { e.express(live, modulation, pressure) }
+    for e in mut i.minnows { e.express(live, modulation, pressure) }
+    for e in mut i.sibyls { e.express(live, modulation, pressure) }
 }
 
 /// Transfer a shared key to its remaining holder without starting another attack.
 pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for e in mut i.junebugs { e.hold_as(pitch, live) }
+    for e in mut i.eighties { e.hold_as(pitch, live) }
+    for e in mut i.junipers { e.hold_as(pitch, live) }
+    for e in mut i.minnows { e.hold_as(pitch, live) }
+    for e in mut i.sibyls { e.hold_as(pitch, live) }
 }
 
 /// Move one held key. Bend is in semitones, brightness is bipolar and pressure goes from 0 to 1.
 pub fn Instrument.touch(mut i: Instrument, pitch: u32, live: bool, bend: f64, brightness: f64, pressure: f64) -> bool {
     for e in mut i.junebugs { return e.touch(pitch, live, bend, brightness, pressure) }
+    for e in mut i.eighties { return e.touch(pitch, live, bend, brightness, pressure) }
+    for e in mut i.junipers { return e.touch(pitch, live, bend, brightness, pressure) }
+    for e in mut i.minnows { return e.touch(pitch, live, bend, brightness, pressure) }
+    for e in mut i.sibyls { return e.touch(pitch, live, bend, brightness, pressure) }
     false
 }
 
 /// Whether a key is down, held by a hand or by the song.
 pub fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool {
     for e in i.junebugs { return e.holds(pitch, live) }
+    for e in i.eighties { return e.holds(pitch, live) }
+    for e in i.junipers { return e.holds(pitch, live) }
+    for e in i.minnows { return e.holds(pitch, live) }
+    for e in i.sibyls { return e.holds(pitch, live) }
     false
 }
 
 /// Whether another block needs rendering.
 pub fn Instrument.active(i: Instrument) -> bool {
     for e in i.junebugs { return e.active() }
+    for e in i.eighties { return e.active() }
+    for e in i.junipers { return e.active() }
+    for e in i.minnows { return e.active() }
+    for e in i.sibyls { return e.active() }
     false
 }
 
 /// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
     for e in mut i.junebugs { return e.render(mut left, mut right) }
+    for e in mut i.eighties { return e.render(mut left, mut right) }
+    for e in mut i.junipers { return e.render(mut left, mut right) }
+    for e in mut i.minnows { return e.render(mut left, mut right) }
+    for e in mut i.sibyls { return e.render(mut left, mut right) }
     false
 }

@@ -1,0 +1,14 @@
+/// Tests for the settings of Bass player as the app shows them.
+namespace app
+
+test "the styles of the bass player have names, so the one that follows the kick can be chosen" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.menu = .Choice { index: catalog.BASS_STYLE, x: 300.0, y: 300.0 }
+    r.redraw()
+    press_on(mut r, "With the kick", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.BASS_STYLE.to_u64()] == 5.0
+}

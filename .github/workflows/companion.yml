@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # In the private repository only for a joined round. A session can build and check the Linux program itself.
+  # In the private repository only with the label `companion`. A session can build and check the Linux program itself.
   windows:
-    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'companion')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:

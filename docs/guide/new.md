@@ -21,6 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
+- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
+  while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
+
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
@@ -167,7 +170,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
+- **Print a score.** View the song or one part on A4 or Letter paper. The tempo stands above it. [Show as sheet music](app) See [Sheet
   music](sheet-music.md).
 - **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and
   more staves fit on a page. See [Sheet music](sheet-music.md).
@@ -326,6 +329,14 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   [Each instrument in detail](each-instrument.md).
 - **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
   binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
+  by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Juniper, a synth for wide pads, brass and arpeggios.** It can play two sounds at once or split the keyboard, and has
+  16 sounds. It comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Minnow, a fat synth for basses and leads.** It has three oscillators and 24 sounds. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Sibyl, a synth for sharp leads, bells and strange noises.** Its oscillators can move each other, and it has 40 sounds. It
+  comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
   song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to

@@ -134,6 +134,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BADLINE => [(0, 1.0), (1, 80.0), (3, 4.0), (4, 100.0)]
         catalog.ENDLESS => [(catalog.ENDLESS_EVERY.to_u64(), 1.0), (catalog.ENDLESS_KIND.to_u64(), 1.0), (catalog.ENDLESS_MIX.to_u64(), 80.0)]
         catalog.CROWD => [(catalog.CROWD_PEOPLE.to_u64(), 12.0), (catalog.CROWD_FAR.to_u64(), 3.0), (catalog.CROWD_MIX.to_u64(), 80.0)]
+        catalog.THROW => [(catalog.THROW_THROW.to_u64(), 1.0), (catalog.THROW_ECHO_TIME.to_u64(), 0.0), (catalog.THROW_MIX.to_u64(), 80.0)]
         catalog.STOPPER => [(catalog.STOPPER_STOP_LENGTH.to_u64(), 0.0), (catalog.STOPPER_STOP_TIME.to_u64(), 0.05), (catalog.STOPPER_START_TIME.to_u64(), 0.05), (catalog.STOPPER_BACK.to_u64(), 0.1)]
         catalog.PHASEFIT => [(catalog.FIT_FLIP, 1.0), (catalog.FIT_DELAY, 1.37), (catalog.FIT_TURN, 2.0), (catalog.FIT_AT, 200.0), (catalog.FIT_MIX, 80.0)]
         catalog.VOLUME_SHAPE => [(catalog.VSHAPE_EVERY.to_u64(), 0.0), (catalog.VSHAPE_CURVE.to_u64(), 7.0), (catalog.VSHAPE_PART.to_u64(), 2.0)]
@@ -247,6 +248,7 @@ test "the kinds and their parameters keep their numbers" {
         "60 Bad line: Kind, Damage %, Mix %, Gaps /s, Length ms, Fill, Static %",
         "61 Endless: What moves, Direction, One turn, Turn time s, Copies, Move by hand turns, Apart st, Middle Hz, Sharpness %, Mix %",
         "62 Crowd: How many, How together %, Men or women, How far away m, Movement %, Width %, Low cut Hz, Mix %",
+        "63 Throw: Throw, Echo time, Free time ms, Repeats %, Room %, Room decay s, Duck %, Mix %, By itself, Pause s, Wait s, Threshold dB, Tone Hz, Ping-pong",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -263,7 +265,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 63, std.u32.MAX] {
+    for unknown in [0u32, 64, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -434,7 +436,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (ENDLESS, catalog.ENDLESS_MIX), (CROWD, catalog.CROWD_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()), (DEEP, catalog.DEEP_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (ENDLESS, catalog.ENDLESS_MIX), (CROWD, catalog.CROWD_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()), (DEEP, catalog.DEEP_MIX.to_u32()), (THROW, catalog.THROW_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -648,6 +650,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.EQUALISER => 20.0
         catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
         catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
+        catalog.THROW => 1.0 + 2.0 * values[catalog.THROW_DECAY.to_u64()] + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.THROW_FEEDBACK.to_u64()] / 100.0)))
         catalog.SATURATOR => 0.35
         // The feedback fades out once nothing comes in; then the cuts of 20 Hz ring.
         catalog.DISTORTION => 1.0
@@ -759,6 +762,7 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
     if kind == DELAY { assert d.set(DELAY_TIME.to_u32(), 0.05) }
     if kind == REVERB { assert d.set(REVERB_DECAY.to_u32(), 0.3) }
+    if kind == THROW { assert d.set(catalog.THROW_FEEDBACK, 0.0) && d.set(catalog.THROW_DECAY, 0.2) }
     if kind == STEP_FX { assert d.set(catalog.STEP_ECHO_REPEATS, 0.0) }
     if kind == TAPS { assert d.set(catalog.TAPS_ROUND, 0.0) }
     let gone = false
@@ -784,6 +788,7 @@ test "long random movement stays bounded: bitcrusher" (seed: u64) { wander(BITCR
 test "long random movement stays bounded: stop and start" (seed: u64) { wander(STOPPER, seed) }
 test "long random movement stays bounded: endless" (seed: u64) { wander(ENDLESS, seed) }
 test "long random movement stays bounded: crowd" (seed: u64) { wander(CROWD, seed) }
+test "long random movement stays bounded: throw" (seed: u64) { wander(THROW, seed) }
 test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed) }
 test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }

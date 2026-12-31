@@ -249,6 +249,7 @@ pub fn Model.fit(mut m: Model) {
 pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
     let beat = m.beat_at(x)
     m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    m.zoom_pace.changed = true
     m.left = beat - (x - m.timeline_x()) / m.zoom
     m.follow_paused = true
     m.clamp_view()

@@ -70,7 +70,7 @@ pub const BASSGUITAR: u32 = catalog.BASSGUITAR
 /// Boxes and cables, 8 voices.
 pub const PATCHWORK: u32 = catalog.PATCHWORK
 /// Every kind of instrument.
-pub const KINDS: [u32; 35] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 39] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]

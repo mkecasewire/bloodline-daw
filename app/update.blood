@@ -45,13 +45,16 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     if m.chain_hears(msg) { return cmds }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
+    m.still = m.still.wrapping_add(1)
     m.note_step(msg)
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    // People mute their own instrument while they practise, so that does not close the panel.
+    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. }
+    if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -160,6 +163,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Pencil { msg: act } => on_pencil(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Cover { msg: act } => on_cover(mut m, act)
+        .Throw { msg: act } => m.on_throw(act)
         .Click { msg: x } => m.on_click(x)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
@@ -225,6 +229,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_bloodsynth(asked, mut cmds)
             m.prune()
         }
+        .Forge { msg: asked } => m.on_forge(move asked)
         .Drip { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -323,6 +328,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
+        .ToggleMute { id } if beside => m.switch_tracks(id, false)
+        .ToggleSolo { id } if beside => m.switch_tracks(id, true)
         other => if m.drag.is_none() {
             m.notice = ""
             m.finish_edit()
@@ -1232,7 +1239,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     let rows = m.rows_beside(direction)
     let rev = m.song.revision()
     if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
-        m.notice = if out_of_reach(m, m.picked, beats) { OUT_OF_REACH } else { "There is no room to move the selection that way." }
+        m.notice = if out_of_reach(m, m.picked, beats, rows) { OUT_OF_REACH } else { "There is no room to move the selection that way." }
         return
     }
     if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {

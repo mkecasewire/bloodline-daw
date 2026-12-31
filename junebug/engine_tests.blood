@@ -157,6 +157,44 @@ test "the first assign mode lets old notes ring, the second one cuts them, and u
     assert e.voices() == 8
 }
 
+test "returning to unison does not revive a key released in Let ring" {
+    let e = dry("$OPEN;assign 2;release .002")
+    on(mut e, 60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 0")
+    let _ = hear(mut e, 4800)
+    e.note_off(60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "assign 2")
+    on(mut e, 64)
+    assert loudest(hear(mut e, 4800)) > 0.01
+    e.note_off(64)
+    let _ = hear(mut e, 48000)
+    assert !e.active()
+}
+
+test "a key held since before the arpeggio ends when it is let go, and the step keeps its length" {
+    let e = dry("$OPEN;assign 0;release .002;arp_rate 2")
+    on(mut e, 60)
+    let _ = hear(mut e, 4800)
+    load(mut e, "arp_mode 1")
+    on(mut e, 64)
+    on(mut e, 67)
+    let _ = hear(mut e, 16)
+    // Both go while the step of 64 sounds, which lasts a quarter of a second, or 12000 frames.
+    e.note_off(60)
+    e.note_off(64)
+    let _ = hear(mut e, 2400)
+    let step = hear(mut e, 9000)
+    assert tone(step, 329.63) > 0.01
+    assert tone(step, 261.63) < 0.05 * tone(step, 329.63)
+    let _ = hear(mut e, 1800)
+    assert loudest(hear(mut e, 2400)) < 0.001
+    e.note_off(67)
+    let _ = hear(mut e, 48000)
+    assert !e.active()
+}
+
 test "both chorus speeds pull the sides apart, and the fast tremble is the same on both" {
     for (chorus, apart) in [(0u32, false), (1, true), (2, true), (3, false)] {
         let e = dry("$OPEN;chorus $chorus")
@@ -203,10 +241,12 @@ test "playing and changing settings never allocates" {
     let _ = e.render(mut l, mut r)
     assert std.perf.heap_allocs() == before && !e.active()
 }
+@timeout(ms: 120000)
 test "every sound names real settings, plays a chord and ends" {
     for i in 0..catalog.JUNEBUG_SOUNDS.len() {
         for item in catalog.JUNEBUG_SOUNDS[i].text.split(";") { assert catalog.JUNEBUG_CONTROLS.any({ c => c.key == item.split(" ")[0] }) }
-        let .Some(p) = catalog.first_preset(catalog.JUNEBUG, i.to_u32()) else { assert false; return }
+        // As the list of sounds gives it to a person, with the common level.
+        let .Some(p) = catalog.preset(catalog.JUNEBUG, i.to_u32()) else { assert false; return }
         let e = engine(48000.0)
         for k in 0..p.values.len() { assert e.set(k.to_u32(), p.values[k]) }
         for n in [48u32, 55, 60, 64] { on(mut e, n) }

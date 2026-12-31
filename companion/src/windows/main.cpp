@@ -126,6 +126,7 @@ static int run_companion (bool log) {
 	kind.lpszClassName = NAME;
 	kind.hbrBackground = GetSysColorBrush (COLOR_WINDOW);
 	kind.hCursor = LoadCursorW (nullptr, MAKEINTRESOURCEW (32512));
+	kind.hIcon = LoadIconW (kind.hInstance, MAKEINTRESOURCEW (1));
 	RegisterClassW (&kind);
 	window = CreateWindowW (NAME, NAME, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT, 400, 240, nullptr, nullptr, kind.hInstance, nullptr);
 	message = CreateWindowW (L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);

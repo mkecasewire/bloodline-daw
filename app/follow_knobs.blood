@@ -225,7 +225,7 @@ pub fn Model.knob_lines(m: Model) -> str {
 pub fn Model.follow_gesture(mut m: Model, op: u32, kind: u32, place: f64) -> bool {
     if op == 6 {
         // A drag that began meanwhile has a step of its own.
-        if m.knobs.turning && m.drag.is_none() { m.song.commit() }
+        if m.knobs.turning && m.drag.is_none() { m.song.commit_beside() }
         m.knobs.turning = false
         m.stale = true
         return true
@@ -259,12 +259,12 @@ priv fn Model.turn_to(mut m: Model, of: session.Control, place: f64) -> bool {
     }
     if m.write_value(of, value) { return true }
     if m.refuse_led(of) { return false }
-    if !m.song.in_gesture() {
-        m.song.begin()
+    if !m.song.in_gesture() || (m.song.practising() && !m.song.holds_beside()) {
+        m.song.begin_beside()
         m.knobs.turning = true
     }
-    if of.is_macro() { return m.by_foot(of, { mut m => m.song.set_macro(of, value) }) }
-    m.by_foot(of, { mut m => start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) })
+    if of.is_macro() { return m.by_foot(of, { mut m => m.lasting({ mut m => m.song.set_macro(of, value) }) }) }
+    m.by_foot(of, { mut m => m.lasting({ mut m => start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) }) })
 }
 
 // Preferences
