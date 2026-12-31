@@ -228,7 +228,7 @@ test('a DAWproject file takes the sound along, and opens as a new song', async (
 })
 
 test('a microphone take goes into the launcher and undo leaves the arrangement alone', async ({ page }) => {
-  await press(page, 'Audio track')
+  await press(page, 'Add audio track')
   await press(page, 'Arm Track 1 for recording')
   await expect(control(page, 'Measure delay')).toBeAttached()
   await press(page, 'Off')
@@ -245,9 +245,7 @@ test('a microphone take goes into the launcher and undo leaves the arrangement a
 })
 
 test('a sampled copy keeps the synth and puts its recordings below it', async ({ page }) => {
-  await press(page, 'Instrument track')
-  await press(page, 'Synth')
-  await page.keyboard.press('Escape')
+  await press(page, 'Add instrument track')
   await command(page, 'Make a sampled copy of the instrument…')
   await press(page, 'Record every 6 semitones')
   await press(page, 'Velocities 1 velocities')
