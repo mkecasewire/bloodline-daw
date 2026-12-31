@@ -1,0 +1,134 @@
+/// Bars, tongues, pans and bells: which tones a mallet starts.
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_struck_bars.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+// Frequencies, strike amplitudes and individual decay time constants.
+priv struct KeysBar {
+    ratios: [f64; 6]
+    levels: [f64; 6]
+    life: [f64; 6]
+    rise: f64
+    contact: f64
+    noise: f64
+    split: f64 = 0.0
+    damper: f64 = 0.13
+}
+
+priv fn keys_bar(k: u64) -> KeysBar {
+    match k {
+        6 => KeysBar { // Felt hammer and the celesta's wooden resonator.
+            ratios: [1.0, 2.978, 5.985, 9.93, 14.91, 1.994],
+            levels: [0.73, 0.24, 0.135, 0.054, 0.027, 0.074],
+            life: [0.66, 0.19, 0.080, 0.052, 0.031, 0.16],
+            rise: 0.0015, contact: 1320.0, noise: 0.28, split: 0.0017, damper: 0.047
+        }
+        10 => KeysBar {
+            ratios: [1.0, 4.006, 9.93, 17.46, 25.4, 2.002],
+            levels: [0.86, 0.31, 0.19, 0.052, 0.035, 0.089],
+            life: [0.27, 0.074, 0.023, 0.016, 0.011, 0.091],
+            rise: 0.0012, contact: 940.0, noise: 0.48
+        }
+        11 => KeysBar {
+            ratios: [1.0, 3.014, 6.21, 10.53, 15.7, 22.26],
+            levels: [0.83, 0.48, 0.29, 0.17, 0.13, 0.086],
+            life: [0.097, 0.038, 0.023, 0.017, 0.012, 0.011],
+            rise: 0.00027, contact: 3700.0, noise: 0.38
+        }
+        12 => KeysBar {
+            ratios: [1.0, 4.012, 10.17, 17.23, 26.0, 2.003],
+            levels: [0.73, 0.27, 0.109, 0.029, 0.021, 0.092],
+            life: [1.21, 0.29, 0.117, 0.076, 0.041, 0.44],
+            rise: 0.0017, contact: 1710.0, noise: 0.19, split: 0.00087, damper: 0.063
+        }
+        13 => KeysBar {
+            ratios: [1.0, 2.754, 5.401, 8.933, 13.34, 18.56],
+            levels: [0.59, 0.42, 0.24, 0.19, 0.132, 0.078],
+            life: [0.74, 0.32, 0.189, 0.118, 0.074, 0.06],
+            rise: 0.00022, contact: 6460.0, noise: 0.2, split: 0.00094, damper: 0.22
+        }
+        14 => KeysBar {
+            ratios: [1.0, 5.92, 15.86, 2.02, 8.14, 23.39],
+            levels: [0.82, 0.49, 0.14, 0.11, 0.11, 0.06],
+            life: [0.36, 0.066, 0.032, 0.092, 0.031, 0.017],
+            rise: 0.00046, contact: 3170.0, noise: 0.5
+        }
+        15 => KeysBar {
+            ratios: [1.0, 2.018, 2.986, 4.096, 3.732, 5.411],
+            levels: [0.66, 0.57, 0.34, 0.14, 0.077, 0.13],
+            life: [0.36, 0.25, 0.13, 0.044, 0.093, 0.048],
+            rise: 0.00081, contact: 1480.0, noise: 0.39, split: 0.006
+        }
+        16 => KeysBar {
+            ratios: [1.0, 2.001, 2.999, 1.518, 4.524, 7.182],
+            levels: [0.68, 0.31, 0.21, 0.074, 0.06, 0.052],
+            life: [0.81, 0.48, 0.37, 0.22, 0.076, 0.039],
+            rise: 0.0019, contact: 930.0, noise: 0.56, split: 0.0025, damper: 0.21
+        }
+        17 => KeysBar {
+            ratios: [1.0, 0.502, 1.196, 1.501, 2.003, 2.711],
+            levels: [0.49, 0.32, 0.36, 0.24, 0.43, 0.21],
+            life: [1.37, 1.86, 0.77, 0.59, 0.46, 0.38],
+            rise: 0.0014, contact: 1680.0, noise: 0.46, split: 0.0027, damper: 0.32
+        }
+        18 => KeysBar {
+            ratios: [1.0, 1.509, 2.142, 2.984, 3.923, 5.028],
+            levels: [0.51, 0.28, 0.34, 0.40, 0.37, 0.32],
+            life: [1.16, 0.89, 0.62, 0.69, 0.52, 0.42],
+            rise: 0.00043, contact: 3400.0, noise: 0.37, split: 0.001, damper: 0.16
+        }
+        _ => KeysBar {
+            ratios: [1.0, 2.697, 4.969, 7.72, 11.14, 14.94],
+            levels: [0.62, 0.41, 0.23, 0.09, 0.052, 0.027],
+            life: [1.92, 1.12, 0.59, 0.44, 0.31, 0.19],
+            rise: 0.0052, contact: 650.0, noise: 0.46, split: 0.0046, damper: 0.29
+        }
+    }
+}
+
+fn Keys.bars(mut g: Keys, s: Strike, k: u64) {
+    let b = keys_bar(k)
+    let f = s.hz
+    let life = s.decay * std.f64.pow(315.0/f, 0.19)
+    for i in 0..6 {
+        let h = i.to_f64()
+        let hz = f*b.ratios[i]
+        let soft = if i == 0 || b.ratios[i] < 1.0 { 1.0 } else { std.f64.pow(s.hard, 0.93+0.19*h) }
+        // Moving across the bar excites a different set of antinodes.
+        // The fundamental stays stable as upper modes change in sympathy.
+        let offset = std.f64.sin(1.87*h)*s.position
+        let amp = b.levels[i] * soft / (1.0 + hz*hz / 180000000.0) * (1.0+0.18*offset)
+        let tau = b.life[i]*life * (1.0+0.034*s.pressure*h)
+        let pan = std.f64.sin(h*3.79)*0.21
+        let phase = 0.73*std.f64.sin(2.3*h) + 0.31*offset
+        let rise = b.rise / (0.52 + 0.59*s.hard + 0.52*h)
+        if b.split > 0.0 {
+            g.mode(s, hz, amp*0.74, tau, rise, pan-0.12, phase)
+            g.mode(s, hz*(1.0+b.split), amp*0.26, tau*1.3, rise*2.0, pan+0.34, phase+0.26)
+        } else { g.mode(s, hz, amp, tau, rise, pan, phase) }
+    }
+    g.contact(s, b.contact, 1.30*b.noise, b.rise*0.23, 0.004+b.rise*2.6, -0.09)
+    // Short housing and air modes distinguish the bar from its box.
+    if k == 6 {
+        g.still(s, 531.0, 0.17, 0.035, 0.00081, -0.17, 0.14)
+        g.still(s, 936.0, 0.09, 0.028, 0.00079, 0.14, 0.93)
+    } else if k == 10 || k == 11 {
+        g.mode(s, f*1.14, 0.24, 0.031, 0.002, 0.19, 0.6)
+        g.contact(s, 2840.0, 0.4, 0.00052, 0.006, 0.26)
+    } else if k == 15 {
+        g.mode(s, f*1.038, 0.24, 0.052, 0.00028, 0.17, 0.64)
+        g.mode(s, f*2.09, 0.27, 0.031, 0.00046, -0.19, 1.61)
+    }
+    if k == 12 { g.now.pan_rate = 4.87; g.now.tremolo = 0.16; g.now.swing = 0.074 }
+    if k == 14 { g.still(s, 253.0, 0.19, 0.044, 0.0012, 0.1, 1.1) }
+    if k == 16 { g.still(s, 92.0, 0.24, 0.052, 0.0025, 0.03, 0.53) }
+    if k == 17 || k == 18 {
+        for j in 0..9 {
+            let h = j.to_f64()
+            let ratio = 3.41 + 0.48*h + 0.044*h*h
+            g.mode(s, f*ratio, 0.15*s.hard/(1.0+0.15*h), life*0.19/(1.0+h*0.21), 0.00034,
+                0.23*std.f64.cos(h*2.34), 3.1*h)
+        }
+    }
+    g.now.release = b.damper
+}

@@ -2,26 +2,296 @@
 /// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
 namespace bloodsynth
 
-/// Set this to true together with the sounds. Until then the instrument stays silent and offers none of them.
-const PLUCKED_BUILT: bool = false
+/// Whether the instrument offers these sounds.
+const PLUCKED_BUILT: bool = true
+
+/// The most tones of one string.
+const PLUCKED_TONES: u64 = 48
+// A tone ends when it is softer than this.
+const PLUCKED_FLOOR: f64 = 0.00003
+// The original counts some times in frames of this rate.
+const PLUCKED_RATE: f64 = 48000.0
+
+// The finger sets a comb of modal nulls. Two strings, lightly coupled, have their own time, tuning and decay, most audible on
+// the mandolin.
+@derive(Copy)
+priv struct PluckedString {
+    position: f64
+    stiffness: f64
+    roll: f64
+    decay: f64
+    loss: f64
+    air: f64
+    top: f64
+    bridge: f64
+    contact: f64
+    pick: f64
+    pair: f64
+    cents: f64
+    delay: f64
+    release: f64
+    // Brings the home key to the level of the other sounds.
+    level: f64
+}
+
+// Pizzicato, nylon guitar, steel guitar, mandolin, concert harp and koto.
+const PLUCKED_STRINGS: [PluckedString; 6] = [
+    PluckedString {
+        position: 0.276, stiffness: 0.00017, roll: 1.12, decay: 0.226, loss: 0.27
+        air: 147.0, top: 269.0, bridge: 1760.0, contact: 672.0, pick: 0.26
+        pair: 0.23, cents: 8.7, delay: 10.0, release: 0.127, level: 0.775
+    }
+    PluckedString {
+        position: 0.208, stiffness: 0.000027, roll: 1.34, decay: 0.855, loss: 0.29
+        air: 102.0, top: 202.0, bridge: 759.0, contact: 2120.0, pick: 0.12
+        pair: 0.24, cents: 3.7, delay: 21.0, release: 0.226, level: 0.74
+    }
+    PluckedString {
+        position: 0.139, stiffness: 0.000086, roll: 0.86, decay: 1.14, loss: 0.104
+        air: 94.0, top: 184.0, bridge: 2370.0, contact: 4840.0, pick: 0.22
+        pair: 0.28, cents: 2.5, delay: 8.0, release: 0.254, level: 0.555
+    }
+    PluckedString {
+        position: 0.103, stiffness: 0.000122, roll: 0.73, decay: 0.435, loss: 0.19
+        air: 262.0, top: 524.0, bridge: 2760.0, contact: 5330.0, pick: 0.33
+        pair: 0.86, cents: -9.6, delay: 196.0, release: 0.179, level: 0.89
+    }
+    PluckedString {
+        position: 0.375, stiffness: 0.000012, roll: 1.03, decay: 1.67, loss: 0.178
+        air: 127.0, top: 337.0, bridge: 1070.0, contact: 1150.0, pick: 0.084
+        pair: 0.33, cents: -4.8, delay: 29.0, release: 0.616, level: 0.82
+    }
+    PluckedString {
+        position: 0.071, stiffness: 0.00022, roll: 0.98, decay: 0.78, loss: 0.115
+        air: 202.0, top: 396.0, bridge: 1730.0, contact: 3540.0, pick: 0.294
+        pair: 0.37, cents: 13.0, delay: 39.0, release: 0.42, level: 0.745
+    }
+]
+
+// One tone of a string. It ends after `left` frames, so that the size of the blocks changes nothing.
+@derive(Copy)
+priv struct PluckedTone {
+    x: f64 = 0.0
+    y: f64 = 0.0
+    c: f64 = 0.0
+    s: f64 = 0.0
+    step: f64 = 0.0
+    fall: f64 = 0.0
+    left: u64 = 0
+}
+
+priv fn PluckedTone.tune(mut t: PluckedTone, ratio: f64) {
+    let w = std.num.min(3.0, t.step * ratio)
+    t.c = std.f64.cos(w) * t.fall
+    t.s = std.f64.sin(w) * t.fall
+}
+
+// Times are in frames since the start.
+@derive(Copy)
+priv struct PluckedVoice {
+    now: u64 = 0
+    end: u64 = 0
+    // How many tones of each string still sound. Those stand at the front of its part of the bank.
+    count: [u64; 2] = [0, 0]
+    // The second string starts later and rises softly.
+    second: u64 = 0
+    rise: f64 = 1.0
+    ratio: f64 = 1.0
+    gain: f64 = 0.0
+    attack: f64 = 1.0
+    // When the string is damped, how long that takes and how long the last part of it is.
+    damped: u64 = 0
+    release: f64 = 1.0
+    tail: f64 = 1.0
+    // The noise of the pick, and the body that it strikes.
+    bridge: Band = Band {}
+    board: Band = Band {}
+    pick: f64 = 0.0
+    knock: f64 = 0.0
+    fall: f64 = 0.0
+    noise: u64 = 0
+    seed: u64 = 0
+}
 
 /// Plucked strings, sounds 34 to 39.
 struct Plucked {
     rate: f64
+    voices: [PluckedVoice; 32] = [PluckedVoice {}; 32]
+    tones: Vec<PluckedTone>
+    // What each voice played last, for the width.
+    lines: Vec<f64>
+    line: u64
+    taps: [u64; 4]
 }
 
 /// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
-fn Plucked.new(rate: f64) -> Plucked { Plucked { rate } }
+fn Plucked.new(rate: f64) -> Plucked {
+    let taps = [0u64; 4]
+    for k in 0..4u64 { taps[k] = std.num.max(1.0, std.f64.round([31.0f64, 107.0, 363.0, 473.0][k] * rate / PLUCKED_RATE)).to_u64() }
+    let line = 128u64
+    while line <= taps[3] { line *= 2 }
+    Plucked {
+        rate, taps, line
+        tones: Vec.filled(SLOTS * 2 * PLUCKED_TONES, PluckedTone {}), lines: Vec.filled(SLOTS * line, 0.0f64)
+    }
+}
 
 /// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
-fn Plucked.start(mut g: Plucked, slot: u64, s: Stroke) { let _ = (slot, s.sound) }
+fn Plucked.start(mut g: Plucked, slot: u64, s: Stroke) {
+    let p = PLUCKED_STRINGS[s.sound - 34]
+    let (rate, v, hz, taken) = (g.rate, s.velocity, s.hz(), s.pick())
+    let seed = s.seed
+    let touch = audio.rng_bipolar(mut seed).to_f64()
+    // `AcousticTouch` in the original.
+    let accent = if s.accent() { 1.0 } else if s.soft() { -1.0 } else { 0.0 }
+    let damp = if s.short() { 1.0 } else { 0.0 }
+    let force = s.dynamics * (1.8 * v - 1.08)
+    let edge = std.num.clamp(0.73 * accent + 0.46 * damp + 0.57 * force + 0.125 * taken, -1.0, 1.0)
+    // Moving the finger towards the bridge shifts the comb of modal nulls. The second string comes sooner with a brisk pick.
+    let position = p.position * (1.0 + 0.055 * touch + 0.19 * (0.7 - v)) * (1.0 - 0.17 * edge + 0.081 * taken)
+    let second = (p.delay * (1.0 - 0.22 * edge + 0.12 * taken) * rate / PLUCKED_RATE + 0.5).to_u64()
+    let color = 0.81 * (s.bright - 0.6) + 0.62 * (v - 0.8) - 0.29 * (s.warm - 0.5) + 0.17 * force + 0.19 * edge - 0.23 * damp
+    let decay = p.decay * (1.45 - 0.78 * s.tight) * std.num.clamp(std.f64.pow(196.0 / hz, 0.29), 0.45, 1.42)
+        * (1.0 + 0.084 * force - 0.61 * damp)
+    let damping = p.loss * (1.0 - 0.15 * edge + 1.4 * damp)
 
-/// The key goes up. A sound that rings by itself may go on.
-fn Plucked.release(mut g: Plucked, slot: u64) { let _ = slot }
+    // How loud each tone is, first for all that can be heard: the rate must not change the level.
+    let amps = [0.0f64; 48]
+    let energy = 0.0
+    for j in 0..PLUCKED_TONES {
+        let h = j.to_f64() + 1.0
+        let f = plucked_hz(p, hz, h)
+        if f > 20900.0 && j > 0 { break }
+        let weight = 0.62 + 0.9 * bump(f, p.air, p.air * 0.24) + 1.07 * bump(f, p.top, p.top * 0.31) + 0.83 * bump(f, p.bridge, p.bridge * 0.4)
+        amps[j] = std.f64.sin(std.f64.PI * h * position) * std.f64.pow(h, color - p.roll) * weight / (1.0 + (f / 9200.0) * (f / 9200.0))
+        energy += amps[j] * amps[j]
+    }
+    let scale = std.f64.sqrt(2.0 / (energy * (1.0 + p.pair * p.pair)))
+    let count = [0u64; 2]
+    let longest = 0u64
+    let bank = slot * 2 * PLUCKED_TONES
+    for j in 0..PLUCKED_TONES {
+        let h = j.to_f64() + 1.0
+        let f = plucked_hz(p, hz, h)
+        if f >= std.num.min(20900.0, 0.45 * rate) { break }
+        if f < 15.0 { continue }
+        let tau = decay / (1.0 + (h - 1.0) * damping + (f / 2340.0) * (f / 2340.0))
+        let angle = 0.54 * std.f64.sin(h * 3.72) + 0.22 * h * h
+        for string in 0..2u64 {
+            let level = amps[j] * scale * (if string == 0 { 1.0 } else { p.pair })
+            if level.abs() <= PLUCKED_FLOOR { continue }
+            let life = if string == 0 { tau } else { tau * 1.31 }
+            let left = (life * rate * std.f64.ln(level.abs() / PLUCKED_FLOOR)).to_u64() + 1
+            let t = PluckedTone {
+                x: level * std.f64.cos(angle), y: level * std.f64.sin(angle), fall: fall(life, rate), left
+                step: std.f64.TAU * f / rate * (if string == 0 { 1.0 } else { 1.0 + p.cents * 0.00057762 })
+            }
+            t.tune(1.0)
+            g.tones[bank + string * PLUCKED_TONES + count[string]] = t
+            count[string] += 1
+            longest = std.num.max(longest, left + string * second)
+        }
+    }
+
+    let click = (510.0 + 187.0 * touch) * (1.0 - 0.29 * edge) / PLUCKED_RATE
+    // The noise falls to a hundred thousandth, and then the body rings out.
+    let noise = ((click * 11.5 + 11.5 * 5.8 / (std.f64.PI * p.top)) * rate).to_u64()
+    let mandolin = if s.sound == 37 && accent < 0.0 { 0.14 } else { 0.0 }
+    let release = std.num.max(1.0, p.release * (1.47 - 0.87 * s.tight) * (1.0 - 0.84 * damp - 0.09 * accent + 0.035 * taken) * rate)
+    let end = std.num.max(longest, noise) + g.taps[3]
+    // A short note is damped by itself.
+    let damped = if s.short() { ((0.092 + 0.049 * p.decay) * rate).to_u64() } else { end }
+    // White noise spreads over the whole range of a rate, so more of it lies outside a band at a high one.
+    let spread = std.f64.sqrt(rate / PLUCKED_RATE)
+    g.voices[slot] = PluckedVoice {
+        end, count, second, damped, release, noise, seed
+        rise: 43.0 * rate / PLUCKED_RATE
+        gain: v * 0.314 * p.level * (1.0 + 0.093 * accent + 0.043 * force - mandolin)
+        attack: (139.0 - 84.0 * s.punch) * (1.0 - 0.57 * edge) * rate / PLUCKED_RATE
+        tail: std.num.min(release, 1560.0 * rate / PLUCKED_RATE)
+        bridge: Band.new(p.contact * (1.0 + 0.17 * edge + 0.08 * taken), 1.56, rate), board: Band.new(p.top, 5.8, rate)
+        pick: p.pick * (0.42 + 0.61 * v + 0.64 * s.grit) * std.f64.sqrt(rate / p.contact) * (1.0 + 0.53 * edge + 0.11 * taken)
+        knock: 1.79 * spread, fall: fall(click, rate)
+    }
+    for k in slot * g.line..(slot + 1) * g.line { g.lines[k] = 0.0 }
+}
+
+@inline
+priv fn plucked_hz(p: PluckedString, hz: f64, h: f64) -> f64 { hz * h * std.f64.sqrt(1.0 + p.stiffness * (h * h - 1.0)) }
+
+/// The key goes up, which damps the string.
+fn Plucked.release(mut g: Plucked, slot: u64) { g.voices[slot].damped = std.num.min(g.voices[slot].damped, g.voices[slot].now) }
+
+// Adds the tones of one string, moves those that go on to the front and answers how many that are.
+priv fn plucked_string(mut tones: [PluckedTone], mut out: [f64]) -> u64 {
+    let kept = 0u64
+    for n in 0..tones.len() {
+        let t = tones[n]
+        let frames = std.num.min(t.left, out.len())
+        for k in 0..frames {
+            out[k] += t.y
+            let x = t.x * t.c - t.y * t.s
+            t.y = t.x * t.s + t.y * t.c
+            t.x = x
+        }
+        t.left -= frames
+        if t.left > 0 {
+            tones[kept] = t
+            kept += 1
+        }
+    }
+    kept
+}
 
 /// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds. The number of frames depends on
 /// the computer: count your own frames for anything that changes slowly. `ratio` is the pitch wheel, 1 at rest.
 fn Plucked.render(mut g: Plucked, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
-    let _ = (slot, ratio)
-    false
+    let v = g.voices[slot]
+    let count = left.len()
+    let bank = slot * 2 * PLUCKED_TONES
+    if ratio != v.ratio {
+        for string in 0..2u64 {
+            let from = bank + string * PLUCKED_TONES
+            for n in from..from + v.count[string] { g.tones[n].tune(ratio) }
+        }
+        v.ratio = ratio
+    }
+    let first = [0.0f64; 32]
+    let other = [0.0f64; 32]
+    v.count[0] = plucked_string(mut g.tones[bank..bank + v.count[0]], mut first[0..count])
+    if v.now + count > v.second {
+        let from = v.second - std.num.min(v.second, v.now)
+        v.count[1] = plucked_string(mut g.tones[bank + PLUCKED_TONES..bank + PLUCKED_TONES + v.count[1]], mut other[from..count])
+    }
+    let line = slot * g.line
+    let wrap = g.line - 1
+    for k in 0..count {
+        let i = v.now + k
+        let sound = first[k]
+        if i >= v.second {
+            let since = (i - v.second).to_f64()
+            sound += if since < v.rise { other[k] * ease(since / v.rise) } else { other[k] }
+        }
+        if i < v.noise {
+            let white = audio.rng_bipolar(mut v.seed).to_f64()
+            sound += v.bridge.next(white * v.pick) + v.board.next(white * v.knock)
+            v.pick *= v.fall
+            v.knock *= v.fall
+        }
+        let at = i + g.line
+        let side = g.lines[line + ((at - g.taps[0]) & wrap)] * 0.067 - g.lines[line + ((at - g.taps[1]) & wrap)] * 0.052
+            + g.lines[line + ((at - g.taps[2]) & wrap)] * 0.095 - g.lines[line + ((at - g.taps[3]) & wrap)] * 0.075
+        g.lines[line + (i & wrap)] = sound
+        let gain = v.gain
+        if i.to_f64() < v.attack { gain *= ease(i.to_f64() / v.attack) }
+        if i >= v.damped {
+            let since = (i - v.damped).to_f64()
+            gain *= (1.0 - ease(since / v.release)) * ease((v.release - since) / v.tail)
+        }
+        left[k] += ((sound + side) * gain).to_f32()
+        right[k] += ((sound - side) * gain).to_f32()
+    }
+    v.now += count
+    g.voices[slot] = v
+    v.now < v.end && (v.now < v.damped || (v.now - v.damped).to_f64() < v.release)
 }
