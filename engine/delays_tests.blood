@@ -160,7 +160,7 @@ priv fn counted(late: bool, block: u64) -> Vec<f32> {
     words[1] = 600.0
     if late { words = with_devices(words, [(9.0, 1.0, catalog.LIMITER)]) }
     assert e.set_plan(words) == PLAN_OK
-    assert e.count_in(0.0, 2) == 1600
+    assert e.count_in(0.0, 2.0) == 1600
     let (l, _) = render(mut e, 4000, block)
     l
 }

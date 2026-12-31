@@ -17,7 +17,7 @@ const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 
 const read = (root, file) => readFileSync(join(root, file), 'utf8')
 
 /** Every package by name, with its folder and the workspace packages it or its tests depend on. */
-function readPackages(root) {
+export function readPackages(root) {
   const packages = new Map()
   for (const folder of readdirSync(root).filter((name) => existsSync(join(root, name, 'package.blood')))) {
     const text = read(root, `${folder}/package.blood`)

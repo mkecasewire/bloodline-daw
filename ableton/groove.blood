@@ -29,7 +29,7 @@ pub fn Reader.grooves(mut r: Reader, live: u32) {
     let all = std.f64.clamp(r.doc.num(main, "DeviceChain/Mixer/GlobalGrooveAmount/Manual") ?? 100.0, 0.0, 131.25) / 100.0
     for g in r.doc.all(r.doc.find(live, "GroovePool/Grooves"), "Groove") {
         if r.pool.len() == MAX_GROOVES { return }
-        let .Some(id) = number(r.doc.attr(g, "Id")) else { continue }
+        let .Some(id) = r.doc.amount(g, "Id") else { continue }
         let clip = r.doc.find(g, "Clip/Value/MidiClip")
         let base = BASES[std.f64.clamp(r.doc.num(g, "Grid") ?? 3.0, 0.0, 5.0).to_u64()]
         let from = r.doc.num(clip, "Loop/LoopStart") ?? 0.0
