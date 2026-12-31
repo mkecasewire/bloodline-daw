@@ -39,15 +39,16 @@ std::string choose_folder (const std::string& title) {
 	dialog->SetOptions (options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
 	dialog->SetTitle (widen (title).c_str ());
 	// The browser is in front, and a window behind it would not be seen.
-	SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-	SetForegroundWindow (window);
+	if (window) SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+	auto owner = window ? window : GetForegroundWindow ();
+	if (window) SetForegroundWindow (window);
 	IShellItem* item = nullptr;
 	wchar_t* path = nullptr;
-	if (SUCCEEDED (dialog->Show (window)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = narrow (path);
+	if (SUCCEEDED (dialog->Show (owner)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = narrow (path);
 	CoTaskMemFree (path);
 	if (item) item->Release ();
 	dialog->Release ();
-	SetWindowPos (window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	if (window) SetWindowPos (window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 	// A whole drive is `D:`.
 	if (result.size () == 3 && result[2] == '\\') result.pop_back ();
 	return result;
@@ -160,6 +161,12 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t*, int) {
 		std::vector<std::string> arguments;
 		for (int i = 4; i < count; i++) arguments.push_back (narrow (words[i]));
 		result = run_helper (pipe, arguments);
+	} else if (is (1, L"--app")) {
+		if (count < 3 || !*words[2]) return 1;
+		start_main ();
+		if (!start_companion (false, narrow (words[2]), count > 3 ? _wtoi (words[3]) : 0)) return 1;
+		run_main ();
+		result = 0;
 	} else {
 		result = run_companion (is (1, L"--log"));
 	}

@@ -114,3 +114,12 @@ export function runFilesTest() {
   const run = spawnSync(bin, [], { stdio: 'inherit' })
   if (run.status !== 0) throw new Error(`linux_files test failed (${run.status})`)
 }
+
+/** Children scanning or running plugins at the moment the desktop companion loses its input. */
+export function helpers(pid) {
+  return spawnSync('ps', ['-o', 'pid=', '--ppid', String(pid)], { encoding: 'utf8' }).stdout.trim().split(/\s+/).filter(Boolean)
+}
+export function ended(pid) {
+  try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].startsWith('Z') }
+  catch { return true }
+}
