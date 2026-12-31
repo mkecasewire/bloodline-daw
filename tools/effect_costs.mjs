@@ -46,20 +46,6 @@ function collectConsts(files) {
   return consts
 }
 
-function evalNum(expr, consts) {
-  let s = expr.trim().replace(/(?<=\d)_(?=\d)/g, '')
-  s = s.replace(/\.to_f64\(\)/g, '').replace(/\.to_u64\(\)/g, '').replace(/\.to_u32\(\)/g, '')
-  s = s.replace(/([A-Z][A-Z0-9_]*)/g, (tok) => (consts.has(tok) ? String(consts.get(tok)) : tok))
-  s = s.replace(/(\d+(?:\.\d+)?)(?:f64|f32|u64|u32|i64|i32)\b/g, '$1')
-  if (!/^[0-9eE.+\-*/() ]+$/.test(s)) return null
-  try {
-    const val = Function(`"use strict"; return (${s})`)()
-    return typeof val === 'number' && Number.isFinite(val) ? val : null
-  } catch {
-    return null
-  }
-}
-
 function splitTopLevel(str, sep = ',') {
   const parts = []
   let depth = 0
@@ -99,62 +85,6 @@ function extractBlock(text, openIndex) {
   return ''
 }
 
-function parseParamExpr(expr, consts, fallbackName = '') {
-  const t = expr.trim().replace(/^\.Some\(([\s\S]*)\)$/, '$1').trim()
-  let m = /^knob\(([\s\S]+)\)$/.exec(t)
-  if (m) {
-    const args = splitTopLevel(m[1])
-    if (args.length >= 5) {
-      const name = args[0].replace(/^"|"$/g, '') || fallbackName
-      const unit = args[1].replace(/^"|"$/g, '')
-      const min = evalNum(args[2], consts)
-      const max = evalNum(args[3], consts)
-      const def = evalNum(args[4], consts)
-      if (min !== null && max !== null && def !== null) {
-        return { name, unit, min, max, default: def, whole: false }
-      }
-    }
-  }
-  m = /^choice\(([\s\S]+)\)$/.exec(t)
-  if (m) {
-    const args = splitTopLevel(m[1])
-    if (args.length >= 3) {
-      const name = args[0].replace(/^"|"$/g, '') || fallbackName
-      const max = evalNum(args[1], consts)
-      const def = evalNum(args[2], consts)
-      if (max !== null && def !== null) {
-        return { name, unit: '', min: 0, max, default: def, whole: true }
-      }
-    }
-  }
-  m = /^Param\s*\{([\s\S]+)\}$/.exec(t)
-  if (m) {
-    const fields = new Map()
-    for (const part of splitTopLevel(m[1])) {
-      const kv = /^([a-z_]+)\s*:\s*([\s\S]+)$/.exec(part)
-      if (kv) fields.set(kv[1], kv[2].trim())
-    }
-    const nameRaw = fields.get('name') ?? '""'
-    const name = nameRaw.replace(/^"|"$/g, '') || fallbackName
-    const unit = (fields.get('unit') ?? '""').replace(/^"|"$/g, '')
-    const min = evalNum(fields.get('min') ?? '', consts)
-    const max = evalNum(fields.get('max') ?? '', consts)
-    const def = evalNum(fields.get('default') ?? '', consts)
-    const whole = (fields.get('whole') ?? 'false') === 'true'
-    if (min !== null && max !== null && def !== null) {
-      return { name, unit, min, max, default: def, whole }
-    }
-  }
-  return null
-}
-
-function parseArrayConst(allText, name, consts) {
-  const re = new RegExp(`(?:pub|priv)?\\s*const\\s+${name}\\s*:\\s*\\[[^\\]]+\\]\\s*=\\s*\\[([\\s\\S]*?)\\]`)
-  const m = re.exec(allText)
-  if (!m) return []
-  return splitTopLevel(m[1]).map((entry) => parseParamExpr(entry, consts)).filter(Boolean)
-}
-
 function parseFnBody(allText, fnName) {
   const re = new RegExp(`(?:pub|priv)?\\s*fn\\s+${fnName}\\s*\\([^)]*\\)\\s*->\\s*Option<Param>\\s*\\{`)
   const m = re.exec(allText)
@@ -162,115 +92,92 @@ function parseFnBody(allText, fnName) {
   return extractBlock(allText, m.index + m[0].length - 1)
 }
 
-function parseMatchParams(body, consts) {
-  const entries = new Map()
-  const matchIdx = body.indexOf('match ')
-  if (matchIdx === -1) return null
-  const brace = body.indexOf('{', matchIdx)
-  if (brace === -1) return null
-  const matchBody = extractBlock(body, brace)
-  const lines = matchBody.split('\n').map((l) => l.trim()).filter(Boolean)
-  for (const line of lines) {
-    const m = /^([A-Z0-9_]+|\d+)\s*=>\s*([\s\S]+)$/.exec(line)
-    if (!m) continue
-    const keyRaw = m[1]
-    const idx = /^\d+$/.test(keyRaw) ? Number(keyRaw) : consts.get(keyRaw)
-    if (idx === undefined) continue
-    const p = parseParamExpr(m[2], consts)
-    if (p) entries.set(idx, p)
+/**
+ * Every setting of an effect, by running its param function for one index after the other until there are no more. `source` is all of
+ * catalog/. Its small part of Blood becomes JavaScript: `let`, `if`, `match`, lists, constants and `Param`.
+ */
+function runParams(source, body) {
+  const texts = []
+  // Texts wait outside, so that nothing in them looks like code.
+  const hide = (text) => text.replace(/"(?:[^"\\]|\\.)*"/g, (t) => `\0${texts.push(t) - 1}\0`)
+  const show = (text) => text.replace(/\0(\d+)\0/g, (_, i) => `\`${texts[i].slice(1, -1).replace(/\$(\w+)/g, '${$1}')}\``)
+  const block = (text, from) => {
+    const open = text.indexOf('{', from)
+    const inside = extractBlock(text, open)
+    return { head: text.slice(from, open), inside, end: open + inside.length + 2 }
   }
-  if (!entries.size) return null
-  const maxIdx = Math.max(...entries.keys())
-  const result = []
-  for (let i = 0; i <= maxIdx; i++) {
-    if (!entries.has(i)) return null
-    result.push(entries.get(i))
-  }
-  return result
-}
 
-function parseBandedParams(body, allText, consts) {
-  // Handles equaliser_param, dynamic_eq_param, and multiband_param cleanly.
-  const namesMatch = /let\s+names\s*=\s*\[([\s\S]*?)\]/.exec(body)
-  const names = namesMatch
-    ? splitTopLevel(namesMatch[1]).map((s) => s.replace(/^"|"$/g, ''))
-    : []
-  if (!names.length) return null
+  const simple = (text) => text
+    .replace(/\.(?:clone|to_f64|to_u64|to_u32)\(\)/g, '')
+    .replace(/\.len\(\)/g, '.length')
+    .replace(/(\d)(?:f64|u64|u32)\b/g, '$1')
+    .replace(/\.None\b/g, 'null')
+    .replace(/\.Some\(/g, '(')
+    // The place in a list is whole.
+    .replace(/\[([^[\],]+\/[^[\],]+)\]/g, '[Math.floor($1)]')
 
-  const matchIdx = body.indexOf('match ')
-  const matchBody = matchIdx >= 0 ? extractBlock(body, body.indexOf('{', matchIdx)) : ''
-  const lines = matchBody.split('\n').map((l) => l.trim()).filter(Boolean)
-  const rules = new Map()
-  let fallbackRule = null
-  for (const line of lines) {
-    const m = /^([A-Z0-9_]+|\d+|_)\s*=>\s*([\s\S]+)$/.exec(line)
-    if (!m) continue
-    const lhs = m[1]
-    const rhs = m[2].trim().replace(/^\.Some\(([\s\S]*)\)$/, '$1').trim()
-    if (lhs === '_') {
-      fallbackRule = rhs
+  const value = (text) => {
+    const at = text.search(/\b(?:match |if |[A-Z][a-z]\w*\s*\{)/)
+    if (at < 0) return simple(text)
+    const { head, inside, end } = block(text, at)
+    let made, rest = text.slice(end)
+    if (head.startsWith('match ')) {
+      const arms = splitTopLevel(inside, '\n').filter(Boolean).map((arm) => {
+        const [, keys, what] = /^(.+?)\s*=>\s*([\s\S]+)$/.exec(arm)
+        return `[${keys === '_' ? 'null' : `[${keys.replaceAll('|', ',')}]`}, () => {${steps(what.startsWith('{') ? extractBlock(what, 0) : what)}}]`
+      })
+      made = `pick(${value(head.slice(6))}, [${arms}])`
+    } else if (head.startsWith('if ')) {
+      const other = block(rest, 0)
+      assert.match(other.head, /^\s*else\s*$/)
+      made = `(${value(head.slice(3))} ? ${value(inside)} : ${value(other.inside)})`
+      rest = rest.slice(other.end)
     } else {
-      const k = /^\d+$/.test(lhs) ? Number(lhs) : consts.get(lhs)
-      if (k !== undefined) rules.set(k, rhs)
+      made = `({${value(inside)}})`
     }
+    return simple(text.slice(0, at)) + made + value(rest)
   }
 
-  // Extract inline default arrays like `let freqs = [...]`, `let shapes = [...]`, `let centres = [...]`.
-  const arrays = new Map()
-  const arrRe = /let\s+([a-z_]+)\s*=\s*\[([^\]]+)\]/g
-  let am
-  while ((am = arrRe.exec(body)) !== null) {
-    if (am[1] === 'names') continue
-    const vals = splitTopLevel(am[2]).map((v) => evalNum(v, consts))
-    if (vals.every((v) => v !== null)) arrays.set(am[1], vals)
-  }
-
-  // Extract literal header params for multiband (i == 0, i <= 3, i == 4).
-  const fixed = new Map()
-  const isMultiband = body.includes('MULTIBAND_GLOBALS')
-  if (isMultiband) {
-    const globals = consts.get('MULTIBAND_GLOBALS') ?? 5
-    const bandParams = consts.get('MULTIBAND_BAND_PARAMS') ?? 10
-    fixed.set(0, { name: names[0], unit: '', min: 2, max: 4, default: 3, whole: true })
-    const defBorders = [160, 1400, 5000]
-    for (let i = 1; i <= 3; i++) {
-      fixed.set(i, { name: names[i], unit: 'Hz', min: 40, max: 16000, default: defBorders[i - 1], whole: false })
+  // The last step gives the result, as in Blood.
+  const steps = (text) => splitTopLevel(text, '\n').filter(Boolean).map((step, i, all) => {
+    const set = /^let (\w+) = ([\s\S]+)$/.exec(step)
+    if (set) return `const ${set[1]} = ${/^[^.[]*\//.test(set[2]) ? `Math.floor(${value(set[2])})` : value(set[2])}`
+    if (step.startsWith('if ') && block(step, 0).end === step.length) {
+      const { head, inside } = block(step, 0)
+      return `if (${value(head.slice(3))}) {${steps(inside)}}`
     }
-    fixed.set(4, { name: names[4], unit: '%', min: 0, max: 100, default: 100, whole: false })
-    const out = []
-    for (let i = 0; i < names.length; i++) {
-      if (fixed.has(i)) {
-        out.push(fixed.get(i))
-        continue
-      }
-      const mod = (i - globals) % bandParams
-      const rhs = rules.get(mod) ?? fallbackRule ?? ''
-      const p = parseParamExpr(rhs.replace(/\bname\b/g, JSON.stringify(names[i])), consts, names[i])
-      if (p) out.push(p)
-      else return null
-    }
-    return out
-  }
+    return step.startsWith('return ') || i < all.length - 1 ? step.replace(/^return ([\s\S]+)$/, (_, what) => `return ${value(what)}`) : `return ${value(step)}`
+  }).join('; ')
 
-  const bandParams = rules.size + (fallbackRule ? 1 : 0)
+  // Commas may be left out at the end of a line.
+  const commas = (js) => js.replace(/([^\s,([{])\s*\n\s*(?=[^\s)\]}])/g, '$1, ')
+  const all = hide(source)
+  const known = new Set(['Math'])
+  const lists = []
+  const define = (js) => {
+    for (const [name] of js.matchAll(/\b[A-Z][A-Z0-9_]+\b/g)) {
+      const at = known.has(name) ? null : new RegExp(`\\bconst ${name}\\s*:[^=]+= *`).exec(all)
+      known.add(name)
+      if (!at) continue
+      const made = commas(value(splitTopLevel(all.slice(at.index + at[0].length, all.indexOf('\nconst ', at.index + 1) >>> 0), '\n')[0]))
+      define(made)
+      lists.push(`const ${name} = ${made}`)
+    }
+    return js
+  }
+  const js = define(commas(steps(hide(body))))
+  const run = Function('pick', 'knob', 'choice', show(`"use strict"; ${lists.join('; ')}; return (index) => {${js}}`))(
+    (what, arms) => arms.find(([keys]) => !keys || keys.includes(what))[1](),
+    (name, unit, min, max, value) => ({ name, unit, min, max, default: value, whole: false }),
+    (name, max, value) => ({ name, unit: '', min: 0, max, default: value, whole: true }),
+  )
   const out = []
-  for (let i = 0; i < names.length; i++) {
-    const band = Math.floor(i / bandParams)
-    const mod = i % bandParams
-    let rhs = rules.get(mod) ?? fallbackRule ?? ''
-    rhs = rhs.replace(/\bname\b/g, JSON.stringify(names[i]))
-    rhs = rhs.replace(/([a-z_]+)\[[^\]]+\]/g, (full, arrName) => {
-      const arr = arrays.get(arrName)
-      return arr && arr[band] !== undefined ? String(arr[band]) : full
-    })
-    const p = parseParamExpr(rhs, consts, names[i])
-    if (p) out.push(p)
-    else return null
-  }
+  for (let p; (p = run(out.length)); ) out.push({ whole: false, ...p })
+  assert(out.every((p) => [p.min, p.max, p.default].every(Number.isFinite)), 'A setting has no range')
   return out
 }
 
-function loadCatalog(rootDir) {
+export function loadCatalog(rootDir) {
   const dir = join(rootDir, 'catalog')
   const files = new Map()
   for (const name of readdirSync(dir)) {
@@ -324,14 +231,8 @@ function loadCatalog(rootDir) {
     const body = parseFnBody(allText, fnName)
     assert(body, `Could not find fn ${fnName}`)
 
-    let params = null
-    const arrRef = /([A-Z0-9_]+)_PARAMS/.exec(body)
-    if (arrRef && body.includes(`${arrRef[1]}_PARAMS[`)) {
-      params = parseArrayConst(allText, `${arrRef[1]}_PARAMS`, consts)
-    }
-    if (!params?.length) params = parseMatchParams(body, consts)
-    if (!params?.length) params = parseBandedParams(body, allText, consts)
-    assert(params?.length, `Could not parse parameters for ${name} (${fnName})`)
+    const params = runParams(allText, body)
+    assert(params.length, `Could not parse parameters for ${name} (${fnName})`)
 
     effects.push({
       sym,
@@ -359,7 +260,7 @@ function defaultParams(effect) {
   return effect.params.map((p) => p.default)
 }
 
-function heavyParams(effect) {
+export function heavyParams(effect) {
   const hints = HEAVY_HINTS[effect.sym] ?? {}
   return effect.params.map((p, i) => {
     if (i in hints) return hints[i]
@@ -388,7 +289,8 @@ function heavyParams(effect) {
     if (n.includes('gain') && !n.includes('input') && !n.includes('output')) return p.default === 0 ? 6 : p.max
     if (n.includes('offset') || n.includes('shift') || n.includes('balance')) return p.max
     return p.max
-  })
+  // Some names only sound like one of these, such as "Bass overtones".
+  }).map((x, i) => Math.min(effect.params[i].max, Math.max(effect.params[i].min, x)))
 }
 
 // ---- Engine driver ----

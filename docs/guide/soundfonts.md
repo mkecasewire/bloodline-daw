@@ -88,7 +88,7 @@ The buttons above the map do more at once:
 ## Use it in other samplers
 
 **Save as SFZ…** in the panel of the instrument saves it as a ZIP with an `.sfz` file and its recordings, as WAV or FLAC. Bloodline
-and other samplers open it. The settings of the panel, such as **Tune** and **Level**, are worked into it. Before you save, the
+and other samplers open it. In a narrow window it is in the menu behind the name of the instrument. The settings of the panel, such as **Tune** and **Level**, are worked into it. Before you save, the
 window names what an SFZ file has no place for.
 
 A kit of the **Drum machine** goes the same way: press **Edit…** below the pads and choose **Save the kit as SFZ…**. Each pad keeps its

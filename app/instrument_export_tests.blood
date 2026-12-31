@@ -70,3 +70,19 @@ test "a kit without recordings has nothing to save, and other instruments are re
     on(mut r.m, .SaveSfz { msg: .Open }, ui.Cmds.new())
     assert r.m.menu == .None && !r.m.notice.is_empty()
 }
+
+test "a window without room for the button has Save as SFZ in the menu of instruments" {
+    for w in [1239.0f64, 1240.0] {
+        let r = zone_rig(2)
+        r.m.menu = .None
+        open_instrument(mut r.m, r.m.track ?? 0)
+        r.m.w = w
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false)
+        r.redraw()
+        assert r.controls("Save as SFZ…").len() == if w < 1240.0 { 0 } else { 1 }
+        r.m.menu = .Instrument { menu: .Kinds }
+        r.redraw()
+        assert r.controls("Save as SFZ…").len() == 1
+        if w < 1240.0 { r.press_button("Save as SFZ…"); assert r.m.menu is .SaveSfz { .. } }
+    }
+}

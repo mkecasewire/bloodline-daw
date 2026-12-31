@@ -136,3 +136,22 @@ test "settings from a plugin window stay after practice, which closes first" {
     assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
     std.hot.box_put<State>(h, move t)
 }
+
+test "settings from a plugin window stay after an ear game, which closes first" {
+    let h = open_surface(800.0, 600.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.add_track("Bass") ?? 0
+    let device = s.model.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    let clip = sample(mut s.model, "loop", 2.0)
+    assert s.model.song.add_clip(track, clip, 0.0).is_some()
+    s.model.on_ears(.Open)
+    s.model.on_ears(.Start { game: .Reverb })
+    assert s.model.song.in_gesture() && s.model.song.project().main_effects.len() == 2
+    std.hot.box_put<State>(h, move s)
+    assert app_plugin_keep(h, device, std.bytes.of_str("QUJD"))
+    let .Some(t) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert !t.model.ears.open && t.model.song.project().main_effects.is_empty()
+    t.model.close_ears()
+    assert t.model.song.device(device) is .Some(d) && d.plugin is .Some(x) && t.model.song.settings(x.active_state()) == "QUJD"
+    std.hot.box_put<State>(h, move t)
+}
