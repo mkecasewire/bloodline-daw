@@ -1,0 +1,17 @@
+namespace play
+
+test "a string section plays a chord by hand under the pedal without allocating" {
+    let h = play_open(8000.0)
+    assert play_choose(h, catalog.STRINGS_SECTION, 0)
+    let l = [0.0f32; 4096]
+    let r = l
+    let before = std.perf.heap_allocs()
+    assert play_sustain(h, true)
+    for key in [48u32, 55, 64] { assert play_note(h, key, 0.8) && play_release(h, key) }
+    for _ in 0..3 { assert play_render(h, mut l, mut r) }
+    assert audible(l[4000..])
+    assert play_sustain(h, false)
+    for _ in 0..12 { assert play_render(h, mut l, mut r) }
+    assert quiet(l[4000..]) && std.perf.heap_allocs() == before
+    assert play_close(h)
+}
