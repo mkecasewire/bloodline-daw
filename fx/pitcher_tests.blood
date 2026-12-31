@@ -179,3 +179,42 @@ test "loud noise stays bounded with every setting at its ends, and for ten secon
     let (l, r) = both(mut d, noise(480_000, 1.0, 7))
     assert peak(l) < bound(PITCHER) && peak(r) < bound(PITCHER)
 }
+
+// The size of a tone at a key.
+priv fn pitcher_tone(xs: [f32], key: f64) -> f64 {
+    let n = xs.len()
+    let soft = Vec.from_fn(n) { i => xs[i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() }
+    spectrum_at(soft, 440.0 * std.f64.exp2((key - 69.0) / 12.0), 48_000.0)
+}
+
+priv fn pitcher_hold(key: u32, strength: f64) -> PlayedKey { PlayedKey { key, pitch: key.to_f64(), strength } }
+
+test "notes give both voices their pitch and level, whatever is sung, and the settings come back" {
+    for natural in [0.0f64, 1.0] {
+        let d = voices(RATE, [(catalog.PITCHER_VOICE_1, 7.0), (catalog.PITCHER_LEVEL_2, 100.0), (catalog.PITCHER_NATURAL, natural)])
+        d.play_keys([pitcher_hold(64, 1.0), pitcher_hold(60, 0.5)])
+        // A below middle C, then the D above that.
+        let input = sung(48_000, { _ => 220.0 }, 48_000.0)
+        input.append_move(sung(48_000, { _ => 293.6648 }, 48_000.0))
+        let (l, _) = both(mut d, input)
+        for part in [l[24_000..48_000], l[72_000..96_000]] {
+            for key in [60.0f64, 64.0] { assert std.f64.abs(cents_off(part, 440.0 * std.f64.exp2((key - 69.0) / 12.0), 48_000.0)) <= 5.0 }
+            assert pitcher_tone(part, 57.0) + pitcher_tone(part, 62.0) < 0.05 * pitcher_tone(part, 60.0)
+        }
+        // One note leaves one voice, and none the settings: seven semitones above A.
+        d.play_keys([pitcher_hold(64, 1.0)])
+        let (one, _) = both(mut d, sung(48_000, { _ => 220.0 }, 48_000.0))
+        assert pitcher_tone(one[24_000..], 60.0) < 0.05 * pitcher_tone(one[24_000..], 64.0)
+        d.play_keys([])
+        let (back, _) = both(mut d, sung(48_000, { _ => 220.0 }, 48_000.0))
+        assert std.f64.abs(cents_off(back[24_000..], 329.6276, 48_000.0)) <= 5.0
+    }
+}
+
+test "a note far from the sung one stays within two octaves, on the same key of another octave" {
+    let d = voices(RATE, [(catalog.PITCHER_WAY, 1.0)])
+    d.play_keys([PlayedKey { key: 88, pitch: 88.0, strength: 1.0 }])
+    let (l, _) = both(mut d, sung(72_000, { _ => 220.0 }, 48_000.0))
+    // From A3 to E6 is 31 semitones; the voice sings E5.
+    assert std.f64.abs(cents_off(l[24_000..], 659.2551, 48_000.0)) <= 5.0
+}
