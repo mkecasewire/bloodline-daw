@@ -15,8 +15,8 @@ import { SOUNDS } from './sounds.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', ...Object.keys(SOUNDS)]
-const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
@@ -258,6 +258,97 @@ function steps(modules) {
       for (let i = 0; i < count && run(app, 'Redo'); i++) sound('Redo')
       if (count) useProject(modules, app, beat)
       return count > 0
+    },
+  }
+}
+
+/**
+ * The small files of the person's own that people send each other: the first letter of a case says which kind it is, the rest is
+ * the file. Each is opened where the page opens it.
+ */
+function sharedFiles(modules, seeds) {
+  const text = new TextEncoder()
+  const words = new TextDecoder()
+  const run = (app, name) => app.call('app_run', app.handle, text.encode(name))
+  const pull = (app, name, ...args) => {
+    const out = new Uint8Array(app.call(name, app.handle, ...args, new Uint8Array(0)) >>> 0)
+    app.call(name, app.handle, ...args, out)
+    return words.decode(out)
+  }
+  const begin = (beat) => {
+    const app = new App(modules, beat)
+    app.load(text.encode(seeds.projects[0]))
+    app.step()
+    return app
+  }
+  // A song with instruments and effects, whose recordings are those of the first one.
+  const rich = begin(() => {})
+  for (const [instrument, ...effects] of [['Synth', 'Reverb', 'Compressor'], ['Drum machine', 'Equaliser'], ['Strings', 'Delay', 'Saturator']]) {
+    for (const name of ['Add instrument track', `Use instrument: ${instrument}`, ...effects.map((effect) => `Add effect: ${effect}`)]) check(run(rich, name), `app_run: no ${name}`)
+  }
+  const whole = words.decode(rich.save())
+  const song = JSON.parse(whole)
+  const ids = Uint32Array.from(song.samples.flatMap((s) => [s.id, s.id]))
+  const sounds = song.project.tracks.flatMap((t) => [[t.instrument], ...t.effects.map((d) => [d]), t.effects]).filter(([d]) => d).map((devices, i) =>
+    ({ id: i + 1, name: `Sound ${i}`, chain: devices.length > 1, devices: devices.map((d) => ({ ...d, id: 0 })) }))
+  const book = (list) => ({ version: 1, sounds: list, samples: [] })
+  const groove = (app) => run(app, 'Select all clips') && run(app, 'Groove…')
+  const hardware = (app) => run(app, 'Add instrument track') && run(app, 'Use instrument: Hardware synth')
+  const first = begin(() => {})
+  check(groove(first), 'app_run: no groove')
+  const open = (name, ...rest) => (app, bytes) => app.call(name, app.handle, ...rest.map((x) => (typeof x === 'string' ? text.encode(x) : x)), bytes)
+  const hear = (app) => {
+    const plan = new Float64Array(app.call('app_sounds_hear', app.handle, new Float64Array(0)) >>> 0)
+    app.call('app_sounds_hear', app.handle, plan)
+    finite('app_sounds_hear', plan)
+    return true
+  }
+  // How each kind is made, and how it is opened: what comes before that, and what the page does with one that was accepted.
+  const KINDS = {
+    g: { file: pull(first, 'app_groove', 0), damage: damageJson, before: groove, open: open('app_groove_open') },
+    k: { file: 'Bloodline keys\n!set live\nUndo\tCtrl+Z\nPlay or stop\tK\nMute\t\n', damage: damageLines, open: open('app_open_key_file') },
+    h: { file: '# Programs\nBank 0 32\n1 Grand piano\n5. Electric\nBank 3\n128: Pad\n', damage: damageLines, before: hardware, open: open('app_programs_open') },
+    c: { file: 'bloodline-theme-1:dark:101820:-5:FF8800:334455:80', damage: (r, file) => damageBytes(r, text.encode(file)), open: open('app_own_theme') },
+    m: { file: '! a.scl\nA scale\n7\n100.0\n9/8\n5/4\n498.\n3/2\n5/3\n2/1\n', damage: damageLines, open: (app, bytes) => app.call('app_tuning_file', app.handle, text.encode('A.scl'), bytes, new Uint8Array(0)) },
+    n: { file: '12\n0\n127\n60\n69\n440.0\n12\n0\n1\n2\nx\n4\n5\n6\n7\n8\n9\n10\n11\n', damage: damageLines, open: (app, bytes) => app.call('app_tuning_file', app.handle, text.encode('A.scl'), text.encode('A\n12\n' + Array.from({ length: 12 }, (_, i) => `${i + 1}00.0\n`).join('')), bytes) },
+    o: { file: JSON.stringify(book(sounds)), damage: damageJson, open: open('app_sounds_load'), then: (app) => app.call('app_sounds_load', app.handle, text.encode(pull(app, 'app_sounds'))) },
+    s: { file: JSON.stringify({ name: 'A', sounds: sounds.slice(0, 4).map((x) => JSON.stringify(book([x]))) }), damage: damageJson, open: open('app_sounds_open'), then: hear },
+    t: { file: whole, damage: damageJson, open: (app, bytes) => app.call('app_tracks_open', app.handle, text.encode('A'), bytes, ids.filter((_, i) => i % 2 === 0)), then: (app, bytes) => app.call('app_tracks_add', app.handle, bytes, ids) },
+  }
+  const kinds = Object.keys(KINDS)
+  // A file that has grown old would only show that everything is refused.
+  for (const { file, before, open } of Object.values(KINDS)) {
+    const app = begin(() => {})
+    before?.(app)
+    if (!open(app, text.encode(file))) throw Error(`This whole file is refused, so it has to be made anew: ${file.slice(0, 80)}`)
+  }
+  return {
+    extension: 'txt',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
+    make(r) {
+      const kind = r.pick(kinds)
+      const { file, damage } = KINDS[kind]
+      return Uint8Array.from([kind.charCodeAt(0), ...damage(r, file)])
+    },
+    run(bytes, beat) {
+      const kind = KINDS[String.fromCharCode(bytes[0])]
+      if (!kind) return false
+      const app = begin(beat)
+      if (kind.before) check(kind.before(app), 'app_run: the place to open this file does not open')
+      const before = app.save()
+      const same = (name) => check(Buffer.compare(before, app.save()) === 0, `${name}: a refused file changed the song`)
+      if (!kind.open(app, bytes.slice(1))) {
+        same(String.fromCharCode(bytes[0]))
+        return false
+      }
+      app.step()
+      if (kind.then && !kind.then(app, bytes.slice(1))) {
+        check(bytes[0] === 116, 'app_sounds_load: refuses what app_sounds wrote')
+        same('app_tracks_add')
+      }
+      app.step()
+      useProject(modules, app, beat)
+      return true
     },
   }
 }
@@ -821,6 +912,7 @@ const CALLS = {
     app_own_theme: ['h', 'json'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
+    app_note_names: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
     app_own_templates: ['h', 'json'],
@@ -1082,6 +1174,11 @@ const CHAINS = {
   ],
 }
 
+/** Modules of the site that no target opens, so that new ones are noticed. */
+export function unattacked(folder = join(root, 'dist')) {
+  const opened = new Set(TARGETS.flatMap((target) => MODULES[target]))
+  return readdirSync(folder).filter((file) => file.endsWith('.wasm') && !opened.has(file.slice(0, -5)))
+}
 /** Exports of the module that no table names, so that new ones are noticed. */
 export function uncovered(modules) {
   return ['app', 'engine', 'spectro', ...Object.keys(SOUNDS)].flatMap((name) => {
@@ -1427,7 +1524,7 @@ export function open(target, files = {}) {
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'sysex') return { ...reader('sysex', modules, 'syx'), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
-  return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
+  return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, files: sharedFiles, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
 
 /** Valid projects and their plans. The app itself makes them, so they always have the current format. */
