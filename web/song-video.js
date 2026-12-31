@@ -1,4 +1,5 @@
 // A video of the song to post: pictures drawn on a canvas, encoded by the browser, with the finished music under them.
+import { showOmissions } from './listen-first.js'
 import { available, box, full, uint, word, zeros } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile } from './film-export.js'
@@ -478,7 +479,7 @@ export function createSound({ start, stop, ready, failed }) {
  * `info` is what `app_song_video` says. `start(settings, progress)` mixes the song and gives `{ sound, seconds, look, missing }`, and
  * `stop()` ends that. `playhead()` is `{ position, playing }`.
  */
-export async function openSongVideo({ info, start, stop, playhead, settings, download, fileName }) {
+export async function openSongVideo({ info, omissions, start, stop, playhead, settings, download, fileName }) {
   if (document.getElementById('song-video')) return
   const panel = document.createElement('dialog')
   panel.id = 'song-video'
@@ -509,6 +510,7 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
     <div class="body">
       <figure><canvas role="img"></canvas><figcaption></figcaption></figure>
       <fieldset>
+        <div class="omissions" style="grid-column:1 / 3"></div>
         <label for="song-video-shape">Shape</label><select id="song-video-shape">
           <option value="wide">Wide, 16:9</option><option value="square">Square, 1:1</option><option value="tall">Tall, 9:16</option></select>
         <label for="song-video-colour">Background</label><span class="row"><input type="color" id="song-video-colour">
@@ -606,8 +608,9 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
   // The preview needs the sound too, so it is made at once and kept until the panel closes. Nobody can make a video before it is
   // there, so what it says about missing files is always read first.
   let silent = ''
-  const sound = createSound({
-    start: () => start({ name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => { if (panel.open) say(`${stage} ${Math.round(part * 100)}%`) }),
+  const include = showOmissions(get('.omissions'), omissions)
+  const prepare = () => createSound({
+    start: () => start({ include_marked: include.checked, name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => { if (panel.open) say(`${stage} ${Math.round(part * 100)}%`) }),
     stop,
     ready(answer) {
       look = answer.look
@@ -624,7 +627,15 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
       save.disabled = false
     },
   })
-  closeSound = sound.close
+  let sound = prepare()
+  closeSound = () => sound.close()
+  include.onchange = () => {
+    sound.close()
+    save.disabled = true
+    look = null
+    sound = prepare()
+    sound.make()
+  }
   sound.make()
 
   save.onclick = async () => {
