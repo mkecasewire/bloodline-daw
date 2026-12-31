@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Bend the level of a loop by hand.** Drag the round handle in the middle of the **Level line** in a cell's **Details…**.
+  Read more in [Launching loops](launcher.md).
+- **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. Read more in [Time and tempo](time.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

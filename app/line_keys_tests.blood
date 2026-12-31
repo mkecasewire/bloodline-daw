@@ -289,3 +289,16 @@ test "a point that comes to rest on its neighbour stays selected" {
         assert r.m.spoken().ends_with("2 of 2")
     }
 }
+
+test "a bend that no longer fits in the song says so" {
+    let r = Rig.new()
+    let (id, track) = (r.m.song.project().clips[0].id, r.m.song.project().tracks[0].id)
+    assert r.m.song.set_level_line(id, [session.LevelPoint { at: 0.5, level: 0.5 }, session.LevelPoint { at: 1.5, level: 1.5 }])
+    assert r.m.song.set_lane_points(volume_of(track), [session.Point { beat: i.to_f64() / 100.0, value: (i % 2).to_f64() } for i in 0..session.MAX_POINTS - 2])
+    r.m.picked = [id]
+    r.redraw()
+    r.letter('l')
+    r.key(CTRL, L_RIGHT)
+    r.key(CTRL, L_UP)
+    assert r.m.notice.contains("holds up to")
+}

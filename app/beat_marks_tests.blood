@@ -16,3 +16,27 @@ test "only the hit closest to a line moves there, and none against the ends of t
     assert hit_moves((4.0, 8.0), hits, 1.0) == [(5.1, 5.0), (6.05, 6.0)]
     assert hit_moves((4.0, 8.0), [(4.01, 4.0)], 1.0).is_empty()
 }
+
+test "the hits go to the grid chosen beside the buttons, at every zoom" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("A") ?? 0
+    // Three seconds with one hit at beat 2.3.
+    let data: Vec<f32> = [if i >= 9200 && i < 9600 { 0.5f32 } else { 0.0f32 } for i in 0..24000]
+    let id = r.m.song.begin_sample("hit", 8000.0, 1, 24000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    let clip = r.m.song.add_clip(track, id, 0.0) ?? 0
+    r.m.picked = [clip]
+    r.m.grid = .Adaptive
+    r.m.beat_marks = true
+    r.m.zoom = 4.0
+    r.redraw()
+    r.press_button("100%")
+    assert r.m.song.beat_strip(clip)[1].start == 2.25
+    assert r.m.song.undo()
+    r.m.zoom = 200.0
+    // From 1/16 over 1/2 to 1/4.
+    r.press_button("Grid for the hits")
+    r.press_button("Grid for the hits")
+    r.press_button("100%")
+    assert r.m.song.beat_strip(clip)[1].start == 2.0
+}

@@ -6,6 +6,8 @@ namespace app
 pub struct HeldDot {
     clip: u32
     point: u64
+    /// The handle of the line after the point is held, not the point.
+    bow: bool = false
     /// Where the pointer went down, as parts of the strip's width and height.
     down: (f64, f64)
     /// The line at the press, with a new point if the drag began on the line, and as it is now.
@@ -47,6 +49,14 @@ pub fn Model.press_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64,
         m.launch.dot = .Some(HeldDot { clip: c.id, point: k, down: (at, y), old: c.line.clone(), now: c.line })
         return true
     }
+    let near_bow = m.reach(REACH_PX, 18.0)
+    for k in 0..c.line.len() {
+        let (hx, hy) = cell_bow(c, k, rate, left, WINDOW_W / span) ?? continue
+        if std.f64.abs(hx - at * WINDOW_W) > near_bow || std.f64.abs(hy - y * WINDOW_H) > near_bow { continue }
+        if twice { let _ = m.song.bend_level_line(c.id, k, 0.0); return true }
+        m.launch.dot = .Some(HeldDot { clip: c.id, point: k, bow: true, down: (at, y), old: c.line.clone(), now: c.line })
+        return true
+    }
     let second = (left + at * span) / rate
     // The edges of the part stay within reach.
     let near = EDGE_NEAR * span / rate
@@ -59,11 +69,28 @@ pub fn Model.press_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64,
     true
 }
 
-/// Moves the point that the pointer holds. `free` leaves 0 dB as any other level.
+// Where the handle of the line after a point is on the strip: on the line, half way in time. `.None` for a line that is level, too
+// short to take hold of, or whose middle the cell does not play.
+priv fn cell_bow(c: session.Clip, k: u64, rate: f64, left: f64, zoom: f64) -> Option<(f64, f64)> {
+    if k + 1 >= c.line.len() || c.line[k].level == c.line[k + 1].level { return .None }
+    let half = (c.line[k].at + c.line[k + 1].at) / 2.0
+    if half < c.offset || half > c.offset + c.dur || (c.line[k + 1].at - c.line[k].at) * rate * zoom < HANDLE_ROOM { return .None }
+    .Some(((half * rate - left) * zoom, level_y(c.level_at(half), WINDOW_H)))
+}
+
+/// Moves the point or bends the line that the pointer holds. `free` leaves 0 dB as any other level.
 pub fn Model.drag_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64, free: bool) {
     let (_, span) = m.strip_view(x)
     let c = m.detailed_cell() ?? return
     if m.launch.dot is .Some(d) {
+        if d.bow {
+            let (a, b) = (d.old[d.point], d.old[d.point + 1])
+            let middle = session.Clip { line: d.old.clone(), ..c }.level_at((a.at + b.at) / 2.0)
+            let bent = d.old.clone()
+            bent[d.point].bend = session.bend_through((middle - (y - d.down.1) * session.MAX_LEVEL - a.level) / (b.level - a.level))
+            m.launch.dot = .Some(HeldDot { now: bent, ..d.clone() })
+            return
+        }
         let old = d.old[d.point]
         let level = old.level - (y - d.down.1) * session.MAX_LEVEL
         if !free && std.f64.abs(level - 1.0) / session.MAX_LEVEL * WINDOW_H < UNITY_PX { level = 1.0 }
@@ -72,11 +99,18 @@ pub fn Model.drag_cell_line(mut m: Model, x: session.CellClip, at: f64, y: f64, 
     }
 }
 
-/// Gives the cell its new line, as one undo step.
-pub fn Model.drop_cell_line(mut m: Model) {
+/// Gives the cell its new line, as one undo step. A click on the handle of a straight line adds a point there.
+pub fn Model.drop_cell_line(mut m: Model, x: session.CellClip) {
     if std.mem.replace(mut m.launch.dot, .None) is .Some(d) {
+        if d.bow && d.now == d.old && d.old[d.point].bend == 0.0 {
+            let c = m.song.lined(d.clip) ?? return
+            let (left, span) = m.strip_view(x)
+            let second = (left + d.down.0 * span) / x.rate(m.bpm())
+            if m.song.add_level_point(d.clip, second, c.level_at(second)) is .Some(k) { m.point_keys.point = .Some((d.clip, k)) }
+            return
+        }
         if m.song.lined(d.clip) is .Some(c) && c.line == d.now { return }
-        if m.song.set_level_line(d.clip, d.now) { m.point_keys.point = .Some((d.clip, d.point)) } else { m.notice = "There is no room for a point here." }
+        if m.song.set_level_line(d.clip, d.now) { m.point_keys.point = .Some((d.clip, d.point)) } else { m.notice = if d.bow { no_more_points() } else { "There is no room for a point here." } }
     }
 }
 
@@ -100,6 +134,9 @@ priv fn draw_cell_line(mut v: ui.View<Msg>, m: Model, x: session.CellClip, left:
         block(mut v, std.f64.round(px) - 6.0, std.f64.round(py) - 6.0, 12.0, 12.0, rgb(OUTLINE))
     }
     for (px, py) in places { grip(mut v, std.f64.round(px - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
+    for k in 0..c.line.len() {
+        if cell_bow(c, k, rate, left, zoom) is .Some((hx, hy)) { bend_handle(mut v, hx, hy, m.launch.dot is .Some(d) && d.bow && d.point == k) }
+    }
     let done: u64 = 1
     while done < way.len() {
         // A canvas draws only so many.

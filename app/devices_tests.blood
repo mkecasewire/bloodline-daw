@@ -356,6 +356,10 @@ test "make room asks for the track that needs it, and shows how far it turns dow
     let bytes = Vec.filled(65536, 0u8)
     let n = r.s.copy_text(mut bytes).to_u64()
     assert std.text.from_utf8_slice(bytes[..n])?.contains("Choose the track that needs room")
+    assert r.m.song.set_device_param(id, catalog.MAKE_LISTEN.to_u32(), 1.0)
+    r.redraw()
+    let silent = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..silent])?.contains("Listen is silent without a track")
     press_on(mut r, "Sidechain track", 0)
     press_on(mut r, "B", r.controls("B").len() - 1)
     assert r.m.song.device(id) is .Some(d) && d.kind == 40 && d.key == b

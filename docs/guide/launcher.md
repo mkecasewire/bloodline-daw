@@ -63,8 +63,8 @@ track. When it stops or changes, held notes are let go.
 ## Shape the level of a loop
 
 Right-click a recorded cell and choose **Details…**, then turn on **Level line**. The blue line works as
-[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. **Ctrl+Up** and
-**Ctrl+Down** bend the line after the selected point. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
+[in the song](arrangement.md): click to add a point, drag it up or down, and double-click it to remove it. Drag the round handle in the
+middle of a line, or press **Ctrl+Up** and **Ctrl+Down** on its point, to bend it. Double-click the handle to make it straight. Every round of the loop plays the line from its beginning, and a change is heard at once. A clip that you copy to the launcher or back
 into the song takes its line along.
 
 ## Swing a cell

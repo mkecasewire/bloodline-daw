@@ -118,7 +118,7 @@ test "the host looks for a key only where none is sure, and never in drums" {
     assert r.m.lacks_key(0, 8.0) && !r.m.lacks_key(0, 0.5) && !r.m.lacks_key(0, 90.0) && !r.m.lacks_key(1, 8.0) && !r.m.lacks_key(6, 8.0) && !r.m.lacks_key(99, 8.0)
     // Not clear enough to tell.
     assert r.m.take_key(0, 7, true, 0.3, 0.1) && r.m.file_shift(loop_file(0)) == 0 && !r.m.lacks_key(0, 8.0)
-    assert r.m.take_key(0, 7, true, 0.6, 0.5) && r.m.file_shift(loop_file(0)) == 2 && r.m.file_key_text(loop_file(0)) == "G minor? +2, "
+    assert r.m.take_key(0, 7, true, 0.6, 0.5) && r.m.file_shift(loop_file(0)) == 0 && r.m.file_key_text(loop_file(0)) == "G minor?, "
     assert r.m.take_key(0, 7, true, 0.9, 0.3) && r.m.file_key_text(loop_file(0)) == "G minor +2, "
     // What the name says stays.
     assert r.m.take_key(1, 7, true, 1.0, 0.0) && r.m.file_key_text(loop_file(1)) == "D minor -5, "
@@ -139,6 +139,18 @@ test "a file dropped on the lanes or into the launcher fits too, but not a drum 
     let id = give_audio(mut r, "Loop Dm.wav")
     assert r.m.fill_beside(id, .None, .None, 0.0)
     assert r.m.song.project().cells.view_of().any({ c => c.clip is .Some(x) && x.sample == id && x.pitch == -5.0 })
+}
+
+test "a dropped file whose key is not sure stays, says its key and moves with a click" {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(A_MINOR))
+    let id = give_audio(mut r, "Vocals 5A.wav")
+    assert r.m.import_end(id, -1.0, -1.0)
+    let clip = r.m.picked[0]
+    assert pitch_of(r, clip) == 0.0 && r.m.moved_text(id, 0.0) == "C minor?"
+    r.redraw()
+    r.press_button("Fit key")
+    assert pitch_of(r, clip) == -3.0
 }
 
 test "loops go along to a new key of the song, in one step with the notes" {

@@ -118,7 +118,7 @@ pub fn Model.window_act(mut m: Model, act: WindowAct) {
             if std.f64.abs(at - h.down) < DRAG_FAR && (h.offset, h.dur) == h.old { return }
             m.launch.window = .Some(moved_window(h, at, free, m.source_beats(x)))
         }
-        .Up => if m.launch.dot is .Some(_) { m.drop_cell_line() } else if std.mem.replace(mut m.launch.window, .None) is .Some(h) {
+        .Up => if m.launch.dot is .Some(_) { m.drop_cell_line(x) } else if std.mem.replace(mut m.launch.window, .None) is .Some(h) {
             if (h.offset, h.dur) != h.old && !m.set_part(x, h.offset, h.dur) { m.notice = TOO_SHORT }
         }
         .Step { later, end } => {

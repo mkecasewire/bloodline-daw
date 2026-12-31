@@ -190,7 +190,7 @@ pub fn Model.file_shift(m: Model, index: u64) -> i32 {
     let .Some(song) = m.song.song_key() else { return 0 }
     let .Some(f) = m.sample_file(index) else { return 0 }
     if f.seconds > LONGEST_FIT_S { return 0 }
-    if f.key is .Some(k) { fit_shift(k, song) } else { 0 }
+    if f.key is .Some(k) && k.sure { fit_shift(k, song) } else { 0 }
 }
 
 /// What the details of a file say of its key, "" without one.
@@ -263,7 +263,7 @@ pub fn Model.fit_pitch(m: Model, sample: u32) -> f64 {
     if m.builtin.fit.off { return 0.0 }
     let .Some(song) = m.song.song_key() else { return 0.0 }
     if m.builtin.fit.chosen.view_of().any({ x => x.0 == sample && x.1 == song }) { return 0.0 }
-    if m.sample_key(sample) is .Some(k) { fit_shift(k, song).to_f64() } else { 0.0 }
+    if m.sample_key(sample) is .Some(k) && k.sure { fit_shift(k, song).to_f64() } else { 0.0 }
 }
 
 /// Moves a file that was just put into a cell.
@@ -274,9 +274,12 @@ pub fn Model.fit_cell(mut m: Model, row: u32, track: u32, sample: u32) {
     if pitch != 0.0 { let _ = m.song.set_cell_pitch(row, track, pitch) }
 }
 
-/// What a moved clip says, such as "+2, was D minor"; "" for one in its own key, or whose key is not known.
+/// What a moved clip says, such as "+2, was D minor", and one that stayed because its key is not sure, such as "D minor?". "" for others.
 pub fn Model.moved_text(m: Model, sample: u32, pitch: f64) -> str {
-    if pitch == 0.0 { return "" }
+    if pitch == 0.0 {
+        let song = m.song.song_key() ?? return ""
+        return if !m.builtin.fit.off && m.sample_key(sample) is .Some(k) && !k.sure && fit_shift(k, song) != 0 { k.words() } else { "" }
+    }
     if m.sample_key(sample) is .Some(k) { "${moved_by(pitch)}, was ${k.words()}" } else { "" }
 }
 
@@ -334,11 +337,11 @@ pub fn Model.move_loops(mut m: Model, from: session.SongKey, to: session.SongKey
     }
 }
 
-/// Draws the line of a clip that was moved, with the way back.
-pub fn draw_moved(mut v: ui.View<Msg>, text: str) {
+/// Draws the line of a clip that was moved, with the way back, or of one that `stayed`, with the way to the key of the song.
+pub fn draw_moved(mut v: ui.View<Msg>, text: str, stayed: bool) {
     v.row("moved", ui.Box { h: px(18.0), gap: 6.0 }) { mut v =>
         v.stack("text", ui.Box { w: px(130.0), h: .Fill }) { mut v => write(mut v, text, 0.0, 2.0, 130.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
-        button(mut v, "back", "Go back", .Plain, 52.0, 18.0, false, Msg.Builtin { msg: .Fit { msg: .Clips { fit: false } } })
+        button(mut v, "back", if stayed { "Fit key" } else { "Go back" }, .Plain, 52.0, 18.0, false, Msg.Builtin { msg: .Fit { msg: .Clips { fit: stayed } } })
     }
 }
 

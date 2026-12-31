@@ -184,6 +184,13 @@ export function stagePlayer(context, entries, prepare, changed) {
   }
 }
 
+/** What the large button on stage says. After the last song has started there is nothing to cue. */
+export function nextLabel({ current, pending, issue, requested }, item) {
+  if (pending || requested) return 'Queued'
+  if (current && !item) return 'Last song'
+  return issue ? 'Retry' : current ? 'Next' : 'Start'
+}
+
 let active = false
 export const onStage = () => active
 
@@ -326,7 +333,8 @@ export async function openSetList(host) {
     edit(entries.length - 1)
   }
 
-  function show({ current, next, pending, loading, issue, index, requested }) {
+  function show(state) {
+    const { current, next, pending, loading, issue, index, requested } = state
     const item = pending || next || entries[index]
     get('.now').textContent = current?.name || (item ? 'Ready to play' : 'End of set')
     get('.info').textContent = current?.description || ''
@@ -334,7 +342,7 @@ export async function openSetList(host) {
     get('.next').textContent = item?.name || (item ? 'Missing song' : 'End of set')
     const mode = item?.beat ? 'On the beat' : 'After the last sound'
     get('.about').textContent = item ? [item.description, current && mode, item.note].filter(Boolean).join(' · ') : ''
-    get('.go').textContent = pending || requested ? 'Queued' : issue ? 'Retry' : current ? 'Next' : 'Start'
+    get('.go').textContent = nextLabel(state, item)
     get('.go').disabled = !item || !!pending || requested
     // It was lost while the button could not be used.
     if (!get('.go').disabled && document.activeElement === document.body) get('.go').focus()

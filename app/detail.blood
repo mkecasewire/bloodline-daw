@@ -231,7 +231,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         let moved = m.moved_text(c.sample, c.pitch)
-        if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved) }
+        if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved, c.pitch == 0.0) }
         if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
@@ -253,9 +253,10 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             if m.beat_marks && !m.has_notes(c) {
-                button(mut v, "half", "50%", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 50 })
-                button(mut v, "all", "100%", .Plain, 59.0, 26.0, false, Msg.BeatMarks { amount: 100 })
-                button(mut v, "done", "Done", .Plain, 58.0, 26.0, false, Msg.BeatMarks { amount: 0 })
+                value_button(mut v, "grid", "Grid for the hits", grid_name(m.hits_grid()), .Field, 50.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.HitGrid)
+                button(mut v, "half", "50%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 50 })
+                button(mut v, "all", "100%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 100 })
+                button(mut v, "done", "Done", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 0 })
                 return
             }
             button(mut v, "split", "Split", .Plain, 58.0, 26.0, false, Msg.Split)

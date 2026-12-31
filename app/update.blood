@@ -374,6 +374,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .BeatMarks { amount } => m.mark_hits(amount)
+        .HitGrid => m.next_hit_grid()
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode

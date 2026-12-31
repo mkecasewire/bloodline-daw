@@ -130,7 +130,8 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
         let xs = kept.fitted(l.knob)
         if kept.whole {
             // A whole lane takes the place of another one.
-            l.list = [session.Point { beat: std.f64.min(session.MAX_BEATS, p.beat + kept.at), ..p } for p in xs]
+            let old = std.mem.replace(mut l.list, [session.Point { beat: std.f64.min(session.MAX_BEATS, p.beat + kept.at), ..p } for p in xs])
+            if !old.is_empty() && old != l.list { l.notice = "The pasted lane replaced the one that was here. Undo brings it back." }
             l.picked = Vec.filled(l.list.len(), false)
             l.pick_none()
             return

@@ -70,6 +70,16 @@ priv fn hit_moves(clip: (f64, f64), hits: [(f64, f64)], amount: f64) -> Vec<(f64
     kept
 }
 
+/// The grid that the hits go to: the chosen one, or that of the song if it is the same at every zoom.
+pub fn Model.hits_grid(m: Model) -> session.Grid {
+    m.hit_grid ?? if m.grid is .Adaptive | .Off { session.Grid.Sixteenth } else { m.grid }
+}
+
+/// Goes on to the next grid for the hits.
+pub fn Model.next_hit_grid(mut m: Model) {
+    m.hit_grid = .Some(match m.hits_grid() { .Quarter => session.Grid.Eighth, .Eighth => .Sixteenth, .Sixteenth => .Half, _ => .Quarter })
+}
+
 /// Keep the split points in source order and move their joins together as one undo step.
 pub fn Model.mark_hits(mut m: Model, amount: u32) {
     let .Some(id) = m.detail_clip() else { m.say("Select a recording first."); return }
@@ -81,7 +91,7 @@ pub fn Model.mark_hits(mut m: Model, amount: u32) {
     let hits = m.song.clear_hits(c)
     if hits.is_empty() { m.say("No clear hits in this piece."); return }
     if hits.len() > 256 { m.say("Split the clip first to move at most 256 hits at once."); return }
-    let grid = m.lines()
+    let grid = session.Lines { grid: m.hits_grid(), ..m.lines() }
     let moves = hit_moves((c.start, c.end(m.bpm())), [(hit, grid.near(hit)) for hit in hits], amount.to_f64() / 100.0)
     if moves.is_empty() { m.say("The hits are too close together for this grid. Choose a finer one."); return }
     let (from, to) = ([x.0 for x in moves], [x.1 for x in moves])

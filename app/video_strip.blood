@@ -28,6 +28,7 @@ fn Model.picture_time(m: Model) -> f64 {
     if m.clock.playing || m.strip.paused_from == .Some(m.marker) { m.position() } else { session.beats_to_seconds(m.marker, m.bpm()) }
 }
 
+/// The first 8 numbers alone, without a rectangle, while the strip is hidden: the video still follows the marker.
 /// Surface rectangle, rate, marker in song seconds, x of the file start, then file seconds at each tile boundary.
 @export("app_video_strip")
 pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
@@ -36,7 +37,14 @@ pub fn app_video_strip(handle: u64, mut out: [f64]) -> u32 {
     let m: view Model = s.model
     let .Some(film) = m.song.project().video else { return 0 }
     let w = m.timeline_w()
-    if m.strip_h() == 0.0 || !(w > 0.0 && w <= 65536.0 && m.zoom > 0.0) { return 0 }
+    if m.strip_h() == 0.0 || !(w > 0.0 && w <= 65536.0 && m.zoom > 0.0) {
+        if out.len() >= 8 {
+            for i in 0..8 { out[i] = 0.0 }
+            out[4] = m.strip.fps
+            out[5] = m.picture_time()
+        }
+        return 8
+    }
     let n = std.f64.ceil(w / VIDEO_PICTURE_W).to_u64()
     if out.len() >= 8 + n {
         out[0] = m.timeline_x()

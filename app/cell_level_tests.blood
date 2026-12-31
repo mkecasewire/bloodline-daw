@@ -95,3 +95,19 @@ test "the points of a cell's line are painted, and its bend is drawn in pieces" 
     r.redraw()
     assert cell_line_text(r) == "4:0.5 8:1.5" && r.s.shell.core.fb.strokes.len() > strokes
 }
+
+priv fn cell_bend(r: Rig) -> f64 { if r.m.song.cell(row_id(r, 0), track_id(r, 0)) is .Some(c) && c.clip is .Some(x) { x.line[0].bend } else { 9.0 } }
+
+test "the handle in the middle of a cell's line bends it" {
+    let r = detailed(16.0)
+    r.press_button("Level line")
+    draw_on_cell(mut r, 0, (4.0, 1.0), (4.0, 0.5))
+    draw_on_cell(mut r, 0, (12.0, 0.5), (12.0, 1.5))
+    draw_on_cell(mut r, 0, (8.0, 1.0), (8.0, 0.7))
+    assert cell_line_text(r) == "4:0.5 12:1.5" && cell_bend(r) > 0.1
+    assert r.m.song.undo()
+    assert cell_bend(r) == 0.0
+    // A click on a straight line adds a point there.
+    draw_on_cell(mut r, 0, (8.0, 1.0), (8.0, 1.0))
+    assert cell_line_text(r) == "4:0.5 8:1 12:1.5"
+}
