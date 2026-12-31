@@ -175,6 +175,15 @@ test "a drag over other clips spares them and is one undo step" {
     }
 }
 
+test "undo takes back only what is tried, not the step before it" {
+    let s = Session.new()
+    assert s.add_track("Kept").is_some()
+    let before = s.save()
+    s.begin_trial()
+    assert s.add_track("Tried").is_some() && s.undo() && s.save() == before && !s.in_gesture()
+    assert s.undo() && s.project().tracks.is_empty()
+}
+
 test "edits in a gesture add up to one step, and undo closes it" {
     let s = fixture()
     let start = s.project().to_owned()
