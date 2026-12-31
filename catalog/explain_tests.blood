@@ -1,7 +1,7 @@
 namespace catalog
 
 // Kinds whose texts somebody still has to write. Take a kind out once it has them.
-priv const MAY_LACK_TEXTS: [u32; 7] = [BUS_GLUE, ADDITIVE, TRANSITIONS, PHASEBEND, REEDBOX, , ]
+priv const MAY_LACK_TEXTS: [u32; 7] = [BUS_GLUE, ADDITIVE, TRANSITIONS, PHASEBEND, REEDBOX, NOTE_RHYTHM, NOTE_FOLLOW_CHORDS]
 
 // Words that a beginner does not know. A text may use one only if another setting of the same kind has it in its name.
 priv const HARD_WORDS: [str; 38] = [
