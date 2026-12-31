@@ -18,11 +18,15 @@ pub enum DrumMsg {
     /// All layers of the chosen pad share the strengths evenly, or play by how loud their recordings are.
     Evenly
     ByLoudness
+    /// Moves the level, place or tuning of a layer, or takes it back to 0 with a step of 0.
+    Mix { layer: u32, which: u32, by: f64 }
+    EvenOut
+    Wide { on: bool }
 }
 
 /// The menu of a pad, and the pads to choose from after it.
 @derive(Copy, Eq)
-pub enum DrumMenu { Pad { pad: u32, x: f64, y: f64 }, Copy { pad: u32, x: f64, y: f64 }, Swap { pad: u32, x: f64, y: f64 } }
+pub enum DrumMenu { Pad { pad: u32, x: f64, y: f64 }, Copy { pad: u32, x: f64, y: f64 }, Swap { pad: u32, x: f64, y: f64 }, Layers }
 
 /// What of the panel is neither in the song nor in `Dock`.
 @derive(Copy)
@@ -82,6 +86,14 @@ fn Model.open_drums(m: Model) -> Option<(Dock, session.Device)> {
     let .Some(d) = m.dock else { return .None }
     let .Some(x) = m.song.device(d.device) else { return .None }
     if d.instrument && x.kind == catalog.DRUMS { .Some((d, x.to_owned())) } else { .None }
+}
+
+// The open drum synth, whose pads can only be played.
+fn Model.open_synth_pads(m: Model, msg: DrumMsg) -> Option<(Dock, session.Device)> {
+    if !(msg is .Hit { .. } | .Lift | .Tap { .. }) { return .None }
+    let .Some(d) = m.dock else { return .None }
+    let .Some(x) = m.song.device(d.device) else { return .None }
+    if d.instrument && x.kind == catalog.DRUM_SYNTH { .Some((d, x.to_owned())) } else { .None }
 }
 
 /// The width of what stands left of an instrument's settings: the pads of a drum machine, or the usual column.
@@ -200,7 +212,7 @@ pub fn Model.import_on_pad(mut m: Model, sample: u32, x: f64, y: f64) -> Option<
 
 /// Handles what a pad asks for.
 pub fn Model.on_drum(mut m: Model, msg: DrumMsg) {
-    let .Some((d, x)) = m.open_drums() else { return }
+    let .Some((d, x)) = (if m.open_drums() is .Some(open) { Option.Some(open) } else { m.open_synth_pads(msg) }) else { return }
     let done = match msg {
         .Hit { pad, velocity } => { m.strike(pad, velocity); m.drums.down = .Some(pad); true }
         .Lift => { if m.drums.down.is_some() { m.ask(SOUND_NOTE, -1.0) }; m.drums.down = .None; true }
@@ -212,6 +224,9 @@ pub fn Model.on_drum(mut m: Model, msg: DrumMsg) {
         .Blend { on } => { let _ = m.song.set_pad_borders(x.id, d.pad, session.pad_borders(x, d.pad), on); true }
         .Evenly => { let _ = m.song.set_pad_borders(x.id, d.pad, [], session.pad_blends(x, d.pad)); true }
         .ByLoudness => { m.layers_by_loudness(d, x); true }
+        .Mix { layer, which, by } => { m.mix_layer(x, d.pad, layer, which, by); true }
+        .EvenOut => { m.even_out(x, d.pad); true }
+        .Wide { on } => { let _ = m.song.set_wide_blend(x.id, d.pad, on); true }
     }
     // A frozen track says so itself.
     if !done && m.song.frozen_tracks(d.track).is_empty() { m.notice = "No room for a copy of this pad's automation." }
@@ -230,7 +245,7 @@ pub fn Model.move_border(mut m: Model, id: u32, pad: u32, layer: u32, by: i32) {
 }
 
 // How loud a recording is: the level of its loudest twentieth of a second, within the first four.
-priv fn Model.loudness_of_hit(m: Model, sample: u32) -> f64 {
+fn Model.loudness_of_hit(m: Model, sample: u32) -> f64 {
     let peaks = Vec.filled<session.Peak>(400, session.Peak { min: 0.0, max: 0.0 })
     if !m.song.peaks(sample, 0.0, 4.0, mut peaks) { return 0.0 }
     let most: f64 = 0.0
@@ -250,7 +265,8 @@ priv fn Model.layers_by_loudness(mut m: Model, d: Dock, x: session.Device) {
     let first = (d.pad * catalog.PAD_LAYERS).to_u64()
     if used < 2 { m.notice = "This pad has one layer. Choose more in Layers first."; return }
     if pad_setting(x, d.pad, 0) != catalog.PAD_SAMPLE.to_f64() { m.notice = "This pad plays a built-in drum. Choose recordings for its layers first."; return }
-    let found = [(m.loudness_of_hit(x.samples[first + k]), x.samples[first + k]) for k in 0..used.to_u64()]
+    let mixes = session.layer_mixes(x, d.pad)
+    let found = [(m.loudness_of_hit(x.samples[first + k]), x.samples[first + k], mixes[k]) for k in 0..used.to_u64()]
     if found.any({ y => y.0 <= 0.0 }) { m.notice = "Each layer in use needs a recording that is not silent."; return }
     found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     let top = found[found.len() - 1].0
@@ -269,7 +285,9 @@ priv fn Model.layers_by_loudness(mut m: Model, d: Dock, x: session.Device) {
     if !alike {
         for k in 0..found.len() {
             if x.samples[first + k] != found[k].1 { ok = ok && m.song.set_device_sample(x.id, (first + k).to_u32(), found[k].1) }
+            mixes[k] = found[k].2
         }
+        ok = ok && m.song.set_layer_mixes(x.id, d.pad, mixes)
     }
     if !ok { m.song.cancel(); return }
     m.song.commit()
@@ -315,7 +333,7 @@ pub fn Model.lit_keys(m: Model, track: u32) -> [bool; 128] {
 }
 
 // Lights what a track plays by itself or takes from another one.
-priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
+fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
     if m.live_track() == by.of {
         for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut lit, key.to_i32() + by.transpose) } }
     }
@@ -350,8 +368,9 @@ priv fn light_key(mut lit: [bool; 128], key: i32) {
 
 // The pads
 
-/// Where the field for the name of a pad is.
-priv fn pad_home(pad: u32) -> ui.Id {
+/// Where the field for the name of a pad is: on the panel, or on the face in the window.
+priv fn pad_home(m: Model, pad: u32) -> ui.Id {
+    if m.face.front { return ui.Id.root().child("root").child("place").index(HIT_PAD_PLACE + pad.to_u64()).child("pad").child("name") }
     ui.Id.root().child("root").child("page").child("effects").child("parts").child("chain").child("pads").child("row").index((pad / 4).to_u64()).child("pad$pad").child("name")
 }
 
@@ -448,7 +467,7 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
     let names = m.pad_names(x)
     match menu {
         .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (9 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
-            item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } })
+            item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(m, pad) } })
             item(mut v, "similar", "Find similar…", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: false } })
             item(mut v, "next", "Try the next one", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: true } })
             item(mut v, "copy", "Copy to another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } })
@@ -459,6 +478,7 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
             folder_kit_items(mut v, m, x.id, pad, DRUM_PAD_MENU_W)
             item(mut v, "tune", "Tune to the song…", DRUM_PAD_MENU_W, false, Msg.TuneDrums { msg: .Open { track: d.track } })
         }
+        .Layers => draw_layer_mix(mut v, m, d, x)
         .Copy { pad, x: left, y: top } => pad_chooser(mut v, m, "Copy ${names[pad.to_u64()]} to", names, pad, left, top, |to| DrumMsg.Copy { from: pad, to })
         .Swap { pad, x: left, y: top } => pad_chooser(mut v, m, "Swap ${names[pad.to_u64()]} with", names, pad, left, top, |to| DrumMsg.Swap { a: pad, b: to })
     }
@@ -484,12 +504,14 @@ pub fn pad_commands(m: Model) -> Vec<Command> {
     let .Some((d, x)) = m.open_drums() else { return [] }
     let .Pad { pad, x: left, y: top } = pad_menu_at(m, d.pad) else { return [] }
     [
-        Command { name: "Rename pad", msg: .Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } } },
+        Command { name: "Rename pad", msg: .Edit { what: .Pad { id: x.id, pad, home: pad_home(m, pad) } } },
         Command { name: "Find sounds like the pad…", msg: .Similar { msg: .Pad { pad, next: false } } },
         Command { name: "Try the next sound on the pad", msg: .Similar { msg: .Pad { pad, next: true } } },
         Command { name: "Copy to another pad…", msg: .Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } } },
         Command { name: "Swap with another pad…", msg: .Open { menu: .Drum { menu: .Swap { pad, x: left, y: top } } } },
         Command { name: "Clear pad", msg: .Drum { msg: .Clear { pad } } },
+        Command { name: "Level, pan and tune of the layers…", msg: .Open { menu: .Drum { menu: .Layers } } },
+        Command { name: "Even out the layers of the pad", msg: .Drum { msg: .EvenOut } },
         Command { name: "Level and pan of all pads", msg: .Instrument { msg: .Page { page: PAGE_MIXER.to_u64() } } },
     ]
 }
@@ -514,7 +536,13 @@ priv fn draw_drums(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                 }
             }
         }
-        if page == PAGE_LAYERS || drum_whole(m) { section(mut v, 2, "Layers and choke group", section_w(layers_place(m).1), h) { mut v => drum_layers(mut v, m, d, x) } }
+        if page == PAGE_LAYERS || drum_whole(m) { v.stack("side", ui.Box { w: px(section_w(layers_place(m).1)), h: px(h) }) { mut v =>
+            section(mut v, 2, "Layers and choke group", section_w(layers_place(m).1), h) { mut v => drum_layers(mut v, m, d, x) }
+            v.row("title", ui.Box { w: .Fill, h: px(SECTION_TITLE_H), justify: .End, pad: ui.Insets.xy(SECTION_PAD.to_f32(), 3.0) }) { mut v =>
+                button(mut v, "mix", "Levels…", .Plain, 62.0, 19.0, false, Msg.Open { menu: .Drum { menu: .Layers } })
+                teach(mut v, m, .LayerMix, 0, "Level, pan and tune of each layer")
+            }
+        } }
     }
 }
 
@@ -724,7 +752,7 @@ priv fn layer_borders(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device,
     }
     if blend {
         for k in 1..used.to_u64() {
-            let reach = catalog.blend_reach(row, used, k)
+            let reach = catalog.blend_reach(row, used, k, session.wide_blend(x, pad))
             let (a, b) = (strength_x(inside, row[k] - reach), strength_x(inside, row[k] + reach))
             for i in 0..std.f64.floor(b - a).to_u64() {
                 let part = i.to_f64() / (b - a)
@@ -787,18 +815,18 @@ priv fn pad_rail(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
     let number_y = h - 16.0
     let (from, long): (f64, f64) = if across { (4.0, w - 8.0) } else { (4.0, number_y - 10.0) }
     v.stack_at("slide", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
-        let bar = rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL))
+        let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
         if across {
             let y = 8.0
             block(mut v, from, y, long, 6.0, rgb(RULE))
             block(mut v, from + 1.0, y + 1.0, long - 2.0, 4.0, rgb(TROUGH))
-            block(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
+            moved_bar(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
             block(mut v, std.f64.clamp(std.f64.round(from + long * at) - 1.0, from, from + long - 3.0), y - 3.0, 3.0, 12.0, rgb(TEXT))
         } else {
             let left = std.f64.round(w / 2.0) - 3.0
             block(mut v, left, from, 6.0, long, rgb(RULE))
             block(mut v, left + 1.0, from + 1.0, 4.0, long - 2.0, rgb(TROUGH))
-            block(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
+            moved_bar(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
             block(mut v, left - 6.0, std.f64.clamp(std.f64.round(from + long * (1.0 - at)) - 2.0, from, from + long - 4.0), 18.0, 4.0, rgb(TEXT))
         }
         if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(m.prefs.notes, p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }

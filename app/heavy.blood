@@ -92,7 +92,7 @@ pub fn Model.measured_load(mut m: Model, values: [f32]) -> bool {
     m.heavy.load = values[0].to_f64()
     let times = [short_number(x.to_f64(), 1) for x in values[2..5] if x >= 0.0]
     let count = values[1]
-    m.heavy.gaps = if count < 0.0 { "Gap count unavailable in this browser" }
+    m.heavy.gaps = if count < 0.0 { "Gap count unavailable" }
         else if times.is_empty() { "Gaps: ${count.to_u32()}" }
         else { "Gaps: ${count.to_u32()}   Recent reports near ${std.text.join(times, ", ")} s" }
     m.stale = true

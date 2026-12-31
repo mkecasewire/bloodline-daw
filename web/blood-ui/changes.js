@@ -124,25 +124,28 @@ function pick(words, wanted, size) {
   return bytes(kept)
 }
 
-/** Remembers the frame before. */
+/** The places in a list of the items of the page, and of those that float above it. */
+function sorted(count, floats) {
+  const layers = [[], []]
+  for (let i = 0; i < count; i++) layers[floats(i) ? 1 : 0].push(i)
+  return layers
+}
+
+/** Remembers the frame before. The page and what floats above it have canvases of their own, so each is compared with itself:
+ * moving through an open menu leaves the page below it alone. Layer 0 is the page and 1 what floats above it. */
 export function createChanges() {
   let last = null
-  // Whether something that floats above the page changed.
-  let overlay = false
   let spare = new Uint32Array(0)
   return {
-    /** Whether what floats above the page has to be painted too. */
-    get overlay() { return overlay },
-    /** The next frame is painted whole. */
-    forget() { last = null },
+    /** The next frame is painted whole. The spare array goes too, or the next two frames would share it and seem equal. */
+    forget() { last = null; spare = new Uint32Array(0) },
     /**
-     * The rectangles in which `frame` differs from the frame before, in device pixels, or null to paint all of it.
-     * `key` names everything else that changes the picture.
+     * For each layer the rectangles in which `frame` differs from the frame before, in device pixels, or null to paint all of it.
+     * `keys` name for each layer everything else that changes its picture.
      */
-    next(frame, key, width, height, scale) {
+    next(frame, keys, width, height, scale) {
       const before = last
-      overlay = false
-      const { count } = frame
+      const { count, runs } = frame
       const size = count * WORDS
       // The frame lies in memory that the next step writes over, so it is copied, into the array of two frames ago.
       const quads = spare.length >= size ? spare : new Uint32Array(size * 2)
@@ -151,61 +154,58 @@ export function createChanges() {
       const { strokeCount = 0 } = frame
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
-      last = { key, count, quads, clips, strokeCount, strokes, runs: frame.runs }
-      if (!before) return null
-      spare = before.quads
-      if (before.key !== key || !sameList(before.clips, clips)) return null
-
-      const region = createRegion(width, height)
-      const quad = (words) => {
-        const floats = new Float32Array(words.buffer)
-        return (i) => {
-          if (reaches(words, i)) return false
-          overlay ||= (words[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY) !== 0
-          const r = i * WORDS + QUAD.rect / 4
-          return region.add(floats[r], floats[r + 1], floats[r + 2], floats[r + 3], scale)
+      last = {
+        keys, quads, clips, strokes, runs,
+        quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
+        strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
+        runsOf: sorted(runs.length, (i) => runs[i].overlay),
+      }
+      // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
+      spare = before?.quads ?? new Uint32Array(0)
+      if (!before) return [null, null]
+      if (!sameList(before.clips, clips)) return [null, null]
+      return [0, 1].map((layer) => {
+        if (before.keys[layer] !== keys[layer]) return null
+        const region = createRegion(width, height)
+        const quad = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => {
+            const i = items[at], r = i * WORDS + QUAD.rect / 4
+            return !reaches(words, i) && region.add(floats[r], floats[r + 1], floats[r + 2], floats[r + 3], scale)
+          }
         }
-      }
-      const sameQuad = sameWords(before.quads, quads, WORDS)
-      if (!compare(before.count, count, sameQuad, quad(before.quads), quad(quads))) return null
-      const stroke = (words) => {
-        const floats = new Float32Array(words.buffer)
-        return (i) => {
-          overlay ||= (words[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY) !== 0
-          return region.add(...strokeBox(floats, words, i), scale)
+        const stroke = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => region.add(...strokeBox(floats, words, items[at]), scale)
         }
-      }
-      const sameStroke = sameWords(before.strokes, strokes, STROKE_WORDS)
-      if (!compare(before.strokeCount, strokeCount, sameStroke, stroke(before.strokes), stroke(strokes))) return null
-      const run = (runs) => (i) => {
-        overlay ||= !!runs[i].overlay
-        return region.add(runs[i].x, runs[i].y, runs[i].w, runs[i].h, scale)
-      }
-      const sameText = (i, j) => sameRun(before.runs[i], frame.runs[j])
-      if (!compare(before.runs.length, frame.runs.length, sameText, run(before.runs), run(frame.runs))) return null
-      return region.rects
+        const run = (list, items) => (at) => {
+          const { x, y, w, h } = list[items[at]]
+          return region.add(x, y, w, h, scale)
+        }
+        const differ = (name, same, box) => {
+          const was = before[name + 'Of'][layer], is = last[name + 'Of'][layer]
+          return compare(was.length, is.length, (i, j) => same(was[i], is[j]), box(before[name], was), box(last[name], is))
+        }
+        return differ('quads', sameWords(before.quads, quads, WORDS), quad) &&
+          differ('strokes', sameWords(before.strokes, strokes, STROKE_WORDS), stroke) &&
+          differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : null
+      })
     },
-    /** The last frame with only the quads, strokes and text runs that touch `rect`. */
-    inside(frame, rect, scale) {
+    /** The last frame with only the quads, strokes and text runs of a layer that touch `rect`. */
+    inside(frame, layer, rect, scale) {
       const [left, top, right, bottom] = rect.map((v) => v / scale)
       const touches = (x, y, w, h) => x < right && y < bottom && x + w > left && y + h > top
-      const { quads, count, strokes, strokeCount } = last
+      const { quads, strokes, runs } = last
       const floats = new Float32Array(quads.buffer)
-      const some = []
-      for (let i = 0; i < count; i++) {
+      const some = last.quadsOf[layer].filter((i) => {
         const r = i * WORDS + QUAD.rect / 4
-        if (touches(floats[r], floats[r + 1], floats[r + 2], floats[r + 3]) || reaches(quads, i)) some.push(i)
-      }
+        return touches(floats[r], floats[r + 1], floats[r + 2], floats[r + 3]) || reaches(quads, i)
+      })
       const lines = new Float32Array(strokes.buffer)
-      const drawn = []
-      for (let i = 0; i < strokeCount; i++) {
-        const box = strokeBox(lines, strokes, i)
-        if (touches(box[0], box[1], box[2], box[3])) drawn.push(i)
-      }
-      const runs = frame.runs.filter((r) => touches(r.x, r.y, r.w, r.h))
+      const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
       return {
-        ...frame, runs, quads: pick(quads, some, WORDS), count: some.length,
-        strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
+        ...frame, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
+        quads: pick(quads, some, WORDS), count: some.length, strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
       }
     },
   }

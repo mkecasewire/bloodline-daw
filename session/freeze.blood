@@ -148,7 +148,7 @@ pub fn Session.stretches_first(s: Session, part: Part) -> bool {
 priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Device>) -> Project {
     let made = empty_project()
     made.bpm = p.bpm.clone()
-    made.beats_per_bar = p.beats_per_bar.clone()
+    made.beats_per_bar = p.beats_per_bar.from_start()
     made.tuning = p.tuning.clone()
     made.key = p.key
     made.chords = p.chords.clone()
@@ -175,6 +175,12 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let end = part_end(s.p, all)
     let made = alone(s.p, t, move clips, t.effects.clone())
     if part is .Track { .. } { made.tracks[0].layer = t.layer }
+    // The chords outside of a part would go on after its end.
+    if !(part is .Track { .. }) && strums_song(t) {
+        let first = first_beat(all)
+        for c in mut made.chords { let to = std.f64.min(c.end(), end); c.beat = std.f64.max(c.beat, first); c.length = to - c.beat }
+        made.chords.retain { c => c.length > TOUCH }
+    }
     let keys = key_song(s.p, t.id)
     if !keys.tracks.is_empty() {
         let ids = [x.id for x in keys.tracks]
@@ -391,7 +397,15 @@ pub fn Session.followed(s: Session, track: u32) -> Vec<u32> { followed(s.p, trac
 
 priv fn followed(p: Project, track: u32) -> Vec<u32> {
     // The level of the track itself, which may move with others, is not in its render.
-    if track_index(p, track) is .Some(i) { trail_of(p, track, device_keys(track_devices(p.tracks[i]))) } else { [] }
+    let .Some(i) = track_index(p, track) else { return [] }
+    let t: view Track = p.tracks[i]
+    let keys = device_keys(track_devices(t))
+    // A solo render still needs the kick times. Keep their source tracks in
+    // the silent key group, so changing or muting a kit also invalidates a freeze.
+    if t.effects.view_of().any({ d => d.on && d.kind == catalog.NOTE_BASSPLAYER && (d.params[catalog.BASS_STYLE.to_u64()] == 5.0 || t.lanes.view_of().any({ l => l.target == d.id && l.param == catalog.BASS_STYLE })) }) {
+        for kit in p.tracks { if !kit.mute && is_drum_track(kit) { keys.push(kit.id) } }
+    }
+    trail_of(p, track, keys)
 }
 
 // The tracks that the devices in use follow.
@@ -454,7 +468,7 @@ priv fn mark_song(p: Project, track: u32) -> Project {
 priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let made = empty_project()
     made.bpm = p.bpm.clone()
-    made.beats_per_bar = p.beats_per_bar.clone()
+    made.beats_per_bar = p.beats_per_bar.from_start()
     made.tuning = p.tuning.clone()
     if ids.is_empty() { return made }
     let song = p.clone()

@@ -99,14 +99,14 @@ priv fn key_code(key: ui.KeyIn) -> u32 {
 /// Why keys cannot be a shortcut, empty if they can.
 pub fn refused_keys(text: str) -> str {
     let .Some((key, mods)) = parse_keys(text) else { return "Bloodline cannot use that key." }
-    if key is .Tab | .Escape | .Enter { return "Tab, Enter and Escape move through the page, press and close. They stay as they are." }
+    if key is .Tab | .Escape | .Enter { return "Tab, Enter and Escape move between controls, press and close. They stay as they are." }
     if key is .Char { ch: 63285 } { return "The menu key opens menus. It stays as it is." }
-    if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "The browser keeps $text for its tabs and windows. A page never sees it." }
-    if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "The browser goes to another tab with $text." }
-    if mods.cmd && key is .PageUp | .PageDown { return "The browser goes to another tab with $text." }
-    if key is .F { n: 5 } || mods.cmd && key is .Char { ch: 'r' } { return "The browser reloads the page with $text." }
-    if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The browser or the computer uses $text." }
-    if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q closes some browsers." }
+    if mods.cmd && key is .Char { ch: 't' | 'n' | 'w' } { return "Bloodline reserves $text for windows." }
+    if mods.cmd && key is .Char { ch } && ch >= 48 && ch <= 57 { return "Bloodline reserves $text for navigation." }
+    if mods.cmd && key is .PageUp | .PageDown { return "Bloodline reserves $text for navigation." }
+    if key is .F { n: 5 } || mods.cmd && key is .Char { ch: 'r' } { return "Bloodline reserves $text for reloading." }
+    if key is .F { n: 11 | 12 } || key is .F { n: 4 } && mods.opt { return "The computer may use $text." }
+    if mods.cmd && key is .Char { ch: 'q' } { return "Ctrl+Q can close a program." }
     ""
 }
 
@@ -123,15 +123,18 @@ pub fn Model.keys_of(m: Model, c: Command) -> str {
     c.keys.clone()
 }
 
+/// A text for people, with the names of the keys as this computer has them: what the table calls Ctrl is Cmd on a Mac.
+pub fn Model.with_own_keys(m: Model, text: str) -> str { if m.prefs.system is .Mac { text.replace("Ctrl", "Cmd") } else { text.clone() } }
+
 /// What to write where the table's `keys` belong: the keys their command has now, or `other` if it has none.
 pub fn Model.key_or(m: Model, keys: str, other: str) -> str {
-    for (own, now) in m.shortcuts.now { if own == keys && !now.is_empty() { return now.clone() } }
-    other.clone()
+    for (own, now) in m.shortcuts.now { if own == keys && !now.is_empty() { return m.with_own_keys(now) } }
+    m.with_own_keys(other)
 }
 
 /// The keys that the command with a name has now, or nothing.
 pub fn Model.keys_named(m: Model, name: str) -> str {
-    for (own, keys) in m.shortcuts.named { if own == name { return keys.clone() } }
+    for (own, keys) in m.shortcuts.named { if own == name { return m.with_own_keys(keys) } }
     ""
 }
 
@@ -191,12 +194,13 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     for at in 0..m.shortcuts.bound.len() {
         let b: view Bound = m.shortcuts.bound[at]
         if b.reach is .Line { continue }
-        if b.lanes && m.launch.open || m.gives_way(b) { continue }
-        if b.lanes && m.mixer && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
+        let cell_mute = m.launch.open && b.name == "Mute clips, or let them sound again"
+        if b.lanes && m.launch.open && !cell_mute || m.gives_way(b) { continue }
+        if b.lanes && m.mixer && b.name != "To do: add a note here" && !(b.name == "Paste" && !m.desk.held.is_empty()) && (m.track.is_none() || !MIXER_TOO[0..].any({ x => x == b.name })) { continue }
         // While a name is typed, letters are letters and the view stays. Enter presses the control that has the focus.
         if m.edit.is_some() && b.key is .Char { .. } | .PageUp | .PageDown && !b.mods.cmd && !b.mods.opt { continue }
         if b.key is .Enter && !b.mods.shift && !noted { continue }
-        v.key(b.key, b.mods, Msg.Shortcut { at })
+        v.key(b.key, b.mods, if cell_mute { Msg.MuteClips } else { Msg.Shortcut { at } })
     }
     if m.edit.is_some() { return }
     if m.live_play.on {
@@ -212,6 +216,10 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
 pub fn Model.shortcut(mut m: Model, at: u64) -> Option<Msg> {
     if at >= m.shortcuts.bound.len() { return .None }
     let name = m.shortcuts.bound[at].name.clone()
+    if m.mixer && name == "To do: add a note here" {
+        m.notice = "Shift+Enter adds a note at a time in the arrangement. Press M to return there."
+        return .None
+    }
     if m.mixer && m.track is .Some(id) {
         match name {
             "Delete the selection" => return .Some(.DeleteTrack { id })
@@ -242,15 +250,15 @@ priv fn key_lines(m: Model) -> Vec<Command> {
     let out: Vec<Command> = []
     for c in move commands(m) {
         if c.msg is .ChooseTake { .. } { continue }
-        let text = std.text.lower("${c.name} ${m.keys_of(c)} ${c.words}")
+        let text = std.text.lower("${c.name} ${m.keys_of(c)} ${m.with_own_keys(m.keys_of(c))} ${c.words}")
         if words.all({ w => text.contains(w) }) { out.push(move c) }
     }
     out
 }
 
 pub fn Model.tell_keys(mut m: Model, text: str) {
-    m.shortcuts.note = text.clone()
-    m.say(text)
+    m.shortcuts.note = m.with_own_keys(text)
+    m.say(m.shortcuts.note)
 }
 
 /// Whether the page waits for a person to press the keys of a command.
@@ -368,7 +376,7 @@ pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
         if ix >= list.len() { break }
         let name = list[ix].name.clone()
         let changed = s.changed.view_of().any({ x => x.0 == name })
-        let keys = m.keys_of(list[ix])
+        let keys = m.with_own_keys(m.keys_of(list[ix]))
         let waits = s.waiting == .Some(name.clone())
         let pad = ui.Insets { left: LIST_X.to_f32(), top: (68.0 + KEY_ROW_H * i.to_f64()).to_f32(), right: 0.0, bottom: 0.0 }
         v.col_ix(ix, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.row("row", ui.Box { h: px(KEY_ROW_H), gap: 5.0, align: .Center }) { mut v =>
@@ -390,7 +398,7 @@ pub fn keys_page(mut v: ui.View<Msg>, m: Model, w: f64) {
     }
     placed(mut v, "answer", LIST_X, under + 24.0) { mut v => v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
         if s.clash is .Some(x) {
-            button(mut v, "take", "Use ${x.1} here instead", .On, 210.0, 24.0, false, Msg.Shortcuts { msg: .Take })
+            button(mut v, "take", "Use ${m.with_own_keys(x.1)} here instead", .On, 210.0, 24.0, false, Msg.Shortcuts { msg: .Take })
             button(mut v, "leave", "Leave it", .Plain, 74.0, 24.0, false, Msg.Shortcuts { msg: .Cancel })
         } else {
             button(mut v, "sets", "Start from the keys of…", .Plain, 156.0, 24.0, false, Msg.Shortcuts { msg: .Sets { msg: .Open } })

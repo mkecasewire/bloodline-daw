@@ -80,11 +80,56 @@ priv fn Weights.run(f: Weights, from: [f32], stride: u64, at: u64, n: u64, mut t
     let (kernel, apart, groups) = (f.shape.kernel, f.shape.apart, f.groups)
     let oldest = at - (kernel - 1) * apart
     let row = 4 * groups
-    for g in 0..groups {
+    // In a dense filter neighbouring groups read exactly the same inputs. Share each
+    // load and splat across eight outputs, without changing the order of either sum.
+    let paired = if n >= 4 && f.shape.groups == 1 { groups / 2 * 2 } else { 0u64 }
+    let bulk = n / 4 * 4
+    for pair in 0..paired / 2 {
+        let g = pair * 2
+        let inputs = f.shape.inputs
+        let span = inputs * kernel
+        let weights = f.w[g * span..(g + 2) * span]
+        let (low, high) = (f.add[g], f.add[g + 1])
+        for block in 0..bulk / 4 {
+            let t = block * 4
+            let (a, b, c, d) = (low, low, low, low)
+            let (e, h, j, m) = (high, high, high, high)
+            for k in 0..kernel {
+                let x0 = (oldest + t + k * apart) * stride
+                let x = from[x0..x0 + 3 * stride + inputs]
+                let u = weights[k * inputs..(k + 1) * inputs]
+                let v = weights[span + k * inputs..span + (k + 1) * inputs]
+                for i in 0..inputs {
+                    let p = std.simd.f32x4.splat(x[i])
+                    let q = std.simd.f32x4.splat(x[stride + i])
+                    let r = std.simd.f32x4.splat(x[2 * stride + i])
+                    let s = std.simd.f32x4.splat(x[3 * stride + i])
+                    a = a + u[i] * p
+                    b = b + u[i] * q
+                    c = c + u[i] * r
+                    d = d + u[i] * s
+                    e = e + v[i] * p
+                    h = h + v[i] * q
+                    j = j + v[i] * r
+                    m = m + v[i] * s
+                }
+            }
+            let pos = t * row + 4 * g
+            std.simd.f32x4.store_slice(a, mut to, pos)
+            std.simd.f32x4.store_slice(e, mut to, pos + 4)
+            std.simd.f32x4.store_slice(b, mut to, pos + row)
+            std.simd.f32x4.store_slice(h, mut to, pos + row + 4)
+            std.simd.f32x4.store_slice(c, mut to, pos + 2 * row)
+            std.simd.f32x4.store_slice(j, mut to, pos + 2 * row + 4)
+            std.simd.f32x4.store_slice(d, mut to, pos + 3 * row)
+            std.simd.f32x4.store_slice(m, mut to, pos + 3 * row + 4)
+        }
+    }
+    for g in (if bulk == n { paired } else { 0 })..groups {
         let (first, inputs, begin) = f.reach[g]
         let w = f.w[begin..begin + inputs * kernel]
         let add = f.add[g]
-        let t = 0u64
+        let t = if g < paired { bulk } else { 0u64 }
         // Four frames at a time, because each sum has to wait for itself.
         while t + 4 <= n {
             let (a, b, c, d) = (add, add, add, add)
@@ -293,7 +338,9 @@ priv fn Net.waves(mut net: Net, mut x: [f32], still: bool) {
         for layer in mut array.layers {
             layer.line.open(n)
             let at = layer.line.at
-            if layer.films[0].kind == 0 { for i in 0..n * stride { layer.line.data[at * stride + i] = net.a[i] } } else {
+            if layer.films[0].kind == 0 {
+                let _ = std.slice.copy_from(mut layer.line.data[at * stride..(at + n) * stride], net.a[0..n * stride])
+            } else {
                 // The way past the filter goes on without it.
                 for i in 0..n * stride { net.c[i] = net.a[i] }
                 layer.films[0].run(x, mut net.c)
@@ -304,6 +351,7 @@ priv fn Net.waves(mut net: Net, mut x: [f32], still: bool) {
             layer.films[1].run(x, mut net.b)
             layer.bend(x, mut net.b)
             layer.films[5].run(x, mut net.b)
+            // Without `next` a layer passes on only what it got, as in NeuralAmpModelerCore. The Python package that trains also adds `b` there.
             if !layer.next.is_empty() {
                 layer.next[0].run(net.b, 4 * layer.width, 0, n, mut net.c)
                 layer.films[6].run(x, mut net.c)
@@ -316,7 +364,8 @@ priv fn Net.waves(mut net: Net, mut x: [f32], still: bool) {
             }
             layer.line.at = at + n
         }
-        for i in 0..size { array.head.data[array.head.at * array.head.stride + i] = net.sum[i] }
+        let offset = array.head.at * array.head.stride
+        let _ = std.slice.copy_from(mut array.head.data[offset..offset + size], net.sum[0..size])
         if still { array.head.still() }
         array.leave.run(array.head.data, array.head.stride, array.head.at, n, mut net.b)
         array.head.at += n

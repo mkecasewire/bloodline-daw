@@ -9,6 +9,9 @@ import { arrive } from './late.js'
 let active = null
 // What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
 const asked = []
+// Parts of long recordings that are on their way, by the number of the question.
+const parts = new Map()
+let questions = 0
 // How many stems to make at once. The page says so again when the song starts or stops.
 let room = 1
 // Whether to leave time to the song that plays, and the workers that must know it too.
@@ -26,6 +29,14 @@ function ask(id) {
   return new Promise((resolve) => {
     asked.push({ id, resolve })
     globalThis.postMessage({ type: 'need', id })
+  })
+}
+
+/** Frames `from` to `from + count` of a long recording. */
+function askPart(id, from, count) {
+  return new Promise((resolve, reject) => {
+    parts.set(++questions, { resolve, reject })
+    globalThis.postMessage({ type: 'part', question: questions, id, from, count })
   })
 }
 
@@ -72,6 +83,13 @@ globalThis.onmessage = async ({ data }) => {
     if (at >= 0) asked.splice(at, 1)[0].resolve(data.sample)
     return
   }
+  if (data?.type === 'part') {
+    const { resolve, reject } = parts.get(data.question)
+    parts.delete(data.question)
+    if (data.error) reject(Error(data.error))
+    else resolve(data.sample)
+    return
+  }
   if (data?.type === 'room') {
     room = data.room
     return
@@ -93,7 +111,7 @@ globalThis.onmessage = async ({ data }) => {
       return
     }
     const { wasm, plan, samples, projectRate, settings, picture } = data
-    const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
+    const sampleMap = new Map(samples.map((s) => [s.id, s.channels ? { rate: s.rate, channels: s.channels } : { rate: s.rate, sides: s.sides, frames: s.frames, read: (from, count) => askPart(s.id, from, count) }]))
     const module = new WebAssembly.Module(wasm)
     if (data.trial) {
       const { start_s: start, end_s: end } = settings

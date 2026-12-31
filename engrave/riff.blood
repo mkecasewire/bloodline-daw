@@ -1,0 +1,217 @@
+/// Fingering a recorded phrase. A string is numbered from the highest down, zero means no string.
+namespace engrave
+
+/// One detected note in beats. A nonzero pin fixes its string when the rest of the phrase moves.
+@derive(Copy)
+pub struct RiffNote {
+    pub start: f64
+    pub length: f64
+    pub pitch: u8
+    pub velocity: u8 = 90
+    pub pin: u8 = 0
+    pub sign: u8 = 0
+}
+
+/// A fret relative to the capo and the hand position used to reach it.
+@derive(Copy)
+pub struct Fingering {
+    pub string: u8 = 0
+    pub fret: u8 = 0
+    pub position: u8 = 0
+    before: u8 = 0
+}
+
+@derive(Copy)
+priv struct Hand {
+    position: u8 = 0
+    cost: i64 = 0
+    until: [f64; 7] = [0.0; 7]
+    frets: [u8; 7] = [0; 7]
+}
+
+priv const MAX_PER_POS: u64 = 8
+priv const BEND_OPEN_PENALTY: i64 = 10_000_000
+priv const UNPLAYABLE_PENALTY: i64 = 1_000_000_000_000
+
+priv fn reachable(fret: u8, position: u8) -> bool { fret == 0 || (fret >= position && fret <= position + 4) }
+
+priv fn same_hand(a: Hand, b: Hand, count: u64) -> bool {
+    for i in 0..count {
+        if (a.until[i] - b.until[i]).abs() > 0.000001 || a.frets[i] != b.frets[i] { return false }
+    }
+    true
+}
+
+priv fn push_state(mut bucket: Vec<Hand>, mut picks: Vec<(Fingering, u64)>, hand: Hand, finger: Fingering, before: u64, count: u64) {
+    for i in 0..bucket.len() {
+        if same_hand(bucket[i], hand, count) {
+            if hand.cost < bucket[i].cost {
+                bucket[i] = hand
+                picks[i] = (finger, before)
+            }
+            return
+        }
+    }
+    let at = bucket.len()
+    if at == MAX_PER_POS && hand.cost >= bucket[at - 1].cost { return }
+    bucket.push(hand)
+    picks.push((finger, before))
+    let i = bucket.len() - 1
+    while i > 0 && bucket[i].cost < bucket[i - 1].cost {
+        let h = bucket[i]
+        bucket[i] = bucket[i - 1]
+        bucket[i - 1] = h
+        let p = picks[i]
+        picks[i] = picks[i - 1]
+        picks[i - 1] = p
+        i -= 1
+    }
+    if bucket.len() > MAX_PER_POS {
+        bucket.truncate(MAX_PER_POS)
+        picks.truncate(MAX_PER_POS)
+    }
+}
+
+/// Find the cheapest path through the twenty five-fret windows. Keep open strings available in every
+/// position, retain multiple string choices per position so overlapping pinned notes can refinger earlier
+/// ones, and prefer fretted strings when a note bends.
+pub fn finger_riff(notes: [RiffNote], open: [u8], capo: u8) -> Vec<Fingering> {
+    let out = Vec.filled(notes.len, Fingering {})
+    if open.len < 4 || open.len > 7 || capo > 11 || notes.is_empty() { return out }
+    let back: Vec<Vec<(Fingering, u64)>> = Vec.with_capacity(notes.len)
+    let hands: Vec<Hand> = [Hand { position: (p + 1).to_u8() } for p in 0..20u64]
+    for n in notes {
+        let next_hands: Vec<Hand> = []
+        let next_picks: Vec<(Fingering, u64)> = []
+        for p in 0..20u64 {
+            let position = p.to_u8() + 1
+            let bucket: Vec<Hand> = []
+            let picks: Vec<(Fingering, u64)> = []
+            for k in 0..hands.len() {
+                let prev = hands[k]
+                let move_cost = prev.cost + (prev.position.to_i64() - position.to_i64()).abs() * 100_000
+                if bucket.len() == MAX_PER_POS && move_cost >= bucket[MAX_PER_POS - 1].cost { continue }
+                let fits = true
+                let any = false
+                for i in 0..open.len {
+                    if prev.until[i] > n.start + 0.000001 {
+                        if !reachable(prev.frets[i], position) { fits = false; break }
+                    }
+                }
+                if !fits { continue }
+                for i in 0..open.len {
+                    if prev.until[i] > n.start + 0.000001 { continue }
+                    let number = (open.len - i).to_u8()
+                    if n.pin != 0 && n.pin != number { continue }
+                    if open[i] > n.pitch || n.pitch - open[i] < capo { continue }
+                    let f = n.pitch - open[i] - capo
+                    if f + capo > 24 || !reachable(f, position) { continue }
+                    any = true
+                    let note_cost = if n.sign == 1 && f == 0 { BEND_OPEN_PENALTY } else { f.to_i64() }
+                    let hand = Hand { position, cost: move_cost + note_cost, until: prev.until, frets: prev.frets }
+                    hand.until[i] = n.start + n.length
+                    hand.frets[i] = f
+                    let finger = Fingering { string: number, fret: f, position, before: 0 }
+                    push_state(mut bucket, mut picks, hand, finger, k, open.len)
+                }
+                if !any {
+                    let hand = Hand { position, cost: move_cost + UNPLAYABLE_PENALTY, until: prev.until, frets: prev.frets }
+                    let finger = Fingering { string: 0, fret: 0, position, before: 0 }
+                    push_state(mut bucket, mut picks, hand, finger, k, open.len)
+                }
+            }
+            next_hands.append_move(bucket)
+            next_picks.append_move(picks)
+        }
+        back.push(move next_picks)
+        hands = move next_hands
+    }
+    let best: u64 = 0
+    for i in 1..hands.len() { if hands[i].cost < hands[best].cost { best = i } }
+    for k in 0..notes.len {
+        let i = notes.len - 1 - k
+        let (finger, prev) = back[i][best]
+        out[i] = finger
+        best = prev
+    }
+    out
+}
+
+/// Try the next playable string and refinger the entire phrase without losing any more notes.
+pub fn move_fret(mut notes: [RiffNote], mut at: [Fingering], index: u64, open: [u8], capo: u8) -> bool {
+    if index >= notes.len || at.len != notes.len || open.len < 4 || open.len > 7 { return false }
+    let was = notes[index].pin
+    let missing: u64 = 0
+    for f in at { if f.string == 0 { missing += 1 } }
+    for step in 1..=open.len {
+        let number = ((at[index].string.to_u64() + step - 1) % open.len + 1).to_u8()
+        if number == at[index].string { break }
+        let base = open[open.len - number.to_u64()]
+        let pitch = notes[index].pitch
+        if pitch < base || pitch - base < capo || pitch - base > 24 { continue }
+        notes[index].pin = number
+        let next = finger_riff(notes, open, capo)
+        if next[index].string != number || next.count({ f => f.string == 0 }) > missing { continue }
+        for i in 0..at.len { at[i] = next[i] }
+        return true
+    }
+    notes[index].pin = was
+    false
+}
+
+/// A sustained upward bend, a slide or a quieter pull-off to a lower note on the same string.
+/// Flags a bend on an open string with "b?" when no fretted alternative is available.
+pub fn riff_sign(notes: [RiffNote], at: [Fingering], i: u64) -> str {
+    if notes[i].sign == 1 { return if at[i].fret > 0 { "b" } else { "b?" } }
+    if notes[i].sign == 2 { return "/" }
+    if notes[i].sign == 3 { return "\\" }
+    if i > 0 && at[i].string > 0 && at[i].string == at[i - 1].string {
+        let prev = notes[i - 1]
+        let gap = notes[i].start - (prev.start + prev.length)
+        if gap.abs() < 0.025 && prev.pitch > notes[i].pitch && prev.pitch - notes[i].pitch <= 4 &&
+            notes[i].velocity.to_f64() < 0.75 * prev.velocity.to_f64() { return "p" }
+    }
+    ""
+}
+
+/// Put the edited numbers on a copy of the written staff. Ties keep their string over bar lines.
+/// Keep the ordinary notes above a tab with missing pitches so nothing disappears in print.
+pub fn riff_staff(mut part: score.Part, notes: [RiffNote], at: [Fingering], open: [u8], capo: u8) -> bool {
+    if part.staves.len() != 1 || notes.len != at.len { return false }
+    let tab = part.staves[0].clone()
+    tab.tuning = [x + capo for x in open]
+    let index: u64 = 0
+    let last = [0u64; 128]
+    let missing = false
+    for measure in mut tab.measures {
+        measure.octaves = 0
+        let order: Vec<(u64, u64, u64)> = []
+        for v in 0..measure.voices.len() {
+            for j in 0..measure.voices[v].len() { order.push((measure.voices[v][j].at, v, j)) }
+        }
+        order.sort_by { a, b => a.0.cmp(b.0) }
+        for (_, v, j) in order {
+            let heads = std.mem.replace(mut measure.voices[v][j].heads, [])
+            for h in heads {
+                let k = h.pitch.to_u64()
+                if !h.tied_from {
+                    if index >= notes.len || notes[index].pitch != h.pitch { return false }
+                    last[k] = index
+                    index += 1
+                }
+                let i = last[k]
+                let f = at[i]
+                if f.string == 0 { missing = true; continue }
+                measure.voices[v][j].heads.push(score.Head { string: f.string, fret: f.fret, accidental: false, ..h })
+                if !h.tied_from {
+                    let sign = riff_sign(notes, at, i)
+                    if !sign.is_empty() { measure.voices[v][j].lyric = .Some(score.Lyric { text: sign, syllable: .Single }) }
+                }
+            }
+        }
+    }
+    if index != notes.len { return false }
+    if !missing { part.staves.clear() }
+    part.staves.push(move tab)
+    true
+}

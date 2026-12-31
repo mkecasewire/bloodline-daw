@@ -529,3 +529,48 @@ test('the notes that a recording of the synth plays end in time, and at once whe
   run.stop()
   assert.deepEqual(s.hanging(), [])
 })
+
+test('a playing style goes out before its note, also from the middle, and on a channel of its own', async () => {
+  // Long from 0 s and short from 1 s on, both as keys, and a controller and a program with them.
+  const notes = [0, 0.01, 24, 2, 0, 0.5, 60, 0.5, 0.995, 1.01, 26, 2, 1, 1.5, 60, 0.5, 2, 2.5, 62 + 3 * 1024, 0.5]
+  const moves = [{ what: 160, points: [0, 1, 0.995, 1, 0.995, 127] }, { what: 256, points: [0, 5] }]
+  const s = await studio([row({ notes, moves })]).open()
+  s.play(0)
+  s.run(2600)
+  const got = s.ports[0].got.map(({ data, at }) => [...data, Math.round(at)])
+  const first = got.filter(([what]) => (what & 0xf0) === 0x90)
+  assert.deepEqual(first.map(([what, pitch, , at]) => [what & 15, pitch, at - 1000]), [[0, 24, 0], [0, 60, 0], [0, 26, 995], [0, 60, 1000], [2, 62, 2000]])
+  const turned = got.filter(([what, number]) => what === 0xb0 && number === 32)
+  assert.deepEqual(turned.map(([, , value]) => value), [1, 127])
+  assert.ok(turned[1][3] > 1980 && turned[1][3] <= 1995)
+  assert.equal(got.filter(([what, program]) => what === 0xc0 && program === 4).length, 1)
+  assert.deepEqual(s.hanging(), [])
+  // From 1.8 s on, the short style holds.
+  s.stop()
+  s.run(300)
+  const from = s.time
+  s.play(1.8)
+  s.run(100)
+  assert.deepEqual(s.notes(0, from).slice(0, 2).map(([what, pitch]) => [what, pitch]), [['on', 26], ['off', 26]])
+})
+
+test('a style program waits for its first point time, sends on seek, and distinguishes 127 from 128', async () => {
+  const notes = [0, 0.5, 60, 0.5, 2, 0.5, 62, 0.5, 3, 0.5, 64, 0.5]
+  const moves = [{ what: 256, points: [1.995, 127, 2.995, 127, 2.995, 128] }]
+  const s = await studio([row({ notes, moves })]).open()
+  s.play(0)
+  s.run(500)
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] === 0xc0), [])
+  s.run(2700)
+  const programs = s.ports[0].got.filter(({ data }) => data[0] === 0xc0).map(({ data, at }) => [data[1], Math.round(at) - 1000])
+  assert.deepEqual(programs.map(([p]) => p), [126, 127])
+  assert.ok(programs[0][1] > 1970 && programs[0][1] <= 1995, `first: ${programs[0][1]}`)
+  assert.ok(programs[1][1] > 2970 && programs[1][1] <= 3000, `second: ${programs[1][1]}`)
+  s.stop()
+  s.run(100)
+  const from = s.ports[0].got.length
+  s.play(2.1)
+  s.run(100)
+  assert.deepEqual(s.ports[0].got.slice(from).filter(({ data }) => data[0] === 0xc0).map(({ data }) => data[1]), [126])
+})
+

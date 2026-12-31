@@ -1,0 +1,26 @@
+namespace app;
+
+test "wavetable face shows every setting and a position dial edits the song" {
+    let (w, h) = WAVETABLE_FACE
+    let r = table_rig(w, h)
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.redraw()
+    for i in 0..catalog.WT_COUNT {
+        let .Some(p) = catalog.param(catalog.WAVETABLE, i) else { assert false; return }
+        if i == catalog.WT_FILTER {
+            for name in ["Low pass", "Band pass", "High pass", "Notch"] { assert r.controls(name).len() == 1 }
+            continue
+        }
+        let all = r.controls(p.name)
+        assert all.len() == 1
+        let (x, y, cw, ch) = all[0]
+        assert x >= 0.0 && y >= 0.0 && cw > 0.0 && ch > 0.0 && x + cw <= w && y + ch <= h
+    }
+    let before = turned_to(r, catalog.WT_POSITION_A)
+    let (x, y, cw, ch) = r.control("Osc A position")
+    let centre = (x + cw / 2.0, y + ch / 2.0)
+    r.drag(0, centre, (centre.0, centre.1 - 32.0))
+    assert turned_to(r, catalog.WT_POSITION_A) > before
+    assert r.m.song.undo() && turned_to(r, catalog.WT_POSITION_A) == before
+}

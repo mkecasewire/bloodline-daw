@@ -111,7 +111,7 @@ fn Model.type_in_cells(mut m: Model, field: ClipField, text: str) -> bool {
     let typed = text.trim()
     if typed == shown || shown == DIFFERENT && typed.is_empty() { return true }
     let value = match field {
-        .Start => session.parse_position(text, m.bars())
+        .Start => session.parse_position(text, m.bars().from_start())
         .Length => session.parse_length(text, m.bars().change(0.0))
         _ => parse_sound(field, text)
     } ?? return false
@@ -198,8 +198,7 @@ fn Model.copy_block(mut m: Model) {
     if out.is_empty() { m.notice = "These cells are empty."; return }
     let corner = m.chosen_corner()
     m.launch.block = [(x.0 - corner.row, x.1 - corner.col, x.2) for x in out]
-    m.launch.copied = .Block
-    m.desk.held.clear()
+    m.hold_cell(.Block)
     m.notice = "Copied ${counted(out.len(), "cell")}."
 }
 

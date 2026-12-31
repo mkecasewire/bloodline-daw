@@ -2,8 +2,8 @@
 
 [First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
 
-The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
-drum loop on one track while the others follow the song. Click **Launch** at the top right or
+The [launcher](words.md#launcher) is a [grid](words.md#grid) of [loops](words.md#loop), recorded or written as notes, that you can start and stop while the song plays. Try a different
+drum loop on one [track](words.md#track) while the others follow the song. Click **Launch** at the top right or
 press **G** to open it, and again to go back. In a narrow window choose **Play and write › Clip launcher** in the project menu.
 
 ![Click Launch between Export and the piano button above the tracks.](launcher.png)
@@ -15,12 +15,12 @@ Each column is a track. Each row is a set of loops that belong together, such as
 Open **Finish and share › Set list…** from the project menu, or search for **Set list** with **Ctrl+K**.
 
 1. Choose a saved song and press **Add song**. Use **Up** and **Down** to put the songs in order. Add a note for each one. The list stays in this browser. **Remove** only takes a song off the list.
-2. Choose how each song comes in. **After the last sound** waits for the previous song and its effects to finish. **On the next beat** cuts across to the next song when you give the cue.
-3. To use a MIDI pad or a pedal, choose **Assign Next to a pad or pedal** and press it. Choose **Stage view**. The first song loads. The tempo and key come from the saved song.
-4. Press **Space**, your pad or your pedal to start. The view fills the window. It shows the song with its part, the bars left, the chord now and next, the words and the beat, and at the side the songs that come next. Before a song starts you see its name, tempo and key. Parts, chords and words show if the song has them, and their places stay the same in every song. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
+2. Choose how each song comes in. **After the last sound** waits for the previous song and its [effects](words.md#effect) to finish. **On the next beat** cuts across to the next song when you give the cue.
+3. To use a [MIDI](words.md#midi) pad or a pedal, choose **Assign Next to a pad or pedal** and press it. Choose **Stage view**. The first song loads. The [tempo](words.md#tempo) and key come from the saved song.
+4. Press **Space**, your pad or your pedal to start. The view fills the window. It shows the song with its part, the [bars](words.md#bar) left, the [chord](words.md#chord) now and next, the words and the [beat](words.md#beat), and at the side the songs that come next. Before a song starts you see its name, tempo and key. Parts, chords and words show if the song has them, and their places stay the same in every song. While a song plays, the next one loads. Press again to queue it. A cue given during loading waits until the song is ready.
 5. Use **Lock** to disable editing, closing and skipping during a show. You can still cue the next song. If a song fails to load, press **Retry** or **Skip**. The current song plays on. Use **Tab** and **Enter** for the buttons. Unlock before choosing **Stop and edit**.
 
-The stage plays each saved arrangement once. If you have only cells, capture your performance in the arrangement first. Freeze tracks with plugins, record hardware instruments or use a saved stereo mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
+The stage plays each saved [arrangement](words.md#arrangement) once. If you have only cells, capture your performance in the arrangement first. [Freeze](words.md#freeze) tracks with [plugins](words.md#plugin), record hardware instruments or use a saved [stereo](words.md#stereo) mix. Very large songs may need a stereo mix to fit in memory. The stage uses the songs and recordings in this browser. Open Bloodline once online to let it save the app for offline use.
 
 ## Read the song from across the room
 
@@ -39,12 +39,15 @@ there are some, the tempo and the beat. [Large view for the stage](app)
 
 - Drag a file from **Project audio** onto a cell, or drop one from your computer. Beside the
   cells, it gets a new track or row.
-- In the arrangement, right-click a clip and choose **Edit › Copy to launcher**. The copy goes to the
+- In the arrangement, right-click a [clip](words.md#clip) and choose **Edit › Copy to launcher**. The copy goes to the
   first free row of its track. **Edit › Copy linked to launcher** makes one that [changes together](arrangement.md) with the clip.
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
 - To bring a cell into the song, drag it onto the **Launch** button and on to a track. You can also
   right-click it and choose **Use elsewhere › Copy to the song**, which puts it at the start marker.
+- Copy one whole clip or cell with **Ctrl+C**, then switch views with **G**. Choose a cell or set the
+  start marker on the destination track and press **Ctrl+V**. Keep the original until you paste.
+- Press **Alt+M** to mute the selected cell or let it sound again.
 - Drag a cell by its name to move it. Hold **Ctrl** to copy it.
 
 Bloodline asks before it replaces a cell. **Undo** works here too.
@@ -54,20 +57,20 @@ so you only change what differs. **Edit › Duplicate row** in the menu of a cel
 
 ## Automate a cell
 
-Open **Details…** on a cell. Click the control name to step through volume, pan, built-in device settings and sends.
+Open **Details…** on a cell. Click the control name to step through volume, [pan](words.md#pan), built-in device settings and [sends](words.md#send).
 The arrow goes back. Draw points and curves as you would in the [song's automation lanes](automation.md).
 Click **With cell** to give the lane its own length of one, two, four, eight or sixteen beats. Click again after
 sixteen to follow the cell.
 
 For a live take, turn on **Write**, launch the cell and move a control. Release it before changing cells.
-The cell takes over only the controls it moves. Stop the cell or return to the song to hear the song's automation again.
+The cell takes over only the controls it moves. Stop the cell or return to the song to hear the song's [automation](words.md#automation) again.
 Copy a cell to the song or capture a performance to put its automation on the track. Copy a clip on that track back
 to the launcher to take the automation over its length with it.
 
 ## Write notes in a cell
 
 1. Double-click an empty cell on a track with an instrument. On any other track, right-click the
-   cell and choose **Edit › New notes**; the track gets a synth if it has no instrument.
+   cell and choose **Edit › New notes**; the track gets a [synth](words.md#synthesiser) if it has no instrument.
 2. The note editor opens below the grid. Draw notes as you do for a [clip in the song](notes.md).
    You can go on while the cell plays.
 3. A new cell lasts one bar. To make it longer, right-click it, choose **Details…** and then
@@ -88,7 +91,7 @@ into the song takes its line along.
 Right-click a cell of notes and point at **Notes**. The tools do what they do for a [clip in the song](notes.md), also while the cell plays:
 the change is heard at the latest when the cell comes round again, and nothing stops.
 
-- **Quantise**, **Vary a little**, **Strum**, **Chord**, **Octave up**, **Octave down**, **Reverse**, **Twice as fast** and **Twice as slow**
+- [**Quantise**](words.md#quantise), **Vary a little**, **Strum**, **Chord**, **Octave up**, **Octave down**, **Reverse**, **Twice as fast** and **Twice as slow**
   open the notes below the grid and show the result. Move its settings while you listen, then press **Apply**.
 - **Add a fill…** is there for a cell of drums. **Listen** puts the fill into the cell and launches it if it does not play yet. The fill comes at
   its place in the round, so for one in the last bar you wait until then.
@@ -105,7 +108,7 @@ Right-click a cell of audio and point at **Sound**. The tools are those of a [cl
 - A cell that plays goes on at the same place in the new sound, with a very short fade, and nothing stops. One **Undo** takes it back
   in the same way.
 - After **Remove silence at the ends** the cell is shorter. It finishes its round first.
-- **Effect…** keeps the length of the cell. What rings on after its end, such as a long reverb, is cut off.
+- **Effect…** keeps the length of the cell. What rings on after its end, such as a long [reverb](words.md#reverb), is cut off.
 
 The recording itself stays as it was, and so do other cells and clips that use it. For the other tools of a clip, copy the cell to the song,
 use them there, and choose **Edit › Copy to launcher**.
@@ -118,9 +121,9 @@ notes takes its feel.
 
 ## Plugins
 
-Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
+Cells play through the plugins of their track, instruments included. Bloodline prepares them
 ahead, so a cell launches without a wait. Until then it says **Not ready**: a recording plays without
-the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
+the plugins, and notes for a plugin instrument are silent. Changing a knob prepares the cells again.
 Prepared cells are kept in this browser and also play without the companion app.
 
 Plugins on groups, returns and the main track are heard with cells too, if the companion app runs. The sound then goes
@@ -138,8 +141,8 @@ cells play live while something is launched.
 
 A loop plays at its own speed until you double-click it and choose **Follow**. It then lasts the same
 number of beats at every tempo. **Clip tempo** is the tempo of its recording: Bloodline fills in the
-one it recognised, and you can type another or **off**. **Pitch** raises or lowers the loop by up to
-24 semitones and leaves its length alone.
+one it recognised, and you can type another or **off**. [**Pitch**](words.md#pitch) raises or lowers the loop by up to
+24 [semitones](words.md#semitone) and leaves its length alone.
 
 A clip dragged between the song and the launcher keeps both. After a change, Bloodline prepares the
 new sound. Until that is ready the loop stays on the beat but sounds higher or lower, and the bottom line
@@ -178,13 +181,17 @@ Moving the playhead returns every track to the song. An export contains the song
 ## Listen before the audience does
 
 Choose a **Second output** for your headphones in **Preferences: Audio**. It can be other channels of the same audio device,
-such as 3 and 4, or in Chrome and Edge another device. The metronome then plays only there.
+such as 3 and 4, or in Chrome and Edge another device. The [metronome](words.md#metronome) then plays only there.
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
-play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
-of the marked one end at once, so that nobody else hears them.
+**2nd out**. The top line and the large view for the stage say how many are marked.
+
+- Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
+  group go to your headphones through any returns they have to themselves.
+- If the audience also uses a return, only their sends go through it. You hear your group without that return's effects.
+- A track marked on its own plays without its sends. You can also mark a return. When a cell that is not marked takes over
+  on the same track, the notes and echoes of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
@@ -216,10 +223,12 @@ including one across a gap.
    too. All armed tracks record into this row, sound and notes together. The other loops go on.
 3. Press it again. It becomes a square while you record. The recording ends on the bar and goes on as a loop without a gap.
 
+- Two people can record at once: give each keyboard [a track of its own](playing.md) and arm both. Each fills a cell in the row, and
+  all cells begin together and have the same length.
 - For a loop of 1, 2, 4 or 8 bars, choose that under **Length of a recording in the launcher** in the Recording panel. It then ends by itself.
-- If the song is stopped, the first recording starts it, after the count-in you chose.
+- If the song is stopped, the first recording starts it, after the [count-in](words.md#count-in) you chose.
 - Press too late, just before a bar, and one more bar is recorded.
-- The delay of your input is taken out, as in a [recording in the song](recording.md).
+- The [delay](words.md#latency) of your input is taken out, as in a [recording in the song](recording.md).
 - If a cell of the row is taken, sound goes to the next free cell below. Notes are **added** to a cell that has some: play as many
   rounds as you like, and press again to stop. **Ctrl+Z** meanwhile takes back what you added. In the menu of the cell, choose **Record more notes**.
 - **Esc** or a second press before it begins takes the recording back. **Ctrl+Z** takes back a finished one, all its tracks at once.
@@ -291,7 +300,7 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+Bloodline prepares cells with plugins at the tempo of the row and at changes in the song. The plugin receives that tempo too.
 While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
 Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 
@@ -300,9 +309,9 @@ four tempos in a song, recorded loops sound a little higher or lower at some of 
 
 ## Fade between two sides
 
-Put some tracks on side **A** and others on side **B**, and one wide fader takes you from one to the other.
+Put some tracks on side **A** and others on side **B**, and one wide [fader](words.md#fader) takes you from one to the other.
 
-1. Click **AB** below a track, in the launcher or in the mixer. It becomes **A**, then **B**, then **AB** again for neither. Groups and
+1. Click **AB** below a track, in the launcher or in the [mixer](words.md#mixer). It becomes **A**, then **B**, then **AB** again for neither. Groups and
    returns have the button in the mixer. For a narrow strip there, right-click it and choose **Send and delay › Crossfader side A** or
    **B**.
 2. As soon as a track is on a side, the **Crossfader** lies below the tracks. Drag it, or click it and press the arrow keys. A
@@ -359,7 +368,7 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
    fit into the grid, nothing moves and the bottom line says why. Bloodline asks before it replaces other cells.
 3. Press **Enter**, or right-click one of them and choose **Details…**. There you set the start, the length, how they start and what
    follows, the colour, and for recordings the volume, the tempo and stretching. What you change there changes all of them.
-4. To change the key, choose the number of semitones beside **Transpose** and press the button. Drums and other sounds without a pitch
+4. To change the key, choose the number of semitones beside [**Transpose**](words.md#transpose) and press the button. Drums and other sounds without a pitch
    stay as they are if there is something else among the cells. Recordings that stretch like **Tape** keep their pitch.
 
 A box in **Details…** shows **different** while the cells differ. Type a start, a length or a tempo, and it holds for all of them. If one

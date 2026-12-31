@@ -1,0 +1,426 @@
+/// The panel of Patchwork. Boxes stand in a picture with a socket on the right for what they give and up to three on the left for
+/// what they take. A cable is drawn from one to the other; the chosen box has its knobs and cables beside the picture.
+namespace app;
+
+priv const PATCH_CELL_W: f64 = 88.0
+priv const PATCH_BOX_W: f64 = 70.0
+priv const PATCH_EDGE: f64 = 9.0
+priv const PATCH_PICTURE_W: f64 = 2.0 * PATCH_EDGE + 7.0 * PATCH_CELL_W + PATCH_BOX_W
+priv const PATCH_GAP: f64 = 12.0
+// The row of the key, its strength, the wheel and the pressure, below the boxes.
+priv const PATCH_KEY_W: f64 = 84.0
+priv const PATCH_KEY_H: f64 = 17.0
+priv const PATCH_TAKE_W: f64 = 92.0
+priv const PATCH_START_W: f64 = 316.0
+// The sockets on the left are numbered from here, three for each box. Those that give have the numbers of `catalog.PATCH_FROM`.
+priv const PATCH_TAKES: u32 = 32
+
+priv fn patchwork_sections() -> Vec<(str, f64)> {
+    [("Boxes and cables", section_w(PATCH_PICTURE_W)), ("The chosen box", section_w(4.0 * NEWER_KNOB_W)), ("Cables into it", section_w(3.0 * PATCH_TAKE_W)), ("Start from", section_w(PATCH_START_W)), ("The whole patch", section_w(3.0 * NEWER_KNOB_W))]
+}
+
+priv fn patchwork_section(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, i: u64) {
+    let w = NEWER_KNOB_W
+    let b = patch_chosen(d)
+    let kind = box_kind(x, b)
+    match i {
+        0 => draw_patch(mut v, m, x, b)
+        // Each box has fields of its own, so typing in one ends when another is chosen.
+        1 => v.col_at("box", b.to_u64(), ui.Box {}) { mut v =>
+            v.row("first", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.box_setting(b, 0), "Box ${b + 1}", i, 0.0, w + 12.0)
+                for k in 0..3u32 { patch_knob(mut v, m, x, b, k, w - 4.0) }
+            }
+            v.row("second", ui.Box { h: px(KNOB_H), pad: ui.Insets { left: (w + 12.0).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for k in 3..catalog.PATCH_KNOBS { patch_knob(mut v, m, x, b, k, w - 4.0) }
+            }
+        }
+        2 => v.row_at("cables", b.to_u64(), ui.Box {}) { mut v =>
+            if box_takes(kind) == 0 { write(mut v, if kind == catalog.BOX_EMPTY { "Choose a kind for this box first." } else { "Nothing goes into this box." }, 0.0, 4.0, 3.0 * PATCH_TAKE_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+            for k in 0..box_takes(kind) { v.col_at("cable", k.to_u64(), ui.Box { w: px(PATCH_TAKE_W) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.box_setting(b, catalog.PATCH_FROM + k), catalog.box_inputs(kind)[k.to_u64()], i, k.to_f64() * PATCH_TAKE_W, PATCH_TAKE_W)
+                knob(mut v, m, x, catalog.box_setting(b, catalog.PATCH_AMOUNT + k), "Amount", PATCH_TAKE_W)
+            } }
+        }
+        3 => draw_patch_starts(mut v, m, x)
+        _ => {
+            v.row("output", ui.Box { h: px(KNOB_H) }) { mut v =>
+                knob(mut v, m, x, catalog.PATCH_LEVEL, "Level", w)
+                knob(mut v, m, x, catalog.PATCH_VELOCITY, "Velocity", w)
+                newer_named_list(mut v, m, x, catalog.PATCH_PRESSURE, "Pressure", i, 2.0 * w, w)
+            }
+            knob_row(mut v, m, x, [(catalog.PATCH_ATTACK, "Attack"), (catalog.PATCH_RELEASE, "Release")], w)
+        }
+    }
+}
+
+fn patch_chosen(d: Dock) -> u32 { std.num.min(d.pad, catalog.PATCH_COUNT - 1) }
+
+fn box_kind(x: session.Device, b: u32) -> u32 { x.params[catalog.box_setting(b, 0).to_u64()].to_u32() }
+
+// How many sockets a kind of box has on the left.
+fn box_takes(kind: u32) -> u32 {
+    let n = 0u32
+    for name in catalog.box_inputs(kind) { if !name.is_empty() { n += 1 } }
+    n
+}
+
+priv fn patch_knob(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, k: u32, w: f64) {
+    if catalog.box_knob(box_kind(x, b), k) is .Some(one) { knob(mut v, m, x, catalog.box_setting(b, k + 1), one.name, w) }
+}
+
+/// The eight patches, and what to try with the one that is there now.
+priv fn draw_patch_starts(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = patch_lesson(x.params)
+    v.col("starts", ui.Box { w: px(PATCH_START_W), gap: 3.0 }) { mut v =>
+        for row in 0..catalog.PATCH_LESSONS / 2 { v.row_at("row", row.to_u64(), ui.Box { h: px(CHOICE_H), gap: 4.0 }) { mut v =>
+            for i in row * 2..row * 2 + 2 { v.stack_at("start", i.to_u64(), ui.Box { w: px((PATCH_START_W - 4.0) / 2.0), h: px(CHOICE_H) }) { mut v =>
+                let name = if catalog.preset(catalog.PATCHWORK, i) is .Some(p) { p.name } else { "" }
+                let on = now == .Some(i)
+                button(mut v, "press", name, if on { .On } else { .Plain }, (PATCH_START_W - 4.0) / 2.0, CHOICE_H, false, Msg.Instrument { msg: .Sound { index: i } })
+                teach(mut v, m, .PatchStart, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.PATCH_HINTS[i.to_u64()])
+            } }
+        } }
+        let lines = in_lines(if now is .Some(i) { catalog.PATCH_HINTS[i.to_u64()].clone() } else { "Press one of these to see how a patch works. It takes the place of the boxes you have; Undo brings them back." }, PATCH_START_W)
+        v.stack("hint", ui.Box { w: px(PATCH_START_W), h: px(42.0) }) { mut v => for i in 0..lines.len() { write(mut v, lines[i], 0.0, 1.0 + 13.0 * i.to_f64(), PATCH_START_W, 13.0, TEXT, ui.Font.sized(11.0, 0)) } }
+    }
+}
+
+// The first patch with the same kinds of boxes, whatever has been turned since.
+priv fn patch_lesson(p: [f64]) -> Option<u32> {
+    for i in 0..catalog.PATCH_LESSONS {
+        let .Some(sound) = catalog.preset(catalog.PATCHWORK, i) else { continue }
+        let same = true
+        for b in 0..catalog.PATCH_COUNT { let at = catalog.box_setting(b, 0).to_u64(); if sound.values[at] != p[at] { same = false } }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+// The picture
+
+fn Model.patch_box_h(m: Model) -> f64 { std.f64.clamp(std.f64.floor((m.section_room() - PATCH_KEY_H - PATCH_GAP * 2.0 - 4.0) / 2.0), 40.0, 90.0) }
+
+fn Model.patch_box_at(m: Model, b: u32) -> (f64, f64) { (PATCH_EDGE + (b % 8).to_f64() * PATCH_CELL_W, 2.0 + (b / 8).to_f64() * (m.patch_box_h() + PATCH_GAP)) }
+
+// The middle of a socket in the picture.
+fn Model.patch_socket(m: Model, socket: u32) -> (f64, f64) {
+    let h = m.patch_box_h()
+    if socket >= PATCH_TAKES {
+        let (x, y) = m.patch_box_at((socket - PATCH_TAKES) / 3)
+        return (x, y + std.f64.round(h * ((socket - PATCH_TAKES) % 3 + 1).to_f64() / 4.0))
+    }
+    if socket > catalog.PATCH_COUNT { return (PATCH_EDGE + (socket - catalog.PATCH_COUNT - 1).to_f64() * (PATCH_KEY_W + 20.0) + PATCH_KEY_W, 2.0 + 2.0 * (h + PATCH_GAP) + PATCH_KEY_H / 2.0) }
+    let (x, y) = m.patch_box_at(socket - 1)
+    (x + PATCH_BOX_W, y + std.f64.round(h / 2.0))
+}
+
+// The box under a point or a little beside it.
+fn Model.patch_box_under(m: Model, x: session.Device, at: (f64, f64)) -> Option<u32> {
+    for b in 0..catalog.PATCH_COUNT {
+        let (left, top) = m.patch_box_at(b)
+        if box_kind(x, b) != catalog.BOX_EMPTY && at.0 >= left - PATCH_EDGE && at.0 < left + PATCH_BOX_W + PATCH_EDGE && at.1 >= top - 5.0 && at.1 < top + m.patch_box_h() + 5.0 { return .Some(b) }
+    }
+    .None
+}
+
+// Where a cable goes when it is let go at a point: the nearest socket on the left of the box there.
+fn Model.patch_take_under(m: Model, x: session.Device, at: (f64, f64)) -> Option<u32> {
+    let b = m.patch_box_under(x, at)?
+    let best: Option<u32> = .None
+    for k in 0..box_takes(box_kind(x, b)) {
+        let s = PATCH_TAKES + b * 3 + k
+        let nearer = if best is .Some(old) { std.f64.abs(m.patch_socket(s).1 - at.1) < std.f64.abs(m.patch_socket(old).1 - at.1) } else { true }
+        if nearer { best = .Some(s) }
+    }
+    best
+}
+
+// What gives something at a point: a box, or one of the four below them.
+fn Model.patch_give_under(m: Model, x: session.Device, at: (f64, f64)) -> Option<u32> {
+    if m.patch_box_under(x, at) is .Some(b) { return if box_kind(x, b) == catalog.BOX_OUTPUT { .None } else { .Some(b + 1) } }
+    for s in catalog.PATCH_COUNT + 1..catalog.PATCH_COUNT + 5 {
+        let (right, y) = m.patch_socket(s)
+        if at.0 > right - PATCH_KEY_W && at.0 < right + PATCH_EDGE && std.f64.abs(at.1 - y) < PATCH_KEY_H { return .Some(s) }
+    }
+    .None
+}
+
+// The setting that says where the cable into a socket on the left comes from.
+priv fn cable_setting(socket: u32) -> u32 { catalog.box_setting((socket - PATCH_TAKES) / 3, catalog.PATCH_FROM + (socket - PATCH_TAKES) % 3) }
+
+// Whether a cable leaves here.
+fn patch_gives(x: session.Device, socket: u32) -> bool {
+    for b in 0..catalog.PATCH_COUNT { for k in 0..box_takes(box_kind(x, b)) { if x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()] == socket.to_f64() { return true } } }
+    false
+}
+
+// Where the pointer is in the picture, from the place of the socket that was pressed.
+fn Model.patch_point(m: Model, socket: u32, t: Touch) -> (f64, f64) {
+    let (x, y) = m.patch_socket(socket)
+    (t.x - t.left + x - 7.0, t.y - t.top + y - 7.0)
+}
+
+/// Draws a cable from a socket, or takes the cable of a socket on the left by its end. Without a place to go it is pulled out. The
+/// song is as it was at the press.
+pub fn Model.drag_cable(mut m: Model, id: u32, socket: u32, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = found.to_owned()
+    let at = m.patch_point(socket, t)
+    if socket < PATCH_TAKES {
+        if m.patch_take_under(x, at) is .Some(to) { let _ = m.song.set_device_param(id, cable_setting(to), socket.to_f64()) }
+        return
+    }
+    let from = x.params[cable_setting(socket).to_u64()]
+    if from == 0.0 {
+        // Backwards, from what takes to what gives.
+        if m.patch_give_under(x, at) is .Some(give) { let _ = m.song.set_device_param(id, cable_setting(socket), give.to_f64()) }
+        return
+    }
+    let to = m.patch_take_under(x, at)
+    if to == .Some(socket) { return }
+    let _ = m.song.set_device_param(id, cable_setting(socket), 0.0)
+    if to is .Some(s) {
+        let amount = catalog.PATCH_AMOUNT - catalog.PATCH_FROM
+        let _ = m.song.set_device_param(id, cable_setting(s), from)
+        let _ = m.song.set_device_param(id, cable_setting(s) + amount, x.params[(cable_setting(socket) + amount).to_u64()])
+    }
+}
+
+/// Chooses the box of a socket that was clicked.
+pub fn Model.click_socket(mut m: Model, socket: u32) {
+    let b = if socket >= PATCH_TAKES { (socket - PATCH_TAKES) / 3 } else { socket - 1 }
+    if b < catalog.PATCH_COUNT { select_pad(mut m, b) }
+}
+
+/// What a socket is, and what to do with it.
+pub fn Model.socket_hint(m: Model, id: u32, socket: u32) -> str {
+    let .Some(x) = m.song.device(id) else { return "" }
+    if socket < PATCH_TAKES { return "${patch_source(x.params, socket)} gives here. Drag to the left side of a box to draw a cable." }
+    let b = (socket - PATCH_TAKES) / 3
+    let name = catalog.box_inputs(x.params[catalog.box_setting(b, 0).to_u64()].to_u32())[((socket - PATCH_TAKES) % 3).to_u64()].clone()
+    let from = x.params[cable_setting(socket).to_u64()].to_u32()
+    if from == 0 { "$name of box ${b + 1}. Drag a cable here from the right side of a box." } else { "$name of box ${b + 1}, from ${patch_source(x.params, from)}. Drag it to another box, or beside the boxes to pull it out." }
+}
+
+// A cable hangs from what gives, so it leaves to the right and arrives from the left.
+priv fn hang(mut c: ui.canvas.Ctx, a: (f64, f64), b: (f64, f64), ink: u32) {
+    let pull = std.f64.clamp(std.f64.abs(b.0 - a.0) / 2.0, 18.0, 90.0)
+    let points: Vec<(f64, f64)> = []
+    for i in 0..17u64 {
+        let t = i.to_f64() / 16.0
+        let s = 1.0 - t
+        let (near, far) = (s * s * (s + 3.0 * t), t * t * (t + 3.0 * s))
+        points.push((near * a.0 + far * b.0 + 3.0 * s * t * (s - t) * pull, near * a.1 + far * b.1))
+    }
+    join(mut c, points, ink)
+}
+
+priv fn draw_patch(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32) {
+    let h = m.patch_box_h()
+    let tall = 2.0 * (h + PATCH_GAP) + PATCH_KEY_H + 4.0
+    // Cables of the chosen box lie over the boxes, the others behind them.
+    let (behind, over): (Vec<((f64, f64), (f64, f64))>, Vec<((f64, f64), (f64, f64))>) = ([], [])
+    for b in 0..catalog.PATCH_COUNT { for k in 0..box_takes(box_kind(x, b)) {
+        let s = PATCH_TAKES + b * 3 + k
+        let from = x.params[cable_setting(s).to_u64()].to_u32()
+        if from == 0 || from <= catalog.PATCH_COUNT && box_kind(x, from - 1) == catalog.BOX_EMPTY { continue }
+        let line = (m.patch_socket(from), m.patch_socket(s))
+        if b == chosen || from == chosen + 1 { over.push(line) } else { behind.push(line) }
+    } }
+    if m.drag is .Some(d) && d.moved && d.grab is .Cable { id, socket, from } && id == x.id {
+        let at = m.patch_point(socket, d.at)
+        // The end that is not held stays where it is.
+        let give = if socket < PATCH_TAKES { socket } else { from }
+        if give == 0 { if m.patch_give_under(x, at).is_none() { over.push((at, m.patch_socket(socket))) } }
+        else if m.patch_take_under(x, at).is_none() { over.push((m.patch_socket(give), at)) }
+    }
+    let size = ui.Size { w: PATCH_PICTURE_W.to_f32(), h: tall.to_f32() }
+    v.stack("patch", ui.Box { w: px(PATCH_PICTURE_W), h: px(tall) }) { mut v =>
+        v.canvas_static("behind", size, |mut c| { for (a, b) in behind { hang(mut c, a, b, if x.on { FILL } else { RULE }) } })
+        v.stack("faces", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for b in 0..catalog.PATCH_COUNT { paint_patch_box(mut v, m.patch_box_at(b), h, box_kind(x, b) == catalog.BOX_EMPTY, b == chosen) }
+            for s in catalog.PATCH_COUNT + 1..catalog.PATCH_COUNT + 5 { let (right, y) = m.patch_socket(s); block(mut v, right - PATCH_KEY_W, y - PATCH_KEY_H / 2.0, PATCH_KEY_W, PATCH_KEY_H, rgb(BUTTON)) }
+            for s in catalog.PATCH_COUNT + 1..catalog.PATCH_COUNT + 5 { let (right, y) = m.patch_socket(s); write(mut v, patch_source(x.params, s), right - PATCH_KEY_W + 6.0, y - 7.0, PATCH_KEY_W - 16.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        }
+        v.canvas_static("over", size, |mut c| { for (a, b) in over { hang(mut c, a, b, if x.on { LINK } else { RULE }) } })
+        v.stack("names", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for b in 0..catalog.PATCH_COUNT { name_box(mut v, m, x, b, h, b == chosen) }
+        }
+        for b in 0..catalog.PATCH_COUNT { press_box(mut v, m, x, b, h, b == chosen) }
+        for s in 1..catalog.PATCH_COUNT + 5 { if s > catalog.PATCH_COUNT || !(box_kind(x, s - 1) == catalog.BOX_EMPTY || box_kind(x, s - 1) == catalog.BOX_OUTPUT) { draw_socket(mut v, m, x, s, patch_gives(x, s)) } }
+        for b in 0..catalog.PATCH_COUNT { for k in 0..box_takes(box_kind(x, b)) { let s = PATCH_TAKES + b * 3 + k; draw_socket(mut v, m, x, s, x.params[cable_setting(s).to_u64()] != 0.0) } }
+    }
+}
+
+priv fn paint_patch_box(mut v: ui.View<Msg>, at: (f64, f64), h: f64, empty: bool, on: bool) {
+    let (edge, face) = if on { (ON_EDGE, ON) } else if empty { (RULE, PANEL) } else { (BUTTON_EDGE, FIELD) }
+    block(mut v, at.0, at.1, PATCH_BOX_W, h, rgb(edge))
+    block(mut v, at.0 + 1.0, at.1 + 1.0, PATCH_BOX_W - 2.0, h - 2.0, rgb(face))
+}
+
+// The number and the kind, and the first knob where there is room.
+priv fn name_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, h: f64, on: bool) {
+    let (left, top) = m.patch_box_at(b)
+    let kind = box_kind(x, b)
+    let ink = if on { CHALK } else { TEXT }
+    write(mut v, "${b + 1}", left + 7.0, top + 2.0, 20.0, 14.0, if on { CHALK } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+    if kind == catalog.BOX_EMPTY { return }
+    write(mut v, catalog.BOX_KINDS[kind.to_u64()], left + 7.0, top + 16.0, PATCH_BOX_W - 9.0, 14.0, ink, ui.Font.sized(11.0, 0))
+    let index = catalog.box_setting(b, 1)
+    if h >= 48.0 && patch_text(m.prefs.notes, x, index, m.value_now(x, index)) is .Some(text) { write(mut v, text, left + 7.0, top + 31.0, PATCH_BOX_W - 13.0, 14.0, ink, ui.Font.sized(11.0, 0)) }
+}
+
+// A clicked box has the keyboard, so that Delete takes the box and not the track.
+fn patch_box_id(b: u32) -> ui.Id {
+    let picture = ui.Id.root().child("root").child("page").child("effects").child("parts").child("editor").child("body").child("section").index(0).child("inside").child("patch")
+    picture.child("box").index(b.to_u64()).child("press")
+}
+
+priv fn press_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, h: f64, on: bool) {
+    let (left, top) = m.patch_box_at(b)
+    placed_at(mut v, "box", b.to_u64(), left, top) { mut v =>
+        let style = invisible(mut v)
+        v.button_box("press", "Box ${b + 1}", px(PATCH_BOX_W), px(h), style, Msg.Instrument { msg: .Pad { pad: b } })
+        teach(mut v, m, .PatchBox, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.BOX_KINDS[box_kind(x, b).to_u64()])
+        if box_kind(x, b) != catalog.BOX_EMPTY { for key in [ui.KeyIn.Delete, .Backspace] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Set { index: catalog.box_setting(b, 0), value: 0.0 } }) } }
+    }
+}
+
+// The lists of the section beside the picture do the same for the keyboard.
+priv fn draw_socket(mut v: ui.View<Msg>, m: Model, x: session.Device, socket: u32, full: bool) {
+    let (left, top) = m.patch_socket(socket)
+    let id = x.id
+    let from = if socket < PATCH_TAKES { 0 } else { x.params[cable_setting(socket).to_u64()].to_u32() }
+    placed_at(mut v, "socket", socket.to_u64(), left - 7.0, top - 7.0) { mut v =>
+        v.decorative()
+        v.stack("hole", ui.Box { w: px(14.0), h: px(14.0) }) { mut v =>
+            v.decorative()
+            block(mut v, 2.0, 2.0, 10.0, 10.0, rgb(TEXT))
+            block(mut v, 3.0, 3.0, 8.0, 8.0, rgb(if full && x.on { LINK } else { FIELD }))
+        }
+        v.on_input(|move e| { pointer(m, e, .Cable { id, socket, from }) })
+    }
+}
+
+// Values
+
+/// What a cable comes from, by its number and what the box is.
+priv fn patch_source(p: [f64], from: u32) -> str {
+    if from == 0 { "None" }
+    else if from > catalog.PATCH_COUNT { catalog.PATCH_SOURCES[std.num.min(3, from - catalog.PATCH_COUNT - 1).to_u64()].clone() }
+    else { "$from ${catalog.BOX_KINDS[p[catalog.box_setting(from - 1, 0).to_u64()].to_u64()]}" }
+}
+
+/// The words for the kinds of boxes and for what cables come from.
+priv fn patch_choice(x: session.Device, index: u32, value: f64) -> Option<str> {
+    let (_, part) = catalog.box_of(index)?
+    if part == 0 { .Some(catalog.BOX_KINDS[std.num.min(12, value.to_u64())].clone()) } else if part >= catalog.PATCH_FROM && part < catalog.PATCH_AMOUNT { .Some(patch_source(x.params, value.to_u32())) } else { .None }
+}
+
+// The knob that a setting is for the box as it is now.
+priv fn knob_at(x: session.Device, index: u32) -> Option<(u32, u32, catalog.BoxKnob)> {
+    if x.kind != catalog.PATCHWORK { return .None }
+    let (b, part) = catalog.box_of(index)?
+    if part == 0 || part > catalog.PATCH_KNOBS { return .None }
+    let kind = box_kind(x, b)
+    .Some((kind, part - 1, catalog.box_knob(kind, part - 1)?))
+}
+
+/// What a knob or an amount of a box does, by name.
+priv fn patch_name(x: session.Device, index: u32) -> Option<str> {
+    if x.kind != catalog.PATCHWORK { return .None }
+    let (b, part) = catalog.box_of(index)?
+    if knob_at(x, index) is .Some((_, _, k)) { return .Some("Box ${b + 1} ${std.text.lower(k.name)}") }
+    if part < catalog.PATCH_FROM { return .None }
+    let input = catalog.box_inputs(box_kind(x, b))[((part - catalog.PATCH_FROM) % 3).to_u64()].clone()
+    if input.is_empty() { .None } else { .Some("Box ${b + 1} ${std.text.lower(input)}${if part < catalog.PATCH_AMOUNT { " cable" } else { " amount" }}") }
+}
+
+// A knob as a setting in the unit that one reads, and by how much its values are larger than those of the knob.
+priv fn read_as(k: catalog.BoxKnob) -> (catalog.Param, f64) {
+    let by = if k.unit == "%" { 100.0f64 } else { 1.0 }
+    (catalog.Param { name: k.name.clone(), unit: k.unit.clone(), min: k.low * by, max: k.high * by, default: k.start * by }, by)
+}
+
+/// The value of a knob as one reads it. `.None` for every other setting.
+priv fn patch_text(names: NoteNames, x: session.Device, index: u32, value: f64) -> Option<str> {
+    let (kind, knob, k) = knob_at(x, index)?
+    let real = catalog.knob_value(k, value)
+    let words = catalog.knob_choices(kind, knob)
+    if !words.is_empty() { return .Some(words[real.to_u64()].clone()) }
+    let (p, by) = read_as(k)
+    .Some(setting_text(names, p, real * by))
+}
+
+/// Where a knob stands for a typed value: a number in its unit, or one of its words. The text is what is wrong with it.
+priv fn patch_typed(names: NoteNames, x: session.Device, index: u32, text: str) -> Option<Result<f64, str>> {
+    let (kind, knob, k) = knob_at(x, index)?
+    let words = catalog.knob_choices(kind, knob)
+    if !words.is_empty() {
+        for i in 0..words.len() { if std.text.lower(words[i]) == std.text.lower(text.trim()) { return .Some(.Ok(catalog.knob_place(k, i.to_f64()))) } }
+        return .Some(.Err("${k.name} is one of these: ${std.text.join(words, ", ")}."))
+    }
+    let (p, by) = read_as(k)
+    .Some(if parse_setting(names, p, text) is .Some(real) { .Ok(catalog.knob_place(k, real / by)) } else { .Err("${k.name} goes from ${setting_text(names, p, p.min)} to ${setting_text(names, p, p.max)}.") })
+}
+
+/// Where a knob goes that turns by whole choices. `.None` for one that turns evenly.
+priv fn patch_step(x: session.Device, index: u32, value: f64, steps: f64) -> Option<f64> {
+    let (_, _, k) = knob_at(x, index)?
+    if k.way != .Choice { return .None }
+    let by = if steps > 0.0 { std.f64.max(1.0, std.f64.round(steps)) } else { std.f64.min(-1.0, std.f64.round(steps)) }
+    .Some(catalog.knob_place(k, catalog.knob_value(k, value) + by))
+}
+
+/// Whether a setting changes nothing now: a knob that the box does not have or that another one replaces, and a cable that is not there.
+priv fn patch_idle(index: u32, p: [f64]) -> bool {
+    let .Some((b, part)) = catalog.box_of(index) else { return false }
+    let first = catalog.box_setting(b, 0).to_u64()
+    let kind = p[first].to_u32()
+    if part == 0 { return false }
+    if part <= catalog.PATCH_KNOBS {
+        return catalog.box_knob(kind, part - 1).is_none() || kind == catalog.BOX_OSCILLATOR && part == 4 && p[first + 1] != 1.0 || kind == catalog.BOX_SLOW && part == 1 && p[first + 2] >= 0.05
+    }
+    let socket = (part - catalog.PATCH_FROM) % 3
+    socket >= box_takes(kind) || part >= catalog.PATCH_AMOUNT && p[first + (catalog.PATCH_FROM + socket).to_u64()] == 0.0
+}
+
+/// Makes a box another kind, in one undo step. Its knobs start anew, and cables stay only where both kinds have a socket. True if
+/// this was the setting for a kind.
+priv fn choose_box(mut m: Model, id: u32, index: u32, value: f64) -> bool {
+    let .Some(found) = m.song.device(id) else { return false }
+    let x = found.to_owned()
+    if x.kind != catalog.PATCHWORK { return false }
+    let .Some((b, part)) = catalog.box_of(index) else { return false }
+    if part != 0 { return false }
+    let kind = value.to_u32()
+    if kind == box_kind(x, b) { return true }
+    let delays = 0u32
+    for i in 0..catalog.PATCH_COUNT { if i != b && box_kind(x, i) == catalog.BOX_DELAY { delays += 1 } }
+    if kind == catalog.BOX_DELAY && delays >= catalog.PATCH_DELAYS { m.notice = "A patch has room for ${catalog.PATCH_DELAYS} delays. Make one of them another box first."; return true }
+    m.song.begin()
+    let _ = m.song.set_device_param(id, index, value)
+    for k in 0..catalog.PATCH_KNOBS { let _ = m.song.set_device_param(id, index + 1 + k, catalog.new_knob(kind, k)) }
+    for k in box_takes(kind)..3 {
+        let _ = m.song.set_device_param(id, index + catalog.PATCH_FROM + k, 0.0)
+        let _ = m.song.set_device_param(id, index + catalog.PATCH_AMOUNT + k, 1.0)
+    }
+    // Nothing comes out of these, so no cable may wait there for another box.
+    if kind == catalog.BOX_EMPTY || kind == catalog.BOX_OUTPUT {
+        for i in 0..catalog.PATCH_COUNT { for k in 0..3u32 {
+            let from = catalog.box_setting(i, catalog.PATCH_FROM + k)
+            if x.params[from.to_u64()] == (b + 1).to_f64() { let _ = m.song.set_device_param(id, from, 0.0) }
+        } }
+    }
+    m.song.commit()
+    true
+}
+
+/// What a knob does in the box as it is now.
+priv fn knob_explained(x: session.Device, index: u32) -> Option<str> {
+    let (kind, knob, _) = knob_at(x, index)?
+    catalog.explain_box(kind, knob)
+}

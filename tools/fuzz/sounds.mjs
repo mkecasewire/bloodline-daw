@@ -384,4 +384,29 @@ export const SOUNDS = {
       (r) => [`alike_nearest ${SIZE}*${r.pick(['noise', 0, 3.4e38, 'NaN'])} ${r.pick([0, SIZE - 1, SIZE, 10 * SIZE, 100 * SIZE])}*${r.pick(['noise', 0, 999, 3.4e38, 'NaN'])} ?`],
     ],
   },
+  unmix: {
+    // The answer of the model for a piece alone is 53 MB.
+    limit: 2 ** 28,
+    calls: {
+      unmix_open: ['rate', 'channels', 'length'],
+      unmix_pieces: ['job'],
+      unmix_start: ['job'],
+      unmix_length: ['job'],
+      unmix_feed: ['job', ...STEREO],
+      unmix_model: ['job', 'out', 'out'],
+      unmix_apply: ['job', 'sound'],
+      unmix_ready: ['job'],
+      unmix_read: ['job', 'method', 'channel', 'out'],
+      unmix_close: ['job'],
+    },
+    opens: { unmix_open: 'job' },
+    closes: { job: 'unmix_close' },
+    chains: [
+      (r) => {
+        const stereo = r.chance(0.5)
+        return [`unmix_open ${r.pick(RATES)} ${stereo ? 2 : 1} ${r.pick([...LENGTHS, 500000])}`, 'unmix_pieces @', ...times(2, 'unmix_start @', 'unmix_length @', `unmix_feed @ ${sound(r, 'wanted', stereo)}`,
+          `unmix_model @ 102400*0 ${4 * 801 * 1025}*0`, `unmix_apply @ ${16 * 801 * 1025}*${r.pick(LIKE)}`, 'unmix_ready @', `unmix_read @ ${r.below(4)} ${r.below(2)} 2000000*0`), 'unmix_close @']
+      },
+    ],
+  },
 }

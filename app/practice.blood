@@ -20,6 +20,8 @@ pub enum PracticeAction {
     ToggleLoop
     /// Goes on in the list of tracks, or back.
     Turn { down: bool }
+    /// When a bar is counted before the song.
+    Count { when: PracticeCount }
 }
 
 /// Temporary practice session state. Closing always restores the saved song settings.
@@ -39,6 +41,8 @@ pub struct Practice {
     pub status: str = ""
     /// Tracks scrolled past at the top of the list.
     pub top: u64 = 0
+    /// What was played, and the count before a round.
+    pub ear: PracticeEar = PracticeEar {}
 }
 
 priv const PRACTICE_MIN_PCT: u32 = 50
@@ -74,6 +78,7 @@ priv fn practise_on(mut m: Model, beat: f64) {
     let p = m.song.project()
     let at = if m.song.loops() && (beat < p.loop_start || beat >= p.loop_end) { p.loop_start } else { beat }
     m.practice.last_beat = -1.0
+    if m.practice.ear.ended.is_none() { m.practice_from(at) }
     play(mut m, session.beats_to_seconds(at, m.bpm()))
 }
 
@@ -121,6 +126,8 @@ pub fn open_practice(mut m: Model) {
     m.practice.completed_rounds = 0
     m.practice.top = 0
     m.practice.last_beat = -1.0
+    m.practice.ear.last = .None
+    m.practice_from(m.playhead())
     m.practice.steady_ok = steady
     m.practice.orig_bpm = orig_bpm
     m.practice.status = if steady { "" } else { "Speed cannot change on a song with tempo changes." }
@@ -202,9 +209,7 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             if m.clock.playing {
                 stop(mut m, m.position())
             } else {
-                let start = if m.song.loops() { m.song.project().loop_start } else { m.marker }
-                m.practice.last_beat = start
-                play(mut m, session.beats_to_seconds(start, m.bpm()))
+                m.play_practice(true)
             }
             m.stale = true
         }
@@ -276,6 +281,10 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
                 m.stale = true
             }
         }
+        .Count { when } => {
+            m.practice.ear.count = when
+            m.stale = true
+        }
         .Turn { down } => m.scroll_practice(if down { PRACTICE_ROWS.to_i64() } else { -PRACTICE_ROWS.to_i64() })
         .LowerVoice => {
             if find_single_stereo_clip(m) is .Some(cid) {
@@ -295,7 +304,10 @@ pub fn tick_practice(mut m: Model) {
     if !m.practice.open { return }
     if !m.song.practising() || m.menu != .Practice { close_practice(mut m); return }
     // Playing again from an earlier place is not a round.
-    if !m.clock.playing || !m.song.loops() { m.practice.last_beat = -1.0; return }
+    if !m.clock.playing || !m.song.loops() { m.practice.last_beat = -1.0; m.practice.ear.ended = .None; m.practice.ear.counting = m.practice.ear.counting && m.clock.playing; return }
+    // The song waits at its beginning.
+    if m.practice.ear.counting { m.tick_practice_ear(); m.place(session.beats_to_seconds(m.practice.last_beat, m.bpm()), true); return }
+    m.tick_practice_ear()
     let now_beat = m.playhead()
     let prev = m.practice.last_beat
     let half = (m.song.project().loop_end - m.song.project().loop_start) / 2.0
@@ -303,18 +315,9 @@ pub fn tick_practice(mut m: Model) {
     if prev >= 0.0 && now_beat > prev + half { return }
     m.practice.last_beat = now_beat
     if prev < 0.0 || now_beat >= prev - half { return }
-    m.practice.completed_rounds += 1
-    let next = next_practice_speed(
-        m.practice.from_speed, m.practice.to_speed, m.practice.step_pct,
-        m.practice.rounds_per_step, m.practice.completed_rounds, m.practice.ramp
-    )
-    if next != m.practice.current_speed {
-        m.practice.current_speed = next
-        apply_practice_speed(mut m)
-        // The new speed starts the song again and forgets the place, but the round goes on.
-        m.practice.last_beat = now_beat
-    }
-    m.stale = true
+    m.end_round()
+    // A new speed starts the song again and forgets the place, but the round goes on.
+    if !m.practice.ear.counting { m.practice.last_beat = now_beat }
 }
 
 priv fn practice_label(mut v: ui.View<Msg>, key: str, text: str, width: f32, face: u8, ink: u32) {
@@ -331,7 +334,7 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
     let top = std.num.min(pr.top, count - rows)
     let has_stereo = find_single_stereo_clip(m).is_some()
     let w = std.f64.clamp(m.w - 24.0, 480.0, 580.0)
-    let h = 228.0 + rows.to_f64() * PRACTICE_ROW_H + (if count > rows { 34.0 } else { 0.0 }) + (if has_stereo { 34.0 } else { 0.0 }) + (if pr.status.is_empty() { 0.0 } else { 23.0 })
+    let h = 228.0 + rows.to_f64() * PRACTICE_ROW_H + (if count > rows { 34.0 } else { 0.0 }) + (if has_stereo { 34.0 } else { 0.0 }) + (if pr.status.is_empty() { 0.0 } else { 23.0 }) + 34.0 + PRACTICE_REPORT_H
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("practice", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -389,6 +392,7 @@ pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
                     button(mut v, "lower_voice", "Lower voice in middle", .Plain, 168.0, 24.0, false, Msg.Practice { action: .LowerVoice })
                 }
             }
+            practice_report(mut v, m)
             whole_line(mut v, "rec_note", "Recording is off while practising so takes stay at the song's speed.", 11.0, 0, DIM_TEXT)
             if !pr.status.is_empty() {
                 whole_line(mut v, "status", pr.status.clone(), 11.0, 0, RED)

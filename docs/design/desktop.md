@@ -105,3 +105,10 @@ So nothing may depend on being signed, and everything must be ready for it: one 
 | Words and guide | sentences that speak of a browser, `docs/guide/windows.md`, licences |
 
 `desktop/check.cjs` starts the program and looks whether the page has what it needs. Each part adds a line or two.
+
+## Licence notices
+
+Set `"afterPack": "./licences.mjs"` in `desktop/builder.json`. If the wizard already has an afterPack hook, call
+`await (await import('./licences.mjs')).default(context)` from it. This runs after copying the site and the companion and before
+making the installer. It writes the list and the notices for **Guide › Pages › About** into `resources/site/licences/`.
+A missing notice stops packing. The website needs none of these extra files.

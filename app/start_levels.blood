@@ -277,7 +277,8 @@ priv fn cuts_lows(d: session.Device) -> bool {
     false
 }
 
-priv fn Model.main_free(m: Model) -> bool {
+/// Whether nothing but a hand moves the volume of Main.
+pub fn Model.main_free(m: Model) -> bool {
     let p = m.song.project()
     !moves_itself(p.main_lanes, p.main_motions, p.main_macros, session.VOLUME)
 }

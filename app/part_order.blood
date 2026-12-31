@@ -231,7 +231,7 @@ priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("order", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
                 line(mut v, "title", "Order of the parts", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                whole_line(mut v, "help", "Drag a part to move it, or with Ctrl to copy it.", 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "help", m.with_own_keys("Drag a part to move it, or with Ctrl to copy it."), 11.0, 0, DIM_TEXT)
                 v.stack("blocks", ui.Box { w: .Fill, h: px(BLOCK_H * BLOCKS.to_f64() + 2.0) }) { mut v =>
                     v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         for i in x.top..std.num.min(count, x.top + BLOCKS) { order_block(mut v, m, i) }

@@ -148,8 +148,12 @@ test "a song with a video can be exported with its picture" {
     r.click_on(0, "Uncompressed")
     assert r.m.export_settings_json().contains("\"film\":\"wav\"")
     r.click_on(0, "AAC")
+    // Firefox makes no AAC, and plays a video with uncompressed sound in silence.
     r.m.set_export_formats(FORMAT_OPUS)
-    assert r.m.export_settings_json().contains("\"film\":\"wav\"")
+    assert r.m.export_settings_json().contains("\"film\":\"mp3\"")
+    r.redraw()
+    assert r.controls("AAC").is_empty() && r.controls("MP3").len() == 1
+    assert painted_text(r).contains("One MP4 file, the picture as it is")
 
     let other = dialog()
     assert other.m.load_export_prefs(std.bytes.of_str(json)) && other.m.export_ui.with_film && !other.m.export_is_film()
@@ -321,4 +325,46 @@ test "MP3 starts at 192 kbps, and who chose another keeps it" {
         let r = Rig.new()
         assert r.m.export_ui.bitrate == 192000 && r.m.load_export_prefs(std.bytes.of_str(json)) && r.m.export_ui.bitrate == want
     }
+}
+
+test "the video can still be exported after a look at the versions" {
+    let r = dialog()
+    assert r.m.song.set_video("Film.mp4", 9.0e6, 0.0)
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    r.m.set_export_film(12.0, "")
+    r.redraw()
+    r.click_on(0, "With the video")
+    r.click_on(0, "Versions\u{2026}")
+    r.click_on(0, "Format and details\u{2026}")
+    assert r.m.export_is_film()
+    // Another opening asks again, because the song may have another video by then.
+    r.click_on(0, "Close")
+    r.click_on(0, "Export\u{2026}")
+    assert !r.m.export_is_film() && r.m.effects.view_of().any({ x => x == (CHECK_FILM, 0.0) })
+}
+
+test "export omissions name marked, muted and soloed tracks and muted clips without changing the song" {
+    let r = dialog()
+    let clip = r.m.song.project().clips[0].id
+    let first = r.m.song.project().tracks[0].id
+    let cue = r.m.song.add_track("Cue") ?? 0
+    let mute = r.m.song.add_track("Drums") ?? 0
+    let bass = r.m.song.add_track("Bass") ?? 0
+    assert r.m.song.rename_clip(clip, "Intro") && r.m.song.set_clip_mute([clip], true)
+    assert r.m.song.set_track_mute(mute, true) && r.m.song.set_track_solo(first, true) && r.m.song.set_track_solo(cue, true)
+    r.m.second.marks = [cue]
+    assert r.m.export_omissions().marked == ""
+    r.m.second.chosen = 1
+    let why = r.m.export_omissions()
+    assert why.marked == "Cue" && why.others.contains("Muted tracks: Drums") && why.others.contains("Muted clips: Intro")
+    assert why.others[2].contains("Bass") && bass != 0
+    let rev = r.m.song.revision()
+    r.m.open_export()
+    r.m.on_export(.IncludeMarked)
+    assert r.m.export_settings_json().contains("\"include_marked\":true")
+    r.m.on_finish(.Open)
+    r.m.on_finish(.IncludeMarked)
+    assert r.m.export_settings_json().contains("\"finish_marked\":true")
+    assert r.m.song.revision() == rev && r.m.second.marks == [cue]
 }

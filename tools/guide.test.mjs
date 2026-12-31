@@ -125,6 +125,26 @@ test('the search with Ctrl+K knows every question on its page, in the same order
   for (const [, name] of page.matchAll(/(?:[Rr]ead|see) "([^"]+)"/g)) assert.ok(headings.includes(name), name)
 })
 
+test('Ctrl+K and links in the guide open the same definitions, each with a way into the app', (t) => {
+  const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
+  const page = read('docs/guide/words.md')
+  const entries = page.split(/^## /m).slice(1)
+  const titles = entries.map(entry => entry.split('\n')[0])
+  const app = read('app/words.blood').match(/GUIDE_WORDS: [^=]+= \[([^\]]+)/)[1]
+  assert.deepEqual(Array.from(app.matchAll(/"([^"]+)"/g), m => m[1]), titles)
+  for (const entry of entries) assert.match(entry, /\]\(app\)/)
+  const { guide, build } = site(t)
+  writeFileSync(join(guide, 'words.md'), page)
+  const index = join(guide, 'README.md')
+  writeFileSync(index, '# Test\n\n[A bus](words.md#bus) and [rate](words.md#sample-rate)')
+  const html = build()
+  for (const [label, title] of [['A bus', 'Bus'], ['rate', 'Sample rate']]) {
+    assert.ok(html.includes(`<a href="#guide-words" data-heading="${titles.indexOf(title) + 1}">${label}</a>`))
+  }
+  writeFileSync(index, '# Test\n\n[Wrong](words.md#missing)')
+  assert.throws(build, /README\.md.*words\.md#missing/)
+})
+
 test('wrapped text, lists, tables and links use known elements with escaped contents', (t) => {
   const { guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), [
@@ -166,6 +186,17 @@ test('the site brings the licence of Bloodsynth, also for use without the intern
   build()
   assert.match(readFileSync(join(root, 'dist/bloodsynth/LICENSE.txt'), 'utf8'), /MIT License[^]*2026 The Emonad Foundation/)
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsynth/LICENSE.txt"'))
+})
+
+test('the site brings the licence and the credit of KONTRA', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  mkdirSync(join(root, 'multisample'))
+  for (const name of ['LICENSE-Apache-2.0.txt', 'NOTICE']) cpSync(new URL('../multisample/' + name, import.meta.url), join(root, 'multisample', name))
+  build()
+  assert.match(readFileSync(join(root, 'dist/multisample/LICENSE-Apache-2.0.txt'), 'utf8'), /Apache License/)
+  assert.match(readFileSync(join(root, 'dist/multisample/NOTICE.txt'), 'utf8'), /Copyright 2026 DerpcatMusic and contributors/)
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"multisample/NOTICE.txt"'))
 })
 
 test('the site brings the licences and the credit of the six operators', (t) => {

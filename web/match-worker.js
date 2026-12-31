@@ -23,7 +23,7 @@ async function load(name) {
 let engine
 let rate
 
-async function mix(plan, seconds) {
+async function mix(plan, seconds, span) {
   const render = engine.render.bind(engine)
   let done = 0
   let shown = 0
@@ -33,13 +33,13 @@ async function mix(plan, seconds) {
     const percent = Math.min(100, Math.floor((100 * done) / rate / seconds))
     if (percent > shown) postMessage({ step: 1, progress: (shown = percent) / 100 })
   }
-  const result = await renderMix(engine, plan, rate)
+  const result = await renderMix(engine, plan, rate, span)
   engine = null
   return result
 }
 
-async function runMatch({ plan, seconds, goal, reference, amount }) {
-  const { blocks, frames } = await mix(plan, seconds)
+async function runMatch({ plan, seconds, span, goal, reference, amount }) {
+  const { blocks, frames } = await mix(plan, seconds, span)
   const x = instantiate(await load('reference'))
   const handle = x.reference_suggest_open(rate, frames)
   if (!handle) throw Error('The song is too long to match.')
@@ -97,6 +97,6 @@ globalThis.onmessage = async ({ data }) => {
     postMessage({ done: true, result }, result ? [...result.before, ...result.after].map((side) => side.buffer) : [])
   } catch (error) {
     const memory = error instanceof WebAssembly.RuntimeError || error instanceof RangeError || error.message === 'Out of memory'
-    postMessage({ error: memory ? 'The browser stopped the work, most likely for lack of memory.\nYour song is safe. Close other tabs and try again.' : error.message })
+    postMessage({ error: memory ? 'Bloodline stopped the work, most likely for lack of memory.\nYour song is safe. Close other programs and try again.' : error.message })
   }
 }

@@ -1,6 +1,6 @@
 // CLAP plugins, built with TEST_PLUGIN=ON. On Linux it needs a screen with a window manager, and xdotool, because it presses the mouse:
 // xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/BloodlineCompanion out/companion/RudeClap.clap [picture.png]'
-// The same with WINE=wine in front, and the .exe, checks the Windows program. On Windows and on a Mac itself it leaves the window out.
+// The same with WINE=wine in front, and the .exe, checks the Windows program. On Windows itself it leaves the window out, and on a Mac the plugin presses its own.
 // `node --test` loads this file on every system, so without a program it does nothing.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { connectCompanion } from '../../web/companion.js'
 import { clockIn, clockOf } from '../../web/plugin-clock.js'
+import { pluginFolder } from './clap-folder.mjs'
 import { codesOf, inTime } from './waiting.mjs'
 
 const [exe, file, picture] = process.argv.slice(2)
@@ -44,21 +45,20 @@ function install(folder, more) {
   writeFileSync(join(folder, 'Broken.clap'), 'not a plugin')
 }
 
-/** The user's own folder for CLAP plugins gets a folder of ours for the time of the check. */
 async function checkElsewhere() {
   const system = await import(`./${kind}.mjs`)
   const more = mkdtempSync(join(tmpdir(), 'bloodline-clap-'))
-  const claps = join(system.data, kind === 'windows' ? '../Programs/Common/CLAP' : '../../Audio/Plug-Ins/CLAP')
-  const folder = join(claps, 'bloodline-check')
   process.env.CLAP_PATH = kind === 'windows' ? `C:\\nowhere;${WINE ? `Z:${more.replaceAll('/', '\\')}` : more}` : `/nowhere:${more}`
   // On a Mac this makes the home folder of the check anew, so the plugins come after it.
   const app = system.start(exe)
+  let folder
   try {
+    folder = pluginFolder(kind, system.data, more, process.env)
     install(folder, more)
     await use(app)
   } finally {
     await system.quit(exe)
-    rmSync(folder, { recursive: true, force: true })
+    if (folder) rmSync(folder, { recursive: true, force: true })
     rmSync(more, { recursive: true, force: true })
   }
 }
@@ -218,6 +218,14 @@ async function use(app) {
     await until(() => told('hidden', rude.plugin).length || told('gone', rude.plugin).length)
     assert.equal(told('gone', rude.plugin).length, 0)
     step('its window opens and closes, and a hand on its knob is told')
+  } else if (kind === 'mac') {
+    await companion.show(rude.plugin)
+    await until(() => told('release', rude.plugin).length)
+    const [turned] = told('edit', rude.plugin)
+    assert.ok(turned.setting === 1 && Math.abs(turned.value - 0.25) < 0.01)
+    near((await play(rude.plugin)).left, (i) => noise[i] * 2 * turned.value)
+    await companion.hide(rude.plugin)
+    step('its window opens and is drawn, and what its knob does there is told')
   }
 
   // ---- Crashes

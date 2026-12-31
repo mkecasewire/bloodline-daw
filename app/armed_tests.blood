@@ -50,14 +50,14 @@ test "a device without the chosen input says so and does not record" {
     // Only the left side of the pair is left.
     assert r.m.rec.armed[1].pick == (Pick { first: 2 }) && r.m.input_routes()[..] == [ids[0], 1, 1, 0, ids[1], 2, 1, 0]
     r.m.record()
-    assert !r.m.taking() && r.m.notice == "The input of Snare is not there: this browser offers 2 inputs of the device. Choose another one."
+    assert !r.m.taking() && r.m.notice == "The input of Snare is not there: Bloodline can use 2 inputs of the device. Choose another one."
     r.press_button("Are inputs missing?")
     r.redraw()
     assert r.m.menu is .FewInputs
     r.m.menu = .None
     let extra = r.m.song.add_track("Extra") ?? 0
     r.m.arm(extra)
-    assert r.m.notice.starts_with("This browser offers 2 inputs") && r.m.input_routes()[8..] == [extra, 1, 1, 0]
+    assert r.m.notice.starts_with("Bloodline can use 2 inputs") && r.m.input_routes()[8..] == [extra, 1, 1, 0]
 }
 
 test "a take of four tracks becomes four clips in one undo step, with the takes of a loop for each" {
@@ -189,8 +189,8 @@ test "arm_along stops arming when audio inputs run out and names refused tracks"
     assert r.m.is_armed(ids[0]) && r.m.is_armed(ids[1])
     assert !r.m.is_armed(ids[2]) && !r.m.is_armed(ids[3])
     assert [a.pick.first for a in r.m.rec.armed] == [1, 2]
-    assert r.m.access.said == "Armed 1 track. Could not arm Third, Fourth: this browser offers 2 inputs of the device, and all are in use."
-    assert r.m.notice == "Armed 1 track. Could not arm Third, Fourth: this browser offers 2 inputs of the device, and all are in use."
+    assert r.m.access.said == "Armed 1 track. Could not arm Third, Fourth: Bloodline can use 2 inputs of the device, and all are in use."
+    assert r.m.notice == "Armed 1 track. Could not arm Third, Fourth: Bloodline can use 2 inputs of the device, and all are in use."
 }
 
 
@@ -316,4 +316,18 @@ test "nothing that is being recorded is let go: not by R, a selection, a control
         assert r.m.control_gesture(3, 2, a, 1.0) && armed_names(r) == "A"
         assert r.m.finish_render([1]) == 2
     }
+}
+
+test "driver inputs are named individually and recording needs no delay measurement" {
+    let (r, ids) = band()
+    r.m.input_names("Desk\nMic A\nMic B\nLine L\nLine R", std.u32.MAX)
+    r.m.input_state(INPUT_OPEN, 4)
+    assert r.m.rec.names == ["Desk"] && r.m.pick_name(Pick { first: 2 }) == "Mic B"
+    r.m.pick_input(ids[0], Pick { first: 3, pair: true })
+    assert r.m.pick_name(r.m.rec.armed[0].pick) == "Line L + Line R"
+    assert r.m.input_routes()[..4] == [ids[0], 3, 2, 0]
+    r.m.measure_delay()
+    assert r.m.notice.contains("No measurement")
+    r.m.input_names("Browser", 0)
+    assert r.m.pick_name(Pick { first: 2 }) == "Input 2"
 }
