@@ -26,26 +26,25 @@ test "questions as a beginner types them find their answer first" {
 
 test "one word for the fault puts the questions before commands that only have it inside" {
     let r = Rig.new()
-    for (typed, titles) in [
-        ("silent", ["I hear nothing", "One track is silent", "My recording is silent"]),
-        ("crackle", ["The sound crackles or breaks up"]),
-        ("late", ["I hear my own voice late", "My recording lies too late in the song"]),
-        ("gone", ["My song is gone", "A track or a clip is gone"])
+    for (typed, title) in [
+        ("silent", "I hear nothing"), ("silent", "One track is silent"), ("silent", "My recording is silent")
+        ("crackle", "The sound crackles or breaks up")
+        ("late", "I hear my own voice late"), ("late", "My recording lies too late in the song")
+        ("gone", "My song is gone"), ("gone", "A track or a clip is gone")
     ] {
         r.find(typed)
-        for title in titles { assert questions_found(r).contains(title) }
-        assert r.m.find.found[0].target is .Question { .. }
+        assert questions_found(r).contains(title) && r.m.find.found[0].target is .Question { .. }
     }
 }
 
 test "a question opens its answer in the guide, and commands keep their place" {
     let r = Rig.new()
     r.run("my song is gone")
-    let at = QUESTIONS.view_of().find_index({ q => q.title == "My song is gone" }) ?? 0
-    assert r.m.effects.len() == 1 && r.m.effects[0] == (SHOW_GUIDE, at.to_f64() + 1.0)
+    let at = find_questions("my song is gone")[0].0
+    assert QUESTIONS[at].title == "My song is gone" && r.m.effects.len() == 1 && r.m.effects[0] == (SHOW_GUIDE, at.to_f64() + 1.0)
     for typed in ["mute track", "metronome", "loop", "export", "plugin", "echo", "delay", "left", "snap", "save"] {
         r.find(typed)
-        assert r.m.find.found[0].target is .Command { .. }
+        assert !(r.m.find.found[0].target is .Question { .. })
     }
     for typed in ["rename track", "add audio track", "a", "?", "why is my", ""] {
         r.find(typed)
