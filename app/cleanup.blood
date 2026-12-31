@@ -130,7 +130,7 @@ priv fn cleanup_settings(m: Model, dur: f64, into: Option<f64>) -> str {
         .Room => ("Less room", "room")
         .Peaks => ("Peaks repaired", "clipped")
     }
-    let (first, last) = if m.cleanup.place is .Some((from, to)) && into is .Some(x) { (x + from * dur, x + to * dur) } else { (0.0, 0.0) }
+    let (first, last): (f64, f64) = if m.cleanup.place is .Some((from, to)) && into is .Some(x) { (x + from * dur, x + to * dur) } else { (0.0, 0.0) }
     std.json.encode(CleanupSettings { name, kind, amount: strength(m.cleanup), from: first, to: last })
 }
 

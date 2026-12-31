@@ -317,7 +317,9 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
   recording that was made from it is used. Tracks that are sent as a file leave originals and places out, so that nobody gets what was covered.
-  If another clip on them plays the original, it does go along, and the page says so.
+  If another clip on them plays the original, it does go along, and the page says so. The covered recording holds only the part that the clip showed.
+  Since version 138 `covers` may have `takes`, those of the clip in the original: they wait there, `uncover` brings them back, and the file keeps
+  their names and marks.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
 - Since version 74 a sample may have `beats`: the parts of the recording whose beats a person corrected, each with its first and last second,
@@ -2968,9 +2970,13 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 `app/tool_parts.blood` lets "Clean up…" and "Correct pitch…" work on several clips and on best takes. `choose_parts` lists the recordings of the
 clips. Each is worked on once: all of it if a clip has takes, else from 1 s before its first to 1 s after its last chosen clip. The request then has
-`part: { from, dur, name }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
+`part: { from, dur, name, skip }`, and the worker gets that range as `offset` and `dur`. It must return audio of the same length. Before and After still
 play one clip, and messages begin with `name`. After Apply the app keeps each result of `app_clip_replace` and asks for the next recording. The last
 one calls `Session.use_recordings`, which moves all clips in one undo step. If a recording fails or a clip changed, the results are dropped.
+
+A worker that found nothing to do adds `nothing: true` to its `error`. If `skip` is true, the host then reports a progress of -2 instead of a message, and
+the app goes on without this recording and names its clips at the end. "Clean up…" also works on the original of a covered recording, after all others,
+with `sample` in `part`. `Session.keep_covers` then notes the covered places in the new version, on the new original.
 
 ## Templates
 
