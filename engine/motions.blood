@@ -148,7 +148,7 @@ priv fn read_controls(mut p: Plan, late: [u64], done: [u64], now: Moment) {
             else { catalog.swing(m.shape, m.beats, m.seed, steps, beat, if m.what == 1 { 0.0 } else { glide }) }
         if m.what == 1 {
             let place = p.devices[i].first + m.param
-            p.params[place] = m.slider.moved(p.params[place], by)
+            p.params[place] = m.slider.part(p.params[place]).moved(p.params[place], by)
         } else if m.what == 2 {
             p.sends[i].gain = m.slider.moved(p.sends[i].gain.to_f64(), by).to_f32()
         } else if i == p.tracks.len() {

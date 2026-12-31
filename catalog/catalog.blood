@@ -139,6 +139,9 @@ pub struct Param {
     pub default: f64
     /// Only whole numbers are accepted: a switch (0 or 1) or a choice.
     pub whole: bool = false
+    /// Above 0, a list of choices in two parts: up to this one, and those that came later. What moves by itself stays in its part,
+    /// so that old songs keep their sound.
+    pub split: f64 = 0.0
 }
 
 priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> Param {

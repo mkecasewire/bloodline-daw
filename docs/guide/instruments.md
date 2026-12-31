@@ -48,7 +48,10 @@ silent until you choose an instrument again.
   **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
 - **Wavetable** moves through a set of wave shapes. Each oscillator shows its table as a stack of lines, from the first
   wave in front to the last at the back, and the present one is bold. Drag up or down on the picture to move
-  through it, or click the name above to choose another table by its picture. See **Let the Wavetable move** below.
+  through it, or click the name above to choose another table by its picture. See **Let the Wavetable move** below. Pick a table by its name: **Four vowels** and **Opening
+  voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
+  Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
+  tempo of the song.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change

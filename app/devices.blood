@@ -259,7 +259,7 @@ priv fn in_song_key(mut m: Model, id: u32) {
 }
 
 /// Whether a setting is chosen from a list or switched, rather than slid.
-pub fn is_chosen(p: catalog.Param) -> bool { p.whole && p.max <= 20.0 && p.max - p.min <= 20.0 }
+pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max <= 20.0 && p.max - p.min <= 20.0)) }
 
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
 priv fn start_own_scale(mut m: Model, id: u32, index: u32, value: f64) -> bool {
@@ -1089,16 +1089,33 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in 0..(p.max - p.min).to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = p.min + i.to_f64()
-        item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
-    } }
+    let rows = m.choice_rows(index)
+    let count = (p.max - p.min).to_u64() + 1
+    v.row("columns", ui.Box { h: .Fill }) { mut v =>
+        for c in 0..rows_of(count, rows) { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
+            for i in c * rows..std.num.min(count, (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                let x = p.min + i.to_f64()
+                item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
+            } }
+        } }
+    }
 }
 
 /// How many choices a setting has.
 pub fn Model.choices(m: Model, index: u32) -> f64 {
     let .Some(d) = m.dock else { return 0.0 }
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
+}
+
+/// How many of them stand below each other in the menu, which gets another column where the window ends.
+pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+}
+
+/// The width and height of that menu.
+pub fn Model.choice_size(m: Model, index: u32) -> (f64, f64) {
+    let rows = m.choice_rows(index)
+    (rows_of(m.choices(index).to_u64(), rows).to_f64() * SETTING_MENU_W, rows.to_f64() * ITEM_H)
 }
 
 priv fn curve_y(top: f64, h: f64, db: f64) -> f32 {
