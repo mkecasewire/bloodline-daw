@@ -14,6 +14,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Draw your own kick.** Choose **Kick maker** on an instrument track. Drag two points for how the pitch falls and two for how
   the level falls, add a click, tune the end to the key of the song, and send the result to a drum pad. Read more in
   [Choose an instrument](instruments.md).
+- **Hear the ornaments of folk tunes and scores.** Grace notes, rolls, trills, mordents, turns, slides and tremolos are played when you
+  import sheet music or a tune in ABC notation, and one click leaves them out. [Paste a tune in ABC notation…](app) Read more in
+  [Files and formats](files.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone
