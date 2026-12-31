@@ -72,3 +72,12 @@ test "in the face of the Sampler a knob and the start of the recording change th
     assert (studio_value(h, id, catalog.SAMPLER_START) - 0.25).abs() < 0.02
     assert close_surface(h)
 }
+
+test "a grain of Granular is drawn as long as it is in the recording" {
+    let m = Model.new(1280.0, 720.0)
+    let id = m.song.set_instrument(m.song.add_track("Keys") ?? 0, catalog.GRANULAR) ?? 0
+    assert m.song.set_device_param(id, GRANULAR_LENGTH, 200.0)
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    let places = granular_places(x, 2.0, 0, 0.0, 1.0, 1000.0, 200.0)
+    assert places.len() > 0 && std.f64.abs(places[0].2 - 100.0) < 0.001
+}
