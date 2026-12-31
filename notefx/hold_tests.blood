@@ -1,0 +1,99 @@
+/// Tests for Hold. One beat lasts 24,000 frames.
+namespace notefx
+
+priv const AGAIN: (u32, f64) = (catalog.HOLD_WAY, 1.0)
+priv const ALONG: (u32, f64) = (catalog.HOLD_WAY, 2.0)
+
+// What comes out of a playing song in four seconds, the same in blocks of any size. A stop then leaves nothing.
+priv fn kept(settings: [(u32, f64)], input: [Event]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for size in [4096u64, 128, 1000] {
+        let e = make(.Hold, settings)
+        let got = play(mut e, input, 192_000, size, true, 0, 0)
+        assert e.process([], Time {}, 64) && e.sounding == 0
+        let all = got.clone()
+        for x in e.events() { all.push(x) }
+        assert (out.is_empty() || got == out) && all.count({ x => x.on }) <= all.count({ x => !x.on })
+        out = move got
+    }
+    out
+}
+
+test "hold keeps a chord until new notes come after all keys were let go" {
+    // F joins while E is down. The next chord comes when all are up, and its first note is one that is held.
+    let keys = [on(0, 60), on(0, 64), off(3000, 60), on(24_000, 65), off(30_000, 64), off(31_000, 65), on(48_000, 64), on(48_100, 67), off(60_000, 64), off(60_000, 67)]
+    assert kept([], keys) == [on(0, 60), on(0, 64), on(24_000, 65), off(48_000, 64), off(48_000, 60), off(48_000, 65), on(48_000, 64), on(48_100, 67)]
+    // The same key while another one is down starts again.
+    assert kept([], [on(0, 60), on(0, 64), off(9, 60), on(99, 60), off(100, 60), off(100, 64)]) == [on(0, 60), on(0, 64), off(99, 60), on(99, 60)]
+}
+
+test "hold with switches ends each note with the next press of its key" {
+    // Two chords that overlap and share E and G.
+    let keys = [on(0, 60), on(0, 64), on(0, 67), off(10_000, 60), on(20_000, 71), off(21_000, 64), off(21_000, 67), on(22_000, 64), off(23_000, 64), off(23_000, 71), on(30_000, 60), off(31_000, 60), on(40_000, 60), off(41_000, 60)]
+    assert kept([AGAIN], keys) == [on(0, 60), on(0, 64), on(0, 67), on(20_000, 71), off(22_000, 64), off(30_000, 60), on(40_000, 60)]
+}
+
+test "hold has a bass note sound along with the keys, once" {
+    let keys = [on(0, 60), on(100, 64), off(200, 60), off(300, 64), on(400, 62), off(500, 62)]
+    assert kept([ALONG], keys) == [on(0, 60), on(0, 36), on(100, 64), off(200, 60), off(300, 64), off(300, 36), on(400, 62), on(400, 36), off(500, 62), off(500, 36)]
+    // The bass note itself is not struck twice and goes on under the other key.
+    assert kept([ALONG], [on(0, 36), on(100, 60), off(200, 36), off(300, 60)]) == [on(0, 36), on(100, 60), off(300, 60), off(300, 36)]
+}
+
+test "only the lower half is held, and a melody above leaves it alone" {
+    let split: (u32, f64) = (catalog.HOLD_BELOW, 60.0)
+    let keys = [on(0, 48), on(0, 59), off(100, 48), off(100, 59), on(200, 60), off(300, 60), on(400, 72), off(500, 72)]
+    let free = [on(200, 60), off(300, 60), on(400, 72), off(500, 72)]
+    for way in [(catalog.HOLD_WAY, 0.0f64), AGAIN] {
+        let got = kept([way, split], keys)
+        assert got[..2] == [on(0, 48), on(0, 59)] && got[2..] == free
+    }
+    assert starts(kept([ALONG, split], keys)) == [48u32, 36, 59, 60, 72]
+}
+
+test "a stop ends what is held, and a key that is down then ends with its key" {
+    for way in [0.0f64, 1.0, 2.0] {
+        for playing in [true, false] {
+            let e = make(.Hold, [(catalog.HOLD_WAY, way)])
+            assert e.process([on(0, 60), on(0, 64), off(9, 60)], Time { playing }, 64)
+            if !playing { e.let_go() }
+            assert e.process([], Time {}, 64) && e.sounding == if way == 2.0 { 2 } else { 1 }
+            assert e.process([off(0, 64)], Time {}, 64) && e.sounding == 0
+        }
+    }
+}
+
+test "after turning hold off nothing sounds" {
+    for way in [0.0f64, 1.0, 2.0] {
+        let e = make(.Hold, [(catalog.HOLD_WAY, way)])
+        assert e.process([on(0, 60), on(0, 64), off(9, 60)], Time { playing: true }, 64) && e.sounding > 0
+        e.release_all()
+        assert e.process([], Time { playing: true, beat: 0.1 }, 64) && e.sounding == 0
+        assert e.process([off(0, 64)], Time { playing: true, beat: 0.2 }, 64) && e.sounding == 0
+    }
+}
+
+test "other settings end what they no longer hold, at the point of a lane" {
+    for (param, value) in [(catalog.HOLD_WAY, 1.0f64), (catalog.HOLD_WAY, 2.0), (catalog.HOLD_BELOW, 60.0)] {
+        let e = make(.Hold, [])
+        assert e.process([on(0, 60), off(9, 60), on(9, 48)], Time {}, 64) && e.sounding == 1
+        assert e.process([off(0, 48), on(1, 60), on(1, 48), off(9, 60), off(9, 48)], Time {}, 64) && e.sounding == 2 && e.set(param, value)
+        assert e.process([], Time {}, 64) && e.sounding == if param == catalog.HOLD_BELOW { 1 } else { 0 }
+    }
+    // A step at beat 1, and a line down to C4 that reaches it in the middle between beats 2 and 3.
+    for (param, points, end) in [(catalog.HOLD_WAY, [(0.0f64, 0.0f64), (1.0, 0.0), (1.0, 1.0), (3.0, 1.0)], 24_000u64), (catalog.HOLD_BELOW, [(0.0, 70.5), (2.0, 70.5), (3.0, 50.5), (4.0, 50.5)], 60_000)] {
+        for size in [4096u64, 128, 1000] {
+            let f = make(.Hold, [])
+            assert f.follow([(param, points.to_vec())])
+            assert play(mut f, [on(0, 60), off(100, 60)], 96_000, size, true, 0, 0) == [on(0, 60), off(end, 60)]
+        }
+    }
+}
+
+test "a jump and other tempos leave held notes alone" {
+    for way in [0.0f64, 1.0] {
+        let e = make(.Hold, [(catalog.HOLD_WAY, way)])
+        assert play(mut e, [on(0, 60), off(100, 60)], 122_880, 4096, true, 8192, 40_960) == [on(0, 60)]
+        assert e.process([], Time {}, 64) && e.events() == [off(0, 60)]
+    }
+}

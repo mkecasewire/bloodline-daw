@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- What this page may load and run, see "What the page may do" in docs/architecture.md. The build puts the hash of the script below in it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'inline-scripts'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:47813; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src bloodline-companion:; base-uri 'none'; form-action 'none'">
+<!-- build -->
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=overlays-content">
 <title>Bloodline</title>
 <link rel="icon" href="data:,">

@@ -1,0 +1,34 @@
+/// That notes, wheels and Stop reach Bloodsynth. Its sounds have tests of their own in `bloodsynth/`.
+namespace synth
+
+priv fn a_bloodsynth(sound: u64) -> Instrument {
+    let i = make(BLOODSYNTH, 48_000.0)
+    assert i.set(catalog.BLOODSYNTH_SOUND, sound.to_f64())
+    i
+}
+
+test "written and played keys of Bloodsynth each follow their own wheels" {
+    for sound in 0..catalog.BLOODSYNTH_SOUNDS.len() {
+        // The first sound of each family that is built.
+        if !bloodsynth.built(sound) || sound % 10 != 0 { continue }
+        for live in [false, true] {
+            let (still, bent, other) = (a_bloodsynth(sound), a_bloodsynth(sound), a_bloodsynth(sound))
+            assert still.start_note(57, 0.8, live) && bent.start_note(57, 0.8, live) && other.start_note(57, 0.8, live)
+            assert if live { bent.wheels(1.0, 0.0, 0.0) && other.song_wheels(1.0, 0.0, 0.0) } else { bent.song_wheels(1.0, 0.0, 0.0) && other.wheels(1.0, 0.0, 0.0) }
+            let plain = play_stereo(mut still, [], 4800)
+            assert peak(plain.0) > 0.01 && play_stereo(mut other, [], 4800) == plain && play_stereo(mut bent, [], 4800) != plain
+        }
+    }
+}
+
+test "a Bloodsynth drum rings without its key until everything is released" {
+    if !bloodsynth.built(28) { return }
+    let i = a_bloodsynth(28)
+    assert i.note_on(57, 0.8)
+    i.note_off(57)
+    let _ = play_stereo(mut i, [], 4800)
+    assert peak(play_stereo(mut i, [], 480).0) > 0.001
+    i.release_all()
+    let _ = play_stereo(mut i, [], 480)
+    assert !i.active()
+}
