@@ -322,7 +322,7 @@ priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
             let old = c.line[k].bend
             let rises = k + 1 < c.line.len() && c.line[k + 1].level > c.line[k].level
             let to = if msg is .Bend { up } { std.f64.clamp(std.f64.round((old + if up == rises { -BEND_STEP } else { BEND_STEP }) / BEND_STEP) * BEND_STEP, -1.0, 1.0) } else { 0.0 }
-            if !m.song.bend_level_line(c.id, k, to) { m.notice = NO_BEND }
+            if !m.song.bend_level_line(c.id, k, to) { m.notice = if k + 1 < c.line.len() && c.line[k + 1].level != c.line[k].level { no_more_points() } else { NO_BEND } }
         } else { m.notice = NO_POINT }
         .Delete => if here is .Some(k) { let _ = m.song.remove_level_point(c.id, k); m.point_keys.point = .None } else { m.notice = NO_POINT }
         _ => ()
@@ -332,6 +332,9 @@ priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
 /// Why nothing was changed.
 pub const NO_POINT: str = "Go to a point first, or add one."
 pub const NO_BEND: str = "After this point the line does not go up or down, so it cannot bend."
+
+/// The same for a bend in a full song.
+pub fn no_more_points() -> str { "A project holds up to ${session.MAX_POINTS} points of automation, and a bend takes several." }
 
 /// Why there is no point to go to.
 pub fn no_step(count: u64, later: bool) -> str {

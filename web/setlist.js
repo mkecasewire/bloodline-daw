@@ -1,6 +1,7 @@
 // A set uses saved songs without replacing the one in the editor. Only the current mix and
 // the next are kept. The audio clock, not the page's timer, joins them.
 import { clockOf, nextBeat } from './plugin-clock.js'
+import { createSetView, viewOf } from './set-view.js'
 import { pressOf, stayAwake } from './stage.js'
 import { mixPlan, planSamples, planSeconds } from './wasm.js'
 
@@ -52,7 +53,8 @@ export async function prepareSong(host, id, context, playingBytes, signal) {
   for (const { channels, rate: from } of song.samples.values()) {
     bytes += 4 * channels.length * channels[0].length * (1 + rate / from)
   }
-  const plan = mixPlan(host.plan(song.json))
+  const { plan: words, sheet } = host.open(song.json)
+  const plan = mixPlan(words)
   const end = planSeconds(plan)
   if (!end) throw Error('No clips in the arrangement. Capture the launcher performance first.')
   const maxFrames = Math.floor((budget - bytes) / 16)
@@ -69,7 +71,7 @@ export async function prepareSong(host, id, context, playingBytes, signal) {
   const buffer = context.createBuffer(2, channels[0].length, rate)
   channels.forEach((channel, i) => buffer.copyToChannel(channel, i))
   const paces = plan[14] > 1 ? clockOf(plan).paces : [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
-  return { ...details(song.json), buffer, paces }
+  return { ...details(song.json), buffer, paces, sheet }
 }
 
 export function stagePlayer(context, entries, prepare, changed) {
@@ -185,6 +187,13 @@ export function stagePlayer(context, entries, prepare, changed) {
   }
 }
 
+/** What the large button on stage says. After the last song has started there is nothing to cue. */
+export function nextLabel({ current, pending, issue, requested }, item) {
+  if (pending || requested) return 'Queued'
+  if (current && !item) return 'Last song'
+  return issue ? 'Retry' : current ? 'Next' : 'Start'
+}
+
 let active = false
 export const onStage = () => active
 
@@ -221,14 +230,16 @@ const markup = `
 #stage li .line {margin-top:6px}
 #stage .song {flex:1;min-width:150px}
 #stage output {font-variant-numeric:tabular-nums;font-size:24px}
-#stage.live {width:min(1080px,96vw);background:#131d24;color:#f7f9fa;font-size:18px}
+#stage.live {width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:12px 22px;background:#131d24;color:#f7f9fa;font-size:18px}
 #stage.live button {background:#243541;color:#fff;border:1px solid #8fa3af}
 #stage.live .primary {color:#101c21;background:#98ebcc}
-#stage .now {font-size:clamp(32px,6vw,78px);line-height:1.1;letter-spacing:-.02em;margin:20px 0 8px}
-#stage .next {font-size:clamp(23px,3.5vw,42px);margin:6px 0}
-#stage .cue {font-size:clamp(20px,3vw,36px);color:#ffda98;white-space:pre-wrap}
-#stage .up {margin:22px 0;padding-top:18px;border-top:1px solid #50616a}
 #stage .status {min-height:1.5em;margin-top:12px}
+#stage.live .status {margin-top:6px;font-size:22px;height:1.5em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#stage.live output {font-size:clamp(14px,3vw,38px)}
+#stage.live header {height:58px;flex-wrap:nowrap}
+#stage.live header > * {white-space:nowrap}
+#stage.live header > button {flex:none}
+#stage.live footer {height:58px;margin-top:4px}
 </style>
 <header><h2 id="set-title">Set list</h2><output aria-live="off"></output><button class="close">Close</button></header>
 <section class="edit">
@@ -238,8 +249,7 @@ const markup = `
 <footer><button class="primary enter">Stage view</button><button class="learn">Assign Next to a pad or pedal</button></footer>
 </section>
 <section class="show" hidden>
-<h3 class="now"></h3><div class="info"></div><div class="cue"></div>
-<div class="up">Up next<h3 class="next"></h3><div class="about"></div></div>
+<div class="large"></div>
 <footer>
 <button class="primary go">Start</button><button class="skip">Skip</button><button class="lock" aria-pressed="false">Lock</button>
 <button class="back">Stop and edit</button>
@@ -266,6 +276,9 @@ export async function openSetList(host) {
   let pad = host.settings.get('setListPad')
   const inputs = new Set(), down = new Set()
   const awake = stayAwake()
+  const large = createSetView(get('.large'))
+  const resize = () => large.resize()
+  const say = (element, text) => { if (element.textContent !== text) element.textContent = text }
 
   function add(parent, tag, text, options = {}) {
     const element = Object.assign(document.createElement(tag), { textContent: text, ...options })
@@ -328,15 +341,22 @@ export async function openSetList(host) {
     edit(entries.length - 1)
   }
 
-  function show({ current, next, pending, loading, issue, index, requested }) {
+  // The song that plays, at the second that is heard now.
+  function draw() {
+    const state = player.state()
+    const song = state.current
+    const played = song ? Math.min(song.buffer.duration, Math.max(0, context.currentTime - song.start)) : 0
+    const view = viewOf(state, entries, played)
+    say(get('#set-title'), view.state || 'Set list')
+    say(get('output'), song ? time(played) + ' played · ' + time(Math.ceil(song.buffer.duration) - Math.floor(played)) + ' left' : '')
+    large.show(view)
+  }
+
+  function show(state) {
+    const { current, next, pending, loading, issue, index, requested } = state
     const item = pending || next || entries[index]
-    get('.now').textContent = current?.name || (item ? 'Ready to play' : 'End of set')
-    get('.info').textContent = current?.description || ''
-    get('.cue').textContent = current?.note || ''
-    get('.next').textContent = item?.name || (item ? 'Missing song' : 'End of set')
-    const mode = item?.beat ? 'On the beat' : 'After the last sound'
-    get('.about').textContent = item ? [item.description, current && mode, item.note].filter(Boolean).join(' · ') : ''
-    get('.go').textContent = pending || requested ? 'Queued' : issue ? 'Retry' : current ? 'Next' : 'Start'
+    draw()
+    get('.go').textContent = nextLabel(state, item)
     get('.go').disabled = !item || !!pending || requested
     // It was lost while the button could not be used.
     if (!get('.go').disabled && document.activeElement === document.body) get('.go').focus()
@@ -371,20 +391,18 @@ export async function openSetList(host) {
     lock(false)
     player.preload()
     get('.go').focus()
-    const update = () => {
-      const song = player.state().current
-      const played = song && Math.min(song.buffer.duration, Math.max(0, context.currentTime - song.start))
-      get('output').textContent = song ? time(played) + ' played · ' + time(Math.ceil(song.buffer.duration) - Math.floor(played)) + ' left' : ''
-    }
     awake.on()
-    timer = setInterval(update, 250)
-    update()
+    addEventListener('resize', resize)
+    timer = setInterval(draw, 40)
+    draw()
   }
   function leave() {
     clearInterval(timer)
     awake.off()
     player?.stop()
     player = null
+    removeEventListener('resize', resize)
+    get('#set-title').textContent = 'Set list'
     get('output').textContent = status.textContent = ''
   }
   get('.back').onclick = () => {

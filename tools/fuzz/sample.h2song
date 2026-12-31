@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<song>
+<version>1.0.1</version><bpm>112</bpm><volume>0.5</volume><name>Made up &amp; short</name><license>CC0</license><mode>song</mode>
+<humanize_time>0.2</humanize_time><humanize_velocity>0.1</humanize_velocity><swing_factor>0.3</swing_factor>
+<instrumentList>
+<instrument><id>0</id><name>Kick</name><drumkit>Mine</drumkit><volume>0.9</volume><isMuted>false</isMuted><pan>0</pan><gain>1</gain><Attack>0</Attack><Decay>9000</Decay><Sustain>0</Sustain><Release>1000</Release><muteGroup>-1</muteGroup>
+<instrumentComponent><component_id>0</component_id><gain>1</gain><layer><filename>kick-soft.wav</filename><min>0</min><max>0.6</max><gain>0.8</gain><pitch>0</pitch></layer><layer><filename>kick.wav</filename><min>0.6</min><max>1</max><gain>1</gain><pitch>-1.5</pitch></layer></instrumentComponent></instrument>
+<instrument><id>1</id><name>Hat</name><pan_L>1</pan_L><pan_R>0.6</pan_R><muteGroup>2</muteGroup><filterActive>true</filterActive><layer><filename>hat.wav</filename><min>0</min><max>1</max><gain>1</gain><pitch>0</pitch></layer></instrument>
+<instrument><id>5</id><name>Ride</name><isSoloed>false</isSoloed><muteGroup>2</muteGroup><filename>ride.flac</filename></instrument>
+</instrumentList>
+<patternList>
+<pattern><name>A</name><category>x</category><size>192</size><noteList>
+<note><position>0</position><leadlag>0</leadlag><velocity>0.9</velocity><pitch>0</pitch><key>C0</key><length>-1</length><instrument>0</instrument><note_off>false</note_off><probability>1</probability></note>
+<note><position>12</position><leadlag>-0.4</leadlag><velocity>0.5</velocity><key>Ef1</key><length>24</length><instrument>1</instrument><probability>0.5</probability></note>
+<note><position>96</position><velocity>0.7</velocity><instrument>5</instrument><note_off>true</note_off></note>
+</noteList></pattern>
+<pattern><name>B</name><size>144</size><noteList><note><position>36</position><velocity>1</velocity><instrument>5</instrument></note></noteList></pattern>
+</patternList>
+<virtualPatternList><pattern><name>B</name><virtual>A</virtual></pattern></virtualPatternList>
+<patternSequence><group><patternID>A</patternID></group><group><patternID>A</patternID></group><group><patternID>B</patternID><patternID>A</patternID></group><group/></patternSequence>
+<isTimelineActivated>true</isTimelineActivated><BPMTimeLine><newBPM><BAR>0</BAR><BPM>112</BPM></newBPM><newBPM><BAR>2</BAR><BPM>130</BPM></newBPM></BPMTimeLine>
+<ladspa><fx><name>Plate</name><enabled>true</enabled></fx><fx><name>no plugin</name></fx></ladspa>
+<automationPaths><path adjust="velocity"><point x="0" y="1"/></path></automationPaths>
+</song>

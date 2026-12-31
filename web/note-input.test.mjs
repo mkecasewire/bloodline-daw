@@ -673,6 +673,32 @@ test('computer keyboard ignores text inputs, modifiers, composition and repeat, 
   assert.equal(notes.at(-1).type, 'off')
 })
 
+test('Delete erases only when it is wanted, once for each press, and ends with the key or the window', () => {
+  const told = []
+  let wanted = false
+  const { input } = setup({ onErase: (on) => (told.push(on), wanted) })
+  const press = (type, code, more) => {
+    const event = makeKeyEvent(type, { code, key: code, timeStamp: 1000, ...more })
+    win.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  // Nothing is being added: the key stays a shortcut.
+  assert.equal(press('keydown', 'Delete'), false)
+  press('keyup', 'Delete')
+  assert.deepEqual(told, [true])
+  wanted = true
+  assert.equal(press('keydown', 'Delete', { ctrlKey: true }), false)
+  assert.equal(press('keydown', 'Backspace'), true)
+  assert.equal(press('keydown', 'Backspace', { repeat: true }), true)
+  press('keyup', 'Backspace')
+  assert.deepEqual(told, [true, true, false])
+  press('keydown', 'Delete')
+  win.dispatchEvent(new Event('blur'))
+  press('keyup', 'Delete')
+  assert.deepEqual(told, [true, true, false, true, false])
+  input.close()
+})
+
 test('octave and velocity keys shift cleanly, clamp to valid MIDI ranges, and never stick notes', () => {
   const { input, notes, active, keyboardStates } = setup()
   input.setKeyboardEnabled(true)
@@ -904,10 +930,11 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
 })
 
-test('the value of a control can say that it is a slider or a clip', () => {
+test('the value of a control can say that it is a slider, a clip or a picture to draw on', () => {
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C\u0001Moves it.'), { kind: 'slider', now: '50', value: 'C', about: 'Moves it.' })
   assert.equal(controlRole('\u0001clip').kind, 'clip')
+  assert.equal(controlRole('\u0001drawn\u0001\u0001\u0001Found by itself').about, 'Found by itself')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
 })

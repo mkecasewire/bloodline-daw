@@ -15,6 +15,9 @@ pub enum Topic {
     Field { field: ClipField }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
+    /// The slider and the level of a send, which say the name of the return.
+    SendBy { to: u32 }
+    SendTo { to: u32 }
     ShowStrips, Narrow, Mixes
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
 }
@@ -55,6 +58,33 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
     }
 }
 
+/// What is open, to notice when controls go that may be explained.
+@derive(Copy)
+pub struct Explained { mixer: bool, launcher: bool, detail: bool, menu: bool, tracks: u64, dock: Option<(u32, u32, u32)> }
+
+pub fn Model.explained_now(m: Model) -> Explained {
+    Explained {
+        mixer: m.mixer, launcher: m.launch.open, detail: m.detail_clip().is_some(), menu: !(m.menu is .None), tracks: m.song.project().tracks.len()
+        dock: if m.dock is .Some(d) { .Some((d.track, d.device, d.page)) } else { .None }
+    }
+}
+
+/// Forgets the control under the pointer or the keyboard if it went with what was open `before`, for no event tells that.
+/// If it is still there, the next move of the pointer finds it again.
+pub fn Model.forget_explained(mut m: Model, before: Explained) {
+    if m.drag.is_some() { return }
+    let now = m.explained_now()
+    // Another effect in the same panel has other settings.
+    let other = now.dock != before.dock && m.topic() is .Some(.Setting { .. })
+    let gone = other || now.mixer != before.mixer || now.launcher != before.launcher || before.detail && !now.detail || before.dock.is_some() && now.dock.is_none() || now.tracks < before.tracks
+    // The keyboard goes back to where it was before a menu.
+    if gone { m.explain.focus = .None }
+    if gone || before.menu && !now.menu {
+        m.explain.over = .None
+        if topic_of_grab(m.hover).is_some() { m.hover = .None }
+    }
+}
+
 // Whether a panel is open whose controls have explanations. The notes hide them, and their height depends on the status bar.
 priv fn Model.has_explained(m: Model) -> bool {
     if m.reduced() { return false }
@@ -73,7 +103,7 @@ priv fn topic_of_knob(knob: Knob) -> Option<Topic> {
         .Master => .Some(.MainVolume)
         .Volume { .. } => .Some(.Volume)
         .Pan { .. } => .Some(.Pan)
-        .Send { .. } => .Some(.Send)
+        .Send { to, .. } => .Some(.SendBy { to })
         .Macro { .. } => .Some(.Macro)
         _ => .None
     }
@@ -107,6 +137,7 @@ priv fn Model.topic(m: Model) -> Option<Topic> {
 /// The explanation that shows now. Messages come first.
 pub fn Model.explaining(m: Model) -> Option<str> {
     if m.explain_h() == 0.0 || !m.notice.is_empty() || m.taking() || m.cell_taking() { return .None }
+    if !m.finger_hint.is_empty() { return .Some(m.finger_hint.clone()) }
     if m.topic() is .Some(t) { m.explanation(t) } else { .None }
 }
 
@@ -119,6 +150,8 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
         }
         .Field { field } => .Some(clip_field_text(field))
+        .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
+        .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
         _ => .Some(control_text(topic))
     }
 }
@@ -143,7 +176,7 @@ priv fn control_text(topic: Topic) -> str {
         .Pan => "Where the track sits between the left and right speaker. Keep bass, kick and voice in the middle, and spread the rest."
         .Send => "How much of the track also goes to this return, for example to a shared reverb. Up gives more of its effect; start near \u{2212}12 dB."
         .Macro => "Moves all the settings that are tied to it at once. Click its name to see which ones, and how far they go."
-        .Arm => "Makes the track ready: the next recording goes here. Turn it off again so that nothing is recorded by mistake."
+        .Arm => "Makes the track ready: the next recording goes here and to no other track. Ctrl+click records on several at once."
         .Mute => "Silences the track until you press it again. Use it to hear what the song is like without it."
         .Solo => "Plays only this track, and others with it pressed. Use it to listen closely, then turn it off to judge the mix."
         .Route => "Where the sound of the track goes: straight to the main track, or into a group that you can turn up and down as one."
@@ -166,7 +199,7 @@ priv fn control_text(topic: Topic) -> str {
         .Duplicate => "Puts a copy right behind the clip. Press it several times to repeat a loop."
         .Delete => "Takes the clip out of the song. The recording stays in the list of files, and Undo brings the clip back."
         .Takes => "Goes through the recordings you made of this part. Show them below each other to pick the best pieces."
-        .Setting { .. } | .Field { .. } => ""
+        .Setting { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 
@@ -223,7 +256,7 @@ pub fn draw_explain_switch(mut v: ui.View<Msg>, m: Model, right: f64) {
 }
 
 // The width of a text of 11 pixels, by the letters of a common interface font. A little more than the average on purpose.
-priv fn text_width(text: str) -> f64 {
+fn text_width(text: str) -> f64 {
     let sum: f64 = 0.0
     for b in std.bytes.of_str(text) {
         // The later bytes of a letter outside ASCII take no room.

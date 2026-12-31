@@ -240,7 +240,8 @@ priv fn write_words(s: Session) -> str {
                 if !intro.is_empty() { out.push_str("${std.text.join(intro, " ")}\n") }
                 first = false
             }
-            let to = for k in i + 1..s.p.lyrics.len() { if s.p.lyrics[k].beat is .Some(y) { break y } } else { if x.text.is_empty() { MAX_BEATS } else { s.p.bpm.after(b, LAST_LYRIC_S) } }
+            // Of lines that begin together, the first has the chords.
+            let to = if begins_with_another(s.p.lyrics, i) { b } else { for k in i + 1..s.p.lyrics.len() { if s.p.lyrics[k].beat is .Some(y) && y > b + TOUCH { break y } } else { if x.text.is_empty() { MAX_BEATS } else { s.p.bpm.after(b, LAST_LYRIC_S) } } }
             let row = chord_row(s.p.chords, b, to, x.text)
             if !row.is_empty() { out.push_str("$row\n") }
         }
@@ -250,8 +251,14 @@ priv fn write_words(s: Session) -> str {
     out.to_str()
 }
 
+// Whether an earlier line begins on the same beat as line `i`.
+priv fn begins_with_another(lines: [LyricLine], i: u64) -> bool {
+    let .Some(b) = lines[i].beat else { return false }
+    for n in 0..i { if lines[i - 1 - n].beat is .Some(x) { return x >= b - TOUCH } }
+    false
+}
+
 priv fn chord_row(chords: [SongChord], from: f64, to: f64, words: str) -> str {
-    // Lines may begin together. The last of them has the chords.
     if to <= from + TOUCH { return "" }
     let long = 0u64
     for _ in words.chars() { long += 1 }

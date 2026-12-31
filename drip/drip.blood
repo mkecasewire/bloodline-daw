@@ -125,6 +125,7 @@ priv fn Instrument.shape(mut i: Instrument) {
     to[P_WOBBLE] = i.moved(catalog.DRIP_WOBBLE, P_WOBBLE)
     to[P_ECHO] = i.moved(catalog.DRIP_ECHO, P_ECHO)
     to[P_SPACE] = i.moved(catalog.DRIP_SPACE, P_SPACE)
+    i.shape_drums(mut to)
     if i.value(catalog.DRIP_EFFECTS) == 0.0 {
         for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
     }
@@ -257,7 +258,9 @@ pub fn Instrument.follow(mut i: Instrument, bpm: f64, playing: bool, beat: f64) 
     if bpm >= 1.0 && bpm <= 1000.0 && beat.is_finite() && beat.abs() < 1000000.0 {
         // the engine goes on where its last piece ends
         let ahead = i.ahead.to_f64() * bpm / 60.0 / i.e.sr.to_f64()
-        i.e.transport(bpm.to_f32(), if playing { 1 } else { 0 }, beat + ahead)
+        i.e.transport(bpm, if playing { 1 } else { 0 }, beat + ahead)
+        // The first echo is in time too, and does not slide there from another tempo.
+        if !i.active() { i.e.fx.echo_time = i.e.echo_frames() }
     }
 }
 
