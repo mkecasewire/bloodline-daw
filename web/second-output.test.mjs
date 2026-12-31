@@ -141,6 +141,19 @@ test('a second device that disappears leaves the main sound alone, and comes bac
   assert.equal(r.others.length, 3)
 })
 
+test('for a new plan the marks come before it, and what is no longer marked goes after it', async () => {
+  const r = rig({ saved: { second: { kind: 'device', id: 'h', name: 'Headphones' } } })
+  r.second.hold([1, 2], false)
+  r.second.holdForPlan([2, 3])
+  // Nothing was awaited: the first plan finds the choice of the last visit.
+  assert.deepEqual(r.sent, [{ what: 1, marks: [1, 2] }, { what: 1, marks: [1, 2, 3] }])
+  await null
+  assert.deepEqual(r.sent.slice(2), [{ what: 1, marks: [2, 3] }])
+  r.second.holdForPlan([2, 3])
+  await null
+  assert.equal(r.sent.length, 3)
+})
+
 test('channels chosen on one device are not used on another', async () => {
   const r = rig({ most: 4 })
   await r.second.refresh()
