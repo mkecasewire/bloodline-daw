@@ -53,7 +53,7 @@ track at the start marker, **Save** gives you a ZIP of WAV files, and **Remove**
 
 A better snare, a voice cleaned in another program or a new mix of the band can take the place of a recording in the whole song at once.
 Click it in **Project audio** and choose **Replace…** below the list, or right-click it. For a selected clip, use
-**Sound › Replace everywhere…** in its menu, and for the recordings of an instrument with zones, **Replace…** in its zone panel.
+[Replace a recording everywhere…](app), and for the recordings of an instrument with zones, **Replace…** in its zone panel.
 
 - Choose a file, or click another recording of the song. All clips, cells of the launcher, samplers, drum pads with their layers, zones
   and rooms that play the old one get it, and so do settings that wait in **B** or in a kept mix.
@@ -124,7 +124,8 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
   The clock beside the pictures and the **Time** ruler show hours, minutes, seconds and frames, counting every frame.
 - **Alt+Shift+.** and **Alt+Shift+,** go to the next and the previous cut. **W** shows the whole film, and then every cut is looked for.
 - To put a sound on one picture, select its clip, go to the picture and choose **Time › Place clips… › To the start marker**.
-- **Mark this moment** lets you name a part at the marker, or at the playhead while playing.
+- **Mark this moment** lets you name a part at the marker, or at the playhead while playing. If you change the tempo, names on
+  a cut or between two sixteenths stay at their picture, as does the sound of the video, also in pieces. Notes keep their beats.
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole [beat](words.md#beat)
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
   Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.

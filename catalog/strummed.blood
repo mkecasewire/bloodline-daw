@@ -1,0 +1,201 @@
+/// Strummed guitar. It finds the grip of the chord that is held, or of the song's, and `synth/strummed.blood` strums it.
+namespace catalog
+
+/// Index into `STRUM_PATTERNS`. All but the first strum by themselves.
+pub const STRUM_PATTERN: u32 = 0
+/// 1 strums a chord as soon as it is held, 0 leaves that to the lower keys.
+pub const STRUM_AT_ONCE: u32 = 1
+/// Seconds from the first string to the last at middle strength.
+pub const STRUM_TIME: u32 = 2
+/// Index into `STRUM_NECKS`.
+pub const STRUM_NECK: u32 = 3
+/// From the fingers to a hard pick.
+pub const STRUM_PICK: u32 = 4
+/// Where the strings are struck, as a share of the open string from the bridge.
+pub const STRUM_PLACE: u32 = 5
+/// How bright the strings are.
+pub const STRUM_BRIGHT: u32 = 6
+/// Seconds for the lowest string to fall by 60 dB.
+pub const STRUM_RING: u32 = 7
+/// Seconds for that once the keys are up.
+pub const STRUM_RELEASE: u32 = 8
+/// How far the hand on the bridge damps the strings.
+pub const STRUM_PALM: u32 = 9
+/// Noise of the fingers at a change of chord.
+pub const STRUM_FINGERS: u32 = 10
+/// How much of the wooden body is heard.
+pub const STRUM_BODY: u32 = 11
+/// From the body of a ukulele to a large one.
+pub const STRUM_SIZE: u32 = 12
+/// The fret of a capo, 0 for none.
+pub const STRUM_CAPO: u32 = 13
+/// How late every second stroke of a pattern comes, 1 for the last third of the beat.
+pub const STRUM_SWING: u32 = 14
+/// How uneven the strokes are.
+pub const STRUM_LOOSE: u32 = 15
+/// How far the strings are out of tune, in cents.
+pub const STRUM_DETUNE: u32 = 16
+/// How far the strings lie apart from left to right.
+pub const STRUM_WIDTH: u32 = 17
+/// How much the strength of a key counts.
+pub const STRUM_VELOCITY: u32 = 18
+/// Overall level.
+pub const STRUM_LEVEL: u32 = 19
+
+/// What strums by itself, in the order of the saved numbers.
+pub const STRUM_PATTERNS: [str; 9] = ["Off", "Campfire", "Four down", "Down and up", "Bass and strum", "Waltz", "Off the beat", "Tight sixteenths", "Picking"]
+/// The strings of the instrument.
+pub const STRUM_NECKS: [str; 3] = ["Six strings", "Twelve strings", "Ukulele"]
+
+/// The first key that strums. Eleven more follow; keys below and above them are the chord.
+pub const STRUM_KEYS: u32 = 36
+/// What the lower keys do, from `STRUM_KEYS` up.
+pub const STRUM_KEY_NAMES: [str; 12] = [
+    "Down", "Muted down", "Up", "Muted up", "Low strings", "High strings", "String 1, lowest", "String 2", "String 3", "String 4", "String 5", "String 6"
+]
+
+/// What a stroke does. `STRUM_COURSE` and the numbers above it are single strings, counted from the lowest.
+pub const STRUM_DOWN: u32 = 0
+/// Down over damped strings.
+pub const STRUM_DOWN_MUTED: u32 = 1
+/// All strings from the highest to the lowest.
+pub const STRUM_UP: u32 = 2
+/// Up over damped strings.
+pub const STRUM_UP_MUTED: u32 = 3
+/// Down over the lower half of the strings that sound.
+pub const STRUM_LOW: u32 = 4
+/// Down over the upper half.
+pub const STRUM_HIGH: u32 = 5
+/// The first of six strings.
+pub const STRUM_COURSE: u32 = 6
+/// Up over the upper half, for patterns.
+pub const STRUM_UP_HIGH: u32 = 12
+/// The lowest string of the grip and the one above it, for patterns.
+pub const STRUM_BASS: u32 = 13
+/// The highest string of the grip, and with 1 to 3 more those below it.
+pub const STRUM_TOP: u32 = 15
+
+/// One stroke of a pattern: its beat, what it does and how hard, from 0 to 1.
+@derive(Copy)
+pub struct StrumStep { pub beat: f64, pub stroke: u32, pub strength: f64 }
+
+priv fn strum_step(beat: f64, stroke: u32, strength: f64) -> StrumStep { StrumStep { beat, stroke, strength } }
+
+priv const CAMPFIRE_STEPS: [StrumStep; 6] = [
+    strum_step(0.0, STRUM_DOWN, 0.85), strum_step(1.0, STRUM_DOWN, 0.7), strum_step(1.5, STRUM_UP_HIGH, 0.55)
+    strum_step(2.5, STRUM_UP_HIGH, 0.6), strum_step(3.0, STRUM_DOWN, 0.75), strum_step(3.5, STRUM_UP_HIGH, 0.55)
+]
+priv const FOUR_STEPS: [StrumStep; 4] = [strum_step(0.0, STRUM_DOWN, 0.85), strum_step(1.0, STRUM_DOWN, 0.65), strum_step(2.0, STRUM_DOWN, 0.78), strum_step(3.0, STRUM_DOWN, 0.65)]
+priv const EIGHT_STEPS: [StrumStep; 8] = [
+    strum_step(0.0, STRUM_DOWN, 0.85), strum_step(0.5, STRUM_UP_HIGH, 0.5), strum_step(1.0, STRUM_DOWN, 0.75), strum_step(1.5, STRUM_UP_HIGH, 0.55)
+    strum_step(2.0, STRUM_DOWN, 0.8), strum_step(2.5, STRUM_UP_HIGH, 0.5), strum_step(3.0, STRUM_DOWN, 0.75), strum_step(3.5, STRUM_UP_HIGH, 0.6)
+]
+priv const BASS_STEPS: [StrumStep; 6] = [
+    strum_step(0.0, STRUM_BASS, 0.85), strum_step(1.0, STRUM_HIGH, 0.65), strum_step(1.5, STRUM_UP_HIGH, 0.45)
+    strum_step(2.0, STRUM_BASS + 1, 0.8), strum_step(3.0, STRUM_HIGH, 0.65), strum_step(3.5, STRUM_UP_HIGH, 0.45)
+]
+priv const WALTZ_STEPS: [StrumStep; 4] = [strum_step(0.0, STRUM_BASS, 0.88), strum_step(1.0, STRUM_HIGH, 0.6), strum_step(2.0, STRUM_HIGH, 0.6), strum_step(2.5, STRUM_UP_HIGH, 0.45)]
+priv const OFF_STEPS: [StrumStep; 8] = [
+    strum_step(0.0, STRUM_DOWN_MUTED, 0.4), strum_step(0.5, STRUM_UP_HIGH, 0.8), strum_step(1.0, STRUM_DOWN_MUTED, 0.5), strum_step(1.5, STRUM_UP_HIGH, 0.8)
+    strum_step(2.0, STRUM_DOWN_MUTED, 0.4), strum_step(2.5, STRUM_UP_HIGH, 0.8), strum_step(3.0, STRUM_DOWN_MUTED, 0.5), strum_step(3.5, STRUM_UP_HIGH, 0.75)
+]
+priv const TIGHT_STEPS: [StrumStep; 13] = [
+    strum_step(0.0, STRUM_HIGH, 0.9), strum_step(0.25, STRUM_UP_MUTED, 0.4), strum_step(0.5, STRUM_DOWN_MUTED, 0.45), strum_step(0.75, STRUM_UP_HIGH, 0.75)
+    strum_step(1.0, STRUM_DOWN_MUTED, 0.6), strum_step(1.5, STRUM_HIGH, 0.7), strum_step(1.75, STRUM_UP_MUTED, 0.4), strum_step(2.0, STRUM_DOWN_MUTED, 0.45)
+    strum_step(2.25, STRUM_UP_HIGH, 0.8), strum_step(2.5, STRUM_DOWN_MUTED, 0.4), strum_step(2.75, STRUM_UP_HIGH, 0.7), strum_step(3.0, STRUM_DOWN_MUTED, 0.65)
+    strum_step(3.5, STRUM_HIGH, 0.7)
+]
+priv const PICKING_STEPS: [StrumStep; 8] = [
+    strum_step(0.0, STRUM_BASS, 0.8), strum_step(0.5, STRUM_TOP + 2, 0.55), strum_step(1.0, STRUM_TOP + 1, 0.6), strum_step(1.5, STRUM_TOP, 0.65)
+    strum_step(2.0, STRUM_BASS + 1, 0.7), strum_step(2.5, STRUM_TOP + 2, 0.55), strum_step(3.0, STRUM_TOP + 1, 0.6), strum_step(3.5, STRUM_TOP, 0.6)
+]
+
+/// A stroke of a pattern by its place, in the order of their beats. `.None` past the last one.
+pub fn strum_step_at(pattern: u32, k: u64) -> Option<StrumStep> {
+    match pattern {
+        1 => step_in(CAMPFIRE_STEPS, k)
+        2 => step_in(FOUR_STEPS, k)
+        3 => step_in(EIGHT_STEPS, k)
+        4 => step_in(BASS_STEPS, k)
+        5 => step_in(WALTZ_STEPS, k)
+        6 => step_in(OFF_STEPS, k)
+        7 => step_in(TIGHT_STEPS, k)
+        8 => step_in(PICKING_STEPS, k)
+        _ => .None
+    }
+}
+
+priv fn step_in(steps: [StrumStep], k: u64) -> Option<StrumStep> { if k < steps.len() { .Some(steps[k]) } else { .None } }
+
+/// How many beats a pattern takes.
+pub fn strum_beats(pattern: u32) -> f64 { if pattern == 5 { 3.0 } else { 4.0 } }
+
+/// Where a stroke of a pattern lies with so much swing. Sixteenths swing among themselves.
+pub fn strum_swung(pattern: u32, beat: f64, swing: f64) -> f64 {
+    let step = if pattern == 7 { 0.25 } else { 0.5 }
+    let place = std.f64.round(beat / step).to_u64()
+    if place % 2 == 1 { beat + swing * step / 3.0 } else { beat }
+}
+
+/// The names of the choices of a setting, empty for one without.
+pub fn strum_choices(index: u32) -> Vec<str> {
+    if index == STRUM_PATTERN { [x.clone() for x in STRUM_PATTERNS] } else if index == STRUM_AT_ONCE { ["Off", "On"] } else if index == STRUM_NECK { [x.clone() for x in STRUM_NECKS] } else { [] }
+}
+
+priv const STRUM_PARAMS: [Param; 20] = [
+    Param { name: "Pattern", unit: "", min: 0.0, max: 8.0, default: 0.0, whole: true },
+    Param { name: "Strum at once", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true },
+    Param { name: "Strum time", unit: "s", min: 0.0, max: 0.25, default: 0.035 },
+    Param { name: "Strings", unit: "", min: 0.0, max: 2.0, default: 0.0, whole: true },
+    Param { name: "Pick", unit: "", min: 0.0, max: 1.0, default: 0.6 },
+    Param { name: "Struck at", unit: "", min: 0.04, max: 0.5, default: 0.18 },
+    Param { name: "Brightness", unit: "", min: 0.0, max: 1.0, default: 0.65 },
+    Param { name: "Ring", unit: "s", min: 0.1, max: 12.0, default: 5.0 },
+    Param { name: "Release", unit: "s", min: 0.02, max: 3.0, default: 0.25 },
+    Param { name: "Palm mute", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Finger noise", unit: "", min: 0.0, max: 1.0, default: 0.35 },
+    Param { name: "Body", unit: "", min: 0.0, max: 1.0, default: 0.55 },
+    Param { name: "Body size", unit: "", min: 0.0, max: 1.0, default: 0.6 },
+    Param { name: "Capo", unit: "fret", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "Swing", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Looseness", unit: "", min: 0.0, max: 1.0, default: 0.25 },
+    Param { name: "Out of tune", unit: "cents", min: 0.0, max: 25.0, default: 2.0 },
+    Param { name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.4 },
+    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+]
+
+/// How many sounds there are to start from.
+pub const STRUM_SOUNDS: u32 = 20
+
+// The settings in their order: pattern, at once, time, strings / pick, place, brightness, ring, release / palm, finger noise, body and
+// its size, capo / swing, looseness, out of tune, width, velocity, level.
+priv fn strummed_preset(index: u32) -> Preset {
+    match index {
+        0 => filled(STRUMMED, "Steel strings", [0.0, 1.0, 0.035, 0.0,  0.7, 0.16, 0.8, 6.0, 0.25,  0.0, 0.35, 0.55, 0.65, 0.0,  0.0, 0.25, 2.0, 0.4, 0.7, 0.5], [])
+        1 => filled(STRUMMED, "Nylon strings by hand", [0.0, 1.0, 0.045, 0.0,  0.15, 0.27, 0.45, 3.5, 0.25,  0.0, 0.25, 0.7, 0.55, 0.0,  0.0, 0.3, 2.0, 0.35, 0.7, 0.5], [])
+        2 => filled(STRUMMED, "Twelve strings", [0.0, 1.0, 0.045, 1.0,  0.75, 0.15, 0.85, 7.0, 0.3,  0.0, 0.3, 0.5, 0.7, 0.0,  0.0, 0.25, 4.0, 0.6, 0.7, 0.4], [])
+        3 => filled(STRUMMED, "Ukulele", [0.0, 1.0, 0.03, 2.0,  0.25, 0.25, 0.5, 1.6, 0.2,  0.0, 0.2, 0.75, 0.05, 0.0,  0.0, 0.3, 3.0, 0.3, 0.7, 0.6], [])
+        4 => filled(STRUMMED, "Round the campfire", [1.0, 1.0, 0.035, 0.0,  0.65, 0.17, 0.75, 5.0, 0.3,  0.0, 0.4, 0.6, 0.65, 0.0,  0.15, 0.35, 2.5, 0.4, 0.7, 0.45], [])
+        5 => filled(STRUMMED, "Boots on the porch", [4.0, 1.0, 0.03, 0.0,  0.75, 0.14, 0.78, 4.0, 0.2,  0.08, 0.35, 0.6, 0.75, 0.0,  0.25, 0.3, 3.0, 0.4, 0.7, 0.5], [])
+        6 => filled(STRUMMED, "Waltz at the inn", [5.0, 1.0, 0.04, 0.0,  0.3, 0.24, 0.5, 3.5, 0.25,  0.0, 0.3, 0.7, 0.5, 0.0,  0.0, 0.3, 2.5, 0.35, 0.7, 0.55], [])
+        7 => filled(STRUMMED, "Hammock off-beat", [6.0, 1.0, 0.02, 0.0,  0.55, 0.2, 0.6, 1.0, 0.08,  0.2, 0.2, 0.3, 0.4, 0.0,  0.1, 0.25, 2.0, 0.3, 0.7, 0.6], [])
+        8 => filled(STRUMMED, "Scratchy dance floor", [7.0, 1.0, 0.012, 0.0,  0.85, 0.22, 0.85, 1.6, 0.06,  0.1, 0.25, 0.0, 0.5, 0.0,  0.1, 0.2, 1.5, 0.3, 0.7, 0.55], [])
+        9 => filled(STRUMMED, "Picked at dusk", [8.0, 1.0, 0.04, 0.0,  0.2, 0.22, 0.55, 5.0, 0.5,  0.0, 0.3, 0.65, 0.6, 0.0,  0.0, 0.3, 2.0, 0.5, 0.7, 0.6], [])
+        10 => filled(STRUMMED, "Hand on the bridge", [0.0, 1.0, 0.015, 0.0,  0.9, 0.12, 0.7, 5.0, 0.08,  0.6, 0.2, 0.35, 0.6, 0.0,  0.0, 0.2, 2.0, 0.3, 0.7, 0.6], [])
+        11 => filled(STRUMMED, "Clean electric", [0.0, 1.0, 0.03, 0.0,  0.6, 0.3, 0.75, 9.0, 0.15,  0.0, 0.3, 0.0, 0.5, 0.0,  0.0, 0.2, 2.0, 0.3, 0.7, 0.5], [])
+        12 => filled(STRUMMED, "Slow brush of the thumb", [0.0, 1.0, 0.16, 0.0,  0.05, 0.34, 0.4, 5.0, 0.6,  0.0, 0.2, 0.65, 0.6, 0.0,  0.0, 0.35, 2.0, 0.5, 0.7, 0.5], [])
+        13 => filled(STRUMMED, "Jangle on the third fret", [0.0, 1.0, 0.035, 1.0,  0.85, 0.1, 0.95, 6.0, 0.25,  0.0, 0.3, 0.35, 0.5, 3.0,  0.0, 0.25, 6.0, 0.7, 0.7, 0.4], [])
+        14 => filled(STRUMMED, "Attic guitar", [0.0, 1.0, 0.045, 0.0,  0.5, 0.2, 0.5, 1.8, 0.2,  0.12, 0.6, 0.85, 0.25, 0.0,  0.0, 0.5, 11.0, 0.2, 0.7, 0.5], [])
+        15 => filled(STRUMMED, "Beach ukulele", [3.0, 1.0, 0.025, 2.0,  0.3, 0.24, 0.55, 1.5, 0.15,  0.0, 0.2, 0.7, 0.08, 0.0,  0.3, 0.35, 3.0, 0.3, 0.7, 0.6], [])
+        16 => filled(STRUMMED, "Big body", [0.0, 1.0, 0.04, 0.0,  0.55, 0.2, 0.6, 7.0, 0.35,  0.0, 0.35, 0.9, 1.0, 0.0,  0.0, 0.25, 2.0, 0.35, 0.7, 0.4], [])
+        17 => filled(STRUMMED, "Smoky lounge", [2.0, 1.0, 0.022, 0.0,  0.35, 0.36, 0.25, 1.3, 0.12,  0.2, 0.25, 0.25, 0.6, 0.0,  0.0, 0.25, 1.5, 0.2, 0.7, 0.7], [])
+        18 => filled(STRUMMED, "Spread wide", [0.0, 1.0, 0.25, 1.0,  0.4, 0.22, 0.7, 9.0, 1.2,  0.0, 0.15, 0.45, 0.8, 0.0,  0.0, 0.2, 4.0, 0.9, 0.6, 0.4], [])
+        _ => filled(STRUMMED, "Open road", [3.0, 1.0, 0.025, 0.0,  0.8, 0.13, 0.85, 5.0, 0.2,  0.05, 0.35, 0.45, 0.7, 0.0,  0.0, 0.3, 2.5, 0.45, 0.7, 0.45], [])
+    }
+}
+
+priv const IN_STRUMMED: [str; 20] = [
+    "Pluck", "Pluck", "Pluck", "Pluck", "Moving", "Moving", "Moving", "Moving", "Moving", "Moving",
+    "Pluck", "Pluck", "Pluck", "Pluck", "Pluck", "Moving", "Pluck", "Moving", "Pluck", "Moving",
+]

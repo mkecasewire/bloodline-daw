@@ -91,7 +91,7 @@ exactly in time.
 Chords from a keyboard or the note editor start exactly together. **Human touch** spreads them like the strings of a guitar and makes
 small differences in time, strength and length. The notes in your clips stay as they are.
 
-1. Open **FX** on the track, press **+ Add** and choose **Notes › Human touch**.
+1. Open **FX** on the track, press **+ Add** and choose **Single notes › Human touch**.
 2. Set **Strum**, the time from the first to the last note of a chord. At 0 the notes start together.
 3. Choose a **Stroke**: **Upwards** from the lowest note, **Downwards** from the highest, or **In turn**.
 4. **Getting faster** brings the later notes closer together. **Getting louder** lets a strum begin softer, or end softer below 0.
@@ -192,7 +192,7 @@ It plays the same notes live, in the arrangement, in the launcher, frozen and ex
 
 ## Ornaments: trills, grace notes and turns
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes › Ornaments**. Hold a key and it trills. It works for clips, the
+Open **FX** on an instrument track, press **+ Add** and choose **Single notes › Ornaments**. Hold a key and it trills. It works for clips, the
 launcher and what you play, and they all play the same notes. The clips keep only the notes you wrote.
 
 - **Ornament** is a **Grace note**, a **Turn**, a **Mordent**, a **Trill** or a **Roll** as on an Irish flute. A trill goes on until you

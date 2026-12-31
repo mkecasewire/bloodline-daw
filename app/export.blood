@@ -294,9 +294,9 @@ priv struct ExportRequest {
     sheet: str
 }
 
-/// Opens the export dialog, or reports in the status bar when the project has no clips.
+/// Opens the export dialog, or reports in the status bar when the project has no clips or guitar pattern.
 pub fn Model.open_export(mut m: Model) {
-    if m.song.project().clips.is_empty() {
+    if m.song.project().clips.is_empty() && !m.song.project().has_strums() {
         m.notice = "There is nothing to export yet."
         return
     }
@@ -1142,14 +1142,14 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", if is_film { "Sound" } else { "Format" }, px(LABEL_W), px(16.0), label_style)
                     if is_film && e.webm {
-                        v.text("opus", "Opus", note_style)
+                        v.text_box("opus", "Opus", .Fill, px(16.0), note_style)
                     } else if is_film {
                         let aac = format_supported(.Aac, e.formats_mask)
                         group(mut v, "choices") { mut v =>
                             export_choice(mut v, "small", if aac { "AAC" } else { "MP3" }, !(eff_fmt is .Wav), running, 58.0, Msg.ExportAct { act: .FilmSound { plain: false } })
                             export_choice(mut v, "plain", "Uncompressed", eff_fmt is .Wav, running, 98.0, Msg.ExportAct { act: .FilmSound { plain: true } })
                         }
-                        if !aac { v.text("no_aac", "AAC is unavailable", note_style) }
+                        if !aac { v.text_box("no_aac", "AAC is unavailable", .Fill, px(16.0), note_style) }
                     } else { group(mut v, "choices") { mut v =>
                         export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 54.0, Msg.ExportAct { act: .Format { format: .Wav } })
                         export_choice(mut v, "aiff", "AIFF", eff_fmt is .Aiff, running, 54.0, Msg.ExportAct { act: .Format { format: .Aiff } })

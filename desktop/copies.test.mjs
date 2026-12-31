@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createCopies } from './copies.cjs'
+import { createCopies, reason } from './copies.cjs'
 import { createFolderCopies, COPIES } from '../web/folder-copies.js'
 import { unpackProject } from '../web/bundle.js'
 
@@ -95,4 +95,12 @@ test('a directory link cannot redirect writes', async t => {
   const native = start()
   await assert.rejects(native('begin', { folder: (await native('status')).id, size: 3 }))
   assert.deepEqual(await readdir(other), [])
+})
+
+test('a refused folder names macOS on a Mac, and OneDrive only elsewhere', () => {
+  const no = { code: 'EPERM' }
+  assert.equal(reason(no, 'darwin'), 'macOS does not let Bloodline write to that folder')
+  assert.match(reason(no, 'win32'), /OneDrive/)
+  assert.equal(reason({ code: 'ENOSPC' }, 'darwin'), 'the disk is full')
+  assert.doesNotMatch(reason({ code: 'EBUSY' }, 'darwin'), /OneDrive/)
 })

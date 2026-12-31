@@ -7,7 +7,7 @@ priv const EVERYTHING: str = "
  loop_mode=loop_continuous loop_start=5000 loop_end=15000 amplitude=50 pan=-30 amp_veltrack=70 ampeg_attack=0.1 ampeg_decay=2 ampeg_sustain=40 ampeg_release=0.7
  cutoff=1200 fil_type=hpf_4p resonance=6 fileg_depth=2400 fileg_decay=0.5 fil_keytrack=50 fil_veltrack=300 fil_keycenter=50
  seq_length=3 seq_position=2 group=4 off_by=5 pitcheg_depth=100 pitcheg_attack=0.2 lfo01_freq=5 lfo01_pitch=20 lfo01_wave=0 lfo01_pitch_oncc1=30
- volume_oncc20=-6 cutoff_oncc21=1000 locc20=10 hicc20=90 bend_up=1200 bend_down=-100 sw_last=24 sw_label=Long
+ volume_oncc20=-6 ampeg_sustain_oncc20=-25 cutoff_oncc21=1000 locc20=10 hicc20=90 bend_up=1200 bend_down=-100 sw_last=24 sw_label=Long
 <region> sample=Samples/02 high.wav lokey=60 pitch_keycenter=72 loop_mode=one_shot lorand=0.25 hirand=0.5 trigger=release rt_decay=6 sw_last=25 sw_label=Short
 <region> sample=Samples/01 low.wav key=127 pitch_keytrack=0 loop_mode=no_loop trigger=legato sw_down=30 xfin_locc21=5 xfin_hicc21=100
 "

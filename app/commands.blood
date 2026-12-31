@@ -44,7 +44,7 @@ pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: st
 
 // What the search can find, with its texts in small letters: `name`, `whole` with the side and a space before each, and `also`
 // for other words.
-priv struct Findable { found: Found, name: str, whole: str, also: str }
+priv struct Findable { found: Found, name: str, whole: str, also: str, quick: bool }
 
 /// The state of the search. What was used stays while the window is open, the last first.
 pub struct Finder {
@@ -115,12 +115,17 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
+    all.push(Command { name: "My chains…", msg: .Chains { msg: .Open }, words: "macro several commands one key" })
+    all.push(Command { name: "Take the next steps as a chain", msg: .Chains { msg: .Take }, words: "macro record actions" })
+    all.append_move(chain_commands(m))
     for mode in [RulerMode.Bars, .Time, .Both] {
         all.push(Command { name: "Ruler: ${mode.name()}", msg: .SetRuler { mode }, lanes: true })
     }
     if m.ruler.shows_seconds() {
         all.push(Command { name: "Grid: 1 second", msg: .SetSnapSeconds })
     }
+    // Last, so that what people know stays where it is in the search.
+    all.append_move(quick_commands(id))
     all
 }
 
@@ -432,6 +437,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Best fitting files first, on or off", msg: .Builtin { msg: .Fit { msg: .Sort } } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
         Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
+        Command { name: "Colour tracks by kind…", msg: .Hues { msg: .Open } },
         Command { name: "Tidy up…", msg: .Tidy { msg: .Open } },
         Command { name: "Replace a recording everywhere…", msg: .SwapSound { msg: .Open { sample: 0 } } },
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
@@ -979,6 +985,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
         if c.name != name { continue }
         let why = missing(m, c.needs)
         if !why.is_empty() { m.notice = why; return (true, cmds) }
+        m.chain_takes(name)
         if c.lanes { m.show_lanes() }
         if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
         return (true, on(mut m, move c.msg, move cmds))
@@ -1019,11 +1026,13 @@ priv fn Model.complete_files(m: Model) -> u64 {
 
 priv fn Model.gather_findable(mut m: Model) {
     let all: Vec<Findable> = []
+    let last = [x.name.clone() for x in quick_commands(0)]
     for found in move findable(m) {
         let name = std.text.lower(found.name)
         let whole = " $name ${std.text.lower(found.side)}"
         let also = " ${found.words}"
-        all.push(Findable { found: move found, name, whole, also })
+        let quick = found.target is .Command { .. } && last.contains(found.name)
+        all.push(Findable { found: move found, name, whole, also, quick })
     }
     m.find.all = move all
     m.find.made_at = m.song.revision()
@@ -1032,7 +1041,7 @@ priv fn Model.gather_findable(mut m: Model) {
 
 // Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
 // those that begin with it, questions of the guide that name the fault, those where every typed word begins one, the rest, and effects
-// and instruments that people also call so, each in the order of the table and the project. Sounds stand below these, and other
+// and instruments that people also call so, with the commands of quick_commands.blood, each in the order of the table and the project. Sounds stand below these, and other
 // questions of the guide come last.
 priv fn Model.rank_findable(mut m: Model) {
     let raw = m.find.field.value.trim()
@@ -1052,6 +1061,8 @@ priv fn Model.rank_findable(mut m: Model) {
         if !named && !starts.view_of().all({ w => f.whole.contains(w[1..w.len()]) || f.also.contains(w) }) { continue }
         let rank = if f.name == text { 0 }
             else if m.find.used.find_index({ x => x == f.found.target }) is .Some(k) { 1 + k }
+            // Never before what people know.
+            else if f.quick { USED_KEPT + 5 }
             else if f.whole.starts_with(whole_text) { USED_KEPT + 1 }
             else if starts.view_of().all({ w => f.whole.contains(w) }) { USED_KEPT + 3 }
             else if named { USED_KEPT + 4 }

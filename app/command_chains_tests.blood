@@ -1,0 +1,188 @@
+/// Chains of commands: running, taking, changing and keeping them.
+namespace app;
+
+priv fn give_chain(mut r: Rig, name: str, move steps: Vec<str>) {
+    r.m.chains.list.push(Chain { name: name.clone(), steps })
+    r.m.bind_keys()
+}
+
+priv fn run_named(mut r: Rig, name: str) {
+    let (found, _) = run_command(mut r.m, name, ui.Cmds.new<Msg>())
+    assert found
+}
+
+priv fn page_msg(mut r: Rig, move msg: ChainsMsg) { let _ = on(mut r.m, .Chains { msg }, ui.Cmds.new<Msg>()) }
+
+test "a chain of three commands is one undo step with its name" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    let before = r.m.song.step_counts().0
+    let clips = r.m.song.project().clips.len()
+    give_chain(mut r, "Three", ["Duplicate the selection", "Add audio track", "Loop on or off"])
+    run_named(mut r, "Chain: Three")
+    assert r.m.song.project().clips.len() == clips + 1 && r.m.song.project().tracks.len() == 3 && r.m.song.loops()
+    assert r.m.song.step_counts().0 == before + 1
+    assert r.m.song.next_step(true) is .Some(step) && step.name == "Three"
+    assert r.m.song.undo()
+    assert r.m.song.project().clips.len() == clips && r.m.song.project().tracks.len() == 2 && !r.m.song.loops()
+    assert r.m.song.redo() && r.m.song.project().clips.len() == clips + 1 && r.m.song.project().tracks.len() == 3 && r.m.song.loops()
+}
+
+test "a chain that cannot go on says where, and leaves what was done as one step" {
+    let r = Rig.new()
+    r.m.picked = []
+    let before = r.m.song.step_counts().0
+    give_chain(mut r, "Stops", ["Add audio track", "Add instrument track", "Edit audio: Reverse", "Add return"])
+    run_named(mut r, "Chain: Stops")
+    assert r.m.notice.starts_with("“Stops” stopped at step 3 of 4, Edit audio: Reverse: ") && r.m.song.project().tracks.len() == 4
+    assert r.m.song.step_counts().0 == before + 1 && !r.m.chain_ready()
+    // A command that this version does not have is named as well.
+    give_chain(mut r, "Old", ["Name from before"])
+    run_named(mut r, "Chain: Old")
+    assert r.m.notice.contains("step 1 of 1, Name from before")
+}
+
+test "a chain waits for work that goes on by itself" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    give_chain(mut r, "Waits", ["Edit audio: Reverse", "Add audio track"])
+    run_named(mut r, "Chain: Waits")
+    r.m.effects = []
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 2 && !r.m.chain_ready()
+    // Work that ends without a result ends the chain.
+    job_progress(mut r.m, -1.0)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 2 && r.m.notice.contains("stopped at step 1 of 2")
+    let before = r.m.song.step_counts().0
+    run_named(mut r, "Chain: Waits")
+    r.m.effects = []
+    assert r.m.song.set_name("Reversed")
+    close_tool(mut r.m)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 3 && r.m.song.step_counts().0 == before + 1
+}
+
+test "a chain that changed the song before it waits goes on, and stops only for a change of a person" {
+    let r = Rig.new()
+    r.m.picked = [r.m.song.project().clips[0].id]
+    let before = r.m.song.step_counts().0
+    give_chain(mut r, "Later", ["Loop on or off", "Edit audio: Reverse", "Add audio track"])
+    page_msg(mut r, .Run { name: "Later" })
+    assert r.m.song.loops() && r.m.song.project().tracks.len() == 2 && !r.m.notice.contains("stopped")
+    r.m.effects = []
+    // Moving the view is no change.
+    run_named(mut r, "Zoom to the selection")
+    assert r.m.song.set_name("Reversed")
+    close_tool(mut r.m)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 3 && r.m.song.step_counts().0 == before + 1
+    r.m.picked = [r.m.song.project().clips[0].id]
+    page_msg(mut r, .Run { name: "Later" })
+    r.m.effects = []
+    run_named(mut r, "Add return")
+    assert r.m.notice.contains("“Later” stopped at step 2 of 3") && r.m.notice.contains("Something else was changed")
+}
+
+test "a chain that was taken is not kept when there is no room, and taking does not begin" {
+    let r = Rig.new()
+    r.m.chains.list = []
+    for i in 0..CHAINS_KEPT - 1 { give_chain(mut r, "Short $i", ["Add return"]) }
+    page_msg(mut r, .Take)
+    run_named(mut r, "Add audio track")
+    give_chain(mut r, "Last one", ["Add return"])
+    page_msg(mut r, .Take)
+    if std.mem.replace(mut r.m.chains.draft, .None) is .Some(d) { d.name.set("Lost"); r.m.chains.draft = .Some(move d) }
+    page_msg(mut r, .Keep)
+    assert r.m.chains.list.len() == CHAINS_KEPT && r.m.chains.draft.is_some() && r.m.chains.note.contains("room for 50")
+    // One that is there can still be changed.
+    page_msg(mut r, .Change { at: 0 })
+    page_msg(mut r, .Keep)
+    assert r.m.chains.note.contains("is kept")
+    page_msg(mut r, .Take)
+    assert !r.m.chains.taking && r.m.notice.contains("room for 50")
+}
+
+test "a chain never holds itself, also not through another one" {
+    let r = Rig.new()
+    give_chain(mut r, "One", ["Add audio track"])
+    give_chain(mut r, "Two", ["Chain: One", "Add return"])
+    run_named(mut r, "Chain: Two")
+    assert r.m.song.project().tracks.len() == 4
+    page_msg(mut r, .Open)
+    page_msg(mut r, .Change { at: r.m.chains.list.len() - 2 })
+    page_msg(mut r, .Add { name: "Chain: Two" })
+    assert r.m.chains.note.contains("cannot hold itself") && r.m.chains.draft is .Some(d) && d.steps.len() == 1
+    // Neither does one from a file that was changed by hand.
+    r.m.take_chains("!chains\n!chain\tA\tChain: B\n!chain\tB\tChain: A")
+    run_named(mut r, "Chain: A")
+    assert r.m.notice.contains("holds itself") && r.m.chains.list.len() == 2
+}
+
+test "a chain is made on its page, gets a key and is there after a reload" {
+    let r = Rig.new()
+    page_msg(mut r, .Open)
+    page_msg(mut r, .New)
+    for name in ["Export song or tracks as WAV…", "Add return", "Add audio track"] { page_msg(mut r, .Add { name: name.clone() }) }
+    if std.mem.replace(mut r.m.chains.draft, .None) is .Some(d) { d.name.set("Mine"); r.m.chains.draft = .Some(move d) }
+    page_msg(mut r, .Keep)
+    assert r.m.chains.note.contains("can only be the last step")
+    // Dragged down by two rows.
+    page_msg(mut r, .Drag { at: 0, y: 5.0, phase: .Down })
+    page_msg(mut r, .Drag { at: 0, y: 75.0, phase: .Move })
+    page_msg(mut r, .Drag { at: 0, y: 75.0, phase: .Up })
+    page_msg(mut r, .Step { at: 1, up: true })
+    page_msg(mut r, .Keep)
+    let at = r.m.chains.list.len() - 1
+    assert r.m.chains.list[at].steps == ["Add audio track", "Add return", "Export song or tracks as WAV…"]
+    page_msg(mut r, .Keys { at })
+    r.m.press_keys("Ctrl+Shift+Y")
+    assert r.m.keys_named("Chain: Mine") == "Ctrl+Shift+Y"
+    let kept = "Chain: Mine\tCtrl+Shift+Y\n${r.m.chain_lines()[0]}"
+    let next = Rig.new()
+    next.m.take_chains(kept)
+    next.m.shortcuts.changed = read_key_changes(next.m, kept).1
+    next.m.bind_keys()
+    assert next.m.chains.list.len() == at + 1 && next.m.keys_named("Chain: Mine") == "Ctrl+Shift+Y"
+    // Another name keeps the key.
+    page_msg(mut next, .Open)
+    page_msg(mut next, .Change { at })
+    if std.mem.replace(mut next.m.chains.draft, .None) is .Some(d) { d.name.set("Other"); next.m.chains.draft = .Some(move d) }
+    page_msg(mut next, .Keep)
+    assert next.m.keys_named("Chain: Other") == "Ctrl+Shift+Y"
+    page_msg(mut next, .Delete { at })
+    assert next.m.keys_named("Chain: Other") == "" && next.m.chains.list.len() == at
+    page_msg(mut next, .PutBack)
+    assert next.m.keys_named("Chain: Other") == "Ctrl+Shift+Y"
+}
+
+test "taking the next steps writes down commands from keys and menus, and names what cannot be repeated" {
+    let r = Rig.new()
+    page_msg(mut r, .Take)
+    r.click(0, at(1.0), strip(0.0))
+    r.key(CTRL, 100.0)
+    r.drag(0, (at(5.0), strip(1.0)), (at(17.0), strip(1.0)))
+    run_named(mut r, "Add audio track")
+    page_msg(mut r, .Take)
+    assert r.m.chains.draft is .Some(d) && d.steps == ["Duplicate the selection", "Add audio track"]
+    assert r.m.chains.note.starts_with("Left out, as it cannot be repeated: Move")
+}
+
+test "the chains that are there at first have only commands that exist and wait for a person only at the end" {
+    let r = Rig.new()
+    let names = [c.name.clone() for c in commands(r.m)]
+    for c in ready_command_chains() { for i in 0..c.steps.len() { assert names.contains(c.steps[i]) && (i + 1 == c.steps.len() || !only_last(c.steps[i])) } }
+    assert r.m.chain_lines().is_empty()
+    for name in LAST_ONLY { assert names.contains(name) }
+}
+
+test "going back to settings without chains of one's own brings the first ones back" {
+    let r = Rig.new()
+    r.m.take_chains("!chains\n!chain\tKeep a silent copy of the track\tAdd return")
+    assert r.m.chains.list.len() == 1 && !r.m.chain_lines().is_empty()
+    // A file from before there were chains says nothing about them.
+    r.m.take_chains("Split clips\tCtrl+Shift+U")
+    assert r.m.chains.list.len() == 1
+    r.m.take_chains("Split clips\tCtrl+Shift+U\n!chains first")
+    assert [c.steps.clone() for c in r.m.chains.list] == [c.steps.clone() for c in ready_command_chains()] && r.m.chain_lines().is_empty()
+}
