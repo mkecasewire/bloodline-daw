@@ -6,6 +6,9 @@ namespace drip
 
 const VOICES: u64 = 12
 
+/// How loud a note struck with all force counts until it is heard.
+const EXPECTED: f32 = 0.3
+
 pub struct Engine {
     sr: f32 = 0.0,
     clock: u32 = 0,
@@ -17,6 +20,8 @@ pub struct Engine {
     deep: [f32; 2208] = [0.0; 2208],
     /// Whether the operators have to be looked up again.
     new_patch: i32 = 0,
+    /// Whether a note rings out when its key goes up, as a drum does.
+    rings: bool = false,
     motion: Motion = Motion {},
     bend: f32 = 0.0,
     hand_bend: f32 = 0.0,
@@ -61,18 +66,19 @@ pub struct Engine {
     tables: Tables = Tables {},
     funnel: Funnel = Funnel {},
     drums: [Hit; 16] = [Hit {}; 16],
-    hits: u32 = 0,
-    level: f32 = 0.0,
-    scope_pos: u32 = 0,
-    scope: [f32; 2048] = [0.0; 2048],
     voices: [Voice; 12] = [Voice {}; 12],
+    leaving: Leaving = Leaving {},
+    /// How loud each voice and then each drum has been lately.
+    loud: [f32; 28] = [0.0; 28],
+    /// What the voices and drums give to the effects.
+    dry: Bridge = Bridge {},
     fx: Effects = Effects {},
 }
 
 /// Gets a zeroed engine ready to play.
 pub fn Engine.init(mut e: Engine, sr: f32) {
     e.sr = std.f32.clamp(sr, 8000.0, 192000.0)
-    e.tables.both = Vec.filled(196608, 0.0)
+    e.tables.init(e.sr)
     e.fx.tape_l = Vec.filled(8192, 0.0)
     e.fx.tape_r = Vec.filled(8192, 0.0)
     e.fx.bbd = Vec.filled(8192, 0.0)
@@ -94,8 +100,10 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
     e.play_to[2] = 1.0
     e.fx.seed = 77u32
     e.fx.echo_time = e.sr * 0.3
-    for i in 0..VOICES { e.voices[i].seed = 1234567u32.wrapping_mul(i.to_u32() + 1u32) | 1u32 }
+    e.seed_voices()
 }
+
+fn Engine.seed_voices(mut e: Engine) { for i in 0..VOICES { e.voices[i].seed = 1234567u32.wrapping_mul(i.to_u32() + 1u32) | 1u32 } }
 
 pub fn Engine.set(mut e: Engine, id: i32, value: f32) {
     if id < 0 || id >= 74 || !std.f32.is_finite(value) { return }
@@ -118,7 +126,6 @@ fn Engine.find_patch(mut e: Engine) {
     e.own_mono(from)
     let _ = sound_waves(from, mut e.waves)
     if e.mono.on == 1 { e.waves.on = 0 }
-    if e.waves.on == 1 { e.tables.fill(e.waves, e.sr) }
 }
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
@@ -126,7 +133,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
     if kit > 0 {
         e.motion_key(note, vel, true)
-        return e.strike(kit, note, vel)
+        return e.strike(kit, note, vel, key.live)
     }
     // new operators may have come just before this note
     if e.new_patch == 1 {
@@ -151,12 +158,11 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
         for i in 0..VOICES {
             if e.voices[i].active == 0 { continue }
             e.clock = e.clock.wrapping_add(1u32)
-            e.hits = e.hits.wrapping_add(1u32)
             if mono == 2 && e.voices[i].held == 1 {
                 slur_voice(mut e.voices[i], note, key, glide)
             } else {
                 let from = e.voices[i].pitch
-                start_voice(mut e.voices[i], note, vel, key, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1), keep)
+                e.strike_voice(i, note, vel, key, from, glide && (mono == 1 || e.voices[i].held == 1), keep)
             }
             e.last_pitch = note.to_f32() + key.fine
             return
@@ -186,15 +192,26 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
         }
     }
     e.clock = e.clock.wrapping_add(1u32)
-    start_voice(mut e.voices[pick], note, vel, key, e.clock, e.last_pitch, glide, keep)
+    if !found { e.leave_voice(pick) }
+    e.strike_voice(pick, note, vel, key, e.last_pitch, glide, keep)
     e.last_pitch = note.to_f32() + key.fine
-    e.hits = e.hits.wrapping_add(1u32)
+}
+
+/// Starts a note on a voice, which may still sound.
+fn Engine.strike_voice(mut e: Engine, i: u64, note: i32, vel: f32, key: Key, from: f32, glide: bool, keep: bool) {
+    // the layers of a wave voice begin anew, so what sounded fades beside them
+    if e.waves.on == 1 { e.leave_voice(i) }
+    e.loud[i] = vel * EXPECTED
+    let sounds = e.voices[i].active == 1
+    let pan = e.voices[i].pan
+    start_voice(mut e.voices[i], note, vel, key, e.clock, from, glide, keep)
+    // one that goes on stays in its place: a jump to another would click
+    if sounds { e.voices[i].pan = pan }
 }
 
 /// Hits a drum. A closed hat stops an open one.
-fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
+fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32, live: bool) {
     e.clock = e.clock.wrapping_add(1u32)
-    e.hits = e.hits.wrapping_add(1u32)
     let which = drum_of(note)
     if which == 0 { e.fx.kick = 1 }
     let pick = 0u64
@@ -208,13 +225,18 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
             pick = i
         }
     }
-    start_drum(mut e.drums[pick], kit, note, vel, e.clock)
+    e.leave_hit(pick)
+    e.loud[VOICES + pick] = vel * EXPECTED
+    start_drum(mut e.drums[pick], kit, note, vel, live, e.clock)
 }
+
+// The longest that a struck drum rings by itself. Some never quite fall to nothing.
+const DRUM_SECONDS: f32 = 8.0
 
 fn Engine.stop(mut e: Engine, id: u64) {
     for v in mut e.voices {
         if v.active == 1 && v.held == 1 && v.key.id == id {
-            if e.gesture > 0.0 { v.held = 0 } else { release_voice(mut v) }
+            if e.gesture > 0.0 || e.rings { v.held = 0 } else { release_voice(mut v) }
         }
     }
 }
@@ -386,7 +408,11 @@ pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
 
 /// Turns the knobs into numbers the voices can use.
 fn Engine.block(mut e: Engine, n: u64) -> Block {
-    for i in 0..P_COUNT { if is_smooth(i) { e.now[i] += (e.target[i] - e.now[i]) * 0.06 } }
+    for i in 0..P_COUNT {
+        if !is_smooth(i) { continue }
+        // it does arrive at 0, where most effects rest
+        e.now[i] = if e.target[i] == 0.0 && e.now[i] < 0.000001 { 0.0 } else { e.now[i] + (e.target[i] - e.now[i]) * 0.06 }
+    }
     for i in 0..3 { e.play[i] += (e.play_to[i] - e.play[i]) * 0.06 }
     let dt = n.to_f32() / e.sr
     e.live = e.now
@@ -454,29 +480,14 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         sixteenth: 15.0 / e.bpm(),
         lean: if e.tone < 0.0 { e.tone * 2.0 } else { e.tone * 0.7 },
         quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
-        whole: e.gesture * gesture_time(p),
+        whole: if e.rings { DRUM_SECONDS } else { e.gesture * gesture_time(p) },
         fourth: p[P_NOISE],
     }
 }
 
-/// Fills `left` and `right`, which must be equally long.
+/// Fills `left` and `right`, which must be equally long. Pieces of `BLOCK` frames sound the same each time.
 pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
-    let quiet: [f32; 1] = [0.0; 1]
-    let none: [f32; 1] = [0.0; 1]
-    e.render_all(mut left, mut right, none, mut quiet, 0u32)
-}
-
-/// How many kinds of drums there are, each with a way out of its own.
-pub const DRUM_OUTS: u64 = 11
-
-/// Renders with a side input and separate drums. `side` is what the ducking listens to: as long as
-/// `left`, or shorter when there is none. `apart` has a bit for each kind of drum that leaves the
-/// main output for its own place in `parts`: left then right of the first drum, then the next, each
-/// as long as `left`.
-pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) {
     let total = std.num.min(left.len(), right.len())
-    let split = if parts.len() >= total * 2 * DRUM_OUTS { apart } else { 0u32 }
-    if split != 0u32 { for i in 0..total * 2 * DRUM_OUTS { parts[i] = 0.0 } }
     let done = 0u64
     while done < total {
         let n = std.num.min(BLOCK, total - done)
@@ -519,18 +530,14 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
             duck: [1.0; 16],
             scope: -1,
         }
-        e.set_studio(mut rack, side, done, n)
-        let loud = volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
-        e.play_block(b, slow, q, m, rack, Split { bits: split, total, done, loud, from: 1.0, to: 1.0 }, mut parts, mut l, mut r)
+        e.set_studio(mut rack, n)
+        e.play_block(b, slow, q, m, rack, mut l, mut r)
+        let step = 1.0 / (FADE_S * e.sr)
+        for i in 0..n { e.dry.pass(mut l[i], mut r[i], step) }
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {
             left[done + i] = l[i]
             right[done + i] = r[i]
-            let m = (l[i] + r[i]) * 0.5
-            e.scope[(e.scope_pos & 2047u32).to_u64()] = m
-            e.scope_pos = e.scope_pos.wrapping_add(1u32)
-            let a = m.abs()
-            e.level += (a - e.level) * (if a > e.level { 0.02 } else { 0.0003 })
         }
         done += n
     }
