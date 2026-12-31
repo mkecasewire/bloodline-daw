@@ -884,7 +884,7 @@ const TAIL = 1
 export const returnSeconds = ({ start, end }, delay) => COUNT + end - start + TAIL + delay
 
 /** Capture a real-time hardware part. Only the active stretch goes to the device. Frozen audio begins at song zero. */
-export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress,
+export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress, paused, heard = false,
   wait = () => new Promise(resolve => setTimeout(resolve, 20)) }) {
   const rate = context.sampleRate
   const first = Math.round(row.start * rate)
@@ -897,10 +897,13 @@ export async function recordSynth(row, { recorder, midiOut, context, delay, chan
   try {
     await take.started
     player = midiOut.record(row.hardware, row.start, frame / rate)
-    while (context.currentTime < until) {
+    // Keep only audio up to the last successful MIDI step. A background tab can miss many steps.
+    let safe = 0
+    while (context.currentTime < until && !paused?.()) {
       signal.throwIfAborted()
       if (context.state !== 'running' || !recorder.recording()) throw Error('The audio input or clock stopped')
       player.step()
+      safe = Math.max(0, Math.floor((context.currentTime - delay) * rate) - frame)
       progress?.(until - context.currentTime)
       await wait()
     }
@@ -911,10 +914,13 @@ export async function recordSynth(row, { recorder, midiOut, context, delay, chan
     const made = await take.stop()
     signal.throwIfAborted()
     const skip = Math.round(made.offset * rate)
+    if (paused?.()) {
+      const partial = made.channels.map(data => skip < 0 ? new Float32Array(0) : data.subarray(skip, skip + safe))
+      return { rate, channels: partial, paused: true }
+    }
     if (skip < 0 || !made.channels.length || made.channels[0].length < skip + frames - first) {
       throw Error('The recording ended too soon')
     }
-    let heard = false
     const sides = made.channels.map(data => {
       const result = new Float32Array(frames)
       const part = data.subarray(skip, skip + frames - first)

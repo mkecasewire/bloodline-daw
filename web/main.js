@@ -1092,7 +1092,7 @@ const freezer = createFreezer({
   make: renderPart,
   prepareHardware: rows => chooseReturn(rows, {
     recorder, context: audio.context(), midiOut, delay: recorder?.opened() ? recordingDelay() : 0,
-    settings: inputSettings(), remember: rememberInput,
+    settings: inputSettings(), inputName, remember: rememberInput,
   }),
   ready: async () => {
     syncPlugins()
