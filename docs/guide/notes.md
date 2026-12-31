@@ -23,7 +23,7 @@ An audio track gets a synth if it needs one. Below the last track this adds a tr
 too. Groups and returns can't hold clips.
 
 For a different length, drag across the time you want, then right-click inside it
-and choose **Notes › New note clip**. This replaces anything in that stretch of the first
+and choose **New note clip**, at the top or under **Notes**. This replaces anything in that stretch of the first
 selected track. **Ctrl+Z** undoes the change.
 
 ## Turn a recording into notes
@@ -130,7 +130,7 @@ Open the notes of a clip on a track with a drum machine or a sampled drum kit, a
 editor. Each row is a pad and each square a step. **Notes** goes back. Both show the same notes, so you can change
 between them at any time. In the launcher, you can do this while the clip plays.
 
-- Click a square to set a hit and drag up or down for its strength. Right-click clears it. A click on a step that is set
+- Click a square to set a hit and drag up or down for its strength. Drag along the row to fill its empty steps. Right-click clears it. A click on a step that is set
   only chooses it.
 - The panel on the left changes the chosen step: **Strength**, **Chance**, **Timing** (earlier or later) and **Hits**, which makes
   a roll of 2, 3, 4 or 6. Each hit of a roll plays by chance on its own.
@@ -242,6 +242,21 @@ Notes that would lie outside the clip or the keyboard are left out, and the pane
 To have all notes of a track fit the chords of the song while it plays, use the effect
 **Follow the chords**. See [Chords of the song](chords.md).
 
+## Write a second voice
+
+1. Select the notes of a melody, or none for the whole clip, and choose **Change notes…**, then **Second voice**.
+   [Write a second voice…](app)
+2. Drag **Place** to put it **Above** or **Below** the melody. **Slow line** holds notes of the chords, and **Bass line** moves
+   from chord to chord. It keeps to thirds and sixths near the melody; **Wide** puts it further away.
+3. Press **Space** to hear it with the song. Click **Another** for a different one; drag **Try** back to find an earlier one.
+4. Choose **Apply**. The new notes come selected, so you can go on with them.
+
+The voice keeps to the [chords of the song](chords.md). Where there are none, it keeps to the key of the song, or to the key that the
+melody seems to have. **New voices** writes up to three at once, for a choir or strings. Of notes that start together, the
+highest one counts as the melody. Switch on **On a new track** to have the voices below on a track of their own, with the
+same instrument and effects. Notes that you did not select stay as they are, and the voices keep off their keys while they sound.
+For a cell of the launcher they always stay in the cell.
+
 ## Let a melody answer itself
 
 Open **FX** on an instrument track, press **+ Add** and choose **Notes: Canon**. Play one line, and other voices come after it with
@@ -278,6 +293,22 @@ what you play, before any instrument. The clips keep all their notes.
 
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a loop, or of a clip in the launcher, plays the same notes.
+
+## Keep a chord while you play on
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes: Hold**. Play a chord and let go: it goes on, and your hands
+are free to turn knobs or play a melody. It works for clips, the launcher and what you play. **Kind of hold** has three choices:
+
+- **Until next chord** keeps notes until you play new ones after you let go of all keys. While a key is still down, new
+  notes join the chord.
+- **Until pressed again** makes each key a switch: press it once to start its note and once more to end it.
+- **Fixed bass note** keeps nothing, but the **Bass note** sounds along as long as you hold any key.
+
+With **Only below**, one hand holds and the other plays freely. At **C3**, keys below C3 hold, and those from C3 up play as usual and
+leave the chord alone. At the top, every key holds.
+
+**Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
+arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 
 ## Strum chords and play like a person
 
@@ -459,7 +490,7 @@ it to write a bass line against the chords. You cannot select or change them by 
 
 ## Edit several clips together
 
-A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+A chord part and its bass line often belong together. Ctrl+click the name strips of several note clips, on one track or on
 several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
 their place in the song.
 
