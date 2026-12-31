@@ -632,8 +632,8 @@ priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
     let zoom = beats_zoom(m)
     v.stack("wave", ui.Box { w: .Fill, h: px(BEATS_WAVE_H) }) { mut v =>
         block(mut v, 0.0, 0.0, w, BEATS_WAVE_H, rgb(WHITE))
-        let peaks: Vec<session.Peak> = []
         let columns = std.f64.max(0.0, std.f64.min(w, (c.dur - from) * zoom)).to_u64()
+        let peaks = std.Vec.filled(columns, session.Peak { min: 0.0, max: 0.0 })
         paint_wave_part(mut v, m, c, 0.0, columns, from, 1.0 / zoom, BEATS_WAVE_H / 2.0, BEATS_WAVE_H / 2.0 - 6.0, rgb(DIM_TEXT), mut peaks)
         if m.beating.found is .Some(d) {
             let places = d.places()

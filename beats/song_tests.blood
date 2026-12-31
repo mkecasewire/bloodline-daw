@@ -22,7 +22,7 @@ priv fn wandering(bars: [u32]) -> Draft {
 
 test "bars of four and three in turn are counted, and few tempos keep every beat of a drifting recording" {
     let d = wandering([4, 3, 4, 3, 4, 4])
-    let .Some(c) = d.counted() else { fail_here(); return }
+    let c = d.counted() ?? Counted { at: [], bars: [], end: 0 }
     assert c.bars == [(0, 4), (4, 3), (7, 4), (11, 3), (14, 4)] && c.end == 22 && c.at[21] == 21
     let times = d.every_count(c)
     let curve = tempo_curve(times, 0.01)
@@ -39,7 +39,7 @@ test "a pause lasts whole beats, and leaves a shorter bar if it has to" {
     // Three beats of rest, and then a new first beat.
     d.marks.push(Mark { time: 5.0, begins: true, bar: 4 })
     d.marks.push(Mark { time: 5.5 })
-    let .Some(c) = d.counted() else { fail_here(); return }
+    let c = d.counted() ?? Counted { at: [], bars: [], end: 0 }
     assert c.at == [0, 1, 2, 3, 4, 5, 9, 10] && c.bars == [(0, 4), (8, 1), (9, 4)] && c.end == 13
     assert d.every_count(c).len() == 11
 }

@@ -153,3 +153,18 @@ test "straightening can write the bars into the song, and the even recording kee
     assert (r.m.bars().bars(first) - std.f64.round(r.m.bars().bars(first))).abs() < 1e-6
     assert r.m.song.undo() && r.m.song.project() == before
 }
+
+test "the panel shows the waveform of a clip that is not at the start of the song" {
+    let (r, id) = live_rig(8.0)
+    assert beats_reply(mut r.m, id, 1.0, [4.0, 0.0])
+    r.redraw()
+    let (x, y, w, h) = r.controls("Beats of the clip")[0]
+    let wide = 0.0
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        // The recording stays at half of its full level, so it is painted from there to the middle.
+        let top = y + h / 2.0 - at[1].to_f64()
+        if at[0].to_f64() >= x && top > h / 6.0 && top < h / 3.0 && at[3].to_f64() < h / 3.0 { wide += at[2].to_f64() }
+    }
+    assert wide > w * 0.9
+}
