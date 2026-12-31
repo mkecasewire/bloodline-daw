@@ -113,8 +113,10 @@ pub const SPLIT: u32 = catalog.SPLIT
 pub const AROUND: u32 = catalog.AROUND
 /// Up to sixteen echoes, each drawn by itself.
 pub const TAPS: u32 = catalog.TAPS
+/// Records a loop while someone plays, and more on top. The sound passes until `Device.let_loop`.
+pub const LOOPER: u32 = catalog.LOOPER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 53] = catalog.EFFECTS
+pub const KINDS: [u32; 54] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -148,6 +150,7 @@ priv enum Unit {
     StereoTool(StereoTool)
     TransientShaper(TransientShaper)
     WoodenBody(WoodenBody)
+    Looper(Looper)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
     Room(Room)
@@ -233,6 +236,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DE_ESSER => .DeEsser(new_de_esser(hz))
         catalog.STEREO_TOOL => .StereoTool(new_stereo_tool(hz))
         catalog.BODY => .WoodenBody(new_wooden_body(hz))
+        catalog.LOOPER => .Looper(new_looper(hz))
         catalog.TRANSIENT_SHAPER => .TransientShaper(new_transient_shaper(hz))
         catalog.GLITCH => {
             let .Some(u) = move glitch.Device.new(rate) else { return .None }
@@ -382,6 +386,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .WoodenBody(u) => {
             wooden_body_set(mut u, i, value, snap)
             d.unit = .WoodenBody(move u)
+        }
+        .Looper(u) => {
+            looper_set(mut u, i, value, snap)
+            d.unit = .Looper(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_set(mut u, i, value, snap)
@@ -742,6 +750,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             wooden_body_process(mut u, mut left, mut right)
             d.unit = .WoodenBody(move u)
         }
+        .Looper(u) => {
+            looper_process(mut u, mut left, mut right)
+            d.unit = .Looper(move u)
+        }
         .TransientShaper(u) => {
             transient_shaper_process(mut u, mut left, mut right)
             d.unit = .TransientShaper(move u)
@@ -1024,6 +1036,10 @@ pub fn Device.reset(mut d: Device) {
         .WoodenBody(u) => {
             wooden_body_reset(mut u)
             d.unit = .WoodenBody(move u)
+        }
+        .Looper(u) => {
+            looper_reset(mut u)
+            d.unit = .Looper(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_reset(mut u)

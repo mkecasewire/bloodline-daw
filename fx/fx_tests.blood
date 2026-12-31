@@ -147,6 +147,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.SPLIT => [(catalog.SPLIT_COUNT, 3.0), (catalog.split_param_of(1, catalog.SPLIT_VOLUME), 3.0), (catalog.split_param_of(2, catalog.SPLIT_PAN), 40.0)]
         catalog.AROUND => [(catalog.AROUND_DIRECTION.to_u64(), 100.0), (catalog.AROUND_HEIGHT.to_u64(), 20.0), (catalog.AROUND_DISTANCE.to_u64(), 3.0), (catalog.AROUND_ROOM.to_u64(), 80.0), (catalog.AROUND_TURN.to_u64(), 1.0), (catalog.AROUND_EVERY.to_u64(), 1.0), (catalog.AROUND_MIX.to_u64(), 80.0)]
         catalog.SOFTEN => [(catalog.SOFT_STRENGTH, 20.0), (catalog.SOFT_FROM_HZ, 50.0), (catalog.SOFT_WIDTH, 0.1), (catalog.SOFT_OVER, 2.0), (catalog.SOFT_MIX, 80.0)]
+        catalog.LOOPER => [(catalog.LOOP_LEVEL.to_u64(), 60.0), (catalog.LOOP_WAIT.to_u64(), 1.0), (catalog.LOOP_BACK.to_u64(), 1.0)]
         catalog.LEVELLER => [(catalog.LVL_GOAL, -30.0), (catalog.LVL_SPEED, 2.0), (catalog.LVL_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -227,6 +228,7 @@ test "the kinds and their parameters keep their numbers" {
         "50 Channel strip: Low cut Hz, Gate below dB, Compress %, Low dB, Low mid dB, High mid dB, High dB, Warmth %, Level dB, Mix %, Cut on, Gate on, Comp on, Tone on, Warm on, Level on, Tone first, Speed, Low at Hz, Low mid at Hz, High mid at Hz, High at Hz",
         "51 Around the head: Direction °, Height °, Distance m, Room %, Turn, In time, Every, Speed Hz, For speakers, Mix %",
         "52 Drawn echoes: Pattern, Grid, Round again %, Mix %, ${std.text.join(echoes, ", ")}",
+        "54 Looper: Record, play, add, Stop the loop, Undo the last layer, Clear, Loop level %, Wait for the bar, Then play on, Half speed, Backwards",
         "55 Split: Split by, Branches, Border 1 Hz, Border 2 Hz, Border 3 Hz, ${std.text.join(branches, ", ")}",
     ]
     assert KINDS.len() == want.len()
@@ -338,8 +340,8 @@ test "blocks that differ in length or are too long are left alone" {
         assert a == long
         assert b == long
         d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK])
-        // Without a voice the vocoder, the live tuning and Make room let the sound through.
-        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM)
+        // Without a voice the vocoder, the live tuning and Make room let the sound through, and so does a looper without memory.
+        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM || kind == LOOPER)
     }
 }
 

@@ -106,8 +106,10 @@ pub const AROUND: u32 = 51
 pub const STRIP: u32 = 50
 /// Up to sixteen echoes in time with the song, each drawn by itself.
 pub const TAPS: u32 = 52
+/// Records a loop while someone plays, and more on top.
+pub const LOOPER: u32 = 54
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 53] = [
+pub const EFFECTS: [u32; 54] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -116,7 +118,7 @@ pub const EFFECTS: [u32; 53] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, SPLIT,
+    STRIP, AROUND, TAPS, LOOPER, SPLIT,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -247,6 +249,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         SPLIT => .Some("Split")
         STRIP => .Some("Channel strip")
         TAPS => .Some("Drawn echoes")
+        LOOPER => .Some("Looper")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -348,6 +351,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SPLIT => split_param(index)
         STRIP => channel_strip_param(index)
         TAPS => taps_param(index)
+        LOOPER => looper_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)

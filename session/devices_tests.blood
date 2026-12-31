@@ -591,3 +591,22 @@ test "a saved song brings the channel strip back with its settings and its lane"
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project() && copy.lane(lane).is_some()
 }
+
+test "a looper reaches the plan after reopening, and undo and redo do not press its pedals" {
+    let s = short_song()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let id = s.add_effect(1, catalog.LOOPER, 0) ?? 0
+    let steps = s.steps().len()
+    assert s.set_device_param(id, catalog.LOOP_LEVEL, 60.0)
+    assert s.set_device_param(id, catalog.LOOP_PEDAL, 1.0) && s.set_device_param(id, catalog.LOOP_PEDAL, 2.0)
+    assert s.steps().len() == steps + 1
+    let lane = Control { track: 1, target: id, param: catalog.LOOP_LEVEL }
+    assert s.set_lane_points(lane, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 100.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && plan_kinds(part_plan(copy, Part.Track { id: 1 })) == [54.0]
+    assert s.undo() && s.undo()
+    assert s.device(id) is .Some(d) && d.params[0] == 2.0 && d.params[catalog.LOOP_LEVEL.to_u64()] == 100.0
+    assert s.redo()
+    assert s.device(id) is .Some(d) && d.params[0] == 2.0 && d.params[catalog.LOOP_LEVEL.to_u64()] == 60.0
+}

@@ -1330,7 +1330,9 @@ pub fn Session.undo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
+    s.keep_pressed(held)
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1344,7 +1346,9 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
+    s.keep_pressed(held)
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
