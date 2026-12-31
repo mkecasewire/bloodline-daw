@@ -234,7 +234,7 @@ priv fn Player.release_due(mut p: Player, now: u64) {
 
 /// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 fn Player.release_all(mut p: Player) {
-    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH && p.kind != synth.DRIP { return }
+    if p.soonest == NEVER && !catalog.is_drums(p.kind) && p.kind != synth.SAMPLED && p.kind != synth.BLOODSYNTH && p.kind != synth.DRIP && p.kind != synth.STRUMMED { return }
     if p.live_keys > 0 {
         for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
         p.soonest = NEVER
@@ -400,9 +400,10 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     let woke = std.mem.replace(mut e.current.strips[i].resting, false)
     let slot = e.current.players[i]
     if slot == NO_UNIT { return }
-    if e.players[slot].kind == synth.DRIP {
+    if e.players[slot].kind == synth.DRIP || e.players[slot].kind == synth.STRUMMED {
         let (beat, bpm) = beat_at(e.current.plan.paces, e.pos.to_f64(), e.rate)
         e.players[slot].instrument.follow(bpm, e.playing, beat)
+        e.players[slot].instrument.song_chord(chord_from(e.current.plan, e.pos))
     }
     if !e.playing {
         e.players[slot].sound(e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -422,7 +423,27 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     if e.moved || landed || woke {
         e.players[slot].compare(xs, pos, (landed || woke) && !leaving, to_frame(LATE_S, e.rate), round, curves_now(e.current, e.grid, i, e.rate))
     }
-    e.players[slot].play(xs, curves_now(e.current, e.grid, i, e.rate), pos, round, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    // The chords of the song change on their exact frames.
+    let from = 0u64
+    while from < n {
+        let to = n
+        if e.players[slot].kind == synth.STRUMMED {
+            if from > 0 { e.players[slot].instrument.song_chord(chord_from(e.current.plan, e.pos + from)) }
+            to = std.num.min(n, next_chord(e.current.plan, e.pos + from) - e.pos)
+        }
+        e.players[slot].play(xs, curves_now(e.current, e.grid, i, e.rate), pos + from, round, leaving, e.samples, mut e.mix_l[from..to], mut e.mix_r[from..to])
+        from = to
+    }
+}
+
+// The chord of the song at a frame, 0 for none, and the frame where the next one begins.
+priv fn chord_from(p: Plan, at: u64) -> u64 {
+    let i = std.slice.partition_point(p.harmony.view_of()) { x => x.0 <= at }
+    if i == 0 { 0 } else { p.harmony[i - 1].1 }
+}
+priv fn next_chord(p: Plan, at: u64) -> u64 {
+    let i = std.slice.partition_point(p.harmony.view_of()) { x => x.0 <= at }
+    if i < p.harmony.len() { p.harmony[i].0 } else { NEVER }
 }
 
 /// Silences the instrument of a muted strip; its last 5 ms run unheard.

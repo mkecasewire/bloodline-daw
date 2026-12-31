@@ -1,0 +1,733 @@
+/// Strummed guitar. It finds a grip for the chord that is held, or for that of the song, and strokes its strings one after the other.
+///
+/// The grips are those that the app shows, from `harmony/shapes.blood`, and the strings those of `strings/pluck.blood`. Keys only say
+/// what to do: `settle_grip` works out at the start of the next frame what they mean together, whatever their order was. A string that
+/// is struck again goes on for some milliseconds beside its new note, so each has two places to sound.
+namespace synth
+
+/// The most strings side by side, and with a second one beside each for twelve.
+priv const COURSES: u64 = 6
+priv const STRUM_STRINGS: u64 = 12
+/// The frames worked out at a time.
+priv const STRUM_RUN: u64 = 64
+/// The lowest note, in Hz and as a key. Lower ones go up by octaves.
+priv const STRUM_LOWEST_HZ: f64 = 30.0
+priv const STRUM_LOWEST: i32 = 24
+/// Stands for a string that does not sound.
+priv const NO_PITCH: i32 = -1
+/// Seconds in which a string that is stopped or struck again fades.
+priv const STRUM_FADE_S: f64 = 0.004
+/// Seconds that a hand gets to press all keys of a chord, before the stroke and after it began.
+priv const CHORD_WAIT_S: f64 = 0.01
+priv const CHORD_GATHER_S: f64 = 0.045
+/// Seconds to fall by 60 dB for a string that the fingers leave, and for one that they lie on.
+priv const LEAVE_S: f64 = 0.06
+priv const DAMPED_S: f64 = 0.09
+/// Strokes that keys can ask for in one frame.
+priv const MAX_STROKES: u64 = 12
+/// What is quieter has ended.
+priv const STRUM_SILENT: f64 = 0.000001
+/// Share of the out-of-tune setting that each string gets, the second ones of twelve last.
+priv const STRUM_TUNES: [f64; 12] = [-0.6, 0.8, -0.2, 0.5, -1.0, 0.7, 0.9, -0.7, 1.0, -0.4, 0.6, -0.9]
+/// The tones of the body beside its lowest, as ratios, and how loud each is.
+priv const BODY_MODES: [(f64, f64, f64); 4] = [(1.0, 30.0, 0.50), (1.93, 48.0, 0.34), (3.4, 95.0, 0.36), (6.1, 260.0, 0.30)]
+
+priv struct StrumVoice {
+    string: strings.Pluck
+    /// Its strength, which falls as the string fades. 0 is silent.
+    gain: f64 = 0.0
+    decay: f64 = 1.0
+    attack: f64 = 0.0
+    attack_step: f64 = 0.0
+    /// From 1 to 0 on the way out, 0 otherwise.
+    fade: f64 = 0.0
+    // Where a bent string is between two of its frames.
+    pos: f64 = 0.0
+    prev: f64 = 0.0
+    curr: f64 = 0.0
+    live: bool = false
+    order: u64 = 0
+}
+
+priv fn StrumVoice.begin(mut v: StrumVoice, gain: f64, decay: f64, attack_step: f64, live: bool, order: u64) {
+    v.gain = gain
+    v.decay = decay
+    v.attack = 0.0
+    v.attack_step = attack_step
+    v.fade = 0.0
+    v.pos = 0.0
+    v.prev = 0.0
+    v.curr = 0.0
+    v.live = live
+    v.order = order
+}
+
+// Fills `out` with the next frames of a string whose pitch is moved by `ratio`. Returns after how many it has ended.
+priv fn StrumVoice.run(mut v: StrumVoice, ratio: f64, fade_step: f64, mut out: [f64]) -> u64 {
+    if ratio == 1.0 && v.pos == 0.0 {
+        v.string.run(mut out)
+        v.curr = out[out.len - 1]
+    } else {
+        let one = [0.0f64; 1]
+        for x in mut out {
+            v.pos += ratio
+            while v.pos >= 1.0 {
+                v.pos -= 1.0
+                v.prev = v.curr
+                v.string.run(mut one)
+                v.curr = one[0]
+            }
+            x = v.prev + v.pos * (v.curr - v.prev)
+        }
+    }
+    let (gain, attack, fade) = (v.gain, v.attack, v.fade)
+    let sounded = out.len
+    for i in 0..out.len {
+        if gain == 0.0 { out[i] = 0.0; continue }
+        attack = std.f64.min(1.0, attack + v.attack_step)
+        out[i] *= gain * attack * if fade > 0.0 { fade } else { 1.0 }
+        gain *= v.decay
+        if fade > 0.0 { fade -= fade_step; if fade < 1.0e-9 { gain = 0.0 } }
+        if gain < STRUM_SILENT { gain = 0.0; fade = 0.0; sounded = i + 1 }
+    }
+    v.gain = gain
+    v.attack = attack
+    v.fade = fade
+    sounded
+}
+
+// A string that is about to be struck.
+@derive(Copy)
+priv struct Due { on: bool = false, left: u64 = 0, strength: f64 = 0.0, damped: bool = false, live: bool = false }
+
+@derive(Copy)
+priv struct Stroke { what: u32 = 0, strength: f64 = 0.0, live: bool = false, luck: u64 = 0 }
+
+// A noise that rises fast and falls by itself.
+@derive(Copy)
+priv struct Hush { aim: f64 = 0.0, now: f64 = 0.0, rise: f64, fall: f64 }
+
+priv fn hush(rate: f64, rise_s: f64, fall_s: f64) -> Hush { Hush { rise: 1.0 - std.f64.exp(-1.0 / (rate * rise_s)), fall: std.f64.exp(-1.0 / (rate * fall_s)) } }
+
+@inline
+priv fn Hush.next(mut h: Hush) -> f64 {
+    h.now += (h.aim - h.now) * h.rise
+    h.aim *= h.fall
+    if h.aim + h.now < 1.0e-9 { h.aim = 0.0; h.now = 0.0 }
+    h.now
+}
+
+struct Strummed {
+    rate: f64
+    values: [f64; 20]
+    voices: Vec<StrumVoice>
+    dues: [Due; 12] = [Due {}; 12]
+    next: u64 = 0
+    /// See `Instrument.tune_keys`.
+    tuning: Option<[f64; 128]> = .None
+    /// Whether the pedal holds what was played before.
+    pedal: bool = false
+
+    // The keys, those of the chord among them, and which chord each of these came with.
+    held: [bool; 128] = [false; 128]
+    by_hand: [bool; 128] = [false; 128]
+    came: [u64; 128] = [0; 128]
+    chord: u64 = 0
+    chord_keys: u32 = 0
+    any_keys: u32 = 0
+    strength: f64 = 0.0
+    luck: u64 = 0
+    // Frames until the new chord counts, if one waits, and frames in which more keys still belong to it.
+    waits: Option<u64> = .None
+    gather: u64 = 0
+    changed: bool = false
+    lifted: bool = false
+    strokes: [Stroke; 12] = [Stroke {}; 12]
+    asked: u64 = 0
+
+    /// What each string sounds, from the first one of the neck, and its open string.
+    grip: [i32; 6] = [NO_PITCH; 6]
+    has_grip: bool = false
+    /// The chord of the song as in the plan: a bit for each pitch class, C = 1, then the bass, 1 and the root. 0 stands for none.
+    word: u64 = 0
+    used_word: u64 = 0
+
+    playing: bool = false
+    beat: f64 = 0.0
+    beat_step: f64 = 0.0
+    ran: bool = false
+
+    body: [strings.Resonance; 4]
+    x1: f64 = 0.0
+    x2: f64 = 0.0
+    body_level: f64 = 0.0
+    level: f64 = 0.0
+    width: f64 = 0.0
+    // Falls to 0 while everything is silenced.
+    open: f64 = 1.0
+    silencing: bool = false
+    tail: u64 = 0
+
+    noise: u64 = 0x2545F4914F6CDD1D
+    noise_at: f64 = 0.0
+    noise_a: f64 = 0.0
+    noise_b: f64 = 0.0
+    n1: f64 = 0.0
+    n2: f64 = 0.0
+    squeak: Hush
+    click: Hush
+    squeaks: strings.Resonance
+    clicks: strings.Resonance
+    crowd: Crowd
+
+    live_ratio: f64 = 1.0
+    written_ratio: f64 = 1.0
+}
+
+fn Strummed.new(rate: f64) -> Strummed {
+    let values = [0.0f64; 20]
+    for k in 0..20u64 { if catalog.param(STRUMMED, k.to_u32()) is .Some(p) { values[k] = p.default } }
+    let none = strings.resonance(rate, 100.0, 100.0)
+    let s = Strummed {
+        rate, values, voices: Vec.from_fn(2 * STRUM_STRINGS) { _ => StrumVoice { string: strings.Pluck.new(rate, STRUM_LOWEST_HZ) } }
+        body: [none; 4], squeaks: none, clicks: none, crowd: Crowd.new(rate)
+        squeak: hush(rate, 0.008, 0.035), click: hush(rate, 0.0004, 0.004)
+    }
+    s.shape_body()
+    s.shape_click()
+    s
+}
+
+priv fn Strummed.value(s: Strummed, index: u32) -> f64 { s.values[index.to_u64()] }
+
+fn Strummed.set(mut s: Strummed, index: u32, value: f64) -> bool {
+    let .Some(p) = catalog.param(STRUMMED, index) else { return false }
+    if !p.accepts(value) { return false }
+    if s.values[index.to_u64()] == value { return true }
+    s.values[index.to_u64()] = value
+    if index == catalog.STRUM_SIZE { s.shape_body() }
+    if index == catalog.STRUM_PICK { s.shape_click() }
+    // The strings that ring go on; the next stroke has the new grip.
+    if index == catalog.STRUM_NECK || index == catalog.STRUM_CAPO { s.has_grip = false }
+    true
+}
+
+priv fn Strummed.shape_body(mut s: Strummed) {
+    let lowest = 205.0 * std.f64.exp2(-1.15 * s.value(catalog.STRUM_SIZE))
+    for k in 0..4u64 { s.body[k] = s.body[k].retuned(s.rate, lowest * BODY_MODES[k].0, BODY_MODES[k].1) }
+}
+
+priv fn Strummed.shape_click(mut s: Strummed) {
+    s.squeaks = s.squeaks.retuned(s.rate, 2700.0, 1300.0)
+    s.clicks = s.clicks.retuned(s.rate, 900.0 + 2700.0 * s.value(catalog.STRUM_PICK), 2400.0)
+}
+
+// Keys
+
+priv fn is_strum_key(pitch: u32) -> bool { pitch >= catalog.STRUM_KEYS && pitch < catalog.STRUM_KEYS + catalog.STRUM_KEY_NAMES.len().to_u32() }
+
+fn Strummed.press(mut s: Strummed, pitch: u32, velocity: f64, live: bool, luck: u64) {
+    s.note_off(pitch)
+    if velocity == 0.0 { return }
+    let key = pitch.to_u64()
+    s.held[key] = true
+    s.by_hand[key] = live
+    s.any_keys += 1
+    if is_strum_key(pitch) {
+        if s.asked < MAX_STROKES {
+            s.strokes[s.asked] = Stroke { what: pitch - catalog.STRUM_KEYS, strength: velocity, live, luck }
+            s.asked += 1
+        }
+        return
+    }
+    if s.waits.is_none() && (s.gather == 0 || s.came[key] == s.chord) {
+        s.chord += 1
+        s.gather = 0
+        s.strength = 0.0
+        s.luck = luck
+        s.waits = .Some(if live { (CHORD_WAIT_S * s.rate).to_u64() } else { 0 })
+        // A pattern that no song leads begins with the chord.
+        if !s.playing && s.chord_keys == 0 { s.beat = 0.0 }
+    }
+    s.came[key] = s.chord
+    s.strength = std.f64.max(s.strength, velocity)
+    s.chord_keys += 1
+    s.changed = true
+}
+
+fn Strummed.note_off(mut s: Strummed, pitch: u32) {
+    if pitch > 127 || !s.held[pitch.to_u64()] { return }
+    s.held[pitch.to_u64()] = false
+    s.any_keys -= 1
+    s.lifted = true
+    if is_strum_key(pitch) { return }
+    s.chord_keys -= 1
+    // Fingers that leave one after the other do not change the chord, but those of the chord before may still be on their way.
+    if s.gather > 0 && s.chord_keys > 0 { s.changed = true }
+}
+
+fn Strummed.release_all(mut s: Strummed) {
+    s.held = [false; 128]
+    s.any_keys = 0
+    s.chord_keys = 0
+    s.waits = .None
+    s.changed = false
+    s.asked = 0
+    s.playing = false
+    s.lifted = true
+}
+
+fn Strummed.silence(mut s: Strummed) {
+    s.release_all()
+    s.dues = [Due {}; 12]
+    s.gather = 0
+    s.silencing = true
+    for v in mut s.voices { if v.gain > 0.0 && v.fade == 0.0 { v.fade = 1.0 } }
+}
+
+fn Strummed.hold_as(mut s: Strummed, pitch: u32, live: bool) {
+    if pitch > 127 || !s.held[pitch.to_u64()] { return }
+    s.by_hand[pitch.to_u64()] = live
+    for v in mut s.voices { v.live = live }
+}
+
+fn Strummed.tune(mut s: Strummed, live: f64, written: f64) {
+    s.live_ratio = std.f64.exp2(live / 12.0)
+    s.written_ratio = std.f64.exp2(written / 12.0)
+}
+
+fn Strummed.follow(mut s: Strummed, bpm: f64, playing: bool, beat: f64) {
+    s.beat_step = bpm / (60.0 * s.rate)
+    s.playing = playing
+    if playing { s.beat = beat }
+}
+
+fn Strummed.song_chord(mut s: Strummed, word: u64) { s.word = word }
+
+// Voices
+
+priv fn Strummed.runs(s: Strummed) -> bool {
+    s.value(catalog.STRUM_PATTERN) > 0.0 && s.beat_step > 0.0 && (s.chord_keys > 0 || s.playing && s.word != 0)
+}
+
+fn Strummed.active(s: Strummed) -> bool {
+    s.tail > 0 || s.asked > 0 || s.waits.is_some() || s.runs() || s.voices.any({ v => v.gain > 0.0 }) || s.dues.any({ d => d.on })
+}
+
+fn Strummed.voices(s: Strummed) -> u64 {
+    let count = 0u64
+    for v in s.voices { if v.gain > 0.0 && v.fade == 0.0 { count += 1 } }
+    count
+}
+
+fn Strummed.quietest(s: Strummed) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in 0..s.voices.len() {
+        let (gain, fade, order) = (s.voices[k].gain, s.voices[k].fade, s.voices[k].order)
+        if gain == 0.0 || fade > 0.0 { continue }
+        if best is .Some((other, least)) { if gain > least || (gain == least && order > s.voices[other].order) { continue } }
+        best = .Some((k, gain))
+    }
+    best
+}
+
+fn Strummed.fade_voice(mut s: Strummed, voice: u64) {
+    if voice >= s.voices.len() || s.voices[voice].gain == 0.0 || s.voices[voice].fade > 0.0 { return }
+    s.voices[voice].fade = 1.0
+}
+
+// The grip
+
+/// The open strings without a capo, and how many there are.
+priv fn Strummed.neck(s: Strummed) -> ([i32; 6], u64) {
+    if s.value(catalog.STRUM_NECK) != 2.0 { return (harmony.GUITAR_STRINGS, 6) }
+    let small = [0i32; 6]
+    for i in 0..harmony.UKULELE_STRINGS.len() { small[i] = harmony.UKULELE_STRINGS[i] }
+    (small, harmony.UKULELE_STRINGS.len())
+}
+
+// The most likely root of held keys: a note with a fifth, a third and a seventh above it, the lowest one before others.
+priv fn likely_root(tones: u32, bass: u32) -> u32 {
+    let best = (0i32, bass)
+    for k in 0..12u32 {
+        let root = (bass + k) % 12
+        // The tones as if the root was C.
+        let from = (tones | tones << 12) >> root
+        if from & 1 == 0 { continue }
+        let sum = if k == 0 { 3i32 } else { 0 }
+        if from & 0b10000000 != 0 { sum += 6 }
+        if from & 0b11000 != 0 { sum += 4 }
+        if from & 0b110000000000 != 0 { sum += 2 }
+        if sum > best.0 { best = (sum, root) }
+    }
+    best.1
+}
+
+/// What each string sounds for a chord, as the app shows it. Where four fingers cannot hold it, each string gets its lowest note of it.
+priv fn grip_for(neck: [i32], capo: u32, root: u32, tones: u32, bass: u32) -> [i32; 6] {
+    let out = [NO_PITCH; 6]
+    // The first string of a ukulele is not its lowest, so another bass has no place there.
+    let found = harmony.easiest_grip(neck, root, tones, if neck.len() == 6 { .Some(bass) } else { .None }, capo)
+    for i in 0..neck.len() {
+        let open = neck[i] + capo.to_i32()
+        if found is .Some(g) {
+            if g.frets[i] >= 0 { out[i] = open + g.frets[i] }
+            continue
+        }
+        for fret in 0..12i32 { if out[i] == NO_PITCH && (tones >> ((open + fret) % 12).to_u32()) & 1 == 1 { out[i] = open + fret } }
+    }
+    out
+}
+
+// One key alone is a note, on the string where its fret is lowest.
+priv fn note_grip(neck: [i32], capo: u32, pitch: i32) -> [i32; 6] {
+    let (at, open) = (0u64, std.i32.MIN)
+    for i in 0..neck.len() {
+        let x = neck[i] + capo.to_i32()
+        if x <= pitch && x > open { at = i; open = x }
+    }
+    let note = pitch
+    while note < STRUM_LOWEST { note += 12 }
+    let out = [NO_PITCH; 6]
+    out[at] = note
+    out
+}
+
+priv fn Strummed.wanted_grip(s: Strummed) -> [i32; 6] {
+    let (strings_of, many) = s.neck()
+    let neck = strings_of[0..many]
+    let capo = s.value(catalog.STRUM_CAPO).to_u32()
+    if s.chord_keys > 0 {
+        let (tones, lowest) = (0u32, 128u64)
+        for key in 0..128u64 {
+            if !s.held[key] || is_strum_key(key.to_u32()) { continue }
+            // Under the pedal only the newest keys are the chord.
+            if s.pedal && s.came[key] != s.chord { continue }
+            tones |= 1u32 << (key % 12).to_u32()
+            lowest = std.num.min(lowest, key)
+        }
+        if lowest == 128 { return s.grip }
+        if tones & (tones - 1) == 0 { return note_grip(neck, capo, lowest.to_i32()) }
+        let bass = (lowest % 12).to_u32()
+        return grip_for(neck, capo, likely_root(tones, bass), tones, bass)
+    }
+    if s.word != 0 {
+        let word = s.word.to_u32()
+        return grip_for(neck, capo, (word >> 17) & 15, word & 0xfff, (word >> 12) & 15)
+    }
+    let out = [NO_PITCH; 6]
+    for i in 0..neck.len() { out[i] = neck[i] + capo.to_i32() }
+    out
+}
+
+// Takes another grip. `again` strikes at once what changes under a stroke that has begun already.
+priv fn Strummed.take_grip(mut s: Strummed, again: bool) {
+    let next = s.wanted_grip()
+    s.changed = false
+    s.used_word = s.word
+    s.has_grip = true
+    if next == s.grip { return }
+    let loud = 0.0f64
+    let leave = falling(s.rate, LEAVE_S)
+    for i in 0..COURSES {
+        if next[i] == s.grip[i] { continue }
+        for k in 0..4u64 {
+            let at = 4 * i + k
+            if s.voices[at].gain == 0.0 || s.voices[at].fade > 0.0 { continue }
+            loud = std.f64.max(loud, s.voices[at].gain)
+            s.voices[at].decay = std.f64.min(s.voices[at].decay, leave)
+        }
+        if again && next[i] != NO_PITCH && !s.dues[i].on { s.strike(i, 0, s.strength, false, s.hand_leads()) }
+    }
+    s.grip = next
+    if !again { s.squeak.aim += 0.5 * std.f64.min(1.0, 2.2 * loud) * s.value(catalog.STRUM_FINGERS) }
+}
+
+priv fn Strummed.hand_leads(s: Strummed) -> bool {
+    if s.chord_keys == 0 { return false }
+    for key in 0..128u64 { if s.held[key] && s.by_hand[key] && !is_strum_key(key.to_u32()) { return true } }
+    false
+}
+
+// The factor for each frame that falls by 60 dB in so many seconds.
+priv fn falling(rate: f64, seconds: f64) -> f64 { std.f64.exp(-6.907755278982137 / (rate * seconds)) }
+
+// Strokes
+
+priv fn Strummed.strike(mut s: Strummed, course: u64, left: u64, strength: f64, damped: bool, live: bool) {
+    s.dues[course] = Due { on: true, left, strength, damped, live }
+    if s.value(catalog.STRUM_NECK) == 1.0 { s.dues[course + COURSES] = Due { on: true, left: left + (0.0012 * s.rate).to_u64(), strength: 0.8 * strength, damped, live } }
+}
+
+// Evenly spread from 0 to 1, always the same for the same stroke.
+priv fn chance(seed: u64, k: u64) -> f64 {
+    let x = (seed ^ (k + 1).wrapping_mul(0x9E3779B97F4A7C15)).wrapping_mul(0xBF58476D1CE4E5B9)
+    x = (x ^ (x >> 29)).wrapping_mul(0x94D049BB133111EB)
+    ((x ^ (x >> 32)) >> 11).to_f64() / 9_007_199_254_740_992.0
+}
+
+priv fn Strummed.stroke(mut s: Strummed, x: Stroke) {
+    if s.changed || !s.has_grip || (s.chord_keys == 0 && s.used_word != s.word) || (s.chord_keys == 0 && s.any_keys > 0) { s.take_grip(false) }
+    let damped = x.what == catalog.STRUM_DOWN_MUTED || x.what == catalog.STRUM_UP_MUTED
+    let strings_here = s.neck().1
+    let (on, count) = ([0u64; 6], 0u64)
+    for i in 0..strings_here { if damped || s.grip[i] != NO_PITCH { on[count] = i; count += 1 } }
+    if count == 0 { return }
+    let (from, to) = (0u64, count)
+    let up = x.what == catalog.STRUM_UP || x.what == catalog.STRUM_UP_MUTED || x.what == catalog.STRUM_UP_HIGH
+    if x.what == catalog.STRUM_LOW { to = (count + 1) / 2 }
+    else if x.what == catalog.STRUM_HIGH || x.what == catalog.STRUM_UP_HIGH { from = if count > 4 { count - 4 } else { count / 3 } }
+    else if x.what >= catalog.STRUM_TOP { from = count - 1 - std.num.min(count - 1, (x.what - catalog.STRUM_TOP).to_u64()); to = from + 1 }
+    else if x.what >= catalog.STRUM_BASS { from = std.num.min(count - 1, (x.what - catalog.STRUM_BASS).to_u64()); to = from + 1 }
+    else if x.what >= catalog.STRUM_COURSE && x.what < catalog.STRUM_UP_HIGH {
+        let course = (x.what - catalog.STRUM_COURSE).to_u64()
+        if course < strings_here && s.grip[course] != NO_PITCH { s.strike(course, 0, x.strength, false, x.live) }
+        return
+    }
+    let loose = s.value(catalog.STRUM_LOOSE)
+    // Hard strokes cross the strings faster.
+    let gap = s.value(catalog.STRUM_TIME) * std.f64.exp2(1.0 - 2.0 * x.strength) / (strings_here - 1).to_f64()
+    let late = 0.012 * loose * chance(x.luck, 7) * if x.live { 0.0 } else { 1.0 }
+    let hard = x.strength * (1.0 - 0.3 * loose * chance(x.luck, 8)) * if up { 0.88 } else { 1.0 }
+    for n in from..to {
+        let k = if up { to - 1 - n } else { n - from }
+        let away = gap * (k.to_f64() + if k > 0 { 0.6 * loose * (chance(x.luck, k) - 0.5) } else { 0.0 })
+        let strength = hard * (1.0 - 0.05 * k.to_f64()) * (1.0 - 0.25 * loose * chance(x.luck, k + 16))
+        s.strike(on[n], ((late + away) * s.rate).to_u64(), std.f64.max(0.01, strength), damped, x.live)
+    }
+}
+
+// Where a key sounds, below 0 for a silent one.
+priv fn Strummed.place(s: Strummed, pitch: i32) -> f64 {
+    if pitch < 0 || pitch > 127 { return -1.0 }
+    if s.tuning is .Some(t) { t[pitch.to_u64()] } else { pitch.to_f64() }
+}
+
+// Strikes a string that is due. If both of its places still sound, it waits for the one that fades.
+priv fn Strummed.pluck(mut s: Strummed, at: u64) {
+    let d = s.dues[at]
+    let course = at % COURSES
+    let second = at >= COURSES
+    let base = 4 * course + if second { 2 } else { 0 }
+    let slot = base
+    if s.voices[base].gain > 0.0 && (s.voices[base + 1].gain == 0.0 || s.voices[base + 1].fade > 0.0 && s.voices[base].fade == 0.0) { slot = base + 1 }
+    let other = 2 * base + 1 - slot
+    if s.voices[other].gain > 0.0 && s.voices[other].fade == 0.0 { s.voices[other].fade = 1.0 }
+    if s.voices[slot].gain > 0.0 {
+        if s.voices[slot].fade == 0.0 { s.voices[slot].fade = 1.0 }
+        s.dues[at].left = (s.voices[slot].fade * STRUM_FADE_S * s.rate).to_u64() + 1
+        return
+    }
+    s.dues[at].on = false
+    let (neck, many) = s.neck()
+    if course >= many { return }
+    let open = neck[course] + s.value(catalog.STRUM_CAPO).to_i32()
+    let pitch = if s.grip[course] != NO_PITCH { s.grip[course] } else if d.damped { open } else { return }
+    // The four lower strings of twelve have their second one an octave higher.
+    let place = s.place(if second && course < 4 { pitch + 12 } else { pitch })
+    if place < 0.0 { return }
+    let hz = 440.0 * std.f64.exp2((place - 69.0 + 0.01 * s.value(catalog.STRUM_DETUNE) * STRUM_TUNES[at]) / 12.0)
+    let (pick, palm, bright) = (s.value(catalog.STRUM_PICK), s.value(catalog.STRUM_PALM), s.value(catalog.STRUM_BRIGHT))
+    let fret = std.num.clamp(pitch - open, 0, 24).to_f64()
+    let sense = s.value(catalog.STRUM_VELOCITY)
+    let hard = 1.0 - sense * (1.0 - d.strength)
+    let dull = if d.damped { 0.35 } else { 1.0 - 0.6 * palm }
+    let touch = strings.PluckTouch {
+        hardness: 0.2 + 0.8 * pick
+        sharpness: std.f64.clamp((0.45 + 0.35 * pick + 0.2 * bright) * (0.75 + 0.25 * dull), 0.0, 1.0)
+        // A shorter string is struck nearer to its middle.
+        position: std.f64.min(0.5, s.value(catalog.STRUM_PLACE) * std.f64.exp2(fret / 12.0))
+        brightness: bright * dull
+        pickup: 0.13
+        tones: std.f64.clamp(6500.0 / hz, 16.0, 72.0).to_u64()
+    }
+    if !s.voices[slot].string.pluck(s.rate, hz, hard, touch) { return }
+    let ring = if d.damped { DAMPED_S } else { s.value(catalog.STRUM_RING) * (1.0 - 0.09 * course.to_f64()) * std.f64.exp(-3.4 * palm) }
+    // After the last key it rings no longer than the others.
+    if s.any_keys == 0 && !s.runs() { ring = std.f64.min(ring, s.value(catalog.STRUM_RELEASE)) }
+    s.next += 1
+    s.voices[slot].begin(0.42 * hard * if second { 0.75 } else { 1.0 }, falling(s.rate, ring), 1.0 / (s.rate * (0.0022 - 0.0016 * pick)), d.live, s.next)
+    s.silencing = false
+    s.click.aim = std.f64.min(0.6, s.click.aim + (0.02 + 0.09 * pick) * hard * if d.damped { 2.2 } else { 1.0 })
+}
+
+// The next stroke of the pattern: in how many frames it begins and its place in the list. One that began up to a frame ago is due.
+priv fn Strummed.next_step(s: Strummed) -> (u64, u64) {
+    let pattern = s.value(catalog.STRUM_PATTERN).to_u32()
+    let length = catalog.strum_beats(pattern)
+    let round = std.f64.floor(s.beat / length) * length
+    let best = (std.u64.MAX, 0u64)
+    let k = 0u64
+    while catalog.strum_step_at(pattern, k) is .Some(step) {
+        let at = round + catalog.strum_swung(pattern, step.beat, s.value(catalog.STRUM_SWING))
+        for again in [0.0f64, 1.0] {
+            // A little early, so that rounding never moves a stroke by a frame when the block is cut elsewhere.
+            let left = std.f64.ceil((at + again * length - s.beat) / s.beat_step - 0.0001)
+            if left > -0.5 && left < best.0.to_f64() { best = (std.f64.max(0.0, left).to_u64(), k) }
+        }
+        k += 1
+    }
+    best
+}
+
+priv fn Strummed.damp(mut s: Strummed) {
+    let decay = falling(s.rate, s.value(catalog.STRUM_RELEASE))
+    let loud = 0.0f64
+    for v in mut s.voices {
+        if v.gain == 0.0 { continue }
+        loud = std.f64.max(loud, v.gain)
+        v.decay = std.f64.min(v.decay, decay)
+    }
+    s.squeak.aim += 0.12 * std.f64.min(1.0, 2.2 * loud) * s.value(catalog.STRUM_FINGERS)
+}
+
+// What the keys and the song have changed since the last frame.
+priv fn Strummed.settle_keys(mut s: Strummed) {
+    let runs = s.runs()
+    if (s.lifted || s.ran) && s.any_keys == 0 && !runs { s.damp() }
+    s.lifted = false
+    s.ran = runs
+    if runs && s.chord_keys == 0 && s.word != 0 && (s.used_word != s.word || !s.has_grip) { s.take_grip(false) }
+}
+
+// Everything that begins on this frame. Returns the frames until something else may.
+priv fn Strummed.begin_due(mut s: Strummed) -> u64 {
+    let by_itself = s.value(catalog.STRUM_PATTERN) > 0.0
+    if s.asked > 0 && s.waits.is_some() { s.waits = .None; s.gather = (CHORD_GATHER_S * s.rate).to_u64() }
+    if s.waits == .Some(0) {
+        s.waits = .None
+        s.gather = (CHORD_GATHER_S * s.rate).to_u64()
+        if s.chord_keys > 0 || s.changed {
+            s.take_grip(false)
+            if !by_itself && s.value(catalog.STRUM_AT_ONCE) == 1.0 { s.stroke(Stroke { what: catalog.STRUM_DOWN, strength: s.strength, live: s.hand_leads(), luck: s.luck }) }
+        }
+    } else if s.waits.is_none() && s.changed && s.chord_keys > 0 {
+        s.take_grip(s.gather > 0 && !by_itself && s.value(catalog.STRUM_AT_ONCE) == 1.0)
+    }
+    for k in 0..s.asked { s.stroke(s.strokes[k]) }
+    s.asked = 0
+    let next = std.u64.MAX
+    if s.runs() {
+        let (left, k) = s.next_step()
+        next = left
+        if left == 0 {
+            if catalog.strum_step_at(s.value(catalog.STRUM_PATTERN).to_u32(), k) is .Some(step) { s.stroke(Stroke { what: step.stroke, strength: step.strength, live: s.hand_leads(), luck: std.f64.round(s.beat * 48.0).to_u64() }) }
+            next = 1
+        }
+    }
+    if s.waits is .Some(left) { next = std.num.min(next, left) }
+    for at in 0..STRUM_STRINGS {
+        if !s.dues[at].on { continue }
+        if s.dues[at].left == 0 { s.pluck(at) }
+        if s.dues[at].on { next = std.num.min(next, s.dues[at].left) }
+    }
+    std.num.max(1, next)
+}
+
+/// Adds the next frames.
+fn Strummed.render(mut s: Strummed, mut left: [f32], mut right: [f32]) {
+    s.settle_keys()
+    let done = 0u64
+    while done < left.len() && s.active() {
+        let sounds = s.sounds()
+        if !sounds && s.tail == 0 { s.rest() }
+        let run = std.num.min(std.num.min(s.begin_due(), STRUM_RUN), left.len() - done)
+        if !sounds && s.tail > 0 { run = std.num.min(run, s.tail) }
+        s.render_run(mut left[done..done + run], mut right[done..done + run])
+        done += run
+        s.beat += run.to_f64() * s.beat_step
+        s.gather -= std.num.min(s.gather, run)
+        if s.waits is .Some(x) { s.waits = .Some(x - std.num.min(x, run)) }
+        for d in mut s.dues { if d.on { d.left -= std.num.min(d.left, run) } }
+    }
+}
+
+priv fn Strummed.sounds(s: Strummed) -> bool { s.voices.any({ v => v.gain > 0.0 }) || s.squeak.aim + s.squeak.now + s.click.aim + s.click.now > 0.0 }
+
+// Nothing rings, so nothing is left of what did, and settings arrive at once.
+priv fn Strummed.rest(mut s: Strummed) {
+    for r in mut s.body { r.clear() }
+    s.squeaks.clear()
+    s.clicks.clear()
+    s.x1 = 0.0
+    s.x2 = 0.0
+    s.n1 = 0.0
+    s.n2 = 0.0
+    s.open = 1.0
+    s.silencing = false
+    s.crowd.reset()
+    s.level = s.value(catalog.STRUM_LEVEL)
+    s.body_level = s.value(catalog.STRUM_BODY)
+    s.width = s.value(catalog.STRUM_WIDTH)
+}
+
+// White noise, drawn at 48,000 Hz whatever the rate is.
+@inline
+priv fn Strummed.next_noise(mut s: Strummed, step: f64) -> f64 {
+    s.noise_at += step
+    while s.noise_at >= 1.0 {
+        s.noise_at -= 1.0
+        s.noise ^= s.noise << 13
+        s.noise ^= s.noise >> 7
+        s.noise ^= s.noise << 17
+        s.noise_a = s.noise_b
+        s.noise_b = (s.noise >> 32).to_f64() / 2_147_483_648.0 - 1.0
+    }
+    s.noise_a + (s.noise_b - s.noise_a) * s.noise_at
+}
+
+priv fn add_string(xs: [f64], pan: f64, mut mid: [f64], mut side: [f64]) {
+    for i in 0..xs.len { mid[i] += xs[i]; side[i] += pan * xs[i] }
+}
+
+priv fn Strummed.render_run(mut s: Strummed, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    let mid = [0.0f64; 64]
+    let side = [0.0f64; 64]
+    let one = [0.0f64; 64]
+    let fade_step = 1.0 / (STRUM_FADE_S * s.rate)
+    let sounded = 0u64
+    let (live, written) = (s.live_ratio, s.written_ratio)
+    let at = 0u64
+    for v in mut s.voices {
+        if v.gain > 0.0 {
+            sounded = std.num.max(sounded, v.run(if v.live { live } else { written }, fade_step, mut one[0..n]))
+            add_string(one[0..n], 0.28 * (at / 4).to_f64() - 0.7 + if at % 4 > 1 { 0.12 } else { 0.0 }, mut mid[0..n], mut side[0..n])
+        }
+        at += 1
+    }
+    let toward = 500.0 / s.rate
+    let open_step = 1.0 / (0.005 * s.rate)
+    let (level, body, width) = (s.value(catalog.STRUM_LEVEL), s.value(catalog.STRUM_BODY), s.value(catalog.STRUM_WIDTH))
+    let noise_step = 48_000.0 / s.rate
+    for i in 0..n {
+        let x = mid[i]
+        let noise = 0.0f64
+        if s.squeak.aim + s.squeak.now + s.click.aim + s.click.now > 0.0 {
+            let (rub, tick) = (s.squeak.next(), s.click.next())
+            let raw = s.next_noise(noise_step)
+            let step = raw - s.n2
+            s.n2 = s.n1
+            s.n1 = raw
+            noise = rub * s.squeaks.next(step) + tick * s.clicks.next(step)
+            if rub + tick > 0.0 { sounded = std.num.max(sounded, i + 1) }
+        }
+        s.body_level += (body - s.body_level) * toward
+        s.level += (level - s.level) * toward
+        s.width += (width - s.width) * toward
+        let step = x - s.x2
+        s.x2 = s.x1
+        s.x1 = x
+        let wood = 0.0f64
+        for k in 0..4u64 { wood += BODY_MODES[k].2 * s.body[k].next(step) }
+        s.open = if s.silencing { std.f64.max(0.0, s.open - open_step) } else { std.f64.min(1.0, s.open + open_step) }
+        let whole = x * (1.0 - 0.25 * s.body_level) + s.open * (1.7 * s.body_level * wood + noise)
+        let wide = s.width * side[i]
+        s.crowd.add((s.level * (whole - wide)).to_f32(), (s.level * (whole + wide)).to_f32(), mut left[i], mut right[i])
+    }
+    if s.silencing && s.open == 0.0 && !s.voices.any({ v => v.gain > 0.0 }) {
+        s.squeak.aim = 0.0; s.squeak.now = 0.0; s.click.aim = 0.0; s.click.now = 0.0
+        s.tail = 0
+        s.rest()
+    } else if sounded > 0 { s.tail = (0.3 * s.rate).to_u64() - (n - sounded) } else { s.tail -= std.num.min(s.tail, n) }
+}

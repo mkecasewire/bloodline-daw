@@ -158,14 +158,17 @@ priv fn any_played_by(effects: [Device], track: u32) -> bool { effects.any({ d =
 // Whether the chords of the song play an effect that is on.
 priv fn chords_play(effects: [Device]) -> bool { effects.any({ d => d.on && d.follows_song() }) }
 
-// The chords of the song as the engine takes them: from which beat on, the pitch classes as bits, C = 1, then the bass and
-// 1; or 0 where there is none.
+// Whether the instrument of a track strums the chords of the song.
+priv fn strums_song(t: Track) -> bool { if t.instrument is .Some(d) { d.on && d.kind == catalog.STRUMMED } else { false } }
+
+// The chords of the song as the engine takes them: from which beat on, the pitch classes as bits, C = 1, then the bass,
+// 1 and the root; or 0 where there is none.
 priv fn chord_points(p: Project) -> Vec<Point> {
     let out = [Point { beat: 0.0, value: 0.0 }]
     for c in p.chords {
         // The place of the last chord's end is taken by the next one if they touch.
         if c.beat <= out[out.len() - 1].beat + TOUCH { out.truncate(out.len() - 1) }
-        out.push(Point { beat: c.beat, value: (chord_tones(c) | c.bass << 12 | 1u32 << 16).to_f64() })
+        out.push(Point { beat: c.beat, value: (chord_tones(c) | c.bass << 12 | 1u32 << 16 | c.root << 17).to_f64() })
         out.push(Point { beat: c.end(), value: 0.0 })
     }
     out

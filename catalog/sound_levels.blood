@@ -24,6 +24,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         BLOODSYNTH => BLOODSYNTH_LEVEL
         SIX => SIX_LEVEL
         VECTOR => VECTOR_LEVEL
+        STRUMMED => STRUM_LEVEL
         KICK => KICK_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None

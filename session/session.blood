@@ -1601,7 +1601,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
         for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
-    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) })) { chord_points(p) } else { [] }
+    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) || strums_song(t) })) { chord_points(p) } else { [] }
     if !harmony.is_empty() { lanes.push(LaneRow { row: [0.0, tracks.to_f64(), 4.0], points: harmony.view_of() }) }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }
