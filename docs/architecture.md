@@ -29,6 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
 | `flac_blocks/` | pure Blood package (`flac`) | a copy of the `flac` that comes with Blood, with the steps changed that are slow in WebAssembly; used by `flac/` and `engine/` |
+| `mp3/` | Blood package, builds `mp3.wasm` | writing MP3 files, for exports and albums |
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
 | `notes/` | pure Blood package, not connected yet | note editing |
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
@@ -1176,7 +1177,7 @@ Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample
 a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
 that to end, and only the newest waits.
 Exporting a mix runs a second engine instance in `web/export-worker.js` using the same render exports and `bl_flac_*`
-(or `web/encode.js` for Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
+(or `web/encode.js` for MP3, Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
 
 One pass of the mix can fill several files (`exportFiles` in `web/wav.js`). `also` in the settings names more formats beside
 `format`. `range: "parts"` with `parts` (name, start and end in seconds, and the tempo if it is steady) gives a file for each
@@ -1185,6 +1186,22 @@ sample for sample. With `rings` each part is played alone until it has died away
 (`web/export-zip.js`), and nothing is downloaded before all are finished. `web/file-tags.js` writes title, artist, album, year,
 picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
 A new format needs its writer there and its reader in `web/tags.js`.
+
+`web/encode.js` makes an MP3 with `mp3.wasm` in the thread that calls it, for an export the worker, and puts the ID3 tag before it:
+
+```text
+mp3_open(rate: u32, channels: u32, kbps: u32) -> u64      44100 or 48000 Hz, 1 or 2 channels, 128, 192, 256 or 320; 0 on failure
+mp3_write(h, left: [f32], right: [f32]) -> bool           up to 2^20 frames; one channel leaves `right` empty
+mp3_finish(h) -> bool                                     encodes what is left
+mp3_take(h, mut out: [u8]) -> u32                         bytes waiting; copies and clears only if `out` holds them
+mp3_head(h, mut out: [u8]) -> u32                         the first frame of the file, once all is finished and taken; 0 before
+mp3_close(h) -> bool
+```
+
+In `mp3/`, `filter.blood` turns a granule of 576 samples into lines, `hearing.blood` says how much noise each band hides and where short
+blocks are needed, `quantise.blood` finds the scale factors and steps, `stream.blood` writes frames, and `encoder.blood` shares out the
+bits. The first frame holds the exact length and the silence before it (576 frames, and 529 that every decoder adds), marked with
+the letters LAME, because players trust these numbers only after them. `tables.blood` has the numbers of the standard.
 
 With `place`, `web/wav-place.js` adds where a file belongs: `bext` with the first frame in the song before the audio of a WAV, and
 `cue `, `LIST` (names), `smpl` (loop) and `acid` (tempo) after it; `MARK` and `INST` in AIFF. The date in `bext` stays empty, so the

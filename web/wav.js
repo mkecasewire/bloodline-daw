@@ -1,4 +1,4 @@
-// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, AIFF, FLAC, Opus, AAC), and taking WAV files
+// Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, AIFF, FLAC, MP3, Opus, AAC), and taking WAV files
 // with many channels apart.
 import { levelSpeech } from './chapters.js'
 import { encode } from './encode.js'
@@ -37,6 +37,8 @@ const SINC_HALF = 32
 const SINC_TAPS = SINC_HALF * 2
 const SINC_PHASES = 1024
 const DITHER_SEED = 0x9e3779b9n
+// For Opus and AAC. 320 kbit/s are for an MP3 beside them.
+const MOST_BITRATE = 256000
 const PREFS_KEY = 'bloodline.export'
 
 function clipsAt(plan) {
@@ -741,7 +743,7 @@ export function scaleMix(mix, gain) {
 
 /** Safe download filename for a project name and export format. */
 export function exportFilename(projectName, format) {
-  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : format === 'aiff' ? 'aiff' : 'wav'
+  const ext = format === 'flac' ? 'flac' : format === 'opus' ? 'ogg' : format === 'aac' ? 'm4a' : format === 'aiff' ? 'aiff' : format === 'mp3' ? 'mp3' : 'wav'
   const raw = (projectName || '').trim()
   const base = !raw || raw === 'Untitled' ? 'Bloodline mix' : raw.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Bloodline mix'
   return `${base}.${ext}`
@@ -769,7 +771,7 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
 /** The rate a format is written at if `wanted` is asked for. */
 function rateOf(format, wanted) {
   if (format === 'opus') return 48000
-  if (format === 'aac') return wanted === 44100 ? 44100 : 48000
+  if (format === 'aac' || format === 'mp3') return wanted === 44100 ? 44100 : 48000
   return wanted
 }
 
@@ -800,7 +802,7 @@ export function tagsOf(settings, picture, piece, track, tracks) {
 
 /**
  * Full export pipeline: instantiates `engine.wasm`, loads samples, renders the requested range (with optional loop
- * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, Opus or AAC.
+ * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, AIFF, FLAC, MP3, Opus or AAC.
  *
  * `settings.also` names more formats, made from the same mix. For the range `parts` every one of `settings.parts`,
  * { name, start_s, end_s, bpm }, becomes a file of its own: cut from the mix of the whole song where they meet, or with
@@ -946,7 +948,7 @@ export async function exportFiles({
           mix = pieceOf(mix, Math.min(to, toFrame(piece.start_s, rate)), to)
           if (!mix.frames) continue
         }
-        const label = { wav: 'Encoding WAV…', aiff: 'Encoding AIFF…', flac: 'Encoding FLAC…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
+        const label = { wav: 'Encoding WAV…', aiff: 'Encoding AIFF…', flac: 'Encoding FLAC…', mp3: 'Encoding MP3…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
         const report = (p) => onProgress(0.65 + (Math.min(count, files.length + p) / count) * 0.35, label)
         report(0)
         const file = { format, rate, frames: mix.frames, ...(piece && { part: piece.name, track: i + 1 }) }
@@ -969,14 +971,18 @@ export async function exportFiles({
           parts[0][4] &= 0x7f // no longer the last block of metadata
           parts.splice(1, 0, flacTags(tags[i]))
           files.push({ ...file, mime: 'audio/flac', parts })
+        } else if (format === 'mp3') {
+          const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
+          const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
+          files.push({ ...file, mime: blob.type, parts: [new Uint8Array(await blob.arrayBuffer())] })
         } else if (format === 'opus' || format === 'aac') {
           onMix?.(mix)
           const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
           if (deferCompressed && typeof AudioEncoder === 'undefined') {
-            files.push({ ...file, deferred: true, mix: scaled, bitrate, tags: tags[i] })
+            files.push({ ...file, deferred: true, mix: scaled, bitrate: Math.min(bitrate, MOST_BITRATE), tags: tags[i] })
             continue
           }
-          const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
+          const blob = await encode(scaled, rate, { format, bitrate: Math.min(bitrate, MOST_BITRATE), tags: tags[i] }, report, signal)
           files.push({ ...file, mime: blob.type, blob, parts: [new Uint8Array(await blob.arrayBuffer())] })
         } else {
           throw Error(`Unsupported export format: ${format}`)

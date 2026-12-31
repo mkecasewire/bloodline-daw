@@ -1,5 +1,6 @@
 // The album refers to saved songs. It never loads one into the open editor.
 import { readCover } from './cover.js'
+import { encode } from './encode.js'
 import { Engine } from './engine.js'
 import { zipFiles } from './export-zip.js'
 import { flacTags, wavTags } from './file-tags.js'
@@ -183,6 +184,7 @@ export function albumFiles(album, signal) {
         parts.splice(1, 0, flacTags(tags))
         files.push({ name: prefix + '.flac', blob: new Blob(parts, { type: 'audio/flac' }) })
       }
+      if (album.format === 'mp3') files.push({ name: prefix + '.mp3', blob: await encode(mix, RATE, { format: 'mp3', bitrate: 256000, tags }, undefined, signal) })
       if (album.format === 'wav' || album.long) {
         const parts = await encodeWav(mix, RATE, { signal })
         header = parts.shift()
@@ -295,7 +297,7 @@ export async function openAlbum(host) {
       </div>
       <div class="row">
         <label><input type="checkbox" id="even"> Even out</label><button id="measure">Measure</button>
-        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option></select>
+        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option><option value="mp3">MP3</option></select>
         <label><input type="checkbox" id="long"> Include one long WAV and cue sheet</label>
         <button id="album-save">Download ZIP</button>
       </div>
@@ -412,7 +414,7 @@ export async function openAlbum(host) {
       }
       if (results.has(track)) showResult(track, results.get(track))
     })
-    status(tracks.length ? '24-bit stereo · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+    status(tracks.length ? '24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
   }
 
   async function run(action, index) {

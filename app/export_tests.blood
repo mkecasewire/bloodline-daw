@@ -213,3 +213,31 @@ test "a WAV file may be larger than 4 GB, an AIFF file may not" {
     r.m.on_export(.Start)
     assert r.m.export_ui.run is .Failed && r.m.export_ui.note.contains("too long")
 }
+
+test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
+    let r = dialog()
+    r.m.set_export_formats(0)
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "MP3")
+    r.click_on(0, "320 kbps")
+    assert r.m.export_effective_format() is .Mp3 && r.m.export_effective_rate() == 48000
+    // Six seconds.
+    assert r.m.export_expected_bytes() == (4096 + 240_000, false)
+    r.click_on(0, "44.1 kHz")
+    let json = r.m.export_settings_json()
+    assert json.contains("\"format\":\"mp3\"") && json.contains("\"bitrate\":320000") && json.contains("\"effective_rate\":44100")
+    // A song at another rate becomes 48 kHz.
+    r.m.on_export(.Rate { rate: 96000 })
+    assert r.m.export_effective_rate() == 48000
+    // Opus stays at 256 kbit/s, alone and beside the MP3.
+    r.m.set_export_formats(FORMAT_OPUS)
+    r.redraw()
+    r.click_on(0, "Also Opus")
+    assert r.m.export_expected_bytes() == (2 * 4096 + 240_000 + 192_000, false)
+    r.click_on(0, "Opus")
+    assert r.controls("320 kbps").is_empty() && r.m.export_settings_json().contains("\"bitrate\":256000")
+    let again = Rig.new()
+    assert again.m.load_export_prefs(std.bytes.of_str(json))
+    assert again.m.export_ui.format is .Mp3 && again.m.export_ui.bitrate == 320000
+}

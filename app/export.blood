@@ -22,7 +22,7 @@ pub enum ExportRange { Song, Loop, Selection, Parts }
 
 /// Output container and codec.
 @derive(Copy, Eq)
-pub enum ExportFormat { Wav, Flac, Opus, Aac, Aiff }
+pub enum ExportFormat { Wav, Flac, Opus, Aac, Aiff, Mp3 }
 
 /// Current stage of an export job.
 @derive(Copy, Eq)
@@ -283,6 +283,7 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     let format: ExportFormat = match saved.format {
         "flac" => .Flac
         "aiff" => .Aiff
+        "mp3" => .Mp3
         "opus" => if !m.export_ui.formats_known || (m.export_ui.formats_mask & FORMAT_OPUS) != 0 { .Opus } else { .Wav }
         "aac" => if !m.export_ui.formats_known || (m.export_ui.formats_mask & FORMAT_AAC) != 0 { .Aac } else { .Wav }
         _ => .Wav
@@ -295,6 +296,7 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     let bitrate: u32 = match saved.bitrate {
         192000 => 192000
         256000 => 256000
+        320000 => 320000
         _ => 128000
     }
     let rate: u32 = if saved.rate == 0 || (saved.rate >= 8000 && saved.rate <= 192000) { saved.rate } else { 0 }
@@ -442,7 +444,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     let ok = bits == 16 || bits == 24 || (bits == 32 && m.writes_floats())
                     if ok { m.export_ui.bits = bits }
                 }
-                .Bitrate { bitrate } => if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 {
+                .Bitrate { bitrate } => if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 || (bitrate == 320000 && m.export_writes(.Mp3)) {
                     m.export_ui.bitrate = bitrate
                 }
                 .Rate { rate } => {
@@ -500,13 +502,13 @@ pub fn Model.type_export(mut m: Model, field: ExportDetail, change: ui.FieldChan
     m.stale = true
 }
 
-priv const EXPORT_FORMATS: [ExportFormat; 5] = [.Wav, .Aiff, .Flac, .Opus, .Aac]
+priv const EXPORT_FORMATS: [ExportFormat; 6] = [.Wav, .Aiff, .Flac, .Mp3, .Opus, .Aac]
 
-priv fn format_bit(format: ExportFormat) -> u32 { match format { .Wav => 1, .Flac => 2, .Opus => 4, .Aac => 8, .Aiff => 16 } }
+priv fn format_bit(format: ExportFormat) -> u32 { match format { .Wav => 1, .Flac => 2, .Opus => 4, .Aac => 8, .Aiff => 16, .Mp3 => 32 } }
 
-priv fn format_name(format: ExportFormat) -> str { match format { .Wav => "wav", .Flac => "flac", .Opus => "opus", .Aac => "aac", .Aiff => "aiff" } }
+priv fn format_name(format: ExportFormat) -> str { match format { .Wav => "wav", .Flac => "flac", .Opus => "opus", .Aac => "aac", .Aiff => "aiff", .Mp3 => "mp3" } }
 
-priv fn format_label(format: ExportFormat) -> str { match format { .Wav => "WAV", .Flac => "FLAC", .Opus => "Opus", .Aac => "AAC", .Aiff => "AIFF" } }
+priv fn format_label(format: ExportFormat) -> str { match format { .Wav => "WAV", .Flac => "FLAC", .Opus => "Opus", .Aac => "AAC", .Aiff => "AIFF", .Mp3 => "MP3" } }
 
 /// The host has looked at the song's video: its length in seconds, or 0 and why it cannot be exported.
 pub fn Model.set_export_film(mut m: Model, seconds: f64, note: str) {
@@ -578,7 +580,7 @@ priv fn export_key(e: ExportState) -> str {
 
 priv fn format_supported(format: ExportFormat, mask: u32) -> bool {
     match format {
-        .Wav | .Aiff | .Flac => true
+        .Wav | .Aiff | .Flac | .Mp3 => true
         .Opus => (mask & FORMAT_OPUS) != 0
         .Aac => (mask & FORMAT_AAC) != 0
     }
@@ -622,6 +624,11 @@ pub fn Model.export_effective_bits(m: Model) -> u32 {
     if m.export_writes(.Flac) && !m.writes_floats() && m.export_ui.bits == 32 { 24 } else { m.export_ui.bits }
 }
 
+/// Effective bit rate for MP3, Opus and AAC. Only MP3 files have 320 kbit/s.
+pub fn Model.export_effective_bitrate(m: Model) -> u32 {
+    if m.export_writes(.Mp3) { m.export_ui.bitrate } else { std.num.min(256000, m.export_ui.bitrate) }
+}
+
 /// Project sample rate in Hz, defaulting to 48000 before the host reports one.
 pub fn Model.export_project_rate(m: Model) -> u32 {
     if m.host.rate >= 8000.0 && m.host.rate <= 192000.0 { std.f64.round(m.host.rate).to_u32() } else { 48000 }
@@ -634,7 +641,7 @@ priv fn Model.export_rate_of(m: Model, format: ExportFormat) -> u32 {
     let base = if m.export_ui.rate >= 8000 && m.export_ui.rate <= 192000 { m.export_ui.rate } else { m.export_project_rate() }
     match format {
         .Opus => 48000
-        .Aac => if base == 44100 { 44100 } else { 48000 }
+        .Aac | .Mp3 => if base == 44100 { 44100 } else { 48000 }
         _ => base
     }
 }
@@ -671,7 +678,7 @@ pub fn Model.export_files(m: Model) -> u64 {
     n
 }
 
-/// Expected size of all files in bytes and whether it is exact (WAV) or an estimate (FLAC, Opus, AAC).
+/// Expected size of all files in bytes and whether it is exact (WAV) or an estimate (FLAC, MP3, Opus, AAC).
 pub fn Model.export_expected_bytes(m: Model) -> (u64, bool) {
     let formats = [f for f in EXPORT_FORMATS if m.export_writes(f)]
     let total: u64 = 0
@@ -698,7 +705,8 @@ priv fn Model.export_bytes_of(m: Model, format: ExportFormat) -> u64 {
     clamp_u64(match format {
         .Wav | .Aiff => (if bits == 32 { 58.0 } else { 44.0 }) * count + frames * frame_bytes
         .Flac => 42.0 * count + frames * frame_bytes * if bits == 16 { 0.6 } else { 0.65 }
-        .Opus | .Aac => 4096.0 * count + dur * m.export_ui.bitrate.to_f64() / 8.0
+        .Mp3 => 4096.0 * count + dur * m.export_effective_bitrate().to_f64() / 8.0
+        .Opus | .Aac => 4096.0 * count + dur * std.num.min(256000, m.export_ui.bitrate).to_f64() / 8.0
     })
 }
 
@@ -739,7 +747,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         groups: m.export_ui.groups
         format
         bits: m.export_effective_bits()
-        bitrate: m.export_ui.bitrate
+        bitrate: m.export_effective_bitrate()
         rate: m.export_ui.rate
         effective_rate: m.export_effective_rate()
         normalize: m.export_ui.normalize
@@ -800,7 +808,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let is_parts = eff_range is .Parts
     let lossless = m.writes_floats() || m.export_writes(.Flac)
     let placed = m.writes_floats() && !m.export_is_film() && !e.dawproject
-    let lossy = m.export_writes(.Opus) || m.export_writes(.Aac)
+    let lossy = m.export_writes(.Mp3) || m.export_writes(.Opus) || m.export_writes(.Aac)
     let files = m.export_files()
     let silent = m.silence_note()
     let is_film = m.export_is_film()
@@ -924,14 +932,15 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         }
                         if !aac { v.text("no_aac", "This browser cannot make AAC", note_style) }
                     } else { group(mut v, "choices") { mut v =>
-                        export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 58.0, Msg.ExportAct { act: .Format { format: .Wav } })
-                        export_choice(mut v, "aiff", "AIFF", eff_fmt is .Aiff, running, 58.0, Msg.ExportAct { act: .Format { format: .Aiff } })
-                        export_choice(mut v, "flac", "FLAC", eff_fmt is .Flac, running, 58.0, Msg.ExportAct { act: .Format { format: .Flac } })
+                        export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 54.0, Msg.ExportAct { act: .Format { format: .Wav } })
+                        export_choice(mut v, "aiff", "AIFF", eff_fmt is .Aiff, running, 54.0, Msg.ExportAct { act: .Format { format: .Aiff } })
+                        export_choice(mut v, "flac", "FLAC", eff_fmt is .Flac, running, 54.0, Msg.ExportAct { act: .Format { format: .Flac } })
+                        export_choice(mut v, "mp3", "MP3", eff_fmt is .Mp3, running, 54.0, Msg.ExportAct { act: .Format { format: .Mp3 } })
                         if (e.formats_mask & FORMAT_OPUS) != 0 {
-                            export_choice(mut v, "opus", "Opus", eff_fmt is .Opus, running, 58.0, Msg.ExportAct { act: .Format { format: .Opus } })
+                            export_choice(mut v, "opus", "Opus", eff_fmt is .Opus, running, 54.0, Msg.ExportAct { act: .Format { format: .Opus } })
                         }
                         if (e.formats_mask & FORMAT_AAC) != 0 {
-                            export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .Format { format: .Aac } })
+                            export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 54.0, Msg.ExportAct { act: .Format { format: .Aac } })
                         }
                     } }
                 }
@@ -942,7 +951,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("label", "Also as", px(LABEL_W), px(16.0), label_style)
                     for f in EXPORT_FORMATS {
                         if f == eff_fmt || !format_supported(f, e.formats_mask) { continue }
-                        export_toggle(mut v, format_name(f), "Also ${format_label(f)}", m.export_writes(f), running, 76.0, Msg.ExportAct { act: .Also { format: f } })
+                        export_toggle(mut v, format_name(f), "Also ${format_label(f)}", m.export_writes(f), running, 60.0, Msg.ExportAct { act: .Also { format: f } })
                     }
                 }
             }
@@ -953,10 +962,14 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 v.row(if is_lossy { "bitrate" } else { "quality" }, ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.text_box("label", if is_lossy { "Bit rate" } else { "Bit depth" }, px(LABEL_W), px(16.0), label_style)
                 if is_lossy {
+                    let bitrate = m.export_effective_bitrate()
                     group(mut v, "bitrate") { mut v =>
-                        export_choice(mut v, "128", "128 kbps", e.bitrate == 128000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 128000 } })
-                        export_choice(mut v, "192", "192 kbps", e.bitrate == 192000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 192000 } })
-                        export_choice(mut v, "256", "256 kbps", e.bitrate == 256000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 256000 } })
+                        export_choice(mut v, "128", "128 kbps", bitrate == 128000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 128000 } })
+                        export_choice(mut v, "192", "192 kbps", bitrate == 192000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 192000 } })
+                        export_choice(mut v, "256", "256 kbps", bitrate == 256000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 256000 } })
+                        if m.export_writes(.Mp3) {
+                            export_choice(mut v, "320", "320 kbps", bitrate == 320000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 320000 } })
+                        }
                     }
                 } else {
                     group(mut v, "bits") { mut v =>
@@ -975,7 +988,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             let base_rate = m.export_rate_of(.Wav)
             v.row("rate", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.text_box("label", "Sample rate", px(LABEL_W), px(16.0), label_style)
-                if !lossless && !m.export_writes(.Aac) {
+                if !lossless && !m.export_writes(.Mp3) && !m.export_writes(.Aac) {
                     v.text("fixed", "48 kHz (Opus standard)", note_style)
                 } else if !lossless {
                     group(mut v, "choices") { mut v =>
@@ -1065,9 +1078,6 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                         v.text("size", "Expected size: $prefix${format_bytes(est_bytes)}$count  \u{00b7}  $frames samples at ${short_number(eff_rate.to_f64() / 1000.0, 1)} kHz", strong_style)
                         if !e.note.is_empty() {
                             v.text("note", e.note.clone(), note_style)
-                        } else if !e.stems && !e.dawproject && !is_film {
-                            let small = if format_supported(.Opus, e.formats_mask) { "Opus" } else if format_supported(.Aac, e.formats_mask) { "AAC" } else { "FLAC" }
-                            v.text("note", "No MP3 export. Try $small for a smaller file to send.", note_style)
                         }
                     }
                 }

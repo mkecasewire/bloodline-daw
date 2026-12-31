@@ -27,8 +27,8 @@ Open a panel with a button below, then use the controls in the song.
   Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Mixing](mixing.md).
 - **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
   drag the small square below the top right corner of an audio clip to the left.
-- **Export an MP3?** Bloodline can open MP3 files but cannot export them. For a small download choose **Opus** or **AAC**
-  when available in [Export song or tracks as WAV…](app). Use **WAV** for the widest support.
+- **Export an MP3?** Choose **MP3** in [Export song or tracks as WAV…](app). It is small and plays everywhere.
+  Keep a **WAV** too: it loses nothing.
 - **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
   [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
 - **Send it to a friend.** To listen, share the mix from your downloads. To edit together,

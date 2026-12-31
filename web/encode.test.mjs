@@ -105,7 +105,7 @@ test('M4A edits trim AAC priming and padding, and every packet is reachable thro
 test('no silent truncation or substitution of unsupported formats', async () => {
   await assert.rejects(ogg([], 1, delay, title), /stopped early/)
   await assert.rejects(m4a([], 1, 1024), /stopped early/)
-  await assert.rejects(encode({}, 48000, { format: 'mp3' }), /Opus or AAC/)
+  await assert.rejects(encode({}, 48000, { format: 'wma' }), /MP3, Opus or AAC/)
   if (!globalThis.AudioEncoder) assert.deepEqual(await available(), [])
 })
 
