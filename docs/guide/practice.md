@@ -4,12 +4,31 @@
 
 Press **Ctrl+K** and choose **Practise…** to rehearse a loop at a slower speed without changing the song.
 
+## Sing along
+
+Right-click a track and choose **Sound and layers › Sing along…**, or use **Ctrl+K** and choose [Sing along…](app).
+Pick a track with notes or a clip with a clear melody. Wear headphones, allow the microphone and press **Play** or
+**Record**. The white bars move to the left. Your voice appears over them as ▼ below, ● on pitch or ▲ above.
+A hint appears after half a second. The display uses your measured microphone delay if available and leaves the recording alone.
+
+Stop and choose **Practise…** beside one of the three places furthest off. A four-beat loop opens around it.
+
 ## Set your loop and speed
 
 - Select a stretch of time before opening **Practise…** (or keep the current loop).
 - Choose a start speed and end speed between **50%** and **100%** at the same pitch.
 - Turn on **Faster each time** to step up automatically after a chosen number of rounds.
-- Press **Play** to start straight away. Practice has no count-in and leaves your recording count-in unchanged.
+- Press **Play** to start. **Count a bar** clicks one bar **Before the first round** or **Before each round**, so you have time
+  to get ready. The count-in for recording stays as it is.
+
+## See how well you played
+
+Choose the track with your part before you open **Practise…**. It needs an instrument and a clip with notes. Keep the loop on and
+play along on a MIDI keyboard or the computer keys.
+
+After each round the panel says how many notes you hit, which you missed, and which came early or late, by how many
+milliseconds on average. Up to 25 ms counts as on time. The keys you press count, not the sound, so it does not work with a
+microphone. Nothing you play is recorded.
 
 ## Hear your part clearly
 

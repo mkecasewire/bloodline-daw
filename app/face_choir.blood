@@ -1,0 +1,7 @@
+/// The face of the Choir in its window. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const CHOIR_FACE: (f64, f64) = (860.0, 480.0)
+
+pub fn draw_choir_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
