@@ -116,11 +116,13 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
     if a.name != b.name { return step("Rename the song") }
     if a.tuning != b.tuning { return step("Change the tuning") }
+    if a.credits != b.credits { return step("Change the credits") }
     if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
         return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
     }
+    if a.sheet != b.sheet { return step("Change the printed notes") }
     if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
     if a.take_books != b.take_books { return step(compare_books(a.take_books, b.take_books)) }
@@ -421,6 +423,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
+    if (a.key != b.key || a.played != b.played) && catalog.takes_notes(b.kind) { return "Change the notes that play $what on $of" }
     if a.key != b.key || a.key_before != b.key_before { return "Change the sidechain of $what on $of" }
     if a.branch != b.branch { return "Move $what of $of to another branch" }
     if a.motions != b.motions { return "Change how $what on $of moves by itself" }

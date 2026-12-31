@@ -1,0 +1,49 @@
+/// The choices for printed notes: the staff of each track, lyrics, chord names and the paper. Nothing here changes the sound.
+namespace session
+
+/// What a track is written on.
+@derive(Copy, Eq, std.Json)
+pub enum SheetStaff { Notes, Tab, Both, Drums }
+
+/// The staff that was chosen for a track, and its open strings from low to high.
+@derive(Eq, std.Json)
+pub struct SheetPart {
+    pub track: u32
+    pub staff: SheetStaff
+    pub open: Vec<u8>
+}
+
+/// The choices of a song. A track without a part has its usual staff.
+@derive(Eq, std.Json)
+pub struct Sheet {
+    pub parts: Vec<SheetPart> = []
+    /// The track that gets the words of the notepad; 0 for none.
+    pub singer: u32 = 0
+    pub chords: bool = true
+    /// US Letter instead of A4.
+    pub letter: bool = false
+}
+
+/// The choices for printed notes, or the usual ones.
+pub fn Project.sheet_choices(p: Project) -> Sheet { if p.sheet is .Some(x) { x.clone() } else { Sheet {} } }
+
+/// Keeps other choices for printed notes. False if a string is out of range.
+pub fn Session.set_sheet(mut s: Session, move sheet: Sheet) -> bool {
+    if !valid_sheet(sheet) { return false }
+    let before = s.p.clone()
+    s.p.sheet = .Some(move sheet)
+    finish(mut s, move before)
+}
+
+priv fn valid_sheet(x: Sheet) -> bool {
+    x.parts.len() <= MAX_TRACKS && x.parts.view_of().all({ p => p.open.len() >= 4 && p.open.len() <= 7 && p.open.view_of().all({ o => o >= 12 && o <= 103 }) })
+}
+
+// Forgets tracks that are gone, and leaves the usual choices out of the file.
+priv fn prune_sheet(mut p: Project) {
+    let .Some(x) = std.mem.replace(mut p.sheet, .None) else { return }
+    let ids = [t.id for t in p.tracks]
+    x.parts.retain { y => has(ids, y.track) }
+    if !has(ids, x.singer) { x.singer = 0 }
+    if x != (Sheet {}) { p.sheet = .Some(move x) }
+}

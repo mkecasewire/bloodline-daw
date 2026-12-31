@@ -151,6 +151,32 @@ test "the playhead is where the sound is, through a loop and a stop" {
     assert to_frame(e.position(), 8000.0) == expected && !e.is_ringing()
 }
 
+/// The end of a burst in a swinging cloud of grains, from the stop on. The second track may hold everything up.
+priv fn cloud_end(other: u32, swings: bool) -> Vec<f32> {
+    let e = open()
+    add_steps(mut e, 1, 400)
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)]), [(9.0, 0.0, catalog.GRAINS), (8.0, 1.0, other)])
+    words[settings_at(2) + 6 + catalog.GRAINS_FEEDBACK] = 90.0
+    if swings { words = add_motions(words, [[catalog.GRAINS_MIX.to_f64(), 0.0, 0.25, 0.5]]) }
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    assert (e.latency() > 0) == (other == catalog.SPECTRAL)
+    let _ = render(mut e, 1024 + e.latency(), 128)
+    e.stop()
+    let (l, _) = render(mut e, 20000, 128)
+    l
+}
+
+test "effects and motions run on evenly over a stop, however late another track is" {
+    for swings in [false, true] {
+        let want = cloud_end(catalog.GRAINS, swings)
+        assert !silent(want[12000..])
+        let got = cloud_end(catalog.SPECTRAL, swings)
+        // Motions move in steps of 128 frames, which do not fall on the same places.
+        let close = if swings { 0.01f32 } else { 0.0001 }
+        for i in 0..want.len() { assert (got[i] - want[i]).abs() < close }
+    }
+}
+
 /// Two beats of count-in, then a quiet clip with the metronome.
 priv fn counted(late: bool, block: u64) -> Vec<f32> {
     let e = open()

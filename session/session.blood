@@ -204,6 +204,9 @@ pub struct Project {
     /// See `lyrics.blood`.
     @std.Json(omit_empty)
     pub lyrics: Vec<LyricLine> = []
+    /// See `credits.blood`; none while they are empty.
+    @std.Json(omit_empty)
+    pub credits: Option<Credits> = .None
     // See `mixes.blood`.
     @std.Json(omit_empty)
     priv mixes: Vec<Mix> = []
@@ -212,6 +215,9 @@ pub struct Project {
     priv mix_devices: Vec<Device> = []
     @std.Json(omit_empty)
     priv last_mix: Option<LastMix> = .None
+    /// See `sheet.blood`; none as long as nothing was chosen.
+    @std.Json(omit_empty)
+    pub sheet: Option<Sheet> = .None
     // See `take_marks.blood`.
     @std.Json(omit_empty)
     priv take_books: Vec<TakeBook> = []
@@ -547,7 +553,7 @@ priv fn project_material_changed(p: Project, other: Project) -> bool {
         if !same_cell_sound(p.cells[i], other.cells[i]) { break false }
     } else { true }
     !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || !same_clips || !same_cells || cell_bases_changed(p, other) || !same_rows(p.rows, other.rows) || !same_fades(p, other)
-        || ((p.key != other.key || p.chords != other.chords) && p.tracks.view_of().any({ t => follows_chords(t) }))
+        || ((p.key != other.key || p.chords != other.chords) && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => follows_chords(t) })))
 }
 
 priv fn same_clip_sound(a: Clip, b: Clip) -> bool {
@@ -602,6 +608,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_keys(mut s.p)
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
+    prune_sheet(mut s.p)
     prune_joined(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
@@ -994,6 +1001,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     lyrics: Option<Vec<LyricLine>> = .None
     @std.Json(omit_empty)
+    credits: std.FieldPatch<Credits> = .Unchanged
+    @std.Json(omit_empty)
     mixes: Option<Vec<Mix>> = .None
     @std.Json(omit_empty)
     mix_devices: Option<Vec<Device>> = .None
@@ -1002,6 +1011,7 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     crossfader: std.FieldPatch<Crossfader> = .Unchanged
     @std.Json(omit_empty)
+    sheet: Option<Option<Sheet>> = .None
     links: Option<Vec<FaderLink>> = .None
     @std.Json(omit_empty)
     next_id: Option<u32> = .None
@@ -1034,10 +1044,12 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         chords: diff_opt(a.chords, b.chords)
         take_books: diff_opt(a.take_books, b.take_books)
         lyrics: diff_opt(a.lyrics, b.lyrics)
+        credits: diff_patch(a.credits, b.credits)
         mixes: diff_opt(a.mixes, b.mixes)
         mix_devices: diff_opt(a.mix_devices, b.mix_devices)
         last_mix: diff_patch(a.last_mix, b.last_mix)
         crossfader: diff_patch(a.crossfader, b.crossfader)
+        sheet: diff_opt(a.sheet, b.sheet)
         links: diff_opt(a.links, b.links)
         next_id: diff_opt(a.next_id, b.next_id)
     }
@@ -1069,10 +1081,12 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     swap_opt(mut p.chords, mut d.chords)
     swap_opt(mut p.take_books, mut d.take_books)
     swap_opt(mut p.lyrics, mut d.lyrics)
+    swap_patch(mut p.credits, mut d.credits)
     swap_opt(mut p.mixes, mut d.mixes)
     swap_opt(mut p.mix_devices, mut d.mix_devices)
     swap_patch(mut p.last_mix, mut d.last_mix)
     swap_patch(mut p.crossfader, mut d.crossfader)
+    swap_opt(mut p.sheet, mut d.sheet)
     swap_opt(mut p.links, mut d.links)
     swap_opt(mut p.next_id, mut d.next_id)
 }
@@ -1138,7 +1152,8 @@ priv fn delta_weight(d: ProjectDelta) -> u64 {
     let markers: u64 = if d.markers is .Some(xs) { xs.len() } else { 0 }
     let chords: u64 = if d.chords is .Some(xs) { xs.len() / 4 } else { 0 }
     let lyrics: u64 = if d.lyrics is .Some(xs) { xs.len() / 4 } else { 0 }
-    clips + cells + markers + chords + lyrics + (settings + points) / 8
+    let credits: u64 = if d.credits is .Set(c) { (c.people.len() + c.samples.len()) / 4 } else { 0 }
+    clips + cells + markers + chords + lyrics + credits + (settings + points) / 8
 }
 
 priv fn delta_uses(d: ProjectDelta, sample: u32) -> bool {
@@ -1456,7 +1471,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
     let rows = if whole {
         if has_lists { note_rows(lists, p, take, ends) } else { [[] for _ in p.tracks] }
     } else { [] }
-    if has_renders { for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } } }
+    if has_renders { for i in 0..rows.len() { if renders[i].is_some() && !gives_notes(p, p.tracks[i].id) { rows[i].clear() } } }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
     let grid = if whole && !p.cells.is_empty() { cell_rows(lists, p, take) } else { [] }
@@ -1532,6 +1547,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         let repeat = repeat_of(p, tracks, 0, CROSSFADER)
         for (i, xs, repeats) in fades.lanes { lanes.push(LaneRow { row: [0.0, i.to_f64(), FADE], points: xs.view_of(), repeat: if repeats { repeat.clone() } else { [] } }) }
     }
+    let harmony = if whole && (chords_play(p.main_effects) || p.tracks.view_of().any({ t => chords_play(t.effects) })) { chord_points(p) } else { [] }
+    if !harmony.is_empty() { lanes.push(LaneRow { row: [0.0, tracks.to_f64(), 4.0], points: harmony.view_of() }) }
     let points: u64 = 0
     for l in lanes { points += lane_pairs(l) }
     // What the launcher does by itself, and where the tempo and the time signature change; nothing at all if neither is so.

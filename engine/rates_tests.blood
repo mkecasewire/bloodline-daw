@@ -81,7 +81,7 @@ priv fn rate_effect(kind: u32, values: [f64], rate: u64, tones: (Vec<f32>, Vec<f
     while at < left.len() {
         let end = std.num.min(at + 480, left.len())
         // A vocoder changes nothing until it hears a voice. Here that is the other side of the same sound.
-        if kind == catalog.VOCODER { d.process_keyed(mut left[at..end], mut right[at..end], tones.1[at..end], tones.0[at..end]) }
+        if kind == catalog.VOCODER { d.process_keyed(mut left[at..end], mut right[at..end], tones.1[at..end], tones.0[at..end], true) }
         else { d.process_at(mut left[at..end], mut right[at..end], at.to_f64() / rate.to_f64() * 2.0, 120.0) }
         at = end
     }

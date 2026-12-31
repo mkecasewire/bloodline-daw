@@ -37,6 +37,8 @@ pub struct Music {
     pub chords: Vec<Chord> = []
     /// The lyrics as text, by part and verse.
     pub words: str = ""
+    /// How often a word such as "rit." slows it down.
+    pub slows: u64 = 0
     /// What does not come in, each with how often.
     pub left_out: Vec<str> = []
 }
@@ -107,6 +109,7 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     let starts: Vec<f64> = []
     let at: f64 = 0.0
     for b in bars { starts.push(at); at += b.length }
+    let slows = slow_down(mut bars, starts)
     let count: u64 = 0
     for staff in mut staves {
         set_velocities(mut staff, starts, mut lost)
@@ -117,6 +120,7 @@ pub fn read(data: [u8]) -> Music fails { Refused } {
     let out = play(players, bars, staves, order)?
     out.written = written
     out.played = order.len()
+    out.slows = slows
     out.title = doc.text(root, "work/work-title")
     if out.title.is_empty() { out.title = doc.text(root, "movement-title") }
     out.words = words_of(players, sung)
