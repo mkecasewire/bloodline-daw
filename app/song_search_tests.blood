@@ -4,7 +4,7 @@ namespace app;
 priv fn find_song(mut r: Rig, text: str) {
     let end = r.m.songs.filter.value.len()
     let change = ui.FieldChange {
-        operation: .Type, selection: ui.FieldSelection { anchor: end, caret: end }
+        operation: .Type, selection: ui.doc.Selection { anchor: end, caret: end }
         text: text.clone(), time_ns: r.t, basis: .Some(r.m.songs.filter.rev)
     }
     let _ = on(mut r.m, Msg.Song { action: .Filter { change } }, ui.Cmds.new())
