@@ -46,8 +46,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
-- **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics with their times,
-  so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app) Read more in [Lyrics](lyrics.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).

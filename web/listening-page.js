@@ -440,7 +440,7 @@ export function openListening(info, song, start, stop, jump, keep) {
   get('.title').textContent = info.name
   groups.parentElement.hidden = !info.groups.length
   names.parentElement.hidden = !info.credits
-  lyrics.parentElement.hidden = !info.lines.length
+  lyrics.parentElement.hidden = !info.lines?.length
   save.disabled = !format || !info.seconds
   const chosen = () => groups.checked ? info.groups : []
   groups.onchange = () => {
