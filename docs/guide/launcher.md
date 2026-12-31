@@ -209,8 +209,7 @@ Moves of the crossfader go into its automation lane, without turning on **Write*
 What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
 song, on the same beats. The bottom line says so when you start.
 
-Clips land where you heard them, also through changes of tempo. Where the tempo slides, recorded loops that follow it cannot be
-written down, and Bloodline says so. A repeating loop becomes one clip for each time it played,
+Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
 

@@ -252,7 +252,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 73, and those below still open. The number must rise with every new stored field, because
+- Saved files have version 80, and those below still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
@@ -559,8 +559,15 @@ transposition. The follower gets what leaves the source's effects on notes, then
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
-  clip outside 0.25 to 4 is refused, and so is a slide while such a clip plays, and such a file too. Every edit ends in
-  `cut_at_changes`, which cuts such clips where the tempo changes at once. `set_clip_tempo` and `set_clip_pitch` set them.
+  clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them. Nothing cuts a clip
+  where the tempo changes; those that versions before 80 cut stay cut.
+- Where the tempo changes under a clip, `session/course.blood` works out its way: a `Tempo` counted in the recording, in which a second takes
+  the place of a beat and 60 is its own speed. The stretched audio keeps the way it was made for (`Stretch.course`, saved since version 80)
+  and lies on the time of the song, so the plan plays it at speed 1. Any clip whose part of the recording goes the same way within
+  0.01 ms uses it, so trims, splits, fades and level lines need nothing new. `Stretch.map` is the way as pairs of seconds in the
+  recording and in the result, at most 0.1 ms off. `app_stretch_map` hands it to the host.
+- Until that audio is there, such a clip is several clips in the plan, each at the speed that keeps it in place within 1 ms, with blends
+  of 2 ms. Where they do not fit into the plan it is one clip at an even speed. Its fades are then part of the level lines.
 - The host makes the stretched audio and keeps it under an id from the sequence of the samples. Of a sample over 30 seconds it
   makes only a part (`Stretch.part`, with `from` and `dur`): what the clips play with 2 seconds of room, in steps of 8 seconds,
   and parts that meet become one. Clips that need the same sample, speed and pitch share one that holds them all. It is saved as
@@ -978,7 +985,11 @@ frame on the audio clock in place of the frames ago and posts them as `switches`
 - While a row's tempo differs from the song's, no track plays the song, its loop does not go round, and the metronome,
   arpeggios and effects in time follow the row. Any Back moves the song to the beat that was reached and returns to its tempo.
 - Where the song changes its tempo or its bars, `launch/tempo.blood` has the cells follow at the song's place, also through a loop.
-  A slide goes in steps of 40 ms that each cover the beats of the song exactly. Beats and bars to launch on are those of the song there.
+  A slide goes in steps of 40 ms that each cover the beats of the song exactly.
+- During a slide `engine/bent.blood` plays audio that follows the tempo at the speed it was made for, so that its pitch stays. Every 12 to
+  40 ms it hops back to its place in a blend of 6 ms: to where the wave goes on best, at most 10 ms away, and 2 ms near a hit. It does not hop
+  over the start of a hit before it is 4.5 ms off. The app makes audio for up to four tempos of the song, also some on the way of a slide (`Tempo.others`).
+- Beats and bars to launch on are those of the song there.
 - Whatever comes by itself is decided in `launch/follow.blood` on the audio thread, from the plan alone.
 
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
@@ -1093,6 +1104,7 @@ app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; u
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
+app_stretch_map(h, id: u32, mut out: [f64]) -> u32     how its speed changes on the way: pairs of seconds in its part of the recording and in the result, from 0 to the end; none for an even speed
 app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
 app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
@@ -1669,6 +1681,7 @@ says that they are no longer wanted. `web/slice-worker.js` sends the part that t
 ```
 stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
 stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64   begins what `bl_stretch` does at once; 0 if refused
+stretch_open_map(rate: f32, map: [f64], semitones: f64, frames: u32) -> u64   the same with a speed that changes: pairs of seconds in the recording and in the result, from 0 to the end
 stretch_frames(h: u64) -> u32                                             length of the result
 stretch_feed(h: u64, left: [f32], right: [f32]) -> u32                    the next frames of the recording; how many it took
 stretch_read(h: u64, mut left: [f32], mut right: [f32]) -> u32            the next frames of the result; how many there were

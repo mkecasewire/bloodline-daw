@@ -140,6 +140,18 @@ pub fn app_stretch_next(handle: u64, mut out: [f64]) -> u32 {
     words.len().to_u32()
 }
 
+/// For a piece of audio that `app_stretch_next` named: where each of its places sounds, if the tempo of the song changes on it. Pairs of
+/// seconds, in its part of the recording and in the result, from 0 to the end, evenly between two pairs. Returns how many numbers
+/// that are, and 0 for audio of one speed.
+@export("app_stretch_map")
+pub fn app_stretch_map(handle: u64, id: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = s.model.song.stretch_map(id)
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
 /// Says that a part of stretched audio can be played while the rest is made: until then that sounds as if nothing had been
 /// stretched. `frames` is the length of all of it. False if nobody wants it now.
 @export("app_stretch_started")

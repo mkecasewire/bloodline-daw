@@ -20,6 +20,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Try a variant…](app) Read more in [Saving and backups](storage.md).
 - **Get comments on a mix.** Send one HTML file that plays offline. Listeners can leave notes at exact places and send them back as text.
   [A page to listen…](app) Read more in [Swap tracks with a friend](sharing.md).
+- **Let clips follow a gradual change of tempo.** Audio that follows the tempo now plays through slides and jumps in one piece, on
+  the beat and at its own pitch. Right-click the ruler and choose **Glide to…**. Read more in [Tempo and time](time.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -220,7 +222,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
-- **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.
+- **Move loops across a change of tempo.** One that follows the tempo keeps time on both sides of it.
   Read more in [Time and tempo](time.md).
 - **Hear the automation of old plugins.** When an Ableton set automates a VST2 plugin, its VST3 version now follows, if both call the
   setting the same. Read more in [From Ableton Live](ableton.md).

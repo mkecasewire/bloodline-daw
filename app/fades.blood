@@ -35,10 +35,10 @@ pub fn fades_of(m: Model, c: session.Clip, blends: [session.Crossfade]) -> Fades
         out: FadeSpan { silent: c.dur, full: c.dur - c.fade_out, curve: c.curve_out ?? .Straight }
     }
     if c.cross_in == 0.0 && c.cross_out == 0.0 { return out }
-    let speed = c.speed(m.bpm())
+    let bpm = m.bpm()
     for x in blends {
-        if x.right == c.id { out.into = FadeSpan { silent: -x.before * speed, full: x.after * speed, curve: x.heard() } }
-        if x.left == c.id { out.out = FadeSpan { silent: c.dur + x.after * speed, full: c.dur - x.before * speed, curve: x.heard() } }
+        if x.right == c.id { out.into = FadeSpan { silent: -c.played_in(0.0, x.before, true, bpm), full: c.played_in(0.0, x.after, false, bpm), curve: x.heard() } }
+        if x.left == c.id { out.out = FadeSpan { silent: c.dur + c.played_in(c.dur, x.after, false, bpm), full: c.dur - c.played_in(c.dur, x.before, true, bpm), curve: x.heard() } }
     }
     out
 }
@@ -142,7 +142,7 @@ priv fn blended_with(m: Model, c: session.Clip, right: bool) -> bool { (if right
 
 /// The length of a fade or crossfade in seconds of the song.
 pub fn fade_seconds(m: Model, c: session.Clip, right: bool) -> f64 {
-    if blended_with(m, c, right) { if right { c.cross_out } else { c.cross_in } } else { (if right { c.fade_out } else { c.fade_in }) / c.speed(m.bpm()) }
+    if blended_with(m, c, right) { if right { c.cross_out } else { c.cross_in } } else { if right { c.heard_for(c.dur - c.fade_out, c.dur, m.bpm()) } else { c.heard_for(0.0, c.fade_in, m.bpm()) } }
 }
 
 /// Sets the length of the fade or crossfade at one end of a clip, in seconds of the song.
@@ -152,7 +152,7 @@ pub fn set_fade_seconds(mut m: Model, id: u32, right: bool, seconds: f64) -> boo
         m.notice = blend_notice(m.song.crossfade(id, other, seconds))
         return true
     }
-    let s = seconds * c.speed(m.bpm())
+    let s = c.played_in(if right { c.dur } else { 0.0 }, seconds, right, m.bpm())
     if right { m.song.set_fade_out(id, s) } else { m.song.set_fade_in(id, s) }
 }
 

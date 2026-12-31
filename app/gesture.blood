@@ -14,7 +14,7 @@ priv const CORNER_PX: f64 = 9.0
 /// From this width on a clip has its fade handles.
 pub const FADES_W: f64 = 4.0 * CORNER_PX
 pub const MAGNET_PX: f64 = 8.0
-priv const SLIDES: str = "A clip that follows the tempo cannot lie where the tempo slides. Switch off Follow tempo for it first."
+priv const OUT_OF_REACH: str = "A clip that follows the tempo cannot play as fast or slow as the song is there. Switch off Follow tempo for it first."
 priv const NO_ROOM: str = "There is no more sound to slide in from that side."
 /// Slider position of 0 dB. The scale is the square root of the gain, which ends at +6 dB.
 pub const UNITY: f64 = catalog.UNITY
@@ -86,7 +86,7 @@ pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64
 priv fn drag_blend(mut m: Model, c: session.Clip, right: bool, seconds: f64) -> bool {
     let outwards = if right { seconds } else { -seconds }
     let had = if right { c.cross_out } else { c.cross_in }
-    let length = if had > 0.0 { std.f64.max(0.0, had - 2.0 * outwards) } else { 2.0 * (outwards - (if right { c.fade_out } else { c.fade_in }) / c.speed(m.bpm())) }
+    let length = if had > 0.0 { std.f64.max(0.0, had - 2.0 * outwards) } else { 2.0 * (outwards - (if right { c.heard_for(c.dur - c.fade_out, c.dur, m.bpm()) } else { c.heard_for(0.0, c.fade_in, m.bpm()) })) }
     if had == 0.0 && length <= 0.0 { return false }
     let .Some(other) = m.song.neighbour(c.id, right) else { return false }
     m.notice = blend_notice(m.song.crossfade(c.id, other, length))
@@ -531,17 +531,15 @@ priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch) {
         let made = m.song.copy_clips(ids, to - c.start, rows)
         m.picked = if made.is_empty() { ids } else { made }
     } else {
-        if !m.song.move_clips(ids, to - c.start, rows) && slides_under(m, ids, to - c.start) { m.notice = SLIDES }
+        if !m.song.move_clips(ids, to - c.start, rows) && out_of_reach(m, ids, to - c.start) { m.notice = OUT_OF_REACH }
         m.picked = ids
     }
     if m.song.clip(m.picked[0]) is .Some(x) { m.track = Option.Some(x.track) }
 }
 
-// Whether one of the clips follows the tempo and would lie where it slides, `beats` further on.
-priv fn slides_under(m: Model, ids: [u32], beats: f64) -> bool {
-    let bpm = m.bpm()
-    ids.any({ id => m.song.clip(id) is .Some(c) && c.tempo != 0.0 && !m.has_notes(c)
-        && bpm.points().any({ p => p.ramp && p.beat > c.start + beats && bpm.change(p.beat - 0.001).beat < c.end(bpm) + beats }) })
+// Whether one of the clips follows the tempo and could not do so `beats` further on.
+priv fn out_of_reach(m: Model, ids: [u32], beats: f64) -> bool {
+    ids.any({ id => m.song.clip(id) is .Some(c) && c.tempo != 0.0 && !m.has_notes(c) && !c.can_follow(beats, m.bpm()) })
 }
 
 // What the drag moves: the selection at the press, or only the pressed clip if it was not part of it.
