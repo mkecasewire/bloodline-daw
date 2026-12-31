@@ -41,6 +41,7 @@ fn draw_fingers(mut v: ui.View<Msg>, m: Model, y: f64) {
             let on = m.live_play.fingers.to_u64() == i
             button(mut v, "mode$i", FINGER_MODES[i], if on { .On } else { .Plain }, 66.0, 22.0, false, Msg.Live { msg: .Fingers { mode: i.to_u32() } })
         }
+        players_button(mut v)
     }
 }
 
@@ -56,18 +57,20 @@ pub fn app_finger_mode(handle: u64, mode: u32) -> bool {
 }
 
 /// A finger moved during a take. Its first position comes right after its note.
-pub fn Model.take_finger(mut m: Model, at: f64, pitch: u32, what: u32, value: f64) -> bool {
-    if m.cell_taking() || m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.touched.len() >= MOST_TOUCHED { return false }
+pub fn Model.take_finger(mut m: Model, at: f64, pitch: u32, what: u32, value: f64, track: u32 = 0) -> bool {
+    if m.cell_taking() { return false }
+    let i = m.player_at(track) ?? return false
+    if m.rec.hands[i].touched.len() >= MOST_TOUCHED { return false }
     let (low, high): (f64, f64) = if what == 0 { (-session.MAX_NOTE_BEND, session.MAX_NOTE_BEND) } else if what == 1 { (-1.0, 1.0) } else { (0.0, 1.0) }
     if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || what > 2 || !(value >= low && value <= high) { return false }
-    m.rec.touched.push(Touched { at, pitch, what, value })
+    m.rec.hands[i].touched.push(Touched { at, pitch, what, value })
     true
 }
 
 /// The moves of each key, by its pitch.
-fn Model.touches(m: Model) -> Vec<Vec<Touched>> {
+fn Hand.touches(h: Hand) -> Vec<Vec<Touched>> {
     let keys: Vec<Vec<Touched>> = [[] for _ in 0..128u32]
-    for x in m.rec.touched { keys[x.pitch.to_u64()].push(x) }
+    for x in h.touched { keys[x.pitch.to_u64()].push(x) }
     keys
 }
 
@@ -95,8 +98,8 @@ pub fn app_live_fingers(handle: u64) -> bool {
 
 /// A finger moved during a take; see `Model.take_finger`.
 @export("app_take_finger")
-pub fn app_take_finger(handle: u64, at: f64, pitch: u32, what: u32, value: f64) -> bool {
+pub fn app_take_finger(handle: u64, at: f64, pitch: u32, what: u32, value: f64, track: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take_finger(at, pitch, what, value)
+    s.model.take_finger(at, pitch, what, value, track)
 }

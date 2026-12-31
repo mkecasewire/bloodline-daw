@@ -47,19 +47,22 @@ pub fn Session.take_adds(mut s: Session) -> bool {
 pub fn Session.adds_notes(s: Session) -> bool { s.take is .Some(t) && t.adds }
 
 /// Lets the song play what has been added so far, until the next call or the end of the take. It changes neither the project nor
-/// its history. False without a take that adds notes.
-pub fn Session.try_added(mut s: Session, move x: AddedNotes) -> bool {
-    if !s.adds_notes() { return false }
-    if s.adding is .Some(now) && now == x { return true }
-    if s.adding.is_none() && x.is_empty() { return true }
-    s.adding = .Some(move x)
+/// its history. `others` has the same for the tracks of `take_others`. False without a take that adds notes.
+pub fn Session.try_added(mut s: Session, move x: AddedNotes, move others: Vec<(u32, AddedNotes)> = []) -> bool {
+    let .Some(t) = s.take.clone() else { return false }
+    if !t.adds { return false }
+    let all: Vec<(u32, AddedNotes)> = [(t.keys, move x)]
+    all.append_move(move others)
+    if s.adding is .Some(now) && now == all { return true }
+    if s.adding.is_none() && all.view_of().all({ y => y.1.is_empty() }) { return true }
+    s.adding = .Some(move all)
     s.rev += 1
     new_material(mut s)
     true
 }
 
 // Whether a take replaces what lies on a track. One that adds notes does not.
-fn Take.replaces(t: Take, track: u32) -> bool { t.covers(track) && !(t.adds && track == t.keys) }
+fn Take.replaces(t: Take, track: u32) -> bool { t.covers(track) && !(t.adds && t.keeps_notes(track)) }
 
 // All notes of a list as they will be, for the clips that play it: linked copies share theirs. Without clips it is for a new one.
 priv struct AddedList { clips: Vec<u32> = [], link: u32 = 0, was: u32 = 0, start: f64 = 0.0, dur: f64 = 0.0, notes: Vec<notes.Note>, wheels: Wheels, changed: bool = false }
@@ -178,17 +181,17 @@ fn Session.added_now(s: Session) -> Option<(Project, Vec<NoteList>)> { if s.addi
 // The project and its lists with what the take has added so far.
 priv fn with_added(s: Session, move p: Project) -> (Project, Vec<NoteList>) {
     let lists = s.lists.clone()
-    let .Some(t) = s.take.clone() else { return (move p, lists) }
-    let .Some(x) = s.adding.clone() else { return (move p, lists) }
-    let all = added_lists(p, lists, t.keys, x)
+    let .Some(adding) = s.adding.clone() else { return (move p, lists) }
+    let all: Vec<(u32, AddedList)> = []
+    for i in 0..adding.len() { for y in added_lists(p, lists, adding[i].0, adding[i].1) { all.push((adding[i].0, y.clone())) } }
     // Lists are in order of id. No other reaches these, and the last number is for `with_tried`.
     let id = std.u32.MAX - 1 - all.len().to_u32()
-    for y in all {
+    for (track, y) in all {
         let .Some(clean) = tidy(y.notes) else { continue }
         id += 1
         lists.push(NoteList { id, notes: clean, wheels: y.wheels.clone() })
         for c in y.clips { use_list(mut p, c, id) }
-        if y.clips.is_empty() { place(mut p, [added_clip(id, t.keys, id, "", y)]) }
+        if y.clips.is_empty() { place(mut p, [added_clip(id, track, id, "", y)]) }
     }
     (move p, lists)
 }

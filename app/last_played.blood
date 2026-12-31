@@ -23,15 +23,17 @@ pub enum KeepAct { Ask, Replace, SongTempo, OwnTempo, Forget }
 @derive(Copy)
 priv struct SongRun { beat: f64, bpm: f64, end: f64 }
 
-/// Notes that were played, with events as `Model.rescue_notes` takes them. With the song stopped, `run` is `.None`.
-priv struct PlayedPart { track: u32, run: Option<SongRun>, events: Vec<f64> }
+/// Notes that were played on one track, with events as `Model.rescue_notes` takes them.
+priv struct PlayedPart { track: u32, events: Vec<f64> }
 
 /// What the host remembers. None of it is saved.
 pub struct LastPlayed {
     /// Whether it remembers any notes.
     pub some: bool = false
-    /// The notes that wait for an answer, and the tempo they suggest for a song without clips.
-    priv part: Option<PlayedPart> = .None
+    /// The notes that wait for an answer, a part for each player, and the tempo they suggest for a song without clips.
+    priv parts: Vec<PlayedPart> = []
+    /// Where they were played, or `.None` with the song stopped.
+    priv run: Option<SongRun> = .None
     priv tempo: Option<f64> = .None
 }
 
@@ -61,28 +63,42 @@ pub fn Model.forget_played(mut m: Model) {
 
 // Forgets the notes that are in the song now, or that nobody wants.
 priv fn Model.drop_played(mut m: Model) {
-    if m.last.part.is_none() { return }
-    m.last.part = .None
+    if m.last.parts.is_empty() { return }
+    m.last.parts.clear()
     m.last.tempo = .None
     m.ask(LAST_PLAYED, 1.0)
 }
 
 /// Takes the notes that the host remembers; see `app_keep_played`. Asks if the place is taken, or if they suggest a tempo
-/// for a song without clips. False for numbers that make no sense, and during a take.
-pub fn Model.keep_played(mut m: Model, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64]) -> bool {
-    if m.taking() || events.len() % 4 != 0 { return false }
-    for x in events { if !(x.abs() <= LONGEST_KEPT) { return false } }
+/// for a song without clips. `others` has what was played at the same time on other tracks: for each the track, how many events,
+/// and these. False for numbers that make no sense, and during a take.
+pub fn Model.keep_played(mut m: Model, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64], others: [f64] = []) -> bool {
+    if m.taking() || !are_events(events) { return false }
+    let parts: Vec<PlayedPart> = [PlayedPart { track, events: events.to_vec() }]
+    let at: u64 = 0
+    while at < others.len {
+        if at + 2 > others.len || !(others[at] >= 1.0 && others[at] <= std.u32.MAX.to_f64()) || !(others[at + 1] >= 1.0 && others[at + 1] <= others.len.to_f64()) { return false }
+        let id = others[at].to_u32()
+        let stop = at + 2 + 4 * others[at + 1].to_u64()
+        if stop > others.len || !are_events(others[at + 2..stop]) || parts.view_of().any({ x => x.track == id }) { return false }
+        parts.push(PlayedPart { track: id, events: others[at + 2..stop].to_vec() })
+        at = stop
+    }
     if playing && (!(beat >= 0.0 && beat <= session.MAX_BEATS) || !(bpm >= 1.0 && bpm <= 1000.0)) { return false }
     if playing && end != 0.0 && !(end >= beat + 0.01 && end <= 2.0 * session.MAX_BEATS) { return false }
-    if first_key(events).is_none() { return false }
     let run: Option<SongRun> = if playing { .Some(SongRun { beat, bpm, end }) } else { .None }
     m.cancel_drag()
     m.stale = true
-    m.last.tempo = if playing || m.has_clips() { .None } else { suggested_tempo(events, m.bpm().start()) }
-    m.last.part = .Some(PlayedPart { track, run, events: events.to_vec() })
+    let all: Vec<f64> = []
+    for i in 0..parts.len() { all.append_copy(parts[i].events) }
+    m.last.tempo = if playing || m.has_clips() { .None } else { suggested_tempo(all, m.bpm().start()) }
+    m.last.parts = move parts
+    m.last.run = run
     if m.last.tempo.is_some() { m.menu = .KeepPlayed } else { m.put_played(false, .None) }
     true
 }
+
+priv fn are_events(events: [f64]) -> bool { events.len % 4 == 0 && events.all({ x => x.abs() <= LONGEST_KEPT }) && first_key(events).is_some() }
 
 priv fn Model.has_clips(m: Model) -> bool {
     let p = m.song.project()
@@ -91,44 +107,67 @@ priv fn Model.has_clips(m: Model) -> bool {
 
 // Places the notes, in one undo step with a new tempo for the song if there is one.
 priv fn Model.put_played(mut m: Model, replace: bool, bpm: Option<f64>) {
-    let .Some(part) = m.last.part else { return }
-    let track = part.track
-    let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
-    if name.is_empty() {
+    if m.last.parts.is_empty() { return }
+    let run = m.last.run
+    // What was played on a track that is gone does not keep the others from their notes.
+    let tracks = [x.track for x in m.last.parts if m.song.track(x.track).is_some()]
+    if tracks.is_empty() {
         m.notice = "The track these notes were played on is gone. Undo that to keep them."
         return
     }
-    if !m.song.frozen_tracks(track).is_empty() { m.notice = "$name is frozen. Unfreeze it in its menu to keep the notes on it."; return }
-    let events = part.events.clone()
-    let run = part.run
+    for track in tracks { if !m.song.frozen_tracks(track).is_empty() { m.notice = "${track_name(m, track)} is frozen. Unfreeze it in its menu to keep the notes on it."; return } }
     if bpm is .Some(b) {
         m.song.begin()
         let _ = m.song.set_bpm(b)
     }
-    let x = m.played_clip(track, run, events)
-    if bpm.is_none() && !replace && m.covers(track, x) { m.menu = .KeepPlayed; return }
+    // With the song stopped the first key of all begins the clips, so that the players stay together.
+    let zero = LONGEST_KEPT
+    for i in 0..m.last.parts.len() { if tracks.contains(m.last.parts[i].track) { zero = std.f64.min(zero, first_key(m.last.parts[i].events) ?? zero) } }
+    let clips: Vec<(u32, session.PlayedNotes)> = []
+    for i in 0..m.last.parts.len() {
+        let track = m.last.parts[i].track
+        if !tracks.contains(track) { continue }
+        clips.push((track, m.played_clip(track, run, m.last.parts[i].events.clone(), zero)))
+    }
+    if bpm.is_none() && !replace {
+        for i in 0..clips.len() { if m.covers(clips[i].0, clips[i].1) { m.menu = .KeepPlayed; return } }
+    }
     let made: Vec<u32> = []
+    let rounds: u32 = 1
+    for i in 0..clips.len() { if clips[i].1.takes is .Some(t) { rounds = std.num.max(rounds, t.count) } }
     if bpm.is_some() {
-        if m.song.add_note_clip(track, name, x.start, x.dur, m.song.own_curves(x.notes, x.curves)) is .Some(id) {
-            // Without room for the wheels the notes still count.
-            let _ = m.song.set_clip_wheels(id, x.wheels)
-            made.push(id)
+        for i in 0..clips.len() {
+            let (start, dur) = (clips[i].1.start, clips[i].1.dur)
+            if m.song.add_note_clip(clips[i].0, track_name(m, clips[i].0), start, dur, m.song.own_curves(clips[i].1.notes, clips[i].1.curves)) is .Some(id) {
+                // Without room for the wheels the notes still count.
+                let _ = m.song.set_clip_wheels(id, clips[i].1.wheels)
+                made.push(id)
+            }
         }
         m.song.commit()
-    } else if m.song.begin_takes([], track, x.start) { made = m.song.end_takes([], 0.0, x) }
+    } else {
+        // In the order of the tracks, so that the first one is chosen.
+        clips.reverse()
+        let (first, x) = clips.pop() catch { std.NotFound { .. } => return }
+        if m.song.begin_takes([], first, x.start) {
+            if !clips.is_empty() { let _ = m.song.take_others(tracks) }
+            made = m.song.end_takes([], 0.0, x, .None, clips)
+        }
+    }
     m.stale = true
     if made.is_empty() { m.notice = "The notes did not fit in the project."; return }
     m.picked = move made
     m.range = .None
     m.on_track = false
-    m.track = .Some(track)
+    m.track = .Some(tracks[0])
     m.reveal_picked()
     m.drop_played()
-    m.notice = if x.takes is .Some(t) { "What you played is on $name, with ${t.count} takes to choose from." } else { "What you played is on $name." }
+    let names = std.text.join([track_name(m, track) for track in tracks], " and ")
+    m.notice = if rounds > 1 { "What you played is on $names, with $rounds takes to choose from." } else { "What you played is on $names." }
 }
 
-// The clip that the notes make in the song as it is now.
-priv fn Model.played_clip(mut m: Model, track: u32, run: Option<SongRun>, move events: Vec<f64>) -> session.PlayedNotes {
+// The clip that the notes make in the song as it is now. With the song stopped it begins at second `zero` of the events.
+priv fn Model.played_clip(mut m: Model, track: u32, run: Option<SongRun>, move events: Vec<f64>, zero: f64) -> session.PlayedNotes {
     let count = events.len() / 4
     if run is .Some(r) && m.bpm().is_steady() {
         // Notes that were heard at a beat stay there if the tempo was changed since.
@@ -141,7 +180,7 @@ priv fn Model.played_clip(mut m: Model, track: u32, run: Option<SongRun>, move e
     let from = m.marker
     let round: Option<(f64, f64)> = .None
     // The clip begins this many seconds after second 0.
-    let begin = first
+    let begin = zero
     if run is .Some(r) {
         from = r.beat
         begin = 0.0
@@ -300,10 +339,10 @@ pub fn app_song_place(handle: u64, second: f64, mut out: [f64]) -> u32 {
 
 /// The notes that request 215 asked for; see `Model.keep_played`. With the song stopped, `playing` is false.
 @export("app_keep_played")
-pub fn app_keep_played(handle: u64, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64]) -> bool {
+pub fn app_keep_played(handle: u64, track: u32, playing: bool, beat: f64, end: f64, bpm: f64, events: [f64], others: [f64] = []) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.keep_played(track, playing, beat, end, bpm, events)
+    s.model.keep_played(track, playing, beat, end, bpm, events, others)
 }
 
 /// Chooses the track that was played last, after a reload, so that a keyboard is heard at once. False if the track is gone, has

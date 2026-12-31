@@ -690,6 +690,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Gamepad { msg: asked } => m.on_gamepad(asked)
+        .Players { msg: asked } => on_players(mut m, asked)
         .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)

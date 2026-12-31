@@ -9,10 +9,6 @@ pub struct AddNotes {
     /// Keys erase instead of being recorded: by the button, or while Delete is held.
     button: bool = false
     held: bool = false
-    /// The keys that erased, and when.
-    erased: Vec<Played> = []
-    /// Keys that are up although their notes go on, by the pedal. They erase nothing.
-    lifted: Vec<i32> = []
 }
 
 // What the notes are wanted for: to be heard in the next rounds, for the picture, or for the project.
@@ -26,7 +22,7 @@ pub fn Model.add_to_clips(mut m: Model, on: bool) {
 }
 
 /// Tells the host, which keeps a take for the case of a crash, that keys erase from now on (1) or no longer do (0), or that the last
-/// round was taken back (-1).
+/// round was taken back (-1), or with several players -2 less the number of that round, from 0.
 pub const EFF_TAKE_BACK: u32 = 446
 
 /// Tells the session about the choice, for a take that has just begun.
@@ -63,46 +59,52 @@ priv fn Model.turn_erasing(mut m: Model, before: bool) {
 }
 
 priv fn Model.erase_from(mut m: Model, now: f64) {
+    if m.rec.hands.is_empty() { return }
     if !m.erases_notes() {
-        for p in mut m.rec.add.erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
+        for p in mut m.rec.hands[0].erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
         return
     }
-    let lifted = m.rec.add.lifted.clone()
-    for p in m.rec.played { if p.to.is_none() && !p.repeats && !lifted.contains(p.pitch) { m.rec.add.erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
-    m.rec.played.retain { p => p.to.is_some() || lifted.contains(p.pitch) }
+    let lifted = m.rec.hands[0].lifted.clone()
+    for p in m.rec.hands[0].played.clone() { if p.to.is_none() && !p.repeats && !lifted.contains(p.pitch) { m.rec.hands[0].erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
+    m.rec.hands[0].played.retain { p => p.to.is_some() || lifted.contains(p.pitch) }
 }
 
 /// A key went up at a second of the take while the pedal holds its note, or down again. Its note goes on, but it erases no more.
-pub fn Model.lift_key(mut m: Model, at: f64, pitch: u32, up: bool) -> bool {
-    if !m.song.adds_notes() || !(m.rec.stage is .CountIn | .Running) || !(at.abs() <= LONGEST_TAKE) || pitch > 127 { return false }
+pub fn Model.lift_key(mut m: Model, at: f64, pitch: u32, up: bool, track: u32 = 0) -> bool {
+    let i = m.player_at(track) ?? return false
+    if !m.song.adds_notes() || !(at.abs() <= LONGEST_TAKE) || pitch > 127 { return false }
     let key = pitch.to_i32()
-    m.rec.add.lifted.retain { k => k != key }
+    m.rec.hands[i].lifted.retain { k => k != key }
     if up {
-        m.rec.add.lifted.push(key)
-        m.end_erasing(at, key)
+        m.rec.hands[i].lifted.push(key)
+        if i == 0 { m.end_erasing(at, key) }
     }
     m.stale = true
     true
 }
 
 priv fn Model.end_erasing(mut m: Model, at: f64, key: i32) {
-    for p in mut m.rec.add.erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
+    for p in mut m.rec.hands[0].erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
 }
 
 /// What else a take that was cut off knows, as the host kept it: 7 a key under the pedal went up (1) or down again, 8 keys began to
-/// erase (1) or stopped, 9 the last round was taken back.
+/// erase (1) or stopped, 9 a round was taken back: its number from 1, or 0 for the last one with something in it.
 fn Model.replay_added(mut m: Model, what: f64, second: f64, a: f64, b: f64) {
     if !m.song.adds_notes() || !(second.abs() <= LONGEST_TAKE) { return }
     if what == 7.0 && a >= 0.0 && a <= 127.0 { let _ = m.lift_key(second, a.to_u32(), b == 1.0) }
     if what == 8.0 { m.rec.add.button = a == 1.0; m.erase_from(second) }
-    if what == 9.0 { let _ = m.drop_round(beats_in(m, second)) }
+    if what == 9.0 {
+        let whole = beats_in(m, second)
+        let round = if a >= 1.0 && a <= LONGEST_TAKE { Option.Some(a.to_u64() - 1) } else { m.last_round(whole) }
+        if round is .Some(x) { m.drop_round(whole, x) }
+    }
 }
 
 /// A key went down or up. True if it erases instead of being a note.
 fn Model.erase_key(mut m: Model, at: f64, key: i32, on: bool) -> bool {
     m.end_erasing(at, key)
-    if !on || !m.erases_notes() || m.rec.add.lifted.contains(key) { return false }
-    if m.rec.add.erased.len() < MOST_PLAYED { m.rec.add.erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
+    if !on || !m.erases_notes() || m.rec.hands[0].lifted.contains(key) { return false }
+    if m.rec.hands[0].erased.len() < MOST_PLAYED { m.rec.hands[0].erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
     true
 }
 
@@ -115,8 +117,11 @@ priv fn round_at(m: Model, whole: f64, at: f64) -> u64 { loop_spot(m, beats_in(m
 /// Takes back the last round in which something was played, erased or moved. False if undo has to wait for the end of the take.
 pub fn Model.undo_round(mut m: Model) -> bool {
     if !m.song.adds_notes() || !(m.rec.stage is .Running) { return false }
-    if m.drop_round(elapsed(m)) {
-        m.ask(EFF_TAKE_BACK, -1.0)
+    let whole = elapsed(m)
+    if m.last_round(whole) is .Some(round) {
+        m.drop_round(whole, round)
+        // With several players the host keeps each apart, and the last round of one need not be that of all.
+        m.ask(EFF_TAKE_BACK, if m.rec.hands.len() > 1 { -2.0 - round.to_f64() } else { -1.0 })
         m.notice = ""
         m.say("The last round was taken back.")
         m.stale = true
@@ -124,20 +129,27 @@ pub fn Model.undo_round(mut m: Model) -> bool {
     true
 }
 
-// Forgets the last round of a take that is `whole` beats long. False if there is none.
-priv fn Model.drop_round(mut m: Model, whole: f64) -> bool {
+// The last round in which anybody did something, in a take that is `whole` beats long.
+priv fn Model.last_round(m: Model, whole: f64) -> Option<u64> {
     let last: Option<u64> = .None
-    for p in m.rec.played { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
-    for p in m.rec.add.erased { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
-    for x in m.rec.turned { if x.at > 0.0 { last = .Some(std.num.max(last ?? 0, round_at(m, whole, x.at))) } }
-    let .Some(round) = last else { return false }
-    let played = [p for p in m.rec.played if round_at(m, whole, p.from) < round]
-    let erased = [p for p in m.rec.add.erased if round_at(m, whole, p.from) < round]
-    let turned = [x for x in m.rec.turned if x.at <= 0.0 || round_at(m, whole, x.at) < round]
-    m.rec.played = move played
-    m.rec.add.erased = move erased
-    m.rec.turned = move turned
-    true
+    for i in 0..m.rec.hands.len() {
+        for p in m.rec.hands[i].played { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
+        for p in m.rec.hands[i].erased { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
+        for x in m.rec.hands[i].turned { if x.at > 0.0 { last = .Some(std.num.max(last ?? 0, round_at(m, whole, x.at))) } }
+    }
+    last
+}
+
+// Forgets everything from a round on.
+priv fn Model.drop_round(mut m: Model, whole: f64, round: u64) {
+    for i in 0..m.rec.hands.len() {
+        let played = [p for p in m.rec.hands[i].played if round_at(m, whole, p.from) < round]
+        let erased = [p for p in m.rec.hands[i].erased if round_at(m, whole, p.from) < round]
+        let turned = [x for x in m.rec.hands[i].turned if x.at <= 0.0 || round_at(m, whole, x.at) < round]
+        m.rec.hands[i].played = move played
+        m.rec.hands[i].erased = move erased
+        m.rec.hands[i].turned = move turned
+    }
 }
 
 // Whether the song passes a beat of the take while a key erases, in the round of that beat or a later one.
@@ -146,13 +158,13 @@ priv fn passes(at: f64, from: f64, to: f64, long: f64) -> bool {
     next >= from && next < to
 }
 
-/// What the take adds after `whole` beats.
-fn Model.added_notes_of(m: Model, whole: f64, what: AddedFor) -> session.PlayedNotes {
+/// What the take adds to a track after `whole` beats.
+fn Model.added_notes_of(m: Model, h: Hand, whole: f64, what: AddedFor) -> session.PlayedNotes {
     let long = round_beats(m)
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
     // A little before the key goes down counts too, as a hand is late. A key that is down silences all of its notes to come.
-    let spans = [(p.pitch, beats_in(m, p.from) - EARLY_ROUND, if p.to is .Some(t) { beats_in(m, t) } else if what is .Hearing { std.f64.INFINITY } else { whole }) for p in m.rec.add.erased]
-    let (x, _) = kept_rounds(m, whole, Rounds { bent: what is .Keeping, all: true, held: !(what is .Hearing) })
+    let spans = [(p.pitch, beats_in(m, p.from) - EARLY_ROUND, if p.to is .Some(t) { beats_in(m, t) } else if what is .Hearing { std.f64.INFINITY } else { whole }) for p in h.erased]
+    let (x, _) = kept_rounds(m, h, whole, Rounds { bent: what is .Keeping, all: true, held: !(what is .Hearing) })
     let xs: Vec<notes.Note> = []
     let end = x.start
     for n in x.notes {
@@ -183,23 +195,23 @@ fn Model.added_notes_of(m: Model, whole: f64, what: AddedFor) -> session.PlayedN
             if r.to > r.from { gone.push(r) }
         }
     }
-    let to = if hi < std.f64.INFINITY { m.rec.from + hi } else if long > 0.0 { m.rec.from + long } else { linear_end(m, if what is .Keeping { m.rec.from + whole } else { end }) }
+    let to = if hi < std.f64.INFINITY { m.rec.from + hi } else if long > 0.0 { m.rec.from + long } else { linear_end(m, h.track, if what is .Keeping { m.rec.from + whole } else { end }) }
     let added = session.AddedNotes {
         notes: move xs, gone: move gone, from: m.rec.from + lo, to
-        bend: turned_over(m, whole, what, { t => t.bend }), modulation: turned_over(m, whole, what, { t => t.modulation }), pressure: turned_over(m, whole, what, { t => t.pressure })
+        bend: turned_over(m, h, whole, what, { t => t.bend }), modulation: turned_over(m, h, whole, what, { t => t.modulation }), pressure: turned_over(m, h, whole, what, { t => t.pressure })
     }
     session.PlayedNotes { start: 0.0, dur: 0.0, notes: [], curves: x.curves.clone(), added: .Some(move added) }
 }
 
 // The last round in which a wheel moved, from its first move on. It counts until the wheel is back at rest, or the round is over.
 // Where it stood before is not a move, although it is told.
-priv fn turned_over(m: Model, whole: f64, what: AddedFor, value: Turned -> f64) -> session.TurnedOver {
+priv fn turned_over(m: Model, h: Hand, whole: f64, what: AddedFor, value: Turned -> f64) -> session.TurnedOver {
     let long = round_beats(m)
     let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
     let here = if long > 0.0 { std.f64.floor(whole / long) } else { 0.0 }
     let points: Vec<session.Point> = []
     let (last, round, from, to) = (0.0f64, -1.0f64, 0.0f64, 0.0f64)
-    for x in m.rec.turned {
+    for x in h.turned {
         let v = value(x)
         if x.at <= 0.0 { last = v; continue }
         if v == last { continue }
@@ -229,8 +241,11 @@ priv fn turned_over(m: Model, whole: f64, what: AddedFor, value: Turned -> f64) 
 
 /// Lets the song play what the take has added in earlier rounds.
 fn Model.hear_added(mut m: Model) {
-    if !m.song.adds_notes() || !(m.rec.stage is .Running) { return }
-    if m.added_notes_of(elapsed(m), .Hearing).added is .Some(x) { let _ = m.song.try_added(x.clone()) }
+    if !m.song.adds_notes() || !(m.rec.stage is .Running) || m.rec.hands.is_empty() { return }
+    let whole = elapsed(m)
+    let all: Vec<(u32, session.AddedNotes)> = []
+    for i in 1..m.rec.hands.len() { if m.added_notes_of(m.rec.hands[i], whole, .Hearing).added is .Some(x) { all.push((m.rec.hands[i].track, x.clone())) } }
+    if m.added_notes_of(m.rec.hands[0], whole, .Hearing).added is .Some(x) { let _ = m.song.try_added(x.clone(), move all) }
 }
 
 /// What the status bar says while notes are added.
@@ -240,9 +255,10 @@ fn Model.adding_text(m: Model, name: str) -> str {
 }
 
 /// Draws the notes that are there and those that are added, on the lane of the track.
-fn draw_added(mut v: ui.View<Msg>, m: Model, track: u32) {
+fn draw_added(mut v: ui.View<Msg>, m: Model, h: Hand) {
+    let track = h.track
     let whole = elapsed(m)
-    let .Some(x) = m.added_notes_of(whole, .Showing).added else { return }
+    let .Some(x) = m.added_notes_of(h, whole, .Showing).added else { return }
     let (first, last) = m.take_span()
     let stop = if loop_of(m) is .Some((_, b)) { std.f64.min(last, b) } else { std.f64.min(last, m.playhead()) }
     let from = std.f64.max(0.0, std.f64.floor(m.x_of(first)))
@@ -300,10 +316,10 @@ pub fn app_erase_keys(handle: u64, on: bool) -> bool {
 
 /// A key went up under the pedal, or down again; see `Model.lift_key`.
 @export("app_take_lift")
-pub fn app_take_lift(handle: u64, at: f64, pitch: u32, up: bool) -> bool {
+pub fn app_take_lift(handle: u64, at: f64, pitch: u32, up: bool, track: u32 = 0) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.lift_key(at, pitch, up)
+    s.model.lift_key(at, pitch, up, track)
 }
 
 /// The notes of a take that was cut off while it added them to clips; see `Model.rescue_notes`.

@@ -1,0 +1,204 @@
+/// Who plays what: a MIDI keyboard or game controller can have a track of its own, while the others play the selected one. The host
+/// knows the devices and remembers their tracks by their names (`web/players.js`); nothing of it is in the project.
+namespace app;
+
+/// Asks the host to read `app_player_ties` and remember them.
+priv const KEEP_TIES: u32 = 922
+priv const MOST_PLAYERS: u64 = 64
+/// In `app_player_tracks`, for whoever plays the selected track.
+priv const SELECTED_TRACK: u32 = std.u32.MAX
+
+priv const PLAYERS_W: f64 = 460.0
+priv const PLAYER_ROW: f64 = 28.0
+priv const PLAYER_CHOICE_W: f64 = 180.0
+priv const PLAYER_ROWS: u64 = 12
+
+/// What a player is. The second game controller has a track of its own also without a tie.
+@derive(Copy, Eq)
+pub enum PlayerKind { Midi, FirstPad, SecondPad }
+
+/// Something to play with that is connected.
+pub struct Player {
+    pub kind: PlayerKind
+    pub name: str
+    /// Its track and what that was called then. The number is 0 if it was chosen in another song, where the name counts.
+    tie: Option<(u32, str)> = .None
+}
+
+@derive(Copy, Eq)
+pub enum PlayersMsg {
+    Open
+    /// Lists the tracks for one of them.
+    Choose { player: u64 }
+    /// Gives it a track of its own, or 0 for none.
+    Tie { player: u64, track: u32 }
+}
+
+priv fn Model.can_play(m: Model, id: u32) -> bool { m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() }
+
+// The track that a player was given, if this song has it.
+priv fn Model.tied_track(m: Model, player: u64) -> Option<u32> {
+    let (id, name) = m.players[player].tie.clone()?
+    if id != 0 { return if m.song.track(id).is_some() { .Some(id) } else { .None } }
+    for t in m.song.project().tracks { if t.name == name && t.instrument.is_some() { return .Some(t.id) } }
+    .None
+}
+
+/// The track that a player has for itself: `.None` if it plays the selected one, 0 if its own cannot sound now.
+pub fn Model.player_track(m: Model, player: u64) -> Option<u32> {
+    if m.tied_track(player) is .Some(id) { return .Some(if m.can_play(id) { id } else { 0 }) }
+    if m.players[player].kind is .SecondPad { m.gamepad_track_after(m.live_track()) } else { .None }
+}
+
+/// Whether somebody has this track for themselves.
+pub fn Model.has_player(m: Model, track: u32) -> bool {
+    for i in 0..m.players.len() { if m.player_track(i) == .Some(track) { return true } }
+    false
+}
+
+/// The place of a game controller among the players.
+fn Model.pad_player(m: Model, kind: PlayerKind) -> Option<u64> { m.players.view_of().find_index({ p => p.kind == kind }) }
+
+/// Gives a player a track of its own, or 0 for none.
+fn Model.tie_player(mut m: Model, player: u64, track: u32) {
+    if player >= m.players.len() { return }
+    if m.taking() || m.cell_taking() { m.notice = stop_first("change who plays what"); return }
+    let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
+    if track != 0 && !m.can_play(track) { return }
+    m.players[player].tie = if track == 0 { .None } else { .Some((track, name)) }
+    m.ask(KEEP_TIES, 0.0)
+    m.stale = true
+}
+
+/// In another song only the names of the tracks count, until the host has looked.
+fn Model.forget_tie_numbers(mut m: Model) { for p in mut m.players { if p.tie is .Some((_, name)) { p.tie = .Some((0, name.clone())) } } }
+
+priv fn on_players(mut m: Model, msg: PlayersMsg) {
+    match msg {
+        .Open => { m.finish_edit(); m.notice = ""; m.menu = .Players }
+        .Choose { player } => if player < m.players.len() { m.menu = .PlayerTrack { player } }
+        .Tie { player, track } => { m.menu = .Players; m.tie_player(player, track) }
+    }
+}
+
+// Those that are connected, a line each: `kind, track, name of the track, name` with tabs between. False changes nothing.
+priv fn take_players(mut m: Model, text: str) -> bool {
+    if text.len() > 100000 { return false }
+    let all: Vec<Player> = []
+    for raw in text.split("\n") {
+        if raw.is_empty() { continue }
+        let parts = [p.clone() for p in raw.split("\t")]
+        if parts.len() != 4 || all.len() == MOST_PLAYERS { return false }
+        let kind: PlayerKind = if parts[0] == "0" { .Midi } else if parts[0] == "1" { .FirstPad } else if parts[0] == "2" { .SecondPad } else { return false }
+        let id = std.num.parse_u32(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+        all.push(Player { kind, name: parts[3].clone(), tie: if parts[2].is_empty() { .None } else { .Some((id, parts[2].clone())) } })
+    }
+    m.players = move all
+    // The places are others now.
+    if m.menu is .PlayerTrack { .. } { m.menu = .Players }
+    m.stale = true
+    true
+}
+
+// What a player plays, in the words of the lists.
+priv fn Model.player_words(m: Model, player: u64) -> str {
+    let shared = if m.players[player].kind is .SecondPad { "The next track below" } else { "The selected track" }
+    let .Some(id) = m.tied_track(player) else { return shared }
+    let name = track_name(m, id)
+    if m.can_play(id) { name } else { "$name (cannot sound)" }
+}
+
+/// The panel with a row for each keyboard and controller.
+priv fn players_panel(mut v: ui.View<Msg>, m: Model) {
+    let shown = std.num.min(m.players.len(), PLAYER_ROWS)
+    let h = 136.0 + PLAYER_ROW * std.num.max(1, shown).to_f64()
+    panel(mut v, m, (m.w - PLAYERS_W) / 2.0, std.f64.max(0.0, (m.h - h) / 2.0), PLAYERS_W, h) { mut v =>
+        v.col("players", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            whole_line(mut v, "title", "Who plays which track", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "about", "Give a keyboard or controller a track of its own, for this and other songs.", 11.0, 0, DIM_TEXT)
+            if shown == 0 { whole_line(mut v, "none", "No MIDI keyboard or game controller is connected.", 11.0, 0, TEXT) }
+            let caption = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+            for i in 0..shown {
+                v.row_ix(i, ui.Box { h: px(PLAYER_ROW - 6.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("name", m.players[i].name, px(PLAYERS_W - 36.0 - PLAYER_CHOICE_W), px(16.0), caption)
+                    value_button(mut v, "track", "Track of ${m.players[i].name}", m.player_words(i), .Field, PLAYER_CHOICE_W, 22.0, ui.Font.sized(11.0, 0), Msg.Players { msg: .Choose { player: i } })
+                }
+            }
+            whole_line(mut v, "record", "To record them together, hold Ctrl and click R on each of their tracks.", 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 26.0, false, Msg.Live { msg: .UseMidi }) }
+                v.space()
+                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// Opens the panel, from those for playing.
+fn players_button(mut v: ui.View<Msg>) {
+    button(mut v, "players", "Tracks…", .Plain, 62.0, 24.0, false, Msg.Players { msg: .Open })
+    v.describe(0, "Choose which track each keyboard and controller plays")
+}
+
+/// The tracks that one of them can have.
+priv fn player_track_menu(mut v: ui.View<Msg>, m: Model, player: u64) {
+    if player >= m.players.len() { return }
+    let now = m.tied_track(player) ?? 0
+    let all: Vec<u32> = [0]
+    for t in m.song.project().tracks { if m.can_play(t.id) { all.push(t.id) } }
+    let high = std.num.max(4, std.f64.floor((m.h - 80.0) / ITEM_H).to_u64())
+    let columns = (all.len() + high - 1) / high
+    let (w, h) = (PLAYER_CHOICE_W * columns.to_f64(), 28.0 + ITEM_H * std.num.min(high, all.len()).to_f64())
+    panel(mut v, m, std.f64.max(0.0, (m.w - w) / 2.0), std.f64.max(0.0, (m.h - h) / 2.0), w, h) { mut v =>
+        v.col("tracks", ui.Box { w: .Fill }) { mut v =>
+            v.stack("title", ui.Box { h: px(24.0) }) { mut v => write(mut v, m.players[player].name, 10.0, 5.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            v.row("columns", ui.Box { w: .Fill }) { mut v =>
+                for c in 0..columns {
+                    v.col_ix(c, ui.Box { w: px(PLAYER_CHOICE_W) }) { mut v =>
+                        for i in c * high..std.num.min((c + 1) * high, all.len()) {
+                            let text = if all[i] != 0 { track_name(m, all[i]) } else if m.players[player].kind is .SecondPad { "The next track below" } else { "The selected track" }
+                            v.col_ix(i, ui.Box {}) { mut v => item(mut v, "track", text, PLAYER_CHOICE_W, all[i] == now, Msg.Players { msg: .Tie { player, track: all[i] } }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The keyboards and controllers that are connected; see `take_players`.
+@export("app_players")
+pub fn app_players(handle: u64, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let lines = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    take_players(mut s.model, lines)
+}
+
+/// Writes the tracks they were given if `out` is long enough, a line each: the track, 0 for none, a tab and its name. Returns the length.
+@export("app_player_ties")
+pub fn app_player_ties(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let lines: Vec<str> = []
+    for p in s.model.players { lines.push(if p.tie is .Some((id, name)) { "$id\t$name" } else { "0\t" }) }
+    give(std.text.join(lines, "\n"), mut out)
+}
+
+/// Writes two numbers for each of them if `out` is long enough: the track it has for itself, 0 for nothing that sounds or the
+/// highest number for the selected one, and 1 if each note can bend there on its own. Returns how many numbers there are.
+@export("app_player_tracks")
+pub fn app_player_tracks(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let count = 2 * s.model.players.len()
+    if out.len >= count {
+        for i in 0..s.model.players.len() {
+            let track = s.model.player_track(i) ?? SELECTED_TRACK
+            out[2 * i] = track
+            out[2 * i + 1] = if s.model.follows_fingers(track) { 1 } else { 0 }
+        }
+    }
+    count.to_u32()
+}

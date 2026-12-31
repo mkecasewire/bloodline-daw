@@ -14,7 +14,8 @@ const EARLY_S = 0.05
 
 /**
  * Remembers the notes of the last minutes, in parts: one for each track and each stretch that the song ran without a
- * jump, and with the song stopped one for each time without a long pause.
+ * jump, and with the song stopped one for each time without a long pause. Several players have parts of their own: what is heard
+ * says who it was with `by`.
  *
  * `now()` is the audio clock, on which all times count. `place(second)` says what is at a second of the song: `beat` and
  * `bpm` there, and `loop`, null or `{ from, to, start, end }` with the beats and the seconds of a loop that is on.
@@ -22,14 +23,14 @@ const EARLY_S = 0.05
  */
 export function createLastPlayed({ now, place, changed }) {
   let parts = []
-  // The part that notes go to, and the one that `offer` gave.
-  let current = null
-  let offered = null
+  // The part that the notes of each player go to, and those that `offer` gave.
+  const currents = new Map()
+  let offered = []
   // The last report of the engine, and the stretch the song is in: when its first beat was heard and which beat that is.
   let song = { playing: false }
   let run = null
-  // The last moves of the wheels and of the pressure.
-  let wheels = []
+  // The last moves of the wheels and of the pressure of each player.
+  const turns = new Map()
   let some = false
 
   function tell() {
@@ -75,15 +76,17 @@ export function createLastPlayed({ now, place, changed }) {
       const turned = [2, 3].map((what) => part.events.slice(0, kept).findLast((event) => event.what === what))
       part.events.splice(0, kept, ...turned.filter(Boolean).sort((a, b) => a.time - b.time))
     }
-    parts = parts.filter((part) => part === current || part.events.some((event) => event.what === 1))
+    parts = parts.filter((part) => [...currents.values()].includes(part) || part.events.some((event) => event.what === 1))
   }
 
-  function press({ track, pitch, velocity, time }) {
+  function press({ track, pitch, velocity, time, by }) {
+    let current = currents.get(by)
     const mine = stretch(time)
     const paused = current && !mine && !current.open.size && time - current.last > PAUSE_S
     if (!current || current.closed || current.track !== track || current.run !== mine || paused || time < current.events[0].time) {
-      current = { track, run: mine, events: [], open: new Set(), fingers: new Map(), last: time, pressed: time, closed: false }
-      for (const turn of wheels) current.events.push({ ...turn, time: Math.min(turn.time, time) })
+      current = { by, track, run: mine, events: [], open: new Set(), fingers: new Map(), last: time, pressed: time, closed: false }
+      currents.set(by, current)
+      for (const turn of turns.get(by) ?? []) current.events.push({ ...turn, time: Math.min(turn.time, time) })
       parts.push(current)
     }
     current.events.push({ what: 1, time, a: pitch, b: velocity })
@@ -92,6 +95,20 @@ export function createLastPlayed({ now, place, changed }) {
     current.last = current.pressed = Math.max(current.last, time)
     forgetOld(track, time)
     tell()
+  }
+
+  // Whether another part belongs to the one that was played last: at the same time of the song, or of the day if that stood still.
+  function together(part, last) {
+    if (part.by === last.by || part.run !== last.run) return false
+    const begins = ({ events }) => events.find((event) => event.what === 1)?.time ?? Infinity
+    return !!last.run || Math.max(begins(part), begins(last)) - Math.min(part.last, last.last) <= PAUSE_S
+  }
+
+  // Keys that are down end now.
+  function close(part, time) {
+    for (const pitch of part.open) part.events.push({ what: 0, time: Math.max(time, part.last), a: pitch, b: 0 })
+    part.open.clear()
+    part.closed = true
   }
 
   function lift({ track, pitch, time }) {
@@ -119,17 +136,20 @@ export function createLastPlayed({ now, place, changed }) {
     },
 
     /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */
-    wheels({ bend, modulation, pressure = 0, time }) {
+    wheels({ bend, modulation, pressure = 0, time, by }) {
+      const wheels = turns.get(by) ?? []
+      const current = currents.get(by)
       const [turned, pressed] = [2, 3].map((what) => wheels.find((turn) => turn.what === what) ?? { what, a: 0, b: 0 })
       const moves = []
       if (turned.a !== bend || turned.b !== modulation) moves.push({ what: 2, time, a: bend, b: modulation })
       if (pressed.a !== pressure) moves.push({ what: 3, time, a: pressure, b: 0 })
-      wheels = [...wheels.filter(({ what }) => !moves.some((move) => move.what === what)), ...moves]
+      turns.set(by, [...wheels.filter(({ what }) => !moves.some((move) => move.what === what)), ...moves])
       if (current && !current.closed) current.events.push(...moves)
     },
 
     /** Hears every move of a finger, as `onFinger` of live-play.js gives it. */
-    finger({ pitch, bend, brightness, pressure, time }) {
+    finger({ pitch, bend, brightness, pressure, time, by }) {
+      const current = currents.get(by)
       if (!current?.open.has(pitch)) return
       const before = current.fingers.get(pitch) ?? [null, null, null]
       current.fingers.set(pitch, before)
@@ -147,36 +167,43 @@ export function createLastPlayed({ now, place, changed }) {
     /**
      * The part that was played last, or null: its `track`; `run`, null with the song stopped, or the `beat` and `bpm` where
      * the song was at second 0 and the beat `end` of the loop it went round, else 0; and `events` as `keep` of
-     * live-take.js has them. Keys that are down end here. It stays until `forget`.
+     * live-take.js has them. `others` has what other players did on other tracks meanwhile, as `track` and `events` from the same second 0.
+     * Keys that are down end here. It stays until `forget`.
      */
     offer() {
       // The last note counts, not the last part: the song may have gone on under a held one.
-      offered = parts.reduce((best, part) => (!best || part.pressed >= best.pressed ? part : best), null)
-      if (!offered) return null
-      const time = Math.max(now(), offered.last)
-      for (const pitch of offered.open) offered.events.push({ what: 0, time, a: pitch, b: 0 })
-      offered.open.clear()
-      offered.closed = true
-      const { track, run, events } = offered
-      const began = run ? run.began : events.find((event) => event.what === 1).time
+      const last = parts.reduce((best, part) => (!best || part.pressed >= best.pressed ? part : best), null)
+      if (!last) return null
+      const latest = new Map([[last.by, last]])
+      for (const part of parts) if (together(part, last) && !(latest.get(part.by)?.pressed > part.pressed)) latest.set(part.by, part)
+      offered = [...latest.values()]
+      const time = now()
+      for (const part of offered) close(part, time)
+      const { track, run } = last
+      const began = run ? run.began : last.events.find((event) => event.what === 1).time
+      // Two players on one track make one clip.
+      const on = (id) => offered.filter((part) => part.track === id).flatMap(({ events }) => events)
+        .map(({ what, time, a, b }) => [what, time - began, a, b]).sort((a, b) => a[1] - b[1])
       return {
         track,
         run: run && { beat: run.beat, bpm: run.bpm, end: run.loop ? run.loop.to : 0 },
-        events: events.map(({ what, time, a, b }) => [what, time - began, a, b]),
+        events: on(track),
+        others: [...new Set(offered.map((part) => part.track))].filter((id) => id !== track).map((id) => ({ track: id, events: on(id) })),
       }
     },
 
     /** Forgets the part that `offer` gave, once it is in the song. */
     forget() {
-      parts = parts.filter((part) => part !== offered)
-      offered = null
+      parts = parts.filter((part) => !offered.includes(part))
+      offered = []
       tell()
     },
 
     /** Forgets everything, for another song. */
     clear() {
       parts = []
-      current = offered = null
+      currents.clear()
+      offered = []
       tell()
     },
   }
