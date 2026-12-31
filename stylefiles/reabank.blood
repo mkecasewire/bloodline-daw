@@ -1,0 +1,115 @@
+/// REAPER `.reabank` reader with Reaticulate articulation lines (`//!`).
+/// Field syntax follows public Reaticulate documentation (`//! c=... n=... o=note:24/cc:32,1/program:5/ch:2`).
+namespace stylefiles
+
+priv fn rea_extract_name(meta: str) -> str {
+    if find_sub(meta, "n=\"") is .Some(i) {
+        let rest = meta[i + 3..]
+        if find_sub(rest, "\"") is .Some(end) { return clean_name(rest[0..end]) }
+    }
+    if find_sub(meta, "n='") is .Some(i) {
+        let rest = meta[i + 3..]
+        if find_sub(rest, "'") is .Some(end) { return clean_name(rest[0..end]) }
+    }
+    // Unquoted n=word token.
+    if find_sub(meta, "n=") is .Some(i) {
+        let rest = meta[i + 2..]
+        let stop = find_sub(rest, " ") ?? rest.len()
+        return clean_name(rest[0..stop])
+    }
+    ""
+}
+
+priv fn rea_parse_outputs(meta: str, mut style: Style, mut left_out: Vec<str>) {
+    let .Some(idx) = find_sub(meta, "o=") else { return }
+    let rest = meta[idx + 2..]
+    let stop = find_sub(rest, " ") ?? rest.len()
+    let spec = rest[0..stop].clone()
+    for action in spec.split("/") {
+        let a = action.trim()
+        if a.is_empty() { continue }
+        let .Some(colon) = find_sub(a, ":") else {
+            add_left_out(mut left_out, "o=$a")
+            continue
+        }
+        let kind = std.text.lower(a[0..colon])
+        let arg = a[colon + 1..].clone()
+        let nums = arg.split(",")
+        match kind {
+            "note" | "note-hold" | "note_hold" => {
+                if !nums.is_empty() && parse_u7(nums[0]) is .Some(pitch) {
+                    let vel: u8 = if nums.len() >= 2 { parse_u7(nums[1]) ?? 100 } else { 100 }
+                    push_send(mut style, .Key { pitch, velocity: vel, hold: kind != "note" }, mut left_out)
+                } else {
+                    add_left_out(mut left_out, kind)
+                }
+            }
+            "cc" => {
+                if nums.len() >= 2 && parse_u7(nums[0]) is .Some(number) && parse_u7(nums[1]) is .Some(value) {
+                    push_send(mut style, .Control { number, value }, mut left_out)
+                } else {
+                    add_left_out(mut left_out, "cc")
+                }
+            }
+            "program" | "pc" => {
+                if !nums.is_empty() && parse_u7(nums[0]) is .Some(number) {
+                    push_send(mut style, .Program { number }, mut left_out)
+                } else {
+                    add_left_out(mut left_out, "program")
+                }
+            }
+            "ch" | "channel" => {
+                if !nums.is_empty() && parse_ch(nums[0]) is .Some(channel) {
+                    push_send(mut style, .Channel { channel }, mut left_out)
+                } else {
+                    add_left_out(mut left_out, "ch")
+                }
+            }
+            _ => add_left_out(mut left_out, kind)
+        }
+    }
+}
+
+/// Reads a REAPER `.reabank` file with Reaticulate `//!` articulation comments.
+pub fn read_reabank(text: str) -> Result<Loaded, Error> {
+    if text.len() > MAX_BYTES { return .Err(.Limit) }
+    let loaded = Loaded {}
+    let pending_meta = ""
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        if line.starts_with("//!") {
+            pending_meta = line[3..].trim().clone()
+            continue
+        }
+        if line.starts_with("//") || std.text.lower(line).starts_with("bank ") { continue }
+        // Program line: `<num> <name>`
+        let idx: u64 = 0
+        while idx < line.len() && line.byte(idx) != 32 && line.byte(idx) != 9 { idx += 1 }
+        if idx == line.len() { continue }
+        let prog_num = parse_u7(line[0..idx])
+        let .Some(prog) = prog_num else { continue }
+        let prog_name = clean_name(line[idx + 1..])
+        let meta_name = if !pending_meta.is_empty() { rea_extract_name(pending_meta) } else { "" }
+        let name = if !meta_name.is_empty() { meta_name } else { prog_name }
+        if name.is_empty() { pending_meta = ""; continue }
+        if loaded.styles.len() >= MAX_STYLES {
+            add_left_out(mut loaded.left_out, "extra style beyond 64")
+            break
+        }
+        let style = Style { name }
+        if !pending_meta.is_empty() {
+            if pending_meta.contains("o=") {
+                rea_parse_outputs(pending_meta, mut style, mut loaded.left_out)
+            } else {
+                push_send(mut style, .Program { number: prog }, mut loaded.left_out)
+            }
+            pending_meta = ""
+        } else {
+            push_send(mut style, .Program { number: prog }, mut loaded.left_out)
+        }
+        loaded.styles.push(move style)
+    }
+    if loaded.styles.is_empty() { return .Err(.Empty) }
+    .Ok(loaded)
+}
