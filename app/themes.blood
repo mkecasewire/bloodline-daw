@@ -45,26 +45,49 @@ pub const CONTRAST_TRACKS: [u32; 12] = [
     0x653C47, 0x5B566C, 0x365888, 0x844551,
 ]
 
+/// The second set in the dark themes; see `APART_LIGHT`.
+pub const APART_DARK: [u32; 12] = [
+    0x5E3C38, 0x7D650D, 0x403B00, 0x585B35, 0x04302E, 0x36558E, 0x381664, 0x794461,
+    0x3B2404, 0x147088, 0x1A3E60, 0x9D5160,
+]
+pub const APART_CONTRAST: [u32; 12] = [
+    0x44240B, 0x6B5509, 0x433E00, 0x495D45, 0x043B37, 0x04589A, 0x35155B, 0x682C72,
+    0x301607, 0x234D46, 0x181C36, 0x893A73,
+]
+
+/// The track colours of a theme, the usual ones or the second set.
+pub fn track_set(theme: Theme, apart: bool) -> [u32; 12] {
+    match theme {
+        .Light => if apart { APART_LIGHT } else { TRACK_COLOURS }
+        .Dark => if apart { APART_DARK } else { DARK_TRACKS }
+        .Contrast => if apart { APART_CONTRAST } else { CONTRAST_TRACKS }
+    }
+}
+
 /// A theme's colours by light value, for areas and for text.
 pub struct Repaint {
+    // Whether a colour without a row has its lightness turned around.
+    turns: bool
     areas: Map<u32, u32>
     inks: Map<u32, u32>
 }
 
-/// The table of a theme; none for the light one, which needs no repainting.
-pub fn Repaint.of(theme: Theme) -> Option<Repaint> {
-    if theme is .Light { return .None }
+/// The table of a theme with the usual track colours or the second set; none for the light one with the usual ones, which
+/// needs no repainting.
+pub fn Repaint.of(theme: Theme, apart: bool) -> Option<Repaint> {
+    if theme is .Light { return if apart { .Some(Repaint.light_apart()) } else { .None } }
+    let (hues, lights) = (track_set(theme, apart), track_set(.Light, apart))
     let areas: Map<u32, u32> = Map.new()
     let dark = theme is .Dark
     let lane = rgb(theme_colour(theme, LANE))
     let paper = rgb(theme_colour(theme, PAPER))
     // The mixes first: a colour of the table keeps its own row if one of them happens to equal it.
     for i in 0..12 {
-        let light = rgb(TRACK_COLOURS[i])
-        let hue = rgb(if dark { DARK_TRACKS[i] } else { CONTRAST_TRACKS[i] })
+        let light = rgb(lights[i])
+        let hue = rgb(hues[i])
         let bright = ui.Color.mix_srgb(light, rgb(WHITE), if dark { 0.35 } else { 0.5 })
         for quiet in [true, false] {
-            let from = ClipInks.of(light, quiet)
+            let from = ClipInks.of(rgb(TRACK_COLOURS[i]), quiet)
             let pale = if quiet { 0.6 } else { 0.0f32 }
             areas.insert(hex(from.head), hex(ui.Color.mix_srgb(hue, lane, pale)))
             areas.insert(hex(from.body), hex(ui.Color.mix_srgb(ui.Color.mix_srgb(hue, lane, 0.6), lane, pale)))
@@ -72,19 +95,37 @@ pub fn Repaint.of(theme: Theme) -> Option<Repaint> {
             areas.insert(hex(from.edge), hex(ui.Color.mix_srgb(if dark { ui.Color.mix_srgb(hue, rgb(0), 0.6) } else { light }, lane, pale)))
             areas.insert(hex(from.wave), hex(ui.Color.mix_srgb(bright, lane, pale)))
         }
-        let from = TrackInks.of(light)
+        let from = TrackInks.of(rgb(TRACK_COLOURS[i]))
         areas.insert(hex(from.pale), hex(ui.Color.mix_srgb(hue, paper, 0.6)))
         areas.insert(hex(from.column), hex(light))
         areas.insert(hex(from.map), hex(light))
         areas.insert(hex(from.bar), hex(hue))
         areas.insert(hex(from.beat), hex(ui.Color.mix_srgb(hue, lane, 0.35)))
-        areas.insert(hex(detail_ink(light)), hex(bright))
+        areas.insert(hex(detail_ink(rgb(TRACK_COLOURS[i]))), hex(bright))
         areas.insert(TRACK_COLOURS[i], hex(hue))
     }
     for (light, a, b) in SHADES { areas.insert(light, if dark { a } else { b }) }
     let inks: Map<u32, u32> = Map.new()
     for (light, a, b) in INKS { inks.insert(light, if dark { a } else { b }) }
-    .Some(Repaint { areas, inks })
+    .Some(Repaint { turns: true, areas, inks })
+}
+
+// Only the track colours and what is mixed from them change.
+priv fn Repaint.light_apart() -> Repaint {
+    let areas: Map<u32, u32> = Map.new()
+    for i in 0..12 {
+        let (old, new) = (rgb(TRACK_COLOURS[i]), rgb(APART_LIGHT[i]))
+        for quiet in [true, false] {
+            let (from, to) = (ClipInks.of(old, quiet), ClipInks.of(new, quiet))
+            for (a, b) in [(from.head, to.head), (from.body, to.body), (from.edge, to.edge), (from.wave, to.wave)] { areas.insert(hex(a), hex(b)) }
+        }
+        let (from, to) = (TrackInks.of(old), TrackInks.of(new))
+        for (a, b) in [(from.pale, to.pale), (from.column, to.column), (from.map, to.map), (from.bar, to.bar), (from.beat, to.beat), (detail_ink(old), detail_ink(new)), (old, new)] {
+            areas.insert(hex(a), hex(b))
+        }
+    }
+    for (light, _, _) in SHADES { areas.insert(light, light) }
+    Repaint { turns: false, areas, inks: Map.new() }
 }
 
 /// A ready-made custom theme shown beside the colour controls.
@@ -127,7 +168,8 @@ pub fn find_ready_own(key: str) -> Option<OwnTheme> {
 }
 
 /// Builds a frame repaint table from a person's own colour settings.
-pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
+pub fn Repaint.of_own(o: OwnTheme, apart: bool) -> Repaint {
+    let (hues, lights) = (track_set(o.base, apart), track_set(.Light, apart))
     let p = derive_palette(o)
     let dark = !(o.base is .Light)
     let contrast_mode = o.base is .Contrast
@@ -137,20 +179,15 @@ pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
 
     // Track mixes first so explicit surface/text/accent rows below always win on collisions.
     for i in 0..12 {
-        let light = rgb(TRACK_COLOURS[i])
-        let base_hue_hex = match o.base {
-            .Light => TRACK_COLOURS[i]
-            .Dark => DARK_TRACKS[i]
-            .Contrast => CONTRAST_TRACKS[i]
-        }
-        let hue = rgb(mix_track_strength(base_hue_hex, p.base_col, p.tracks))
+        let light = rgb(lights[i])
+        let hue = rgb(mix_track_strength(hues[i], p.base_col, p.tracks))
         let bright = if dark {
             ui.Color.mix_srgb(light, rgb(0xFFFFFF), if contrast_mode { 0.5 } else { 0.35 })
         } else {
             ui.Color.mix_srgb(hue, rgb(0x000000), 0.25)
         }
         for quiet in [true, false] {
-            let from = ClipInks.of(light, quiet)
+            let from = ClipInks.of(rgb(TRACK_COLOURS[i]), quiet)
             let pale = if quiet { 0.6 } else { 0.0f32 }
             areas.insert(hex(from.head), hex(ui.Color.mix_srgb(hue, lane, pale)))
             areas.insert(hex(from.body), hex(ui.Color.mix_srgb(ui.Color.mix_srgb(hue, lane, if dark { 0.6 } else { 0.72 }), lane, pale)))
@@ -164,13 +201,13 @@ pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
             areas.insert(hex(from.edge), hex(ui.Color.mix_srgb(edge_col, lane, pale)))
             areas.insert(hex(from.wave), hex(ui.Color.mix_srgb(bright, lane, pale)))
         }
-        let from = TrackInks.of(light)
+        let from = TrackInks.of(rgb(TRACK_COLOURS[i]))
         areas.insert(hex(from.pale), hex(ui.Color.mix_srgb(hue, paper, 0.6)))
         areas.insert(hex(from.column), hex(if dark { light } else { hue }))
         areas.insert(hex(from.map), hex(if dark { light } else { hue }))
         areas.insert(hex(from.bar), hex(hue))
         areas.insert(hex(from.beat), hex(ui.Color.mix_srgb(hue, lane, 0.35)))
-        areas.insert(hex(detail_ink(light)), hex(bright))
+        areas.insert(hex(detail_ink(rgb(TRACK_COLOURS[i]))), hex(bright))
         areas.insert(TRACK_COLOURS[i], hex(hue))
     }
 
@@ -230,7 +267,8 @@ pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
     inks.insert(ON, p.link)
     inks.insert(FILL, p.dim_text)
     inks.insert(RULE, p.dim_text)
-    Repaint { areas, inks }
+    // A light theme keeps a colour without a row as it is.
+    Repaint { turns: dark, areas, inks }
 }
 
 /// What a colour of app/theme.blood is in a theme, as an area.
@@ -260,7 +298,10 @@ pub fn hex(c: ui.Color) -> u32 {
 }
 
 /// What an area of this light colour becomes.
-pub fn Repaint.area(p: Repaint, c: u32) -> u32 { p.areas.get_cloned(c) ?? upside_down(c) }
+pub fn Repaint.area(p: Repaint, c: u32) -> u32 {
+    if p.areas.get_cloned(c) is .Some(to) { return to }
+    if p.turns { upside_down(c) } else { c }
+}
 
 /// What text of this light colour becomes.
 pub fn Repaint.ink(p: Repaint, c: u32) -> u32 { p.inks.get_cloned(c) ?? p.area(c) }

@@ -8,7 +8,7 @@ endif()
 set(system_sources main.mm window.mm platform.mm plugin_window.mm files.mm clap_system.mm)
 set(system_kit public.sdk/source/vst/hosting/module_mac.mm)
 set_source_files_properties(${SDK}/public.sdk/source/vst/hosting/module_mac.mm src/mac/main.mm src/mac/window.mm src/mac/platform.mm
-  src/mac/plugin_window.mm src/mac/files.mm src/mac/clap_system.mm test/files_mac.mm test/answer_mac.mm test/rude.cpp
+  src/mac/plugin_window.mm src/mac/files.mm src/mac/clap_system.mm test/files_mac.mm test/answer_mac.mm test/rude.cpp test/rude_clap.cpp
   PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 set(system_definitions)
 set(system_libraries "-framework Cocoa")
@@ -26,7 +26,7 @@ endif()
 
 # The companion also looks for plugins inside its own bundle, so nothing has to be installed for a test.
 function(finish_plugin plugin clap)
-  set_source_files_properties(test/rude.cpp PROPERTIES LANGUAGE OBJCXX)
+  set_source_files_properties(test/rude.cpp test/rude_clap.cpp PROPERTIES LANGUAGE OBJCXX)
   set_target_properties(${plugin} PROPERTIES SUFFIX "" BUNDLE ON BUNDLE_EXTENSION vst3 MACOSX_BUNDLE_GUI_IDENTIFIER bloodline.test.rude
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Bloodline Companion.app/Contents/VST3")
   set_target_properties(${clap} PROPERTIES SUFFIX "" BUNDLE ON BUNDLE_EXTENSION clap MACOSX_BUNDLE_GUI_IDENTIFIER bloodline.test.clap)
