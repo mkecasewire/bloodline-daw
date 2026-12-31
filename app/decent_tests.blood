@@ -28,6 +28,7 @@ test "decent_settings places filter, chorus, delay and reverb in order before ex
     assert t.effects[1].kind == catalog.CHORUS && !t.effects[1].on
     assert t.effects[2].kind == catalog.ECHO
     assert t.effects[3].kind == catalog.REVERB && t.effects[3].on
+    assert (t.effects[3].params[catalog.REVERB_SIZE] - 130.0).abs() <= 0.01
     assert t.effects[4].id == existing && t.effects[4].kind == catalog.LIMITER
     assert (t.effects[0].params[catalog.FLT_CUTOFF] - 1800.0).abs() <= 54.0
     assert t.effects[2].params[catalog.ECHO_SYNC] == 1.0
@@ -35,4 +36,37 @@ test "decent_settings places filter, chorus, delay and reverb in order before ex
 
     assert r.m.song.undo()
     assert r.m.song.save() == before
+}
+
+test "decent_settings maps gain to clean Strip level and 3-beat delay to exact ms" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Clean") ?? 0
+    let inst = r.m.song.set_instrument(track, catalog.SAMPLED) ?? 0
+    let xml = """
+<DecentSampler>
+  <groups><group><sample path="tone.wav" rootNote="60"/></group></groups>
+  <effects>
+    <effect type="gain" level="0"/>
+    <effect type="delay" delayTimeFormat="musical_time" delayTime="18" feedback="0.3" wetLevel="0.5"/>
+  </effects>
+</DecentSampler>
+"""
+    let .Ok(d) = multisample.read_decent("Clean", xml) else { assert false; return }
+    decent_settings(mut r.m, track, inst, d.decent)
+    let .Some(t) = r.m.song.track(track) else { assert false; return }
+    assert t.effects.len() == 2
+    assert t.effects[0].kind == catalog.STRIP
+    assert t.effects[0].params[catalog.STRIP_CUT_ON] == 0.0
+    assert t.effects[0].params[catalog.STRIP_GATE_ON] == 0.0
+    assert t.effects[0].params[catalog.STRIP_SQUEEZE_ON] == 0.0
+    assert t.effects[0].params[catalog.STRIP_TONE_ON] == 0.0
+    assert t.effects[0].params[catalog.STRIP_WARMTH_ON] == 0.0
+    assert t.effects[0].params[catalog.STRIP_LEVEL_ON] == 1.0
+    assert t.effects[0].params[catalog.STRIP_LEVEL] == 0.0
+    assert t.effects[0].params[catalog.STRIP_MIX] == 100.0
+    assert t.effects[1].kind == catalog.ECHO
+    assert t.effects[1].params[catalog.ECHO_SYNC] == 0.0
+    let expected_ms = 3.0 * 60000.0 / r.m.bpm().start()
+    assert (t.effects[1].params[catalog.ECHO_TIME_L] - expected_ms).abs() <= 1.0
+    assert (t.effects[1].params[catalog.ECHO_TIME_R] - expected_ms).abs() <= 1.0
 }

@@ -87,7 +87,7 @@ priv fn decent_add_effect(mut m: Model, track: u32, at: u64, fx: multisample.Dec
         }
         .Reverb { room_size, damping, wet, .. } => {
             let .Some(e) = m.song.add_effect(track, catalog.REVERB, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.REVERB_SIZE.to_u32(), std.f64.clamp(0.5 + room_size, 0.2, catalog.REVERB_SIZE_MAX))
+            let _ = m.song.set_device_param(e, catalog.REVERB_SIZE.to_u32(), std.f64.clamp((0.5 + room_size) * 100.0, 25.0, 100.0 * catalog.REVERB_SIZE_MAX))
             let _ = m.song.set_device_param(e, catalog.REVERB_DECAY.to_u32(), std.f64.clamp(0.4 + room_size * 5.6, 0.1, 10.0))
             let _ = m.song.set_device_param(e, catalog.REVERB_DAMPING.to_u32(), std.f64.clamp(damping * 100.0, 0.0, 100.0))
             let _ = m.song.set_device_param(e, catalog.REVERB_MIX.to_u32(), std.f64.clamp(wet * 100.0, 0.0, 100.0))
@@ -96,10 +96,19 @@ priv fn decent_add_effect(mut m: Model, track: u32, at: u64, fx: multisample.Dec
         .Delay { seconds, beats, feedback, cutoff_hz, stereo_offset, wet, .. } => {
             let .Some(e) = m.song.add_effect(track, catalog.ECHO, at) else { return false }
             if beats is .Some(b) {
-                let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 1.0)
                 let div = nearest_echo_div(b)
-                let _ = m.song.set_device_param(e, catalog.ECHO_DIV_L.to_u32(), div)
-                let _ = m.song.set_device_param(e, catalog.ECHO_DIV_R.to_u32(), div)
+                if (catalog.echo_div_beats(div.to_u32()) - b).abs() <= 0.001 {
+                    let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 1.0)
+                    let _ = m.song.set_device_param(e, catalog.ECHO_DIV_L.to_u32(), div)
+                    let _ = m.song.set_device_param(e, catalog.ECHO_DIV_R.to_u32(), div)
+                } else {
+                    // Use exact milliseconds when the song's echo divisions skip this note value (e.g. 3 beats).
+                    let ms = b * 60000.0 / std.f64.max(1.0, m.bpm().start())
+                    let offset_ms = stereo_offset * 500.0
+                    let _ = m.song.set_device_param(e, catalog.ECHO_SYNC.to_u32(), 0.0)
+                    let _ = m.song.set_device_param(e, catalog.ECHO_TIME_L.to_u32(), std.f64.clamp(ms - offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
+                    let _ = m.song.set_device_param(e, catalog.ECHO_TIME_R.to_u32(), std.f64.clamp(ms + offset_ms * 0.5, 1.0, catalog.ECHO_MAX_MS))
+                }
             } else {
                 let ms = seconds * 1000.0
                 let offset_ms = stereo_offset * 500.0
@@ -175,10 +184,16 @@ priv fn decent_add_effect(mut m: Model, track: u32, at: u64, fx: multisample.Dec
             .Some(e)
         }
         .Gain { db } => {
-            let .Some(e) = m.song.add_effect(track, catalog.DISTORTION, at) else { return false }
-            let _ = m.song.set_device_param(e, catalog.DIST_BAND[0][1], 0.0)
-            let _ = m.song.set_device_param(e, catalog.DIST_OUTPUT, std.f64.clamp(db, -24.0, 24.0))
-            let _ = m.song.set_device_param(e, catalog.DIST_MIX, 100.0)
+            // Use the channel strip's level stage alone so 0 dB adds no saturation.
+            let .Some(e) = m.song.add_effect(track, catalog.STRIP, at) else { return false }
+            let _ = m.song.set_device_param(e, catalog.STRIP_CUT_ON.to_u32(), 0.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_GATE_ON.to_u32(), 0.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_SQUEEZE_ON.to_u32(), 0.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_TONE_ON.to_u32(), 0.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_WARMTH_ON.to_u32(), 0.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_LEVEL_ON.to_u32(), 1.0)
+            let _ = m.song.set_device_param(e, catalog.STRIP_LEVEL.to_u32(), std.f64.clamp(db, -24.0, 18.0))
+            let _ = m.song.set_device_param(e, catalog.STRIP_MIX.to_u32(), 100.0)
             .Some(e)
         }
     }
