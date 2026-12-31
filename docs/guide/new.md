@@ -15,6 +15,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
   **Surprise me** make six relatives of the sound you have. Open **Between two sounds…** in the panel of the instrument.
   Read more in [Choose an instrument](instruments.md).
+- **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the next part can begin
+  right where the last one ends. Read more in [Recording](recording.md).
+- **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and choose **Tracks
+  together › Put hits on the grid**. Read more in [The arrangement](arrangement.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
