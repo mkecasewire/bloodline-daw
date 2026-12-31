@@ -1681,13 +1681,17 @@ written, so that the song stays one undo step.
 clip, and anything else takes it back. `Grooving.kept_lists` and `kept_pieces` remember what was there before the last groove
 that was kept, note by note (`Grain`), so that a second one replaces it. Notes that are not meant (`Grooving.takes`) keep every bit, and
 `between_still` holds the others clear of them. Messages of the launcher's grid go through `groove_in_grid`, so launching works meanwhile. Notes near the middle between two steps move with the steps beside them.
+One whole recording that follows the tempo is not heard in the panel: `app/groove_recording.blood` makes a map of its steps, and the
+tool "Groove" stretches it at once, as Reverse does.
 The hits of a recording come from effect `133`; `take_hits` passes the answer on while this panel is open.
 
 `Session.shift_clips` moves pieces and sets their gain. They keep their order: a clip that the next one reaches ends there, and
 edges that no longer touch get short fades. Gaps stay silent. Automation does not move.
 
 `ableton/groove.blood` works a set's grooves into the notes while it reads a clip. A step is the nearest line of the groove's
-base: first Quantize, then Timing times the set's global amount, then Velocity. The numbers of the base follow the order of
+base: first Quantize, then Timing times the set's global amount, then Velocity. Chance comes from a hash of the place and the key, so a
+set always opens the same. A warped recording gets the groove in its warp markers (`Reader.grooved`): one for each line, over the whole
+recording, so that clips with the same markers and groove share their stretched audio. The numbers of the base follow the order of
 Live's menu; only 1/16 was seen in a set.
 
 ## Project files
