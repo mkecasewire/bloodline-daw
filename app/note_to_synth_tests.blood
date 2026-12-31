@@ -114,3 +114,23 @@ test "a stretch of selected time is the note that is taken" {
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
 }
+
+test "every sentence of the panel fits into it" {
+    let r = trimmed()
+    r.tones_menu()
+    let words = note_words(220.0, false)
+    words[5] = 0.3
+    words[6] = 0.2
+    words[7] = 40.0
+    r.tones_heard(words)
+    r.s.win.invalidate()
+    let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
+        if m.tones.tones is .Some(t) { for line in tones_words(t, 16.2) { assert v.measure_text(line, ui.Font.sized(11.0, 0)).to_f64() <= TONES_W - 30.0 } }
+    }, on)
+}
+
+test "a second instrument of the tones of a clip gets a number" {
+    let r = trimmed()
+    for _ in 0..2 { r.tones_menu(); r.tones_heard(note_words(220.0, true)); r.press_button("Harmonics") }
+    assert names(r) == "A loop tones 2 loop tones B"
+}

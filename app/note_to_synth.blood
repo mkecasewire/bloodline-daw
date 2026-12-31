@@ -139,12 +139,13 @@ priv fn use_tones(mut m: Model, kind: u32) {
     let (waves, settings): (Vec<f32>, Vec<(u32, f64)>) = if m.tones.tones is .Some(t) {
         if kind == catalog.ADDITIVE { ([], m.tones.harmonics.values.clone()) } else { let waves = t.waves(); let s = t.wavetable(waves); (waves, s.values.clone()) }
     } else { return }
+    let name = new_track_name(m, "${c.name} tones")
     let table = 0u32
     if kind == catalog.WAVETABLE {
-        table = m.song.begin_sample("${c.name} tones", catalog.OWN_TABLE_RATE.to_f64(), 1, waves.len()) ?? { m.notice = "The project has no room for another recording."; return }
+        table = m.song.begin_sample(name, catalog.OWN_TABLE_RATE.to_f64(), 1, waves.len()) ?? { m.notice = "The project has no room for another recording."; return }
     }
     m.song.begin()
-    let made: Option<u32> = if table != 0 && !m.song.feed_sample(table, waves, waves) { .None } else if track_below(mut m, c, "${c.name} tones") is .Some(track) { m.song.set_instrument(track, kind) } else { .None }
+    let made: Option<u32> = if table != 0 && !m.song.feed_sample(table, waves, waves) { .None } else if track_below(mut m, c, name) is .Some(track) { m.song.set_instrument(track, kind) } else { .None }
     let ok = made is .Some(id) && (table == 0 || m.song.set_device_sample(id, 0, table)) && set_tones(mut m, id, settings)
     if !ok {
         m.song.cancel()
@@ -192,7 +193,7 @@ priv fn tones_words(t: resynth.Tones, off: f64) -> Vec<str> {
     let out: Vec<str> = []
     if t.stray > TONES_BELL { out.push("It has tones that are no multiples, as a bell has. The Sampler suits it better.") }
     out.push("Wavetable: each tone as strong as here${if t.held { ", changing as here" } else { ", and it dies away as fast" }}.")
-    out.push("Harmonics: ${short_number(off, 1)} dB off on average, as a few knobs shape all tones${if t.held { "" } else { ". It does not die away" }}.")
+    out.push("Harmonics: ${short_number(off, 1)} dB off on average, as its knobs are few${if t.held { "" } else { ". It does not die away" }}.")
     if t.noise > TONES_NOISY { out.push("The breath or noise in it: the Wavetable leaves it out, Harmonics adds a steady one.") }
     if t.wobble > TONES_VIBRATO { out.push("Its vibrato is taken out, so that every note begins steady.") }
     out.push("Far from ${pitch_text(std.f64.clamp(std.f64.round(69.0 + 12.0 * std.f64.log2(t.hz / 440.0)), 0.0, 127.0).to_i32())} a voice sounds like a larger or smaller person.")

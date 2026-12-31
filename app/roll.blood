@@ -330,6 +330,15 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     true
 }
 
+/// After another list has come: scrolls to its notes that were not in `old` at their pitch, if none of them can be seen.
+pub fn Roll.show_new(mut r: Roll, old: [notes.Note]) {
+    let new = [n.clone() for n in r.list if !old.any({ x => x.start == n.start && x.pitch == n.pitch })]
+    if r.zoom <= 0.0 || new.is_empty() || new.any({ n => r.y_of(n.pitch) >= 0.0 && r.y_of(n.pitch) + PITCH_H <= r.grid_h() }) { return }
+    let (low, high) = reach(new)
+    r.top += (r.y_of(low) + r.y_of(high)) / 2.0 - (r.grid_h() - PITCH_H) / 2.0
+    r.clamp()
+}
+
 /// The next list to show is another one, so it is shown whole.
 pub fn Roll.forget_view(mut r: Roll) { r.zoom = 0.0 }
 

@@ -86,14 +86,21 @@ pub fn Model.reveal_picked(mut m: Model) {
     m.reveal_row(row)
 }
 
+// A beat less than a millisecond from a line reads as that line. Lines are sixteenths from `from` on.
+priv fn on_line(m: Model, beat: f64, from: f64 = 0.0) -> f64 {
+    let line = from + std.f64.round((beat - from) * 4.0) / 4.0
+    if m.bpm().between(line, beat).abs() < 0.001 { line } else { beat }
+}
+
 /// What a field shows.
 pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
     let bar = m.bars()
-    let end = c.end(m.bpm())
+    let start = on_line(m, c.start)
+    let end = on_line(m, c.end(m.bpm()))
     match field {
-        .Start => session.position_text(c.start, bar)
+        .Start => session.position_text(start, bar)
         .End => session.position_text(end, bar)
-        .Length => session.length_text(end - c.start, bar.change(c.start))
+        .Length => session.length_text(on_line(m, end, start) - start, bar.change(start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
         .FadeIn | .FadeOut => "${std.text.fmt_f64_fixed(fade_seconds(m, c, field is .FadeOut), 2)} s"

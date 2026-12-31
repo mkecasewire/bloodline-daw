@@ -93,3 +93,13 @@ test "the detail shows how long a crossfade is, takes another length and another
     assert short_number(r.m.song.crossfades()[0].before + r.m.song.crossfades()[0].after, 3) == "0.3"
     assert r.m.set_clip_text(right, .FadeIn, "0") && r.m.song.crossfades().is_empty()
 }
+
+test "a clip that ends a hair before a line reads as ending there" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    for (end, text) in [(3.99998f64, "2.1.1 1.0.0"), (3.99, "1.4.4 0.3.3")] {
+        assert r.m.song.trim_end(id, end)
+        let .Some(c) = r.m.song.clip(id) else { assert false; return }
+        assert "${r.m.clip_text(c, .End)} ${r.m.clip_text(c, .Length)}" == text
+    }
+}

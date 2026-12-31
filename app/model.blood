@@ -179,6 +179,8 @@ pub struct Drag {
     pub moved: bool = false
     /// The clip was already selected.
     pub was_picked: bool = false
+    /// It began with the second click on a note clip, whose notes open if nothing is moved.
+    pub opens: bool = false
     /// The latest pointer event, and whether the pointer has been over the lanes.
     pub at: Touch
     pub entered: bool
