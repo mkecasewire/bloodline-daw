@@ -1,4 +1,4 @@
-// Follow the chords, and Canon: the plan of a clip, which plays and is exported, against the same keys played by hand.
+// Follow the chords, Canon and Ornaments: the plan of a clip, which plays and is exported, against the same keys played by hand.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -56,6 +56,7 @@ const LINE = [60, 62, 64, 67, 65, 61, null, null, null, 69, 71, 72].flatMap((key
 const CHORDS = [[0, 0, 0], [9, 1, 9], [5, 0, 9], [7, 8, 7]].map(([root, kind, bass], i) => ({ beat: 2 * i, length: 2, root, kind, bass }))
 
 const CANON = 214
+const ORNAMENTS = 216
 const RULES = {
   'the chord': [0, 40, 0, 0, 1],
   'its scale, and held notes stay': [1, 40, 0, 0, 0],
@@ -63,15 +64,17 @@ const RULES = {
   'played in C, with a bass': [0, 40, 50, 1, 1],
   'a canon of three voices, one of them upside down': [2, 2, 80, 0, 3, -9, 70, 1, 5, 14, 60, 0, 1, CANON],
   'a canon half as fast': [1, -7, 80, 2, 2, 0, 0, 0, 2, 0, 0, 0, 1, CANON],
+  'a trill in time with the song': [3, 0, 0, 0, 0, 1, 0.8, 36, 5, 100, 50, ORNAMENTS],
+  'a turn on long notes, free of the tempo': [1, 1, 2, 0, 1, 0.3, 0.8, 36, 0, 100, 0, ORNAMENTS],
 }
 
 for (const [name, rule] of Object.entries(RULES)) {
-  // The canon is the last number of its settings.
-  const canon = rule.at(-1) === CANON
-  const params = canon ? rule.slice(0, -1) : rule
-  const played = canon ? LINE : NOTES
+  // For the others than Follow the chords, the kind is the last number.
+  const other = [CANON, ORNAMENTS].includes(rule.at(-1))
+  const params = other ? rule.slice(0, -1) : rule
+  const played = other ? LINE : NOTES
   test(`${name}: a hand and a clip play the same`, () => {
-    const { plan, words } = songWith(canon ? CANON : 213, params, played)
+    const { plan, words } = songWith(other ? rule.at(-1) : 213, params, played)
     // The voices of a canon go on behind the clip, where the hand has pressed Stop.
     const want = planNotes(plan).filter(([start]) => start < seconds(LENGTH)).map(([start, stop, ...rest]) => [start, Math.min(stop, seconds(LENGTH)), ...rest])
     assert.ok(want.length > 3)

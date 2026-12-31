@@ -29,6 +29,7 @@ from top to bottom, and always before the effects on the sound.
 - **Hold** keeps notes after you let go. See below.
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 - **Canon** lets up to three voices follow what you play, as in a round. See below.
+- **Ornaments** adds trills, grace notes and turns to what you play. See below.
 
 ## Scale: stay in a scale
 
@@ -156,3 +157,21 @@ note of that chord. Clips in the launcher have no place in the song, so there on
 
 The voices end with **Stop**, and in the launcher with the end of their clip. In the arrangement they go on after the last clip until
 they are done.
+
+## Ornaments: trills, grace notes and turns
+
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Ornaments**. Hold a key and it trills. It works for clips, the
+launcher and what you play, and they all play the same notes. The clips keep only the notes you wrote.
+
+- **Ornament** is a **Grace note**, a **Turn**, a **Mordent**, a **Trill** or a **Roll** as on an Irish flute. A trill goes on until you
+  let go. The others end on your note, which stays as long as you hold the key.
+- The quick note lies above yours, or below it with **Neighbour below**. **Distance** is the next note **In the key** of the song, or a
+  number of half steps. Without a key of the song it is C major.
+- **On the beat** says what sounds the moment you press a key: **Your note**, **Its neighbour**, or what is usual for the ornament.
+- **Decorate** chooses the notes: every one, only **Long notes**, only **Hard notes**, or **With a switch key**, which adds ornaments to
+  the notes you play while you hold that key and makes no sound itself.
+- **Quick notes** are **Free** of the tempo, at the **Free speed** you like, or in time with the song. With **Slow start** a trill begins
+  slowly and gets faster.
+
+An ornament takes its time from its own note and never comes before it, because a key that you play live cannot sound before you
+press it. For the same reason the ornament of a long note begins only after you have held it for as long as **Long from** says.

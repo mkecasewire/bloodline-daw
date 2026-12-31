@@ -91,6 +91,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the track](app) See [Effects on notes](note-effects.md).
 - **Let a melody answer itself.** The new effect **Canon** has up to three voices follow what you play: higher, lower,
   upside down or half as fast. See [Effects on notes](note-effects.md).
+- **Play trills and grace notes without practice.** The new effect **Ornaments** adds them, and turns, mordents and rolls, to
+  what you play: on every note, on long or hard ones, or while you hold a key. See [Effects on notes](note-effects.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until
   you press their keys again, or adds a bass note to all you play. See [Effects on notes](note-effects.md).
 - **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or
