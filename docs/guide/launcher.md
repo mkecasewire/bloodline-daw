@@ -28,7 +28,7 @@ Search for **Large view for the stage** with **Ctrl+K**, or choose it under **Ro
 window with what a player has to know: the present part and the next one, the bars left, the chord now and next, the lyrics if
 there are some, the tempo and the beat. [Large view for the stage](app)
 
-- The parts come from the [names on the ruler](arrangement.md) and the chords from the chord track.
+- The parts come from the [names on the ruler](song-parts.md) and the chords from the chord track.
 - **Space** starts the song at the start marker. While it plays, **Space** goes on to the next part at once. The pad or pedal
   that you assigned in the set list does the same.
 - **Esc** goes back to the song, which plays on. Nothing else can be moved while the view is open, and the screen stays awake.
@@ -82,7 +82,7 @@ into the song takes its line along.
 
 ## Swing a cell
 
-Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](notes.md). A cell that plays goes on and
+Right-click a cell of notes and choose **Groove…**. The panel is the one for [note clips](groove.md). A cell that plays goes on and
 takes the change at once. While the panel is open you can start and stop cells, and a click on the name of another cell of
 notes takes its feel.
 

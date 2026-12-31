@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
-Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
+Bloodline’s [effects](effects.md) and [instruments](instruments.md) run in the browser. To use VST3
 plugins installed on your computer, run **Bloodline Companion** on it. There is a download for
 Windows only. It also runs on a Mac and on Linux if you build it yourself.
 
