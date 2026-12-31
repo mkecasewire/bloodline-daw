@@ -26,6 +26,7 @@ function mac(folder) {
   const page = Object.assign(new EventEmitter(), {
     isCrashed: () => false, send: (...words) => sent.push(words.join(' ')),
     setIgnoreMenuShortcuts: () => assert.fail('The menu must stay reachable'), executeJavaScript: async () => writing,
+    undo: () => log.push('undo in the field'), redo: () => log.push('redo in the field'),
   })
   const workArea = { x: 0, y: 25, width: 1440, height: 875 }
   const window = Object.assign(new EventEmitter(), {
@@ -87,6 +88,9 @@ test('the menu edits the song, or the text while somebody writes, and opens file
   m.write(true)
   await m.choose('Edit', 'Copy')
   assert.deepEqual([m.sent, m.log], [['menu Copy'], ['copy:']])
+  await m.choose('Edit', 'Undo')
+  await m.choose('Edit', 'Redo')
+  assert.deepEqual([m.sent, m.log], [['menu Copy'], ['copy:', 'undo in the field', 'redo in the field']])
   await m.choose('File', 'Open…')
   assert.deepEqual(m.opened, ['/Songs/One.bloodline'])
 })

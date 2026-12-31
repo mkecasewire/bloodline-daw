@@ -47,8 +47,11 @@ function behave({ app, Menu, dialog }, window, openFile) {
   // Every other key reaches the menu only after the page left it alone, which it does while somebody writes.
   async function edit(name, action) {
     const writing = !window.isFocused() || await page.executeJavaScript(WRITING).catch(() => true)
-    if (writing) Menu.sendActionToFirstResponder(action)
-    else command(name)
+    if (!writing) command(name)
+    // Chromium answers these two only when the page is told itself. A dialog of macOS, in front of the window, does answer.
+    else if (action === 'undo:' && window.isFocused()) page.undo()
+    else if (action === 'redo:' && window.isFocused()) page.redo()
+    else Menu.sendActionToFirstResponder(action)
   }
   async function choose() {
     const { filePaths } = await dialog.showOpenDialog(window, { properties: ['openFile', 'multiSelections'] })
