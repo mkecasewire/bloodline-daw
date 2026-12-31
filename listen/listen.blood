@@ -54,6 +54,8 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
         }
         .Notes(r) => {
             let ok = if job.stereo { r.stereo(left, right) } else { r.mono(left) }
+            if ok && job.kind == 1 { r.hear_pitch() }
+            if ok && job.kind == 2 { r.hear_drums() }
             job.source = .Notes(move r)
             ok
         }
