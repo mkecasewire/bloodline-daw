@@ -10,10 +10,17 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
   **Edit audio › Sound like this one…**. Read more in [Mixing](mixing.md).
+- **Give a pickup the sound of wood.** Add **Wooden body** under **Colour** to hear a guitar, a violin or another
+  hollow instrument. See [Mixing](mixing.md).
+
+- **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
+  key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
   Read more in [Files](files.md).
+- **Keep one star for each sound.** Open [My sounds…](app) and choose **Favourites** to see
+  sounds you starred there or in the finder. [Saving and sharing sounds](sound.md)
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
@@ -221,7 +228,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected
   device. The sustain pedal works there too. See [Instruments](instruments.md).
-- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5` and `.gp` files for a cover or for practice: every track gets an instrument,
+- **Start from a Guitar Pro song.** Open `.gp3`, `.gp4`, `.gp5`, `.gpx` and `.gp` files for a cover or for practice: every track gets an instrument,
   drums play the drum machine, and repeats are written out. [Import Guitar Pro…](app) Read more in [Files and formats](files.md).
 - **Open Audacity projects.** Tracks, clips with their hidden ends, volume envelopes and labels come in, from `.aup3` files and from
   older `.aup` projects with their folder. [Import Audacity project…](app) Read more in [Files and formats](files.md).

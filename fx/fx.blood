@@ -101,8 +101,10 @@ pub const SPECTRAL: u32 = catalog.SPECTRAL
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
+/// Resonances of an acoustic instrument and a cut for a whistle.
+pub const BODY: u32 = catalog.BODY
 /// Every kind, in menu order.
-pub const KINDS: [u32; 47] = catalog.EFFECTS
+pub const KINDS: [u32; 48] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -135,6 +137,7 @@ priv enum Unit {
     DeEsser(DeEsser)
     StereoTool(StereoTool)
     TransientShaper(TransientShaper)
+    WoodenBody(WoodenBody)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
     Room(Room)
@@ -196,6 +199,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.GATE => .Gate(new_gate(hz))
         catalog.DE_ESSER => .DeEsser(new_de_esser(hz))
         catalog.STEREO_TOOL => .StereoTool(new_stereo_tool(hz))
+        catalog.BODY => .WoodenBody(new_wooden_body(hz))
         catalog.TRANSIENT_SHAPER => .TransientShaper(new_transient_shaper(hz))
         catalog.GLITCH => {
             let .Some(u) = move glitch.Device.new(rate) else { return .None }
@@ -332,6 +336,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .StereoTool(u) => {
             stereo_tool_set(mut u, i, value, snap)
             d.unit = .StereoTool(move u)
+        }
+        .WoodenBody(u) => {
+            wooden_body_set(mut u, i, value, snap)
+            d.unit = .WoodenBody(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_set(mut u, i, value, snap)
@@ -643,6 +651,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             stereo_tool_process(mut u, mut left, mut right)
             d.unit = .StereoTool(move u)
         }
+        .WoodenBody(u) => {
+            wooden_body_process(mut u, mut left, mut right)
+            d.unit = .WoodenBody(move u)
+        }
         .TransientShaper(u) => {
             transient_shaper_process(mut u, mut left, mut right)
             d.unit = .TransientShaper(move u)
@@ -869,6 +881,10 @@ pub fn Device.reset(mut d: Device) {
         .StereoTool(u) => {
             stereo_tool_reset(mut u)
             d.unit = .StereoTool(move u)
+        }
+        .WoodenBody(u) => {
+            wooden_body_reset(mut u)
+            d.unit = .WoodenBody(move u)
         }
         .TransientShaper(u) => {
             transient_shaper_reset(mut u)

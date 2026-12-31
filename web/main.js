@@ -45,6 +45,7 @@ import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
 import { createGrooves } from './grooves.js'
+import { openKeyNames } from './key-names.js'
 import { savePack } from './loop-pack.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
@@ -235,6 +236,7 @@ const EFFECT = {
   keepSoundMarks: 237,
   hearChord: 245,
   groove: 279,
+  keyNames: 306,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,
@@ -990,7 +992,7 @@ clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('voice', new URL('./voice-worker.js', import.meta.url))
 clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
-clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
+clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url), true)
 let songPosition = 0
 // When it was there, on the audio clock.
 let songSeen = 0
@@ -1095,7 +1097,7 @@ const freezer = createFreezer({
   make: renderPart,
   prepareHardware: rows => chooseReturn(rows, {
     recorder, context: audio.context(), midiOut, delay: recorder?.opened() ? recordingDelay() : 0,
-    settings: inputSettings(), remember: rememberInput,
+    settings: inputSettings(), inputName, remember: rememberInput,
   }),
   ready: async () => {
     syncPlugins()
@@ -1910,6 +1912,7 @@ function perform(effect, argument) {
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
+    case EFFECT.keyNames: return openKeyNames(ui, download)
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.hearChord:
