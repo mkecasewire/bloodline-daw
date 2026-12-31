@@ -63,6 +63,23 @@ If you change the song, the result still belongs to the earlier mix.
 **Change settings** discards that result so you can start again.
 Save any version you want to keep before changing settings or leaving the page.
 
+## Compare with the file you sent yesterday
+
+Bloodline keeps the last three exports of the whole song in this browser, as small files. They do not go into the
+song or its backups. All songs together keep up to 200 MB, and then the oldest exports go first. **Preferences › Files ›
+Space…** counts them under **Kept for all songs**. An export of the loop, of parts or of single tracks is not kept.
+
+1. Choose **Finish and share › Reference songs…** in the project menu. Under **Earlier exports of this song**, click
+   the one to compare with, by its name and date.
+2. Press **Play**, then **Q** to go from the mix as it is now to the export and back. Both play from the same place in
+   the song. The louder one is turned down, within a few seconds of play, so that they are equally loud.
+3. Click **Blind test…** to find out which you like without knowing which it is. **Q** goes from A to B. Click the
+   better one five times. A and B are mixed up again each time, and only at the end you read which was which.
+   Five times the same is a clear answer. Three or four times can be chance.
+
+If you change the tempo or move the start of the song, the places no longer match. **Remove** deletes an export
+from the browser, not from your downloads.
+
 ## If the mix misses the goal
 
 A few loud hits can keep the whole mix below the goal. Turn those hits down

@@ -148,7 +148,7 @@ function createComparison(context, { before, after, report, rate }) {
  * Connects the "Match a song" panel to the host.
  * `send(state, values, text)` calls `app_match`.
  */
-export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references, store }) {
+export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references, store, exports }) {
   let job = null
   let result = null
   let comparison = null
@@ -183,7 +183,7 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
   }
 
   const library = createReferences({
-    pickFile, decode: decodeAudio, measure, monitor, position, show: references, match: useReference, store,
+    pickFile, decode: decodeAudio, measure, monitor, position, show: references, match: useReference, store, kept: exports,
   })
 
   async function chooseReference() {

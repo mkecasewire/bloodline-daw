@@ -188,6 +188,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Save my settings…", msg: .SettingsFile { bring: false } },
         Command { name: "Bring in settings…", msg: .SettingsFile { bring: true } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
+        Command { name: "Save a copy for somebody else…", msg: .GiveAway },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export in finer quality…", msg: .ExportAct { act: .Finer } },
@@ -554,6 +555,16 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Launcher: Reverse the notes of the cell", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 7 } } }, needs: .Launcher },
         Command { name: "Launcher: Notes of the cell twice as fast", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 4 } } }, needs: .Launcher },
         Command { name: "Launcher: Notes of the cell twice as slow", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 5 } } }, needs: .Launcher },
+        Command { name: "Launcher: Effect on the cell…", msg: .CellSound { tool: .Effect }, needs: .Launcher },
+        Command { name: "Launcher: Clean up the cell…", msg: .CellSound { tool: .Cleanup }, needs: .Launcher },
+        Command { name: "Launcher: Correct the pitch of the cell…", msg: .CellSound { tool: .Tune }, needs: .Launcher },
+        Command { name: "Launcher: Reverse the sound of the cell", msg: .CellSound { tool: .Edit { edit: .Reverse } }, needs: .Launcher },
+        Command { name: "Launcher: Normalise the cell…", msg: .CellSound { tool: .Edit { edit: .Normalise } }, needs: .Launcher },
+        Command { name: "Launcher: Remove silence at the ends of the cell", msg: .CellSound { tool: .Edit { edit: .Silence } }, needs: .Launcher },
+        Command { name: "Launcher: Make the cell mono", msg: .CellSound { tool: .Edit { edit: .Mono } }, needs: .Launcher },
+        Command { name: "Launcher: Swap left and right of the cell", msg: .CellSound { tool: .Edit { edit: .Swap } }, needs: .Launcher },
+        Command { name: "Launcher: Remove the offset of the cell", msg: .CellSound { tool: .Edit { edit: .Offset } }, needs: .Launcher },
+        Command { name: "Launcher: Turn the cell upside down…", msg: .CellSound { tool: .Invert }, needs: .Launcher },
         Command { name: "Fit the clips to the key of the song", msg: .Builtin { msg: .Fit { msg: .Clips { fit: true } } }, needs: .Clips, lanes: true },
         Command { name: "Give the clips their own key back", msg: .Builtin { msg: .Fit { msg: .Clips { fit: false } } }, needs: .Clips, lanes: true },
         Command { name: "Correct pitch…", msg: .Tune { edit: .Open }, needs: .AudioClips, lanes: true },
@@ -715,6 +726,12 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })
+    }
+    for i in 0..catalog.CHAIN_JOBS.len() {
+        let job: view catalog.ChainJob = catalog.CHAIN_JOBS[i]
+        let index = catalog.FIRST_JOB + i.to_u32()
+        let main = job.group == "Main"
+        all.push(Command { name: "Ready chain: ${job.name}", msg: .MySound { msg: .Ready { msg: .Job { index } } }, needs: if main { .Nothing } else { .Track }, track: !main, words: job.words.clone() })
     }
     for kind in catalog.NOTE_EFFECTS {
         all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true, words: catalog.search_words(kind) })
