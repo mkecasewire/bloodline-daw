@@ -58,3 +58,32 @@ test "an instrument waits for its recording" {
     warm_all(mut e)
     assert e.warmed[..] == [catalog.SAMPLER]
 }
+
+// One sampler that plays recording `id`.
+priv fn warm_sampler(words: Vec<f64>, id: f64) -> Vec<f64> {
+    let out = with_devices(words, [(9.0, 0.0, catalog.SAMPLER)])
+    out[settings_at(1) + catalog.params(catalog.SAMPLER).len()] = id
+    out
+}
+
+test "a short plan that waits plays the notes of the song on the side" {
+    let e = open()
+    for id in [4u32, 5] { add_steps(mut e, id, 512) }
+    let song = with_notes(plan([1.0], []), [note(0, 900, 60)])
+    song[13] = 1.0
+    assert e.set_plan(warm_sampler(song, 4.0)) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 128, 128)
+    assert e.set_plan(warm_sampler(controls([1.0], 1.0), 5.0)) == PLAN_OK
+    assert e.pending && !e.next.plan.whole && e.warm_step()
+    assert e.warmed[..] == [catalog.SAMPLER] && e.warming[0].notes[0].pitch == 60
+}
+
+test "an instrument on the side finds its recording after an earlier one is gone" {
+    let e = open()
+    for id in [4u32, 5] { add_steps(mut e, id, 512) }
+    assert e.set_plan(warm_sampler(with_notes(plan([1.0], []), [note(0, 900, 60)]), 5.0)) == PLAN_OK
+    assert e.warm_step() && e.warm_step() && !e.warming.is_empty()
+    assert e.drop_sample(4)
+    warm_all(mut e)
+    assert e.warmed[..] == [catalog.SAMPLER]
+}

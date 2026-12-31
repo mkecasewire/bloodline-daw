@@ -858,6 +858,7 @@ priv fn Engine.link(mut e: Engine) {
     if e.swap_left > 0 { e.old.link(e.samples, declick) }
     if e.pending { e.next.link(e.samples, declick) }
     for p in mut e.players { p.find_samples(e.samples) }
+    for w in mut e.warming { for p in mut w.players { p.find_samples(e.samples) } }
     e.link_grid()
 }
 

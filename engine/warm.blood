@@ -78,7 +78,9 @@ pub fn Engine.warm_step(mut e: Engine) -> bool {
         if d.instrument {
             let .Some(p) = move new_player(plan, row, e.kit, rate, e.samples, true) else { continue }
             if waits_for_recordings(p, e.samples) { continue }
-            w.notes = warm_notes(plan, d.owner)
+            // A short plan that waits has no notes. It gets those of the current one when it takes over.
+            let written: view Plan = if e.pending && e.next.plan.whole { e.next.plan } else { e.current.plan }
+            w.notes = warm_notes(written, d.owner)
             w.players.push(move p)
         } else {
             let .Some(device) = fx.Device.new(d.kind, rate) else { continue }
