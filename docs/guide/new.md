@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Undo still works the next day.** Close the page or open another song, come back, and take back what you did before. The newest
+  fifty steps stay with each song in this browser. [Undo steps…](app) Read more in [Saving and backups](storage.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their
   keys again, or adds a bass note to all you play. Read more in [Notes](notes.md).
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 3 or 4 on the arrangement. Chord names, repeats, words

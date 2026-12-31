@@ -263,6 +263,11 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - `session/steps.blood` names undo steps by comparing the song before and after, so no edit has to say what it is and nothing is
   kept for it. Names are made when shown: `next_step` for one, `steps` for all. A new field of the project falls under a general
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
+- `session/kept_steps.blood` writes the newest steps as JSON and reads them again: at most 50 and 5 MB, the nearest first, undo and redo in
+  turns. It has the types of the history down to `ProjectDelta`, the lists of notes and long settings that only they need, and the version of
+  saved songs, which must fit exactly. `load_steps` takes them only right after `load`. It takes each step on a copy of the song, asks of
+  the result what `load` asks of a file, and ends the list before the first step that fails or needs audio that is gone.
+  Settings that wait behind devices are in no saved song, so they are not in the steps either.
 - A new field on `Project` or `Track` needs a line in `ProjectDelta` or `TrackPatch`, or undo silently leaves it as is; a new
   sound-affecting field on `Clip` or `CellClip` needs a line in `same_clip_sound` or `same_cell_sound`, or the engine does not hear the change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
@@ -1323,6 +1328,8 @@ app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
 app_space(h, json: [u8]) -> bool                 fills the open panel Space; false if it was closed or the sums are damaged
+app_steps_save(h, out: [u8]) -> u32              the newest undo and redo steps for the song that app_save_apart writes now, 0 for none
+app_steps_load(h, json: [u8], there: [u32]) -> u32   gives the song just loaded its steps back, and how many; there: recordings with audio
 app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
@@ -1738,6 +1745,11 @@ its audio. Nothing in the app opens it: it is there for a repair.
   `app_save_apart` has their keys, and 1,000,000 added to its version, so that an app or an older page that finds it refuses it as
   newer and changes nothing. Only `web/store.js` sees such JSON: all it gives out is whole. A song without such settings is stored
   as `app_save` writes it.
+- The undo steps of a song lie under `steps`: `{ seal, json }`. They are written in a transaction of their own after the one with the
+  song, and the save does not wait for them. The seal is a hash of the stored song and the steps, so steps of another state, or damaged ones,
+  are never given out. Nothing else knows about them: files, copies and backups are without. A sample stays while the song lists it, and only
+  `Session.drop_sample` takes it out of that list, which knows the steps. When the disk is full, they go before the oldest version does.
+  While the app reads steps, `bloodline.steps-trying` in `localStorage` has the song. If the page breaks over them, the next one deletes them.
 - One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
   over a reload in `sessionStorage`.
 - A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio and has
@@ -1765,6 +1777,7 @@ What is deleted, and what never is:
 - Only links are taken away. `collect` then deletes audio in the same transaction, after reading the links of all songs, of
   their versions and of imports under way. A full disk or a closed page leaves everything as it was.
 - Unused files go through `Session.drop_sample`, which knows undo, redo, launcher cells, frozen tracks, instruments and kept mixes.
+  What only the kept undo steps of a song need is not counted as unused.
   Only the open song can do that.
 - Versions with a name stay, and so do variants of the song with all of their audio. Stretched audio goes only where all of the recording it was made from is stored with it. The open song
   keeps the stretched audio it plays; another one makes it again when it is opened.

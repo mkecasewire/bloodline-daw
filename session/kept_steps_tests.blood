@@ -12,7 +12,7 @@ priv fn kept_reopen(s: Session) -> (Session, u64) {
     (r, n)
 }
 
-priv fn kept_seconds(s: Session, from: str, to: str) -> u64 {
+priv fn kept_after_damage(s: Session, from: str, to: str) -> u64 {
     let json = s.save_steps(false)
     assert json.contains(from)
     let r = Session.new()
@@ -92,7 +92,27 @@ test "deleted notes and long settings of a deleted plugin come back after openin
     assert r.undo() && r.undo() && r.save() == whole && whole.contains(long)
     assert r.redo() && r.redo() && r.save() == bare
     // Without the text the plugin cannot come back, but the notes can.
-    assert kept_seconds(s, "\"$long\"", "\"QUJD\"") == 1
+    assert kept_after_damage(s, "\"$long\"", "\"QUJD\"") == 1
+}
+
+test "what had nothing before has nothing again after opening and undoing" {
+    let s = fixture()
+    s.add_clip(1, 1, 0.0)
+    let states: Vec<str> = [s.save()]
+    let edits: [fn(mut Session) -> bool; 7] = [
+        { mut x => x.set_song_key(.Some(SongKey { tonic: 2, scale: 0 })) }
+        { mut x => x.set_side(1, .Some(.A)) }
+        { mut x => x.set_crossfader(0.2) }
+        { mut x => x.set_video("Film", 1000.0, 0.0) }
+        { mut x => x.set_instrument(2, catalog.SYNTH).is_some() }
+        { mut x => x.set_layer(3, .Some(Layer { of: 2 })) }
+        { mut x => x.keep_mix("Loud").is_some() }
+    ]
+    for f in edits { assert f(mut s); states.push(s.save()) }
+    let (r, n) = kept_reopen(s)
+    assert n >= edits.len
+    for i in 0..edits.len { assert r.undo() && r.save() == states[edits.len - 1 - i] }
+    for i in 0..edits.len { assert r.redo() && r.save() == states[i + 1] }
 }
 
 test "damaged steps, those of another version or another song leave the song alone and never trap" {
@@ -101,14 +121,15 @@ test "damaged steps, those of another version or another song leave the song alo
     s.move_clips([clip], 4.0, 1)
     s.set_track_gain(2, 0.5)
     let json = s.save_steps(false)
-    assert kept_seconds(s, "\"version\":$VERSION", "\"version\":${VERSION - 1}") == 0
-    assert kept_seconds(s, "\"version\":$VERSION", "\"version\":${VERSION + 1}") == 0
-    assert kept_seconds(s, "\"undos\":[", "\"undos\":[7,") == 0
+    assert kept_after_damage(s, "\"version\":$VERSION", "\"version\":${VERSION - 1}") == 0
+    assert kept_after_damage(s, "\"version\":$VERSION", "\"version\":${VERSION + 1}") == 0
+    assert kept_after_damage(s, "\"undos\":[", "\"undos\":[7,") == 0
+    for name in ["", "é"] { assert kept_after_damage(s, "\"name\":\"Move", "\"name\":\"${name}\",\"was\":\"Move") == 1 }
     // The second step has the clip where it was before.
-    for to in ["\"at\":1", "\"at\":18446744073709551615"] { assert kept_seconds(s, "\"at\":0", to) == 1 }
-    assert kept_seconds(s, "\"start\":0.0", "\"start\":-1.0") == 1
-    assert kept_seconds(s, "\"sample\":1", "\"sample\":77") == 1
-    assert kept_seconds(s, "\"start\":0,\"len\":1", "\"start\":1,\"len\":18446744073709551615") == 2
+    for to in ["\"at\":1", "\"at\":18446744073709551615"] { assert kept_after_damage(s, "\"at\":0", to) == 1 }
+    assert kept_after_damage(s, "\"start\":0.0", "\"start\":-1.0") == 1
+    assert kept_after_damage(s, "\"sample\":1", "\"sample\":77") == 1
+    assert kept_after_damage(s, "\"start\":0,\"len\":1", "\"start\":1,\"len\":18446744073709551615") == 2
     let r = Session.new()
     r.load(std.bytes.of_str(s.save()))?
     for n in 0..json.len() { assert r.load_steps(std.bytes.of_str(json)[0..n], [1]) == 0 }
