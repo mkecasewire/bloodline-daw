@@ -95,6 +95,7 @@ priv fn slider_of(p: Project, id: Control) -> Option<catalog.Slider> {
 // Of a control that is there. What is not a device is a level or a pan.
 priv fn slider_in(devices: [Device], target: u32, param: u32) -> catalog.Slider {
     if target == 0 && param == PAN { return catalog.PAN_SLIDER }
+    if target == 0 && param == CROSSFADER { return catalog.Slider { min: 0.0, max: 1.0, whole: false, log: false } }
     for d in devices {
         if d.id != target { continue }
         if catalog.param(d.kind, param) is .Some(x) { return x.slider() }
@@ -405,10 +406,11 @@ priv fn macros_fit(p: Project) -> bool {
         let more: u64 = 0
         for l in p.main_lanes { more += straight_count(l.points) - l.points.len() }
         for t in p.tracks { for l in t.lanes { more += straight_count(l.points) - l.points.len() } }
+        more += fade_points(p)
         return more == 0 || point_count(p) + more <= MAX_POINTS
     }
     let x = without_macros(p)
-    lane_count(x) <= MAX_LANES && point_count(x) <= MAX_POINTS
+    lane_count(x) <= MAX_LANES && point_count(x) + fade_points(p) <= MAX_POINTS
 }
 
 // Whether two tracks with the same lanes also have the same ones made by macros.

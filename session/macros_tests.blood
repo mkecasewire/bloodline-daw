@@ -236,3 +236,14 @@ test "a moving macro of the main volume can be turned down" {
     assert param == same && xs[0] == less[0] && xs.len() == less.len()
     for i in 1..xs.len() { assert std.f64.abs(less[i].1 - xs[i].1 * 0.5) < 0.000001 }
 }
+
+test "a moving macro of the crossfader repeats in the lane of a track on a side" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    let of = s.move_by(crossfader(), .None, .None) ?? crossfader()
+    assert s.set_side(track, .Some(.A)) && s.set_bpm(120.0) && s.set_motion(of, Motion { param: 0, shape: 4, beats: 4.0, depth: 0.5 })
+    let (param, xs) = only_lane(s)
+    assert param == 4294967299.0 && xs[0] == (0.0, 2.0)
+    // On B, so silent, for the first second, then on A.
+    assert xs[1].1 == 0.0 && xs[xs.len() - 2].1 == 1.0
+}

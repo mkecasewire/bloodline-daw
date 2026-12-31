@@ -49,6 +49,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.GATE => 10
         catalog.DUCKER => 10
         catalog.FILTER => 9
+        catalog.BUS_GLUE => 8
         catalog.VOWEL => 9
         catalog.MULTIBAND => 9
         catalog.DELAY => 8

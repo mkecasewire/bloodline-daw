@@ -1,0 +1,418 @@
+/// Showing only some of the tracks: by part of a name, by what they do now, or a choice kept under a name. The tracks left
+/// out play on. What would delete something on them asks first, and what selects leaves them out.
+namespace app;
+
+/// The height of the line above the first track.
+pub const VIEWS_H: f64 = 26.0
+/// Kept choices of a song, each with a key.
+const MOST_VIEWS: u64 = 8
+const MOST_NAME: u64 = 100
+// Asks the host to keep the choices of this song.
+const KEEP_VIEWS: u32 = 251
+priv const VIEWS_W: f64 = 236.0
+
+/// Which tracks to show.
+@derive(Copy, Eq)
+pub enum ViewRule { Playing, Selected, Recordings, Notes, Armed, Muted }
+
+const VIEW_RULES: [(ViewRule, str); 6] = [
+    (.Playing, "Playing now"), (.Selected, "Selected"), (.Recordings, "With recordings"), (.Notes, "With notes")
+    (.Armed, "Armed"), (.Muted, "Muted or solo")
+]
+
+/// A choice kept under a name, with the ids of its tracks.
+@derive(Eq, std.Json)
+pub struct KeptView {
+    pub name: str
+    pub tracks: Vec<u32>
+}
+
+/// What waits for an answer, because it reaches tracks that are out of sight.
+@derive(Copy)
+pub enum HiddenToo { Time { edit: session.Ripple }, Tracks }
+
+/// Which tracks are left out. It belongs to the page: not in the saved file and no undo step.
+pub struct TrackViews {
+    /// The line shows even while no track is hidden.
+    pub open: bool = false
+    /// Hidden tracks rather than shown ones, so that a new track is always in sight.
+    hidden: Map<u32, bool> = Map.new()
+    pub kept: Vec<KeptView> = []
+    pub field: ui.TextField = ui.TextField {}
+    pub name: ui.TextField = ui.TextField {}
+    /// What the choice is called, or why nothing was chosen.
+    pub now: str = ""
+    pub miss: str = ""
+    /// The mixer shows all tracks nevertheless.
+    pub whole_desk: bool = false
+    pub asking: Option<HiddenToo> = .None
+    // How far the tracks were scrolled before some were hidden.
+    top: f64 = 0.0
+}
+
+pub enum ViewsMsg {
+    /// Shows or hides the line.
+    Toggle
+    Type { change: ui.FieldChange }
+    Choose { rule: ViewRule }
+    All
+    /// Opens the panel at the name for a new kept choice.
+    Naming
+    Name { change: ui.FieldChange }
+    Keep
+    Go { at: u64 }
+    Drop { at: u64 }
+    /// Lets the mixer show all tracks, or the same as the arrangement.
+    Desk
+    /// Does what `asking` holds.
+    Sure
+}
+
+/// Whether a track is left out.
+pub fn Model.hides(m: Model, id: u32) -> bool { !m.views.hidden.is_empty() && m.views.hidden.contains(id) }
+
+/// How many tracks are left out.
+pub fn Model.hidden_count(m: Model) -> u64 { m.views.hidden.len() }
+
+/// The height of the line.
+pub fn Model.views_h(m: Model) -> f64 { if m.views.open || !m.views.hidden.is_empty() { VIEWS_H } else { 0.0 } }
+
+/// Handles a message of the line and its panel.
+pub fn Model.on_views(mut m: Model, move msg: ViewsMsg, mut cmds: ui.Cmds<Msg>) {
+    let panel = ui.Id.root().child("root").child("menu").child("place").child("box")
+    m.notice = ""
+    match move msg {
+        .Toggle => {
+            m.menu = .None
+            if m.views.open || m.hidden_count() > 0 { m.show_all_tracks(); m.views.open = false; return }
+            m.show_lanes()
+            m.views.open = true
+            if !m.reduced() { cmds.focus(ui.Id.root().child("root").child("page").child("middle").child("heads").child("views").child("line").child("field").child("text")) }
+        }
+        .Type { change } => {
+            let _ = m.views.field.apply_change(change)
+            let text = m.views.field.value.trim()
+            if text.is_empty() { m.show_all_tracks(); return }
+            let ids = m.with_members(m.named_tracks(text))
+            m.show_only(ids, "“$text”", "No track has “$text” in its name.")
+        }
+        .Choose { rule } => {
+            m.menu = .None
+            m.views.field = ui.TextField {}
+            let ids = m.tracks_by(rule)
+            let name = rule_name(rule)
+            m.show_only(ids, name, match rule {
+                .Playing => "No track plays anything at the playhead."
+                .Selected => "Select tracks, clips or time first."
+                .Recordings => "No track has recordings."
+                .Notes => "No track has notes."
+                .Armed => "No track is armed."
+                .Muted => "No track is muted or solo."
+            })
+            if !m.views.miss.is_empty() { m.notice = m.views.miss.clone() }
+        }
+        .All => { m.menu = .None; m.views.field = ui.TextField {}; m.show_all_tracks() }
+        .Naming => {
+            if m.hidden_count() == 0 { m.menu = .None; m.notice = "Choose which tracks to show first."; return }
+            m.menu = .TrackViews
+            m.views.name.set(m.views.now.replace("“", "").replace("”", ""))
+            m.views.name.select_all()
+            cmds.focus(panel.child("views").child("keep").child("name"))
+        }
+        .Name { change } => { let _ = m.views.name.apply_change(change) }
+        .Keep => m.keep_view()
+        .Go { at } => {
+            m.menu = .None
+            if at >= m.views.kept.len() { m.notice = "There is no kept view ${at + 1} in this song yet."; return }
+            let v = m.views.kept[at].clone()
+            m.views.field = ui.TextField {}
+            m.show_only(v.tracks, v.name, "The tracks of ${v.name} are gone.")
+            if !m.views.miss.is_empty() { m.notice = m.views.miss.clone() }
+        }
+        .Drop { at } => if at < m.views.kept.len() {
+            let _ = m.views.kept.remove(at) catch { std.NotFound { .. } => return }
+            m.ask(KEEP_VIEWS, 0.0)
+        }
+        .Desk => { m.menu = .None; m.views.whole_desk = !m.views.whole_desk; m.drop_unseen(); m.reveal_strip() }
+        .Sure => {
+            let held = std.mem.replace(mut m.views.asking, .None)
+            m.menu = .None
+            match move held {
+                .Some(.Time { edit }) => ripple_time(mut m, edit)
+                .Some(.Tracks) => { let all = m.chosen_tracks(); m.delete_tracks(all) }
+                .None => ()
+            }
+        }
+    }
+}
+
+priv fn rule_name(rule: ViewRule) -> str {
+    for (r, name) in VIEW_RULES { if r == rule { return name.clone() } }
+    ""
+}
+
+fn Model.named_tracks(m: Model, text: str) -> Vec<u32> {
+    let low = std.text.lower(text)
+    [t.id for t in m.song.project().tracks if std.text.lower(t.name).contains(low)]
+}
+
+/// These tracks and all that is in the groups among them.
+fn Model.with_members(m: Model, ids: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    // A group stands before its members.
+    for t in m.song.project().tracks { if ids.contains(t.id) || t.group != 0 && out.contains(t.group) { out.push(t.id) } }
+    out
+}
+
+priv fn Model.tracks_by(m: Model, rule: ViewRule) -> Vec<u32> {
+    let p = m.song.project()
+    match rule {
+        .Playing => {
+            let at = m.playhead()
+            let busy = [c.track for c in p.clips if c.start <= at && at < c.end(p.bpm)]
+            for x in m.launch.playing { if x.now > 0.0 { busy.push(x.track.to_u32()) } }
+            [t.id for t in p.tracks if p.audible(t) && busy.contains(t.id)]
+        }
+        .Selected => {
+            let ids = m.chosen_tracks()
+            if m.range is .Some(r) { for id in r.tracks { ids.push(id) } }
+            for c in p.clips { if m.is_picked(c.id) { ids.push(c.track) } }
+            m.with_members(ids)
+        }
+        .Recordings | .Notes => {
+            let noted = rule is .Notes
+            let ids = [c.track for c in p.clips if m.has_notes(c) == noted]
+            for c in p.cells { if c.clip is .Some(x) && m.song.clip_notes(x.id).is_some() == noted { ids.push(c.track) } }
+            [t.id for t in p.tracks if ids.contains(t.id)]
+        }
+        .Armed => [t.id for t in p.tracks if m.is_armed(t.id)]
+        .Muted => [t.id for t in p.tracks if t.mute || t.solo]
+    }
+}
+
+/// Hides all other tracks. With none of these in the song everything stays in sight, and the line says `none`.
+fn Model.show_only(mut m: Model, ids: Vec<u32>, name: str, none: str) {
+    let tracks = [t.id for t in m.song.project().tracks]
+    if !tracks.any({ id => ids.contains(id) }) {
+        m.show_all_tracks()
+        m.views.open = true
+        m.views.miss = none.clone()
+        return
+    }
+    if m.hidden_count() == 0 { m.views.top = m.top }
+    m.views.miss = ""
+    m.views.now = name.clone()
+    m.views.hidden = Map.new()
+    for id in tracks { if !ids.contains(id) { m.views.hidden.insert(id, true) } }
+    // Nothing out of sight stays selected. Clips go first, because those that an edit puts on a hidden track bring it back.
+    let picked = [id for id in m.picked if m.song.clip(id) is .Some(c) && !m.hides(c.track)]
+    m.picked = picked
+    m.drop_unseen()
+    m.top = 0.0
+    m.desk_first = 0
+    m.clamp_view()
+    m.say(m.views_text())
+}
+
+/// Brings all tracks back.
+pub fn Model.show_all_tracks(mut m: Model) {
+    let had = m.hidden_count() > 0
+    m.views.hidden = Map.new()
+    m.views.now = ""
+    m.views.miss = ""
+    m.views.whole_desk = false
+    if !had { return }
+    // The line stays: whoever typed goes on typing.
+    m.views.open = true
+    m.top = m.views.top
+    m.clamp_view()
+    if m.track is .Some(id) { m.show_track(id) }
+    m.say("All tracks are shown")
+}
+
+/// Brings one track back, for what goes to it.
+pub fn Model.unhide(mut m: Model, id: u32) { if m.hides(id) { let _ = m.views.hidden.remove(id) } }
+
+/// Forgets deleted tracks, brings back those on which an edit put the selected clips, and takes other hidden ones out of the selection.
+pub fn Model.drop_unseen(mut m: Model) {
+    if m.views.hidden.is_empty() || m.drag.is_some() { return }
+    let live: Map<u32, bool> = Map.new()
+    for t in m.song.project().tracks { if m.hides(t.id) { live.insert(t.id, true) } }
+    m.views.hidden = live
+    for id in m.picked.clone() { if m.song.clip(id) is .Some(c) { let track = c.track; m.unhide(track) } }
+    // There all tracks are in sight.
+    if m.launch.open || m.mixer && m.views.whole_desk { return }
+    if m.range is .Some(r) {
+        let tracks = [id for id in r.tracks if !m.hides(id)]
+        m.range = if tracks.is_empty() { .None } else { .Some(Range { from: r.from, to: r.to, tracks }) }
+    }
+    let chosen = [id for id in m.tracks_picked if !m.hides(id)]
+    m.tracks_picked = chosen
+    if m.track is .Some(id) && m.hides(id) {
+        m.track = if m.on_track && !m.tracks_picked.is_empty() { .Some(m.tracks_picked[0]) } else { .None }
+        m.on_track = m.track.is_some()
+    }
+}
+
+/// The place of the next track in sight above or below a place in the song.
+pub fn Model.row_beside(m: Model, row: u64, down: bool) -> Option<u64> {
+    let tracks = m.song.project().tracks.view_of()
+    let at = row.to_i64()
+    while true {
+        at += if down { 1 } else { -1 }
+        if at < 0 || at >= tracks.len().to_i64() { return .None }
+        if !m.hides(tracks[at.to_u64()].id) { return .Some(at.to_u64()) }
+    }
+    .None
+}
+
+/// How many places up or down the selected clips move, so that the last one stays on a track in sight.
+pub fn Model.rows_beside(m: Model, direction: ui.KeyIn) -> i64 {
+    if !(direction is .Up | .Down) { return 0 }
+    let down = direction is .Down
+    let step: i64 = if down { 1 } else { -1 }
+    let .Some(c) = m.song.clip(m.picked[m.picked.len() - 1]) else { return step }
+    let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
+    if m.row_beside(row, down) is .Some(to) { to.to_i64() - row.to_i64() } else { step }
+}
+
+/// How many hidden tracks are in these groups, or are these.
+pub fn Model.hidden_in(m: Model, ids: Vec<u32>) -> u64 { m.with_members(ids).count({ id => m.hides(id) }) }
+
+/// Asks before an edit reaches hidden tracks. False if there are none and it can go on.
+pub fn Model.asks_first(mut m: Model, move what: HiddenToo) -> bool {
+    if (if what is .Tracks { m.hidden_in(m.chosen_tracks()) } else { m.hidden_count() }) == 0 { return false }
+    m.views.asking = .Some(move what)
+    m.menu = .HiddenToo
+    true
+}
+
+fn Model.keep_view(mut m: Model) {
+    let name = m.views.name.value.trim()
+    if m.hidden_count() == 0 { m.notice = "Choose which tracks to show first."; return }
+    if name.is_empty() || name.len() > MOST_NAME { m.notice = "Give the view a short name."; return }
+    let made = KeptView { name: name.clone(), tracks: [t.id for t in m.song.project().tracks if !m.hides(t.id)] }
+    let at = m.views.kept.find_index({ x => x.name == name })
+    if at.is_none() && m.views.kept.len() >= MOST_VIEWS { m.notice = "A song keeps up to $MOST_VIEWS views. Take one away first."; return }
+    if at is .Some(i) { m.views.kept[i] = made } else { m.views.kept.push(made) }
+    m.views.now = name.clone()
+    m.menu = .None
+    let i = m.views.kept.find_index({ x => x.name == name }) ?? 0
+    m.notice = "Kept “$name”. ${m.view_key(i)} shows it."
+    m.ask(KEEP_VIEWS, 0.0)
+}
+
+priv fn Model.view_key(m: Model, at: u64) -> str { m.key_or("Alt+${at + 1}", "Choose") }
+
+/// How many tracks are hidden, in words.
+pub fn Model.views_text(m: Model) -> str {
+    let (n, all) = (m.hidden_count(), m.song.project().tracks.len())
+    "${m.views.now}: $n of $all tracks ${if n == 1 { "is" } else { "are" }} hidden and still ${if n == 1 { "plays" } else { "play" }}."
+}
+
+/// The line over the lanes.
+pub fn draw_views(mut v: ui.View<Msg>, m: Model) {
+    if m.views_h() == 0.0 { return }
+    let some = m.hidden_count() > 0
+    let bg = fill(mut v, if some { ROW_PICKED } else { MAIN })
+    let w = m.timeline_w()
+    v.stack("views", ui.Box { h: px(VIEWS_H), style: bg }) { mut v =>
+        block(mut v, 0.0, VIEWS_H - 1.0, w, 1.0, rgb(RULE))
+        let left = if some && !m.reduced() { 114.0 } else { 10.0 }
+        let text = if some { m.views_text() } else if !m.views.miss.is_empty() { m.views.miss.clone() } else { "Type part of a track's name on the right, or press Choose." }
+        write(mut v, text, left, 5.0, w - left - 6.0, 15.0, TEXT, ui.Font.sized(11.0, if some { ui.FACE_SEMIBOLD } else { 0 }))
+        if some && !m.reduced() { placed(mut v, "back", 8.0, 3.0) { mut v => button(mut v, "all", "Show all tracks", .Plain, 98.0, 19.0, false, Msg.Views { msg: .All }) } }
+    }
+}
+
+/// The same line over the track heads, with the field.
+pub fn draw_views_head(mut v: ui.View<Msg>, m: Model) {
+    if m.views_h() == 0.0 { return }
+    let bg = fill(mut v, if m.hidden_count() > 0 { ROW_PICKED } else { MAIN })
+    v.stack("views", ui.Box { h: px(VIEWS_H), style: bg }) { mut v =>
+        block(mut v, 0.0, VIEWS_H - 1.0, m.heads_w(), 1.0, rgb(RULE))
+        v.row("line", ui.Box { w: .Fill, h: px(VIEWS_H - 1.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 11.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+            if !m.reduced() { v.stack("field", ui.Box { w: .Fill, h: px(20.0) }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(5.0, 0.0) })
+                v.text_field("text", "Show tracks by name", m.views.field, ui.FieldSpec { h: px(20.0), style, font: .Some(ui.Font.sized(11.0, 0)) }, |move change| Msg.Views { msg: .Type { change } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Views { msg: .Toggle })
+                if m.views.field.value.is_empty() { v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, "Name", 6.0, 3.0, 40.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                } }
+            } }
+            button(mut v, "choose", "Choose", .Plain, 52.0, 20.0, false, Msg.Open { menu: .TrackViews })
+            v.describe(0, "Shows tracks by what they do now, or a kept view")
+            if m.hidden_count() > 0 { button(mut v, "all", "All", .On, 34.0, 20.0, false, Msg.Views { msg: .All }) } else { button(mut v, "close", "Hide", .Plain, 34.0, 20.0, false, Msg.Views { msg: .Toggle }) }
+        }
+    }
+}
+
+/// The panel with the choices and the kept views.
+pub fn draw_views_menu(mut v: ui.View<Msg>, m: Model) {
+    let n = m.views.kept.len()
+    let some = m.hidden_count() > 0
+    let h = 7.0 * ITEM_H + n.to_f64() * ITEM_H + if some { 36.0 } else { 26.0 }
+    panel(mut v, m, m.w - VIEWS_W - 2.0, m.lanes_y(), VIEWS_W, h) { mut v => v.col("views", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        item(mut v, "all", "All tracks", VIEWS_W, !some, Msg.Views { msg: .All })
+        for (rule, name) in VIEW_RULES { item(mut v, name, name, VIEWS_W, some && m.views.now == name, Msg.Views { msg: .Choose { rule } }) }
+        for at in 0..n { v.row_at("kept", at, ui.Box { h: px(ITEM_H) }) { mut v =>
+            let name = m.views.kept[at].name
+            let wide = VIEWS_W - 26.0
+            v.stack("line", ui.Box { w: px(wide), h: px(ITEM_H) }) { mut v =>
+                let on = some && m.views.now == name
+                item(mut v, "go", name, wide - 44.0, on, Msg.Views { msg: .Go { at } })
+                right_text(mut v, m.key_or("Alt+${at + 1}", ""), false)
+            }
+            letter_button(mut v, "drop", "Take away the view $name", "×", .Plain, 20.0, 20.0, Msg.Views { msg: .Drop { at } })
+        } }
+        v.row("keep", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            if !some { line(mut v, "how", "Hide some tracks to keep a view.", 11.0, 0, DIM_TEXT); return }
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            v.text_field("name", "Name of the view", m.views.name, ui.FieldSpec { w: px(150.0), h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }, |move change| Msg.Views { msg: .Name { change } })
+            v.on_key(.Enter, ui.Mods {}, Msg.Views { msg: .Keep })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            button(mut v, "yes", "Keep", .On, 60.0, 24.0, false, Msg.Views { msg: .Keep })
+        }
+    } }
+}
+
+/// The question before an edit that reaches hidden tracks.
+pub fn draw_hidden_too(mut v: ui.View<Msg>, m: Model) {
+    let tracks = m.views.asking is .Some(.Tracks)
+    let n = if tracks { m.hidden_in(m.chosen_tracks()) } else { m.hidden_count() }
+    let many = if n == 1 { "1 hidden track" } else { "$n hidden tracks" }
+    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", if tracks { "Delete $many too?" } else { "Change $many too?" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", if tracks { "They are in the groups that you selected." } else { "This moves the music of every track in the song." }, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", if tracks { "Delete all" } else { "Change all" }, .On, 90.0, 26.0, false, Msg.Views { msg: .Sure })
+            }
+        }
+    }
+}
+
+/// Writes the kept views of the song as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_track_views")
+pub fn app_track_views(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(std.json.encode(s.model.views.kept), mut out)
+}
+
+/// Takes the kept views of the song that `app_track_views` wrote. False, and no change, if they are not that.
+@export("app_use_track_views")
+pub fn app_use_track_views(handle: u64, json: [u8]) -> bool {
+    if json.len() > 1000000 { return false }
+    let all = std.json.decode_bytes<Vec<KeptView>>(json) catch { std.json.Bad { .. } => return false }
+    if all.len() > MOST_VIEWS || all.any({ x => x.name.trim().is_empty() || x.name.len() > MOST_NAME || x.tracks.len() > session.MAX_TRACKS }) { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.views.kept = all
+    s.model.stale = true
+    true
+}

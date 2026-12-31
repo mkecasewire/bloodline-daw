@@ -87,7 +87,7 @@ pub fn Session.add_layer(mut s: Session, track: u32, name: str) -> Option<u32> {
     // Below the layers that are there.
     for i in at + 1..s.p.tracks.len() { if s.p.tracks[i].group == group && s.p.tracks[i].layer is .Some(l) && l.of == track { at = i } }
     let id = new_id(mut s.p)
-    let made = Track { name: clean, colour: t.colour, group, layer: .Some(Layer { of: track }), ..plain_track(id, TRACK, []) }
+    let made = Track { name: clean, colour: t.colour, group, side: t.side, layer: .Some(Layer { of: track }), ..plain_track(id, TRACK, []) }
     s.p.tracks.insert(at + 1, move made) catch { NotFound { .. } => return .None }
     if finish(mut s, move before) { .Some(id) } else { .None }
 }

@@ -188,6 +188,7 @@ priv fn Player.press(mut p: Player, n: Note, round: u64, curves: Curves, now: u6
     let key = n.pitch.to_u64()
     let strength = notes.strength_in(n.odds, n.velocity.to_f64(), round)
     let _ = p.instrument.touch_on(n.pitch, strength, false, curves.finger(n.own, now - n.start))
+    if p.kind == catalog.TRANSITIONS { p.instrument.transition_span(n.pitch, n.start, now, n.end) }
     p.own[key] = n.own
     p.began[key] = n.start
     if n.own != 0 { p.bent = true }
@@ -292,6 +293,7 @@ priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u6
             let n = xs[row]
             if p.ends[key] > 0 {
                 p.ends[key] = n.end
+                if p.kind == catalog.TRANSITIONS { p.instrument.transition_span(n.pitch, n.start, now, n.end) }
                 if n.own != 0 || p.own[key] != 0 { let _ = p.instrument.touch(n.pitch, false, curves.finger(n.own, now - n.start)) }
                 p.own[key] = n.own
                 p.began[key] = n.start
@@ -396,6 +398,10 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     let turned = e.take_turned(i)
     if turned { e.players[slot].compare([], 0, false, 0, 0, Curves { rows: [], points: [], unit: 1.0 }) }
     let (xs, pos, round) = notes_now(e.current, e.grid, i, e.pos, e.round)
+    if e.players[slot].kind == catalog.TRANSITIONS {
+        let end = if e.on_song(i) && e.grid.launcher.tempo() == 0.0 { e.current.plan.loop_end } else { 0 }
+        e.players[slot].instrument.transition_loop(end)
+    }
     // A cell begins at its beginning and runs on while the song goes round, so it has nothing to catch up with.
     let landed = (e.landed || turned) && e.on_song(i)
     if e.moved || landed || woke {

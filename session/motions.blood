@@ -48,8 +48,8 @@ fn Motion.is_whole(m: Motion) -> bool {
         && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0) && !(m.notes && m.shape == catalog.FOLLOW)
 }
 
-/// Whether a control can have a motion. The effects on notes work on whole notes, so theirs cannot.
-pub fn Session.can_swing(s: Session, id: Control) -> bool { !on_notes(s.p, id) && !on_hardware(s.p, id) }
+/// Whether a control can have a motion. The effects on notes work on whole notes, so theirs cannot, and neither can the crossfader.
+pub fn Session.can_swing(s: Session, id: Control) -> bool { !id.is_crossfader() && !on_notes(s.p, id) && !on_hardware(s.p, id) }
 
 /// The motion of a control. `.None` if it has none.
 pub fn Session.motion(s: Session, id: Control) -> Option<view Motion> {
@@ -156,7 +156,7 @@ priv fn check_motions(p: Project) fails { LoadError } {
         for i in 0..all.len() {
             let x: view Motion = all[i]
             let id = Control { param: x.param, ..of }
-            let invalid = if id.is_macro() { find_macro(p, id).is_none() || x.shape == catalog.FOLLOW } else { slider_of(p, id).is_none() }
+            let invalid = if id.is_macro() { find_macro(p, id).is_none() || x.shape == catalog.FOLLOW } else { slider_of(p, id).is_none() || id.is_crossfader() }
             if invalid || on_notes(p, of) || on_hardware(p, of) || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
             if i > 0 && x.param <= all[i - 1].param { single = false }
         }

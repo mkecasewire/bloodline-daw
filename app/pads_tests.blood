@@ -92,3 +92,21 @@ test "number keys launch rows while the launcher is open, but not while somebody
     r.key(0, 49.0)
     assert launches(mut r) == ""
 }
+
+test "a pad frame moves to the clicked cell and tells the box its colour" {
+    let r = performer()
+    assert r.m.set_controllers(1, "IBox\nD\nP0 0")
+    assert r.m.song.set_track_colour(track_id(r, 0), 11)
+    let (x, y) = body(1.0, 0.0)
+    r.click(0, x, y)
+    assert r.m.launch.pad_row == 1 && r.m.launch.pad_col == 0
+    assert lamps(r) == "G\t0\t11" && r.m.control_snapshot().contains("\nC\tb-")
+    assert pad(mut r, 6, 0, 0.0) && r.m.launch.pad_row == 0
+}
+
+test "a pad frame shows a recording even before the cell has a clip" {
+    let r = armed_grid()
+    r.m.record_cell(0)
+    assert lamps(r).starts_with("G\t0\t2")
+    assert r.m.cell_began(false) && lamps(r).starts_with("G\t0\t4")
+}

@@ -142,6 +142,7 @@ pub fn draw_macros(mut v: ui.View<Msg>, m: Model, track: u32) {
                     value_button(mut v, "show", "What ${x.name} moves", x.name, .Bare, w, 18.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), Msg.Macro { msg: .Show { of } })
                 }
             }
+            draw_knob(mut v, m, of, w + 4.0, 4.0)
             placed(mut v, "slider", 6.0, 21.0) { mut v => slider(mut v, m, "value", x.name, .Macro { track, slot: x.slot }, w - 6.0) }
         } }
     }
