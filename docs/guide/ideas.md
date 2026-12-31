@@ -27,6 +27,22 @@ With **Notes** under **Add as**, each part is a note clip on a track with an ins
 You can change its [notes](notes.md) and its [sound](instruments.md). With **Audio**, each
 part is a recording that you can cut, repeat and mix.
 
+## Drag in a phrase
+
+The **Sounds** list on the left also has over 120 short phrases as notes: chords, bass lines, arpeggios, melodies and drums of
+two to eight bars.
+
+1. Open **Sounds** and click a heading such as **Phrases: chords**, or type a mood into the search: calm, happy, sad, dark,
+   driving or funky.
+2. Select the track whose sound you want to hear. Click a phrase, then click **Play preview**. It repeats at the tempo of the
+   song. With **Auto** on, every phrase plays when you click it. If the track cannot play it, you hear a sound that fits.
+3. Drag the phrase to a track, below the tracks for a new one, or to a cell of the [launcher](launcher.md). A double click adds
+   it at the start marker. A track without an instrument gets one.
+
+Phrases follow the key of the song. If it has none, Bloodline asks for it when you add the first one; close the question to
+use C. You can choose another key with **Key…** below the list. All phrases are in 4/4. Once added, a phrase is a clip like
+any other, and you can change its [notes](notes.md).
+
 ## Let a drummer play the whole song
 
 Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](arrangement.md) of your song:

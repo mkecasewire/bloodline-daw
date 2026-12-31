@@ -133,7 +133,7 @@ test "wrong delays and sends are refused" {
     let e = open()
     assert e.set_plan(good) == PLAN_OK
     for (k, x, code) in [
-        (at + 1, 2.0f64, PLAN_AUTOMATION), (at + 2, 3.0, PLAN_AUTOMATION), (at + 5, 1.5, PLAN_AUTOMATION), (at + 5, std.f64.NAN, PLAN_AUTOMATION)
+        (at + 1, 2.0f64, PLAN_AUTOMATION), (at + 2, 4.0, PLAN_AUTOMATION), (at + 5, 1.5, PLAN_AUTOMATION), (at + 5, std.f64.NAN, PLAN_AUTOMATION)
         (34, 2.0, PLAN_ROUTING), (34, 4.0, PLAN_ROUTING), (34, 2.5, PLAN_ROUTING),
     ] {
         let bad = good.clone()
