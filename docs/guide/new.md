@@ -15,6 +15,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Choose an instrument](instruments.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and templates, and you tick
   what to bring in. [Save my settings…](app) Read more in [Saving and backups](storage.md).
+- **Keep the clips of a chorus together.** Put clips of several tracks into a box, and one click moves, copies, splits or deletes them
+  all. Double-click to change a single one. [Put clips into a box, or take it away](app) Read more in [The arrangement](arrangement.md).
 - **Hear past the faults of your room.** A microphone finds the bass notes that boom at your desk, and Bloodline turns them down for your
   ears only. [Check your room…](app) Read more in [Mixing](mixing.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow

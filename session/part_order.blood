@@ -93,10 +93,13 @@ priv fn order_song(mut p: Project, before: Project, moves: [Move]) -> bool {
 priv fn order_clips(mut p: Project, old: Project, moves: [Move]) {
     let bpm = old.bpm.clone()
     p.clips.clear()
+    // For each box the parts it comes to lie in, and its number there. The first keeps the old one.
+    let boxes: Vec<(u32, u64, u32)> = []
     for c in old.clips {
         let last = c.end(bpm)
         let used = false
-        for m in moves {
+        for k in 0..moves.len() {
+            let m = moves[k]
             if last <= m.from + TOUCH || c.start >= m.to - TOUCH { continue }
             let x = c.clone()
             if c.start < m.from - TOUCH {
@@ -112,6 +115,14 @@ priv fn order_clips(mut p: Project, old: Project, moves: [Move]) {
             x.start = m.beat(std.f64.max(x.start, m.from))
             if used { x.id = new_id(mut p) }
             used = true
+            if x.boxed.clone() is .Some(b) {
+                let id = if boxes.find_index({ y => y.0 == b.id && y.1 == k }) is .Some(n) { boxes[n].2 } else {
+                    let id = if boxes.view_of().any({ y => y.0 == b.id }) { new_id(mut p) } else { b.id }
+                    boxes.push((b.id, k, id))
+                    id
+                }
+                x.boxed = .Some(ClipBox { id, ..b })
+            }
             p.clips.push(move x)
         }
     }

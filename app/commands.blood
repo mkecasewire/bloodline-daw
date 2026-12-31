@@ -444,6 +444,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Copy", keys: "Ctrl+C", msg: .Copy { cut: false }, lanes: true },
         Command { name: "Paste", keys: "Ctrl+V", msg: .Paste, lanes: true },
         Command { name: "Duplicate the selection", keys: "Ctrl+D", msg: .Duplicate, needs: .Chosen, lanes: true },
+        Command { name: "Put clips into a box, or take it away", msg: .Boxed { msg: .Turn }, needs: .Clips, lanes: true },
+        Command { name: "Open the box of clips", msg: .Boxed { msg: .Open }, needs: .Clips, lanes: true },
         Command { name: "Duplicate linked", keys: "Ctrl+Shift+D", msg: .Linked { msg: .Duplicate }, needs: .Selected, lanes: true },
         Command { name: "Make linked clips independent", msg: .Linked { msg: .Free }, needs: .Selected, lanes: true },
         Command { name: "Delete the selection", keys: "Delete", also: "Backspace", msg: .Delete, needs: .Chosen, lanes: true },

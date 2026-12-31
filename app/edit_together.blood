@@ -20,12 +20,22 @@ priv const MARK_ALONE: str = "This clip is edited together with others. Search f
 priv const EVEN_LEAST: f64 = 0.87
 priv const EVEN_MOST: f64 = 1.15
 
-/// Clips with those at the same place on tracks edited together, each once. The first stays the first.
+/// Clips with those at the same place on tracks edited together and those in the same closed box, each once. The first stays the
+/// first. A box that any of them lies in comes whole, with the clips at the same place as its own.
 pub fn Model.with_twins(m: Model, ids: [u32]) -> Vec<u32> {
     let out: Vec<u32> = []
+    let known: Set<u32> = Set.new()
     for id in ids {
-        if !out.contains(id) { out.push(id) }
-        for x in m.song.twins(id) { if !out.contains(x) { out.push(x) } }
+        // Only the clips asked for and those of a box bring their twins: twins of twins could lie elsewhere.
+        let next: Vec<(u32, bool)> = [(id, true)]
+        if known.insert(id) { out.push(id) }
+        let i = 0u64
+        while i < next.len() {
+            let (at, brings) = next[i]
+            i += 1
+            if brings { for x in m.song.twins(at) { if known.insert(x) { out.push(x); next.push((x, false)) } } }
+            for x in m.box_mates(at) { if known.insert(x) { out.push(x); next.push((x, true)) } }
+        }
     }
     out
 }
@@ -46,8 +56,9 @@ pub fn Model.whole(m: Model, id: u32) -> Vec<u32> {
 
 /// Selects the clips at the same place as a clip that was just selected, or with `alone` takes them out.
 pub fn Model.pick_twins(mut m: Model, clip: u32, alone: bool) {
-    let all = m.song.twins(clip)
-    if alone { m.picked.retain { x => !all.contains(x) }; return }
+    let all = m.with_twins([clip])
+    // A box stays whole.
+    if alone && !m.is_boxed(clip) { all.retain { x => x != clip }; m.picked.retain { x => !all.contains(x) }; return }
     for x in all { if !m.is_picked(x) { m.picked.push(x) } }
 }
 
@@ -56,7 +67,7 @@ pub fn Model.lead_clip(m: Model) -> Option<u32> {
     if m.picked.is_empty() { return .None }
     let last = m.picked[m.picked.len() - 1]
     if m.picked.len() == 1 { return .Some(last) }
-    let all = m.song.twins(last)
+    let all = m.with_twins([last])
     for x in m.picked { if x == last || all.contains(x) { return .Some(x) } }
     .None
 }
@@ -86,10 +97,13 @@ pub fn Model.hides_wholly(m: Model, track: u32) -> bool {
 /// What a drag that began on a clip moves.
 pub fn Model.held_clips(m: Model, d: Drag, clip: u32) -> Vec<u32> {
     let ids = ids_at_press(d, clip)
-    let twins = m.song.twins(clip)
-    if twins.is_empty() { return ids }
-    if d.alone { ids.retain { x => !twins.contains(x) }; return ids }
-    m.with_twins(ids)
+    // A closed box stays whole.
+    if d.alone && !m.is_boxed(clip) {
+        let along = m.with_twins([clip])
+        ids.retain { x => x == clip || !along.contains(x) }
+        return ids
+    }
+    if m.song.twins(clip).is_empty() && !m.is_boxed(clip) { ids } else { m.with_twins(ids) }
 }
 
 /// Does something to a clip and to those that go along, as one undo step. If it fails for one of them, none changes.

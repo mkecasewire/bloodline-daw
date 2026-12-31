@@ -121,7 +121,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     if same { return true }
     let bar = m.bars()
     match field {
-        .Start => if session.parse_position(text, bar) is .Some(at) { { let all = m.whole(id); m.song.move_clips(all, at - start, 0) } } else { false }
+        .Start => if session.parse_position(text, bar) is .Some(at) { { let all = if m.is_boxed(id) { m.with_twins([id]) } else { m.whole(id) }; m.song.move_clips(all, at - start, 0) } } else { false }
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { { let all = m.twins_of(id); m.song.trim_together(id, all, true, at) } } else { false }
         .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { { let all = m.twins_of(id); m.song.trim_together(id, all, true, start + by) } } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
