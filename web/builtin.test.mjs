@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createBuiltin, createMaker, renderBuiltin } from './builtin.js'
+import { createBuiltin, createMaker, makeUnfinished, noteUnfinished, renderBuiltin } from './builtin.js'
 import { chunks, instantiate, lend, pull } from './wasm.js'
 
 const RATE = 48000
@@ -11,7 +11,7 @@ const engine = await load('engine')
 const app = await load('app')
 
 /** The host around a real app whose wishes are the texts in `wishes`. `make` waits for `hold`. */
-function host({ hold, make = async (request, rate) => renderBuiltin(engine, request, rate) } = {}) {
+function host({ hold, keep, make = async (request, rate) => renderBuiltin(engine, request, rate) } = {}) {
   const handle = app.open_surface(1440, 900, 0)
   const wishes = new Map()
   const stored = new Map()
@@ -33,13 +33,14 @@ function host({ hold, make = async (request, rate) => renderBuiltin(engine, requ
     rate: () => 8000,
     preview: () => ({ select() {}, play() {}, stop() {} }),
     select() {},
-    async importSample(name, { rate, channels }) {
+    async importSample(name, { rate, channels }, begun) {
       const id = lend(app, [new TextEncoder().encode(name)], (...text) => app.app_import_begin(handle, ...text, rate, channels.length, channels[0].length))
+      begun(id)
       for (const { parts } of chunks(channels)) lend(app, [parts[0], parts[1] ?? parts[0]], (...slices) => app.app_import_feed(handle, id, ...slices))
       return id
     },
     cancel: (id) => app.app_import_cancel(handle, id),
-    keep: (id, sample) => stored.set(id, sample),
+    keep: keep ?? ((id, sample) => stored.set(id, sample)),
     samples: () => JSON.parse(new TextDecoder().decode(pull(app, Uint8Array, (...out) => app.app_save(handle, ...out)))).samples,
     read: async (id) => stored.get(id),
     report: (text) => log.reports.push(text),
@@ -115,4 +116,33 @@ test('the maker runs one sound at a time, sends the engine once and starts again
   assert.equal(await make('c'), 'c')
   assert.deepEqual(seen, [[1, 'a'], [undefined, 'b'], [undefined, 'bad'], [2, 'c']])
   assert.equal(workers, 2)
+})
+
+test('sounds that were made but not stored when the page closed are made again, and only those', async () => {
+  const notes = new Map()
+  globalThis.localStorage = { getItem: (key) => notes.get(key) ?? null, setItem: (key, text) => notes.set(key, text), removeItem: (key) => notes.delete(key) }
+  // The disk never answers for the first sound.
+  const audio = new Map()
+  const { builtin, wishes } = host({ keep: (id, sample) => (audio.set(id, sample), audio.size === 1 ? new Promise(() => {}) : undefined) })
+  wishes.set(1, request(120)).set(2, request(100))
+  await builtin.place(1)
+  await builtin.place(2)
+  await new Promise(setImmediate)
+  const [first] = audio.keys()
+  const left = builtin.unfinished()
+  assert.deepEqual([Object.keys(left.sounds), left.kits], [[String(first)], []])
+  noteUnfinished(3, { ...left, kits: [7] })
+
+  const samples = [...audio].map(([id, { rate, channels }]) => ({ id, rate, channels: channels.length, frames: channels[0].length }))
+  const again = new Map()
+  const next = (song, has = () => false) => makeUnfinished(song, { samples: [...samples, { id: 99, rate: 1, channels: 1, frames: 1 }], has, make: async (...args) => renderBuiltin(engine, ...args), keep: (id, sample) => again.set(id, sample) })
+  assert.deepEqual([await next(1), again.size], [[], 0], 'another song')
+  assert.deepEqual([await next(3, () => true), again.size], [[7], 0], 'stored after all')
+  assert.deepEqual(await next(3), [7])
+  assert.deepEqual(again, new Map([[first, audio.get(first)]]))
+  notes.set('bloodline.unfinished:3', '{"sounds":7,"kits":[-1,"x",2]}')
+  assert.deepEqual(await next(3), [2])
+  noteUnfinished(3, { sounds: {}, kits: [] })
+  assert.equal(notes.size, 0)
+  delete globalThis.localStorage
 })

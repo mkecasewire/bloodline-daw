@@ -4,7 +4,7 @@
 
 ## Import MIDI
 
-Choose **Import › Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
+Choose **Import › Import MIDI** or drop a `.mid`, `.midi` or `.kar` file on the arrangement. Each part
 with notes gets its own track. Open a clip to [edit its notes](notes.md).
 A song without clips takes over the tempo and time signature of the file, with all their changes.
 In a song with clips, the new notes follow your tempo.
@@ -16,7 +16,7 @@ instrument changes within a track, the notes from there get a track of their own
 
 Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
 pedal, modulation, pressure (aftertouch) and pitch bends of up to two semitones carry over. Markers become named parts of
-the song, and lyrics go to the notes beside the song. Other controllers do not
+the song, and words become its [lyrics](lyrics.md) with their times. Other controllers do not
 carry over. Files in the MPE form, where each note bends on its own, come in as one part with the bends on their notes, and
 tracks with such notes are exported that way. A song holds up to 200,000 notes.
 

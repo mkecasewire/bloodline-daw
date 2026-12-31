@@ -13,8 +13,9 @@ priv fn small_title(mut v: ui.View<Msg>, key: str, text: str) { line(mut v, key,
 
 // One of several choices in a row.
 priv fn chord_choice(mut v: ui.View<Msg>, label: str, text: str, on: bool, w: f64, move msg: ChordMsg) {
-    value_button(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    value_button_with(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg }) { mut v =>
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
 }
 
 // The long names of kinds have the room that short ones leave.

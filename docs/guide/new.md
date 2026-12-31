@@ -518,6 +518,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Add effects
 
+- **Play guitar through captures of real amps.** Drop a `.nam` file on the new effect **Amp capture** and play through
+  it, live or on a recording. The song keeps the capture and takes it along. See [Each effect in
+  detail](each-effect.md).
 - **Play an effect with notes.** A chord on another track, or the chords of your song, now tunes **Resonators**, moves
   **Filter** and chooses the voices of **Pitch and harmony**. [Notes from: play this effect with a track or the
   chords…](app) See [Effects](effects.md).
@@ -703,6 +706,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs and files from other programs
 
+- **Open karaoke files with their words.** Drop a `.kar` file, or a MIDI file with words. The words become the lyrics
+  with their times, so you can sing from the large view, and an exported MIDI file has them too. [Import MIDI](app)
+  See [Lyrics](lyrics.md).
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at
   their ends, without touching the song. [Convert files…](app) See [Export](export.md).
 - **Hear songs from other programs closer to how they were written.** Scores slow down at "rit." and "rall." and play
@@ -836,9 +842,12 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Use plugins
 
+- **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer
+  and for Ubuntu, Fedora and Arch too, and finds the plugins made for that system. How to open it the first time is in
+  [VST3 and CLAP plugins](plugins.md).
 - **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which.
-  If you built the companion yourself, build it again. See [VST3 and CLAP plugins](plugins.md).
-- **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song. **Launch Bloodline
+  If you have the companion already, download it again. See [VST3 and CLAP plugins](plugins.md).
+- **Use VST3 plugins.** A small companion app on your computer brings them into the song. **Launch Bloodline
   Companion App** at the top starts it. Without it, click **Download…** on the page that opens. [Preferences:
   Plugins](app) See [VST3 plugins](plugins.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while

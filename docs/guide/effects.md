@@ -117,6 +117,7 @@ Under **More**:
 | **Channel strip** | Do what most tracks need in one place: low cut, gate, compressor, tone, warmth and level. |
 | **Around the head** | Place a sound beside, behind or above a listener with headphones, or let it go round. |
 | **Drawn echoes** | Draw up to sixteen echoes, each with its own time, level, place and brightness. |
+| **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.

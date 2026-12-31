@@ -1,0 +1,2 @@
+/// Captures of amps and pedals: reading `.nam` files, and running the small neural networks inside them.
+Package { name: "captures", caps: [] }
