@@ -5,13 +5,13 @@
 namespace stretch
 
 /// Radix-4 Stockham FFT of one power-of-two size, at least 16.
-priv struct Fft {
-    n: u64
-    turns: Twiddles
-    re: Vec<f32>
-    im: Vec<f32>
-    spare_re: Vec<f32>
-    spare_im: Vec<f32>
+pub struct Fft {
+    priv n: u64
+    priv turns: Twiddles
+    pub re: Vec<f32>
+    pub im: Vec<f32>
+    priv spare_re: Vec<f32>
+    priv spare_im: Vec<f32>
 }
 
 /// W^p, W^2p and W^3p for p < n/4, where W = exp(-2 pi i / n).
@@ -63,6 +63,7 @@ priv fn hann(n: u64) -> Vec<f32> {
     Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
 }
 
+/// A transform of `n` samples.
 pub fn Fft.new(n: u64) -> Fft {
     let quarter = n / 4
     let turn = std.f64.TAU / n.to_f64()

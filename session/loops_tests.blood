@@ -1,0 +1,94 @@
+/// Tests for clips, cells and parts as loops.
+namespace session
+
+priv fn loop_plan(s: Session, of: LoopOf, dry: bool) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.loop_input(of, dry, mut none[..]), 0.0)
+    let _ = s.loop_input(of, dry, mut out)
+    out
+}
+
+priv fn bars_and_notes(length: f64) -> Vec<notes.Note> { [notes.Note { start: 0.0, length, pitch: 60 }] }
+
+test "a loop covers whole bars, or whole beats if it is shorter" {
+    let s = fixture()
+    for (from, to, end) in [(4.0f64, 8.0f64, 8.0f64), (4.0, 7.99, 8.0), (4.0, 8.01, 8.0), (4.0, 9.5, 12.0), (4.0, 5.2, 6.0), (4.0, 4.1, 5.0), (6.0, 10.0, 10.0)] {
+        let id = put_clip(mut s, 1, from, to)
+        assert s.loop_span(.Clip { id }) == .Some((from, end)) && s.loop_span(.Part { from, to }) == .Some((from, end))
+        s.delete_clips([id])
+    }
+    assert s.set_signature(0, 3)
+    assert s.loop_span(.Part { from: 3.0, to: 8.0 }) == .Some((3.0, 9.0))
+    assert s.loop_span(.Clip { id: 99 }).is_none() && s.loop_span(.Part { from: 5.0, to: 5.0 }).is_none() && s.loop_span(.Part { from: std.f64.NAN, to: 5.0 }).is_none()
+}
+
+test "a cell that repeats keeps its cycle" {
+    let s = grid_fixture()
+    let id = s.set_cell_sample(4, 1, 1) ?? 0
+    assert s.set_cell_window(4, 1, 1.0, 2.5)
+    assert s.loop_span(.Cell { clip: id }) == .Some((0.0, 2.5)) && s.loop_seconds(.Cell { clip: id }) == 2.5
+    assert s.set_cell_once(4, 1, true) && s.loop_span(.Cell { clip: id }) == .Some((0.0, 3.0))
+    // Its place in a frozen or moving song does not count.
+    assert s.set_tempo(8.0, 90.0, false) && s.loop_seconds(.Cell { clip: id }) == 3.0
+    assert loop_plan(s, .Cell { clip: id }, false)[1] == 60.0
+}
+
+test "a clip is alone in its plan, from the start and at full level, with or without its effects" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 8.0, 12.0)
+    put_clip(mut s, 1, 12.0, 16.0)
+    put_clip(mut s, 2, 8.0, 12.0)
+    s.set_track_gain(1, 0.25)
+    s.set_track_mute(1, true)
+    s.add_effect(1, catalog.DELAY, 0)
+    let wet = loop_plan(s, .Clip { id }, false)
+    assert plan_clips(wet) == [(0.0, 1.0)] && plan_kinds(wet) == [catalog.DELAY.to_f64()] && wet[21] == 1.0 && wet[23] == 1.0
+    let dry = loop_plan(s, .Clip { id }, true)
+    // Track, sample, start, offset and length.
+    assert plan_kinds(dry).is_empty() && dry[26..31].to_vec() == [0.0, 1.0, 0.0, 1.0, 4.0]
+}
+
+test "a part has all tracks as they are mixed, cut at both ends" {
+    let s = fixture()
+    put_clip(mut s, 1, 2.0, 6.0)
+    put_clip(mut s, 2, 7.0, 10.0)
+    put_clip(mut s, 3, 4.0, 8.0)
+    s.set_track_gain(1, 0.5)
+    s.set_track_mute(3, true)
+    s.add_effect(0, catalog.LIMITER, 0)
+    let of = LoopOf.Part { from: 4.0, to: 8.0 }
+    let p = loop_plan(s, of, false)
+    assert p[8] == 3.0 && p[21] == 0.5 && plan_kinds(p) == [catalog.LIMITER.to_f64()]
+    assert [(c.track, c.start, c.dur) for c in s.loop_clips(of)] == [(1, 0.0, 2.0), (2, 3.0, 1.0), (3, 0.0, 4.0)]
+    assert plan_kinds(loop_plan(s, of, true)).is_empty()
+    assert s.loop_trouble(.Part { from: 20.0, to: 24.0 }, true) == .Some(LoopTrouble.Gone)
+    s.set_track_mute(1, true)
+    s.set_track_mute(2, true)
+    assert s.loop_trouble(of, false) == .Some(LoopTrouble.Gone)
+}
+
+test "a loop takes the tempo and automation of its place along" {
+    let s = fixture()
+    put_clip(mut s, 1, 8.0, 12.0)
+    assert s.set_tempo(8.0, 90.0, false) && s.set_tempo(12.0, 120.0, true)
+    let of = LoopOf.Part { from: 8.0, to: 12.0 }
+    assert loop_plan(s, of, true)[1] == 90.0
+    assert (s.loop_seconds(of) - s.project().bpm.between(8.0, 12.0)).abs() < 1e-12
+}
+
+test "what cannot be made says why" {
+    let (s, a, b) = plugged()
+    let id = s.project().clips[0].id
+    assert s.loop_trouble(.Clip { id }, false) == .Some(LoopTrouble.Plugin { track: 1 }) && loop_plan(s, .Clip { id }, false).is_empty()
+    assert s.loop_trouble(.Clip { id }, true).is_none() && !loop_plan(s, .Clip { id }, true).is_empty()
+    assert s.loop_trouble(.Part { from: 0.0, to: 4.0 }, false) == .Some(LoopTrouble.Plugin { track: 1 })
+    s.remove_device(a)
+    s.remove_device(b)
+    assert s.loop_trouble(.Clip { id }, false).is_none()
+    let quiet = s.add_note_clip(3, "Notes", 0.0, 4.0, bars_and_notes(1.0)) ?? 0
+    assert s.loop_trouble(.Clip { id: quiet }, true) == .Some(LoopTrouble.Silent { track: 3 })
+    assert s.set_instrument(3, catalog.SYNTH).is_some() && s.loop_trouble(.Clip { id: quiet }, true).is_none()
+    let empty = s.add_note_clip(3, "Empty", 8.0, 4.0, []) ?? 0
+    assert empty != 0 && s.loop_trouble(.Clip { id: empty }, true) == .Some(LoopTrouble.Gone)
+    assert s.loop_trouble(.Clip { id: 999 }, true) == .Some(LoopTrouble.Gone)
+}

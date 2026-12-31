@@ -123,7 +123,7 @@ struct PluginWindow {
 	virtual void show () = 0;
 	virtual void hide () = 0;
 };
-/** Another interface that plugins may ask the frame of their view for on this system only, by its 16 bytes, or null. */
+/** Another interface that plugins may ask the host or the frame of their view for on this system only, by its 16 bytes, or null. */
 void* frame_interface (const char* iid);
 
 // ---- The window of the companion. Everything here happens on the main thread

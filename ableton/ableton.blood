@@ -101,6 +101,8 @@ pub struct Clip {
     pub fade_out: f64
     pub tempo: f64 = 0.0
     pub pitch: f64 = 0.0
+    /// Live warp mode, or 4 for unwarped or unknown audio.
+    pub warp_mode: u32 = 4
     /// Live's palette index, if the file has one.
     pub colour: Option<u32> = .None
     /// Where on the timeline Live begins and stops a clip that keeps its speed in a song whose tempo changes. `start` and `dur`
@@ -338,7 +340,7 @@ pub fn Reader.report(mut r: Reader) {
     let warps: Vec<str> = []
     for (n, name) in [(r.beats_warp, "Beats"), (r.tones_warp, "Tones"), (r.texture_warp, "Texture")] { if n > 0 { warps.push("$name ($n)") } }
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
-    if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
+    if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch now use Tape, so the pitch follows the tempo.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.foreign_moves > 0 { r.leave("Automation of macros, for ${count(r.foreign_moves, "setting")} of plugins or Max devices.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
@@ -502,6 +504,12 @@ fn Reader.heard(mut r: Reader, clip: u32, file: u64) -> Option<Heard> {
     })
 }
 
+fn Reader.warp_mode(r: Reader, clip: u32) -> u32 {
+    if !r.doc.on(clip, "IsWarped") { return 4 }
+    let n = r.doc.num(clip, "WarpMode") ?? 4.0
+    if n == 0.0 || n == 1.0 || n == 2.0 || n == 3.0 { n.to_u32() } else { 4 }
+}
+
 pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
     if r.doc.on(clip, "Disabled") {
         r.muted += 1
@@ -540,12 +548,12 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
             source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
             fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
             fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
-            tempo: h.tempo, pitch: h.pitch, colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
+            tempo: h.tempo, pitch: h.pitch, warp_mode: r.warp_mode(clip), colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
         }, h.length)
     }
 }
 
-// Complex and Complex Pro come closest to the one kind of stretching here.
+// Complex and Complex Pro use Full.
 pub fn Reader.count_warp(mut r: Reader, mode: f64) {
     if mode == 0.0 { r.beats_warp += 1 } else if mode == 1.0 { r.tones_warp += 1 } else if mode == 2.0 { r.texture_warp += 1 } else if mode == 3.0 { r.pitch_warp += 1 }
 }

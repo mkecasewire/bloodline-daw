@@ -4,22 +4,24 @@ namespace separate
 // channels with the same phase response and preserves their stereo image.
 priv struct Packed { re: Vec<f32>, im: Vec<f32> }
 
-priv fn analyse(left: [f32], right: [f32], window: [f32], start: u64, pad: u64, mut mag: [f32]) -> Packed {
+priv fn analyse(mut fft: stretch.Fft, left: [f32], right: [f32], window: [f32], start: u64, pad: u64, mut mag: [f32]) -> Packed {
     let n = window.len()
-    let re = Vec.filled(n, 0.0f32)
-    let im = Vec.filled(n, 0.0f32)
+    for x in mut fft.re { x = 0.0 }
+    for x in mut fft.im { x = 0.0 }
     let lo = std.num.max(start, pad)
     let hi = std.num.min(start + n, pad + left.len())
     for i in lo..hi {
-        re[i - start] = left[i - pad] * window[i - start]
-        if !right.is_empty() { im[i - start] = right[i - pad] * window[i - start] }
+        fft.re[i - start] = left[i - pad] * window[i - start]
+        if !right.is_empty() { fft.im[i - start] = right[i - pad] * window[i - start] }
     }
-    audio.fft_radix2_inplace(mut re, mut im, n)
+    fft.transform()
+    let spectrum = Packed { re: fft.re.clone(), im: fft.im.clone() }
     for k in 0..mag.len() {
-        let m = (n - k) % n
-        mag[k] = std.f32.sqrt(0.5 * (re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]))
+        let m = (n - k) & (n - 1)
+        let (a, b, c, d) = (spectrum.re[k], spectrum.im[k], spectrum.re[m], spectrum.im[m])
+        mag[k] = std.f32.sqrt(0.5 * (a * a + b * b + c * c + d * d))
     }
-    Packed { re: move re, im: move im }
+    spectrum
 }
 
 // Separate the two real spectra for comparison and replace the packed
@@ -48,19 +50,21 @@ priv fn mid(mut s: Packed, amount: f32, mut mask: [f32]) {
     }
 }
 
-priv fn add_frame(mut s: Packed, mask: [f32], window: [f32], at: u64, mut out: Audio) {
+priv fn add_frame(mut fft: stretch.Fft, s: Packed, mask: [f32], window: [f32], at: u64, mut out: Audio) {
     let n = window.len()
     for k in 0..n {
         let gain = mask[std.num.min(k, n - k)]
-        s.re[k] *= gain
-        s.im[k] *= gain
+        fft.re[k] = s.re[k] * gain
+        // A forward transform of the conjugate gives the conjugate of the inverse, times n.
+        fft.im[k] = -s.im[k] * gain
     }
-    audio.ifft_radix2_inplace(mut s.re, mut s.im, n)
+    fft.transform()
     // Four periodic Hann windows, applied twice, sum to 3/2.
+    let scale = 2.0f32 / 3.0 / n.to_f32()
     for i in 0..n {
-        let w = window[i] * (2.0f32 / 3.0)
-        out.left[at + i] += s.re[i] * w
-        if !out.right.is_empty() { out.right[at + i] += s.im[i] * w }
+        let w = window[i] * scale
+        out.left[at + i] += fft.re[i] * w
+        if !out.right.is_empty() { out.right[at + i] -= fft.im[i] * w }
     }
 }
 
@@ -95,14 +99,17 @@ priv fn render(mut job: Job, left: [f32], right: [f32], offset: u64, count: u64)
     let pad = if job.done == 0 { 3 * hop } else { 0u64 }
     let before = offset / hop
     let steps = (count + pad + hop - 1) / hop
-    let context = if job.method is .Hits { 8u64 } else { 0u64 }
+    let context = if job.method is .Hits || job.method is .Four { 8u64 } else { 0u64 }
     let frames = std.num.min((left.len() + pad + hop - 1) / hop, before + steps + context)
     let width = if job.method is .Centre { 0u64 } else { bins }
     let mag = Vec.filled(width * frames, 0.0f32)
     let spectra: Vec<Packed> = []
     for f in 0..frames {
-        let spectrum = analyse(left, right, job.window, f * hop, pad, mut mag[f * width..(f + 1) * width])
+        let spectrum = analyse(mut job.fft, left, right, job.window, f * hop, pad, mut mag[f * width..(f + 1) * width])
         if f >= before && f < before + steps { spectra.push(move spectrum) }
+    }
+    if job.method is .Four {
+        return four_parts(mut job, left, right, offset, count, pad, frames, mag, move spectra)
     }
     let mask = Vec.filled(if job.method is .Hits { mag.len() } else { bins }, 0.0f32)
     let tones = Vec.filled(if job.method is .Hits { mag.len() } else { 0u64 }, 0.0f32)
@@ -120,16 +127,15 @@ priv fn render(mut job: Job, left: [f32], right: [f32], offset: u64, count: u64)
         let at = i * hop
         if job.method is .Hits {
             let j = (before + i) * bins
-            let copy = s.clone()
-            add_frame(mut copy, tones[j..j + bins], job.window, at, mut second)
-            add_frame(mut s, mask[j..j + bins], job.window, at, mut first)
+            add_frame(mut job.fft, s, tones[j..j + bins], job.window, at, mut second)
+            add_frame(mut job.fft, s, mask[j..j + bins], job.window, at, mut first)
         } else {
             if job.method is .Centre {
                 mid(mut s, job.amount, mut mask)
             } else {
                 repet(mag, frames, bins, i, lag, job.amount, mut mask)
             }
-            add_frame(mut s, mask, job.window, at, mut first)
+            add_frame(mut job.fft, s, mask, job.window, at, mut first)
         }
         i += 1
     }

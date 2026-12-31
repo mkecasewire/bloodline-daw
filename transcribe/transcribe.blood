@@ -8,6 +8,9 @@ pub struct Recording {
     priv cross: f64 = 0.0
     priv power: f64 = 0.0
     priv difference: bool = false
+    /// What `hear_drums` and `hear_pitch` have worked out of the frames so far.
+    priv drums: Option<DrumEar> = .None
+    priv pitch: Option<Tracker> = .None
 }
 
 /// Start an empty recording at a rate from 8 to 192 kHz.
@@ -49,6 +52,22 @@ pub fn Recording.stereo(mut r: Recording, left: [f32], right: [f32]) -> bool {
         r.samples.push((0.5 * mix).to_f32())
     }
     true
+}
+
+/// Does what `drums` can do before the recording is complete, so that not all the waiting comes at the end.
+pub fn Recording.hear_drums(mut r: Recording) {
+    let ear = std.mem.replace(mut r.drums, .None)
+    let e = move ear ?? DrumEar.new(r.rate)
+    DrumEar.hear(mut e, r.samples, false)
+    r.drums = .Some(move e)
+}
+
+/// The same for `melody` and `pitch_curve`.
+pub fn Recording.hear_pitch(mut r: Recording) {
+    let tracker = std.mem.replace(mut r.pitch, .None)
+    let t = move tracker ?? Tracker.new(r.rate)
+    Tracker.hear(mut t, r.samples, false)
+    r.pitch = .Some(move t)
 }
 
 /// Use seconds unless given a finite tempo in the engine range. No grid rounding.

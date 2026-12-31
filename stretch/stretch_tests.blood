@@ -470,8 +470,8 @@ priv fn hill() -> Vec<f64> {
 }
 
 /// What `render` does, along a map and in pieces of uneven sizes.
-priv fn along(x: [f32], semitones: f64, map: [f64]) -> Vec<f32> {
-    let settings = Settings { semitones, ..plain(x.len(), 1.0, .Full) }
+priv fn along(x: [f32], semitones: f64, map: [f64], mode: Mode) -> Vec<f32> {
+    let settings = Settings { semitones, ..plain(x.len(), 1.0, mode) }
     let s = Stretcher.along(settings, map) ?? return []
     let out: Vec<f32> = Vec.filled(s.out_frames(), 9.0)
     let nothing: Vec<f32> = []
@@ -492,8 +492,8 @@ test "hits lie where a map puts them, and a tone keeps its pitch on the way" {
     let x: Vec<f32> = Vec.filled(frames, 0.0)
     let beat: u64 = 6000
     for at in 1..frames / beat { for i in 0..120u64 { x[at * beat + i] = (0.8 * std.f64.exp(-(i.to_f64()) / 30.0) * std.f64.cos(0.8 * i.to_f64())).to_f32() } }
-    for semitones in [0.0f64, 5.0] {
-        let y = along(x, semitones, map)
+    for (semitones, mode) in [(0.0f64, Mode.Full), (5.0, .Full), (0.0, .Rhythm), (5.0, .Rhythm)] {
+        let y = along(x, semitones, map, mode)
         assert y.len() == 8 * 24_000
         for at in 1..frames / beat {
             let from = (at * beat).to_f64() / 24_000.0
@@ -507,7 +507,7 @@ test "hits lie where a map puts them, and a tone keeps its pitch on the way" {
     }
     let tone = sine(frames, 24_000.0, 443.7, 0.5)
     for (semitones, hz) in [(0.0f64, 443.7f64), (7.0, 443.7 * std.f64.exp2(7.0 / 12.0))] {
-        let (cents, decibels) = tone_error(along(tone, semitones, map), 24_000.0, hz, 0.5)
+        let (cents, decibels) = tone_error(along(tone, semitones, map, .Full), 24_000.0, hz, 0.5)
         assert cents < 1.0 && decibels < 0.3
     }
 }

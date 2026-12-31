@@ -458,9 +458,17 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	auto weak = self ();
 	std::lock_guard<std::mutex> guard (lock);
 	auto child = Child::start (arguments,
-		[weak, number] (Pipe::Type type, const Bytes& data) {
+		[weak, number, re, path = found.path] (Pipe::Type type, const Bytes& data) {
 			auto page = weak.lock ();
 			if (!page) return;
+			if (type == Pipe::BROKEN) {
+				if (auto c = page->remove (number)) c->stop ();
+				std::string why (data.begin (), data.end ());
+				page->text (failure (re, "The plugin's file could not be opened: " + why));
+				// Pages then see it among those that failed.
+				scanner->failed (path, why);
+				return changed ();
+			}
 			if (type == Pipe::REFUSED) { if (auto c = page->remove (number)) c->stop (); }
 			else if (auto c = page->child (number)) c->opened = true;
 			page->frame (type == Pipe::BINARY ? 2 : 1, data.data (), data.size ());

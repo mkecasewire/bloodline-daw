@@ -1,0 +1,10 @@
+namespace app
+
+priv fn audition_parts(mut v: ui.View<Msg>) {
+    line(mut v, "hint", "Listen to each estimate before adding the group.", 11.0, 0, DIM_TEXT)
+    v.row("parts", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+        for (part, name) in [(1u32, "Drums"), (2, "Bass"), (3, "Voice"), (4, "Rest"), (5, "Stop")] {
+            button(mut v, name, name, .Plain, 72.0, 24.0, false, Msg.Listen { action: .Audition { part } })
+        }
+    }
+}

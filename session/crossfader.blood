@@ -121,19 +121,19 @@ priv fn fading_sides(p: Project) -> Vec<Option<Side>> {
 priv fn take_fader(p: Project, mut made: Project) {
     if !made.has_sides() { return }
     made.crossfader = p.crossfader
-    if fader_lane(p) is .Some(l) && lane_index(made.main_lanes, crossfader()).is_none() { made.main_lanes.push(l) }
+    if fader_lane(p, .Until { beat: macro_end(p) }) is .Some(l) && lane_index(made.main_lanes, crossfader()).is_none() { made.main_lanes.push(l) }
 }
 
 // The course of the crossfader, also where a macro moves it.
-priv fn fader_lane(p: Project) -> Option<Lane> {
-    for l in heard_lanes(p.main_lanes, p.main_macros, p.main_effects) { if l.target == 0 && l.param == CROSSFADER { return .Some(l.clone()) } }
+priv fn fader_lane(p: Project, reach: Reach) -> Option<Lane> {
+    for l in heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, reach) { if l.target == 0 && l.param == CROSSFADER { return .Some(l.clone()) } }
     .None
 }
 
 // Whether the volume of a track moves by itself.
 priv fn volume_moves(t: Track) -> bool {
     t.motions.view_of().any({ x => x.param == VOLUME }) || lane_index(t.lanes, Control { track: t.id, target: 0, param: VOLUME }).is_some()
-        || t.macros.view_of().any({ m => m.moves.view_of().any({ x => x.target == 0 && x.param == VOLUME }) && lane_index(t.lanes, macro_lane(t.id, m.slot)).is_some() })
+        || t.macros.view_of().any({ m => m.moves.view_of().any({ x => x.target == 0 && x.param == VOLUME }) && (lane_index(t.lanes, macro_lane(t.id, m.slot)).is_some() || motion_in(t.motions, MACRO + m.slot).is_some()) })
 }
 
 priv fn macro_lane(track: u32, slot: u32) -> Control { Control { track, target: 0, param: MACRO + slot } }
@@ -147,7 +147,7 @@ priv fn fades_of(p: Project) -> Fades {
     if !p.has_sides() { return Fades { gains, lanes } }
     let sides = fading_sides(p)
     let x = p.fader()
-    let course = fader_lane(p)
+    let course = fader_lane(p, .Repeat { bpm: p.bpm.clone() })
     for i in 0..p.tracks.len() {
         let .Some(side) = sides[i] else { continue }
         if course is .Some(l) { lanes.push((i, faded(x.curve, side, l.points))) }

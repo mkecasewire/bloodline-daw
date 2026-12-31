@@ -1,0 +1,40 @@
+/// Personal plugin choices stay with an ID even if its name and place in the list change.
+namespace app
+
+test "plugin browser keeps stars through a scan and offers hidden plugins again" {
+    let r = effects_rig()
+    let list = "[{\"id\":\"A1\",\"name\":\"Air\",\"vendor\":\"Studio\",\"instrument\":false,\"kind\":\"Delay\"},{\"id\":\"B2\",\"name\":\"Bass\",\"vendor\":\"Box\",\"instrument\":false,\"kind\":\"EQ\"}]"
+    assert r.m.set_plugins(std.bytes.of_str(list))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    r.m.vst.filter.set("studio delay")
+    r.redraw()
+    assert r.controls("Star").len() == 1
+    r.click_on(0, "Star")
+    r.click_on(0, "Tags…")
+    r.m.vst.browser.field.set("my room")
+    r.redraw()
+    r.click_on(0, "Save tags")
+    assert r.m.set_plugins(std.bytes.of_str(list.replace("Air", "Wind")))
+    r.m.vst.filter.set("room")
+    r.redraw()
+    r.click_on(0, "Favourites")
+    assert r.controls("Wind, Studio, Delay").len() == 1 && r.controls("Starred").len() == 1
+    r.click_on(0, "Hide")
+    assert r.controls("Wind, Studio, Delay").is_empty()
+    r.click_on(0, "Hidden")
+    r.click_on(0, "Show")
+    r.click_on(0, "All")
+    assert r.controls("Wind, Studio, Delay").len() == 1
+}
+
+test "plugin browser arrows announce the next result and Return adds it" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    r.key(0, 63233.0)
+    assert r.m.access.said == "Pro-Q 3, FabFilter"
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.vst.browser.marks.recent == ["AB12"]
+}

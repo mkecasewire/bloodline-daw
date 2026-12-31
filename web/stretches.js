@@ -44,9 +44,9 @@ export function workersFor(playing, cores = globalThis.navigator?.hardwareConcur
 
 /** The numbers of `app_stretch_next`, as `createStretches` takes them. */
 export function stretchRows(words) {
-  return Array.from({ length: words.length / 12 }, (_, i) => {
-    const [id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent] = words.subarray(12 * i)
-    return { id, sample, speed, semitones, from, dur, part: !!part, at, wait, covered: !!covered, heard, silent }
+  return Array.from({ length: words.length / 13 }, (_, i) => {
+    const [id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent, mode] = words.subarray(13 * i)
+    return { id, sample, speed, semitones, from, dur, part: !!part, at, wait, covered: !!covered, heard, silent, mode }
   })
 }
 
@@ -56,12 +56,12 @@ const bent = (map) => (map.length ? { map } : {})
 // How long the engine keeps audio that the project no longer uses: a cell of the launcher plays its old window to the end.
 const KEEP_MS = 30000
 
-const progressKey = ({ sourceKey, source, change: { speed, semitones, from, dur, loop, map } }) =>
-  `stretch:${sourceKey}:${source}:${speed}:${semitones}:${from}:${dur}:${loop ? 1 : 0}${map ? `:${Array.from(map).join()}` : ''}`
+const progressKey = ({ sourceKey, source, change: { speed, semitones, mode, from, dur, loop, map } }) =>
+  `stretch:${sourceKey}:${source}:${speed}:${semitones}:${from}:${dur}:${loop ? 1 : 0}${mode ? `:mode ${mode}` : ''}${map ? `:${Array.from(map).join()}` : ''}`
 
 /**
  * `app` has `ready()`, the ids of the stretched audio in the project, and `next()`, what to make as
- * `{ id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent }`: `dur` seconds from `from` as a `part` or as
+ * `{ id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent, mode }`: `dur` seconds from `from` as a `part` or as
  * a loop without a seam, or the whole recording if `dur` is 0. It is needed in `wait` seconds, first from second `at` of the
  * recording on, `covered` tells that something else plays meanwhile, and `heard` and `silent` clips wait altogether.
  * `map(id)` is how the speed of one changes on the way, as `wayThrough` takes it, and empty if it does not.
@@ -804,9 +804,9 @@ export function createStretches({
     left = { heard: rows[0]?.heard ?? 0, silent: rows[0]?.silent ?? 0, any: rows.length }
     const ids = new Set(rows.map((row) => row.id))
     for (const job of [...jobs.values()]) if (!ids.has(job.id)) discard(job)
-    for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered } of rows) {
+    for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered, mode } of rows) {
       if (!jobs.has(id)) {
-        const change = { speed, semitones, from, dur, loop: !!dur && !part, ...bent(app.map(id)) }
+        const change = { speed, semitones, mode, from, dur, loop: !!dur && !part, ...bent(app.map(id)) }
         const job = {
           id, source: sample, change, key: null,
           done: [], tails: new Map(), blended: new Set(), persistedChunks: new Set(),
