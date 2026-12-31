@@ -165,7 +165,7 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
 
 priv fn uses(p: Project, sample: u32) -> bool {
     // An empty slot holds 0, which is no sample's id.
-    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || p.others.view_of().any({ x => has(x.kept.samples, sample) }) || for t in p.tracks {
+    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || p.others.view_of().any({ x => has(x.kept.samples, sample) }) || p.mix_devices.view_of().any({ d => has(d.samples, sample) }) || for t in p.tracks {
         if t.instrument is .Some(d) && has(d.samples, sample) { break true }
         if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
         if t.frozen is .Some(f) && f.sample == sample { break true }

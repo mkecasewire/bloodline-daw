@@ -310,8 +310,8 @@ pub fn notepad_near_limit(text: str) -> bool {
     text.len() >= WARN_BYTES
 }
 
-priv fn notepad_x(m: Model) -> f64 { std.f64.max(FILES_W + 10.0, m.w - HEADS_W - NOTEPAD_W - 10.0) }
-priv fn notepad_y(m: Model) -> f64 { std.f64.max(BAR_H, LANES_Y + m.lanes_h() - NOTEPAD_H - 8.0) }
+priv fn notepad_x(m: Model) -> f64 { std.f64.max(FILES_W + 10.0, m.w - m.heads_w() - NOTEPAD_W - 10.0) }
+priv fn notepad_y(m: Model) -> f64 { std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - NOTEPAD_H - 8.0) }
 
 /// Draws the Notes panel beside the arrangement. Everything around it stays in use.
 pub fn draw_notepad(mut v: ui.View<Msg>, m: Model) {

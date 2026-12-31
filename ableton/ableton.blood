@@ -15,12 +15,14 @@ priv const SEND_OFF: f64 = 0.00032
 /// What a set holds, as far as Bloodline can use it.
 pub struct Set {
     pub bpm: f64 = 120.0
-    pub beats_per_bar: u32 = 4
+    /// The first time signature.
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
     /// The tempo at each beat where it moves, from beat 0 on, if it changes. Between two of them it goes in a straight line; two on
     /// one beat are a jump.
     pub tempos: Vec<Point> = []
-    /// The beats of the later time signatures, each with its quarter notes in a bar.
-    pub signatures: Vec<(f64, u32)> = []
+    /// The beats of the later time signatures, each with both numbers.
+    pub signatures: Vec<(f64, (u32, u32))> = []
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
@@ -110,6 +112,8 @@ struct Reader {
     doc: Doc
     set: Set
     clips: u64 = 0
+    // The files of the set by their paths. Each clip looks for its own.
+    known: Map<str, u64> = Map.new<str, u64>()
     // Clips that could not be used, by reason.
     broken: u64 = 0
     tiny: u64 = 0
@@ -218,17 +222,18 @@ fn Reader.signatures(mut r: Reader, main: u32, setting: u32) {
     let codes = r.jumps(main, setting)
     if codes.is_empty() { codes.push(Point { time: 0.0, value: r.doc.num(setting, "Manual") ?? 201.0 }) }
     let odd: Vec<str> = []
-    let last = r.set.beats_per_bar
+    let last = (r.set.numerator, r.set.denominator)
     for p in codes {
         let (upper, lower) = signature_of(std.f64.clamp(p.value, 0.0, 494.0).to_u64())
-        if upper * 4 % lower != 0 || upper * 4 / lower < 1 || upper * 4 / lower > 16 {
+        // Without a signature of its own, a bar still fits if another one is as long.
+        if (upper > 16 || lower < 2) && (upper * 4 % lower != 0 || upper * 4 / lower > 16) {
             let text = "$upper/$lower"
             if !odd.contains(text) { odd.push(text) }
             continue
         }
-        let beats = (upper * 4 / lower).to_u32()
-        if p.time <= 0.0 { r.set.beats_per_bar = beats } else if beats != last { r.set.signatures.push((p.time, beats)) }
-        last = beats
+        let sign = (upper.to_u32(), lower.to_u32())
+        if p.time <= 0.0 { r.set.numerator = sign.0; r.set.denominator = sign.1 } else if sign != last { r.set.signatures.push((p.time, sign)) }
+        last = sign
     }
     for text in odd { r.change("The time signature $text. Bars are counted in ${if codes.len() == 1 { "4/4 instead" } else { "the one before it, or in 4/4" }}.") }
 }
@@ -283,7 +288,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         let inside = groups.find_index({ g => g.id == parent })
         let name = r.track_name(node)
         if r.doc.is(node, "GroupTrack") {
-            groups.push(Group { id: number(r.doc.attr(node, "Id")) ?? -2.0, gain, mute })
+            groups.push(Group { id: r.doc.amount(node, "Id") ?? -2.0, gain, mute })
             r.set.groups.push(r.strip(node, inside))
             continue
         }
@@ -350,11 +355,20 @@ fn Reader.tempo(r: Reader) -> str {
 /// "1 clip" or "2 clips".
 pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
+// `Macintosh HD:Users:me:a.wav` is how old programs on a Mac write `/Volumes/Macintosh HD/Users/me/a.wav`. A `/` in a name there is a
+// `:` elsewhere.
+priv fn whole_path(path: str) -> str {
+    let drive = path.find(":") ?? 0
+    if drive < 2 || path[0..drive].contains("/") || path[0..drive].contains("\\") { return path.replace("\\", "/") }
+    let parts = [part.replace("/", ":") for part in path.split(":")]
+    "/Volumes/${std.text.join(parts, "/")}"
+}
+
 // The part of a file a `FileRef` names. `.None` without a path.
 pub fn Reader.path(r: Reader, sample: u32) -> str {
     let f = r.doc.child(sample, "FileRef")
     let path = r.doc.text(f, "Path")
-    if !path.is_empty() { return path.replace("\\", "/") }
+    if !path.is_empty() { return whole_path(path) }
     // Up to Live 10 the whole path is only in `Data`, and on a Mac not in words.
     let whole = r.doc.wide_text(r.doc.child(f, "Data")).replace("\\", "/")
     if whole.len() > 3 && whole.byte(1) == ':' && whole.byte(2) == '/' { return whole }
@@ -383,7 +397,8 @@ pub fn Reader.file_of(r: Reader, sample: u32) -> Option<File> {
 // Its number among the files of the set.
 pub fn Reader.file(mut r: Reader, sample: u32) -> Option<u64> {
     let file = r.file_of(sample)?
-    if r.set.files.find_index({ f => f.path == file.path }) is .Some(i) { return .Some(i) }
+    if r.known.get_cloned(file.path) is .Some(i) { return .Some(i) }
+    r.known.insert(file.path.clone(), r.set.files.len())
     r.set.files.push(move file)
     .Some(r.set.files.len() - 1)
 }
@@ -539,7 +554,7 @@ fn Reader.stands_still(r: Reader, clip: u32, beats: f64) -> bool {
 pub fn Reader.markers(r: Reader, clip: u32) -> Vec<(f64, f64)> {
     let found: Vec<(f64, f64)> = []
     for m in r.doc.all(r.doc.child(clip, "WarpMarkers"), "WarpMarker") {
-        if number(r.doc.attr(m, "BeatTime")) is .Some(b) && number(r.doc.attr(m, "SecTime")) is .Some(s) { found.push((b, s)) }
+        if r.doc.amount(m, "BeatTime") is .Some(b) && r.doc.amount(m, "SecTime") is .Some(s) { found.push((b, s)) }
     }
     found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     found

@@ -1,0 +1,12 @@
+namespace catalog
+
+test "clipper params, choices and presets are valid" {
+    assert CLIPPER == 44 && is_effect(CLIPPER)
+    assert kind_name(CLIPPER) == .Some("Clipper")
+    assert param_count(CLIPPER) == CLIP_PARAMS && CLIP_PARAMS == 8
+    assert param(CLIPPER, CLIP_PARAMS) is .None && param(CLIPPER, std.u32.MAX) is .None
+    assert CLIP_OVERSAMPLES.len() == 2 && CLIP_SWITCH.len() == 2 && CLIP_LINKS.len() == 2
+    assert preset_count(CLIPPER) == 6
+    check_patches(CLIPPER)
+    for p in params(CLIPPER) { assert !p.name.is_empty() && p.accepts(p.default) }
+}

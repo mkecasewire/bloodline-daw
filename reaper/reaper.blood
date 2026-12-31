@@ -8,24 +8,34 @@ pub const MAX_BYTES: u64 = 33554432
 @derive(Eq, Show)
 pub struct Refused { pub reason: str }
 
-/// A project at its initial tempo. Loop and marker positions are in quarter notes.
+/// A project. Loop, marker and all other positions on the timeline are in quarter notes.
 pub struct Set {
+    /// The tempo at the beginning.
     pub bpm: f64 = 120.0
+    /// The tempo at each beat where it moves, if it does.
+    pub tempos: Vec<Point> = []
+    /// The beats of the later meters, each with both numbers.
+    pub meters: Vec<(f64, (u32, u32))> = []
     pub numerator: u32 = 4
     pub denominator: u32 = 4
-    pub beats_per_bar: u32 = 4
     pub loop_on: bool = false
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 0.0
     pub master_gain: f64 = 1.0
+    pub master_pan: f64 = 0.0
+    pub master_mute: bool = false
+    /// Its effects and moves. The rest of it is in the fields above.
+    pub master: Track = Track {}
     pub files: Vec<File> = []
     pub tracks: Vec<Track> = []
+    /// The notes of all MIDI items, by the number in `Part.score`.
+    pub scores: Vec<Score> = []
     pub markers: Vec<Marker> = []
     pub left_out: Vec<str> = []
 }
 
-/// A path as written in the project.
-pub struct File { pub path: str }
+/// A path as written in the project. One that is played `backwards` stands beside the file as it is.
+pub struct File { pub path: str, pub backwards: bool = false }
 
 /// A marker or region boundary with REAPER's original flags and colour.
 pub struct Marker {
@@ -35,6 +45,9 @@ pub struct Marker {
     pub flags: u32 = 0
     pub colour: u32 = 0
 }
+
+/// Whether it is the beginning or end of a region.
+pub fn Marker.of_region(m: Marker) -> bool { m.flags % 2 == 1 }
 
 /// A track with its raw PEAKCOL value and the index of its enclosing folder, if any.
 pub struct Track {
@@ -47,9 +60,35 @@ pub struct Track {
     pub parent: Option<u64> = .None
     pub folder: bool = false
     pub clips: Vec<Clip> = []
+    pub parts: Vec<Part> = []
+    pub effects: Vec<Effect> = []
+    pub sends: Vec<Send> = []
+    /// Whether it is heard in its folder or the master, and not only through its sends.
+    pub to_main: bool = true
+    /// Seconds by which it is heard later, or earlier below 0.
+    pub delay: f64 = 0.0
+    pub moves: Moves = Moves {}
+    priv envelopes: Vec<(str, Envelope)> = []
+    priv receives: Vec<Receive> = []
+    priv chain: Chain = Chain {}
+    // Its fader is a trim in front of the envelope, or gives way to it.
+    priv trims: bool = true
+    priv fx_off: bool = false
 }
 
+/// How the levels of a track or send move by themselves. Empty where they do not. They include what the fader and the pan do.
+/// Volume is linear, a pan goes from -1 for left to 1, and `mute` is 1 where it is silent.
+pub struct Moves { pub volume: Vec<Point> = [], pub pan: Vec<Point> = [], pub mute: Vec<Point> = [] }
+
+/// What a track sends to the track with the index `to`. `before` takes it before the fader and the pan.
+pub struct Send { pub to: u64, pub gain: f64, pub pan: f64, pub before: bool, pub moves: Moves }
+
+// The same, as the track that receives it says it.
+struct Receive { from: u64, mode: u32, gain: f64, pan: f64, mute: bool, automode: str, envelopes: Vec<(str, Envelope)> }
+
 /// The chosen take. File indexes Set.files. Start is in beats, offset in source seconds and durations in project seconds.
+/// The offset counts in the `section` if there is one, and in what is left of the file when it is played backwards.
+/// `channels` and `colour` are REAPER's own numbers.
 pub struct Clip {
     pub name: str = ""
     pub file: u64 = 0
@@ -63,6 +102,13 @@ pub struct Clip {
     pub semitones: f64 = 0.0
     pub preserve_pitch: bool = true
     pub mute: bool = false
+    pub pan: f64 = 0.0
+    pub loops: bool = false
+    pub section: Option<Section> = .None
+    pub shape_in: FadeShape = FadeShape {}
+    pub shape_out: FadeShape = FadeShape {}
+    pub channels: u32 = 0
+    pub colour: u32 = 0
 }
 
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
@@ -71,12 +117,12 @@ priv fn omit(mut set: Set, message: str) {
     if !set.left_out.contains(message) { set.left_out.push(message.clone()) }
 }
 
-priv fn file_index(mut set: Set, path: str) -> u64 fails { Refused } {
+priv fn file_index(mut set: Set, path: str, backwards: bool) -> u64 fails { Refused } {
     if path.len() > 4096 { fail refuse("an audio path is too long") }
-    if set.files.find_index({ f => f.path == path }) is .Some(i) { return i }
+    if set.files.find_index({ f => f.path == path && f.backwards == backwards }) is .Some(i) { return i }
     let i = set.files.len()
     if i >= 1000 { fail refuse("more than 1000 audio files") }
-    set.files.push(File { path: path.clone() })
+    set.files.push(File { path: path.clone(), backwards })
     i
 }
 
@@ -93,7 +139,7 @@ priv fn whole(fields: [str], at: u64) -> u32 fails { Refused } {
     x.to_u32()
 }
 
-priv struct Reader {
+struct Reader {
     set: Set = Set {}
     stack: Vec<str> = []
     folders: Vec<u64> = []
@@ -101,6 +147,16 @@ priv struct Reader {
     item: Item = Item {}
     items: u64 = 0
     closed: bool = false
+    // The envelope that is open.
+    envelope: Envelope = Envelope {}
+    tempo: Envelope = Envelope {}
+    points: u64 = 0
+    events: u64 = 0
+    // The slips of the MIDI items in seconds, in the order of their scores.
+    slips: Vec<f64> = []
+    // The bits of the lanes that play, on a track that has some.
+    fixed: bool = false
+    lanes: Option<u32> = .None
 }
 
 priv fn project_line(mut r: Reader, f: [str]) fails { Refused } {
@@ -110,6 +166,8 @@ priv fn project_line(mut r: Reader, f: [str]) fails { Refused } {
             let t = Track {}
             if !r.folders.is_empty() { t.parent = .Some(r.folders[r.folders.len() - 1]) }
             r.set.tracks.push(move t)
+            r.fixed = false
+            r.lanes = .None
         }
         "TEMPO" => {
             let bpm = number(f, 1)?
@@ -132,7 +190,17 @@ priv fn project_line(mut r: Reader, f: [str]) fails { Refused } {
                 r.set.loop_end = end
             }
         }
-        "MASTER_VOLUME" => r.set.master_gain = number(f, 1)?
+        "MASTER_VOLUME" => {
+            r.set.master_gain = number(f, 1)?
+            if f.len() > 2 { r.set.master_pan = std.f64.clamp(number(f, 2)?, -1.0, 1.0) }
+        }
+        "MASTERMUTESOLO" => {
+            let bits = whole(f, 1)?
+            r.set.master_mute = bits & 1 != 0
+            if bits & 4 != 0 { omit(mut r.set, "The master in mono.") }
+        }
+        "MASTERAUTOMODE" => r.set.master.trims = f.len() < 2 || f[1] == "0"
+        "MASTER_FX" => r.set.master.fx_off = f.len() > 1 && f[1] == "0"
         "MARKER" => {
             if r.set.markers.len() >= 10000 { fail refuse("more than 10000 markers") }
             if f.len() < 4 { fail refuse("incomplete marker") }
@@ -155,6 +223,38 @@ priv fn track_line(mut r: Reader, f: [str]) fails { Refused } {
         "NAME" => {
             if f.len() < 2 { fail refuse("missing track name") }
             r.set.tracks[i].name = f[1].clone()
+        }
+        "AUTOMODE" => r.set.tracks[i].trims = f.len() < 2 || f[1] == "0"
+        "FX" => r.set.tracks[i].fx_off = f.len() > 1 && f[1] == "0"
+        "IPHASE" => if number(f, 1)? != 0.0 { omit(mut r.set, "Inverted polarity of tracks.") }
+        "NCHAN" => if number(f, 1)? > 2.0 { omit(mut r.set, "Channels of a track after the first two.") }
+        "MAINSEND" => r.set.tracks[i].to_main = number(f, 1)? != 0.0
+        "PLAYOFFS" => if f.len() > 2 {
+            // A flag, whose first bit switches it off and whose second counts it in samples.
+            let bits = whole(f, 2)?
+            let delay = number(f, 1)?
+            if bits & 1 == 0 && delay != 0.0 {
+                if bits & 2 == 0 { r.set.tracks[i].delay = delay } else { omit(mut r.set, "Offsets of tracks in samples.") }
+            }
+        }
+        "HWOUT" => omit(mut r.set, "Outputs of tracks to the sound card.")
+        "FREEMODE" => r.fixed = f.len() > 1 && f[1] == "2"
+        "LANESOLO" => if r.fixed { r.lanes = .Some(whole(f, 1)?) }
+        "<FREEZE" => omit(mut r.set, "What frozen tracks were made from. Their frozen sound comes along.")
+        "AUXRECV" => {
+            let from = whole(f, 1)?
+            let gain = number(f, 3)?
+            if gain < 0.0 || gain > 1000.0 { fail refuse("invalid level of a send") }
+            if r.set.tracks[i].receives.len() >= 256 { fail refuse("more than 256 sends to a track") }
+            if f.len() > 7 && f[7] != "0" { omit(mut r.set, "Inverted polarity of sends.") }
+            // One without audio carries only MIDI.
+            if f.len() > 8 && f[8] == "-1" { omit(mut r.set, "Sends of MIDI between tracks.") } else {
+                if f.len() > 9 && (f[8] != "0" || f[9] != "0") { omit(mut r.set, "The channels of sends. All of them take and give the first two.") }
+            }
+            r.set.tracks[i].receives.push(Receive {
+                from: from.to_u64(), mode: whole(f, 2)?, gain: if f.len() > 8 && f[8] == "-1" { 0.0 } else { gain }
+                pan: std.f64.clamp(number(f, 4)?, -1.0, 1.0), mute: f.len() > 5 && f[5] != "0", automode: if f.len() > 12 { f[12].clone() } else { "-1" }, envelopes: []
+            })
         }
         "PEAKCOL" => r.set.tracks[i].colour = whole(f, 1)?
         "VOLPAN" => {
@@ -198,28 +298,40 @@ priv fn line(mut r: Reader, f: [str]) fails { Refused } {
     if tag[0] == '>' && (f.len() != 1 || key != ">") { fail refuse("invalid block ending") }
     if tag[0] == '<' {
         if depth >= 64 || tag.len() == 1 { fail refuse("invalid or too deeply nested block") }
-        if key is "<VST" | "<JS" | "<AU" | "<CLAP" | "<DX" | "<LV2" | "<VIDEO_EFFECT" | "<CONTAINER" {
-            omit(mut r.set, "Plug-ins.")
-        }
-        if key.ends_with("ENV") || key.ends_with("ENV2") || key.ends_with("ENVEX") {
-            omit(mut r.set, "Envelopes.")
-        }
     }
     // Inspect fields only in their own block. Unknown blocks can carry arbitrary plug-in data.
     if depth == 1 {
         project_line(mut r, f)?
+        if is_envelope(key) { r.envelope = Envelope {} }
+    } else if depth >= 2 && r.stack[1] == "<MASTERFXLIST" {
+        if depth > 2 || key != ">" { r.set.master.chain.line(r.stack[2..], f, mut r.points)? }
+    } else if depth == 2 && is_envelope(r.stack[1]) {
+        if key == ">" {
+            let e = std.mem.replace(mut r.envelope, Envelope {})
+            if r.stack[1] == "<TEMPOENVEX" { r.tempo = move e } else { r.set.master.envelopes.push((r.stack[1].clone(), move e)) }
+        } else { r.envelope.line(f, mut r.points)? }
     } else if depth >= 2 && r.stack[1] == "<TRACK" {
         if depth == 2 {
             track_line(mut r, f)?
+            if is_envelope(key) { r.envelope = Envelope {} }
+        } else if r.stack[2] == "<FXCHAIN" {
+            let i = r.set.tracks.len() - 1
+            if depth > 3 || key != ">" { r.set.tracks[i].chain.line(r.stack[3..], f, mut r.points)? }
+        } else if depth == 3 && is_envelope(r.stack[2]) {
+            if key != ">" { r.envelope.line(f, mut r.points)? } else {
+                let i = r.set.tracks.len() - 1
+                let e = std.mem.replace(mut r.envelope, Envelope {})
+                let sends = r.set.tracks[i].receives.len()
+                // The envelopes of a send follow its line.
+                if !r.stack[2].starts_with("<AUX") { r.set.tracks[i].envelopes.push((r.stack[2].clone(), move e)) }
+                else if sends > 0 { r.set.tracks[i].receives[sends - 1].envelopes.push((r.stack[2].clone(), move e)) }
+            }
         } else if r.stack[2] == "<ITEM" {
             if depth == 3 && key == ">" {
-                let item = std.mem.replace(mut r.item, Item {})
-                if finish_item(move item, mut r.set)? is .Some(clip) {
-                    let i = r.set.tracks.len() - 1
-                    r.set.tracks[i].clips.push(move clip)
-                }
+                finish_item(mut r)?
             } else {
-                item_line(mut r.item, r.stack[3..], f)?
+                let parents = r.stack[3..].to_vec()
+                item_line(mut r, parents, f)?
             }
         }
     }
@@ -240,7 +352,8 @@ pub fn read(data: [u8]) -> Set fails { Refused } {
         if lines > 1000000 { fail refuse("more than a million project lines") }
         let start = at
         while at < data.len() && data[at] != '\r' && data[at] != '\n' { at += 1 }
-        line(mut r, words(data[start..at])?)?
+        let inside = r.stack.len() > 0 && holds_data(r.stack[r.stack.len() - 1])
+        line(mut r, split_line(data[start..at], inside)?)?
         if at < data.len() {
             let cr = data[at] == '\r'
             at += 1
@@ -249,16 +362,5 @@ pub fn read(data: [u8]) -> Set fails { Refused } {
     }
     if !r.closed { fail refuse("missing or unfinished REAPER project") }
     if !r.folders.is_empty() { fail refuse("unfinished track folder") }
-    // TEMPO can follow the items. Convert timeline positions only once, with the final header values.
-    let set = move r.set
-    let scale = set.bpm / 60.0
-    set.loop_start *= scale
-    set.loop_end *= scale
-    for m in mut set.markers { m.start *= scale }
-    for t in mut set.tracks { for c in mut t.clips { c.start *= scale } }
-    let ticks = set.numerator * 4
-    if ticks % set.denominator == 0 && ticks / set.denominator <= 16 {
-        set.beats_per_bar = ticks / set.denominator
-    } else { omit(mut set, "Meter outside Bloodline's whole beats per bar.") }
-    move set
+    finish(move r)?
 }

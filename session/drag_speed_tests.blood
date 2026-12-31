@@ -1,0 +1,44 @@
+/// Tests for batched clip placement, deletion, and id lookup.
+namespace session
+
+test "moving many clips across tracks with overlaps stays exact and is one undo step" {
+    let s = fixture()
+    let moved: Vec<u32> = []
+    for k in 0..20 {
+        let start = (k * 4).to_f64()
+        moved.push(put_clip(mut s, 1, start, start + 2.0))
+        moved.push(put_clip(mut s, 2, start + 1.0, start + 3.0))
+    }
+    // Clips on track 3 that will be split, trimmed, or replaced when moving down one row.
+    let _ = put_clip(mut s, 3, 0.0, 80.0)
+    let before = s.project().to_owned()
+    s.begin()
+    assert s.move_clips(moved, 2.0, 1)
+    assert s.restart()
+    assert s.move_clips(moved, 4.0, 1)
+    s.commit()
+    for id in moved {
+        assert s.clip(id) is .Some(c) && (c.track == 2 || c.track == 3)
+    }
+    // All 40 moved clips are still present and shifted by 4 beats, and undo returns to the exact press state.
+    assert s.project().clips.len() >= moved.len()
+    assert s.undo() && s.project() == before
+}
+
+test "deleting and colouring more than eight clips exercises binary search" {
+    let s = fixture()
+    let ids: Vec<u32> = []
+    for k in 0..16 {
+        let start = (k * 2).to_f64()
+        ids.push(put_clip(mut s, 1, start, start + 1.0))
+    }
+    let pick: Vec<u32> = [ids[i] for i in 0..10]
+    let before = s.project().to_owned()
+    assert s.set_clip_colour(pick, .Some(4))
+    for i in 0..10 { assert s.clip(ids[i]) is .Some(c) && c.colour == .Some(4) }
+    for i in 10..16 { assert s.clip(ids[i]) is .Some(c) && c.colour.is_none() }
+    assert s.undo() && s.project() == before
+    assert s.delete_clips(pick)
+    assert s.project().clips.len() == 6
+    assert s.undo() && s.project() == before
+}

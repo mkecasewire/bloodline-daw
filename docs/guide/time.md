@@ -8,7 +8,13 @@ Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
 (BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
 averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 
-Click **4/4** to choose how many quarter notes make a bar, from **2/4** to **7/4**.
+Click **4/4** to choose another time signature, such as **3/4**, **6/8** or **7/8**. For any other, click
+the last line of the list and type 1 to 16 over 2, 4, 8 or 16, such as `11/8`.
+The tempo always counts quarter notes, so a bar of 7/8 is as long as three and a half of its beats.
+
+In eighths and sixteenths the metronome clicks on every note, louder where a group begins: 6/8 in two, 9/8 in
+three, 12/8 in four and 7/8 as 2+2+3. To group the notes another way, type the groups, such as `3+2+2/8`.
+
 Click the metronome beside it for a steady click during playback.
 
 Right-click the metronome to change how it sounds, also while the song plays:
@@ -60,7 +66,7 @@ signature…**, then **Change the tempo at…**, and type the new tempo. It hold
 the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
 the change before.
 
-The same menu sets the **time signature** from that bar on.
+The same menu sets the **time signature** from that bar on, also between 4/4 and 7/8.
 
 Each change has a flag at the bottom, beside **Main**. Click it to go there and open the
 menu, which also removes it. The tempo and **4/4** at the top always show and edit what
@@ -94,7 +100,7 @@ For a live take, click **Use this tempo** first and then **Straighten**: that ch
 
 The top display shows bar, beat and sixteenth, then minutes and seconds, with the
 length of the song (and the selected range, when there is one) underneath.
-`2.1.1` is the start of bar 2. Click the numbered ruler to set the start marker,
+`2.1.1` is the start of bar 2. In 6/8 or 7/8 the middle number counts the eighths. Click the numbered ruler to set the start marker,
 or click the display itself and type `2:14`, `134 s`, `bar 33` or `33.2` to jump
 there. The same works in the command search (**Ctrl+K**, e.g. `go to 2:14`).
 During playback, the jump moves there straight away.
@@ -108,7 +114,7 @@ During playback, the jump moves there straight away.
 
 Click **Grid**. **Adaptive** changes the spacing as you zoom. Choose **1 bar**
 for downbeats. **1/2**, **1/4**, **1/8** and **1/16** give two beats, one beat,
-half a beat and a quarter of a beat. While the ruler shows minutes and seconds
+half a beat and a quarter of a beat. In a bar of 7/8 the lines begin again with each bar. While the ruler shows minutes and seconds
 (**Time** or **Both**), **1 second** is also available to snap to whole seconds.
 **Off** removes the grid.
 
@@ -118,7 +124,7 @@ or hold **Alt** while moving or trimming a clip.
 
 ## Repeat a passage
 
-Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
+Drag across a waveform, right-click the selection and choose **Time › Loop selection**.
 For whole clips, select their name strips first. The loop spans the selection
 and switches on. This plays the passage again without making copies.
 
