@@ -48,6 +48,7 @@ import { createOwnTables } from './own-table.js'
 import { createCutPauses } from './cut-pauses.js'
 import { isArdour, joined, readArdour } from './ardour.js'
 import { isAudacity, openAudacity } from './audacity.js'
+import { isAaf, openAaf } from './aaf.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { isLmms, lmmsProject } from './lmms.js'
 import { createIdeas } from './ideas.js'
@@ -114,6 +115,7 @@ import { createStageView } from './stage.js'
 import { openListening } from './listening-page.js'
 import { createTemplateSound } from './template-sound.js'
 import { openAlbum } from './album.js'
+import { listenForTunes } from './abc.js'
 import { openSongMix } from './song-mix.js'
 import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
@@ -151,6 +153,7 @@ const EFFECT = {
   buildReaper: 153,
   saveReaper: 287,
   audacity: 290,
+  aaf: 402,
   ardour: 403,
   bloodsynthPage: 300,
   chooseDawproject: 222,
@@ -407,7 +410,8 @@ const picturePicker = Object.assign(document.createElement('input'), { type: 'fi
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 const programPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt,.csv,.nam,text/plain' })
 const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
-const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
+const vitalPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.vital', multiple: true })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx,.abc' })
 
 let ui = null
 let revision = 0n
@@ -1547,6 +1551,8 @@ addEventListener('keydown', (event) => {
   ui.wake()
 }, { capture: true })
 
+listenForTunes(() => (ui && !appFailed ? ui : null))
+
 problems.step('open')
 const saved = await store.project().catch((error) => {
   store.protect()
@@ -1895,6 +1901,16 @@ function perform(effect, argument) {
         const pending = audacityProject
         return enqueue(() => importAudacity(pending))
       }
+    case EFFECT.aaf:
+      if (argument < 0) {
+        aafSession = null
+        return
+      }
+      if (argument < 2) return chooseAafFiles(!!argument)
+      {
+        const pending = aafSession
+        return enqueue(() => importAaf(pending))
+      }
     case EFFECT.chooseLmms:
       if (argument < 0) {
         lmmsSet = null
@@ -2012,6 +2028,7 @@ function perform(effect, argument) {
       return enqueue(() => openProjectFile(file))
     }
     case EFFECT.chooseMidi:
+      if (argument === 2) return vitalPicker.click()
       midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.loopPack:
@@ -2865,7 +2882,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openPresets, openVital, openTracker, openVideo: (file) => film.open(file), importMidi, importScore, importGuitarPro, importLyrics, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -3297,8 +3314,24 @@ async function importScore(file, x, y) {
   const bytes = await readScore(file)
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
-  lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
   ui.wake()
+}
+
+/** Has a worker read sounds made for Vital. The app then shows what comes in and what does not. */
+async function openVital(found, [x, y], signal) {
+  const { exports, handle } = ui
+  status(found.length === 1 ? `Reading ${found[0].path}…` : `Reading ${found.length} sounds…`)
+  try {
+    const { MAX_SOUNDS } = await import('./vital.js')
+    const { sounds, waves } = await ask(new URL('./vital-worker.js', import.meta.url), { files: found.slice(0, MAX_SOUNDS).map(({ file }) => file) })
+    if (signal.aborted || handle !== ui.handle) return
+    lend(exports, [new TextEncoder().encode(JSON.stringify(sounds)), waves], (...slices) => exports.app_vital_open(handle, ...slices, x, y))
+    if (found.length > MAX_SOUNDS) show(`Only the first ${MAX_SOUNDS} of ${found.length} sounds were read. Drop the others after these.`)
+  } finally {
+    status('')
+    ui.wake()
+  }
 }
 
 function saveMidi(name) {
@@ -3697,6 +3730,88 @@ async function importAudacity(project) {
   }
 }
 
+// An AAF session whose preview is open. Its audio is read only after Import.
+let aafSession = null
+
+function chooseAafFiles(more) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: more ? '' : '.aaf,audio/*' })
+  input.onchange = () => {
+    const files = [...input.files]
+    if (files.length) enqueue(() => more ? findAafAudio(files) : openAafSession(files))
+  }
+  input.click()
+}
+
+async function openAafSession(files) {
+  const { exports, handle } = ui
+  status('Reading AAF session…')
+  try {
+    const session = openAaf(files)
+    if (!lend(exports, [new TextEncoder().encode(session.name)], (...slice) => exports.app_aaf_begin(handle, session.size, ...slice))) return
+    // The app reads the lists of the file and says each time which parts it needs next.
+    for (let state = 1; state !== 2;) {
+      const data = await session.parts(pull(exports, Float64Array, (ptr, length) => exports.app_aaf_wants(handle, ptr, length)))
+      if (handle !== ui.handle) return
+      state = lend(exports, [data], (...slice) => exports.app_aaf_feed(handle, ...slice))
+      if (!state) return
+    }
+    session.sounds = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, size) => exports.app_aaf_needs(handle, ptr, size))))
+    aafSession = session
+    findAafAudio([])
+  } finally {
+    status('')
+    ui.wake()
+  }
+}
+
+function findAafAudio(files) {
+  if (!aafSession) return
+  aafSession.add(files)
+  const { count, missing } = aafSession.count(aafSession.sounds)
+  ui.exports.app_aaf_found(ui.handle, count, missing)
+  ui.wake()
+}
+
+async function importAaf(session) {
+  if (!session || session !== aafSession) return
+  problems.step('import')
+  const { exports, handle } = ui
+  const { sounds } = session
+  const ids = new Uint32Array(sounds.length)
+  const lost = new Uint32Array(sounds.length)
+  const samples = new Map()
+  const cancelled = () => session !== aafSession || handle !== ui.handle
+  const done = store.importing(session.name)
+  try {
+    for (const [i, sound] of sounds.entries()) {
+      status(`Reading ${sound.name}: ${Math.floor((100 * i) / sounds.length)}% of the audio…`)
+      const read = await session.read(sound, audio.decode)
+      if (cancelled()) return
+      if (!read) continue
+      lost[i] = read.lost
+      ids[i] = await strays.add(samples, sound.name, read.sample).catch((error) => {
+        if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) throw error
+        return 0
+      })
+    }
+    if (cancelled()) return
+    trackCard.tell('Opening the song…')
+    const build = () => lend(exports, [ids, lost], (...slices) => exports.app_aaf_build(handle, ...slices))
+    if (!(await buildSong(samples, build))) throw Error('The AAF session did not fit.')
+    aafSession = null
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    // The app goes back to the preview.
+    if (!cancelled()) lend(exports, [], () => exports.app_aaf_build(handle, 0, 0, 0, 0))
+    throw error instanceof RangeError ? Error('There is not enough memory for the audio of this session.') : error
+  } finally {
+    done()
+    strays.drop(samples)
+    status('')
+    if (!appFailed) ui.wake()
+  }
+}
+
 // An LMMS project asks for its recordings as a REAPER project does.
 let lmmsSet = null
 
@@ -3932,7 +4047,7 @@ async function exportAbleton(withSound) {
   const { signal } = controller
   try {
     const plan = withSound && await finishedPlan({ silent: true })
-    const saved = JSON.parse(new TextDecoder().decode(songJson()))
+    const saved = JSON.parse(new TextDecoder().decode(withoutStrays()))
     const sample = (id) => pluginTracks.sample(id) ?? store.sample(id)
     const render = withSound && liveStems({
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
@@ -4999,7 +5114,7 @@ async function measureWav(wav) {
   return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
-for (const input of [picker, midiPicker, scorePicker, lyricsPicker]) {
+for (const input of [picker, midiPicker, scorePicker, lyricsPicker, vitalPicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''
@@ -5094,6 +5209,7 @@ async function openWhole(entries, files) {
   else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (selection.some((file) => isArdour(file.name))) await openArdour(selection)
   else if (selection.some((file) => isAudacity(file.name))) await openAudacityProject(selection)
+  else if (selection.some((file) => isAaf(file.name))) await openAafSession(selection)
   else if (selection.some(isRenoise)) await openDawproject(selection.find(isRenoise))
   else if (project) await openDawproject(project)
   else if (selection.some(isLmms)) await openLmms(selection)
@@ -5452,7 +5568,7 @@ async function startCopies() {
       },
       rows: () => store.songs(),
     },
-    pick: () => showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
+    pick: () => window.showDirectoryPicker({ id: 'song-copies', mode: 'readwrite', startIn: 'documents' }).catch((error) => {
       if (error.name !== 'AbortError') throw error
     }),
     tell,

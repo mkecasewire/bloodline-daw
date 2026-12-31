@@ -85,7 +85,7 @@ test "the drone follows the song tuning and the live wheel can brighten a plain 
 test "drone starting sounds reach a useful level after the fade in" {
     let outliers: Vec<u32> = []
     for index in 0..catalog.preset_count(DRONE) {
-        let .Some(p) = catalog.preset(DRONE, index) else { assert false; return }
+        let .Some(p) = catalog.first_preset(DRONE, index) else { assert false; return }
         let i = make(DRONE, 48000.0)
         for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
         // The longest attack takes several seconds. Match sustained levels.

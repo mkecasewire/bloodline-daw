@@ -89,3 +89,10 @@ test "a file says what somebody made of the song, and a damaged one is refused i
     assert !r.m.compare_file("bad.bloodline", std.bytes.of_str("{\"version\":1")) && r.m.notice.starts_with("bad.bloodline was not opened: ")
     assert r.m.menu is .None && r.m.song.save() == mine
 }
+
+test "the comparison closes when another song opens" {
+    let r = Rig.new()
+    r.compares(r.m.song.save())
+    r.m.reset_view()
+    assert r.m.menu is .None
+}
