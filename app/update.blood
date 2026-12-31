@@ -651,6 +651,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DropWheels => m.drop_wheels()
         .KeepChords => m.keep_chords()
         .NameKeys { key } => m.open_key_names(key)
+        .PlayingStyles => m.open_playing_styles()
         .OpenFace => m.open_face()
         .Linked { msg: asked } => m.on_linked(asked)
         .Boxed { msg: asked } => m.on_box(asked)

@@ -356,6 +356,8 @@ export const PANELS = [
   panel('groove', notes, 'Groove…'),
   { name: 'drum fill', open: [notes, 'Use instrument: Drum machine', 'Add a fill…'], after: [undo] },
   { name: 'names of keys', open: [notes, 'Edit notes', 'Name the keys…'], after: [] },
+  { name: 'playing styles strip', open: [notes, 'Use instrument: Hardware synth', 'Edit notes', 'Show playing styles under the notes'], after: ['Show velocity under the notes', undo] },
+  { name: 'playing styles', open: [notes, 'Use instrument: Hardware synth', 'Edit notes', 'Playing styles…', { click: 'Add a style' }], after: [undo] },
   { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
   { name: 'chord track', open: [...chord, { press: 'Escape' }], after: [undo, 'Show or hide the chord track'] },
   { name: 'move notes to the chords', open: [...chord, { press: 'Escape' }, notes, 'Move notes to the chords…'], after: [undo, 'Show or hide the chord track'] },

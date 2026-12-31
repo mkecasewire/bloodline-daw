@@ -811,6 +811,9 @@ In a file, a list of notes has `styles`: the place of a note and its style by tu
   Exports of notes call `with_switches`; a sheet does not.
 - `web/hand-styles.js` asks `app_hand_style` before each key that is pressed by hand and sends the style if the instrument may have another one by then.
   `choose_hand_style` says which; without it that is the first.
+- `app/playing_styles.blood` has the strip in the note editor, the list of a right click, the names on notes and the marks on notes that lose their style.
+  Host request `473` opens the list of an instrument (`web/playing-styles.js`). The styles of an SFZ file show there and in the strip by themselves; the song
+  gets them with the first note that is given one, in the same undo step. A key switch played by hand chooses the hand's style (`press_style`).
 
 ## Notes to oneself in `session`
 
@@ -1801,6 +1804,9 @@ app_groove_open(h, json: [u8]) -> bool           try a saved groove in the open 
 app_key_names(h, mut out: [u8]) -> u32         the names of the keys being named as JSON, bytes needed; 0 if their instrument is gone
 app_key_list(text: [u8], mut out: [u8]) -> u32  a list such as "36 Kick" read as JSON, with the number of lines left out
 app_key_names_set(h, text: [u8]) -> bool         names the keys as in a list, one undo step
+app_playing_styles(h, mut out: [u8]) -> u32    the playing styles being written as JSON, bytes needed; 0 if their instrument is gone
+app_playing_styles_set(h, text: [u8], turn: u32) -> u32 takes such a list as one undo step, and with `turn` 1 written key switches become styles, with 2 the other way; 0 refused, 2 nothing to turn
+app_styles_played(h, on: bool) -> bool         whether key switches choose a style while recording, as the person's settings have it
 app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
 app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
 app_support_fit(h, sample: u32, words: [f64]) -> bool   what `fitSound` found for the chosen sound and the hits of all clips; none if it is unusable

@@ -9,10 +9,10 @@ pub const NOTE_LANE: u32 = 0
 
 /// What the strip under the notes shows.
 @derive(Copy, Eq)
-pub enum RollLane { Velocity, Chance, Range, Bend, Modulation, Pressure }
+pub enum RollLane { Velocity, Chance, Range, Bend, Modulation, Pressure, Styles }
 
 /// The strips to choose from, with the short name beside them.
-pub const ROLL_LANES: [(str, str, RollLane); 6] = [("Velocity", "Velocity", .Velocity), ("Chance", "Chance", .Chance), ("Velocity range", "Range", .Range), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation), ("Pressure", "Press.", .Pressure)]
+pub const ROLL_LANES: [(str, str, RollLane); 7] = [("Velocity", "Velocity", .Velocity), ("Chance", "Chance", .Chance), ("Velocity range", "Range", .Range), ("Pitch bend", "Bend", .Bend), ("Modulation", "Mod.", .Modulation), ("Pressure", "Press.", .Pressure), ("Playing styles", "Styles", .Styles)]
 
 /// The curve of a new note editor in the element `home`.
 pub fn new_curve(home: ui.Id) -> AutoLane {
@@ -24,7 +24,7 @@ pub fn new_curve(home: ui.Id) -> AutoLane {
 }
 
 /// Height of the strip under the notes.
-pub fn Roll.lane_h(r: Roll) -> f64 { if r.on_curve() { CURVE_H } else { VELOCITY_H } }
+pub fn Roll.lane_h(r: Roll) -> f64 { if r.lane is .Styles { r.styles_h() } else if r.on_curve() { CURVE_H } else { VELOCITY_H } }
 
 pub fn Roll.on_curve(r: Roll) -> bool { r.lane is .Bend | .Modulation | .Pressure }
 
@@ -262,12 +262,14 @@ pub fn draw_note_lane(mut v: ui.View<Msg>, r: Roll) {
         for (name, short, lane) in ROLL_LANES { if lane == r.lane {
             value_button(mut v, "lane", "$name, choose what shows under the notes", short, .Field, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask(.Open { menu: .Lane }))
         } }
+        if r.lane is .Styles { draw_style_names(mut v, r) }
         if r.lane is .Bend {
             v.stack("range", ui.Box { w: .Fill, h: px(27.0), pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 value_button(mut v, "bend-range", "How far the pitch wheel bends", "±${r.bend_range} st", .Plain, KEYS_W - 8.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.BendRange { msg: .Open { track: 0 } })
             }
         }
     }
+    if r.lane is .Styles { return draw_style_rows(mut v, r) }
     if !r.on_curve() { return draw_velocity(mut v, r) }
     v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_lane(mut v, r.curve)
