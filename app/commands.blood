@@ -74,6 +74,7 @@ pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0)
 /// The table with the commands for tracks aimed at one of them.
 pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
+    all.append_move(tour_commands())
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
     all.append_move(view_commands())
@@ -110,6 +111,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
         Command { name: "Undo steps…", msg: .UndoSteps { msg: .Open } },
+        Command { name: "Check the notes…", msg: .NoteCheck { msg: .Open } },
         Command { name: "Loop on or off", msg: .ToggleLoop },
         Command { name: "Metronome on or off", msg: .ToggleMetronome },
         Command { name: "Metronome sound and level…", msg: .Click { msg: .Open } },
@@ -157,6 +159,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
         Command { name: "Load the demo song", msg: .Demo },
+        Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
         Command { name: "Mixes of the song", msg: .Mixes { msg: .Toggle } },
         Command { name: "Keep this mix", msg: .Mixes { msg: .Keep } },
@@ -312,6 +315,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Split at every…", msg: .Open { menu: .ClipLayout { cut: true, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
         Command { name: "Place clips…", msg: .Open { menu: .ClipLayout { cut: false, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Cut out pauses…", msg: .CutPauses { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Show or hide the chord track", msg: .Chords { msg: .Toggle } },
         Command { name: "Chord at the start marker…", msg: .Chords { msg: .Open { beat: .None } } },

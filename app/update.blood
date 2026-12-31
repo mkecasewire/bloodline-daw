@@ -199,6 +199,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
+        .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
+        .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
@@ -236,11 +238,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_zones()
     m.check_harmony()
     m.check_groove()
+    m.check_tour()
     m.check_copy()
     m.check_chords()
     m.check_mix()
     m.follow_song_key()
     check_slices(mut m)
+    check_cut_pauses(mut m)
     check_idea(mut m)
     m.check_capture()
     check_builtin(mut m)
@@ -435,6 +439,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipColour { colour } => m.colour_clips(colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
+        .CutPauses { msg: asked } => m.on_cut_pauses(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
