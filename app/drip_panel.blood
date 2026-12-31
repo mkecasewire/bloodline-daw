@@ -1,0 +1,60 @@
+/// What only Drip Synth has in its panel: the choice of its sounds by group, and the credit.
+namespace app;
+
+priv const DRIP_CREDIT_W: f64 = 176.0
+
+priv fn lists_drip(kind: u32, index: u32) -> bool { kind == catalog.DRIP && index == catalog.DRIP_SOUND }
+
+// The group whose sounds the menu shows first.
+priv fn drip_bank(value: f64) -> u32 { catalog.DRIP_SOUNDS[catalog.drip_place(value)].bank }
+
+priv fn drip_rows(m: Model) -> u64 { std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), catalog.DRIP_BANKS.len(), 22) }
+
+priv fn drip_size(m: Model, bank: u32) -> (f64, f64) {
+    let count = [s.number for s in catalog.DRIP_SOUNDS if s.bank == bank].len()
+    let rows = drip_rows(m)
+    ((1 + rows_of(count, rows)).to_f64() * SETTING_MENU_W, std.num.min(rows, std.num.max(count, catalog.DRIP_BANKS.len())).to_f64() * ITEM_H)
+}
+
+/// The menu of the sounds at `x` and `y`: the groups at the left, and the sounds of one beside them.
+priv fn drip_menu(mut v: ui.View<Msg>, m: Model, bank: u32, x: f64, y: f64) {
+    if !(m.dock is .Some(d) && m.song.device(d.device) is .Some(found) && found.kind == catalog.DRIP) { return }
+    let value = if m.dock is .Some(d) && m.setting(d.device, catalog.DRIP_SOUND) is .Some((_, now)) { now } else { 0.0 }
+    let sounds = [s.clone() for s in catalog.DRIP_SOUNDS if s.bank == bank]
+    let rows = drip_rows(m)
+    let (w, h) = drip_size(m, bank)
+    panel(mut v, m, x, y, w, h) { mut v => v.row("columns", ui.Box { h: .Fill }) { mut v =>
+        v.col("groups", ui.Box { w: px(SETTING_MENU_W) }) { mut v => for b in 0..catalog.DRIP_BANKS.len().to_u32() { v.col_ix(b.to_u64(), ui.Box {}) { mut v =>
+            item(mut v, "group", catalog.DRIP_BANKS[b.to_u64()], SETTING_MENU_W, b == bank, Msg.Open { menu: .DripSounds { bank: b, x, y } })
+        } } }
+        for c in 0..rows_of(sounds.len(), rows) { v.col_ix(c, ui.Box { w: px(SETTING_MENU_W) }) { mut v =>
+            for i in c * rows..std.num.min(sounds.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                let number = sounds[i].number.to_f64()
+                item(mut v, "choice", sounds[i].name, SETTING_MENU_W, number == value, Msg.Device { msg: .Set { index: catalog.DRIP_SOUND, value: number } })
+            } }
+        } }
+    } }
+}
+
+/// Who made it, with the way to it and to its licences.
+priv fn drip_credit(mut v: ui.View<Msg>) {
+    v.row("credit", ui.Box { h: px(CREDIT_H), align: .Center, gap: 6.0 }) { mut v =>
+        v.stack("text", ui.Box { w: px(DRIP_CREDIT_W), h: px(16.0) }) { mut v =>
+            write(mut v, "Drip Synth by Dotan J. Nahum", 0.0, 1.0, DRIP_CREDIT_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+        for (page, name, w) in [(DRIP_PAGE, "Open Drip Synth", 112.0f64), (DRIP_PAGE + 1, "Licence", 58.0), (DRIP_PAGE + 2, "Notice", 54.0), (DRIP_PAGE + 3, "Apache licence", 98.0)] {
+            v.col_ix(page.to_u64(), ui.Box { w: px(w) }) { mut v => button(mut v, "open", name, .Plain, w, 21.0, false, Msg.Instrument { msg: .Source { page } }) }
+        }
+    }
+}
+
+// The pitches of a phrase for a sound that is tried, moved to the keys where that sound is at home. A drum kit has its drums where the
+// phrase expects them, and a single drum has one key.
+priv fn drip_phrase(index: u32, xs: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
+    let sound = catalog.DRIP_SOUNDS[index.to_u64()]
+    if catalog.DRIP_BANKS[sound.bank.to_u64()] == "Drums" { return xs.clone() }
+    let home = drip.home_key(sound.number).to_f64()
+    let by = 12.0 * std.f64.round((home - xs[0].2) / 12.0)
+    let one = catalog.DRIP_FAMILIES[sound.family.to_u64()] == "Drums"
+    [(start, length, if one { home } else { pitch + by }, velocity) for (start, length, pitch, velocity) in xs]
+}
