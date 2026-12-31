@@ -28,6 +28,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **See what the Synth does.** Its panel shows the wave of the two oscillators, the filter as a curve and the envelopes as shapes, and
+  says in words what the LFOs move and how fast. Double-click the strip above it to see all of it in a wide window.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
   the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
 - **Turn any instrument into a sampled one.** A heavy synth, a plugin or a synth on your desk becomes recordings that play on every
