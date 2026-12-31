@@ -116,7 +116,7 @@ fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
     let x = 12.0 + HEAR_W + 10.0
     let room = w - HEAR_W - 10.0
     let font = ui.Font.sized(11.0, 0)
-    write(mut v, if h.on { "${delay_text(h)}. Headphones only: speakers can howl." } else { "Use headphones. Near speakers, a microphone howls." }, x, top + 4.0, room, 14.0, if h.on { TEXT } else { DIM_TEXT }, font)
+    write(mut v, if h.on { "${delay_text(h)}. Headphones only: speakers can howl." } else { "Use headphones: speakers can howl." }, x, top + 4.0, room, 14.0, if h.on { TEXT } else { DIM_TEXT }, font)
     if !late.is_empty() {
         let names = effect_list(late)
         write(mut v, if h.told { "Left out while you listen: $names." } else if late.len() == 1 { "$names adds to the delay." } else { "$names add to the delay." }, x, top + 30.0, room, 14.0, DIM_TEXT, font)
