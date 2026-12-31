@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pack, packProject, TRACKS_ENTRY, unpackProject } from './bundle.js'
-import { addTracks, packTracks, unpackTracks } from './exchange.js'
+import { addTracks, packTracks, uncovered, unpackTracks } from './exchange.js'
 
 const tone = (frames, value, channels = 1, rate = 48000) => ({
   rate,
@@ -61,6 +61,14 @@ test('tracks travel with the audio they list and are never opened as a song', as
   assert.deepEqual([...back.samples], [...theirs].slice(0, 2))
   await assert.rejects(unpackProject(file), /holds tracks, not a whole song/)
   await assert.rejects(unpackTracks(await packProject(json, theirs)), /holds a whole song/)
+})
+
+test('an original that goes out beside its covered copy is named', () => {
+  const list = (samples) => new TextEncoder().encode(JSON.stringify({ samples }))
+  const [original, covered] = [{ id: 1, name: 'Voice' }, { id: 2, name: 'Words covered', covers: { sample: 1 } }]
+  assert.deepEqual(uncovered(list([original, covered]), list([original, covered])), ['Voice'])
+  assert.deepEqual(uncovered(list([original]), list([original, covered])), ['Voice'])
+  assert.deepEqual(uncovered(list([covered]), list([original, covered])), [])
 })
 
 test('damaged files are refused', async () => {

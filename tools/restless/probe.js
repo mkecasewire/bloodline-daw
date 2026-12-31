@@ -6,8 +6,10 @@
   const instantiate = WebAssembly.instantiate
   WebAssembly.instantiate = async (...args) => {
     const made = await instantiate(...args)
-    if (!made.instance?.exports.app_save) return made
-    const app = { ...made.instance.exports }
+    // A compiled module gives the instance alone, bytes give both.
+    const instance = made.instance ?? made
+    if (!instance.exports.app_save) return made
+    const app = { ...instance.exports }
     const open = app.open_surface
     app.open_surface = (...size) => {
       const handle = open(...size)
@@ -22,7 +24,7 @@
       return notice(handle, ptr, length)
     }
     robot.app = app
-    return { module: made.module, instance: { exports: app } }
+    return made.instance ? { module: made.module, instance: { exports: app } } : { exports: app }
   }
   // It has no test dialog in Chrome, and would wait for ever.
   delete window.showDirectoryPicker
