@@ -10,6 +10,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer and keep the last
   three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
+- **Name the keys of a drum plugin or an orchestra library.** Double-click a key in the note editor, use a ready list, or mark
+  key switches, which then stay where they are when you transpose or quantise. [Name the keys…](app) Read more in [Notes](notes.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo and the key.
