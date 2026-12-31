@@ -257,6 +257,7 @@ pub fn preset_count(kind: u32) -> u32 {
         SIX => (SIX_SOUNDS.len() + SIX_MORE.len()).to_u32()
         VECTOR => VECTOR_SOUNDS
         PIANOFORTE => PIANOFORTE_SOUNDS.len().to_u32()
+        PIPES => PIPES_SOUNDS.len().to_u32()
         ACID => ACID_PRESETS.len().to_u32()
         DRUM_SYNTH => SYNTH_KITS.len().to_u32()
         ACOUSTIC_KIT => ACOUSTIC_PRESETS.len().to_u32()
@@ -448,6 +449,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == PIANOFORTE {
         let p = PIANOFORTE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == PIPES {
+        let p = PIPES_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == REEDBOX {

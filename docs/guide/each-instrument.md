@@ -237,6 +237,17 @@ The sounds are calculated, not recorded.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
 
+## Pipe organ
+
+Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.
+
+- Pull the stops in the panel to blend foundation flutes, principals, upper mutations and reeds.
+- **Chiff** adds the brief breathy puff at the start of each pipe.
+- **Wind sag** dips the pitch slightly when heavy chords pull a lot of wind.
+- **Tremulant** and **Tremulant speed** gently wave the wind pressure.
+- **Swell** opens and closes the shutters around the pipes; move the modulation wheel to sweep them while you play.
+- Turn **Coupled** off to split the keyboard at **Pedal split**: keys below it play only the deep 16-foot pipes.
+
 ## Accordion, harmonica and melodica
 
 Choose **Accordion**. Try **Village dance** for two reeds that beat against each other.

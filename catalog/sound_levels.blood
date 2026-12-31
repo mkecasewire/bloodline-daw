@@ -26,6 +26,7 @@ pub fn level_setting(kind: u32) -> Option<u32> {
         VECTOR => VECTOR_LEVEL
         KICK => KICK_LEVEL
         PIANOFORTE => PF_LEVEL
+        PIPES => PIPES_LEVEL
         STRINGS | GRANULAR => named_level(kind)?
         _ => return .None
     })

@@ -123,6 +123,7 @@ and [Drums](drums.md) about the drum machine, the drum synth and the acoustic dr
   **Voices** and **Winds and brass** have the same knobs.
 - **Kick maker** draws a kick from two curves and a click. See [Drums](drums.md).
 - **Accordion** plays free reeds, including harmonica and melodica.
+- **Pipe organ** is a church organ with twelve stops, onset chiff, wind sag, a tremulant and a swell box.
 - **Bloodsynth** holds 90 calculated instruments in one, from a grand piano to pads.
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an arpeggiator.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.

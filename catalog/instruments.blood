@@ -321,7 +321,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
 /// Whether an instrument bends each of its notes on its own. In the others all notes share the wheels.
 pub fn bends_each(kind: u32) -> bool {
     match kind {
-        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | KICK | VECTOR | DRIP | PIANOFORTE => true
+        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | KICK | VECTOR | DRIP | PIANOFORTE | PIPES => true
         _ => false
     }
 }

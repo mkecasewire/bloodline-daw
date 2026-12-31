@@ -106,6 +106,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
+        PIPES => pick(PIPES_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
@@ -261,6 +262,7 @@ pub fn search_words(kind: u32) -> str {
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
+        PIPES => "church cathedral organ stops ranks reeds flute trumpet pedal swell"
         VECTOR => "vector morph joystick square corners blend pad"
         STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         LOOPER => "loop pedal record overdub layers live repeat"
@@ -1833,6 +1835,31 @@ priv const REEDBOX_TEXTS: [str; 15] = [
     "How long a note takes to reach full air pressure. Low is crisp and instant; start near 0.012 s.",
     "How long a note takes to die away after you let go of the key. Up rings on longer; start near 0.12 s.",
     "How much harder key strikes push the bellows for louder, brighter notes. Start near 0.62.",
+    LEVEL_TEXT,
+]
+
+priv const PIPES_TEXTS: [str; 22] = [
+    "Deep stopped flute pipes one octave below the key you press.",
+    "The main foundation pipes at the pitch of the key you press.",
+    "Warm, hollow flute pipes at the pitch of the key you press.",
+    "Bright principal pipes one octave above the key you press.",
+    "Clear open flute pipes one octave above the key you press.",
+    "Pipes sounding an octave and a fifth above the key, adding brightness.",
+    "Crisp high principal pipes two octaves above the key.",
+    "Pipes sounding two octaves and a major third above the key for reedy colour.",
+    "Four high chorus ranks that add sparkle and lift to full chords.",
+    "Bold brassy reed pipes at the pitch of the key.",
+    "Dark reed pipes one octave below the key, strong in the bass.",
+    "Soft, singing reed pipes with a gentle nasal voice.",
+    "Level of the brief breathy puff heard just as a pipe begins to speak.",
+    "How much the pitch dips slightly when heavy chords pull a lot of wind.",
+    "How deeply the wind pressure gently waves up and down.",
+    "How fast the wind pressure waves up and down each second.",
+    "How wide the shutters of the swell box stand open. Move the wheel to sweep them live.",
+    "Joins the bass pedal pipes and the upper stops across the whole keyboard.",
+    "When Coupled is off, keys below this one play only the deep 16-foot pipes.",
+    "How long a pipe takes to reach full volume after you press a key.",
+    "How long a pipe takes to fade out after you let go of a key.",
     LEVEL_TEXT,
 ]
 
