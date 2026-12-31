@@ -325,6 +325,8 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
+- Crossfades keep their place and length. DAWproject has no curves for fades, so if you chose another curve for one, the message names it.
+- Linked clips stay linked. Those that follow the tempo or change pitch each get a recording of their own, so they no longer change together.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
