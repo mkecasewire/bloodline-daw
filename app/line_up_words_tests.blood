@@ -81,6 +81,45 @@ test "lead and double play alone, before and after, and leave nothing behind" {
     assert !r.m.song.project().tracks[0].solo && !r.m.song.project().loop_on
 }
 
+test "Before and After loop over the lead and both versions of the double" {
+    let (r, lead, _) = timing_rig()
+    let _ = timing_made(mut r)
+    let .Some(c) = r.m.song.clip(lead) else { return assert false }
+    let end = std.f64.max(11.6, c.end(r.m.bpm()))
+    for name in ["Before", "After"] {
+        r.press_button(name)
+        let p = r.m.song.project()
+        assert p.loop_on && (p.loop_start - 8.0).abs() < 0.000001 && (p.loop_end - end).abs() < 0.000001
+    }
+    // Another clip leads: the new recording begins at 8.3 and ends at 11.6, outside the double.
+    r.m.words.clips[0].start = 9.0
+    r.m.words.clips[0].dur = 0.5
+    let (from, to) = words_range(r.m)
+    assert (from - 8.3).abs() < 0.000001 && (to - 11.6).abs() < 0.000001
+}
+
+test "a fader of a MIDI controller ends After and keeps only its own change" {
+    let (r, lead, _) = timing_rig()
+    let made = timing_made(mut r)
+    let track = r.m.song.project().tracks[0].id
+    let clean = r.m.song.project().to_owned()
+    let steps = r.m.song.step_counts().0
+    r.press_button("After")
+    assert r.m.song.project() != clean
+    assert r.m.control_gesture(0, 1, track, 0.0) && r.m.control_gesture(1, 1, track, 0.25)
+    // The panel has not heard of it yet, and the host may answer now.
+    assert !r.m.trying_words() && r.m.saved() == r.m.song.save()
+    try_words(mut r.m)
+    assert r.m.words.trial.is_none() && r.m.song.in_gesture()
+    assert r.m.control_gesture(2, 1, track, 0.0)
+    r.key(0, 27.0)
+    let p = r.m.song.project()
+    assert r.m.menu is .None && !r.m.clock.playing && r.m.song.sample(made).is_none() && r.m.song.clip(lead).is_some()
+    assert p.clips == clean.clips && p.loop_on == clean.loop_on && p.loop_start == clean.loop_start && p.loop_end == clean.loop_end
+    assert p.tracks.view_of().all({ t => !t.solo }) && p.tracks[0].gain != clean.tracks[0].gain && r.m.song.step_counts().0 == steps + 1
+    assert r.m.song.undo() && r.m.song.project() == clean
+}
+
 test "recordings that are not kept go away, and answers that do not fit are refused" {
     let (r, _, _) = timing_rig()
     let count = r.m.song.samples().len()

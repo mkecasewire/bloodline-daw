@@ -80,7 +80,7 @@ priv fn words_valid(m: Model) -> bool {
 }
 
 /// Whether the song holds doubles that are only being tried.
-pub fn Model.trying_words(m: Model) -> bool { m.words.trial.is_some() && m.menu is .Words && m.song.in_gesture() }
+pub fn Model.trying_words(m: Model) -> bool { m.words.trial.is_some() && m.menu is .Words && m.song.practising() }
 
 /// Takes doubles that are being tried out of the song before anything else happens. True if the message only had to stop them.
 pub fn Model.end_words(mut m: Model, msg: Msg) -> bool {
@@ -92,7 +92,8 @@ pub fn Model.end_words(mut m: Model, msg: Msg) -> bool {
 priv fn quiet_words(mut m: Model) {
     if m.words.trial.is_none() { return }
     m.words.trial = .None
-    if m.song.in_gesture() { m.song.cancel() }
+    // A fader of a MIDI controller may have ended the trial and begun a gesture of its own, which stays.
+    if m.song.practising() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
 }
@@ -128,6 +129,7 @@ pub fn Model.on_words(mut m: Model, msg: WordsMsg) {
     // Every message closes the menu, so it opens again here.
     if m.words.clips.is_empty() { return }
     m.menu = .Words
+    if !m.trying_words() { quiet_words(mut m) }
     m.stale = true
     let count = m.words.clips.len()
     match msg {
@@ -178,13 +180,29 @@ priv fn make_words(mut m: Model) {
     m.ask(ALIGN_START, WORD_PANEL_ASK)
 }
 
-// Puts what is heard into the song that plays, with the loop around the doubles.
+// The beats that the lead and the doubles fill, as they are and as they become, so that Before and After play the same place.
+priv fn words_range(m: Model) -> (f64, f64) {
+    let bpm = m.bpm()
+    let (from, to) = (std.f64.INFINITY, 0.0f64)
+    for c in m.words.clips { from = std.f64.min(from, c.start); to = std.f64.max(to, c.end(bpm)) }
+    if !(m.words.state is .Ready) { return (from, to) }
+    let doubles = m.words.doubles()
+    for i in 0..std.num.min(doubles.len(), m.words.made.len()) {
+        let c = doubles[i]
+        let x = m.words.made[i]
+        if x.sample == 0 { continue }
+        from = std.f64.min(from, c.beat_at(-x.before, bpm))
+        to = std.f64.max(to, c.beat_at(c.dur + x.after, bpm))
+    }
+    (std.f64.max(0.0, from), to)
+}
+
+// Puts what is heard into the song that plays, with the loop around the lead and the doubles.
 priv fn try_words(mut m: Model) {
     let .Some(after) = m.words.trial else { return }
+    if !m.trying_words() { quiet_words(mut m); return }
     let _ = m.song.restart()
-    let bpm = m.bpm().to_owned()
-    let (from, to) = (std.f64.INFINITY, 0.0f64)
-    for c in m.words.doubles() { from = std.f64.min(from, c.start); to = std.f64.max(to, c.end(bpm)) }
+    let (from, to) = words_range(m)
     let _ = m.song.set_loop(from, to)
     let _ = m.song.set_loop_on(true)
     if m.words.alone {
@@ -200,7 +218,7 @@ priv fn hear_words(mut m: Model, after: bool) {
     if m.taking() { m.notice = stop_first("listen to the doubles"); return }
     if after && !(m.words.state is .Ready) { return }
     let playing = m.words.trial.is_some() && m.clock.playing
-    if m.words.trial.is_none() { m.song.begin() }
+    if m.words.trial.is_none() { m.song.begin_practice() }
     m.words.trial = .Some(after)
     try_words(mut m)
     if playing { return }
