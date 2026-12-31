@@ -63,6 +63,20 @@ mute and effects to change them together.
 - **Duplicate** copies a group with its tracks. **Ungroup** keeps the tracks.
   If you choose **Delete**, use **Delete all** only to remove the contents too.
 
+## One fader for tracks that lie apart
+
+Tracks can move together without being in a group. Select them with **Ctrl-click** and choose
+**Send and delay › Link to a fader…** in a track menu. Type a name. A narrow strip at the right of the mixer turns all of them up or down by the same number of dB.
+
+- The tracks' own faders stay where they are. A thin line on each shows where it is with the link, and the number beside it
+  how much the link adds. A track may belong to several links, which add up.
+- **M** and **S** on the strip mute or solo all its tracks. Their own buttons stay as they are.
+- Click the name to rename or colour the fader, add or take out the selected tracks, open its [automation](automation.md)
+  or assign it to a controller. The number below the name selects its tracks.
+- **Delete, keep the levels** moves what the fader did to the tracks. **Delete** brings the tracks back to their own levels.
+
+No sound runs through this fader, so it has no effects and no meter. Use a group for those.
+
 ## Share one reverb
 
 1. In the mixer, choose **+ Return**. In the arrangement, use **Return**
