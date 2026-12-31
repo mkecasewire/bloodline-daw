@@ -1473,7 +1473,7 @@ app_tidy_job(h, mut out: [u8]) -> u32            which stereo files to compare o
 app_tidy_done(h, ids: [u32]) -> bool             ends it: with the files that have two equal sides, or pairs of a file and its mono copy
 app_song_files(h, json: [u8]) -> bool            the audio files of one import: id, name, silent, placed; true if they are now offered as the tracks of one song
 app_song_files_job(h, mut out: [u8]) -> u32      which files to listen to together or which sides to join as JSON, after request 304; 0 for nothing
-app_song_files_done(h, ids: [u32], words: [f64]) -> bool    ends it: with a stereo file for each pair, or with the key and how clear it is (4 numbers), then what `beats_finish` wrote
+app_song_files_done(h, ids: [u32], words: [f64]) -> bool    ends it: with a stereo file for each pair, or with the key and how clear it is (4 numbers), then what `beats_parts_likely` wrote
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
@@ -2531,9 +2531,13 @@ After each import the page tells the app which audio files came in together (`ap
 then. If at least three different ones last 40 seconds or more, and three quarters of all are as long as the longest to within a tenth, the
 status bar offers "Open as the tracks of one song". The command of that name works with all unused files of Project audio.
 
-`app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums and hands that to
-`beats-worker.js`, and then everything, which tells where the bars begin, or all if the drums have no beat; the key comes from all but drums and effects. An even tempo is fitted through all beats and
-rounded as far as they allow. Only if they do not fit one does the song get the few tempos of `tempo_curve`. The files begin
+`app/song_from_tracks.blood` holds the names, the grid and the window. `web/song-files.js` mixes the drums,
+the kicks, the snares, the basses and everything, and hands one after the other to `beats-worker.js`; the key comes from all but drums and
+effects. `beats/likely.blood` looks for one grid under all hits of the drums, or of everything if they have no beat. A beat can be several
+lines of that grid. Kick, snare and bass decide which is the likeliest, and everything tells where the bars begin. Only if one grid misses
+the hits does `Follower` follow each likely tempo. `beats_parts_likely` writes up to four, each like `beats_finish`, and the window has a
+button for each. An even tempo is fitted through all beats and rounded as far as they allow. Only if they do not fit one does the song get
+the few tempos of `tempo_curve`. The files begin
 before a bar line of the song by as much as their first bar line is into them. Tempo, bars and key are only for a song with no other
 clips. Clips that the import itself made are replaced, if nobody has changed them. Left and right are joined before the gesture begins, so everything is
 one undo step.

@@ -1,0 +1,396 @@
+/// Which tempos a recording can have, the likeliest first. Hits that keep to a click lie on a grid, so one tempo is looked for first.
+/// The follower in `follow.blood` comes in only where one tempo misses the hits. A tempo and two thirds of it, half of it or twice of it
+/// can fit the same hits; what the kick, the snare and the bass play then decides.
+namespace beats
+
+/// What a piece of audio is. The search hears each part on its own, but only the first is needed.
+@derive(Copy, Eq)
+pub enum Part {
+    /// Whatever has the beat, best only the drums.
+    Hits
+    Kick
+    Snare
+    Bass
+    /// Everything together, which tells where bars begin.
+    All
+}
+
+/// Listens to several recordings of one song that begin together.
+pub struct Parts { priv rate: f32, priv ears: Vec<Follower> }
+
+// A hit: when, and how strong from 0 to 1.
+@derive(Copy)
+priv struct Hit { time: f64, weight: f64 }
+
+// Hits in a grid of cycles: how well they agree on a place in the cycle, 0 to 1, and which, 0 to 1.
+@derive(Copy)
+priv struct Pull { size: f64, place: f64 }
+
+priv const PARTS: u64 = 5
+/// Parts of the song, in seconds, that are compared with a grid one by one. A tempo that moves shows between them.
+priv const CHUNK_S: f64 = 16.0
+/// The same where the tempo moves and has to be found in each part.
+priv const SHORT_S: f64 = 6.0
+/// How far the tempo of such a part may be from that of the song, as a share.
+priv const MOVES: f64 = 0.12
+/// The grids that are tried, in lines a minute, and the distance between two of them.
+priv const FINE_FROM: f64 = 55.0
+priv const FINE_TO: f64 = 900.0
+priv const FINE_STEP: f64 = 0.4
+/// Below this agreement there is no grid.
+priv const ON_GRID: f64 = 0.5
+/// How far the hits of a chunk may lie from the grid of the whole song, in seconds, and how many chunks may.
+priv const CLICK_S: f64 = 0.025
+priv const MOST_OFF: f64 = 0.1
+/// Most tempos to choose from.
+priv const MOST_LIKELY: u64 = 4
+
+/// Starts listening, or returns none if the rate is not in 8000 to 192,000 Hz.
+pub fn Parts.new(rate: f32) -> Option<Parts> {
+    let ears: Vec<Follower> = []
+    for _ in 0..PARTS {
+        let .Some(f) = move Follower.new(rate) else { return .None }
+        ears.push(move f)
+    }
+    .Some(Parts { rate, ears })
+}
+
+/// Takes the next piece of a part, as `Follower.feed` does.
+pub fn Parts.feed(mut p: Parts, part: Part, left: [f32], right: [f32]) -> bool { p.ears[part.at()].feed(left, right) }
+
+fn Part.at(p: Part) -> u64 { match p { .Hits => 0, .Kick => 1, .Snare => 2, .Bass => 3, .All => 4 } }
+
+/// The beats at each likely tempo, the likeliest first. Empty if there is no beat.
+pub fn Parts.likely(p: Parts) -> Vec<Beats> {
+    let found = p.likely_in(.Hits)
+    if found.is_empty() && p.ears[Part.All.at()].ear.heard > 0 { p.likely_in(.All) } else { found }
+}
+
+priv fn Parts.likely_in(p: Parts, main: Part) -> Vec<Beats> {
+    let ear = p.closed(main)
+    if ear.rise.len() < 2 * LONG { return [] }
+    let song = SongHits { all: hits_of(ear, strength(ear)), kick: [], snare: [], bass: [] }
+    for part in [Part.Kick, Part.Snare, Part.Bass] {
+        if p.ears[part.at()].ear.heard == 0 { continue }
+        let own = p.closed(part)
+        let found = hits_of(own, strength(own))
+        match part { .Kick => song.kick = found, .Snare => song.snare = found, _ => song.bass = found }
+    }
+    // Without a kick of its own, low hits stand in for it.
+    if song.kick.is_empty() { song.kick = hits_of(ear, low_strength(ear)) }
+    let bars = if p.ears[Part.All.at()].ear.heard > 0 { p.closed(.All) } else { ear.clone() }
+    if one_grid(song.all) is .Some((lines, offset)) { return steady(song, bars, lines, offset, p.ears[main.at()].duration()) }
+    moving(p.ears[main.at()], bars, song)
+}
+
+priv fn Parts.closed(p: Parts, part: Part) -> Ear {
+    let ear = p.ears[part.at()].ear.clone()
+    close_ear(mut ear)
+    ear
+}
+
+priv struct SongHits { all: Vec<Hit>, kick: Vec<Hit>, snare: Vec<Hit>, bass: Vec<Hit> }
+
+/// Reads what `to_words` made of several beats, one after the other. Empty for anything else.
+pub fn beats_from_words(words: [f64]) -> Vec<Beats> {
+    let out: Vec<Beats> = []
+    let from: u64 = 0
+    while from < words.len() {
+        if from + 2 > words.len() || !whole(words[from + 1], 0.0, (words.len() / 2).to_f64()) { return [] }
+        // The stretches end where they have all the beats.
+        let to = from + 2 + 2 * words[from + 1].to_u64()
+        let left = words[from + 1]
+        while left > 0.0 {
+            if to + 2 > words.len() || !(words[to] >= 1.0) { return [] }
+            left -= words[to]
+            to += 2
+        }
+        let .Some(b) = Beats.from_words(words[from..to]) else { return [] }
+        out.push(move b)
+        from = to
+    }
+    out
+}
+
+/// Starts listening to the parts of a song. Returns zero on failure.
+@export("beats_parts_open")
+pub fn beats_parts_open(rate: f32) -> u64 {
+    let .Some(p) = move Parts.new(rate) else { return 0 }
+    std.hot.box_new<PartsJob>(PartsJob { parts: move p, words: .None })
+}
+
+priv struct PartsJob { parts: Parts, words: Option<Vec<f64>> }
+
+/// Takes the next piece of a part: 0 what has the beat, 1 kick, 2 snare, 3 bass, 4 everything. The right channel is empty for mono.
+@export("beats_parts_feed")
+pub fn beats_parts_feed(h: u64, part: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<PartsJob>(h) else { return false }
+    defer { std.hot.box_put<PartsJob>(h, move job) }
+    let kinds: [Part; 5] = [.Hits, .Kick, .Snare, .Bass, .All]
+    job.words.is_none() && part < 5 && job.parts.feed(kinds[part.to_u64()], left, right)
+}
+
+/// Returns the words needed and writes them if they fit: for each likely tempo what `beats_finish` writes, the likeliest first.
+/// 0 if there is no beat. Nothing can be fed after it.
+@export("beats_parts_likely")
+pub fn beats_parts_likely(h: u64, mut out: [f64]) -> u32 {
+    let .Some(job) = std.hot.try_box_take<PartsJob>(h) else { return 0 }
+    defer { std.hot.box_put<PartsJob>(h, move job) }
+    if job.words.is_none() {
+        let words: Vec<f64> = []
+        for b in job.parts.likely() { words.append_copy(b.to_words()) }
+        job.words = .Some(words)
+    }
+    give(job.words ?? [], mut out)
+}
+
+/// Frees them.
+@export("beats_parts_close")
+pub fn beats_parts_close(h: u64) -> bool { std.hot.try_box_drop<PartsJob>(h) }
+
+// How sharply only the low bands rise, as `strength` for all.
+priv fn low_strength(ear: Ear) -> Vec<f32> {
+    let most = 1e-3f32
+    for x in ear.low { most = std.f32.max(most, x) }
+    [std.f32.max(0.0, x / most - 0.2) for x in ear.low]
+}
+
+// The tops of a curve.
+priv fn hits_of(ear: Ear, curve: Vec<f32>) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for i in 1..std.num.max(curve.len(), 2) - 1 {
+        if curve[i] < 0.25 || curve[i] < curve[i - 1] || curve[i] <= curve[i + 1] { continue }
+        let time = time_of(ear, i.to_f64() + peak_offset(curve, i))
+        // Two tops within 40 ms are one hit.
+        if !out.is_empty() && time - out[out.len() - 1].time < 0.04 {
+            if curve[i].to_f64() > out[out.len() - 1].weight { out[out.len() - 1] = Hit { time, weight: curve[i].to_f64() } }
+            continue
+        }
+        out.push(Hit { time, weight: curve[i].to_f64() })
+    }
+    out
+}
+
+// How far these hits agree on a place in cycles that come `speed` times a second.
+priv fn pull(hits: [Hit], speed: f64) -> Pull {
+    let (x, y, all) = (0.0f64, 0.0f64, 0.0f64)
+    for h in hits {
+        let turn = std.f64.TAU * (h.time * speed - std.f64.floor(h.time * speed))
+        x += h.weight * std.f64.cos(turn)
+        y += h.weight * std.f64.sin(turn)
+        all += h.weight
+    }
+    if all <= 0.0 { return Pull { size: 0.0, place: 0.0 } }
+    Pull { size: std.f64.sqrt(x * x + y * y) / all, place: std.f64.rem_euclid(std.f64.atan2(y, x) / std.f64.TAU, 1.0) }
+}
+
+// The parts of this many seconds that have enough hits, as places in the list. A few hits agree by chance.
+priv fn chunks_of(hits: [Hit], seconds: f64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    while from < hits.len() {
+        let to = from
+        while to < hits.len() && hits[to].time < hits[from].time + seconds { to += 1 }
+        if to - from >= 8 { out.push((from, to)) }
+        from = to
+    }
+    out
+}
+
+// The lines a second of the coarsest grid that has nearly all the hits of each chunk. Finer ones have them too.
+priv fn grid_speed(hits: [Hit], chunks: [(u64, u64)]) -> Option<f64> {
+    if chunks.is_empty() { return .None }
+    let count = ((FINE_TO - FINE_FROM) / FINE_STEP).to_u64()
+    let sizes: Vec<f64> = []
+    let top = 0.0f64
+    for i in 0..count {
+        let sum = 0.0f64
+        for (a, b) in chunks { sum += pull(hits[a..b], fine(i)).size }
+        sizes.push(sum / chunks.len().to_f64())
+        top = std.f64.max(top, sizes[i])
+    }
+    if top < ON_GRID { return .None }
+    let best: u64 = 0
+    while sizes[best] < 0.92 * top { best += 1 }
+    while best + 1 < count && sizes[best + 1] > sizes[best] { best += 1 }
+    .Some(fine(best))
+}
+
+// The grid of a click under these hits: its lines a second, and the second of one of them. None if the tempo moves.
+priv fn one_grid(hits: [Hit]) -> Option<(f64, f64)> {
+    let chunks = chunks_of(hits, CHUNK_S)
+    let .Some(speed) = grid_speed(hits, chunks) else { return .None }
+    // Where the hits of each chunk lie on that grid. With one tempo this moves evenly.
+    let at: Vec<f64> = []
+    let place: Vec<f64> = []
+    for (a, b) in chunks {
+        let x = pull(hits[a..b], speed)
+        if x.size < ON_GRID / 2.0 { continue }
+        let turn = x.place
+        if !place.is_empty() { turn += std.f64.round(place[place.len() - 1] - turn) }
+        at.push((hits[a].time + hits[b - 1].time) / 2.0)
+        place.push(turn)
+    }
+    if at.is_empty() || at.len() * 5 < chunks.len() * 4 { return .None }
+    let (offset, slope) = line_through(at, place)
+    let off: u64 = 0
+    for i in 0..at.len() { if (place[i] - offset - slope * at[i]).abs() / speed > CLICK_S { off += 1 } }
+    if off.to_f64() > MOST_OFF * at.len().to_f64() { return .None }
+    let lines = speed - slope
+    .Some((lines, pull(hits, lines).place / lines))
+}
+
+priv fn fine(i: u64) -> f64 { (FINE_FROM + FINE_STEP * i.to_f64()) / 60.0 }
+
+// The straight line nearest to the points: its height at 0 and how steep it is.
+priv fn line_through(x: [f64], y: [f64]) -> (f64, f64) {
+    let n = x.len().to_f64()
+    let (a, b) = (0.0f64, 0.0f64)
+    for i in 0..x.len() { a += x[i] / n; b += y[i] / n }
+    let (xx, xy) = (0.0f64, 0.0f64)
+    for i in 0..x.len() { xx += (x[i] - a) * (x[i] - a); xy += (x[i] - a) * (y[i] - b) }
+    let slope = if xx > 0.0 { xy / xx } else { 0.0 }
+    (b - slope * a, slope)
+}
+
+// How likely it is that beats come `speed` times a second, and whether the snare answers on every second one.
+priv fn weigh(song: SongHits, speed: f64) -> (f64, bool) {
+    let octaves = std.f64.log2(speed * 60.0 / 115.0)
+    // A beat is where most is played, halfway comes next, and thirds are rare.
+    let score = -0.4 * octaves * octaves + 0.5 * pull(song.all, speed).size
+        + 0.4 * std.f64.max(pull(song.all, 2.0 * speed).size, pull(song.all, 4.0 * speed).size)
+        + 0.7 * pull(song.kick, speed).size + 0.3 * pull(song.bass, speed).size
+    // On two and four, and not on every beat or once in a bar.
+    let answer = pull(song.snare, speed / 2.0).size - pull(song.snare, speed / 4.0).size - pull(song.snare, speed / 6.0).size
+    if song.snare.is_empty() { score -= 0.4 * pull(song.kick, speed / 2.0).size } else { score += 1.6 * answer }
+    (score, answer > 0.5)
+}
+
+// How much is played at this place of cycles that come `speed` times a second.
+priv fn played(hits: [Hit], speed: f64, time: f64) -> f64 {
+    let sum = 0.0f64
+    for h in hits {
+        let away = (h.time - time) * speed
+        if (away - std.f64.round(away)).abs() / speed < CLICK_S { sum += h.weight }
+    }
+    sum
+}
+
+// The line of the grid that beats at this speed begin with: where most is played, and the snare above all.
+priv fn first_line(song: SongHits, speed: f64, lines: f64, offset: f64) -> f64 {
+    let (best, most) = (offset, -1.0f64)
+    for i in 0..std.f64.ceil(lines / speed).to_u64() {
+        let time = offset + i.to_f64() / lines
+        let sum = played(song.all, speed, time) + 0.5 * played(song.kick, speed, time) + 2.0 * played(song.snare, speed, time)
+            + 0.5 * played(song.bass, speed, time)
+        if sum > 1.001 * most { best = time; most = sum }
+    }
+    best
+}
+
+// Beats a second over a grid, each with how likely it is and whether the snare answers. The likeliest comes first.
+priv fn tempos_on(song: SongHits, lines: f64) -> Vec<(f64, f64, bool)> {
+    let found: Vec<(f64, f64, bool)> = []
+    for k in [0.5f64, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0] {
+        let speed = lines / k
+        if speed * 60.0 < SLOWEST || speed * 60.0 > FASTEST { continue }
+        let (score, answers) = weigh(song, speed)
+        found.push((score, speed, answers))
+    }
+    found.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    found
+}
+
+// The likely tempos over one grid of `lines` a second, with a line at `offset`.
+priv fn steady(song: SongHits, bars: Ear, lines: f64, offset: f64, end: f64) -> Vec<Beats> {
+    let found = tempos_on(song, lines)
+    let out: Vec<Beats> = []
+    for (_, speed, answers) in found {
+        if out.len() >= MOST_LIKELY { break }
+        let first = first_line(song, speed, lines, offset)
+        first -= std.f64.floor((first - song.all[0].time) * speed + 0.25) / speed
+        while first < 0.0 { first += 1.0 / speed }
+        let last = std.f64.min(end, song.all[song.all.len() - 1].time + 0.5 / speed)
+        let times: Vec<f64> = []
+        while first + times.len().to_f64() / speed <= last { times.push(first + times.len().to_f64() / speed) }
+        if times.len() < FEWEST { continue }
+        out.push(with_bars(bars, song, times, [Stretch { from: 0, count: times.len(), confidence: 1.0 }], answers))
+    }
+    out
+}
+
+priv fn with_bars(ear: Ear, song: SongHits, times: Vec<f64>, stretches: Vec<Stretch>, answers: bool) -> Beats {
+    let frames = [std.num.min(std.f64.max(0.0, std.f64.round((t + ear.late - EARLY_S) * FPS)).to_u64(), ear.rise.len() - 1) for t in times]
+    let found = Found { times: times.clone(), frames, stretches: stretches.clone() }
+    let bars = find_bars(ear, found, Hints { beats_per_bar: if answers { 4 } else { 0 } })
+    if answers && bars.length == 4 { answer_on_two(mut bars.place, times, song) }
+    Beats { times: times.clone(), place: move bars.place, beats_per_bar: bars.length, stretches: stretches.clone() }
+}
+
+// The likely tempos of a song that was played without a click: what is likely in each short part of it, for the follower to keep to.
+priv fn moving(f: Follower, bars: Ear, song: SongHits) -> Vec<Beats> {
+    let parts: Vec<Vec<(f64, f64, bool)>> = []
+    let speeds: Vec<f64> = []
+    for (a, b) in chunks_of(song.all, SHORT_S) {
+        let part = song.between(song.all[a].time - 0.02, song.all[b - 1].time + 0.02)
+        let .Some(lines) = grid_speed(part.all, [(0, part.all.len())]) else { continue }
+        let tempos = tempos_on(part, lines)
+        if tempos.is_empty() { continue }
+        speeds.push(tempos[0].1)
+        parts.push(move tempos)
+    }
+    if parts.is_empty() {
+        let .Some(b) = f.finish(Hints {}) else { return [] }
+        return if b.times.is_empty() { [] } else { [with_bars(bars, song, b.times, b.stretches, false)] }
+    }
+    speeds.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let usual = speeds[speeds.len() / 2]
+    let found: Vec<(f64, f64, bool)> = []
+    for ratio in [1.0f64, 1.5, 2.0 / 3.0, 2.0, 0.5] {
+        let speed = usual * ratio
+        if speed * 60.0 < SLOWEST || speed * 60.0 > FASTEST { continue }
+        let (sum, answers) = (0.0f64, 0u64)
+        for tempos in parts { for (score, x, answer) in tempos {
+            if (x / speed - 1.0).abs() > MOVES { continue }
+            // Better than nothing, which counts as 0.
+            sum += std.f64.max(0.0, score + 1.0)
+            if answer { answers += 1 }
+            break
+        } }
+        if sum > 0.0 { found.push((sum, speed, answers * 2 > parts.len())) }
+    }
+    found.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } }
+    let out: Vec<Beats> = []
+    for (_, speed, answers) in found {
+        if out.len() >= MOST_LIKELY { break }
+        let .Some(b) = f.finish(Hints { step: 1.0 / speed }) else { continue }
+        if b.times.len() >= FEWEST && (b.average() / 60.0 / speed - 1.0).abs() < MOVES { out.push(with_bars(bars, song, b.times, b.stretches, answers)) }
+    }
+    out
+}
+
+priv fn SongHits.between(x: SongHits, from: f64, to: f64) -> SongHits {
+    SongHits { all: part_of(x.all, from, to), kick: part_of(x.kick, from, to), snare: part_of(x.snare, from, to), bass: part_of(x.bass, from, to) }
+}
+
+priv fn part_of(hits: [Hit], from: f64, to: f64) -> Vec<Hit> { [h for h in hits if h.time >= from && h.time <= to] }
+
+// Turns the bars so that the snare plays on two and four, and the kick on one more than on three.
+priv fn answer_on_two(mut place: Vec<u32>, times: [f64], song: SongHits) {
+    let kick = by_place(place, times, song.kick)
+    let snare = by_place(place, times, song.snare)
+    if snare[0] + snare[2] <= snare[1] + snare[3] { return }
+    let one: u32 = if kick[1] >= kick[3] { 1 } else { 3 }
+    for i in 0..place.len() { place[i] = (place[i] + 4 - one) % 4 }
+}
+
+// How much is played on each beat of a bar.
+priv fn by_place(place: [u32], times: [f64], hits: [Hit]) -> [f64; 4] {
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let i: u64 = 0
+    for h in hits {
+        while i + 1 < times.len() && times[i + 1] < h.time + 0.05 { i += 1 }
+        if (h.time - times[i]).abs() < 0.05 { out[(place[i] % 4).to_u64()] += h.weight }
+    }
+    out
+}

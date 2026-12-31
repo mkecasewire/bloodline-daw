@@ -10,9 +10,10 @@ pub enum TrackKind { Drums, Bass, Chords, Melody, Voice, Effects }
 pub const TRACK_KINDS: [TrackKind; 6] = [.Drums, .Bass, .Chords, .Melody, .Voice, .Effects]
 
 // Words of names and files. The first word of a name that is here decides, but any that speaks of a voice comes before it.
-priv const KIND_WORDS: [(str, TrackKind, str); 74] = [
-    ("kick", .Drums, "Kick"), ("bd", .Drums, "Kick"), ("snare", .Drums, "Snare"), ("sd", .Drums, "Snare"), ("rim", .Drums, "Rim"), ("clap", .Drums, "Clap"), ("claps", .Drums, "Clap"),
-    ("hat", .Drums, "Hats"), ("hats", .Drums, "Hats"), ("hihat", .Drums, "Hats"), ("hh", .Drums, "Hats"), ("tom", .Drums, "Toms"), ("toms", .Drums, "Toms")
+priv const KIND_WORDS: [(str, TrackKind, str); 83] = [
+    ("kick", .Drums, "Kick"), ("bd", .Drums, "Kick"), ("snare", .Drums, "Snare"), ("sd", .Drums, "Snare"), ("sn", .Drums, "Snare"), ("rim", .Drums, "Rim"), ("clap", .Drums, "Clap"), ("claps", .Drums, "Clap"),
+    ("hat", .Drums, "Hats"), ("hats", .Drums, "Hats"), ("hihat", .Drums, "Hats"), ("hh", .Drums, "Hats"), ("tom", .Drums, "Toms"), ("toms", .Drums, "Toms"), ("ft", .Drums, "Toms"), ("rt", .Drums, "Toms")
+    ("oh", .Drums, "Overheads"), ("ohs", .Drums, "Overheads"), ("overhead", .Drums, "Overheads"), ("overheads", .Drums, "Overheads"), ("room", .Drums, "Room"), ("rooms", .Drums, "Room")
     ("perc", .Drums, "Percussion"), ("percussion", .Drums, "Percussion"), ("shaker", .Drums, "Shaker"), ("cymbal", .Drums, "Cymbals"), ("crash", .Drums, "Cymbals"), ("ride", .Drums, "Cymbals")
     ("conga", .Drums, "Percussion"), ("bongo", .Drums, "Percussion"), ("tambourine", .Drums, "Percussion"), ("drum", .Drums, "Drums"), ("drums", .Drums, "Drums"), ("beat", .Drums, "Drums"), ("breakbeat", .Drums, "Drums")
     ("bass", .Bass, "Bass"), ("sub", .Bass, "Sub bass"), ("808", .Bass, "808")
@@ -23,6 +24,8 @@ priv const KIND_WORDS: [(str, TrackKind, str); 74] = [
     ("lead", .Melody, "Lead"), ("melody", .Melody, "Melody"), ("arp", .Melody, "Arpeggio"), ("pluck", .Melody, "Pluck"), ("bell", .Melody, "Bells"), ("bells", .Melody, "Bells"), ("flute", .Melody, "Flute"), ("sax", .Melody, "Saxophone"), ("brass", .Melody, "Brass"), ("violin", .Melody, "Violin")
     ("fx", .Effects, "Effects"), ("sfx", .Effects, "Effects"), ("riser", .Effects, "Riser"), ("sweep", .Effects, "Sweep"), ("impact", .Effects, "Impact"), ("noise", .Effects, "Noise"), ("atmo", .Effects, "Atmosphere"), ("atmos", .Effects, "Atmosphere"), ("ambience", .Effects, "Atmosphere"), ("ambient", .Effects, "Atmosphere"), ("foley", .Effects, "Foley")
 ]
+// These say where a microphone was or are short for much else, so any other word that is known comes before them.
+priv const WEAK_WORDS: [str; 4] = ["room", "rooms", "ft", "rt"]
 // Names that programs give by themselves consist of these words and numbers.
 priv const PLAIN_WORDS: [str; 12] = ["audio", "midi", "track", "untitled", "new", "inst", "instrument", "recording", "rec", "take", "clip", "sampler"]
 // A bass plays below this key on average.
@@ -62,11 +65,12 @@ pub fn kind_of_name(name: str) -> Option<(TrackKind, str)> {
     // The word behind it says what these are.
     if words.len() >= 2 && words[0] == "bass" && words[1] == "drum" { return .Some((.Drums, "Kick")) }
     let best: Option<(TrackKind, str)> = .None
+    let weak = false
     for w in words { for (word, kind, label) in KIND_WORDS {
         if w != word { continue }
         // "Lead vox" is a voice.
         if kind == .Voice { return .Some((kind, label.clone())) }
-        if best.is_none() { best = .Some((kind, label.clone())) }
+        if best.is_none() || weak { best = .Some((kind, label.clone())); weak = WEAK_WORDS.any({ x => x == w }) }
     } }
     best
 }
