@@ -55,6 +55,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LIVE_CLEAN => pick(LIVE_CLEAN_TEXTS, if index < CLEAN_NOISE { i } else { CLEAN_NOISE.to_u64() })
         DOUBLER => pick(DOUBLER_TEXTS, i)
         SOFTEN => pick(SOFTEN_TEXTS, i)
+        STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
@@ -1299,6 +1300,31 @@ priv const VOLUME_SHAPE_TEXTS: [str; 11] = [
     "How many of the own points below are used for the shape. Used only when Curve is Own points.",
     "Where this point sits across the shape, from start (0 %) to end (100 %). Used when Curve is Own points.",
     "How loud the selected part is at this point. At 0 % it is silent only at 100 % Amount (at 90 %, 10 % stays); 100 % is full level.",
+]
+
+priv const CHANNEL_STRIP_TEXTS: [str; 22] = [
+    "Takes away rumble below this. Up makes the sound thinner; try 80 Hz for a voice. At 20 Hz it does nothing.",
+    "Closes the pauses: what is quieter than this is turned down. Raise it until noise between words goes; at \u{2212}80 dB it does nothing.",
+    "Evens out loud and quiet moments. Up holds the sound more firmly and brings the quiet parts forward; start near 35 %.",
+    "Turns the bass up or down. Up is fuller, down makes room for other tracks; small steps of 2 dB are enough.",
+    "Turns the body of the sound up or down. Down clears a boxy or muddy recording; start near \u{2212}2 dB.",
+    "Turns the range that makes words and strings clear up or down. Up comes forward, too much is sharp; start near 2 dB.",
+    "Turns the treble up or down. Up is airy and open, down is dark and soft; start near 2 dB.",
+    "Adds gentle overtones to the lows and the middle. Up is thicker and denser; start near 25 %.",
+    "How loud the whole strip is at the end. Set it so that the track is as loud as before.",
+    MIX_TEXT,
+    "Off leaves the lows as they are, so that you can compare. Used when the first setting is above 20 Hz.",
+    "Off leaves the pauses open, so that you can compare. Used when its level is above \u{2212}80 dB.",
+    "Off leaves loud and quiet moments as they are, so that you can compare. Compress sets how much it does.",
+    "Off leaves out all four of Low, Low mid, High mid and High, so that you can compare.",
+    "Off leaves out the added overtones, so that you can compare.",
+    "Off leaves out the change of loudness at the end, so that you can compare.",
+    "On, the four bands of tone come before the compressor, which then hears what they change. Try it for drums.",
+    "How quickly loud moments are held. Slow lets the start of a drum hit through, Fast catches every peak; start at Medium.",
+    "Below this lies what Low turns up or down. Try 80 Hz for a bass and 200 Hz for a snare.",
+    "The middle of what Low mid changes. Most recordings sound boxy somewhere between 250 and 500 Hz.",
+    "The middle of what High mid changes. Words are clearest near 3 kHz, and the click of a kick lies there too.",
+    "Above this lies what High turns up or down. Up touches only the air; start near 9 kHz.",
 ]
 
 priv const RHYTHM_TEXTS: [str; 11] = [

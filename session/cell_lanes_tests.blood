@@ -29,3 +29,20 @@ test "a new lane in a cell reaches the engine with a whole plan" {
     assert s.set_cell_lane(id, Control { track: 1, target: 0, param: PAN }, [Point { beat: 0.0, value: -1.0 }, Point { beat: 2.0, value: 1.0 }], 0.0)
     assert read_words(s, 0.0)[13] != material && s.undo() && read_words(s, 0.0)[13] != material
 }
+
+test "a copied track keeps the moves of its cells on effects and sends" {
+    let s = grid_fixture()
+    let .Some(cell) = s.set_cell_sample(4, 1, 1) else { fail NotFound {} }
+    let effect = s.add_effect(1, catalog.DELAY, 0) ?? 0
+    let to = s.add_return("Room") ?? 0
+    assert s.set_send(1, to, 0.5)
+    let send = s.project().tracks[0].sends[0].id
+    for id in [effect, send] {
+        assert s.set_cell_lane(cell, Control { track: 1, target: id, param: 0 }, [Point { beat: 0.0, value: 0.0 }, Point { beat: 2.0, value: 1.0 }], 0.0)
+    }
+    let copy = s.duplicate_track(1) ?? 0
+    let .Some(t) = s.track(copy) else { fail NotFound {} }
+    let .Some(c) = s.cell(4, copy) else { fail NotFound {} }
+    let .Some(x) = c.clip else { fail NotFound {} }
+    assert [l.target for l in x.lanes] == [t.effects[0].id, t.sends[0].id] && t.effects[0].id != effect
+}
