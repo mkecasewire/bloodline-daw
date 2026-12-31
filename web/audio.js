@@ -14,9 +14,9 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
-export // Frames of a loop that the audio thread hands over at once.
+// Frames of a loop that the audio thread hands over at once.
 const LOOP_PART = 8192
-const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
 export const SHED = {
   voices: 'Playing with fewer voices',

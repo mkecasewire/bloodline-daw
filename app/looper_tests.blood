@@ -21,7 +21,8 @@ test "the pedals of a looper say what comes next, press every time and make no u
     }
     r.m.on_looper(.Press { device: 0, index: catalog.LOOP_UNDO })
     assert pedals(r, id)[2] == 1.0 && r.m.song.steps().len() == steps
-    for bad in [[1.0f64, 2.0, 3.0], [0.0, 1.0, 1.0, 1.0], [1.0, 10.0, 1.0, 1.0], [1.0, 1.0, std.f64.NAN, 1.0]] { assert !r.m.set_loops(bad) }
+    for bad in [[0.0f64, 1.0, 1.0, 1.0], [1.0, 10.0, 1.0, 1.0], [1.0, 1.0, std.f64.NAN, 1.0]] { assert !r.m.set_loops(bad) }
+    assert !r.m.set_loops([1.0, 2.0, 3.0])
 }
 
 test "a loop becomes a clip on a new track as one undo step, and one that was not kept is not lost silently" {
