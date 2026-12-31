@@ -63,6 +63,7 @@ test "swells of several clips share a track where they fit, also one that is the
 test "listening plays the bar before the clip and leaves nothing behind" {
     let r = swell_rig([8.0])
     let _ = asked(mut r)
+    let first = r.m.song.save()
     let count = r.m.song.samples().len()
     let _ = swells_made(mut r, 2.0)
     let before = r.m.song.save()
@@ -72,6 +73,6 @@ test "listening plays the bar before the clip and leaves nothing behind" {
     r.press_button("Stop listening")
     assert names(r) == "A B" && !r.m.clock.playing && r.m.menu is .SwellBefore
     let _ = on(mut r.m, .Escape, ui.Cmds.new())
-    assert r.m.menu is .None && r.m.song.save() == before && r.m.song.samples().len() == count
+    assert r.m.menu is .None && r.m.song.save() == first && r.m.song.samples().len() == count
     assert !take_swells(mut r.m, 0.5, [])
 }
