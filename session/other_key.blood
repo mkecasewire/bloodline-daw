@@ -1,0 +1,156 @@
+/// Transposing a whole song (key, chords, notes, audio pitch and note effects) in one undo step.
+namespace session
+
+/// Notes from a transposed song that would fall below 0 or above 127.
+pub struct KeyRangeIssue {
+    pub track: u32
+    pub name: str
+    pub below: u64
+    pub above: u64
+}
+
+/// Shifts a pitch class (0 to 11) by `semitones`, wrapping cleanly modulo 12.
+pub fn shift_tonic(tonic: u32, semitones: i32) -> u32 {
+    let raw = (tonic.to_i32() % 12) + (semitones % 12)
+    ((raw + 24) % 12).to_u32()
+}
+
+priv fn names_keyswitch(name: str) -> bool {
+    let low = std.text.lower(name)
+    low.contains("keyswitch") || low.contains("key switch")
+}
+
+/// Track ids to transpose by default: excludes drums, buses (groups/returns/main), and key-switch tracks.
+pub fn pitched_default_tracks(p: Project) -> Vec<u32> {
+    let drums = drum_tracks(p)
+    let out: Vec<u32> = []
+    for t in p.tracks {
+        if t.kind != TRACK { continue }
+        if has(drums, t.id) || names_keyswitch(t.name) { continue }
+        out.push(t.id)
+    }
+    out
+}
+
+/// Checks layer key ranges in `p` for notes that would fall below 0 or above 127 after shifting by `semitones`.
+pub fn key_range_issues(p: Project, semitones: i32, tracks: [u32]) -> Vec<KeyRangeIssue> {
+    let issues: Vec<KeyRangeIssue> = []
+    for t in p.tracks {
+        let .Some(l) = t.layer else { continue }
+        if !has(tracks, l.of) && !has(tracks, t.id) { continue }
+        let lo = l.low.to_i32() + l.transpose + semitones
+        let hi = l.high.to_i32() + l.transpose + semitones
+        let below: u64 = if lo < 0 { (-lo).to_u64() } else { 0 }
+        let above: u64 = if hi > 127 { (hi - 127).to_u64() } else { 0 }
+        if below > 0 || above > 0 {
+            issues.push(KeyRangeIssue { track: t.id, name: t.name.clone(), below, above })
+        }
+    }
+    issues
+}
+
+/// Checks actual note pitches in `s` (including layers attached to ticked tracks) for out-of-range notes.
+pub fn Session.song_key_range_issues(s: Session, semitones: i32, tracks: [u32]) -> Vec<KeyRangeIssue> {
+    let issues: Vec<KeyRangeIssue> = []
+    for t in s.p.tracks {
+        if !has(tracks, t.id) { continue }
+        let below: u64 = 0
+        let above: u64 = 0
+        for (track, list) in played_lists(s.p) {
+            if track != t.id { continue }
+            let .Some(k) = list_index(s.lists, list) else { continue }
+            for n in s.lists[k].notes {
+                let p = n.pitch + semitones
+                if p < 0 { below += 1 } else if p > 127 { above += 1 }
+            }
+        }
+        if below > 0 || above > 0 {
+            issues.push(KeyRangeIssue { track: t.id, name: t.name.clone(), below, above })
+        }
+    }
+    for t in s.p.tracks {
+        let .Some(l) = t.layer else { continue }
+        if !has(tracks, l.of) { continue }
+        let below: u64 = 0
+        let above: u64 = 0
+        for (track, list) in played_lists(s.p) {
+            if track != l.of { continue }
+            let .Some(k) = list_index(s.lists, list) else { continue }
+            for n in s.lists[k].notes {
+                let p = n.pitch + semitones + l.transpose
+                if p < 0 { below += 1 } else if p > 127 { above += 1 }
+            }
+        }
+        if below > 0 || above > 0 {
+            issues.push(KeyRangeIssue { track: t.id, name: t.name.clone(), below, above })
+        }
+    }
+    issues
+}
+
+priv fn shift_effect_tonic(mut d: Device, semitones: i32) {
+    for i in 0..d.params.len() {
+        if catalog.param(d.kind, i.to_u32()) is .Some(p) && p.name == "Tonic" {
+            let cur = std.f64.round(d.params[i]).to_i32()
+            if cur >= 0 && cur < 12 {
+                d.params[i] = shift_tonic(cur.to_u32(), semitones).to_f64()
+            }
+        }
+    }
+}
+
+/// Transposes the song by `semitones` (-24..=24) in one undo step.
+/// Moves song key (if `move_key`), chords (if `move_chords`), note clips/cells, note effects, and audio clip pitch
+/// on the given `tracks`. Tracks listed in `voice_tracks` switch audio pitch stretching to `STRETCH_VOICE`.
+pub fn Session.transpose_song(mut s: Session, semitones: i32, tracks: [u32], move_key: bool, move_chords: bool, voice_tracks: [u32]) -> bool {
+    if semitones < -24 || semitones > 24 { return false }
+    if semitones == 0 { return true }
+    let before = s.p.clone()
+    if move_key && s.p.key is .Some(k) {
+        s.p.key = .Some(SongKey { tonic: shift_tonic(k.tonic, semitones), scale: k.scale })
+    }
+    if move_chords {
+        for ch in mut s.p.chords {
+            ch.root = shift_tonic(ch.root, semitones)
+            ch.bass = shift_tonic(ch.bass, semitones)
+        }
+    }
+    let made: Vec<(u32, u32)> = []
+    for (track, list) in played_lists(s.p) {
+        if !has(tracks, track) || made.view_of().any({ x => x.0 == list }) { continue }
+        let .Some(k) = list_index(s.lists, list) else { continue }
+        let shifted = [notes.Note { pitch: std.num.clamp(n.pitch + semitones, 0, 127), ..n } for n in s.lists[k].notes]
+        let .Some(clean) = tidy(shifted) else { continue }
+        if clean == s.lists[k].notes { continue }
+        let wheels = s.lists[k].wheels.clone()
+        made.push((list, add_list(mut s, move clean, move wheels)))
+    }
+    for c in mut s.p.clips {
+        if !has(tracks, c.track) { continue }
+        if list_index(s.lists, c.sample).is_some() {
+            c.sample = renamed_list(made, c.sample)
+        } else if sample_index(s.samples, c.sample).is_some() {
+            c.pitch = std.f64.clamp(c.pitch + semitones.to_f64(), -MAX_PITCH, MAX_PITCH)
+            if has(voice_tracks, c.track) { c.stretch_mode = STRETCH_VOICE }
+        }
+    }
+    for c in mut s.p.cells {
+        if !has(tracks, c.track) { continue }
+        if c.clip.clone() is .Some(x) {
+            if list_index(s.lists, x.sample).is_some() {
+                c.clip = .Some(CellClip { sample: renamed_list(made, x.sample), ..x })
+            } else if sample_index(s.samples, x.sample).is_some() {
+                let next_pitch = std.f64.clamp(x.pitch + semitones.to_f64(), -MAX_PITCH, MAX_PITCH)
+                let next_mode = if has(voice_tracks, c.track) { STRETCH_VOICE } else { x.stretch_mode }
+                c.clip = .Some(CellClip { pitch: next_pitch, stretch_mode: next_mode, ..x })
+            }
+        }
+    }
+    for t in mut s.p.tracks {
+        if !has(tracks, t.id) { continue }
+        for d in mut t.effects {
+            if catalog.is_note_effect(d.kind) { shift_effect_tonic(mut d, semitones) }
+        }
+    }
+    finish(mut s, move before)
+}

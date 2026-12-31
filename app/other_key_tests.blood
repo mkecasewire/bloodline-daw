@@ -1,0 +1,48 @@
+/// Tests for "Change the key of the song…": defaults, preview/cancel, listen, and one-undo-step apply.
+namespace app
+
+test "other_key defaults drums off and voice tracks to voice stretch mode" {
+    let r = Rig.new()
+    let .Some(drums) = r.m.song.add_track("Drums") else { assert false; return }
+    let .Some(vox) = r.m.song.add_track("Lead Vocal") else { assert false; return }
+    open_other_key(mut r.m)
+    assert r.m.other_key.open && r.m.menu is .OtherKey
+    assert !r.m.other_key.tracks.contains(drums)
+    assert r.m.other_key.tracks.contains(vox)
+    assert r.m.other_key.voices.contains(vox)
+    cancel_other_key(mut r.m)
+    assert !r.m.other_key.open && r.m.menu is .None
+}
+
+test "other_key preview cancels cleanly and apply commits one undo step" {
+    let r = Rig.new()
+    let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    let before = r.m.song.save()
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 2 })
+    assert r.m.other_key.semitones == 2
+    assert r.m.song.song_key() == .Some(session.SongKey { tonic: 2, scale: 0 })
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.save() == before
+
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .SetKey { tonic: 3 })
+    assert r.m.other_key.semitones == 3
+    on_other_key(mut r.m, .Apply)
+    assert !r.m.other_key.open && r.m.menu is .None
+    assert r.m.song.song_key() == .Some(session.SongKey { tonic: 3, scale: 0 })
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "other_key listen toggles preview playback without committing" {
+    let r = Rig.new()
+    let _ = r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    let before = r.m.song.save()
+    open_other_key(mut r.m)
+    on_other_key(mut r.m, .Step { by: 5 })
+    on_other_key(mut r.m, .Listen)
+    assert r.m.other_key.open && r.m.song.in_gesture()
+    on_other_key(mut r.m, .Cancel)
+    assert r.m.song.save() == before
+}

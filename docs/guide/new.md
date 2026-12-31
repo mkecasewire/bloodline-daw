@@ -8,6 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

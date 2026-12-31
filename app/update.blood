@@ -113,6 +113,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
+        .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
@@ -133,6 +134,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.menu is .Audacity { m.audacity = .None; m.ask(AUDACITY_FILE, -1.0) }
             if m.menu is .Tracker { m.tracker = .None; m.ask(TRACKER_FILE, -1.0) }
+            if m.menu is .OtherKey { cancel_other_key(mut m); return cmds }
             if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Lmms { m.lmms = .None; m.ask(EFF_LMMS_OPEN, -1.0) }
             if m.menu is .Score { m.score = .None }
@@ -769,6 +771,7 @@ priv fn replace(mut m: Model, demo: bool) {
 }
 
 priv fn replace_now(mut m: Model, demo: bool) {
+    cancel_other_key(mut m)
     close_practice(mut m)
     stop(mut m, 0.0)
     // The project stays until the host has saved it and has a new song.

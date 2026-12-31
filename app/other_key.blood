@@ -1,0 +1,252 @@
+/// "Change the key of the song…": moves notes, chords, song key, loops that follow the key, and pitched recordings
+/// together as one undo step. Previewing uses a live gesture so Listen plays the new key before accepting.
+namespace app
+
+/// Commands handled by the Change the key dialog.
+@derive(Copy, Eq)
+pub enum OtherKeyAction {
+    Open
+    Step { by: i32 }
+    SetKey { tonic: u32 }
+    ToggleTrack { id: u32 }
+    ToggleVoice { id: u32 }
+    Listen
+    Apply
+    Cancel
+}
+
+/// State of the Change the key dialog.
+pub struct OtherKey {
+    pub open: bool = false
+    pub semitones: i32 = 0
+    pub tracks: Vec<u32> = []
+    pub voices: Vec<u32> = []
+    pub issues: Vec<session.KeyRangeIssue> = []
+    pub audio_secs: f64 = 0.0
+    pub status: str = ""
+}
+
+priv const OTHER_KEY_W: f64 = 540.0
+priv const MAX_TRACKS_SHOWN: u64 = 8
+priv const VOICE_SPEED_FACTOR: f64 = 0.35
+
+priv fn is_voice_track(m: Model, t: session.Track) -> bool {
+    let lower = std.text.lower(t.name)
+    if lower.contains("vocal") || lower.contains("voice") || lower.contains("vox") || lower.contains("sing") { return true }
+    for c in m.song.project().clips {
+        if c.track == t.id && m.song.sample(c.sample) is .Some(s) {
+            let sname = std.text.lower(s.name)
+            if sname.contains("vocal") || sname.contains("voice") || sname.contains("vox") { return true }
+        }
+    }
+    false
+}
+
+priv fn estimate_stretch_secs(m: Model, tracks: [u32]) -> f64 {
+    let total: f64 = 0.0
+    for c in m.song.project().clips {
+        let hit = false
+        for id in tracks { if id == c.track { hit = true; break } }
+        if hit && m.song.sample(c.sample).is_some() {
+            total += c.dur
+        }
+    }
+    total * VOICE_SPEED_FACTOR
+}
+
+priv fn refresh_other_key(mut m: Model) {
+    let p = m.song.project()
+    m.other_key.issues = session.key_range_issues(p, m.other_key.semitones, m.other_key.tracks)
+    m.other_key.audio_secs = estimate_stretch_secs(m, m.other_key.tracks)
+    if m.other_key.open && m.song.in_gesture() {
+        let _ = m.song.restart()
+        if m.other_key.semitones != 0 {
+            let _ = m.song.transpose_song(m.other_key.semitones, m.other_key.tracks, true, true, m.other_key.voices)
+        }
+    }
+}
+
+/// Opens the Change the key dialog with a live preview gesture.
+pub fn open_other_key(mut m: Model) {
+    if m.taking() { m.notice = stop_first("change the key"); return }
+    cancel_other_key(mut m)
+    let p = m.song.project()
+    let tracks = session.pitched_default_tracks(p)
+    let voices: Vec<u32> = []
+    for t in p.tracks {
+        if tracks.contains(t.id) && is_voice_track(m, t) { voices.push(t.id) }
+    }
+    m.other_key = OtherKey {
+        open: true
+        semitones: 0
+        tracks: move tracks
+        voices: move voices
+        issues: []
+        audio_secs: 0.0
+        status: ""
+    }
+    m.song.begin()
+    refresh_other_key(mut m)
+    m.menu = .OtherKey
+    m.stale = true
+}
+
+/// Cancels any preview gesture and closes the dialog without modifying the song.
+pub fn cancel_other_key(mut m: Model) {
+    if !m.other_key.open { return }
+    if m.song.in_gesture() { m.song.cancel() }
+    m.other_key = OtherKey {}
+    if m.menu is .OtherKey { m.menu = .None }
+    m.stale = true
+}
+
+priv fn toggle_u32(mut xs: Vec<u32>, id: u32) {
+    let at = xs.find_index({ x => x == id })
+    if at is .Some(i) {
+        let _ = xs.remove(i) catch { NotFound { .. } => return }
+    } else {
+        xs.push(id)
+    }
+}
+
+/// Handles a message from the Change the key dialog.
+pub fn on_other_key(mut m: Model, action: OtherKeyAction) {
+    if action is .Open {
+        open_other_key(mut m)
+        return
+    }
+    if !m.other_key.open { return }
+    m.menu = .OtherKey
+    match action {
+        .Open => ()
+        .Step { by } => {
+            m.other_key.semitones = std.num.clamp(m.other_key.semitones + by, -12, 12)
+            refresh_other_key(mut m)
+        }
+        .SetKey { tonic } => {
+            let cur: i32 = if m.song.song_key() is .Some(k) { k.tonic.to_i32() } else { 0 }
+            let diff = ((tonic.to_i32() - cur + 18) % 12) - 6
+            m.other_key.semitones = std.num.clamp(diff, -12, 12)
+            refresh_other_key(mut m)
+        }
+        .ToggleTrack { id } => {
+            toggle_u32(mut m.other_key.tracks, id)
+            refresh_other_key(mut m)
+        }
+        .ToggleVoice { id } => {
+            toggle_u32(mut m.other_key.voices, id)
+            refresh_other_key(mut m)
+        }
+        .Listen => {
+            refresh_other_key(mut m)
+            if m.clock.playing {
+                stop(mut m, 0.0)
+                m.other_key.status = "Preview paused."
+            } else {
+                play(mut m, m.marker)
+                m.other_key.status = "Playing preview in the new key."
+            }
+        }
+        .Apply => apply_other_key(mut m)
+        .Cancel => cancel_other_key(mut m)
+    }
+    m.stale = true
+}
+
+priv fn apply_other_key(mut m: Model) {
+    let shift = m.other_key.semitones
+    let tracks = m.other_key.tracks.clone()
+    let voices = m.other_key.voices.clone()
+    if m.song.in_gesture() { m.song.cancel() }
+    if shift == 0 {
+        m.other_key = OtherKey {}
+        m.menu = .None
+        return
+    }
+    let old_key = m.song.song_key()
+    m.song.begin()
+    let ok = m.song.transpose_song(shift, tracks, true, true, voices)
+    if ok {
+        if old_key is .Some(from) && m.song.song_key() is .Some(to) {
+            m.move_loops(from, to)
+        }
+        m.song.commit()
+        m.notice = "Moved song by ${if shift > 0 { "+$shift" } else { "$shift" }} semitones."
+    } else {
+        m.song.cancel()
+        m.notice = "Could not change the key of this song."
+    }
+    m.other_key = OtherKey {}
+    m.menu = .None
+    m.stale = true
+}
+
+priv fn ok_label(mut v: ui.View<Msg>, key: str, text: str, w: f64, color: u32) {
+    v.text_box(key, text, px(w), px(18.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(color)) }))
+}
+
+/// Draws the Change the key dialog.
+pub fn other_key_panel(mut v: ui.View<Msg>, m: Model) {
+    if !m.other_key.open { return }
+    let ok = m.other_key
+    let p = m.song.project()
+    let shown_tracks = [t.id for t in p.tracks if t.kind == session.TRACK]
+    let rows = std.num.min(shown_tracks.len(), MAX_TRACKS_SHOWN)
+    let w = std.f64.min(OTHER_KEY_W, std.f64.floor(m.w) - 24.0)
+    let h = 232.0 + rows.to_f64() * 26.0 + if ok.issues.is_empty() { 0.0 } else { 22.0 }
+    let cur_tonic: u32 = if m.song.song_key() is .Some(k) { k.tonic } else { 0 }
+    let tgt_tonic = session.shift_tonic(cur_tonic, ok.semitones)
+    let cur_name = PITCH_NAMES[cur_tonic.to_u64() % 12]
+    let tgt_name = PITCH_NAMES[tgt_tonic.to_u64() % 12]
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.col("other_key", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Change the key of the song", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("shift", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                ok_label(mut v, "cur", "From $cur_name to $tgt_name", 130.0, TEXT)
+                button(mut v, "down", "−", if ok.semitones > -12 { .Plain } else { .Off }, 30.0, 24.0, false, Msg.OtherKey { action: .Step { by: -1 } })
+                ok_label(mut v, "semi", if ok.semitones > 0 { "+${ok.semitones} st" } else { "${ok.semitones} st" }, 58.0, TEXT)
+                button(mut v, "up", "+", if ok.semitones < 12 { .Plain } else { .Off }, 30.0, 24.0, false, Msg.OtherKey { action: .Step { by: 1 } })
+                v.space()
+            }
+            v.row("keys", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
+                for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box { w: .Hug }) { mut v =>
+                    let name = PITCH_NAMES[i.to_u64()]
+                    let on = i == tgt_tonic
+                    button(mut v, "k", name, if on { .On } else { .Plain }, 38.0, 22.0, false, Msg.OtherKey { action: .SetKey { tonic: i } })
+                } }
+            }
+            if ok.audio_secs > 0.05 {
+                let est = std.num.max(1, std.f64.round(ok.audio_secs).to_u32())
+                whole_line(mut v, "est", "Audio stretching: ~$est s in the background. Voices keep their tone.", 11.0, 0, DIM_TEXT)
+            } else {
+                whole_line(mut v, "est", "Tick the tracks to move. Drums stay unchanged by default.", 11.0, 0, DIM_TEXT)
+            }
+            for i in 0..rows { v.col_ix(i, ui.Box { h: px(24.0) }) { mut v =>
+                let tid = shown_tracks[i]
+                let tname = if m.song.track(tid) is .Some(t) { t.name.clone() } else { "Track" }
+                let on = ok.tracks.contains(tid)
+                let is_voice = ok.voices.contains(tid)
+                v.row("tr", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "pick", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 22.0, false, Msg.OtherKey { action: .ToggleTrack { id: tid } })
+                    ok_label(mut v, "name", tname, 220.0, TEXT)
+                    v.space()
+                    button(mut v, "vox", if is_voice { "Voice" } else { "Normal" }, if is_voice { .On } else { .Plain }, 68.0, 22.0, false, Msg.OtherKey { action: .ToggleVoice { id: tid } })
+                }
+            } }
+            if !ok.issues.is_empty() {
+                let names = std.text.join([x.name.clone() for x in ok.issues], ", ")
+                whole_line(mut v, "warn", "Notes out of range on: $names.", 11.0, ui.FACE_SEMIBOLD, RED)
+            }
+            if !ok.status.is_empty() {
+                whole_line(mut v, "status", ok.status, 11.0, 0, DIM_TEXT)
+            }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                button(mut v, "listen", if m.clock.playing { "Stop" } else { "Listen" }, .Plain, 80.0, 26.0, false, Msg.OtherKey { action: .Listen })
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.OtherKey { action: .Cancel })
+                button(mut v, "apply", "Change key", .On, 100.0, 26.0, false, Msg.OtherKey { action: .Apply })
+            }
+        }
+    }
+}

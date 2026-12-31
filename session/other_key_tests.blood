@@ -1,0 +1,76 @@
+namespace session
+
+priv fn other_key_song() -> (Session, u32, u32, u32, u32) {
+    let s = Session.new()
+    let melody = s.add_track("Lead") ?? 0
+    let drums = s.add_track("Drums") ?? 0
+    let vox = s.add_track("Vocal") ?? 0
+    let layer = s.add_track("Layer") ?? 0
+    let _ = s.set_instrument(melody, catalog.SYNTH)
+    let _ = s.set_instrument(drums, catalog.DRUMS)
+    let _ = s.set_instrument(layer, catalog.SYNTH)
+    let _ = s.set_song_key(.Some(SongKey { tonic: 0, scale: 0 }))
+    let _ = s.put_chord(SongChord { beat: 0.0, length: 4.0, root: 0, kind: 0, bass: 0 })
+    let _ = s.add_note_clip(melody, "Lead", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }])
+    let _ = s.add_note_clip(drums, "Drums", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 36, velocity: 0.9 }])
+    let sample = add_sample(mut s, 8000)
+    let _ = s.add_clip(vox, sample, 0.0)
+    let _ = s.set_layer(layer, .Some(Layer { of: melody, low: 0, high: 127, soft: 1, loud: 127, transpose: 12 }))
+    (move s, melody, drums, vox, layer)
+}
+
+test "up two and down two gives the exact same song and leaves drums untouched" {
+    let (s, melody, drums, vox, _) = other_key_song()
+    let ticks = pitched_default_tracks(s.project())
+    assert has(ticks, melody) && has(ticks, vox) && !has(ticks, drums)
+    let orig_key = s.song_key()
+    let orig_chord = s.project().chords[0]
+    let mc_id = s.project().clips[0].id
+    let dc_id = s.project().clips[1].id
+    assert pitches_of(s, mc_id) == [60]
+    assert pitches_of(s, dc_id) == [36]
+
+    assert s.transpose_song(2, ticks, true, true, [vox])
+    assert s.song_key() == .Some(SongKey { tonic: 2, scale: 0 })
+    assert s.project().chords[0].root == 2 && s.project().chords[0].bass == 2
+    assert pitches_of(s, mc_id) == [62]
+    assert pitches_of(s, dc_id) == [36]
+    assert std.f64.abs(s.project().clips[2].pitch - 2.0) < 0.0001
+    assert s.project().clips[2].stretch_mode == STRETCH_VOICE
+
+    assert s.transpose_song(-2, ticks, true, true, [vox])
+    assert s.song_key() == orig_key
+    assert s.project().chords[0].root == orig_chord.root && s.project().chords[0].bass == orig_chord.bass
+    assert pitches_of(s, mc_id) == [60]
+    assert pitches_of(s, dc_id) == [36]
+    assert std.f64.abs(s.project().clips[2].pitch - 0.0) < 0.0001
+}
+
+test "transpose_song moves launcher cells and leaves layer transpose un-doubled in one undo step" {
+    let (s, melody, _, vox, layer) = other_key_song()
+    let ticks = pitched_default_tracks(s.project())
+    let row = s.add_row("Scene") ?? 0
+    let cell_id = s.set_cell_notes(row, melody, "Cell", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 64, velocity: 0.8 }]) ?? 0
+    assert cell_id > 0
+    let before = s.save()
+
+    assert s.transpose_song(3, ticks, true, true, [vox])
+    let .Some(lt) = s.track(layer) else { assert false; return }
+    assert lt.layer == .Some(Layer { of: melody, low: 0, high: 127, soft: 1, loud: 127, transpose: 12 })
+    let .Some(cc2) = s.cell(row, melody) else { assert false; return }
+    let .Some(cclip2) = cc2.clip else { assert false; return }
+    let .Some(k) = list_index(s.lists, cclip2.sample) else { assert false; return }
+    assert s.lists[k].notes[0].pitch == 67
+
+    assert s.undo() && s.save() == before
+}
+
+test "key_range_issues and song_key_range_issues report notes pushed out of 0..127" {
+    let (s, melody, _, _, layer) = other_key_song()
+    let _ = s.add_note_clip(melody, "High", 4.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 120, velocity: 0.8 }])
+    let layer_issues = key_range_issues(s.project(), 12, [melody])
+    assert !layer_issues.is_empty() && layer_issues[0].track == layer && layer_issues[0].above > 0
+    let note_issues = s.song_key_range_issues(12, [melody])
+    assert note_issues.len() >= 1 && note_issues[0].track == melody && note_issues[0].above == 1
+    assert shift_tonic(0, -1) == 11 && shift_tonic(11, 2) == 1
+}

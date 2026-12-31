@@ -65,6 +65,15 @@ Click the ruler where the chords begin and open **Play and write › Ideas**. Wi
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
 [Ideas, drummer and drum steps](ideas.md).
 
+## Change the key of the song
+
+Press **Ctrl+K** and choose **Change the key of the song…** to move the song key, chord track, notes, loops that follow the key, and pitched recordings together by semitones or to a target key.
+
+- Drums and key-switch tracks stay unchecked by default; tick or untick any track in the list.
+- Voices use tone-preserving stretching in the background so they avoid sounding like a chipmunk.
+- Notes that would fall outside the instrument range are named before you accept.
+- Press **Listen** to hear the new key from the present marker before choosing **Change key**. Everything commits as one **Undo** step.
+
 ## Good to know
 
 - Clips in the launcher have no chords, because they have no fixed place in the song.
