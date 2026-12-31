@@ -181,6 +181,27 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     play(track, written, 0, false)
   }
 
+  // The key that the pointer holds below an instrument. Once the window has lost the focus with it, only a new press counts.
+  let pointed = null
+  let lost = false
+  const pressing = (type, pitch, velocity) => receive({ type, pitch, velocity, time: toAudioTime(context), channel: 0, source: 'panel', deviceId: null })
+
+  function endPressed() {
+    const pitch = pointed
+    pointed = null
+    if (pitch !== null) pressing('off', pitch, 0)
+  }
+
+  function losePressed() {
+    if (pointed === null || (this === document && !document.hidden)) return
+    endPressed()
+    lost = true
+  }
+  const { window, document } = globalThis
+  window?.addEventListener('blur', losePressed)
+  window?.addEventListener('pagehide', losePressed)
+  document?.addEventListener('visibilitychange', losePressed)
+
   // The names of the MIDI keyboards, and of those that were here before.
   let names = []
   let gone = []
@@ -213,6 +234,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       hands?.releaseAll()
       input.releaseAll()
       endWritten()
+      endPressed()
       if (track) rest()
       track = id
       separate = each
@@ -237,6 +259,15 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (held.has(pitch)) held.get(pitch).add('editor')
       else held.set(pitch, new Set(['editor']))
       play(track, pitch, velocity, true)
+    },
+
+    /** Plays the key that the pointer holds in place of the one before, or ends it for the pitch `null`. It is a played note like any other. */
+    press(pitch, velocity) {
+      endPressed()
+      if (pitch === null) lost = false
+      if (pitch === null || lost || !track) return
+      pointed = pitch
+      pressing('on', pitch, velocity)
     },
 
     /**
@@ -278,12 +309,17 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     useSurface: hands?.use,
 
     releaseAll() {
+      endPressed()
       pads.releaseAll()
       hands?.releaseAll()
       input.releaseAll()
       endWritten()
     },
     close() {
+      endPressed()
+      window?.removeEventListener('blur', losePressed)
+      window?.removeEventListener('pagehide', losePressed)
+      document?.removeEventListener('visibilitychange', losePressed)
       pads.close()
       hands?.close()
       input.close()

@@ -173,6 +173,7 @@ export const PANELS = [
   panel('note editor', notes, 'Edit notes'),
   { name: 'steps of a drum clip', open: [notes, 'Use instrument: Drum machine', 'Edit notes', 'Notes or steps of a drum clip'], after: ['Notes or steps of a drum clip', undo] },
   panel('change notes', notes, 'Edit notes', 'Change notes…'),
+  { name: 'second voice', open: [notes, 'Edit notes', { press: 'n' }, 'Write a second voice…'], after: [undo] },
   panel('stretch notes', notes, 'Edit notes', 'Stretch notes…'),
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
@@ -183,7 +184,7 @@ export const PANELS = [
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
   { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },
-  ...['Strings', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
+  ...['Strings', 'Organ', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
