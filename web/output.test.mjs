@@ -141,3 +141,17 @@ test('without any output the chosen one is not named, and the number is known wh
   await other.output.refresh()
   assert.equal(other.output.count(), null)
 })
+
+test('while a driver plays, the sound is sent to no device of the browser', async () => {
+  const context = { sinkId: { type: 'none' }, async setSinkId(id) { this.sinkId = id } }
+  let driver = true
+  const output = createOutput({
+    media: { enumerateDevices: async () => ALL, addEventListener() {} }, context: () => context,
+    settings: { get: () => ({ id: 'h', name: 'Headphones' }) }, onChange() {}, report() {}, elsewhere: () => driver,
+  })
+  await output.refresh()
+  assert.deepEqual(context.sinkId, { type: 'none' })
+  driver = false
+  await output.refresh()
+  assert.equal(context.sinkId, 'h')
+})

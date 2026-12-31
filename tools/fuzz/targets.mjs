@@ -679,6 +679,8 @@ const CALLS = {
     app_measured: ['h', 'channel', 'levels'],
     app_preview_sample: ['h'],
     app_preview_state: ['h', 'id', 'time', 'channel'],
+    app_drivers: ['h', 'channel', 'lines', 'lines'],
+    app_driver_runs: ['h', 'ids', 'lines'],
     app_seconds: ['h', 'channel', 'channel', 'lines'],
     app_second: ['h', 'outu32'],
     app_marks: ['h', 'outu32'],
@@ -1232,6 +1234,7 @@ const CHAINS = {
   app: [
     [...panel('Loudness'), 'app_measured h 0 ?', 'step_surface h 0 0 0 0', 'app_measured h 1 ?', 'step_surface h 0 0 0 0', 'app_measured h ? ?', 'step_surface h 0 0 0 0'],
     [...panel('Preferences: Audio'), 'app_outputs h ? ? ?', 'step_surface h 0 0 0 0', 'app_outputs h 2 ? ?', 'step_surface h 0 0 0 0'],
+    [...panel('Preferences: Audio'), 'app_drivers h ? ? ?', 'step_surface h 0 0 0 0', 'app_drivers h 1 "One" ?', 'app_driver_runs h [48000,128,180,196,384,2,0,1,1,1,48000,64,128] ?', 'step_surface h 0 0 0 0', 'app_driver_runs h ? ?', 'step_surface h 0 0 0 0'],
     [...panel('Preferences: Files'), 'app_storage h ? ? ?', 'step_surface h 0 0 0 0', 'app_storage h ? ? ?', 'step_surface h 0 0 0 0'],
     ['app_import_begin h ? 48000 2 4096', 'app_import_feed h 6 4096*noise 4096*noise', 'app_import_end h 6 ? ?', 'app_import_end h 6 ? ?', 'app_import_feed h 6 ? ?', 'app_import_cancel h 6', 'app_import_cancel h 6'],
     ['app_preview_sample h', 'app_preview_state h 5 ? 1', 'step_surface h 0 0 0 0', 'app_preview_state h ? ? ?', 'step_surface h 0 0 0 0', 'app_preview_sample h'],

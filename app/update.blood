@@ -788,6 +788,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
         .Second { msg: asked } => m.on_second(asked)
+        .SoundDriver { msg: asked } => m.on_sound_driver(asked)
         .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()

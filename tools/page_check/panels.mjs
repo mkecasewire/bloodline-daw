@@ -47,6 +47,33 @@ const midiPorts = `(() => {
   window.madeUpMidi ??= { inputs: new Map([port('in', 'Drum box')]), outputs: new Map([port('out', 'Synth')]), onstatechange: null }
   navigator.requestMIDIAccess = async () => madeUpMidi
 })()`
+// A companion with an ASIO driver, which this computer lacks. Workers with its names answer for it, and `endDriver()` takes it away again.
+const madeUpDriver = `(() => {
+  const Real = window.Worker
+  const offer = { name: 'Made-up interface', inputs: ['In 1', 'In 2'], outputs: ['Out 1', 'Out 2', 'Out 3', 'Out 4'], rates: [44100, 48000, 88200, 96000, 176400, 192000], rate: 48000,
+    buffers: [64, 128, 256, 512, 1024], buffer: 128, panel: true, listening: true }
+  const answers = { hello: { version: 1, paired: true, drivers: true }, list: { plugins: [], failed: [], scanning: false }, drivers: { drivers: [{ id: '0'.repeat(32), name: offer.name }] }, driver: offer }
+  let companion
+  window.Worker = class {
+    constructor(url, options) {
+      this.driver = String(url).includes('driver-worker')
+      if (!this.driver && !String(url).includes('companion-worker')) return new Real(url, options)
+      if (this.driver) window.lateBlocks = () => this.tell({ type: 'late', late: 3, margin: 512 })
+      else companion = this
+    }
+    tell(data) { queueMicrotask(() => this.onmessage?.({ data })) }
+    postMessage({ id, url, send, type, rate, buffer }) {
+      if (type === 'start') this.tell({ type: 'ready', info: { ...offer, rate, buffer, in: 180, out: 196, margin: 384, late: 0 } })
+      else if (url) this.tell({ id, type: 'open' })
+      else if (send) {
+        const [re, word] = send.split(' ')
+        this.tell({ id, type: 'message', data: JSON.stringify({ re: Number(re), ...answers[word] }) })
+      }
+    }
+    terminate() {}
+  }
+  window.endDriver = () => { window.Worker = Real; companion?.onerror?.() }
+})()`
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
   const { writeSettings } = await import('./settings-file.js')
@@ -268,6 +295,8 @@ export const PANELS = [
   { name: 'instrument of its tones', open: [{ recordings: ['Hum.wav'] }, shows('Hum'), 'Make an instrument of its tones…', shows('Wavetable')], after: [undo] },
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
+  { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
   panel('file of settings', { run: settingsFile }),

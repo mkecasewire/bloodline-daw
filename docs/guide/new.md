@@ -168,6 +168,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
+- **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
+  long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).

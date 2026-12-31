@@ -77,6 +77,7 @@ import { createListenFirst, exportMix } from './listen-first.js'
 import { heardPosition, outputDelay } from './output-time.js'
 import { openPluginList } from './plugin-list.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
+import { createSoundDriver } from './sound-driver.js'
 import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
 import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
@@ -218,6 +219,10 @@ const EFFECT = {
   useSecond: 301,
   secondHas: 302,
   talkback: 303,
+  useDriver: 460,
+  setDriver: 461,
+  driverWindow: 462,
+  driverTone: 463,
   keepStorage: 43,
   folderCopies: 299,
   settingsFile: 372,
@@ -1378,6 +1383,10 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
   inTurn: (run) => new Promise((resolve) => enqueue(() => run().finally(resolve))),
   report: show,
 }), 'stop', 'onEvent', 'problem')
+const soundDriver = createSoundDriver({
+  audio, settings, system: detectSystem(), onChange: sendDriver,
+  trouble: (text) => trouble('driver', text), busy: () => songPlaying || !!take,
+})
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
 const gamepadChoices = createGamepadChoices({
   settings,
@@ -1708,6 +1717,7 @@ const output = createOutput({
   report: show,
   missing: (text) => trouble('output', text),
   leaving: () => secondOutput.leave(),
+  elsewhere: () => !!audio.driver(),
 })
 const secondOutput = createSecondOutput({
   audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
@@ -1909,6 +1919,7 @@ try {
   sendAppearance()
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
+  soundDriver.tell()
   // The first visit stores all files for use without a network. Play needs the engine before the others.
   if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
   else startOffline(offerUpdate, updateNotice)
@@ -2659,6 +2670,14 @@ function perform(effect, argument) {
       secondOutput.hold(marks, whole)
       return listenFirst.keep()
     }
+    case EFFECT.useDriver:
+      return settle(soundDriver.choose(argument))
+    case EFFECT.setDriver:
+      return settle(soundDriver.change(argument))
+    case EFFECT.driverWindow:
+      return soundDriver.window()
+    case EFFECT.driverTone:
+      return soundDriver.tone()
     case EFFECT.space:
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
@@ -2790,7 +2809,17 @@ function sendSecond({ names, chosen, whole }) {
   ui.wake()
 }
 
+function sendDriver({ names, chosen, words, runs }) {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  const encode = (text) => new TextEncoder().encode(text)
+  lend(exports, [encode(names.join('\n')), encode(words)], (...slices) => exports.app_drivers(handle, chosen, ...slices))
+  if (runs) lend(exports, [Uint32Array.from(runs.numbers), encode(runs.pairs.join('\n'))], (...slices) => exports.app_driver_runs(handle, ...slices))
+  ui.wake()
+}
+
 function sendCompanion({ state, count = 0, text = '' }) {
+  soundDriver.heard(state)
   if (!ui) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
@@ -3026,6 +3055,7 @@ function useCompanion(companion, list = []) {
   livePlugins = list
   pluginTracks.use(companion, list)
   songLoading.check()
+  settle(soundDriver.use(companion))
   if (!ui) return
   if (companion) trouble('companion', '')
   if (companion?.folders) settle(sampleFolders.connected())

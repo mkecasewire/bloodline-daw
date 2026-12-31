@@ -658,6 +658,8 @@ pub enum Msg {
     CopySound { msg: CopySoundMsg }
     SaveSfz { msg: SfzMsg }
     Crossfader { msg: CrossfaderMsg }
+    /// For an ASIO driver; see `on_sound_driver`.
+    SoundDriver { msg: DriverMsg }
     /// For the second output; see `on_second`.
     Second { msg: SecondMsg }
     Link { msg: LinkMsg }
@@ -814,6 +816,7 @@ pub struct Model {
     pub clicks: Clicks
     pub taps: Taps
     pub second: SecondOutput = SecondOutput {}
+    pub driver: SoundDriver = SoundDriver {}
     pub follow: bool
     pub centre_playhead: bool = false
     pub before_zoom: Option<Viewport> = .None
