@@ -25,6 +25,9 @@ pub enum LiveMsg {
     AddSynth
     /// New recordings start their notes on the grid.
     ToggleGrid
+    /// New notes join the clips that are there, or make a new one; and the button that erases them.
+    AddNotes { on: bool }
+    Erase
     Repeat { msg: RepeatMsg }
     /// Tells the fingers of a MIDI keyboard apart (MPE): 0 where they are found by themselves, 1 always, 2 never.
     Fingers { mode: u32 }
@@ -66,6 +69,8 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
     match msg {
         .Toggle => m.use_keys(!m.live_play.on)
         .ToggleGrid => m.rec.on_grid = !m.rec.on_grid
+        .AddNotes { on } => m.add_to_clips(on)
+        .Erase => m.toggle_erase()
         .Repeat { msg: asked } => m.on_repeat(asked)
         .UseMidi => m.ask(USE_MIDI, 0.0)
         .Fingers { mode } => m.choose_fingers(mode)

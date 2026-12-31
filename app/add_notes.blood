@@ -1,0 +1,261 @@
+/// Recording more notes into the clips that are there. A take keeps the keys as always (`live_keys.blood`); here they become notes
+/// that join a clip, are heard in the next round of the loop, and can be taken back or erased while the take goes on.
+namespace app;
+
+/// The choice, and what the take under way has erased. None of it is saved.
+pub struct AddNotes {
+    /// New notes join the clips under them, instead of making a new clip.
+    pub on: bool = false
+    /// Keys erase instead of being recorded: by the button, or while Delete is held.
+    button: bool = false
+    held: bool = false
+    /// The keys that erased, and when.
+    erased: Vec<Played> = []
+}
+
+// What the notes are wanted for: to be heard in the next rounds, for the picture, or for the project.
+@derive(Copy, Eq)
+enum AddedFor { Hearing, Showing, Keeping }
+
+/// Chooses whether notes join the clips that are there.
+pub fn Model.add_to_clips(mut m: Model, on: bool) {
+    if m.taking() { m.notice = stop_first("change where the notes go"); return }
+    m.rec.add.on = on
+}
+
+/// Tells the session about the choice, for a take that has just begun.
+fn Model.begin_adding(mut m: Model) { if m.rec.add.on && m.rec.keys.is_some() { let _ = m.song.take_adds() } }
+
+/// Forgets what was erased, for a take that begins.
+fn Model.clear_erased(mut m: Model) { m.rec.add = AddNotes { on: m.rec.add.on } }
+
+/// Whether keys erase notes now.
+pub fn Model.erases_notes(m: Model) -> bool { m.song.adds_notes() && (m.rec.add.button || m.rec.add.held) }
+
+/// The button Erase.
+pub fn Model.toggle_erase(mut m: Model) {
+    if !m.song.adds_notes() { return }
+    m.rec.add.button = !m.rec.add.button
+    m.turn_erasing()
+}
+
+/// Delete goes down or up. False if there is nothing to erase, so that it does what it always does.
+pub fn Model.hold_erase(mut m: Model, on: bool) -> bool {
+    if !m.song.adds_notes() || !(m.rec.stage is .CountIn | .Running) { m.rec.add.held = false; return false }
+    m.rec.add.held = on
+    m.turn_erasing()
+    true
+}
+
+// The keys that are down begin to erase, or stop. What such a key has just played was only meant to say which one.
+priv fn Model.turn_erasing(mut m: Model) {
+    m.stale = true
+    let now = if m.rec.stage is .Running { (m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0 } else { -LONGEST_TAKE }
+    if !m.erases_notes() {
+        for p in mut m.rec.add.erased { if p.to.is_none() { p.to = .Some(std.f64.max(now, p.from)) } }
+        return
+    }
+    for p in m.rec.played { if p.to.is_none() && !p.repeats { m.rec.add.erased.push(Played { from: std.f64.max(now, p.from), ..p }) } }
+    m.rec.played.retain { p => p.to.is_some() }
+}
+
+/// A key went down or up. True if it erases instead of being a note.
+fn Model.erase_key(mut m: Model, at: f64, key: i32, on: bool) -> bool {
+    for p in mut m.rec.add.erased { if p.pitch == key && p.to.is_none() { p.to = .Some(std.f64.max(at, p.from)) } }
+    if !on || !m.erases_notes() { return false }
+    if m.rec.add.erased.len() < MOST_PLAYED { m.rec.add.erased.push(Played { from: at, pitch: key, velocity: 0.0 }) }
+    true
+}
+
+// The length of a round, 0 without a loop.
+priv fn round_beats(m: Model) -> f64 { if loop_of(m) is .Some((a, b)) { b - a } else { 0.0 } }
+
+// The round of the loop in which a second of the take lies.
+priv fn round_at(m: Model, whole: f64, at: f64) -> u64 { loop_spot(m, beats_in(m, at), whole).0 }
+
+/// Takes back the last round in which something was played, erased or moved. False if undo has to wait for the end of the take.
+pub fn Model.undo_round(mut m: Model) -> bool {
+    if !m.song.adds_notes() || !(m.rec.stage is .Running) { return false }
+    let whole = elapsed(m)
+    let last: Option<u64> = .None
+    for p in m.rec.played { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
+    for p in m.rec.add.erased { last = .Some(std.num.max(last ?? 0, round_at(m, whole, p.from))) }
+    for x in m.rec.turned { if x.at > 0.0 { last = .Some(std.num.max(last ?? 0, round_at(m, whole, x.at))) } }
+    let .Some(round) = last else { m.notice = "Nothing new is left to take back. Stop recording to undo what came before."; return true }
+    let played = [p for p in m.rec.played if round_at(m, whole, p.from) < round]
+    let erased = [p for p in m.rec.add.erased if round_at(m, whole, p.from) < round]
+    let turned = [x for x in m.rec.turned if x.at <= 0.0 || round_at(m, whole, x.at) < round]
+    m.rec.played = move played
+    m.rec.add.erased = move erased
+    m.rec.turned = move turned
+    m.notice = ""
+    m.say("The last round was taken back.")
+    m.stale = true
+    true
+}
+
+// Whether the song passes a beat of the take while a key erases, in the round of that beat or a later one.
+priv fn passes(at: f64, from: f64, to: f64, long: f64) -> bool {
+    let next = if long > 0.0 { at + std.f64.max(0.0, std.f64.ceil((from - at) / long)) * long } else { at }
+    next >= from && next < to
+}
+
+/// What the take adds after `whole` beats.
+fn Model.added_notes_of(m: Model, whole: f64, what: AddedFor) -> session.PlayedNotes {
+    let long = round_beats(m)
+    let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
+    // A little before the key goes down counts too, as a hand is late. A key that is down silences all of its notes to come.
+    let spans = [(p.pitch, beats_in(m, p.from) - EARLY_ROUND, if p.to is .Some(t) { beats_in(m, t) } else if what is .Hearing { std.f64.INFINITY } else { whole }) for p in m.rec.add.erased]
+    let (x, _) = kept_rounds(m, whole, Rounds { bent: what is .Keeping, all: true, held: !(what is .Hearing) })
+    let xs: Vec<notes.Note> = []
+    let end = x.start
+    for n in x.notes {
+        let round = if x.dur > 0.0 { std.f64.floor(n.start / x.dur + 0.000000001) } else { 0.0 }
+        let beat = std.f64.max(0.0, n.start - round * x.dur)
+        let at = round * long + lo + beat
+        // What was played just now is not to sound again before the next round.
+        if what is .Hearing && at > whole { continue }
+        if spans.view_of().any({ s => s.0 == n.pitch && passes(at, s.1, s.2, long) }) { continue }
+        xs.push(notes.Note { start: x.start + beat, ..n })
+        end = std.f64.max(end, x.start + beat + n.length)
+    }
+    let gone: Vec<session.Erased> = []
+    for (pitch, a, b) in spans {
+        let from = std.f64.max(0.0, a)
+        if !(b > from) { continue }
+        let parts: Vec<(f64, f64)> = []
+        if long <= 0.0 { parts.push((from, b)) }
+        else if b - from >= long { parts.push((0.0, long)) }
+        else {
+            let first = from - std.f64.floor(from / long) * long
+            let last = first + (b - from)
+            parts.push((first, std.f64.min(long, last)))
+            if last > long { parts.push((0.0, last - long)) }
+        }
+        for (p, q) in parts {
+            let r = session.Erased { pitch, from: m.rec.from + std.f64.max(p, lo), to: m.rec.from + std.f64.min(q, std.f64.min(hi, session.MAX_BEATS)) }
+            if r.to > r.from { gone.push(r) }
+        }
+    }
+    let to = if hi < std.f64.INFINITY { m.rec.from + hi } else if long > 0.0 { m.rec.from + long } else { linear_end(m, if what is .Keeping { m.rec.from + whole } else { end }) }
+    let added = session.AddedNotes {
+        notes: move xs, gone: move gone, from: m.rec.from + lo, to
+        bend: turned_over(m, whole, what, { t => t.bend }), modulation: turned_over(m, whole, what, { t => t.modulation }), pressure: turned_over(m, whole, what, { t => t.pressure })
+    }
+    session.PlayedNotes { start: 0.0, dur: 0.0, notes: [], curves: x.curves.clone(), added: .Some(move added) }
+}
+
+// The last round in which a wheel moved, from its first move on. It counts until the wheel is back at rest, or the round is over.
+// Where it stood before is not a move, although it is told.
+priv fn turned_over(m: Model, whole: f64, what: AddedFor, value: Turned -> f64) -> session.TurnedOver {
+    let long = round_beats(m)
+    let (lo, hi) = { let (a, b) = m.take_span(); (a - m.rec.from, b - m.rec.from) }
+    let here = if long > 0.0 { std.f64.floor(whole / long) } else { 0.0 }
+    let points: Vec<session.Point> = []
+    let (last, round, from, to) = (0.0f64, -1.0f64, 0.0f64, 0.0f64)
+    for x in m.rec.turned {
+        let v = value(x)
+        if x.at <= 0.0 { last = v; continue }
+        if v == last { continue }
+        let beat = beats_in(m, x.at)
+        let now = if long > 0.0 { std.f64.floor(beat / long) } else { 0.0 }
+        let at = beat - now * long
+        // This round is heard from the next one on.
+        if what is .Hearing && now >= here { break }
+        if at < lo || at >= hi || beat > whole { last = v; continue }
+        if now != round {
+            points.clear()
+            from = m.rec.from + at
+            points.push(session.Point { beat: from, value: last })
+            round = now
+        }
+        to = m.rec.from + at
+        points.push(session.Point { beat: to, value: v })
+        last = v
+    }
+    if points.is_empty() { return session.TurnedOver {} }
+    if points[points.len() - 1].value != 0.0 {
+        let most = if round < here { std.f64.min(hi, if long > 0.0 { long } else { hi }) } else { std.f64.min(hi, whole - round * long) }
+        to = std.f64.max(to, m.rec.from + most)
+    }
+    session.TurnedOver { from, to, points: session.wheel_curve(points) }
+}
+
+/// Lets the song play what the take has added in earlier rounds.
+fn Model.hear_added(mut m: Model) {
+    if !m.song.adds_notes() || !(m.rec.stage is .Running) { return }
+    if m.added_notes_of(elapsed(m), .Hearing).added is .Some(x) { let _ = m.song.try_added(x.clone()) }
+}
+
+/// What the status bar says while notes are added.
+fn Model.adding_text(m: Model, name: str) -> str {
+    if m.erases_notes() { return "Hold a key to erase its notes in $name as the song passes them." }
+    "Adding notes to $name${if m.rec.loops { ", round ${m.take_round() + 1}" } else { "" }}. ${m.key_or("Ctrl+Z", "Undo")} takes back the last round. Press Space or Stop to end."
+}
+
+/// Draws the notes that are there and those that are added, on the lane of the track.
+fn draw_added(mut v: ui.View<Msg>, m: Model, track: u32) {
+    let whole = elapsed(m)
+    let .Some(x) = m.added_notes_of(whole, .Showing).added else { return }
+    let (first, last) = m.take_span()
+    let stop = if loop_of(m) is .Some((_, b)) { std.f64.min(last, b) } else { std.f64.min(last, m.playhead()) }
+    let from = std.f64.max(0.0, std.f64.floor(m.x_of(first)))
+    let to = std.f64.min(std.f64.floor(m.x_of(stop)), m.timeline_w())
+    if to <= from { return }
+    let y = m.row_y(m.song.project().tracks.find_index({ t => t.id == track }) ?? 0)
+    let tall = m.height(track) - 1.0
+    block(mut v, from, y, to - from, tall, rgb(TAKE))
+    block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
+    let old: Vec<notes.Note> = []
+    for c in m.song.project().clips {
+        if c.track != track || c.start >= stop || c.end(m.bpm()) <= first { continue }
+        for n in m.song.placed_notes(c) { if n.start < stop && n.start + n.length > first && !x.takes_out(n.pitch, n.start) { old.push(n) } }
+    }
+    let (low, high) = (127i32, 0i32)
+    for n in old { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+    for n in x.notes { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+    let room = tall - CLIP_HEAD_H - 4.0
+    let each = std.f64.min(6.0, room / std.num.max(1, high - low + 1).to_f64())
+    let top = y + CLIP_HEAD_H + 2.0 + (room - each * (high - low + 1).to_f64()) / 2.0
+    for (list, ink) in [(old.clone(), DIM_TEXT), (x.notes.clone(), SIGNAL)] {
+        for n in list {
+            let a = std.f64.max(from, std.f64.floor(m.x_of(n.start)))
+            let b = std.f64.min(to, std.f64.max(a + 1.0, std.f64.floor(m.x_of(n.start + n.length)) - 1.0))
+            if b > a { block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor(each) - 1.0), rgb(ink)) }
+        }
+    }
+    write(mut v, "Adding notes", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
+}
+
+/// Draws the choice between a new clip and those that are there.
+fn draw_add_choice(mut v: ui.View<Msg>, m: Model) {
+    group(mut v, "where") { mut v =>
+        for on in [false, true] {
+            let label = if on { "Add to the clip" } else { "New clip" }
+            button(mut v, label, label, if m.rec.add.on == on { .On } else { .Plain }, if on { 98.0 } else { 66.0 }, 24.0, true, Msg.Live { msg: .AddNotes { on } })
+            v.describe(if m.rec.add.on == on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "What you play joins the notes that are there" } else { "What you play takes the place of what is there" })
+        }
+    }
+}
+
+/// Draws the button that erases, for a take that adds notes.
+fn draw_erase(mut v: ui.View<Msg>, m: Model, w: f64) {
+    button(mut v, "erase", "Erase the keys I hold", if m.rec.add.button { .On } else { .Plain }, w, 24.0, false, Msg.Live { msg: .Erase })
+    v.describe(if m.rec.add.button { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Takes out the notes of a key as the song passes them. Holding Delete does the same.")
+}
+
+/// Delete went down or up on the computer keyboard; see `Model.hold_erase`.
+@export("app_erase_keys")
+pub fn app_erase_keys(handle: u64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.hold_erase(on)
+}
+
+/// The notes of a take that was cut off while it added them to clips; see `Model.rescue_notes`.
+@export("app_rescue_added")
+pub fn app_rescue_added(handle: u64, track: u32, at: f64, whole: f64, until: f64, events: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.rescue_notes(track, at, whole, until, events, true)
+}

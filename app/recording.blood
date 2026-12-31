@@ -42,6 +42,7 @@ pub struct Recorder {
     pub keys: Option<u32> = .None
     /// New notes start on the grid.
     pub on_grid: bool = false
+    pub add: AddNotes = AddNotes {}
     /// The keys of the take under way, then the clip they make until the take is placed.
     pub played: Vec<Played> = []
     pub notes: Option<session.PlayedNotes> = .None
@@ -278,6 +279,7 @@ pub fn Model.record(mut m: Model) {
     }
     let from = if loops || lead.is_some() { a } else { m.marker }
     if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }
+    m.begin_adding()
     if lead is .Some(x) { let _ = m.song.take_between(x.marks.0, x.marks.1, if loops { .Some((a, b)) } else { .None }) }
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
@@ -350,7 +352,8 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     let armed = [a.track for a in m.rec.armed]
     let held = std.mem.replace(mut m.rec.notes, .None)
     let played = (move held) ?? session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let some = !played.notes.is_empty()
+    let adds = played.added.is_some()
+    let some = !played.notes.is_empty() || (played.added is .Some(x) && !x.notes.is_empty())
     let made = m.song.end_takes(samples, offset, played, rounds)
     if made.is_empty() {
         if some { m.notice = "The notes did not fit in the project." }
@@ -362,7 +365,8 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
         && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
-    m.keep_marks(made)
+    // Marks are for takes, which added notes do not make.
+    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && armed.contains(c.track))])
     m.picked = made
     if kept { m.offer_mic_check(samples, offset) }
     kept
@@ -438,6 +442,7 @@ pub fn Model.take_text(m: Model) -> str {
         .Running => {
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
+            if m.song.adds_notes() { return m.adding_text(name) }
             let round = m.take_round()
             "Recording ${if round > 0 { "take ${round + 1} " } else { "" }}to $name. Press Space or Stop to end the ${if m.rec.loops { "recording" } else { "take" }}."
         }
@@ -547,7 +552,11 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
         if target(m) is .Some(t) {
             let id = t.id
             let armed = m.is_armed(id)
-            button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, w, 24.0, false, Msg.Arm { id })
+            let choice = m.shows_keys() && !m.launch.open
+            v.row("arming", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+                button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, if choice { w - 169.0 } else { w }, 24.0, false, Msg.Arm { id })
+                if choice { draw_add_choice(mut v, m) }
+            }
         }
         v.row("count", ui.Box { h: px(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
             if m.rec.between.on && !m.launch.open { draw_lead(mut v, m); return }
@@ -565,7 +574,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w - 135.0, 28.0, false, Msg.Record)
             draw_between(mut v, m, 130.0)
         }
-        draw_keep(mut v, m, w)
+        if m.song.adds_notes() { draw_erase(mut v, m, w) } else { draw_keep(mut v, m, w) }
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }
 }

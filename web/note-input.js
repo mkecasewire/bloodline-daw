@@ -233,10 +233,12 @@ function sameDevices(a, b) {
  * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
  * - `onDevices(devices)`: called when MIDI connects and whenever connected MIDI inputs change.
  * - `onProblem(text)`: called with a plain-English explanation when Web MIDI is unavailable or refused.
+ * - `onErase(on)`: Delete or Backspace went down or up, which erases the notes of the keys that are down while notes are added
+ *   to a clip. Returns whether it was used; otherwise the key does what it always does.
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onFinger, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
+export function createNoteInput({ context, onNote, onFinger, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, onErase = () => false, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -260,6 +262,8 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
   let velocity = DEFAULT_VELOCITY
   // Physical `event.code` -> MIDI pitch currently sounding from the computer keyboard.
   const heldKeys = new Map()
+  // The key that erases while it is down, or null.
+  let erasing = null
 
   const audioTime = (eventMs) => toAudioTime(context, eventMs)
 
@@ -573,7 +577,23 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
     setVelocityInternal(stepped)
   }
 
+  function endErase() {
+    if (erasing === null) return
+    erasing = null
+    onErase(false)
+  }
+
+  function eraseKey(event) {
+    if (closed || !event || (event.code !== 'Delete' && event.code !== 'Backspace')) return false
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || isTyping(event)) return false
+    if (event.repeat ? erasing !== event.code : !onErase(true)) return false
+    erasing = event.code
+    event.preventDefault?.()
+    return true
+  }
+
   function onKeyDown(event) {
+    if (eraseKey(event)) return
     if (closed || !keyboardOn || !event) return
     if (event.defaultPrevented || event.isComposing) return
     if (event.ctrlKey || event.altKey || event.metaKey) return
@@ -611,6 +631,7 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
 
   function onKeyUp(event) {
     if (closed || !event) return
+    if (event.code === erasing) endErase()
     const pitch = heldKeys.get(event.code)
     if (pitch === undefined) return
     heldKeys.delete(event.code)
@@ -619,11 +640,13 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
   }
 
   function onBlur(event) {
-    if (!closed) releaseAll(audioTime(event?.timeStamp))
+    if (closed) return
+    endErase()
+    releaseAll(audioTime(event?.timeStamp))
   }
 
   function onVisibilityChange(event) {
-    if (!closed && doc?.hidden) releaseAll(audioTime(event?.timeStamp))
+    if (doc?.hidden) onBlur(event)
   }
 
   if (win?.addEventListener) {
@@ -638,6 +661,7 @@ export function createNoteInput({ context, onNote, onFinger, onControl, onPressu
 
   function close() {
     if (closed) return
+    endErase()
     releaseAll(audioTime())
     closed = true
     if (win?.removeEventListener) {

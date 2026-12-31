@@ -750,6 +750,8 @@ const CALLS = {
     app_song_place: ['h', 'time', 'out64'],
     app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64'],
     app_rescue_notes: ['h', 'id', 'time', 'time', 'time', 'out64'],
+    app_rescue_added: ['h', 'id', 'time', 'time', 'time', 'out64'],
+    app_erase_keys: ['h', 'channels'],
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],

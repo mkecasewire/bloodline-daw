@@ -1,0 +1,193 @@
+/// Notes that a take adds to the clips that are there, instead of putting a new clip in their place. They are kept apart from the
+/// clips until the take ends, and join them as they are then: whatever was edited in between stays.
+namespace session
+
+/// How a wheel moved between two beats of the song. Without points it did not.
+@derive(Eq)
+pub struct TurnedOver { pub from: f64 = 0.0, pub to: f64 = 0.0, pub points: Vec<Point> = [] }
+
+/// What starts on a key from one beat of the song up to another goes out.
+@derive(Copy, Eq)
+pub struct Erased { pub pitch: i32, pub from: f64, pub to: f64 }
+
+fn Erased.hits(x: Erased, pitch: i32, beat: f64) -> bool { x.pitch == pitch && beat >= x.from && beat < x.to }
+
+/// What was played and erased, in beats of the song. The `curve` of a note is as in `PlayedNotes`.
+@derive(Eq)
+pub struct AddedNotes {
+    pub notes: Vec<notes.Note> = []
+    pub gone: Vec<Erased> = []
+    pub bend: TurnedOver = TurnedOver {}
+    pub modulation: TurnedOver = TurnedOver {}
+    pub pressure: TurnedOver = TurnedOver {}
+    /// How far a new clip may reach, for notes with no clip under them. It never reaches over another clip.
+    pub from: f64 = 0.0
+    pub to: f64 = 0.0
+}
+
+/// Whether nothing was played, erased or moved.
+pub fn AddedNotes.is_empty(x: AddedNotes) -> bool {
+    x.notes.is_empty() && x.gone.is_empty() && x.bend.points.is_empty() && x.modulation.points.is_empty() && x.pressure.points.is_empty()
+}
+
+/// Whether a note that is there goes out.
+pub fn AddedNotes.takes_out(x: AddedNotes, pitch: i32, beat: f64) -> bool { x.gone.view_of().any({ g => g.hits(pitch, beat) }) }
+
+/// Has the take that has just begun add its notes to the clips on their track, which go on playing. False without a take of notes.
+pub fn Session.take_adds(mut s: Session) -> bool {
+    let .Some(t) = s.take.clone() else { return false }
+    if t.keys == 0 { return false }
+    s.take = .Some(Take { adds: true, ..t })
+    s.rev += 1
+    new_material(mut s)
+    true
+}
+
+/// Whether the take under way adds its notes to the clips that are there.
+pub fn Session.adds_notes(s: Session) -> bool { s.take is .Some(t) && t.adds }
+
+/// Lets the song play what has been added so far, until the next call or the end of the take. It changes neither the project nor
+/// its history. False without a take that adds notes.
+pub fn Session.try_added(mut s: Session, move x: AddedNotes) -> bool {
+    if !s.adds_notes() { return false }
+    if s.adding is .Some(now) && now == x { return true }
+    if s.adding.is_none() && x.is_empty() { return true }
+    s.adding = .Some(move x)
+    s.rev += 1
+    new_material(mut s)
+    true
+}
+
+// Whether a take replaces what lies on a track. One that adds notes does not.
+fn Take.replaces(t: Take, track: u32) -> bool { t.covers(track) && !(t.adds && track == t.keys) }
+
+// All notes of a list as they will be, for the clips that play it: linked copies share theirs. Without clips it is for a new one.
+priv struct AddedList { clips: Vec<u32> = [], link: u32 = 0, was: u32 = 0, start: f64 = 0.0, dur: f64 = 0.0, notes: Vec<notes.Note>, wheels: Wheels, changed: bool = false }
+
+priv fn is_under(c: Clip, beat: f64, bpm: Tempo) -> bool { beat >= c.start - TOUCH && beat < c.end(bpm) - TOUCH }
+
+// What a take changes on its track.
+priv fn added_lists(p: Project, lists: Vec<NoteList>, track: u32, x: AddedNotes) -> Vec<AddedList> {
+    let bpm = p.bpm.clone()
+    let out: Vec<AddedList> = []
+    let loose = Vec.filled(x.notes.len(), true)
+    for c in p.clips {
+        if c.track != track { continue }
+        let .Some(k) = list_index(lists, c.sample) else { continue }
+        // Linked copies take in what was played over any of them.
+        let link = c.link ?? 0
+        let i = out.len()
+        if link != 0 && out.find_index({ y => y.link == link && y.was == c.sample }) is .Some(j) { i = j }
+        else { out.push(AddedList { link, was: c.sample, notes: lists[k].notes.clone(), wheels: lists[k].wheels.clone() }) }
+        out[i].clips.push(c.id)
+        let before = out[i].notes.len()
+        out[i].notes.retain { n => n.mute || n.start < c.offset - TOUCH || n.start >= c.offset + c.dur - TOUCH || !x.takes_out(n.pitch, c.beat_at(n.start - c.offset, bpm)) }
+        if out[i].notes.len() != before { out[i].changed = true }
+        for j in 0..x.notes.len() {
+            let n = x.notes[j]
+            if !is_under(c, n.start, bpm) { continue }
+            loose[j] = false
+            let at = std.f64.max(0.0, c.inside(n.start, bpm))
+            // It ends with the clip, so that it does not reach into another take.
+            let length = std.f64.max(notes.MIN_LENGTH, std.f64.min(c.inside(n.start + n.length, bpm), c.dur) - at)
+            out[i].notes.push(notes.Note { start: c.offset + at, length, ..n })
+            out[i].changed = true
+        }
+        let wheels = turned_wheels(out[i].wheels, x, c, bpm)
+        if wheels != out[i].wheels { out[i].wheels = move wheels; out[i].changed = true }
+    }
+    out.retain { y => y.changed }
+    // The rest gets a clip in each gap.
+    let rest = [x.notes[j] for j in 0..x.notes.len() if loose[j]]
+    rest.sort_by { a, b => a.start.cmp(b.start) }
+    let known = out.len()
+    for n in rest {
+        let (from, to) = (x.from, x.to)
+        for c in p.clips {
+            if c.track != track || is_under(c, n.start, bpm) { continue }
+            if c.start > n.start { to = std.f64.min(to, c.start) } else { from = std.f64.max(from, c.end(bpm)) }
+        }
+        if to - from < MIN_CLIP_S { continue }
+        let i = out.len()
+        if i > known && out[i - 1].start == from { i -= 1 }
+        else {
+            let c = Clip { id: 0, track, sample: 0, name: "", start: from, offset: 0.0, dur: to - from, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO }
+            out.push(AddedList { start: from, dur: to - from, notes: [], wheels: turned_wheels(Wheels {}, x, c, bpm) })
+        }
+        let at = std.f64.max(0.0, n.start - from)
+        out[i].notes.push(notes.Note { start: at, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, to - from - at)), ..n })
+    }
+    out
+}
+
+priv fn turned_wheels(w: Wheels, x: AddedNotes, c: Clip, bpm: Tempo) -> Wheels {
+    Wheels { bend: turned_curve(w.bend, x.bend, c, bpm), modulation: turned_curve(w.modulation, x.modulation, c, bpm), pressure: turned_curve(w.pressure, x.pressure, c, bpm) }
+}
+
+// The place in a clip's list that is heard at a beat.
+priv fn inner_beat(c: Clip, beat: f64, bpm: Tempo) -> f64 { c.offset + std.f64.max(0.0, c.inside(beat, bpm)) }
+
+// The curve of a list in which a wheel moved anew under a clip. Before and after that it stays as it was.
+priv fn turned_curve(old: [Point], x: TurnedOver, c: Clip, bpm: Tempo) -> Vec<Point> {
+    let first = std.f64.max(x.from, c.start)
+    let last = std.f64.min(x.to, c.end(bpm))
+    if x.points.is_empty() || last - first < TOUCH { return old.to_vec() }
+    let (from, to) = (inner_beat(c, first, bpm), inner_beat(c, last, bpm))
+    let lines = straightened(old)
+    let out = [q for q in lines if q.beat < from]
+    if from > 0.0 { push_turn(mut out, Point { beat: from, value: if lines.is_empty() { 0.0 } else { arriving(lines, from) } }) }
+    push_turn(mut out, Point { beat: from, value: leaving(x.points, first) })
+    for q in x.points { if q.beat > first && q.beat < last { push_turn(mut out, Point { beat: inner_beat(c, q.beat, bpm), value: q.value }) } }
+    push_turn(mut out, Point { beat: to, value: arriving(x.points, last) })
+    push_turn(mut out, Point { beat: to, value: if lines.is_empty() { 0.0 } else { leaving(lines, to) } })
+    for q in lines { if q.beat > to { push_turn(mut out, q) } }
+    if out.all({ q => q.value == 0.0 }) { [] } else { out }
+}
+
+priv fn added_clip(id: u32, track: u32, sample: u32, name: str, x: AddedList) -> Clip {
+    Clip { id, track, sample, name: clean_name(name) ?? "Notes", start: x.start, offset: 0.0, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO }
+}
+
+// Puts all of it into the project, or changes nothing. Returns the clips that have changed or are new.
+priv fn put_added(mut s: Session, track: u32, name: str, x: AddedNotes) -> Option<Vec<u32>> {
+    let before = s.p.clone()
+    let made: Vec<u32> = []
+    for y in added_lists(s.p, s.lists, track, x) {
+        let clean = tidy(y.notes)
+        if clean.is_none() || !valid_wheels(y.wheels) { s.p = before; sweep(mut s); return .None }
+        let list = add_list(mut s, clean ?? [], y.wheels.clone())
+        for id in y.clips { use_list(mut s.p, id, list); made.push(id) }
+        if y.clips.is_empty() {
+            let id = new_id(mut s.p)
+            place(mut s.p, [added_clip(id, track, list, name, y)])
+            made.push(id)
+        }
+    }
+    if finish(mut s, move before) { .Some(made) } else { .None }
+}
+
+// Adds what was played to the clips as they are now. If the curves or the wheels do not fit, the notes still count.
+priv fn keep_added(mut s: Session, track: u32, name: str, x: AddedNotes, curves: [NoteCurves]) -> Vec<u32> {
+    let bent = AddedNotes { notes: s.own_curves(x.notes, curves), ..x.clone() }
+    if put_added(mut s, track, name, bent) is .Some(made) { return made }
+    let plain = AddedNotes { notes: s.own_curves(x.notes, []), from: x.from, to: x.to, gone: x.gone.clone() }
+    put_added(mut s, track, name, plain) ?? []
+}
+
+// The project and its lists with what the take has added so far.
+priv fn with_added(s: Session, move p: Project) -> (Project, Vec<NoteList>) {
+    let lists = s.lists.clone()
+    let .Some(t) = s.take.clone() else { return (move p, lists) }
+    let .Some(x) = s.adding.clone() else { return (move p, lists) }
+    let all = added_lists(p, lists, t.keys, x)
+    // Lists are in order of id. No other reaches these, and the last number is for `with_tried`.
+    let id = std.u32.MAX - 1 - all.len().to_u32()
+    for y in all {
+        let .Some(clean) = tidy(y.notes) else { continue }
+        id += 1
+        lists.push(NoteList { id, notes: clean, wheels: y.wheels.clone() })
+        for c in y.clips { use_list(mut p, c, id) }
+        if y.clips.is_empty() { place(mut p, [added_clip(id, t.keys, id, "", y)]) }
+    }
+    (move p, lists)
+}

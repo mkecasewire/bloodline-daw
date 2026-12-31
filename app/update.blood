@@ -332,6 +332,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.rec.then = then
             return
         }
+        if msg is .Undo && m.undo_round() { return }
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
     if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
