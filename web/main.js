@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { createGapLog } from './load.js'
 import { connectBeats } from './beats.js'
 import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
@@ -110,6 +111,7 @@ const EFFECT = {
   chooseScala: 188,
   loadSampled: 178,
   measure: 14,
+  showLoad: 253,
   measureFile: 15,
   mixJob: 250,
   watch: 227,
@@ -360,7 +362,17 @@ function takeBack(text) {
 }
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
-  notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
+  notice.replaceChildren()
+  for (const text of [...lines, updateText].filter(Boolean)) {
+    if (notice.childNodes.length) notice.append('\n')
+    if (!Object.values(SHED).includes(text)) notice.append(text)
+    else {
+      const button = document.createElement('button')
+      button.textContent = text + ' What is heavy?'
+      button.onclick = () => { takeBack(text); runCommand('What is heavy?') }
+      notice.append(button)
+    }
+  }
   notice.hidden = !notice.textContent
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
@@ -1376,6 +1388,10 @@ function perform(effect, argument) {
       return enqueue(trackCard.around(buildLiveSet))
     case EFFECT.measure:
       return audio.measure(argument)
+    case EFFECT.showLoad:
+      audio.showLoad(!!argument)
+      if (argument) showMeasured(2, songPlaying ? gaps.read(audio.opened(), null, -1) : gaps.current)
+      return
     case EFFECT.watch:
       return audio.watch(argument)
     case EFFECT.viewMix:
@@ -1936,6 +1952,7 @@ async function saveNow(force = false) {
 
 // Whether the song played at the last report.
 let heardPlaying = false
+const gaps = createGapLog()
 
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
@@ -1959,6 +1976,10 @@ function onState(state) {
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (playing) cellTake.heard(state)
   else if (heardPlaying) cellTake.halt()
+  if (playing && !heardPlaying) gaps.begin(audio.opened())
+  if (state.load !== undefined && (playing || heardPlaying)) {
+    showMeasured(2, gaps.read(audio.opened(), position, playing ? state.load : -1))
+  } else if (!playing && heardPlaying) gaps.read(audio.opened(), null, -1)
   heardPlaying = playing
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
@@ -1973,7 +1994,7 @@ function onState(state) {
   ui.wake()
 }
 
-/** `kind` is 0 for what plays and 1 for the exported file. */
+/** `kind` is 0 for what plays, 1 for the exported file and 2 for engine load and gaps. */
 function showMeasured(kind, values) {
   lend(ui.exports, [values], (ptr, length) => ui.exports.app_measured(ui.handle, kind, ptr, length))
   ui.wake()

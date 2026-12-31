@@ -1049,7 +1049,7 @@ app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched
 app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants measured, for bl_view; empty while it is closed
 app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
 app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
-app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
+app_measured(h, kind: u32, values: [f32]) -> bool    0 what plays, 1 the exported file (bl_measured, empty if export failed), 2 engine load and gaps
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
 app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
@@ -2589,6 +2589,14 @@ on per-frame checksums without frame-boundary scanning or redundant MD5 hashing)
 workers, while `web/audio.js` prefetches upcoming samples ahead of `upload()`. Older FLAC entries without `frameSizes` fall
 back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
 converted when idle.
+
+### What is heavy?
+
+Request 253 asks for the already measured engine load in meter reports (1 on, 0 off). No extra timer runs in the worklet.
+The page sends `app_measured` kind 2 five values, each −1 while unknown. They are the fraction of real time spent rendering in
+the last full second, the AudioContext underrun count since Play, and the three latest song positions in seconds where the
+page saw that counter rise. It reads the counter at Play and Stop and while the panel is open. Per-effect shares are estimates
+from the same relative costs `catalog.effect_cost` gives the engine for deciding which effects to turn off.
 
 ### Fingers and pens
 

@@ -45,6 +45,21 @@ While the line crosses a clip, check the pairs of vertical meters on the right.
 | Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
 | A note clip is quiet | Check the track's [instrument](instruments.md). For drums, use notes from C2 to D♯3. |
 
+## When the sound breaks up
+
+Press **Play**, then choose **Finish and share** › [What is heavy?](app) in the project menu.
+You can also click the message about fewer voices or effects being turned off.
+
+- **Engine** shows how much of the last second went into making sound. At 100% the engine used all the time it had.
+- **Gaps** counts the times the browser ran out of sound since Play, if the browser reports them. The last three
+  times are in seconds of the song, near where the panel noticed a change. Several gaps can arrive in one report.
+  Gaps while the panel was closed count too, but their times are unknown.
+- **Effects** ranks the built-in effects by their usual cost. **Tracks** adds them up for each track. These are estimates
+  from one computer. They leave out frozen tracks, instruments, plugins and effects on notes. A group shows only its own effects.
+
+**Freeze** plays a recording of the track. **Turn off** keeps the effect settings. For a Clipper at 8x, **Use 4x**
+asks for less oversampling. These changes also affect the export. **Undo** reverses the last change to the song.
+
 ## Choose where sound goes
 
 Click the gear at the top right, or choose **Preferences** in the project menu.

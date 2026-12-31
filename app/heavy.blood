@@ -1,0 +1,170 @@
+/// The engine's measured load and, separately, the cost ranking it uses to shed effects.
+namespace app
+
+priv const HEAVY_ROWS: u64 = 8
+priv const HEAVY_W: f64 = 600.0
+priv const HEAVY_H: f64 = 356.0
+
+/// Which view to show, or a change made from one row.
+@derive(Copy)
+pub enum HeavyMsg { Open, Tracks { yes: bool }, Turn { later: bool }, Off { id: u32 }, Lighter { id: u32 } }
+
+priv struct HeavyRow {
+    name: str
+    track: u32
+    device: u32 = 0
+    weight: u32
+    lighter: bool = false
+    freeze: bool = false
+}
+
+/// All rows belong to one revision. The measurements are of playback, never part of the song.
+pub struct Heavy {
+    priv watching: bool = false
+    priv tracks: bool = false
+    priv rows: Vec<HeavyRow> = []
+    priv first: u64 = 0
+    priv revision: u64 = 0
+    priv total: u32 = 0
+    priv load: f64 = -1.0
+    priv gaps: str = ""
+}
+
+priv fn Heavy.chain(mut h: Heavy, name: str, track: u32, devices: [session.Device], freeze: bool) {
+    let weight = 0u32
+    for d in devices {
+        if !d.on || d.plugin.is_some() || catalog.is_note_effect(d.kind) { continue }
+        let cost = catalog.effect_cost(d.kind)
+        weight += cost
+        if !h.tracks {
+            let label = catalog.kind_name(d.kind) ?? "Effect"
+            let lighter = d.kind == catalog.CLIPPER && d.params[catalog.CLIP_OVERSAMPLE.to_u64()] > 0.0
+            h.rows.push(HeavyRow { name: "$label · $name", track, device: d.id, weight: cost, lighter, freeze })
+        }
+    }
+    h.total += weight
+    if h.tracks && (weight > 0 || freeze) {
+        h.rows.push(HeavyRow { name: name.clone(), track, weight, freeze })
+    }
+}
+
+priv fn Model.rank_effects(mut m: Model) {
+    let h = Heavy { tracks: m.heavy.tracks }
+    let p = m.song.project()
+    for t in p.tracks {
+        if t.plays_frozen(p.bpm) { continue }
+        let freeze = t.kind == session.TRACK && !m.song.can_freeze(t.id).is_empty()
+        h.chain(t.name, t.id, t.effects.view_of(), freeze)
+    }
+    h.chain("Main", 0, p.main_effects.view_of(), false)
+    h.rows.sort_by { a, b => b.weight.cmp(a.weight) }
+    m.heavy.total = h.total
+    m.heavy.rows = move h.rows
+    m.heavy.revision = m.song.revision()
+    if m.heavy.first >= m.heavy.rows.len() { m.heavy.first = 0 }
+}
+
+/// Watches only while the menu is open, including after Escape or an outside click.
+pub fn Model.check_heavy(mut m: Model) {
+    let open = m.menu is .Heavy
+    if open != m.heavy.watching {
+        m.heavy.watching = open
+        m.ask(253, if open { 1.0 } else { 0.0 })
+        if !open { m.heavy.rows.clear() }
+    }
+    if open && m.song.revision() != m.heavy.revision { m.rank_effects() }
+}
+
+/// Receives the fraction of a second spent rendering, the gap count and recent song positions.
+/// A negative value means unavailable. The intervals are observations, not exact gap boundaries.
+pub fn Model.measured_load(mut m: Model, values: [f32]) -> bool {
+    if !(m.menu is .Heavy) || values.len() != 5 { return false }
+    for x in values { if !x.is_finite() || x < -1.0 || x > 10000000.0 { return false } }
+    m.heavy.load = values[0].to_f64()
+    let times = [short_number(x.to_f64(), 1) for x in values[2..5] if x >= 0.0]
+    let count = values[1]
+    m.heavy.gaps = if count < 0.0 { "Gap count unavailable in this browser" }
+        else if times.is_empty() { "Gaps: ${count.to_u32()}" }
+        else { "Gaps: ${count.to_u32()}   Recent reports near ${std.text.join(times, ", ")} s" }
+    m.stale = true
+    true
+}
+
+/// Handles the view and the undoable changes of a row.
+pub fn Model.on_heavy(mut m: Model, msg: HeavyMsg) {
+    if !(msg is .Open) && !(m.menu is .Heavy) { return }
+    if msg is .Off { .. } | .Lighter { .. } && m.heavy.revision != m.song.revision() { return }
+    match msg {
+        .Open => {
+            m.finish_edit()
+            m.heavy.first = 0
+            m.heavy.load = -1.0
+            m.heavy.gaps = ""
+            m.menu = .Heavy
+            m.rank_effects()
+        }
+        .Tracks { yes } => { m.heavy.tracks = yes; m.heavy.first = 0; m.rank_effects() }
+        .Turn { later } => {
+            if !later { m.heavy.first = std.u64.saturating_sub(m.heavy.first, HEAVY_ROWS) }
+            else if m.heavy.first + HEAVY_ROWS < m.heavy.rows.len() { m.heavy.first += HEAVY_ROWS }
+        }
+        .Off { id } => { let _ = m.song.set_device_on(id, false) }
+        .Lighter { id } => if m.song.device(id) is .Some(d) && d.kind == catalog.CLIPPER {
+            let _ = m.song.set_device_param(id, catalog.CLIP_OVERSAMPLE, 0.0)
+        }
+    }
+}
+
+priv fn heavy_bar(mut v: ui.View<Msg>, y: f64, part: f64) {
+    block(mut v, 216.0, y + 7.0, 102.0, 8.0, rgb(BUTTON))
+    if part > 0.0 { block(mut v, 216.0, y + 7.0, std.f64.clamp(part * 102.0, 1.0, 102.0), 8.0, rgb(ON)) }
+    let text = if part < 0.0 { "—" } else { "${short_number(part * 100.0, 1)}%" }
+    write(mut v, text, 324.0, y, 62.0, 22.0, TEXT, ui.Font.sized(11.0, 0))
+}
+
+/// Shows the whole engine above the ranked list. Only the whole is timed on this computer.
+fn draw_heavy(mut v: ui.View<Msg>, m: Model) {
+    let h = m.heavy
+    let end = std.num.min(h.rows.len(), h.first + HEAVY_ROWS)
+    let small = ui.Font.sized(11.0, 0)
+    panel(mut v, m, (m.w - HEAVY_W) / 2.0, (m.h - HEAVY_H) / 2.0, HEAVY_W, HEAVY_H) { mut v =>
+        v.stack("heavy", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "What is heavy?", 14.0, 9.0, 190.0, 22.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, if h.load < 0.0 { "Play to measure the engine" } else { "Engine · last second" }, 14.0, 36.0, 195.0, 22.0, TEXT, small)
+            heavy_bar(mut v, 36.0, h.load)
+            write(mut v, h.gaps, 14.0, 57.0, 560.0, 18.0, DIM_TEXT, small)
+            write(mut v, "Estimated shares of built-in effects only. Actual times depend on the sound.", 14.0, 82.0, 570.0, 18.0, DIM_TEXT, small)
+            if h.rows.is_empty() { write(mut v, "No active effects to compare.", 14.0, 108.0, 450.0, 18.0, TEXT, small) }
+            for i in h.first..end {
+                let r = h.rows[i]
+                let y = 104.0 + 26.0 * (i - h.first).to_f64()
+                let name = if r.name.len() <= 28 { r.name.clone() } else { "${r.name[0..r.name.floor_char_boundary(26)]}…" }
+                write(mut v, name, 14.0, y, 196.0, 22.0, TEXT, small)
+                heavy_bar(mut v, y, if r.weight == 0 || h.total == 0 { -1.0 } else { r.weight.to_f64() / h.total.to_f64() })
+            }
+            placed(mut v, "mode", 431.0, 10.0) { mut v => v.row("row", ui.Box { h: px(23.0), gap: 5.0 }) { mut v =>
+                button(mut v, "tracks", "Tracks", if h.tracks { .On } else { .Plain }, 74.0, 23.0, false, Msg.Heavy { msg: .Tracks { yes: true } })
+                button(mut v, "effects", "Effects", if h.tracks { .Plain } else { .On }, 74.0, 23.0, false, Msg.Heavy { msg: .Tracks { yes: false } })
+            } }
+            for i in h.first..end {
+                let r = h.rows[i]
+                placed_at(mut v, "actions", i, 386.0, 104.0 + 26.0 * (i - h.first).to_f64()) { mut v =>
+                    v.row("row", ui.Box { h: px(22.0), gap: 4.0 }) { mut v =>
+                        if r.freeze { button(mut v, "freeze", "Freeze", .Plain, 62.0, 22.0, false, Msg.Render { msg: .Freeze { id: r.track } }) }
+                        if r.device != 0 { button(mut v, "off", "Turn off", .Plain, 65.0, 22.0, false, Msg.Heavy { msg: .Off { id: r.device } }) }
+                        if r.lighter { button(mut v, "light", "Use 4x", .Plain, 62.0, 22.0, false, Msg.Heavy { msg: .Lighter { id: r.device } }) }
+                    }
+                }
+            }
+            placed(mut v, "foot", 14.0, 320.0) { mut v => v.row("row", ui.Box { w: px(572.0), h: px(24.0), gap: 6.0 }) { mut v =>
+                button(mut v, "undo", "Undo", if m.song.can_undo() { .Plain } else { .Off }, 64.0, 24.0, false, Msg.Undo)
+                v.space()
+                if h.rows.len() > HEAVY_ROWS {
+                    button(mut v, "prev", "Previous", if h.first > 0 { .Plain } else { .Off }, 74.0, 24.0, false, Msg.Heavy { msg: .Turn { later: false } })
+                    button(mut v, "next", "Next", if end < h.rows.len() { .Plain } else { .Off }, 64.0, 24.0, false, Msg.Heavy { msg: .Turn { later: true } })
+                }
+                button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
+            } }
+        }
+    }
+}

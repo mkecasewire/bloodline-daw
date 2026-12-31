@@ -1,0 +1,28 @@
+namespace app
+
+test "heavy effects are ranked once on their own track, with frozen tracks left out" {
+    let r = Rig.new()
+    let group = r.m.song.add_group("Band") ?? 0
+    let track = r.m.song.add_track("Voice") ?? 0
+    assert r.m.song.set_track_group(track, group)
+    let sound = sample(mut r.m, "Voice", 1.0)
+    assert r.m.song.add_clip(track, sound, 0.0).is_some()
+    let loud = r.m.song.add_effect(track, catalog.SATURATOR, 0) ?? 0
+    let soft = r.m.song.add_effect(group, catalog.EQUALISER, 0) ?? 0
+    for i in 0..98u64 { assert r.m.song.add_track("Other $i").is_some() }
+    r.m.on_heavy(.Open)
+    r.m.check_heavy()
+    assert r.m.heavy.rows.len() == 2 && r.m.heavy.rows[0].device == loud && r.m.heavy.rows[1].device == soft
+    assert r.m.heavy.total == r.m.heavy.rows[0].weight + r.m.heavy.rows[1].weight
+    assert r.m.measured_load([0.5, 3.0, 2.0, -1.0, -1.0]) && r.m.heavy.load == 0.5
+    assert !r.m.measured_load([]) && !r.m.measured_load([0.5, -2.0, 0.0, 0.0, 0.0])
+    r.m.on_heavy(.Off { id: loud })
+    r.m.check_heavy()
+    assert r.m.heavy.rows.len() == 1 && r.m.song.undo()
+    assert r.m.song.freeze([(track, sound)])
+    r.m.on_heavy(.Tracks { yes: true })
+    assert r.m.heavy.rows.len() == 1 && r.m.heavy.rows[0].track == group
+    r.m.menu = .None
+    r.m.check_heavy()
+    assert !r.m.heavy.watching && !r.m.measured_load([0.5, 0.0, -1.0, -1.0, -1.0])
+}

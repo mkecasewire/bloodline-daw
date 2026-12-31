@@ -87,6 +87,7 @@ pub fn app_meters(handle: u64, peaks: [f32]) {
 pub fn app_measured(handle: u64, kind: u32, values: [f32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
+    if kind == 2 { return s.model.measured_load(values) }
     kind <= 1 && s.model.measured(values, kind == 1)
 }
 
