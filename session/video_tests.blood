@@ -80,3 +80,14 @@ test "another tempo leaves names and pieces of sound at their pictures, and the 
     assert s.set_tempo(9.0, 45.0, false) && s.clip(rest) is .Some(d) && d.start == piece
     assert s.undo() && s.undo() && s.marker(names[0]) is .Some(back) && back.beat == 7.0 && s.clip(rest) is .Some(e) && e.start == 7.3
 }
+
+test "markers before the video starts stay on their musical beats when the tempo changes" {
+    let s = fixture()
+    assert s.set_bpm(120.0) && s.set_video("Film.mp4", 1000.0, 8.0)
+    let pickup = s.add_marker(2.125, "Pickup") ?? 0
+    let verse = s.add_marker(4.0, "Verse") ?? 0
+    assert s.set_bpm(60.0)
+    assert s.marker(pickup) is .Some(a) && a.beat == 2.125
+    assert s.marker(verse) is .Some(b) && b.beat == 4.0
+}
+

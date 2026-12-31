@@ -83,6 +83,7 @@ priv fn keep_with_film(mut s: Session, before: Project) {
     let (old, now) = (before.bpm.clone(), s.p.bpm.clone())
     for i in 0..s.p.markers.len() {
         let x = s.p.markers[i].clone()
+        if x.beat < film.start { continue }
         let second = old.between(film.start, x.beat)
         if x.film != .Some(true) && !between_sixteenths(x.beat) && !s.cuts.view_of().any({ cut => (cut - second).abs() <= FILM_SLACK }) { continue }
         let next = film_beat(film.start, x.beat, old, now)
