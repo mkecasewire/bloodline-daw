@@ -532,6 +532,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   recordings](repair.md).
 - **Put an effect on just one clip.** A reverb on one word, for example. [Effect on the clip…](app) See [Change and
   repair recordings](repair.md).
+- **Strengthen a recorded drum hit by hit.** A picture shows the hits. Drag a line to say how loud they must be, and click a wrong
+  one away. The sound then moves by up to 2 ms at each hit, or turns over, so that it adds to the drum instead of cancelling it.
+  Toms can be chosen too, and sounds from your own pads. [Support with a sound…](app) See [Drums](drums.md).
 - **Put a better kick under a recorded one.** **Support with a sound…** finds the hits of a recorded drum and puts a
   second sound under each. **Replace it** also silences the original. [Support with a sound…](app) See
   [Drums](drums.md).
