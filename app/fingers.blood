@@ -257,7 +257,8 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
     true
 }
 
-/// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen and 3 a finger that was just lifted, and where it is on the surface. Returns what a
+/// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen, 3 a finger that was just lifted and 4 one that was held still, after
+/// the page moved the pointer there and before it opens the menu, and where it is on the surface. Returns what a
 /// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once,
 /// 5 the same with a menu when it is held still.
 @export("app_pointer")
@@ -265,7 +266,7 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !x.is_finite() || !y.is_finite() || x.abs() > 100000.0 || y.abs() > 100000.0 { return 0 }
-    let now = kind == 1 || kind == 3
+    let now = kind == 1 || kind == 3 || kind == 4
     // The buttons move what is above them, so they wait until nothing is being pressed.
     if kind == 3 && !s.model.fingers.on {
         s.model.fingers.on = true
@@ -278,6 +279,15 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
         s.model.fingers.now = now
         if s.model.notes is .Some(_) { s.model.with_notes { mut n => { n.roll.finger = now; n.roll.curve.finger = now } } }
         for o in mut s.model.autos.open { o.auto.finger = now }
+        s.model.stale = true
+    }
+    if kind == 4 {
+        // Somebody who asks what is here has read the last message.
+        s.model.notice = ""
+        s.model.finger_hint = s.model.explaining() ?? status_text(s.model)
+        s.model.stale = true
+    } else if kind != 3 && !s.model.finger_hint.is_empty() {
+        s.model.finger_hint = ""
         s.model.stale = true
     }
     s.model.fingers.x = x.to_f64()

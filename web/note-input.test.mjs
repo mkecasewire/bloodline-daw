@@ -904,10 +904,11 @@ test('in text fields only Ctrl+K reaches the app, and the list keys in a menu', 
   assert.equal(works({ key: 'a', ctrlKey: true }, true), false)
 })
 
-test('the value of a control can say that it is a slider or a clip', () => {
+test('the value of a control can say that it is a slider, a clip or a picture to draw on', () => {
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C'), { kind: 'slider', now: '50', value: 'C' })
   assert.deepEqual(controlRole('\u0001slider\u000150\u0001C\u0001Moves it.'), { kind: 'slider', now: '50', value: 'C', about: 'Moves it.' })
   assert.equal(controlRole('\u0001clip').kind, 'clip')
+  assert.equal(controlRole('\u0001drawn\u0001\u0001\u0001Found by itself').about, 'Found by itself')
   assert.deepEqual(controlRole('Mute Bass'), { value: 'Mute Bass' })
   assert.deepEqual(controlRole(undefined), { value: undefined })
 })

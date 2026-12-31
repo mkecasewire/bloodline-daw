@@ -699,6 +699,8 @@ pub struct Model {
     pub tidy: Tidy = Tidy {}
     pub note_check: NoteCheck = NoteCheck {}
     pub fingers: Fingers = Fingers {}
+    /// What the hint was where a finger was held still. It shows until the next touch, also beside a menu.
+    pub finger_hint: str = ""
     pub mixing: Mixing = Mixing {}
     pub drag: Option<Drag>
     pub hover: Grab

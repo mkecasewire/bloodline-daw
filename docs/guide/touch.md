@@ -8,9 +8,13 @@
 | --- | --- |
 | Tap | The same as a click. Two taps are a double click. |
 | Move two fingers | Scroll. Spread or pinch them to zoom. |
-| Hold still for half a second | The menu that a right click opens. |
-| Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. |
+| Hold still for half a second | The menu that a right click opens, also on a drum pad. The line at the bottom says what the thing under your finger does, until you touch again. |
+| Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. Your finger may land up to 22 pixels beside it. |
 | Drag with a pen | A pen works like the mouse: it edits wherever it touches. Your resting hand does nothing. |
+
+In a dialog, one finger draws on a picture, such as the sound in **Clean up**, and scrolls beside it. Knobs turn when you drag up or down.
+
+To see an explanation of a control in the mixer, an effect or an instrument, turn on **Explain** and hold the control.
 
 While you drag, a small label beside your finger shows the exact place or value.
 

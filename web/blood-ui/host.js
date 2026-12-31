@@ -1390,15 +1390,13 @@ export async function start(opts = {}) {
     let using = 'mouse', holding = 0
     // Whether a finger or a pen holds something. Until it lets go, nothing else moves the pointer of the app.
     let held = false
-    // Whether a finger was held still: what it was on stays under the pointer, and so its hint, until the next touch.
-    let resting = false
     const at = e => {
       const pt = readPoint(e)
       return pt && { x: pt[0] / 16, y: pt[1] / 16 }
     }
     const tell = (type, x, y) => {
-      using = type === 'lifted' ? 'touch' : type
-      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted'].indexOf(type), x, y)
+      using = type === 'lifted' || type === 'rested' ? 'touch' : type
+      return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
@@ -1450,8 +1448,9 @@ export async function start(opts = {}) {
         else if (name === 'cancel') send(ev.cancel)
         else if (name === 'menu') {
           if (e.pointerType === 'touch') {
-            resting = true
+            // The app keeps the hint that the mouse would see here until the next touch.
             send(ev.move, mods, px, py)
+            tell('rested', x, y)
           }
           send(ev.down, mods | 1 << 16, px, py)
           send(ev.up, mods | 1 << 16, px, py)
@@ -1471,18 +1470,16 @@ export async function start(opts = {}) {
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {
         stopGlide()
-        if (resting) send(ev.move, 0, -16, -16)
-        resting = false
         event.zone = pen ? tell('pen', pt.x, pt.y) : zoneAt(pt.x, pt.y)
         clearTimeout(holding)
         holding = setTimeout(() => act(gesture({ type: 'time', t: e.timeStamp + HOLD_MS + 1 }), e), HOLD_MS)
         try { surface.setPointerCapture(e.pointerId) } catch {}
       }
       act(gesture(event), e)
-      // Nothing stays lit where the finger was, unless it rested there to read the hint.
+      // Nothing stays lit where the finger was.
       if (e.pointerType === 'touch' && (type === 'up' || type === 'cancel') && !held && pointer === null && !tornDown && !ui.dead) {
         tell('lifted', pt.x, pt.y)
-        if (!resting) send(ev.move, 0, -16, -16)
+        send(ev.move, 0, -16, -16)
       }
       return true
     }

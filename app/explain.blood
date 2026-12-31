@@ -107,6 +107,7 @@ priv fn Model.topic(m: Model) -> Option<Topic> {
 /// The explanation that shows now. Messages come first.
 pub fn Model.explaining(m: Model) -> Option<str> {
     if m.explain_h() == 0.0 || !m.notice.is_empty() || m.taking() || m.cell_taking() { return .None }
+    if !m.finger_hint.is_empty() { return .Some(m.finger_hint.clone()) }
     if m.topic() is .Some(t) { m.explanation(t) } else { .None }
 }
 
