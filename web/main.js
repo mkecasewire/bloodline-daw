@@ -3242,7 +3242,6 @@ async function openRecordings(files) {
   if (source) instrument = source
 }
 
-// A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseKeys() {
   const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.txt' })
   input.onchange = () => {
@@ -3257,6 +3256,7 @@ function chooseKeys() {
   input.click()
 }
 
+// A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
   input.onchange = () => {
