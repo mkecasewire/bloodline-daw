@@ -161,8 +161,7 @@ priv fn place_live_tracks(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
         m.notice = "${x.name} was not added: $reason."
         return false
     } }
-    // Undone tracks may have had the same ids.
-    for id in made { m.heights.remove(id) }
+    m.rows_added(made)
     for l in mut report.on { l.1 = [k + before for k in l.1] }
     if bpm != m.song.project().bpm.start() { report.changed.push("Made at ${short_number(bpm, 2)} bpm. Notes and warped clips follow the tempo of this song.") }
     x.report = move report

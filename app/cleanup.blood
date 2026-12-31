@@ -208,7 +208,7 @@ priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
         paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
         let clear = invisible(mut v)
         v.button_box("place", "Place that holds only noise", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        v.describe(0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })
+        describe_drawn(mut v, 0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })
         for end in [false, true] { for later in [false, true] {
             v.on_key(if later { .Right } else { .Left }, ui.Mods { shift: end }, Msg.Cleanup { msg: .Move { later, end } })
         } }

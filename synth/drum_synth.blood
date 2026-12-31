@@ -275,6 +275,11 @@ priv const PART_FLOOR: f32 = 0.000001
 @inline
 priv fn dying(level: f32, rate: f32) -> f32 { if level > PART_FLOOR { level * rate } else { 0.0 } }
 
+// What is left in a filter after its input ended, or nothing. Its square, after the envelope too, is still a number that the
+// processor calculates quickly.
+@inline
+priv fn pad_rest(x: f32) -> f32 { if x.abs() < 0.000000000001 { 0.0 } else { x } }
+
 /// The next value of a hit before its envelope.
 @inline
 priv fn PadHit.next(mut h: PadHit, loud: f32) -> f32 {
@@ -316,7 +321,7 @@ priv fn PadHit.next(mut h: PadHit, loud: f32) -> f32 {
         h.click = dying(h.click, h.click_rate)
     }
     h.turn += h.turn_step
-    h.low += h.low_step * (x - h.low)
+    h.low = pad_rest(h.low + h.low_step * (x - h.low))
     h.low
 }
 
@@ -344,7 +349,7 @@ priv fn pad_render(mut h: PadHit, mut n: Note, v: Values, rate: f64, fade: f64, 
         // The saturator hears the hit fall, so a driven hit begins rough and ends clean. A fade comes after it.
         let faded = n.fade.to_f32()
         let x = audio.tanh7(h.push * h.next(loud) * n.envelope.level.to_f32()) * faded
-        h.still += still * (x - h.still)
+        h.still = pad_rest(h.still + still * (x - h.still))
         let y = if n.used { x - h.still * faded } else { 0.0 }
         left[j] += y * l
         right[j] += y * r

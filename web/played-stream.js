@@ -233,9 +233,9 @@ export class PlayedStream {
 
   /**
    * Fills the next block. `at` is the place in the song where it plays, in frames, or undefined while the song is stopped.
-   * False once the stream is over.
+   * With `waits` more notes may come without a key, so silence does not end the stream. False once it is over.
    */
-  pull(left, right, at) {
+  pull(left, right, at, waits = false) {
     const frames = left.length
     this.playing = at !== undefined
     this.at = at === undefined ? this.at + frames : this.sides ? at : at + this.lead * frames
@@ -260,7 +260,7 @@ export class PlayedStream {
     this.stalled = here || !this.asked ? 0 : this.stalled + frames
     this.smooth([left, right], !!data)
     const loud = left.some((x) => Math.abs(x) > SILENCE) || right.some((x) => Math.abs(x) > SILENCE)
-    const busy = this.held.size > 0 || this.notes.length > 0
+    const busy = waits || this.held.size > 0 || this.notes.length > 0
     this.tail = busy ? 0 : this.tail + frames
     this.resting = busy || loud || !here ? 0 : this.resting + frames
     return this.stalled < STALL_S * this.rate && this.resting < REST_S * this.rate && this.tail < TAIL_S * this.rate
