@@ -293,10 +293,22 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
     let rows = drum_rows(m)
     let shown = drummer_rows(m)
     let h = drummer_h(m)
+    // Text is painted on the container just opened, so all of it comes before the buttons.
     write(mut v, "Drummer", 16.0, 10.0, 70.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, "plays through the song, along its named parts", 90.0, 12.0, 400.0, 14.0, DIM_TEXT, small)
     let labels: [(str, f64, f64); 5] = [("Style", 16.0, 41.0), ("Kick follows", 16.0, 71.0), ("Bars", 16.0, 101.0), ("Playing", 320.0, 41.0), ("Write on", 320.0, 71.0)]
     for (label, at, y) in labels { write(mut v, label, at, y, 74.0, 14.0, TEXT, small) }
+    let heads: [(str, f64); 5] = [("Part", 16.0), ("Bars", 130.0), ("How busy", 196.0), ("How loud", 300.0), ("Drums", 404.0)]
+    for (label, at) in heads { write(mut v, label, at, DRUMMER_TABLE - 18.0, 90.0, 14.0, DIM_TEXT, small) }
+    let top = std.num.min(x.top, rows.len() - shown)
+    for k in 0..shown {
+        let r: view DrumRow = rows[top + k]
+        let y = DRUMMER_TABLE + k.to_f64() * DRUMMER_ROW + 3.0
+        write(mut v, r.name, 16.0, y, 110.0, 14.0, TEXT, small)
+        write(mut v, if r.to == r.from + 1 { "${r.to}" } else { "${r.from + 1}–${r.to}" }, 130.0, y, 62.0, 14.0, TEXT, small)
+    }
+    let there = if drum_track(m) is .Some(t) { "Writing replaces the clips of “${t.name}” in these bars." } else { "The notes go on a new track. You can change them like any others." }
+    write(mut v, there, 16.0, h - 60.0, DRUMMER_W - 32.0, 14.0, DIM_TEXT, small)
     drummer_pick(mut v, "style", "Style of the drummer", patterns.drummer_name(x.style), 90.0, 36.0, .Style)
     drummer_pick(mut v, "bass", "Track that the kick follows", bass_name(m), 90.0, 66.0, .Bass)
     drummer_pick(mut v, "track", "Track for the drums", drum_track_name(m), 410.0, 66.0, .Track)
@@ -309,12 +321,7 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
         let text = if chosen is .Some((a, b)) { "Bars ${a + 1} to $b" } else { "Selected bars" }
         drummer_option(mut v, 1, "Drums for the selected bars", text, chosen.is_some(), 120.0, .Chosen { on: true })
     } }
-    let heads: [(str, f64); 5] = [("Part", 16.0), ("Bars", 130.0), ("How busy", 196.0), ("How loud", 300.0), ("Drums", 404.0)]
-    for (label, at) in heads { write(mut v, label, at, DRUMMER_TABLE - 18.0, 90.0, 14.0, DIM_TEXT, small) }
-    let top = std.num.min(x.top, rows.len() - shown)
     for k in 0..shown { drummer_part(mut v, rows[top + k], top + k, DRUMMER_TABLE + k.to_f64() * DRUMMER_ROW) }
-    let there = if drum_track(m) is .Some(t) { "Writing replaces the clips of “${t.name}” in these bars." } else { "The notes go on a new track. You can change them like any others." }
-    write(mut v, there, 16.0, h - 60.0, DRUMMER_W - 32.0, 14.0, DIM_TEXT, small)
     let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad }) { mut v =>
         button(mut v, "write", "Write drums", .On, 90.0, 24.0, false, Msg.Drummer { msg: .Write })
@@ -331,8 +338,6 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
 priv fn drummer_part(mut v: ui.View<Msg>, r: DrumRow, index: u64, y: f64) {
     let small = ui.Font.sized(11.0, 0)
     let called = "Part ${index + 1}, ${r.name}"
-    write(mut v, r.name, 16.0, y + 3.0, 110.0, 14.0, TEXT, small)
-    write(mut v, if r.to == r.from + 1 { "${r.to}" } else { "${r.from + 1}–${r.to}" }, 130.0, y + 3.0, 62.0, 14.0, TEXT, small)
     let levels: [(str, f64, u32); 2] = [("busy", 196.0, r.manner.busy / 25), ("loud", 300.0, r.manner.loud / 25)]
     for (key, at, now) in levels {
         placed_at(mut v, key, index, at, y) { mut v => v.row("row", ui.Box { h: px(20.0), gap: 1.0 }) { mut v =>
