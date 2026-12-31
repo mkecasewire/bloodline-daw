@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the page to save the song as a REAPER project, or with an argument below 0 to stop.
-pub const EFF_REAPER_SAVE: u32 = 256
+pub const EFF_REAPER_SAVE: u32 = 287
 
 // Where the recordings lie beside the project.
 priv const MEDIA: str = "Media"

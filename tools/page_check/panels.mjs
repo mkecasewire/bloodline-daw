@@ -85,6 +85,7 @@ export const PANELS = [
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
   panel('key of the song', 'Key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
+  panel('my sounds', 'My sounds…'),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
   panel('find clashes', 'Find clashes…'),
