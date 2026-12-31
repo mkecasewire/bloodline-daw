@@ -149,7 +149,7 @@ const EFFECT = {
   addLmmsAudio: 285,
   buildLmms: 286,
   tracker: 278,
-  hydrogen: 312,
+  hydrogen: 338,
   chooseSampled: 177,
   chooseScala: 188,
   loadSampled: 178,
