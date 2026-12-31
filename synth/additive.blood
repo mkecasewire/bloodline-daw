@@ -15,6 +15,7 @@ struct Additive {
     lift: f32
     bank: Vec<simd<f32, 4>>
     voices: Vec<AdditiveVoice>
+    crowd: Crowd
 }
 
 struct AdditiveVoice {
@@ -66,6 +67,7 @@ fn Additive.new(rate: f64) -> Additive {
         lift: noise_lift(rate)
         bank: move bank
         voices: Vec.filled(ADDITIVE_VOICES * 2, AdditiveVoice {})
+        crowd: Crowd.new(rate)
     }
 }
 
@@ -135,10 +137,13 @@ fn AdditiveVoice.aim(mut t: AdditiveVoice, n: Note, v: Values, rate: f64, limit:
 }
 
 fn Additive.render(mut d: Additive, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    let (sum_l, sum_r) = ([0.0f32; 8], [0.0f32; 8])
+    let count = left.len()
     for slot in 0..d.voices.len() {
         if !notes.slots[slot].used { continue }
-        additive_note(mut d.voices[slot], d.airy, d.lift, d.bank, mut notes.slots[slot], notes.fade_step, at, mut left, mut right)
+        additive_note(mut d.voices[slot], d.airy, d.lift, d.bank, mut notes.slots[slot], notes.fade_step, at, mut sum_l[0..count], mut sum_r[0..count])
     }
+    for k in 0..count { d.crowd.add(sum_l[k], sum_r[k], mut left[k], mut right[k]) }
 }
 
 priv fn additive_note(mut t: AdditiveVoice, airy: f32, lift: f32, bank: [simd<f32, 4>], mut n: Note, fade: f64,
