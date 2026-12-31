@@ -9,6 +9,8 @@ pub struct Target {
     pub keep: bool = false
     pub low_db: f64 = -3.0
     pub high_db: f64 = -9.0
+    /// Leaves out the balance, the width and the compression: only the gain and the limiter work.
+    pub peaks_only: bool = false
 }
 
 /// Streaming release at −14 LUFS with one dB of peak headroom.
@@ -168,9 +170,11 @@ pub fn render_pieces(pieces: [Piece], rate: f32, target: Target, amount: f64, pi
         shaped: before, goal_lufs: goal, ceiling_dbtp: target.ceiling_dbtp, after: before
     }
     if active {
-        apply_balance(mut l, mut r, rate.to_f64(), balance, block)
-        if !compress(mut l, mut r, rate, report.thresholds_db, report.ratio, block) { return .None }
-        report.shaped = measure(mut m, l, r, block)
+        if !target.peaks_only {
+            apply_balance(mut l, mut r, rate.to_f64(), balance, block)
+            if !compress(mut l, mut r, rate, report.thresholds_db, report.ratio, block) { return .None }
+            report.shaped = measure(mut m, l, r, block)
+        }
         if !finish(mut l, mut r, mut m, mut report, block) { return .None }
     }
     report.reached = report.after.lufs > floor && (report.after.lufs - goal).abs() <= 0.5

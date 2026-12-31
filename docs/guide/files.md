@@ -31,6 +31,8 @@ to keep the clip. See [Time and tempo](time.md).
 WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
 
+To turn many files into another format without a song, use [Convert files…](app). [Export](export.md) says how, and what a new file can keep.
+
 ## Listen before placing a clip
 
 Click a name in **Project audio**. The triangle below the list plays the file from the
