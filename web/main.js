@@ -65,6 +65,7 @@ import { createLastPlayed } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { showSheet, markSheet } from './sheet-view.js'
+import { openSongSheet } from './song-sheet.js'
 import { createFilm } from './film.js'
 import { videoStrip } from './video.js'
 import { createFinish } from './master.js'
@@ -268,6 +269,7 @@ const EFFECT = {
   saveSheet: 168,
   chooseLyrics: 288,
   saveLyrics: 289,
+  showSongSheet: 340,
   showSheet: 252,
   finish: 148,
   listenFinished: 149,
@@ -367,7 +369,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup,.bloodtemplate' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
-const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt' })
+const lyricsPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.lrc,.srt,.cho,.crd,.chopro,.chordpro,.chord,.pro' })
 const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml,.mscz,.mscx' })
 
 let ui = null
@@ -1918,6 +1920,8 @@ function perform(effect, argument) {
       return lyricsPicker.click()
     case EFFECT.saveLyrics:
       return saveLyrics(argument)
+    case EFFECT.showSongSheet:
+      return openSongSheet(ui, { save: (bytes) => download(new Blob([bytes], { type: 'text/plain' }), `${songTitle(ui.handle) || 'Song'}.cho`) })
     case EFFECT.newProject:
       media.stop(true)
       cancelDemo()

@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Print the words with the chords above them.** The new sheet puts each chord over its syllable. Choose another key or a capo for the
+  paper, drag chords to their place, and save or open ChordPro files. [Lyrics: Sheet with words and chords…](app) Read more in
+  [Lyrics](lyrics.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part

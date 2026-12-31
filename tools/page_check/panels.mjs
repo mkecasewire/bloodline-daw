@@ -75,6 +75,7 @@ export const PANELS = [
   toggled('drummer', 'Drummer…'),
   toggled('notepad', 'Notes'),
   toggled('lyrics', 'Lyrics'),
+  { name: 'sheet with words and chords', open: [...chord, { press: 'Escape' }, 'Lyrics: Sheet with words and chords…'], after: [undo, 'Show or hide the chord track'] },
   toggled('lyrics lane', 'Lyrics: Show or hide the lane'),
   toggled('lyrics large', 'Lyrics: Large view for singing'),
   toggled('play an instrument', 'Play an instrument'),

@@ -595,9 +595,15 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
   a pause, and one without a beat is only a gap between verses.
 - `session/lyrics.blood` changes them, each time as one undo step. Timing a line takes the times of later lines that would lie before it.
   `ripple` moves them with the bars, and beats keep their place when the tempo changes. No plan holds them, and freezing ignores them.
+- `LyricLine.chords` (since version 108, absent when empty) holds at most 64 chords, each with the letter it stands before, counted in
+  characters, and a name of at most 24 bytes. They exist only where somebody dragged one on the sheet or opened ChordPro; any other line
+  takes its chords from `Project.chords` when the sheet is made. Changing the words of a line keeps them, at most at its end.
 - `session/lyrics_files.blood` reads LRC, SubRip and text, of at most 1 MiB in UTF-8, and writes them. Tags in a file stay text.
 - `app/lyrics.blood` has the panel, the lane, the lines over a chosen recording and the large view. `check_lyrics` keeps the panel
   in step with undo and with playback. The words are drawn as text everywhere and never become markup.
+- `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
+  ChordPro. Effect `340` opens it: `web/song-sheet.js` places the rows on pages and prints them. Key and capo are only arguments of
+  `app_song_sheet` and never change the song.
 
 ## Notes from another track in `session`
 
@@ -1326,8 +1332,11 @@ app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its 
 app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows what is in a MusicXML file, in UTF-8 and not packed; Import adds it like a MIDI file
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
-app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc or .srt file; false and no change if it cannot be read
+app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc, .srt or ChordPro file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
+app_song_sheet(h, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32    words with chords as JSON (kind 0) or ChordPro (1), `shift` semitones higher (−11 to 11) and shaped for a capo (0 to 11); bytes needed, writes only if `out` is large enough
+app_song_sheet_move(h, line: u32, chord: u32, at: u32) -> bool    puts a chord of a line of the lyrics before another letter, one undo step; the line keeps its chords from then on
+app_song_sheet_follow(h) -> bool                 lines with a time take the chords of the song again; false if none had its own
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
