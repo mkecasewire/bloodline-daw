@@ -215,3 +215,10 @@ and change the clips in the launcher: the track plays live with its instrument a
 audio for good. If it has clips in the launcher, these stay there with the instrument and effects, and the audio goes to a new
 track below. Bloodline asks before it does that. To do this with some clips only, select them, open the clip menu and choose
 **Edit › Bounce in place**. **Undo** takes back each of these.
+
+## Throw
+
+**Throw** (under **More**) holds a synced echo and a room reverb that hear nothing until you turn **Throw** on. Release it
+whenever you like and the tail keeps ringing out while **Duck** turns it down under the dry voice. Turn on **By itself** to
+watch for pauses longer than **Pause** and automatically throw the word right before each pause, spaced by at least **Wait**.
+Set **Mix** to 0 % to pass the sound through unchanged.

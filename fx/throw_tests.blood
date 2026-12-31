@@ -1,0 +1,146 @@
+namespace fx
+
+priv fn make_throw(rate: f32, settings: [(u32, f64)]) -> Device {
+    device(THROW, rate, [(i.to_u64(), v) for (i, v) in settings])
+}
+
+priv fn throw_peak(xs: [f32]) -> f32 {
+    let m = 0.0f32
+    for x in xs { m = std.num.max(m, x.abs()) }
+    m
+}
+
+test "throw puts only the held word into the tail and rings out after release" {
+    let rate = 48_000.0f32
+    let d = make_throw(rate, [
+        (catalog.THROW_ECHO_TIME, 8.0),
+        (catalog.THROW_FREE_MS, 250.0),
+        (catalog.THROW_FEEDBACK, 50.0),
+        (catalog.THROW_ROOM, 0.0),
+        (catalog.THROW_DUCK, 0.0),
+        (catalog.THROW_MIX, 100.0),
+        (catalog.THROW_AUTO, 0.0),
+    ])
+    // Word 1 (0..0.2 s): not thrown. Silence (0.2..0.6 s).
+    // Word 2 (0.6..0.8 s): thrown. Silence (0.8..1.6 s): tail must appear at 0.85..1.05 s and ring on.
+    let total = 76_800u64
+    let l = Vec.filled(total, 0.0f32)
+    let r = Vec.filled(total, 0.0f32)
+    for i in 0..9_600u64 {
+        let s = (0.5 * std.f64.sin(TAU_F64 * 440.0 * i.to_f64() / rate.to_f64())).to_f32()
+        l[i] = s
+        r[i] = s
+    }
+    for i in 28_800..38_400u64 {
+        let s = (0.5 * std.f64.sin(TAU_F64 * 880.0 * i.to_f64() / rate.to_f64())).to_f32()
+        l[i] = s
+        r[i] = s
+    }
+    let at = 0u64
+    while at < total {
+        if at == 28_800 { assert d.set(catalog.THROW_THROW, 1.0) }
+        if at == 38_400 { assert d.set(catalog.THROW_THROW, 0.0) }
+        let n = std.num.min(128u64, total - at)
+        d.process_at(mut l[at..at + n], mut r[at..at + n], at.to_f64() / 24_000.0, 120.0)
+        at += n
+    }
+    // Silence after word 1 (0.25..0.55 s) must have no tail.
+    assert throw_peak(l[12_000..26_400]) < 1.0e-5
+    // After word 2 is released (0.85..1.15 s), the echo tail must ring out clearly.
+    assert throw_peak(l[40_800..55_200]) > 0.1
+    assert throw_peak(l[52_800..67_200]) > 0.05
+    // Finite everywhere.
+    for i in 0..total { assert l[i].is_finite() && r[i].is_finite() }
+}
+
+test "throw by itself finds the three line ends of a phrase and nothing else" {
+    let rate = 24_000.0f32
+    let d = make_throw(rate, [
+        (catalog.THROW_ECHO_TIME, 8.0),
+        (catalog.THROW_FREE_MS, 200.0),
+        (catalog.THROW_FEEDBACK, 20.0),
+        (catalog.THROW_ROOM, 0.0),
+        (catalog.THROW_DUCK, 0.0),
+        (catalog.THROW_MIX, 100.0),
+        (catalog.THROW_AUTO, 1.0),
+        (catalog.THROW_PAUSE, 0.2),
+        (catalog.THROW_WAIT, 0.5),
+        (catalog.THROW_THRESHOLD, -30.0),
+    ])
+    // Three lines separated by 0.6 s pauses (long enough to trigger By itself),
+    // with one short 0.05 s dip inside line 1 (must NOT trigger).
+    let total = 120_000u64 // 5.0 s
+    let l = Vec.filled(total, 0.0f32)
+    let r = Vec.filled(total, 0.0f32)
+    let bursts: [(u64, u64)] = [
+        (0, 4_800),       // Line 1 part a
+        (6_000, 10_800),  // Line 1 part b (0.05 s dip -> no throw)
+        (26_400, 36_000), // Line 2
+        (52_800, 62_400), // Line 3
+    ]
+    for (from, to) in bursts {
+        for i in from..to {
+            let s = (0.5 * std.f64.sin(TAU_F64 * 660.0 * i.to_f64() / rate.to_f64())).to_f32()
+            l[i] = s
+            r[i] = s
+        }
+    }
+    let at = 0u64
+    while at < total {
+        let n = std.num.min(128u64, total - at)
+        d.process_at(mut l[at..at + n], mut r[at..at + n], at.to_f64() / 12_000.0, 120.0)
+        at += n
+    }
+    // Check that echo tails appear after each of the three line ends.
+    assert throw_peak(l[19_200..25_000]) > 0.1  // After line 1
+    assert throw_peak(l[44_400..50_400]) > 0.1  // After line 2
+    assert throw_peak(l[70_800..78_000]) > 0.1  // After line 3
+    // And nothing fires during the short dip inside line 1.
+    assert throw_peak(l[4_800..6_000]) < 1.0e-5
+    // And no extra throw appears well after the last tail fades.
+    assert throw_peak(l[108_000..118_000]) < 0.01
+}
+
+test "throw with mix at zero passes sound unchanged and stays finite with extreme noise" {
+    let dry = make_throw(48_000.0, [(catalog.THROW_THROW, 1.0), (catalog.THROW_MIX, 0.0)])
+    let l0 = [0.25f32, -0.5, 0.75, -0.125, 0.33, 0.0, -0.9, 0.4]
+    let r0 = [-0.25f32, 0.5, -0.75, 0.125, -0.33, 0.0, 0.9, -0.4]
+    let l = l0.clone()
+    let r = r0.clone()
+    dry.process_at(mut l, mut r, 0.0, 120.0)
+    assert l == l0 && r == r0
+
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = make_throw(rate, [
+            (catalog.THROW_THROW, 1.0),
+            (catalog.THROW_ECHO_TIME, 8.0),
+            (catalog.THROW_FREE_MS, 2000.0),
+            (catalog.THROW_FEEDBACK, 95.0),
+            (catalog.THROW_ROOM, 100.0),
+            (catalog.THROW_DECAY, 8.0),
+            (catalog.THROW_DUCK, 100.0),
+            (catalog.THROW_MIX, 100.0),
+            (catalog.THROW_AUTO, 1.0),
+            (catalog.THROW_PAUSE, 0.1),
+            (catalog.THROW_WAIT, 0.2),
+            (catalog.THROW_THRESHOLD, -60.0),
+            (catalog.THROW_TONE, 16_000.0),
+            (catalog.THROW_PING_PONG, 1.0),
+        ])
+        let total = (rate * 2.0).to_u64()
+        let seed = 0x1234_5678u64
+        let at = 0u64
+        while at < total {
+            let bl = [0.0f32; 256]
+            let br = [0.0f32; 256]
+            for i in 0..256u64 {
+                bl[i] = audio.rng_bipolar(mut seed)
+                br[i] = audio.rng_bipolar(mut seed)
+            }
+            let n = std.num.min(256u64, total - at)
+            d.process_at(mut bl[0..n], mut br[0..n], at.to_f64() / (rate.to_f64() * 0.5), 120.0)
+            for i in 0..n { assert bl[i].is_finite() && br[i].is_finite() }
+            at += n
+        }
+    }
+}

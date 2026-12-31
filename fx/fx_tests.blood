@@ -424,7 +424,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (STOPPER, catalog.STOPPER_MIX), (THROW, catalog.THROW_MIX), (BUS_GLUE, catalog.GLUE_MIX.to_u32()), (DRUM_BUS, catalog.DB_MIX), (DOUBLER, catalog.DBL_MIX.to_u32()), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()), (WORN, WORN_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX), (WARMTH, WARM_MIX.to_u32()), (SURROUND_WIDTH, catalog.WIDE_MIX.to_u32()), (VOWEL, catalog.VOW_MIX), (LIVE_TUNE, catalog.TUNE_MIX), (LEVELLER, catalog.LVL_MIX.to_u32()), (AROUND, catalog.AROUND_MIX), (STRIP, catalog.STRIP_MIX.to_u32()), (TAPS, catalog.TAPS_MIX), (PHASEFIT, catalog.FIT_MIX.to_u32()),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -636,6 +636,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.EQUALISER => 20.0
         catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
         catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
+        catalog.THROW => 1.0 + 2.0 * values[catalog.THROW_DECAY.to_u64()] + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.THROW_FEEDBACK.to_u64()] / 100.0)))
         catalog.SATURATOR => 0.35
         // The feedback fades out once nothing comes in; then the cuts of 20 Hz ring.
         catalog.DISTORTION => 1.0
@@ -739,6 +740,7 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
     if kind == DELAY { assert d.set(DELAY_TIME.to_u32(), 0.05) }
     if kind == REVERB { assert d.set(REVERB_DECAY.to_u32(), 0.3) }
+    if kind == THROW { assert d.set(catalog.THROW_FEEDBACK, 0.0) && d.set(catalog.THROW_DECAY, 0.2) }
     if kind == STEP_FX { assert d.set(catalog.STEP_ECHO_REPEATS, 0.0) }
     if kind == TAPS { assert d.set(catalog.TAPS_ROUND, 0.0) }
     let gone = false
@@ -762,6 +764,7 @@ test "long random movement stays bounded: flanger" (seed: u64) { wander(FLANGER,
 test "long random movement stays bounded: phaser" (seed: u64) { wander(PHASER, seed) }
 test "long random movement stays bounded: bitcrusher" (seed: u64) { wander(BITCRUSHER, seed) }
 test "long random movement stays bounded: stop and start" (seed: u64) { wander(STOPPER, seed) }
+test "long random movement stays bounded: throw" (seed: u64) { wander(THROW, seed) }
 test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed) }
 test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
