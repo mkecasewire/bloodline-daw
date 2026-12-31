@@ -81,7 +81,7 @@ selection are grey.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Mute** silences the selected clips and keeps them in place, to try a verse without its second guitar. Press
-  **Alt+M**, or right-click and choose **Mute**; the same makes them sound again. Muted clips are pale. They are silent in playback,
+  **Alt+M**, or right-click and choose **Edit › Mute**; the same makes them sound again. Muted clips are pale. They are silent in playback,
   exports, frozen tracks, MIDI files and sheet music, and stay muted when you move, split or copy them or put them into the
   [launcher](launcher.md). A cell there has **Edit › Mute** in its own menu.
 - **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes
@@ -232,7 +232,7 @@ recording without the line, which then works on the result; you hear it in **Bef
 ## Make copies
 
 **Duplicate** puts one copy straight after your selection. For more, choose
-**Edit › Repeat…**. Type the number of **Extra copies** and press **Enter**. Or choose
+**Time › Repeat…**. Type the number of **Extra copies** and press **Enter**. Or choose
 **To the end of the song** or **To the end of the loop**. The last copy stops
 at that point. The end of the song is the end of the last clip.
 

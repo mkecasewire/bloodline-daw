@@ -111,7 +111,7 @@ as they are and sound the same.
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
-**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+**Stretch › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
 - If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
 - Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
