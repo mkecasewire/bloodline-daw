@@ -1,5 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
-import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide } from './desktop.js'
+import { acceptFiles, besideProject, desktop, desktopCopies, desktopUpdates, download as appDownload, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -435,6 +435,7 @@ const appearance = createAppearance({ settings, root: document.documentElement, 
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
+desktopNews(guide)
 // Keep the news line available at startup. Only build the search index when it is used.
 let guideReady
 /** Shows the text about a fault. The guide tells which words of a message are no names. */

@@ -183,6 +183,17 @@ export function followWindow(read, save) {
 /** Prefer shared words. Only choose between sentences when the advice is different. */
 export const wording = (website, program) => desktop ? program : website
 
+// News headlines also appear at startup, before the other pages load.
+export function desktopNews(guide) {
+  if (desktop?.system !== 'linux') return
+  for (const title of guide.querySelectorAll('#guide-new li > strong:first-child')) {
+    if (title.textContent.includes('Windows')) {
+      title.textContent = title.textContent.replace('on Windows and Linux', 'on Linux')
+        .replace('in the Windows program', 'in the Linux program')
+    }
+  }
+}
+
 // The guide is indexed once. Replace whole sections that have different instructions before building that index.
 function section(article, title, replacement) {
   const heading = [...article.querySelectorAll('h2')].find(node => node.textContent === title)
@@ -195,8 +206,19 @@ function section(article, title, replacement) {
 export function desktopGuide(guide) {
   if (!desktop) return
   const page = name => guide.querySelector('#guide-' + name)
-  const windows = page('windows')
-  const instructions = title => [...windows.querySelectorAll('h2')].find(node => node.textContent === title).nextElementSibling
+  const linux = desktop.system === 'linux'
+  const platform = page(linux ? 'linux' : 'windows')
+  const other = page(linux ? 'windows' : 'linux')
+  for (const link of guide.querySelectorAll(`a[href="#${other.id}"]`)) {
+    const row = link.closest('tr')
+    if (row) row.remove()
+    else {
+      link.href = '#' + platform.id
+      link.textContent = platform.querySelector('h1').textContent
+    }
+  }
+  other.remove()
+  const instructions = title => [...platform.querySelectorAll('h2')].find(node => node.textContent === title).nextElementSibling
   const storage = page('storage')
   const plugins = page('plugins')
   storage.querySelector('p + p').replaceWith(instructions('Find your songs and copies').cloneNode(true))
@@ -205,9 +227,17 @@ export function desktopGuide(guide) {
   section(page('questions'), 'My song is gone', instructions('Find your songs and copies'))
   plugins.querySelector('p + p').replaceWith(instructions('Use plugins').cloneNode(true))
   for (const name of ['Connect the companion', 'On a Mac', 'On Linux', 'Coming from Windows']) section(plugins, name)
-  for (const item of guide.querySelectorAll('article:not(#guide-windows) :is(p, li)')) {
+  for (const item of guide.querySelectorAll('article:not(#guide-windows):not(#guide-linux) :is(p, li)')) {
     const text = item.textContent
-    if (/^(Chrome and Edge pass on|Firefox cannot keep|Safari does not support|Use Chrome, Edge or Firefox|When little space is left|Clearing site data|The song is open in another tab|If you have an older companion)/.test(text)) item.remove()
+    if (linux && /^(Windows:|Mac:)/.test(text)) item.remove()
+    else if (linux && text.startsWith('This guide names the keys')) item.remove()
+    else if (linux && text.startsWith('Plugins. VST3 plugins run through')) {
+      item.replaceChildren('Plugins. Bloodline includes the companion. ', text.slice(text.indexOf('VST2')))
+    } else if (linux && text.includes('On Windows, Space also plays')) {
+      item.innerHTML = item.innerHTML.replace(/ On Windows, .*?the plugin\./, '')
+    } else if (linux && text.startsWith('See the sound in more plugins.')) {
+      item.innerHTML = item.innerHTML.replace(/, and on Windows .*?too\./, '.')
+    } else if (/^(Chrome and Edge pass on|Firefox cannot keep|Safari does not support|Use Chrome, Edge or Firefox|When little space is left|Clearing site data|The song is open in another tab|If you have an older companion)/.test(text)) item.remove()
     else if (text.startsWith('Come back tomorrow.')) {
       item.replaceChildren('Come back tomorrow. Find your projects in ', item.querySelector('button'), ' and keep a ', item.querySelector('a'), ' too.')
     } else if (text.startsWith('Firefox passes on')) item.textContent = 'Check the settings of your device for a format with more channels.'
@@ -219,10 +249,13 @@ export function desktopGuide(guide) {
     else if (text.startsWith('If the letters play and the MIDI')) item.textContent = 'Check that the keyboard is connected and MIDI access is allowed.'
   }
   // Preserve links, command buttons and formatting when a few words differ.
-  for (const article of guide.querySelectorAll('article:not(#guide-windows)')) {
+  for (const article of guide.querySelectorAll('article:not(#guide-windows):not(#guide-linux)')) {
     const nodes = document.createTreeWalker(article, NodeFilter.SHOW_TEXT)
     while (nodes.nextNode()) {
       const node = nodes.currentNode
+      if (linux && node.data.includes('Windows')) {
+        node.data = node.data.replace('The folders of Windows and of programs', 'System and program folders')
+      }
       if (!/browser|site data|tab\b|chrome|firefox|same address|pair|page (closed|open|crashes)/i.test(node.data) || node.parentElement.matches('button, code')) continue
       node.data = node.data
         .replace("the browser's settings for this page", 'your privacy settings')
@@ -265,7 +298,7 @@ export function desktopGuide(guide) {
   about.id = 'guide-about'
   about.hidden = true
   about.innerHTML = '<h1>About</h1><p>Bloodline</p><h2>Licences and notices</h2><ul></ul>'
-  windows.after(about)
+  platform.after(about)
   desktop.ask('about').then(({ version }) => { about.querySelector('p').textContent = 'Bloodline ' + version })
   showLicences(about.querySelector('ul'))
 }
