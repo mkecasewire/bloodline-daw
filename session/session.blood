@@ -308,6 +308,8 @@ pub struct Session {
     priv held: Vec<(Control, f64)> = []
     // See `turn_down`.
     priv quieter: f64 = 1.0
+    // See `emptied_patches`.
+    priv emptied: Vec<str> = []
     // See `name_setting`.
     priv named: Vec<(Control, str)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
