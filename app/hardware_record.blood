@@ -35,3 +35,24 @@ pub fn return_problem(m: Model, parts: [session.Part]) -> str {
     }
     ""
 }
+
+/// A group can still freeze its other tracks if a return is not connected.
+fn Model.group_return_problem(m: Model, id: u32) -> str {
+    let .Some(t) = m.song.track(id) else { return "" }
+    if !t.plays_outside() { return "" }
+    if t.instrument is .Some(d) && !m.outlet_problem(d).is_empty() { return "${t.name} (no MIDI output)" }
+    if m.rec.input != INPUT_OPEN { return "${t.name} (input closed)" }
+    ""
+}
+
+/// Where an interrupted return can resume, in seconds of the song, using its tempo and metre changes.
+fn Model.return_bars(m: Model, start: f64, end: f64) -> Vec<f64> {
+    let bars: Vec<f64> = []
+    let first = std.f64.floor(m.bars().bars(session.seconds_to_beats(start, m.bpm()))).to_u64() + 1
+    let last = std.f64.ceil(m.bars().bars(session.seconds_to_beats(end, m.bpm()))).to_u64()
+    for i in first..last {
+        let second = session.beats_to_seconds(m.bars().beat_of(i.to_f64()), m.bpm())
+        if second > start && second < end { bars.push(second) }
+    }
+    bars
+}

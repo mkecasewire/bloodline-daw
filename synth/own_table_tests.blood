@@ -1,0 +1,140 @@
+/// Tables that a person brings along: how they are cut, and how they sound.
+namespace synth
+
+// Whole waves, each with other overtones up to the 200th.
+priv fn known_waves(count: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for w in 0..count { for i in 0..OWN_WAVE {
+        let x = 0.0f64
+        for h in [1u64, 3 + w, 60, 200] { x += std.f64.sin(std.f64.TAU * (h * i % OWN_WAVE).to_f64() / OWN_WAVE.to_f64()) / h.to_f64() }
+        out.push((0.5 * x).to_f32())
+    } }
+    out
+}
+
+// The oscillator A of an instrument with this table, all the way at its end.
+priv fn with_table(waves: [f32]) -> Instrument {
+    let i = pure(WAVETABLE)
+    set_all(mut i, [(catalog.WT_TABLE_A, RECORDED.to_f64()), (catalog.WT_POSITION_A, 0.0)])
+    while i.own_table_step(0, 7, waves) { }
+    i
+}
+
+// A sung note: a buzz through two formants whose pitch wavers, with a little breath, that grows and fades.
+priv fn sung(hz: f64, cents: f64, seconds: f64) -> Vec<f32> {
+    let phase = 0.0f64
+    let state = 5u64
+    let n = (seconds * 48_000.0).to_u64()
+    [{
+        let t = i.to_f64() / 48_000.0
+        phase += hz * std.f64.exp2(cents / 1200.0 * std.f64.sin(std.f64.TAU * 5.5 * t)) / 48_000.0
+        let x = 0.0f64
+        for h in 1..24u64 {
+            let f = h.to_f64() * hz
+            let size = 1.0 / (1.0 + ((f - 600.0) / 150.0) * ((f - 600.0) / 150.0)) + 0.4 / (1.0 + ((f - 1700.0) / 250.0) * ((f - 1700.0) / 250.0)) + 0.1 / h.to_f64()
+            x += size * std.f64.sin(std.f64.TAU * h.to_f64() * phase + h.to_f64())
+        }
+        let grows = std.f64.min(1.0, std.f64.min(t * 8.0, (seconds - t) * 8.0))
+        (0.2 * x * grows + 0.002 * audio.rng_bipolar(mut state).to_f64()).to_f32()
+    } for i in 0..n]
+}
+
+test "a table of whole waves comes in exactly, whole or in part, and plays all its overtones" {
+    let waves = known_waves(5)
+    let .Some(all) = cut_table(waves, 44_100.0, OWN_WAVE, 0.0, 1.0) else { assert false; return }
+    assert all.waves == waves && all.hz == 0.0
+    let .Some(some) = cut_table(waves, 44_100.0, OWN_WAVE, 0.2, 0.6) else { assert false; return }
+    assert some.waves[..] == waves[OWN_WAVE..3 * OWN_WAVE]
+    let i = with_table(all.waves)
+    let low = 48_000.0 / 700.0
+    // The 200th overtone is at 13.7 kHz.
+    set_all(mut i, [(catalog.WT_TUNE_A, 1200.0 * std.f64.log2(low / hertz(37.0)))])
+    let _ = play(mut i, [], 9600)
+    assert i.note_on(37, 1.0)
+    let _ = play(mut i, [], 2400)
+    let xs = play(mut i, [], 16_384)
+    let base = amplitude_at(xs, low)
+    for h in [3u64, 60, 200] { assert (amplitude_at(xs, h.to_f64() * low) * h.to_f64() / base - 1.0).abs() < if h == 200 { 0.2 } else { 0.03 } }
+}
+
+priv fn amplitude_at(xs: [f32], hz: f64) -> f64 {
+    let (a, b) = (0.0f64, 0.0f64)
+    for i in 0..xs.len() {
+        let t = std.f64.TAU * hz * i.to_f64() / 48_000.0
+        a += xs[i].to_f64() * std.f64.cos(t)
+        b += xs[i].to_f64() * std.f64.sin(t)
+    }
+    2.0 * std.f64.sqrt(a * a + b * b) / xs.len().to_f64()
+}
+
+test "a sung note becomes a table in tune whose waves join and blend" {
+    for hz in [98.0f64, 220.0, 523.25] {
+        let .Some(t) = cut_table(sung(hz, 40.0, 1.5), 48_000.0, 0, 0.0, 1.0) else { assert false; return }
+        assert (1200.0 * std.f64.log2(t.hz / hz)).abs() < 45.0 && t.waves.len() == OWN_CUT * OWN_WAVE
+        // The step from the end of a wave to its start is no larger than those inside it.
+        for w in 0..OWN_CUT {
+            let own = t.waves[w * OWN_WAVE..(w + 1) * OWN_WAVE]
+            assert (own[0] - own[OWN_WAVE - 1]).abs() <= largest_step(own) + 0.02
+        }
+        let i = with_table(t.waves)
+        for place in [0.25f64, 0.5, 0.77] {
+            set_all(mut i, [(catalog.WT_POSITION_A, place)])
+            assert i.note_on(57, 1.0)
+            let _ = play(mut i, [], 4800)
+            let xs = play(mut i, [], 9600)
+            i.silence()
+            let _ = play(mut i, [], 600)
+            // Everything lies on the overtones of 220 Hz.
+            let on = 0.0f64
+            for h in 1..100u64 { let x = amplitude_at(xs, h.to_f64() * 220.0); on += x * x / 2.0 }
+            let all = 0.0f64
+            for x in xs { all += x.to_f64() * x.to_f64() / xs.len().to_f64() }
+            assert all > 0.001 && on > 0.98 * all
+        }
+    }
+}
+
+test "the highest keys have no tone that does not belong, with any warp" {
+    // As bright as a wave can be: every overtone at the same level.
+    let waves: Vec<f32> = [if i == 100 { 1.0f32 } else { 0.0 } for i in 0..OWN_WAVE]
+    for warp in [0.0f64, 1.0, 2.0] {
+        for key in [84u32, 96, 108, 120, 127] {
+            let i = with_table(waves)
+            set_all(mut i, [(catalog.WT_WARP_A, warp)])
+            assert i.note_on(key, 1.0)
+            let _ = play(mut i, [], 4800)
+            let xs = play(mut i, [], 16_384)
+            // One overtone of 1,024 is left at the top, a thousandth of the peak, and a warp takes half.
+            assert peak(xs) > 0.00005
+            assert worst_stray(xs, hertz(key.to_f64()), 48_000.0, 24_000.0) < -45.0
+        }
+    }
+}
+
+test "a slide over all keys has no steps, and taking the table away gives the sine back" {
+    let i = with_table(known_waves(2))
+    set_all(mut i, [(catalog.WT_POSITION_A, 0.5), (catalog.WT_ONE_VOICE, 1.0), (catalog.WT_GLIDE, 1.0)])
+    assert i.note_on(24, 1.0) && i.note_on(60, 1.0)
+    let xs = play(mut i, [], 48_000)
+    assert peak(xs) > 0.1 && largest_step(xs) < 0.25
+    i.silence()
+    let _ = play(mut i, [], 600)
+    assert !i.own_table_step(0, 0, [])
+    assert i.note_on(69, 1.0)
+    assert level_at(play(mut i, [], 9600), 440.0, 48_000.0) > 0.95
+}
+
+test "what cannot become a table is refused, and damaged sound never becomes one" {
+    assert cut_table([], 48_000.0, 0, 0.0, 1.0) is .None
+    assert cut_table(Vec.filled<f32>(9000, 0.0), 48_000.0, 0, 0.0, 1.0) is .None
+    assert cut_table(Vec.filled<f32>(100, 0.5), 48_000.0, OWN_WAVE, 0.0, 1.0) is .None
+    let bad = sung(200.0, 0.0, 0.5)
+    assert cut_table(bad, 48_000.0, 0, 0.7, 0.2) is .None && cut_table(bad, std.f64.NAN, 0, 0.0, 1.0) is .None
+    bad[500] = std.f32.NAN
+    assert cut_table(bad, 48_000.0, 0, 0.0, 1.0) is .None
+    // Noise has no pitch, but it can be cut all the same.
+    let state = 9u64
+    let noise = [0.5 * audio.rng_bipolar(mut state) for _ in 0..48_000u64]
+    let .Some(t) = cut_table(noise, 48_000.0, 0, 0.1, 0.9) else { assert false; return }
+    assert t.hz == 0.0 && t.waves.len() % OWN_WAVE == 0 && t.waves.view_of().all({ x => x.is_finite() && x.abs() <= 1.0 })
+}
