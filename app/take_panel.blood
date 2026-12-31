@@ -120,7 +120,7 @@ priv fn Model.delete_takes(mut m: Model, c: session.Clip, take: Option<u32>) {
         m.notice = "The takes on these tracks do not match, so none was deleted. Hold Alt and click the clip first to delete here only."
         return
     }
-    let gone = if take is .Some(t) { [t] } else { m.hidden_takes(c) }
+    let gone: Vec<u32> = if take is .Some(t) { [t] } else { m.hidden_takes(c) }
     // Only what is hidden everywhere.
     if take.is_none() { for id in ids { if m.song.clip(id) is .Some(x) { let hidden = m.hidden_takes(x); gone.retain { t => hidden.contains(t) } } } }
     if gone.is_empty() { m.notice = "These takes still show on a track that is edited together with this one. Hide them there first."; return }

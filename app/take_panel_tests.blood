@@ -160,6 +160,7 @@ test "a deletion of takes that is stopped halfway changes nothing and leaves no 
     close_tool(mut r.m)
     assert r.m.next_cut()
     cancel_tool(mut r.m)
+    let _ = on(mut r.m, .Takes { msg: .Ignore }, ui.Cmds.new())
     assert r.m.song.sample(one).is_none() && !r.m.next_cut() && pieces_of(r, a) == "0-8:4" && pieces_of(r, b) == "0-8:4"
     // Takes hidden on one track only stay.
     let c = (r.m.song.clip(r.m.picked[0]) ?? return).to_owned()

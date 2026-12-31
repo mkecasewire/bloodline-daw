@@ -16,14 +16,16 @@ pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     let x = m.live_play.canon
     let again = !x.on || m.clock.playing != x.playing || at < x.from
     // Another key that is down keeps the line going.
-    let alone = m.live_play.held.count({ h => h }) <= 1
-    let from = if on && (again || (alone && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
+    let down = 0u64
+    for h in m.live_play.held { if h { down += 1 } }
+    let from = if on && (again || (down <= 1 && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
     m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing }
     m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind == catalog.NOTE_CANON
 }
 
 // The beats since the line began that is under a beat, if it still goes on there. `xs` are starts and ends of notes.
-priv fn canon_along(mut xs: Vec<(f64, f64)>, at: f64) -> f64 {
+priv fn canon_along(all: Vec<(f64, f64)>, at: f64) -> f64 {
+    let xs = all.clone()
     xs.sort_by { a, b => a.0.cmp(b.0) }
     let (from, up) = (at, -std.f64.INFINITY)
     for (start, end) in xs {

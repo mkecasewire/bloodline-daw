@@ -267,7 +267,7 @@ priv fn roughness(a: i32, b: i32) -> f64 {
 
 // The notes whose keys are taken between two beats. The places come in order, so only those that can still sound are kept, also
 // while one is held all through.
-priv struct KeysInUse { all: Vec<Note>, next: u64 = 0, open: Vec<Note> = [] }
+struct KeysInUse { all: Vec<Note>, next: u64 = 0, open: Vec<Note> = [] }
 
 fn KeysInUse.new(xs: [Note]) -> KeysInUse {
     let all = xs.to_vec()
