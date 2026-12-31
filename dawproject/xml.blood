@@ -166,6 +166,9 @@ pub fn Doc.first(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].child }
 /// Next sibling node id, or 0 for none.
 pub fn Doc.next(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].next }
 
+/// How many nodes there are. They count from 1 in the order of the file, and 0 stands around them.
+pub fn Doc.len(d: Doc) -> u32 { d.nodes.len().to_u32() }
+
 /// True when node `n` has element name `name`.
 pub fn Doc.is(d: Doc, n: u32, name: str) -> bool {
     let x = d.nodes[n.to_u64()]

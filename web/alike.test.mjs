@@ -21,7 +21,7 @@ const clip = (more) => ({ rate, channels: [voice], offset: 1, dur: 5, gain: 1, l
 
 test('the gain and the level line of a clip count, and equal tone needs no equaliser', () => {
   const report = compareVoices(x, [clip({ channels: [voice, voice] }), clip({ gain: 0.5, line: [0, 1.5] })])
-  assert.equal(report.length, 28)
+  assert.equal(report.length, 29)
   assert.equal(report[0], 0)
   for (let b = 0; b < 6; b++) assert.ok(Math.abs(report[4 + 4 * b]) < 0.1, `${report[4 + 4 * b]}`)
   assert.ok(Math.abs(report[25] + 20 * Math.log10(0.75)) < 0.1, `${report[25]}`)

@@ -170,3 +170,16 @@ test "silence and numbers that make no sense are refused" {
     let w = compared(a, a, 0.3, 0.0)
     assert w.way(std.f64.NAN, 10.0, 12.0).is_empty() && w.way(1.0, 0.0, 12.0).is_empty() && w.way(1.0, 12.0, 10.0).is_empty()
 }
+
+test "a part one or two octaves up comes in time by its melody, and another phrase up there stays" {
+    for (seed, higher) in [(1u64, 12.0f64), (3, 24.0)] {
+        let song = made_phrase(12, seed)
+        let other = moved(song, seed + 50, 0.12)
+        let w = compared(sing(song, 6.0, 1.0, 0.0, 3), sing(other, 6.0, 1.08, higher, 4), 0.3, 0.0)
+        assert !w.said.view_of().any({ s => s == .Other })
+        let way = w.way(1.0, 10.0, 16.0)
+        for i in 0..song.len() { if song[i].at < 5.4 { assert (goes_to(way, 10.0 + other[i].at) - 10.0 - song[i].at).abs() < 0.015 } }
+    }
+    let w = compared(sing(made_phrase(12, 1), 6.0, 1.0, 0.0, 3), sing(made_phrase(12, 41), 6.0, 1.0, 12.0, 4), 0.3, 0.0)
+    assert !w.said.view_of().any({ s => s == .Sung })
+}

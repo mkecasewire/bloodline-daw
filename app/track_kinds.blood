@@ -34,7 +34,7 @@ priv const LOOKED_AT: u64 = 12
 pub fn TrackKind.name(k: TrackKind) -> str { match k { .Drums => "Drums", .Bass => "Bass", .Chords => "Chords", .Melody => "Melody", .Voice => "Voice", .Effects => "Effects" } }
 
 // The words of a name without its numbers, except the one that is the name of a drum machine.
-priv fn words_of(name: str) -> Vec<str> {
+fn words_of(name: str) -> Vec<str> {
     let out: Vec<str> = []
     let word = ""
     let digits = false

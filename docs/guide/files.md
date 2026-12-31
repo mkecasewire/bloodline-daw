@@ -55,8 +55,9 @@ bottom offers **Open as the tracks of one song**. Nothing in the song changes be
   [Open files as the tracks of one song…](app), which takes every file in Project audio that the song does not use.
 - Names lose their numbers and what all of them share, such as the title. The names tell which tracks are drums, bass, chords, melody,
   voice or effects. That gives them a colour, an order and a group. Click the kind at the right to change it.
-- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Take the tick away if they are
-  wrong. A key without a tick is only a guess. A song that has other clips already keeps its own.
+- Tempo, bars and key are found by listening. The grid moves to the music and nothing is stretched. Names
+  such as Kick, Snare and Bass help. If the tempo is wrong, for example half as fast, click another one beside **It could be**. Take the
+  tick away if none is right. A key without a tick is only a guess. A song that has other clips already keeps its own.
 - Silent files, files with the same sound as another and what may be a mix of the whole song have no tick at first. Whatever has no
   tick stays in Project audio.
 - Two mono files called L and R become one stereo track. Files that say when they were recorded keep their distance from each other;

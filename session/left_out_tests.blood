@@ -18,3 +18,12 @@ test "the song names the effects that its plan makes too late, over groups, send
     assert s.set_device_on(far, false) && s.set_device_on(third, false) && s.left_out(48_000.0).is_empty()
     assert distortion != first && first != second
 }
+
+test "an effect that notes play, also held ones, does not wait for them" {
+    for keeps in [false, true] {
+        let (s, id) = played_song()
+        assert s.set_device_notes(id, .Track { id: 1 }, keeps)
+        let .Some(late) = s.add_effect(1, catalog.SPECTRAL, 9) else { assert false; return }
+        assert s.left_out(48_000.0)[..] == [late]
+    }
+}
