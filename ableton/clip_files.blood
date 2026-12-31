@@ -21,6 +21,17 @@ pub fn Set.only_clips(mut s: Set) {
 
 priv fn bare(x: Strip) -> Strip { Strip { id: x.id.clone(), place: x.place, name: x.name.clone(), colour: x.colour } }
 
+/// How the first clip of the Session View plays in its cell: whether once, and what follows it. `.None` if the arrangement has clips.
+pub fn Set.way_of_cell(s: Set) -> Option<(bool, Option<Follow>)> {
+    if s.has_placed() { return .None }
+    for t in s.tracks {
+        for x in t.slots {
+            match x.held { .Nothing => (), .Audio { once, .. } | .Notes { once, .. } => return .Some((once, x.follow)) }
+        }
+    }
+    .None
+}
+
 /// Forgets what belongs to a whole song, since the tracks go into another one.
 pub fn Set.for_other_song(mut s: Set) {
     if !s.main.devices.is_empty() { s.left_out.push("The effects on Main.") }

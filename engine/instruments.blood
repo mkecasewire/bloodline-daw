@@ -191,6 +191,7 @@ priv fn Player.press(mut p: Player, n: Note, round: u64, curves: Curves, now: u6
     p.instrument.starts_at(n.start)
     let _ = p.instrument.touch_on(n.pitch, strength, false, curves.finger(n.own, now - n.start))
     if p.kind == catalog.TRANSITIONS { p.instrument.transition_span(n.pitch, n.start, now, n.end) }
+    if p.kind == catalog.VECTOR { p.instrument.path_from(n.pitch, n.start, now) }
     p.own[key] = n.own
     p.began[key] = n.start
     if n.own != 0 { p.bent = true }

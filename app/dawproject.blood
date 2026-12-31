@@ -237,7 +237,7 @@ priv fn draw_dawproject(mut v: ui.View<Msg>, m: Model, x: DawprojectImport) {
         audio_clips += t.audio_clips.len()
         note_clips += t.note_clips.len()
         for c in t.audio_clips {
-            let e = c.start + c.dur * (x.project.bpm / 60.0)
+            let e = c.start + c.dur * ((if c.tempo > 0.0 { c.tempo } else { x.project.bpm }) / 60.0)
             if e > max_end { max_end = e }
         }
         for c in t.note_clips {
@@ -390,6 +390,9 @@ priv fn dawproject_limits(p: dawproject.Project) -> Vec<str> {
             if c.gain < 0.0 || c.gain > session.MAX_GAIN { bad_level = true }
         }
     }
+    let lost = 0u64
+    for t in p.tracks { for c in t.audio_clips { if !keeps_time(p, c.tempo) { lost += 1 } } }
+    if lost > 0 { notes.push("$lost warped clip(s) cannot follow every tempo of the song and keep the speed of the recording.") }
     for note in dawproject_mix(p).notes { notes.push(note.clone()) }
     if bad_level { notes.push("Levels outside Bloodline’s range are limited.") }
     if bad_sig { notes.push("Time signatures with more than 16 notes in a bar are left out.") }
@@ -466,10 +469,48 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     let base = session.Signature.new(p.numerator, p.denominator) ?? session.Signature { bar: 0, beats: 4 }
     let mix = dawproject_mix(p)
     let rows = [t.id for t in mix.tracks]
+    let clips: Vec<session.Clip> = []
+    for i in 0..p.tracks.len() {
+        if p.tracks[i].kind != dawproject.TRACK { continue }
+        for c in p.tracks[i].audio_clips {
+            let .Some(fi) = find_file_index(x.files, c.file) else { continue }
+            if ids[fi] == 0 { continue }
+            let tempo = if keeps_time(p, c.tempo) { c.tempo } else { 0.0 }
+            // Without its tempo it still ends where it should.
+            let dur = if c.tempo > 0.0 && tempo == 0.0 { c.dur * c.tempo / base_bpm } else { c.dur }
+            clips.push(session.Clip {
+                id: 0, track: i.to_u32() + 1, sample: ids[fi], name: if c.name.trim().is_empty() { "Clip" } else { c.name.clone() }
+                start: c.start, offset: c.offset, dur, gain: clamp_gain(c.gain), fade_in: c.fade_in, fade_out: c.fade_out, tempo
+            })
+        }
+    }
+    // Tempo changes and time signatures come first: they say where recordings end.
+    let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: base_bpm, ramp: false }]
+    for tc in p.tempos {
+        if !tc.beat.is_finite() || tc.beat < 0.0 || tc.beat > session.MAX_BEATS { continue }
+        if tc.beat == 0.0 {
+            tempos[0] = session.TempoPoint { beat: 0.0, bpm: clamp_bpm(tc.bpm), ramp: false }
+        } else if tempos.len() < session.MAX_CHANGES {
+            tempos.push(session.TempoPoint { beat: tc.beat, bpm: clamp_bpm(tc.bpm), ramp: tc.ramp })
+        }
+    }
+    let first = base
+    let changes: Vec<(f64, session.Signature)> = []
+    for sg in p.signatures {
+        let .Some(sign) = session.Signature.new(sg.numerator, sg.denominator) else { continue }
+        if !sg.beat.is_finite() || sg.beat < 0.0 { continue }
+        if sg.beat == 0.0 { first = sign } else { changes.push((sg.beat, sign)) }
+    }
+    let (sigs, _) = import_meter(first, changes)
+    // Lists that a song cannot have leave the first tempo or signature.
+    if session.Tempo.new(tempos.clone()).is_none() { tempos = [] }
+    if !session.Meter.of(sigs.clone()).is_valid() { sigs = [] }
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
         signature: base
+        tempos: move tempos
+        signatures: move sigs
         loop_on: false
         loop_start: 0.0
         loop_end: base.long() * 4.0
@@ -477,6 +518,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         tracks: mix.tracks.clone()
         main_effects: mix.main_effects.clone()
         main_lanes: mix.main_lanes.clone()
+        clips
     }
     if !m.song.arrange(move arr) {
         m.song.cancel()
@@ -491,54 +533,11 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
         for i in 0..mapped.len() { if mapped[i] != 0 { place_renoise(mut m, x, i, mapped[i], ids) } }
     }
 
-    // Apply tempo changes and time signatures.
-    let tempos: Vec<session.TempoPoint> = [session.TempoPoint { beat: 0.0, bpm: base_bpm, ramp: false }]
-    for tc in p.tempos {
-        if !tc.beat.is_finite() || tc.beat < 0.0 || tc.beat > session.MAX_BEATS { continue }
-        if tc.beat == 0.0 {
-            tempos[0] = session.TempoPoint { beat: 0.0, bpm: clamp_bpm(tc.bpm), ramp: false }
-        } else if tempos.len() < session.MAX_CHANGES {
-            tempos.push(session.TempoPoint { beat: tc.beat, bpm: clamp_bpm(tc.bpm), ramp: tc.ramp })
-        }
-    }
-    let first = base
-    let changes: Vec<(f64, session.Signature)> = []
-    for x in p.signatures {
-        let .Some(sign) = session.Signature.new(x.numerator, x.denominator) else { continue }
-        if !x.beat.is_finite() || x.beat < 0.0 { continue }
-        if x.beat == 0.0 { first = sign } else { changes.push((x.beat, sign)) }
-    }
-    let (sigs, _) = import_meter(first, changes)
-    let _ = m.song.set_time(move tempos, move sigs)
-
-    // Place audio clips and note clips.
+    // Place note clips.
     for i in 0..p.tracks.len() {
         let t = p.tracks[i]
         let tid = mapped[i]
         if tid == 0 || t.kind != dawproject.TRACK { continue }
-        for c in t.audio_clips {
-            let .Some(fi) = find_file_index(x.files, c.file) else { continue }
-            let sample = ids[fi]
-            if sample == 0 { continue }
-            if !c.start.is_finite() || c.start < 0.0 || c.start > session.MAX_BEATS { continue }
-            let .Some(cid) = m.song.add_clip(tid, sample, c.start) else { continue }
-            let _ = m.song.rename_clip(cid, if c.name.trim().is_empty() { "Clip" } else { c.name.clone() })
-            let g = clamp_gain(c.gain)
-            if g != 1.0 { let _ = m.song.set_clip_gain(cid, g) }
-            if c.offset.is_finite() && c.offset > 0.0 {
-                hide_dawproject_start(mut m, cid, c.start, m.song.project().bpm.after(c.start, c.offset))
-            }
-            if c.dur.is_finite() && c.dur > 0.0 {
-                let end_beat = m.song.project().bpm.after(c.start, c.dur)
-                if end_beat > c.start { let _ = m.song.trim_end(cid, end_beat) }
-            }
-            if c.fade_in > 0.0 {
-                let _ = m.song.set_fade_in(cid, std.f64.max(0.0, c.fade_in))
-            }
-            if c.fade_out > 0.0 {
-                let _ = m.song.set_fade_out(cid, std.f64.max(0.0, c.fade_out))
-            }
-        }
         for nc in t.note_clips {
             if !nc.start.is_finite() || nc.start < 0.0 || nc.start > session.MAX_BEATS { continue }
             if !nc.dur.is_finite() || nc.dur <= 0.0 { continue }
@@ -569,6 +568,13 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     m.song.commit()
     m.fit()
     true
+}
+
+// Whether a recording of this tempo can be stretched to every tempo of the song.
+priv fn keeps_time(p: dawproject.Project, tempo: f64) -> bool {
+    if tempo == 0.0 { return true }
+    if tempo < session.MIN_BPM || tempo > session.MAX_BPM { return false }
+    session.within_speeds(clamp_bpm(p.bpm) / tempo) && p.tempos.view_of().all({ t => session.within_speeds(clamp_bpm(t.bpm) / tempo) })
 }
 
 // The clip plays from what lies at `beat`, and stays at `start`.

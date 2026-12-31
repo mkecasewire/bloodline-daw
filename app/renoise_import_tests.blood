@@ -4,13 +4,13 @@ priv fn renoise_loops_hit(instrument: str, line: str) -> str {
     "<Line index=\"$line\"><NoteColumns><NoteColumn><Note>C-4</Note><Instrument>$instrument</Instrument></NoteColumn></NoteColumns></Line>"
 }
 
-// Two instruments: one sample with a loop back and forth, and two samples, the first of which repeats forward.
+// Two instruments: one sample with a loop that plays backwards, and two samples, the first of which repeats forward.
 priv fn renoise_loops_song() -> str {
     let long = "<LoopStart>200</LoopStart><LoopEnd>800</LoopEnd>"
     std.text.join([
         "<RenoiseSong><GlobalSongData><BeatsPerMin>120</BeatsPerMin><LinesPerBeat>4</LinesPerBeat></GlobalSongData>"
         "<Tracks><SequencerTrack><Name>Pad</Name></SequencerTrack></Tracks><Instruments>"
-        "<Instrument><SampleGenerator><Samples><Sample><LoopMode>PingPong</LoopMode>$long</Sample></Samples></SampleGenerator></Instrument>"
+        "<Instrument><SampleGenerator><Samples><Sample><LoopMode>Backward</LoopMode>$long</Sample></Samples></SampleGenerator></Instrument>"
         "<Instrument><SampleGenerator><Samples><Sample><LoopMode>Forward</LoopMode>$long</Sample><Sample><LoopMode>Off</LoopMode>$long</Sample></Samples></SampleGenerator></Instrument>"
         "</Instruments><PatternPool><Patterns><Pattern><NumberOfLines>8</NumberOfLines><Tracks><PatternTrack><Lines>"
         renoise_loops_hit("00", "0"), renoise_loops_hit("01", "4")
@@ -50,4 +50,32 @@ test "loops in Renoise samples reach the sampler, and the preview says that a wa
     let .Some((zones, _)) = multisample.read_zones(many.zones()) else { assert false; return }
     assert zones[0].zone.loop_kind == .Always && zones[1].zone.loop_kind == .Off
     assert std.f64.abs(zones[0].loop_start - 200.0 / 48000.0) < 1e-9 && std.f64.abs(zones[0].loop_end - 800.0 / 48000.0) < 1e-9
+}
+
+test "a loop back and forth in a Renoise sample plays its way back too" {
+    let r = Rig.empty()
+    assert r.m.open_dawproject("beat.xrns", std.bytes.of_str(renoise_loops_song().replace("Backward", "PingPong").replace("Forward", "PingPong")))
+    let .Some(x) = r.m.dawproject else { assert false; return }
+    assert x.project.left_out.is_empty()
+    // The page has written 600 frames more behind the loop.
+    let ids: Vec<u32> = []
+    for i in 0..3 {
+        let id = r.m.song.begin_sample("sound $i", 48000.0, 1, 1600) ?? 0
+        let audio = Vec.filled(1600, 0.0f32)
+        assert r.m.song.feed_sample(id, audio, audio)
+        ids.push(id)
+    }
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.build_dawproject(ids)
+    let p = r.m.song.project()
+    let .Some(one) = p.tracks[0].instrument else { assert false; return }
+    assert [one.params[k.to_u64()] for k in [catalog.SAMPLER_LOOP, catalog.SAMPLER_LOOP_START, catalog.SAMPLER_END]] == [1.0, 0.125, 0.875]
+    let .Some(many) = p.tracks[1].instrument else { assert false; return }
+    let .Some((zones, _)) = multisample.read_zones(many.zones()) else { assert false; return }
+    assert std.f64.abs(zones[0].loop_end - 1400.0 / 48000.0) < 1e-9
+    // A note from the middle on, one from behind the loop, and a file that ends within the loop.
+    let z = renoise.Zone { file: 0, root: 48.0, low: 0, high: 119, soft: 0, loud: 127, loop_part: .Some((200, 800)), turns: true }
+    assert renoise_span(z, 1600.0, 0.5) == (500.0, .Some((200.0, 1400.0))) && renoise_span(z, 1600.0, 0.9) == (1500.0, .None)
+    assert renoise_span(z, 1000.0, 0.0) == (0.0, .Some((200.0, 1000.0)))
 }
