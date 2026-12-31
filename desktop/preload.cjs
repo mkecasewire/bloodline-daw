@@ -2,8 +2,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 // A name is taken only from here, so that the page cannot reach anything else.
-const ASKS = ['about', 'companion']
-const EVENTS = ['companion-changed']
+const ASKS = ['about', 'companion', 'opened']
+const EVENTS = ['companion-changed''files-waiting']
 
 contextBridge.exposeInMainWorld('bloodlineDesktop', {
   /** Resolves to the answer of `answer(name, …)` in main.cjs. */

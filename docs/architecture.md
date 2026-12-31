@@ -1987,6 +1987,7 @@ app_tracks_json(h, mut out: [u8]) -> u32         tracks to put into a file (effe
 app_tracks_open(h, name: [u8], json: [u8], audio: [u32]) -> bool     previews a file's tracks; `audio` lists the recordings that came with it
 app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the plan and one in the previewed file; numbers needed
 app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
+app_file_pending(h) -> bool                     wait before delivering another desktop file during the open question, effect 26 or a Live or REAPER preview
 app_file_ready(h)                                the host has a project file; asks first if the open one is not saved, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC

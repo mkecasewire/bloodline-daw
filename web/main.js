@@ -1,4 +1,5 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
+import { acceptFiles, besideProject, pathOf } from './desktop.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -4297,6 +4298,14 @@ async function openReaper(selection) {
       return
     }
     showReaper(name, files)
+    const project = selection.find(file => /\.rpp$/i.test(file.name))
+    const pending = reaperSet
+    if (pathOf(project) && !liveCompanion && plugins.known()) await plugins.find().catch(() => {})
+    if (project && liveCompanion?.files) {
+      const missing = pending.needs.files.filter((_, i) => !pending.found.has(i))
+      const audio = await besideProject(project, liveCompanion, [...new Set(missing)])
+      if (pending === reaperSet && audio.some(Boolean)) addReaperAudio(audio.filter(Boolean))
+    }
   } catch (error) {
     status('')
     throw error
@@ -5067,6 +5076,7 @@ async function openLiveSet(file, beside, point) {
     trouble(NOT_THERE, '')
     // Without the user: at the paths themselves, and in the folders of earlier sets.
     if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
+    if (liveCompanion?.files && /\.als$/i.test(file.name)) await findAudio(files => besideProject(file, liveCompanion, files.map(f => f.path)), false)
     for (const search of [beside ?? liveSets.search, ...audioFolders.map((index) => index.search.bind(index))]) await findAudio(search, false)
   }
   ui.wake()
@@ -6237,21 +6247,28 @@ addEventListener('drop', (event) => {
   event.preventDefault()
   overlay.hidden = true
   if (!ui || appFailed || hold.active()) return
+  return dropFiles(event.dataTransfer, surfacePoint(event))
+})
+
+acceptFiles(dropFiles, () => !ui || appFailed || working || hold.active() || take || cellTake.active() ||
+  document.querySelector('dialog[open]') || ui.exports.app_file_pending(ui.handle), show)
+
+function dropFiles(data, point) {
   // Taken now, because dropped data is gone after the event.
-  const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
-  const files = [...event.dataTransfer.files]
-  if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
+  const entries = [...(data.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
+  const files = [...data.files]
+  if (convertFiles.takes()) return settle(convertFiles.add(data))
   if (files.length === 1 && /\.(fxp|fxb|vstpreset)$/i.test(files[0].name)) {
     const track = ui.exports.app_preset_track(ui.handle, ...surfacePoint(event)) >>> 0
     const song = store.song()
     return enqueue(() => openPluginPreset(files[0], track, song))
   }
-  const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
+  const kit = folderKits.drop(data, entries, files, point)
   if (kit) return void settle(kit)
-  if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
-  if (ampCaptures.takes(files, surfacePoint(event))) return enqueue(() => ampCaptures.open(files[0]))
-  media.start(event.dataTransfer, surfacePoint(event), () => openWhole(entries, files))
-})
+  if (ownTables.takes(files, point)) return enqueue(() => ownTables.open(files[0]))
+  if (ampCaptures.takes(files, point)) return enqueue(() => ampCaptures.open(files[0]))
+  media.start(data, point, () => openWhole(entries, files))
+}
 
 // Captured on the window, so the app decides before the UI host scrolls or the browser zooms.
 addEventListener(
