@@ -312,6 +312,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
         FM => .Some(FM_PRESSURE)
         WAVETABLE => .Some(WT_PRESSURE)
         PHASEBEND => .Some(PHASE_PRESSURE)
+        VECTOR => .Some(VECTOR_PRESSURE)
         ACID => .Some(ACID_PRESSURE)
         _ => .None
     }
@@ -320,7 +321,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
 /// Whether an instrument bends each of its notes on its own. In the others all notes share the wheels.
 pub fn bends_each(kind: u32) -> bool {
     match kind {
-        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND => true
+        SYNTH | SAMPLER | FM | WAVETABLE | PIANO | STRINGS | GRANULAR | STRUCK | ADDITIVE | DRONE | CHOIR | WINDS | REEDBOX | CHIP | PHASEBEND | VECTOR => true
         _ => false
     }
 }
