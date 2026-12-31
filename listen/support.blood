@@ -1,0 +1,40 @@
+/// The hits of a recorded drum, and how another sound fits under them, for "Support with a sound…".
+namespace listen
+
+priv fn give(words: Vec<f64>, mut out: [f64]) -> u32 {
+    if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
+    words.len().to_u32()
+}
+
+priv fn readable(rate: f32, left: [f32], right: [f32]) -> bool {
+    rate >= 8000.0 && rate <= 192_000.0 && !left.is_empty() && left.len() <= 100_000_000 && (right.is_empty() || right.len() == left.len())
+}
+
+/// Writes how many hits there are, then for each its start in seconds, its kind as `listen_finish` gives it, and its peak.
+/// Returns the count of numbers, 0 if refused. Writes only when the output fits. An empty right channel is mono.
+@export("support_hits")
+pub fn support_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 {
+    if !readable(rate, left, right) { return 0 }
+    let .Some(r) = move transcribe.Recording.new(rate) else { return 0 }
+    if !(if right.is_empty() { r.mono(left) } else { r.stereo(left, right) }) { return 0 }
+    let hits = transcribe.strikes(r)
+    let words: Vec<f64> = [hits.len().to_f64()]
+    for s in hits {
+        words.push(s.time)
+        words.push(kind_word(s.kind))
+        words.push(s.peak.to_f64())
+    }
+    give(words, mut out)
+}
+
+/// Compares a sound with the recording at `times`. Writes where the sound begins in seconds and its peak, then for each time
+/// how much the two starts help each other, below 0 if they cancel, and the most that this could be. Returns as above.
+@export("support_fit")
+pub fn support_fit(rate: f32, left: [f32], right: [f32], times: [f64], sound_rate: f32, sound_left: [f32], sound_right: [f32], mut out: [f64]) -> u32 {
+    if !readable(rate, left, right) || !readable(sound_rate, sound_left, sound_right) || times.len() > 1_000_000 { return 0 }
+    let fit = transcribe.fit_under(rate.to_f64(), left, right, times, sound_rate.to_f64(), sound_left, sound_right)
+    if fit.peak == 0.0 { return 0 }
+    let words: Vec<f64> = [fit.lead, fit.peak.to_f64()]
+    for (both, most) in fit.pairs { words.push(both); words.push(most) }
+    give(words, mut out)
+}

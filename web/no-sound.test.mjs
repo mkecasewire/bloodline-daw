@@ -49,6 +49,13 @@ test('a page that nobody clicked asks for a click until the sound may start', ()
   assert.deepEqual([...r.run(1), ...r.run(5, true)], [''])
 })
 
+test('WebKit can play while reporting zero output channels', () => {
+  const r = rig({ outputs: null, channels: 0 })
+  r.context.state = 'running'
+  assert.deepEqual(r.run(5, true), [])
+  assert.deepEqual(r.rates, [])
+})
+
 test('Firefox without an output says so and goes on by itself with a new one', () => {
   const r = rig({ outputs: null, channels: 0 })
   assert.deepEqual(r.run(40), [NONE])

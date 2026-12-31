@@ -47,6 +47,7 @@ test "a changed synth is saved and used in another song, as one undo step" {
     // It stands first, above the built-in sounds.
     assert other.control("Night bass").1 < other.controls("Bass")[other.controls("Bass").len() - 1].1
     press_on(mut other, "Night bass", 0)
+    other.key(0, 13.0)
     assert synth(other).params == synth(r).params && other.m.sound_label(synth(other)) == "Night bass"
     other.key(CTRL, 122.0)
     assert other.m.song.save() == before

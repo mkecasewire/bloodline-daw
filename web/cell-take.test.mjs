@@ -285,3 +285,67 @@ test('notes for a cell that plays begin at once, and are stored without a launch
   assert.deepEqual(s.names().slice(-2), ['notes end', 'done'])
   assert.ok(!s.names().includes('go') && !s.names().includes('stop'))
 })
+
+test('ten minutes of stereo reach the engine during recording and launch on the requested bar', async () => {
+  const rate = 8000
+  const frames = rate * 600
+  const half = rate / 2
+  const channels = [new Float32Array(frames).fill(0.25), new Float32Array(frames).fill(-0.5)]
+  let piece, stored, loop, launched, provided
+  let at = 0
+  let fed = 0
+  const reports = []
+  const recorder = {
+    start(_, receive) { piece = receive },
+    soFar: () => ({ startTime: 0, channels: channels.map((c) => c.subarray(0, at)) }),
+    stop: async () => ({ startTime: 0, channels }),
+  }
+  const take = createCellTake({
+    audio: {
+      sampleRate: () => rate,
+      launch({ action, grid }) {
+        if (action === 'go') launched = [grid, at]
+        return { code: 0, frame: 0, latency: 0, beat: 0 }
+      },
+      dropSample() {},
+      provide(id) { provided = take.sample(id).channels[0].length },
+      patch(id, offset, parts) {
+        assert.ok(offset + parts[0].length <= provided)
+        assert.equal(parts[0][0], 0.25)
+        assert.equal(parts[1][0], -0.5)
+      },
+    },
+    recorder: () => recorder,
+    app: {
+      request: () => Object.values(REQUEST),
+      routes: () => [{ track: 1, channels: [0, 1] }],
+      began: () => true,
+      loop(ids, seconds) { loop = [ids, seconds]; return [21] },
+      done() {}, accepted() {},
+    },
+    stream: {
+      begin: () => 5,
+      resize: (id, n) => n > fed,
+      feed(id, parts) { fed += parts[0].length },
+      cancel() {},
+    },
+    keep: { begin() {}, piece() {} },
+    importSample: () => assert.fail('should not import a whole take at the bar'),
+    store: (made) => { stored = made },
+    plan() {}, again() {}, report: (error) => reports.push(error),
+    delay: () => 0, now: () => at / rate, wait: async () => {},
+  })
+  await take.begin()
+  while (at < frames - half) {
+    at += half
+    piece(at - half, channels.map((c) => c.subarray(at - half, at)))
+  }
+  assert.equal(fed, frames - half)
+  at = frames - rate / 10
+  await take.finish()
+  assert.deepEqual(reports, [])
+  assert.deepEqual(loop, [[5], 600])
+  assert.deepEqual(launched, ['bar', at])
+  assert.equal(fed, frames)
+  assert.deepEqual(stored[0][1].channels, channels)
+})

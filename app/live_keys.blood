@@ -81,8 +81,9 @@ pub fn Model.take_note(mut m: Model, at: f64, pitch: u32, velocity: f64, on: boo
 /// The wheels moved at a second of the take, bend from −1 to 1, modulation and pressure from 0 to 1. The last position before the
 /// take counts from its start.
 pub fn Model.take_wheels(mut m: Model, at: f64, bend: f64, modulation: f64, pressure: f64) -> bool {
-    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.turned.len() >= MOST_TURNED { return false }
     if !(at.abs() <= LONGEST_TAKE) || !(bend.abs() <= 1.0) || !(modulation >= 0.0 && modulation <= 1.0) || !(pressure >= 0.0 && pressure <= 1.0) { return false }
+    if m.cell_taking() { return m.cell_wheels(Turned { at, bend, modulation, pressure }) }
+    if m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.turned.len() >= MOST_TURNED { return false }
     m.rec.turned.push(Turned { at, bend, modulation, pressure })
     true
 }

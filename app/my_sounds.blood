@@ -193,7 +193,7 @@ fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool {
     true
 }
 
-priv fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
+fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
     if m.own.book.sounds.find_index({ s => s.id == id }) is .Some(i) { .Some(m.own.book.sounds[i].clone()) } else { .None }
 }
 
@@ -460,13 +460,18 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
     if fill_device(mut m, goal.track, id, first, pairs) { .Some(id) } else { .None }
 }
 
-/// Puts a sound where it goes, as one undo step. `pairs` are ids of recordings here and in the song.
+// Takes back a sound that does not fit. The browser of sounds also forgets that it was tried.
+priv fn Model.not_placed(mut m: Model, trying: bool) { if trying { m.own_sound_tried(false, []) } else { m.song.cancel() } }
+
+/// Puts a sound where it goes, as one undo step or into the tries of the open browser of sounds. `pairs` are ids of recordings here and in the song.
 pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> bool {
     if s.devices[0].kind == catalog.SAMPLED && !recordings_of(s.devices).view_of().any({ id => pairs.any({ p => p.0 == id }) }) {
+        if m.trying_sound() { m.own_sound_tried(false, []) }
         m.notice = "The recordings of “${s.name}” are missing, so it was not used."
         return false
     }
-    m.song.begin()
+    let trying = m.trying_sound()
+    if trying { m.song.restart() } else { m.song.begin() }
     let placed = if goal.insert is .Some(at) {
         let .Some(track) = m.song.add_track(s.name) else { m.song.cancel(); m.notice = "There is no room for another track."; return false }
         if at + 1 < m.song.project().tracks.len() && !m.song.reorder_track(track, at) { m.song.cancel(); return false }
@@ -474,7 +479,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     } else { goal }
     let made = place_devices(mut m, s, placed, pairs)
     let .Some(device) = made else {
-        m.song.cancel()
+        m.not_placed(trying)
         let plugin = s.devices.view_of().any({ d => d.plugin.is_some() })
         m.notice = if plugin { "“${s.name}” does not fit here. Plugins need an ordinary track, and a track holds up to ${session.MAX_EFFECTS} effects." }
             else { "No room for “${s.name}”. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}." }
@@ -482,7 +487,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     }
     if !s.chain && !s.macros.is_empty() {
         let macros = [session.Macro { moves: [session.Moved { target: device, ..x.clone() } for x in k.moves], ..k.clone() } for k in s.macros]
-        if !m.song.add_macros(placed.track, macros) { m.song.cancel(); m.notice = "These macros do not fit on this track."; return false }
+        if !m.song.add_macros(placed.track, macros) { m.not_placed(trying); m.notice = "These macros do not fit on this track."; return false }
     }
     if placed.source != 0 {
         let ids: Vec<u32> = if s.chain { [d.id for d in m.chain(placed.track)] } else { [device] }
@@ -490,13 +495,13 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
             let i = follower.position
             let motion = session.Motion { track: placed.source, ..follower.motion.clone() }
             if i >= ids.len() || !m.song.set_motion(session.Control { track: placed.track, target: ids[i], param: motion.param }, motion) {
-                m.song.cancel()
+                m.not_placed(trying)
                 m.notice = "This motion cannot follow that track. Choose another source or leave it off."
                 return false
             }
         }
     }
-    m.song.commit()
+    if !trying { m.song.commit() }
     let instrument = catalog.is_instrument(s.devices[0].kind) || (!s.chain && m.plugin_instrument_sound(s.devices[0]))
     if m.dock is .Some(d) && d.track == placed.track {
         if d.instrument != instrument { m.dock = .Some(Dock { track: d.track, device, instrument }) }
@@ -504,6 +509,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     }
     let lost = [id for id in recordings_of(s.devices) if !pairs.any({ p => p.0 == id })]
     m.notice = if lost.is_empty() && !s.follows.is_empty() && placed.source == 0 { "Following is off. Choose a source in My sounds to use it." } else if lost.is_empty() { "" } else { "A recording of “${s.name}” is missing, so a part of it is silent." }
+    if trying { m.own_sound_tried(true, pairs) }
     true
 }
 
@@ -716,10 +722,12 @@ pub fn Model.on_my_sound(mut m: Model, move msg: MySoundMsg, mut cmds: ui.Cmds<M
             if what is .Delete {
                 let marked = m.marked()
                 let picked = m.own.picked
-                m.own.book.sounds.retain { x => if marked.is_empty() { x.id != picked } else { !marked.contains(x.id) } }
+                let gone: Vec<u32> = if marked.is_empty() { [picked] } else { marked }
+                m.own.book.sounds.retain { x => !gone.contains(x.id) }
                 m.own.marks.clear()
                 m.own.fresh.clear()
                 m.own.picked = 0
+                for id in gone { m.forget_sound(id) }
                 m.store_sounds()
                 m.ask(STORE_SOUNDS, 0.0)
             }
