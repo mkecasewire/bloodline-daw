@@ -1,0 +1,73 @@
+/// The newest spectrum in fine steps, and its strongest tone. Both read what `Meter.feed` has worked out already.
+namespace meter
+
+/// Levels `Meter.read_fine` writes: twelve to an octave, from 20 Hz to 20 kHz.
+pub const FINE_BANDS: u64 = 121
+
+// A tone holds at least this share of the power in the bins around it. Noise spreads over all of them.
+priv const TONE_SHARE: f64 = 0.7
+priv const TONE_AROUND: u64 = 6
+// -70 dB: below it nothing is worth a name.
+priv const TONE_LEAST: f64 = 1.0e-7
+
+/// Frequency in Hz of fine band `0..FINE_BANDS`, or 0.0 out of range.
+pub fn fine_band_hz(band: u64) -> f64 {
+    if band >= FINE_BANDS { return 0.0 }
+    20.0 * std.f64.pow(1000.0, band.to_f64() / (FINE_BANDS - 1).to_f64())
+}
+
+/// Writes the level of each fine band in dB, not smoothed. False, changing nothing, if `out` has another length.
+@budget(max_heap_allocs: 0)
+pub fn Meter.read_fine(m: Meter, mut out: [f32]) -> bool {
+    if out.len() != FINE_BANDS { return false }
+    let half = m.spectrum.n / 2
+    let half_f = half.to_f64()
+    let df = m.rate / m.spectrum.n.to_f64()
+    let edge = std.f64.pow(1000.0, 0.5 / (FINE_BANDS - 1).to_f64())
+    for b in 0..FINE_BANDS {
+        let at = fine_band_hz(b) / df
+        if at > half_f { out[b] = FLOOR_DB; continue }
+        let low = std.f64.max(0.5, at / edge)
+        let high = std.f64.min(half_f, at * edge)
+        let power = if high - low < SPEC_NARROW_BINS {
+            // Between two bins, as wide as the window lets a single tone be.
+            let near = std.f64.clamp(at, 1.0, half_f)
+            let k = std.f64.floor(near).to_u64()
+            let part = near - k.to_f64()
+            1.5 * (m.spectrum.power[k] * (1.0 - part) + m.spectrum.power[std.num.min(half, k + 1)] * part)
+        } else {
+            let sum = 0.0f64
+            let last = std.num.min(half, std.f64.floor(high + 0.5).to_u64())
+            for k in std.f64.floor(low + 0.5).to_u64()..=last {
+                let covered = std.f64.min(high, k.to_f64() + 0.5) - std.f64.max(low, k.to_f64() - 0.5)
+                if covered > 0.0 { sum += m.spectrum.power[k] * covered }
+            }
+            sum
+        }
+        out[b] = power_to_db(power)
+    }
+    true
+}
+
+/// The strongest tone as its frequency in Hz and its level in dB. `.None` for silence, and for noise, which has none.
+@budget(max_heap_allocs: 0)
+pub fn Meter.strongest_tone(m: Meter) -> Option<(f64, f64)> {
+    let half = m.spectrum.n / 2
+    let df = m.rate / m.spectrum.n.to_f64()
+    let last = std.num.min(half - 2, std.f64.floor(20_000.0 / df).to_u64())
+    let best: u64 = 2
+    for k in 2..=last { if m.spectrum.power[k] > m.spectrum.power[best] { best = k } }
+    let tone = m.spectrum.power[best - 1] + m.spectrum.power[best] + m.spectrum.power[best + 1]
+    if !(tone > TONE_LEAST) { return .None }
+    let around = 0.0f64
+    let first = if best > TONE_AROUND { best - TONE_AROUND } else { 1u64 }
+    for k in first..=std.num.min(half, best + TONE_AROUND) { around += m.spectrum.power[k] }
+    if tone < TONE_SHARE * around { return .None }
+    // With a Hann window, the ratio of a tone's two strongest bins says exactly where between them it lies.
+    let up = m.spectrum.power[best + 1] > m.spectrum.power[best - 1]
+    let beside = if up { m.spectrum.power[best + 1] } else { m.spectrum.power[best - 1] }
+    let ratio = std.f64.sqrt(beside / m.spectrum.power[best])
+    let off = std.f64.clamp((2.0 * ratio - 1.0) / (ratio + 1.0), 0.0, 0.5)
+    let at = if up { best.to_f64() + off } else { best.to_f64() - off }
+    .Some((at * df, power_to_db(tone).to_f64()))
+}
