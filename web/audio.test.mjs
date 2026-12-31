@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createAudio, planSender } from './audio.js'
+
+function wholePlanWords(material = 7, sampleIds = []) {
+  const words = new Float64Array(20 + sampleIds.length)
+  words[0] = 2
+  words[1] = 120
+  words[11] = sampleIds.length
+  words[13] = material
+  words[14] = 1
+  sampleIds.forEach((id, i) => { words[20 + i] = id })
+  return words
+}
+
+test('planSender reads material, whole, and length before post can detach the buffer', () => {
+  let now = 0
+  let wake
+  const reads = []
+  const sent = []
+  const sender = planSender(
+    (material) => {
+      reads.push(material)
+      if (!material) return wholePlanWords(7, Array.from({ length: 4000 }, (_, i) => i + 1))
+      const small = new Float64Array(26)
+      small[13] = 7
+      return small
+    },
+    (words, serial) => {
+      // Detach the buffer just like postMessage(..., [words.buffer]) does.
+      const copy = structuredClone(words, { transfer: [words.buffer] })
+      assert.equal(words.buffer.byteLength, 0)
+      sent.push({ serial, length: copy.length })
+    },
+    () => now,
+    (callback, ms) => { wake = { callback, ms } },
+  )
+
+  sender.update()
+  assert.deepEqual(reads, [0])
+  assert.equal(sent.length, 1)
+  assert.equal(sender.recover(1), false, 'whole plan serial must be recorded before post detaches buffer')
+
+  now = 1
+  sender.update()
+  assert.equal(wake?.ms, 2, 'whole plan pacing must use length read before post detached buffer')
+  assert.deepEqual(reads, [0])
+
+  now = 3
+  wake.callback()
+  assert.deepEqual(reads, [0, 7], 'material must be read before post detached buffer')
+  assert.equal(sent.length, 2)
+})
+
+test('createAudio transfers full plan buffers and keeps metadata when postMessage detaches them', async () => {
+  const saved = {
+    document: globalThis.document,
+    AudioContext: globalThis.AudioContext,
+    AudioWorkletNode: globalThis.AudioWorkletNode,
+    fetch: globalThis.fetch,
+  }
+  const calls = []
+  const cellUpdates = []
+  const loading = []
+  const requested = []
+  const wasmBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
+
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
+  globalThis.AudioContext = class {
+    constructor() {
+      this.sampleRate = 48000
+      this.state = 'running'
+      this.destination = {}
+      this.audioWorklet = { addModule: async () => {} }
+    }
+    addEventListener() {}
+    resume() { return Promise.resolve() }
+  }
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      this.port = {
+        onmessage: null,
+        postMessage: (msg, transfer) => {
+          calls.push({ type: msg.type, transferLength: transfer?.length ?? 0, transferredBuffer: transfer?.[0] })
+          if (msg.type === 'plan' && transfer?.length) {
+            structuredClone(msg, { transfer })
+            assert.equal(msg.words.buffer.byteLength, 0)
+          }
+          if (msg.type === 'begin' || msg.type === 'write') {
+            queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
+          }
+        },
+      }
+    }
+    connect() {}
+    disconnect() {}
+  }
+
+  let nextPlan = () => {
+    const words = wholePlanWords(1, [42])
+    words[19] = 1
+    return words
+  }
+
+  try {
+    const audio = createAudio({
+      store: {
+        sample: async (id) => {
+          requested.push(id)
+          return { rate: 48000, channels: [new Float32Array(128)] }
+        },
+      },
+      readPlan: () => nextPlan(),
+      onState() {},
+      onSound() {},
+      report: (text) => { throw Error(text) },
+      onEngineError: (err) => { throw err },
+      onCells: (any) => cellUpdates.push(any),
+      onLoading: () => loading.push(audio.loading(0).map(({ key }) => key).join()),
+    })
+
+    audio.gesture()
+    audio.planChanged()
+    await new Promise((r) => setTimeout(r, 20))
+
+    const planCalls = calls.filter((c) => c.type === 'plan')
+    assert.equal(planCalls.length, 1)
+    assert.equal(planCalls[0].transferLength, 1, 'owned plan buffer should be transferred')
+    assert.deepEqual(cellUpdates, [true], 'onCells should still fire after transfer')
+    assert.deepEqual(requested, [42], 'planSamples should still be read before transfer')
+    assert.deepEqual([loading[0], loading.includes('sample 42'), loading.at(-1)], ['engine', true, ''], 'the engine and the sample load until they are there')
+
+    // Subarray view must NOT transfer its backing buffer.
+    const backing = new Float64Array(40)
+    const view = backing.subarray(4, 24)
+    view[0] = 2
+    view[1] = 120
+    view[13] = 2
+    view[14] = 0
+    nextPlan = () => view
+    audio.planChanged()
+    await new Promise((r) => setTimeout(r, 10))
+
+    const viewCall = calls.filter((c) => c.type === 'plan')[1]
+    assert.equal(viewCall.transferLength, 0, 'subarray view must not transfer its backing buffer')
+    assert.equal(backing.buffer.byteLength, 40 * 8, 'backing buffer must remain attached')
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})

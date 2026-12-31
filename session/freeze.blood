@@ -165,9 +165,10 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         add_unheard(mut made, FIRST_RENDER, keys.tracks)
+        take_fader(s.p, mut made)
     }
     add_note_sources(s.p, mut made)
-    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
 }
 
 // Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
@@ -421,6 +422,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
     let audible = heard(song, targets(song))
+    let sides = fading_sides(song)
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
@@ -434,6 +436,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.group) { t.group = 0 }
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
+        t.side = if level { sides[i] } else { .None }
         if !level {
             t.gain = 1.0
             t.pan = 0.0
@@ -443,6 +446,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         made.tracks.push(move t)
     }
     made.clips = [c.clone() for c in song.clips if has(ids, c.track)]
+    take_fader(p, mut made)
     prune_lanes(mut made)
     made
 }
@@ -464,11 +468,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.colour = 0
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
-        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None }
+        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None; mark_plugin(mut d) }
         if x.instrument is .Some(d) {
             let old = Device { original: .None, ..d.clone() }
             // Songs were frozen before synths followed pressure, and as vibrato that changes nothing without any.
-            if catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            if !d.params.is_empty() && catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            mark_plugin(mut old)
             x.instrument = .Some(old)
         }
         rename_followed(mut x, rows)

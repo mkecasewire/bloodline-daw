@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, rest, warp } from './wasm.js'
+import { breathe, CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull, rest, samplesSoon, warp } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -114,6 +114,19 @@ test('the recordings of cells are loaded for playing, but an export leaves the c
     assert.deepEqual(mixPlan(tuned(list)), mixPlan(tuned(song)))
   }
   assert.deepEqual(mixPlan(tuned(words)).slice(-128), Float64Array.from(table))
+})
+
+test('an export leaves out what moves cells, and curves of notes do not make it longer', () => {
+  const song = plan(clip(7, 2, 1.5))
+  const withLanes = (lanes) => {
+    const words = Float64Array.from([...song, ...lanes.flatMap(([what, at, ...points]) => [what, at, 0, points.length / 2]), ...lanes.flatMap(([, , ...points]) => points)])
+    words[17] = lanes.length
+    words[18] = lanes.reduce((sum, lane) => sum + (lane.length - 2) / 2, 0)
+    return words
+  }
+  const [volume, note] = [[0, 0, 1, 0.5, 5, 0.7], [6, 0, 90, 2]]
+  assert.deepEqual(mixPlan(withLanes([volume, [4, 0, 1, 0.5], note, [7, 0, 0, 1, 80, 2]])), mixPlan(withLanes([volume, note])))
+  assert.equal(planLanesEnd(withLanes([volume, note])), 5)
 })
 
 test('effects are drained in order with their arguments', () => {
@@ -365,4 +378,11 @@ test('a whole plan paces the next read, keeping only the newest edit', () => {
   assert.equal(sent[1][21], 0.25)
   sender.update()
   assert.deepEqual(reads, [0, 1, 1])
+})
+
+test('only the recordings that are heard soon are needed first', () => {
+  const words = plan(clip(1, 0, 4), clip(2, 3, 4), clip(3, 20, 4))
+  assert.deepEqual([...samplesSoon(words, 0, 10)], [1, 2])
+  assert.deepEqual([...samplesSoon(words, 5, 10)], [2])
+  assert.deepEqual([...samplesSoon(words, 12, 10)], [3])
 })

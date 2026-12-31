@@ -62,6 +62,8 @@ priv struct TrackSpec {
     /// Those that a lane or a motion gives it now.
     gain_now: f32 = 1.0
     pan_now: f32 = 0.0
+    /// Multiplied with either volume.
+    fade: f32 = 1.0
     left: f32
     right: f32
     audible: bool
@@ -69,6 +71,12 @@ priv struct TrackSpec {
     out: u64
     /// How many frames later than the others it is heard. Only whole plans say so.
     delay: i64 = 0
+}
+
+// The same track with the levels of both sides for what its controls are now.
+priv fn with_levels(t: TrackSpec) -> TrackSpec {
+    let (left, right) = stereo_levels(t.gain_now * t.fade, t.pan_now, t.audible)
+    TrackSpec { left, right, ..t }
 }
 
 @derive(Copy, Eq)
@@ -105,6 +113,19 @@ priv struct DeviceSpec {
 /// play audio that was stretched for another.
 priv const MAX_SPEED: f64 = 16.0
 
+/// How a fade rises: in a line, along a sine, so that two different sounds keep their level in a crossfade, or along a square.
+@derive(Copy, Eq)
+priv enum Curve { Straight, Sine, Square }
+
+// A fade as the plan has it is below 0 for a sine, and longer by this for a square.
+priv const QUICK_FADE: f64 = 2_000_000.0
+
+priv fn read_fade(x: f64) -> Option<(f64, Curve)> {
+    if in_range(x, 0.0, MAX_SECONDS) { .Some((x, .Straight)) }
+    else if in_range(x, -MAX_SECONDS, 0.0) { .Some((-x, .Sine)) }
+    else if in_range(x, QUICK_FADE, QUICK_FADE + MAX_SECONDS) { .Some((x - QUICK_FADE, .Square)) } else { .None }
+}
+
 /// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
 /// On a group, a return or the main track it stands in for all that reaches it.
 @derive(Eq)
@@ -117,9 +138,8 @@ priv struct Clip {
     offset: u64
     fade_in: u64
     fade_out: u64
-    /// Fades along a sine, so that two different sounds keep their level in a crossfade.
-    curved_in: bool = false
-    curved_out: bool = false
+    curve_in: Curve = .Straight
+    curve_out: Curve = .Straight
     /// Continues the clip before or after it without a gap, as the halves of a split clip do.
     joined_in: bool = false
     joined_out: bool = false
@@ -165,6 +185,11 @@ priv struct Plan {
     /// Sorted by what, index and parameter, with the points left in plan order.
     lanes: Vec<Lane> = []
     points: Vec<Point> = []
+    /// The curves of single notes, made of `points` in frames, and those of the cells' notes, in beats.
+    curves: Vec<NoteCurve> = []
+    cell_curves: Vec<NoteCurve> = []
+    /// Whether any note has curves, one of a cell included.
+    bends: bool = false
     /// Where the notes of the cells begin in the words.
     cell_notes_at: u64 = 0
     /// Tempos and time signatures, at least one of each and the first on beat 0.
@@ -243,8 +268,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     // Each clip may have a line, with a point more at both ends than the project counts.
-    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + MAX_TRACKS) else { return .Err(PLAN_AUTOMATION) }
-    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + MAX_TRACKS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS + MAX_TRACKS + MAX_CURVE_POINTS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
     let material_rows = clip_count + note_count + lane_count + point_count + cell_count
@@ -266,7 +291,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let changes_at = words.len() - changes
     // Otherwise the cells come last. They say how many notes there are before them.
     let cells_at = changes_at - cell_count * CELL_WORDS
-    let .Some(cell_notes) = count_cell_notes(words[cells_at..changes_at]) else { return .Err(PLAN_CELL) }
+    let .Some(cell_notes) = (if cell_count > 0 { count_cell_notes(words[cells_at..changes_at]) } else { Option<u64>.Some(0) }) else { return .Err(PLAN_CELL) }
     if cell_notes * NOTE_WORDS > cells_at - motions_at { return .Err(PLAN_LENGTH) }
     // Motions have no count of their own: they fill the space that is left.
     let cell_notes_at = cells_at - cell_notes * NOTE_WORDS
@@ -283,7 +308,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
     let table = words[changes_at..]
     let .Some(ruled) = if cell_count > 0 { rule_words(table) } else { Option<u64>.Some(0) } else { return .Err(PLAN_CELL) }
-    let (paces, bars) = match read_changes(table[ruled..], words[1], signature) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let (paces, bars): (Vec<Pace>, Vec<Bars>) = if changes == 0 {
+        ([Pace { beat: 0.0, second: 0.0, bpm: words[1] }], [signature])
+    } else {
+        match read_changes(table[ruled..], words[1], signature) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    }
 
     let ids = std.Set.with_capacity<u64>(track_count + device_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
@@ -306,7 +335,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     }
 
     let sent = words[params_at..device_samples_at]
-    let params: Vec<f64> = []
+    let params: Vec<f64> = Vec.with_capacity(param_count)
     let zones: Vec<Vec<f64>> = Vec.with_capacity(device_count)
     let taken = 0u64
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
@@ -349,8 +378,13 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             params.push(sent[taken + k])
         }
         let own = sent[taken + count..taken + total]
-        if !multisample.valid_zones(own, slots) { return .Err(PLAN_DEVICE) }
-        zones.push(own.to_vec())
+        if own.is_empty() {
+            if slots > multisample.MAX_RECORDINGS { return .Err(PLAN_DEVICE) }
+            zones.push([])
+        } else {
+            if !multisample.valid_zones(own, slots) { return .Err(PLAN_DEVICE) }
+            zones.push(own.to_vec())
+        }
         for k in 0..slots {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
@@ -363,39 +397,48 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if taken != param_count || sample_at != device_sample_count { return .Err(PLAN_DEVICE) }
 
     let sends: Vec<Send> = Vec.with_capacity(send_count)
-    let pairs = std.Set.with_capacity<u64>(send_count)
-    for row in 0..send_count {
-        let s = words[sends_at + row * SEND_WORDS..]
-        let .Some(id) = whole(s[0], 9_007_199_254_740_991) else { return .Err(PLAN_ROUTING) }
-        let .Some(from) = whole(s[1], track_count - 1) else { return .Err(PLAN_ROUTING) }
-        let .Some(place) = whole(s[2], 2 * track_count - 1) else { return .Err(PLAN_ROUTING) }
-        // From the number of tracks on, it takes the sound before the fader.
-        let before = place >= track_count
-        let to = if before { place - track_count } else { place }
-        if id == 0 || !ids.insert(id) || !pairs.insert(from * track_count + to) { return .Err(PLAN_ROUTING) }
-        if tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
-            return .Err(PLAN_ROUTING)
+    if send_count > 0 {
+        let pairs = std.Set.with_capacity<u64>(send_count)
+        let sends_sorted = true
+        let prev_from = 0u64
+        for row in 0..send_count {
+            let s = words[sends_at + row * SEND_WORDS..]
+            let .Some(id) = whole(s[0], 9_007_199_254_740_991) else { return .Err(PLAN_ROUTING) }
+            let .Some(from) = whole(s[1], track_count - 1) else { return .Err(PLAN_ROUTING) }
+            let .Some(place) = whole(s[2], 2 * track_count - 1) else { return .Err(PLAN_ROUTING) }
+            // From the number of tracks on, it takes the sound before the fader.
+            let before = place >= track_count
+            let to = if before { place - track_count } else { place }
+            if id == 0 || !ids.insert(id) || !pairs.insert(from * track_count + to) { return .Err(PLAN_ROUTING) }
+            if tracks[to].kind != 2 || !in_range(s[3], 0.0, MAX_GAIN) {
+                return .Err(PLAN_ROUTING)
+            }
+            if row > 0 && from < prev_from { sends_sorted = false }
+            prev_from = from
+            sends.push(Send { id, from, to, gain: s[3].to_f32(), row, before })
         }
-        sends.push(Send { id, from, to, gain: s[3].to_f32(), row, before })
+        if !sends_sorted { sends.sort_by { a, b => a.from.cmp(b.from) } }
     }
-    sends.sort_by { a, b => a.from.cmp(b.from) }
     let .Some(order) = run_order(tracks, sends, devices) else { return .Err(PLAN_ROUTING) }
 
     let clips: Vec<Clip> = Vec.with_capacity(clip_count)
+    let clips_sorted = true
+    let prev_track = 0u64
+    let prev_start = 0u64
     for i in 0..clip_count {
         let c = words[clips_at + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
         if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
-        for k in [2u64, 3, 4] {
-            if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
-        }
-        for k in [6u64, 7] {
-            if !in_range(c[k], -MAX_SECONDS, MAX_SECONDS) { return .Err(PLAN_CLIP) }
-        }
+        if !in_range(c[2], 0.0, MAX_SECONDS) || !in_range(c[3], 0.0, MAX_SECONDS) || !in_range(c[4], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
+        let .Some((fade_in, curve_in)) = read_fade(c[6]) else { return .Err(PLAN_CLIP) }
+        let .Some((fade_out, curve_out)) = read_fade(c[7]) else { return .Err(PLAN_CLIP) }
         let start = to_frame(c[2], rate)
         // Rounding the end rather than the length lets neighbouring clips meet exactly.
         let end = to_frame(c[2] + c[4], rate)
+        if i > 0 && (track < prev_track || (track == prev_track && start < prev_start)) { clips_sorted = false }
+        prev_track = track
+        prev_start = start
         clips.push(Clip {
             track
             sample: sample.to_u32()
@@ -403,32 +446,50 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             end
             offset: to_frame(c[3], rate)
             gain: c[5].to_f32()
-            fade_in: std.num.min(to_frame(c[6].abs(), rate), end - start)
-            fade_out: std.num.min(to_frame(c[7].abs(), rate), end - start)
-            curved_in: c[6] < 0.0
-            curved_out: c[7] < 0.0
+            fade_in: std.num.min(to_frame(fade_in, rate), end - start)
+            fade_out: std.num.min(to_frame(fade_out, rate), end - start)
+            curve_in
+            curve_out
             speed: c[8].to_f32()
         })
     }
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, cell_count, clip_count)
-        else { return .Err(PLAN_AUTOMATION) }
-    // The lines over clips come last. From here on their points count in frames.
-    while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
-        let row = lanes[lanes.len() - 1]
-        lanes.truncate(lanes.len() - 1)
-        clips[row.index].first = row.first
-        clips[row.index].count = row.count
-        for k in row.first..row.first + row.count { points[k].at *= rate }
+    let (lanes, points): (Vec<Lane>, Vec<Point>) = if lane_count == 0 {
+        ([], [])
+    } else {
+        let .Some(auto) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, cell_count, clip_count, note_count, cell_notes)
+            else { return .Err(PLAN_AUTOMATION) }
+        auto
     }
-    // Nor are the delays of tracks lanes.
-    for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
-    lanes.retain { l => l.what != 0 || l.param != DELAY }
-    if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
-    clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
-    join_clips(mut clips, points)
-    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..lanes_at], tracks, rate) else {
-        return .Err(PLAN_NOTE)
+    // The curves of notes come last.
+    let cell_curves = take_curves(mut lanes, mut points, CELL_CURVES, 1.0)
+    let curves = take_curves(mut lanes, mut points, NOTE_CURVES, rate)
+    if !lanes.is_empty() {
+        // The lines over clips come before them. From here on their points count in frames.
+        while !lanes.is_empty() && lanes[lanes.len() - 1].what == LINES {
+            let row = lanes[lanes.len() - 1]
+            lanes.truncate(lanes.len() - 1)
+            clips[row.index].first = row.first
+            clips[row.index].count = row.count
+            for k in row.first..row.first + row.count { points[k].at *= rate }
+        }
+        // Nor are the delays of tracks lanes.
+        for row in lanes { if row.what == 0 && row.param == DELAY { tracks[row.index].delay = std.f64.round(points[row.first].value * rate).to_i64() } }
+        lanes.retain { l => l.what != 0 || l.param != DELAY }
+        if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     }
+    if clip_count > 1 && !clips_sorted {
+        clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
+    }
+    if clip_count > 1 { join_clips(mut clips, points) }
+    let (notes, note_rows): (Vec<Note>, Vec<u64>) = if !full {
+        ([], [])
+    } else {
+        let .Some(nr) = read_notes(words[counts_at..notes_at], words[notes_at..lanes_at], tracks, rate) else {
+            return .Err(PLAN_NOTE)
+        }
+        nr
+    }
+    link_curves(mut notes, curves)
 
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
@@ -453,9 +514,16 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         note_rows: move note_rows
         lanes: move lanes
         points: move points
+        bends: !curves.is_empty() || !cell_curves.is_empty()
+        curves: move curves
+        cell_curves: move cell_curves
         paces: move paces
         bars: move bars
         cell_notes_at
+    }
+    if motions_at == cell_notes_at {
+        made.note_moves = [[] for _ in made.devices]
+        return .Ok(made)
     }
     let code = read_motions(mut made, words[motions_at..cell_notes_at])
     if code == PLAN_OK { .Ok(made) } else { .Err(code) }
@@ -466,17 +534,32 @@ priv fn played(frames: u64, speed: f32) -> u64 { if speed == 1.0 { frames } else
 
 /// Marks clips that carry straight on from one another, so cutting a clip in two stays inaudible.
 priv fn join_clips(mut clips: Vec<Clip>, points: [Point]) {
-    for i in 0..clips.len() {
-        let a = clips[i]
-        if a.fade_out > 0 || a.end == a.start { continue }
-        let next = a.offset + played(a.end - a.start, a.speed)
-        let slack = std.f32.ceil(a.speed).to_u64()
-        for j in i + 1..clips.len() {
-            let b = clips[j]
-            if b.track != a.track || b.start > a.end { break }
+    let n = clips.len()
+    if n < 2 { return }
+    for i in 0..n - 1 {
+        let a_fade_out = clips[i].fade_out
+        let a_start = clips[i].start
+        let a_end = clips[i].end
+        if a_fade_out > 0 || a_end == a_start { continue }
+        let a_track = clips[i].track
+        if clips[i + 1].track != a_track || clips[i + 1].start > a_end { continue }
+        let a_sample = clips[i].sample
+        let a_speed = clips[i].speed
+        let a_gain = clips[i].gain
+        let a_offset = clips[i].offset
+        let a_first = clips[i].first
+        let a_count = clips[i].count
+        let next = a_offset + played(a_end - a_start, a_speed)
+        let slack = std.f32.ceil(a_speed).to_u64()
+        for j in i + 1..n {
+            if clips[j].track != a_track || clips[j].start > a_end { break }
+            if clips[j].start != a_end || clips[j].sample != a_sample || clips[j].speed != a_speed || clips[j].gain != a_gain || clips[j].fade_in != 0 || clips[j].joined_in {
+                continue
+            }
+            let b_offset = clips[j].offset
             // Seconds round to frames separately, so the halves may disagree by one frame of the song.
-            let meets = b.offset <= next + slack && next <= b.offset + slack
-            if b.start == a.end && b.sample == a.sample && b.speed == a.speed && b.gain == a.gain && meets && same_edge(points, a, b) && b.fade_in == 0 && !b.joined_in {
+            let meets = b_offset <= next + slack && next <= b_offset + slack
+            if meets && same_edge_fields(points, a_first, a_count, clips[j].first, clips[j].count) {
                 clips[i].joined_out = true
                 clips[j].joined_in = true
                 break
@@ -486,9 +569,9 @@ priv fn join_clips(mut clips: Vec<Clip>, points: [Point]) {
 }
 
 /// Whether the lines over two clips meet at the same level.
-priv fn same_edge(points: [Point], a: Clip, b: Clip) -> bool {
-    if a.count == 0 && b.count == 0 { return true }
-    let x = if a.count > 0 { points[a.first + a.count - 1].value } else { 1.0 }
-    let y = if b.count > 0 { points[b.first].value } else { 1.0 }
+priv fn same_edge_fields(points: [Point], a_first: u64, a_count: u64, b_first: u64, b_count: u64) -> bool {
+    if a_count == 0 && b_count == 0 { return true }
+    let x = if a_count > 0 { points[a_first + a_count - 1].value } else { 1.0 }
+    let y = if b_count > 0 { points[b_first].value } else { 1.0 }
     (x - y).abs() < 0.001
 }

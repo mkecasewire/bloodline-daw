@@ -393,6 +393,15 @@ async function openOldSong() {
   await download(() => key('s', CTRL), 'Old.bloodline')
 }
 
+/** An SF3 file, whose recording only a browser can decode. */
+async function openCompressed() {
+  await startOver()
+  await box('Load the demo song')
+  await page.drop(fileURLToPath(new URL('tone.sf3', import.meta.url)), 700, 300)
+  const p = await stored('the compressed instrument', p => p.tracks[0]?.instrument?.samples.length === 1)
+  assert(p.tracks[0].instrument.params.includes(0.45), 'Expected the end of the loop, in seconds, near the end of the recording')
+}
+
 /** Another kind of song: from a template, with what the first one does not use. */
 async function secondSong() {
   await click('Project menu')
@@ -417,7 +426,7 @@ async function follow() {
   await click('Effects of Bass')
   await click('+ Add')
   await click('Compressor')
-  await click('Track to follow')
+  await click('Sidechain track')
   await click('Drums')
   await stored('a bass that ducks under the drums', p => {
     const [drums, bass] = ['Drums', 'Bass'].map(name => p.tracks.find(t => t.name === name))
@@ -506,11 +515,12 @@ async function launchSet() {
 }
 
 async function changeSet() {
-  // A loop that follows the tempo goes to where the tempo changes, and is cut there.
+  // A loop that follows the tempo goes to where the tempo changes, and stays in one piece.
   const { y } = await box('Congas menu')
   const [from, to] = [14, 16].map(bar => LANES_X + SET_BAR * (bar - 1) + 20)
   await drag(from, y + 2, to, y + 2)
-  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 9)
+  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 8 && p.clips.some(c => c.tempo && p.tracks.find(t => t.id === c.track).name === 'Congas'
+    && p.bpm.some(({ beat }) => c.start < beat - 0.01 && c.start + c.dur * c.tempo / 60 > beat + 0.01)))
   // A pad without a sound gets one.
   await click('Instrument of Kit')
   await click('Pad 3')
@@ -559,7 +569,7 @@ let step
 try {
   await page.allowDownloads(page.profile)
   const steps = {
-    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong],
+    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
     third: [importSet, launchSet, changeSet, recordOver, sameSet],
   }

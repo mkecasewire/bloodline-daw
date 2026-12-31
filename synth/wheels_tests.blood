@@ -39,7 +39,7 @@ priv fn pressed_sound(kind: u32, choice: f64, live: bool, pressure: f64) -> Vec<
 }
 
 test "full pressure doubles the level of every synth, opens its filter, and follows the hand or the song" {
-    for kind in [SYNTH, FM, WAVETABLE] {
+    for kind in [SYNTH, FM, WAVETABLE, ACID] {
         let rest = pressed_sound(kind, 0.0, true, 0.0)
         for choice in 0..4u64 { assert pressed_sound(kind, choice.to_f64(), true, 0.0) == rest }
         assert pressed_sound(kind, 3.0, true, 1.0) == rest

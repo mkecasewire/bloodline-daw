@@ -135,6 +135,9 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + catalog.WT_POSITION_A.to_u64()] = 0.0
     } else if kind == catalog.FM {
         for i in 1..4u64 { words[at + catalog.FM_OP.to_u64() + 6 * i + 1] = 0.0 }
+    } else if kind == catalog.DRUM_SYNTH {
+        // Two operators without the second one.
+        for (control, value) in [(catalog.PAD_MODEL, 10.0f64), (catalog.PAD_FALL, 0.0), (catalog.PAD_DECAY, 8.0), (catalog.PAD_TONE, 0.0), (catalog.PAD_NOISE, 0.0), (catalog.PAD_SNAP, 0.0), (catalog.PAD_DRIVE, 0.0)] { words[at + control.to_u64()] = value }
     } else if kind == catalog.PIANO {
         words[at] = 0.0
         words[at + 1] = 0.0
@@ -142,6 +145,14 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + catalog.WINDS_BRIGHTNESS.to_u64()] = 0.0
         words[at + catalog.WINDS_NOISE.to_u64()] = 0.0
         words[at + catalog.WINDS_VIBRATO.to_u64()] = 0.0
+    } else if kind == catalog.ACID {
+        words[at + catalog.ACID_CUTOFF.to_u64()] = 220.0
+        words[at + catalog.ACID_RESONANCE.to_u64()] = 0.0
+        words[at + catalog.ACID_AMOUNT.to_u64()] = 0.0
+        words[at + catalog.ACID_DRIVE.to_u64()] = 0.0
+    } else if kind == catalog.CHIP {
+        words[at] = 1.0
+        words[at + catalog.CHIP_SMOOTH.to_u64()] = 1.0
     } else if kind == catalog.STRINGS {
         words[at + 1] = 0.0
         words[at + 2] = 0.0
@@ -190,7 +201,7 @@ priv fn wheel_pitch(xs: [f32]) -> f64 {
 priv const HOLD: u64 = 4101
 priv fn sweep_wheels(kind: u32, block: u64, modulation: f64) -> Vec<f32> {
     let e = wheel_player(kind, [])
-    press(mut e, if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 })
+    press(mut e, if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 })
     let out: Vec<f32> = []
     for (bend, depth) in [(0.0f64, 0.0f64), (1.0, 0.0), (-1.0, 0.0), (0.0, modulation), (0.0, 0.0)] {
         assert e.wheels(1, bend, depth, 0.0)
@@ -222,7 +233,7 @@ test "both wheels move a held note smoothly and identically across block sizes o
 
 test "moving both wheels leaves written playback sample for sample unchanged on every instrument" {
     for kind in synth.KINDS {
-        let key: u32 = if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 }
+        let key: u32 = if catalog.is_drums(kind) { catalog.DRUM_FIRST } else { 57 }
         let score = [note(13, 6000, key)]
         let plain = wheel_player(kind, score)
         let moving = wheel_player(kind, score)
@@ -268,7 +279,7 @@ test "the wheels bend both live keys but leave written notes alone including a l
 
 test "lifting a live key leaves its written holder at the written pitch as the wheel moves" {
     for kind in synth.KINDS {
-        if kind == catalog.DRUMS { continue }
+        if catalog.is_drums(kind) { continue }
         let e = wheel_player(kind, [note(0, 8000, 57)])
         assert e.play(0.0)
         let _ = render(mut e, 512, 128)
@@ -285,7 +296,7 @@ test "lifting a live key leaves its written holder at the written pitch as the w
 
 test "a held live key follows the wheels again after the written attack ends" {
     for kind in synth.KINDS {
-        if kind == catalog.DRUMS { continue }
+        if catalog.is_drums(kind) { continue }
         let e = wheel_player(kind, [note(512, 2048, 57)])
         assert e.play(0.0)
         press(mut e, 57)

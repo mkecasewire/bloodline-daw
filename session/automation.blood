@@ -75,7 +75,7 @@ priv fn limits_of(p: Project, id: Control) -> Option<ControlRange> {
     let level = Option<ControlRange>.Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
     if id.is_macro() { return if find_macro(p, id).is_some() { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
     if id.track == 0 {
-        if id.target == 0 { return if id.param == VOLUME { level } else { .None } }
+        if id.target == 0 { return if id.param == VOLUME { level } else if id.param == CROSSFADER { .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) } else { .None } }
         return range_in(p.main_effects, id)
     }
     let .Some(i) = track_index(p, id.track) else { return .None }
@@ -96,6 +96,7 @@ priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
 priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
     if kind == catalog.ROOM && !catalog.room_moves(index) { return .None }
     if kind == catalog.HARDWARE && (index < catalog.HARDWARE_VALUES || index >= catalog.HARDWARE_NUMBERS) { return .None }
+    if kind == catalog.NOTE_PATTERN && index >= catalog.PATTERN_STEP { return .None }
     if catalog.sets_delay(kind, index) { return .None }
     if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
     let .Some(x) = catalog.param(kind, index) else { return .None }
@@ -260,7 +261,7 @@ priv fn setting_of(d: Device, index: u32) -> Option<f64> {
 priv fn stored_value(p: Project, id: Control) -> Option<f64> {
     if limits_of(p, id).is_none() { return .None }
     if find_macro(p, id) is .Some(m) { return .Some(m.value) }
-    if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
+    if id.track == 0 && id.target == 0 { return .Some(if id.param == CROSSFADER { p.fader().place } else { p.master_gain }) }
     for d in p.main_effects { if d.id == id.target { return setting_of(d, id.param) } }
     let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
     for d in track_devices(t) { if d.id == id.target { return setting_of(d, id.param) } }
@@ -275,17 +276,23 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     let .Some(r) = limits_of(s.p, id) else { return .None }
     if stored_value(s.p, id).is_none() { return .None }
     let v = fitted(r, value)
+    let was = held_fades(s)
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
-        if on_notes(s.p, id) { new_material(mut s) }
+        if on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
+}
+
+// The lanes of the crossfader while controls are held, which only a whole plan has.
+priv fn held_fades(s: Session) -> Vec<(u64, Vec<Point>)> {
+    if s.p.has_sides() { fades_of(with_held(s.p, s.held)).lanes } else { [] }
 }
 
 // Whether the control is a setting of an effect on notes. It changes the notes of the plan, which only a whole one has.
@@ -296,8 +303,9 @@ priv fn on_notes(p: Project, id: Control) -> bool {
 /// Ends `hold`: the lane has the say again.
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
+    let was = held_fades(s)
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) || held_fades(s) != was { new_material(mut s) }
     s.rev += 1
 }
 
@@ -324,7 +332,7 @@ priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
 }
 
 priv fn put_main(mut p: Project, id: Control, value: f64) {
-    if id.target == 0 { p.master_gain = value; return }
+    if id.target == 0 { if id.param == CROSSFADER { put_place(mut p, value) } else { p.master_gain = value }; return }
     for d in mut p.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
 }
 
@@ -644,20 +652,39 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
 // not there has no automation.
 priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])> {
     let rows: Vec<([f64; 3], [Point])> = []
+    let dev_count = devices.len()
+    let max_id: u64 = 0
+    for d in devices {
+        let id = d.0.to_u64()
+        if id > max_id { max_id = id }
+    }
+    let dev_table: Vec<u64> = if dev_count > 0 && max_id <= MAX_DENSE_ID {
+        let t = Vec.filled<u64>(max_id + 1, dev_count)
+        for k in 0..dev_count { t[devices[k].0.to_u64()] = k }
+        t
+    } else { [] }
     let sends: u64 = 0
     for i in 0..p.tracks.len() + 1 {
         let main = i == p.tracks.len()
         let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
         for l in lanes {
-            let send = if main { Option<u64>.None } else { p.tracks[i].sends.find_index({ x => x.id == l.target }) }
-            let device = devices.find_index({ d => d.0 == l.target })
+            let dev_idx: Option<u64> = if l.target == 0 {
+                .None
+            } else if !dev_table.is_empty() {
+                let id = l.target.to_u64()
+                if id < dev_table.len() && dev_table[id] < dev_count { .Some(dev_table[id]) } else { .None }
+            } else {
+                devices.find_index({ d => d.0 == l.target })
+            }
+            // The tracks have what comes of it.
+            if main && l.target == 0 && l.param == CROSSFADER { continue }
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
-            } else if device is .Some(k) {
+            } else if dev_idx is .Some(k) {
                 // The companion moves the settings of a plugin.
                 if devices[k].1 == PLUGIN { continue }
                 (1.0, k)
-            } else if send is .Some(k) {
+            } else if !main && p.tracks[i].sends.find_index({ x => x.id == l.target }) is .Some(k) {
                 (2.0, sends + k)
             } else { continue }
             rows.push(([what, index.to_f64(), l.param.to_f64()], l.points.view_of()))

@@ -1,0 +1,85 @@
+/// Draws the pitch of notes in the open editor and checks what the song then holds.
+namespace app;
+
+// The pitch curve of a note of the open clip, as beat:semitones.
+priv fn bend_text(r: Rig, ix: u64) -> str {
+    let .Some(n) = r.m.notes else { return "closed" }
+    let xs = (r.m.song.clip_notes(n.clip) ?? []).to_vec()
+    if ix >= xs.len() { return "no note" }
+    let .Some(c) = r.m.song.curves_of(xs[ix]) else { return "" }
+    std.text.join(["${short_number(p.beat, 2)}:${short_number(p.value, 2)}" for p in c.bend], " ")
+}
+
+// A height between the rows of the open editor, `by` semitones over a pitch.
+priv fn over(r: Rig, beat: f64, pitch: i32, by: f64) -> (f64, f64) { let p = r.spot(beat, pitch); (p.0, p.1 - by * PITCH_H) }
+
+// C4 for two beats from beat 0 of the clip and E4 for one from 2, the first selected.
+priv fn two_notes() -> Rig {
+    let r = Rig.new()
+    let _ = on(mut r.m, Msg.NewNotes { track: 0 }, ui.Cmds.new())
+    let .Some(n) = r.m.notes else { assert false; return r }
+    assert r.m.song.set_clip_notes(n.clip, [notes.Note { start: 0.0, length: 2.0, pitch: 60 }, notes.Note { start: 2.0, length: 1.0, pitch: 64 }])
+    r.redraw()
+    r.ask_roll(.Tool { drawing: false })
+    r.ask_roll(.Pick { later: true })
+    r
+}
+
+fn Rig.ask_roll(mut r: Rig, move msg: RollMsg) {
+    let _ = on(mut r.m, Msg.Roll { msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "the pitch of a note is drawn over it, as one step to undo" {
+    let r = two_notes()
+    r.ask_roll(.Line)
+    // Straight with Shift, onto the semitone.
+    r.drag(SHIFT, over(r, 1.0, 60, 0.05), over(r, 1.5, 60, 2.1))
+    assert bend_text(r, 0) == "1:0 1.5:2" && bend_text(r, 1) == ""
+    // A press on the other note takes that one. The first one keeps its line.
+    r.drag(SHIFT, over(r, 2.25, 64, 0.0), over(r, 2.75, 64, -1.0))
+    assert bend_text(r, 1) == "0.25:0 0.75:-1" && bend_text(r, 0) == "1:0 1.5:2"
+    r.key(CTRL, 122.0)
+    assert bend_text(r, 1) == ""
+    r.key(CTRL, 122.0)
+    assert bend_text(r, 0) == ""
+    // A drag that comes back after Escape leaves nothing.
+    r.ask_roll(.Line)
+    assert r.m.notes is .Some(n) && !n.roll.bending
+}
+
+test "a note slides to the next one, and is straight again" {
+    let r = two_notes()
+    r.ask_roll(.SlideOn)
+    assert bend_text(r, 0) == "1.75:0 2:4"
+    r.ask_roll(.Pick { later: true })
+    r.ask_roll(.SlideOn)
+    assert bend_text(r, 1) == "" && r.m.notes is .Some(n) && n.roll.notice == NO_NEXT
+    r.ask_roll(.SelectAll)
+    r.ask_roll(.Straighten)
+    assert bend_text(r, 0) == "" && bend_text(r, 1) == ""
+    assert r.m.song.project().clips.len() > 0
+}
+
+test "a copied note keeps its line, but not into another song" {
+    let r = two_notes()
+    r.ask_roll(.SlideOn)
+    r.ask_roll(.Copy { cut: false })
+    assert r.m.copied_notes.len() == 1 && r.m.copied_notes[0].curve != 0
+    r.ask_roll(.Delete)
+    r.m.marker = 0.0
+    r.ask_roll(.Paste)
+    assert bend_text(r, 0) == "1.75:0 2:4"
+    let saved = r.m.song.save()
+    assert r.m.load(saved)
+    assert r.m.copied_notes[0].curve == 0
+}
+
+test "a line drawn over another one replaces only what lies under it" {
+    let xs = [turn(0.0, 0.0), turn(1.0, 2.0), turn(2.0, 2.0)]
+    assert drawn_line(xs, (0.5, 3.0), (1.5, 4.0)) == [turn(0.0, 0.0), turn(0.5, 1.0), turn(0.5, 3.0), turn(1.5, 4.0), turn(2.0, 2.0)]
+    // Backwards.
+    assert drawn_line([], (1.0, 1.0), (0.5, 2.0)) == [turn(0.5, 0.0), turn(0.5, 2.0), turn(1.0, 1.0)]
+    // Straight up on one beat.
+    assert drawn_line([], (0.0, 1.0), (0.0, 2.0)) == [turn(0.0, 2.0)]
+}

@@ -87,7 +87,7 @@ pub fn Session.add_layer(mut s: Session, track: u32, name: str) -> Option<u32> {
     // Below the layers that are there.
     for i in at + 1..s.p.tracks.len() { if s.p.tracks[i].group == group && s.p.tracks[i].layer is .Some(l) && l.of == track { at = i } }
     let id = new_id(mut s.p)
-    let made = Track { name: clean, colour: t.colour, group, layer: .Some(Layer { of: track }), ..plain_track(id, TRACK, []) }
+    let made = Track { name: clean, colour: t.colour, group, side: t.side, layer: .Some(Layer { of: track }), ..plain_track(id, TRACK, []) }
     s.p.tracks.insert(at + 1, move made) catch { NotFound { .. } => return .None }
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -153,17 +153,17 @@ priv fn links_of(p: Project) -> Option<Links> {
     .Some(Links { source, order, root })
 }
 
-// The rows of a source, `[start, end, pitch, velocity]`, that a layer plays, at most `most`. The word of the pitch keeps the odds, so
+// The rows of a source, as `note_rows` makes them, that a layer plays, at most `most`. The word of the pitch keeps the odds, so
 // that a note by chance plays in both or in neither.
-priv fn layer_rows(l: Layer, rows: [[f64; 4]], most: u64) -> Vec<[f64; 4]> {
-    let out: Vec<[f64; 4]> = []
+priv fn layer_rows(l: Layer, rows: [[f64; 6]], most: u64) -> Vec<[f64; 6]> {
+    let out: Vec<[f64; 6]> = []
     for r in rows {
         if out.len() >= most { break }
         let key = notes.odds_key(r[2].to_u64())
         let to = key.to_i32() + l.transpose
         let strength = std.num.max(1, std.f64.round(r[3] * 127.0).to_u32())
         if key < l.low || key > l.high || to < 0 || to > 127 || strength < l.soft || strength > l.loud { continue }
-        out.push([r[0], r[1], r[2] + l.transpose.to_f64(), r[3]])
+        out.push([r[0], r[1], r[2] + l.transpose.to_f64(), r[3], r[4], r[5]])
     }
     out
 }

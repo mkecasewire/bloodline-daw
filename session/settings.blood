@@ -53,6 +53,18 @@ priv fn text_key(mut s: Session, move text: str) -> str {
     key
 }
 
+// A key as it was before it had the length, which the marks of frozen tracks in saved songs were made with. Another text stays.
+priv fn mark_text(state: str) -> str {
+    if !state.starts_with("#") { return state.clone() }
+    let at = state.find("-") ?? 0
+    "#${state[at + 1..]}"
+}
+
+priv fn mark_plugin(mut d: Device) {
+    let .Some(x) = d.plugin else { return }
+    d.plugin = .Some(Plugin { state: mark_text(x.state), replacement_state: mark_text(x.replacement_state), ..x.clone() })
+}
+
 // Takes the long settings out of the project.
 priv fn store_texts(mut s: Session) {
     let p = std.mem.replace(mut s.p, empty_project())

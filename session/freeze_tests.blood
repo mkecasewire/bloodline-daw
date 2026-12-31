@@ -224,6 +224,25 @@ test "a track is rendered with those it follows, which are only keys" {
     assert plan_clips(part_plan(s, Part.Track { id: 1 })).len() == 3
 }
 
+// Songs were saved with marks from keys without a length. The instrument has no settings of its own, which once ended the app.
+test "a frozen track of an older song stays up to date when it follows one with long plugin settings" {
+    let s = ducked(false)
+    let id = "5A1D0C113B7E4F029C6A2D8471E05B93"
+    let effect = s.add_plugin(2, id, "A", "", 0) ?? 0
+    let synth = s.set_plugin_instrument(3, id, "B", "") ?? 0
+    let (one, two) = ("QUJD".repeat(500), "REVG".repeat(6000))
+    assert s.set_plugin_state(effect, one) && s.set_plugin_state(synth, two)
+    let old = s.project().to_owned()
+    for t in mut old.tracks {
+        for d in mut t.effects { if d.id == effect && d.plugin is .Some(x) { d.plugin = .Some(Plugin { state: "#${std.hash.xxh64(std.bytes.of_str(one), 0)}", ..x.clone() }) } }
+        if t.instrument is .Some(d) && d.id == synth && d.plugin is .Some(x) {
+            t.instrument = .Some(Device { plugin: .Some(Plugin { state: "#${std.hash.xxh64(std.bytes.of_str(two), 0)}", ..x.clone() }), ..d.clone() })
+        }
+    }
+    assert old != s.project() && key_mark(old, 1) == key_mark(s.project(), 1)
+    assert s.set_plugin_state(effect, two) && key_mark(old, 1) != key_mark(s.project(), 1)
+}
+
 test "a render is out of date once a followed track sounds different, and until it sounds as before" {
     for before in [false, true] {
         let s = ducked(before)
