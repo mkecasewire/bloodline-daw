@@ -25,6 +25,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
+| `sysex/` | pure Blood package | reading voices of the DX7 from System Exclusive files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
@@ -1419,6 +1420,7 @@ app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON,
 app_reaper_backwards(h, mut out: [u8]) -> u32    1 for each path that is played backwards, of which the host stages a turned copy
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_fm_bank_open(h, name: [u8], data: [u8], x: f32, y: f32) -> bool  shows the voices of a DX7 in a file dropped there; false after a notice if there are none
 app_lmms_open(h, name: [u8], data: [u8]) -> bool  preview an unpacked UTF-8 LMMS project without changing the song
 app_lmms_needs(h, mut out: [u8]) -> u32          the paths of its recordings as JSON, same size convention as app_live_needs
 app_lmms_found(h, found: [u8]) -> bool           one flag per recording
@@ -3077,6 +3079,13 @@ in a sampled instrument on a new track. The song does not change until the last 
 `guitarpro/` reads `.gp3`, `.gp4` and `.gp5`, and the `score.gpif` that `web/guitar-pro.js` takes out of a `.gp` file. Both readers make
 the same `Score`, the song as it is written. `write_out` writes its repeats out and gives a `midi.Song`, so `app/guitarpro_import.blood`
 shares tracks, instruments, mixer, tempos and named parts with MIDI files (`place_song`). A track has one wheel for all strings.
+
+## Sounds of a DX7
+
+`sysex/` reads the messages of a `.syx` file into voices with all numbers in range. `app/fm_voices.blood` makes a device for our
+FM synth from each: it weighs every operator by what it adds to the sound, takes the best of our four ways to join four of them, and
+lists what is left out. `app/fm_banks.blood` shows them in the state of an open file of own sounds (`SoundOffer`), so listening and
+keeping go the same way. The page has no recordings to hold for it (`offered` in `web/my-sounds.js`).
 
 ## MIDI files
 

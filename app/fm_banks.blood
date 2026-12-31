@@ -94,7 +94,13 @@ priv fn draw_fm_bank(mut v: ui.View<Msg>, m: Model, o: SoundOffer, bank: FmBank)
                     v.describe(0, "Put ${s.name} on the track")
                 } }
             }
-            line(mut v, "note", if bank.about.is_empty() { "Use puts one sound on the track. Undo takes it back." } else { bank.about }, 11.0, 0, if bank.about.is_empty() { DIM_TEXT } else { TEXT })
+            // The sound that plays says all that is left out of it, which can be too long for its row.
+            let note = if o.heard is .Some(i) && i < bank.notes.len() { "${o.rows[i].sound.name}: ${fm_note(bank.notes[i].0, bank.notes[i].1)}." }
+                else if bank.about.is_empty() { "Listen shows all that is left out of a sound. Use puts it on the track, and Undo takes it back." } else { bank.about.clone() }
+            let lines = in_lines(note, w)
+            v.stack("note", ui.Box { w: px(w), h: px(32.0) }) { mut v =>
+                for i in 0..std.num.min(lines.len(), 2) { write(mut v, lines[i], 0.0, i.to_f64() * 16.0, w, 16.0, TEXT, ui.Font.sized(11.0, 0)) }
+            }
             v.row("act", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
                 button(mut v, "all", if chosen > 0 { "Choose none" } else { "Choose all new" }, if chosen > 0 || new > 0 { .Plain } else { .Off }, 104.0, 24.0, false, offer_msg(.All { on: chosen == 0 }))
                 if pages > 1 {
@@ -113,8 +119,8 @@ priv fn draw_fm_bank(mut v: ui.View<Msg>, m: Model, o: SoundOffer, bank: FmBank)
 priv fn shortened(whole: str, lost: [str], w: f64) -> str {
     if text_width(whole) <= w || lost.len() < 2 { return whole.clone() }
     let n = lost.len() - 1
-    while n > 1 && text_width("Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} and ${lost.len() - n} more") > w { n -= 1 }
-    "Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} and ${lost.len() - n} more"
+    while n > 1 && text_width("Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} + ${lost.len() - n} more") > w { n -= 1 }
+    "Similar, without ${std.text.join(lost[0..n].to_vec(), ", ")} + ${lost.len() - n} more"
 }
 
 /// Shows the voices of a System Exclusive file dropped at a place of the window. False after a notice if there are none.

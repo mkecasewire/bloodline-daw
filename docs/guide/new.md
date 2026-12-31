@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Open sounds of a DX7.** Drop a `.syx` file on the window, listen to its sounds, then put one on a track or keep all in
+  My sounds. They play on the FM synth. Read more in [Instruments](instruments.md#sounds-of-a-dx7).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)
