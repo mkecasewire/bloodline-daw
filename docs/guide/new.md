@@ -929,6 +929,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Take your mix settings to another studio.** Choose tracks, then print their levels, sends and effects, or save a
+  page or text file. [Mix as a sheet…](app) See [Export](export.md).
 - **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
   the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other

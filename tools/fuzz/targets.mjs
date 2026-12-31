@@ -1059,6 +1059,7 @@ const CALLS = {
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_listening_info: ['h', 'out8'],
+    app_mix_sheet: ['h', 'out8'],
     app_credits: ['h', 'out8'],
     app_credits_set: ['h', 'json'],
     app_credits_leave: ['h'],

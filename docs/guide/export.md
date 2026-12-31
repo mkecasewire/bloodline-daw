@@ -30,6 +30,15 @@ holds for files for other programs and for songs and tracks that you send.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Write down the mix
+
+Choose **Finish and share** › [Mix as a sheet…](app) in the project menu. Tick the tracks to include, then print the
+sheet or save it as a page or plain text. Each line gives the volume, position, clips and sends. Effects follow in order
+with the settings you changed. The sheet marks missing recordings and plugins and leaves out recording names and folders.
+
+For a loudness reading, open **LUFS**, click **Measure the song** and leave that panel open while you make the sheet.
+The tempo, length and loudness describe the whole mix even when you choose just a few tracks.
+
 ## Credits
 
 Open the project menu and choose **Finish and share › Credits…**. Everything there is optional.

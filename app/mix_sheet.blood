@@ -1,0 +1,153 @@
+/// A snapshot for another mixer. Only the host knows which recordings are still in storage.
+namespace app
+
+priv const SHOW_MIX_SHEET: u32 = 1046
+
+@derive(std.Json)
+priv struct MixStrip {
+    line: str
+    effects: Vec<str> = []
+    plugins: Vec<str> = []
+    recordings: Vec<u32> = []
+}
+
+@derive(std.Json)
+priv struct MixSheet {
+    title: str
+    summary: str
+    tracks: Vec<MixStrip>
+    lost: Vec<u32>
+}
+
+// An imported track or plugin can be named after a file. Do not print even the last part of a path.
+priv fn mix_sheet_name(name: str, fallback: str) -> str {
+    let text = name.replace("\n", " ").replace("\r", " ").trim().clone()
+    if text.is_empty() || text.contains("/") || text.contains("\\") { return fallback.clone() }
+    let lower = std.text.lower(text)
+    for end in [".wav", ".wave", ".flac", ".aif", ".aiff", ".mp3", ".mp4", ".m4a", ".aac", ".ogg", ".opus", ".mid", ".midi", ".vst3", ".clap", ".dll"] {
+        if lower.contains(end) { return fallback.clone() }
+    }
+    text
+}
+
+// Imported tracks can inherit a recording name with the extension stripped.
+priv fn Model.mix_route(m: Model, id: u32) -> str {
+    let name = track_name(m, id)
+    for sample in m.song.samples() {
+        let dot = sample.name.rfind(".") ?? sample.name.len()
+        if name == sample.name || name == sample.name[0..dot] { return "Track $id" }
+    }
+    mix_sheet_name(name, "Track $id")
+}
+
+priv fn Model.mix_plugin(m: Model, p: session.Plugin, mut strip: MixStrip) -> str {
+    let id = std.text.lower(p.active_id())
+    let name = mix_sheet_name(p.name, "Plugin")
+    let maker = mix_sheet_name(p.vendor, "maker unknown")
+    let version = "version unknown"
+    let found = false
+    for k in m.vst.known {
+        if !id.is_empty() && std.text.lower(k.id) == id {
+            found = true
+            name = mix_sheet_name(k.name, name)
+            maker = mix_sheet_name(k.vendor, maker)
+            version = mix_sheet_name(k.version, version)
+            break
+        }
+    }
+    if !found { name.push_str(" (missing)") }
+    let details = "$name · $maker · $version"
+    if !strip.plugins.contains(details) { strip.plugins.push(details) }
+    name
+}
+
+priv fn Model.mix_device(m: Model, d: session.Device, mut strip: MixStrip) -> str {
+    let name = if d.plugin is .Some(p) { m.mix_plugin(p, mut strip) } else { device_name(d) }
+    if !d.on { name.push_str(" (off)") }
+    if d.original is .Some(o) { name.push_str(" in place of ${m.mix_plugin(o.plugin, mut strip)}") }
+    for id in d.samples { if id != 0 && !strip.recordings.contains(id) { strip.recordings.push(id) } }
+    let changes: Vec<str> = []
+    if d.key != 0 { changes.push("follows ${m.mix_route(d.key)}") }
+    for i in 0..d.params.len() {
+        let index = i.to_u32()
+        let .Some(p) = catalog.param(d.kind, index) else { continue }
+        let value = d.params[i]
+        if value == p.default || catalog.is_press(d.kind, index) { continue }
+        let text = if !setting_choices(d.kind, index, p) { setting_text(m.prefs.notes, p, value) }
+            else if p.max == 1.0 { if value == 0.0 { "Off" } else { "On" } }
+            else { note_choice(m.prefs.notes, d, index, value) ?? choice_text(m.prefs.notes, d.kind, index, value) }
+        changes.push("${p.name} $text")
+    }
+    if !changes.is_empty() { name.push_str(" — ${std.text.join(changes, ", ")}") }
+    name
+}
+
+priv fn Model.mix_strip(m: Model, t: session.Track) -> MixStrip {
+    let strip = MixStrip { line: m.mix_route(t.id) }
+    let parts: Vec<str> = []
+    if t.kind == session.GROUP { parts.push("Group") }
+    else if t.kind == session.RETURN { parts.push("Return") }
+    else {
+        if t.instrument is .Some(inst) { parts.push(m.mix_device(inst, mut strip)) }
+        let (audio, notes, cells) = (0u64, 0u64, 0u64)
+        for c in m.song.project().clips {
+            if c.track != t.id { continue }
+            if m.song.sample(c.sample).is_some() {
+                audio += 1
+                if !strip.recordings.contains(c.sample) { strip.recordings.push(c.sample) }
+            } else { notes += 1 }
+        }
+        for c in m.song.project().cells {
+            if c.track == t.id && c.clip is .Some(x) {
+                cells += 1
+                if !m.song.has_notes(x) && !strip.recordings.contains(x.sample) { strip.recordings.push(x.sample) }
+            }
+        }
+        if audio > 0 { parts.push(counted(audio, "audio clip")) }
+        if notes > 0 { parts.push(counted(notes, "note clip")) }
+        if cells > 0 { parts.push(counted(cells, "cell")) }
+        if audio + notes + cells == 0 { parts.push("no clips") }
+    }
+    parts.push("${gain_text(t.gain)} ${pan_text(t.pan)}")
+    if t.mute { parts.push("muted") }
+    if t.solo { parts.push("solo") }
+    if t.frozen is .Some(x) { parts.push("frozen"); strip.recordings.push(x.sample) }
+    if t.group != 0 { parts.push("to ${m.mix_route(t.group)}") }
+    for s in t.sends {
+        parts.push("send to ${m.mix_route(s.to)} ${gain_text(s.gain)}${if s.before { " before fader" } else { "" }}")
+    }
+    strip.line.push_str(" · ${std.text.join(parts, " · ")}")
+    for d in t.effects {
+        let effect = m.mix_device(d, mut strip)
+        strip.effects.push(effect)
+    }
+    strip
+}
+
+fn Model.mix_sheet(m: Model) -> str {
+    let p = m.song.project()
+    let tracks = [m.mix_strip(t) for t in p.tracks]
+    let main = MixStrip { line: "Main · ${gain_text(p.master_gain)}" }
+    for d in p.main_effects {
+        let effect = m.mix_device(d, mut main)
+        main.effects.push(effect)
+    }
+    tracks.push(main)
+    let lost: Vec<u32> = []
+    for list in m.song.imports() { for file in list.lost { lost.push(file.sample) } }
+    let tempo = tempo_text(p.bpm.start())
+    if p.bpm.points().len() > 1 { tempo.push_str(" at start, changes") }
+    let key = if m.song.song_key().is_some() { m.song_key_text() } else { "key unset" }
+    let length = clock_text(session.beats_to_seconds(p.length(), m.bpm()), 1)
+    let file = m.file_loudness()
+    let loud = if file.len() > 4 { if file[4] <= -120.0 { "silent" } else { "${short_number(file[4].to_f64(), 1)} LUFS" } } else { "loudness not measured" }
+    std.json.encode(MixSheet { title: mix_sheet_name(p.name, "Mix"), summary: "$tempo · $key · $length · $loud", tracks, lost })
+}
+
+/// Gives the page the mix settings and recording numbers, without the recording names.
+@export("app_mix_sheet")
+pub fn app_mix_sheet(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give(s.model.mix_sheet(), mut out)
+}
