@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 127
+priv const VERSION: u64 = 136
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -31,6 +31,8 @@ priv struct SavedSample {
     beats: Vec<BeatPart> = []
     @std.Json(omit_empty)
     click: Option<bool> = .None
+    @std.Json(omit_empty)
+    covers: Option<Covers> = .None
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -46,8 +48,6 @@ priv struct Saved {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
-    @std.Json(omit_empty)
-    imported: Option<ImportList> = .None
 }
 
 // `Saved` without the notes and renders, which are read on their own: with them, Blood 0.0.24 decodes every clip a quarter slower.
@@ -58,6 +58,7 @@ priv struct Opened {
     samples: Vec<SavedSample>
     @std.Json(omit_empty)
     notepad: str = ""
+    // Where the one list of an import was up to version 135.
     @std.Json(omit_empty)
     imported: Option<ImportList> = .None
 }
@@ -82,11 +83,11 @@ priv fn encoded(s: Session, p: Project) -> str { written(s, p, move with_texts(s
 
 priv fn written(s: Session, p: Project, move project: Project, version: u64) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: if x.click { .Some(true) } else { .None }
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), covers: x.covers.clone(), click: if x.click { .Some(true) } else { .None }
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
-    std.json.encode(Saved { version, notes: save_lists(s, p), renders, project, samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
+    std.json.encode(Saved { version, notes: save_lists(s, p), renders, project, samples, notepad: s.notepad.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -102,7 +103,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
     check_notepad(f.notepad)?
-    check_imported(f.imported)?
+    if f.imported is .Some(x) && f.project.imports.is_empty() { f.project.imports = [x.clone()] }
     if version < 9 { add_key_settings(mut f.project) }
     // Sampled instruments got more sliders without a new version.
     for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
@@ -111,6 +112,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     // The wavetable got places for two tables of one's own.
     if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 101 { for d in mut f.project.mix_devices { if d.kind == catalog.WAVETABLE { d = fill_instrument(d.clone()) } } }
+    if version < 133 { keep_loudness(mut f.project) }
     let samples = load_samples(f.samples)?
     let curves: Vec<KeptCurves> = []
     let lists = load_lists(read_notes(json) catch {
@@ -135,6 +137,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     loosen(mut project)
     prune_sheet(mut project)
     prune_joined(mut project)
+    prune_boxes(mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
         for t in project.tracks {
@@ -147,9 +150,10 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
         }
         for d in project.mix_devices { next_id = std.num.max(next_id, d.id + 1) }
         for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
-        for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, c.link ?? 0) + 1) }
+        for c in project.clips { next_id = std.num.max(next_id, std.num.max(c.id, std.num.max(c.link ?? 0, if c.boxed is .Some(b) { b.id } else { 0 })) + 1) }
         for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
         for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
+        for x in project.to_dos { next_id = std.num.max(next_id, x.id + 1) }
         for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, std.num.max(x.id, x.link ?? 0) + 1) } }
         project.next_id = next_id
     }
@@ -160,7 +164,6 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.next_sample = next
     replace_project(mut s, move project)
     s.notepad = f.notepad
-    s.imported = f.imported
     s.stretches = stretches
     sweep_stretches(mut s)
 }
@@ -279,10 +282,11 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), click: x.click == .Some(true), fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), covers: x.covers.clone(), click: x.click == .Some(true), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
+    load_covers(mut samples)?
     samples
 }
 
@@ -296,7 +300,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
     check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
-    for c in p.cells { if c.clip is .Some(x) { check(valid_colour(x.colour), "invalid clip colour")? } }
+    for c in p.cells { if c.clip is .Some(x) { check(valid_colour(x.colour), "invalid clip colour")?; check(x.mute != .Some(false), "invalid clip")? } }
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
     check(send_count(p) <= MAX_SENDS, "too many sends")?
     check(device_count(p) <= MAX_DEVICES, "too many effects and instruments")?
@@ -307,6 +311,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for r in p.rows { ids.push(r.id) }
     for l in p.links { ids.push(l.id) }
     for x in p.markers { ids.push(x.id) }
+    for x in p.to_dos { ids.push(x.id) }
     for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
@@ -315,7 +320,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
         check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0) && within(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), "invalid track")?
-        check(t.kind <= RETURN, "invalid track")?
+        check(t.kind <= RETURN && (t.bend_range ?? BEND_RANGE) >= 1 && (t.bend_range ?? BEND_RANGE) <= MAX_BEND_RANGE, "invalid track")?
         if t.output is .Some(wire) {
             let (device, pair) = (wire.id, wire.pair)
             check(t.kind == TRACK && t.instrument.is_none() && pair >= 1 && pair < 8 && output_source(p, device).is_some(), "invalid plugin output")?
@@ -361,6 +366,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0 && c.stretch_mode == STRETCH_FULL, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(valid_colour(c.colour), "invalid clip colour")?
+        check(c.mute != .Some(false), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(takes_fit(c, most) && only_fits(c, most), "invalid takes")?
         check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?
@@ -377,6 +383,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_lyrics(p)?
+    check_credits(p)?
+    check_imports(p)?
+    check_to_dos(p)?
     check_macros(p)?
     check_links(p)?
     check_crossfader(p)?

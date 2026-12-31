@@ -20,7 +20,11 @@ priv const CRUSH_WRAP_EPS: f64 = 1.0e-12
 
 priv struct Bitcrusher {
     rate: f64
-    bits: Glide
+    /// The old bits, the new ones and the way between them. A depth in between would step from one grid of levels to the next.
+    bits: f64
+    next_bits: f64
+    want_bits: f64
+    turn: Glide
     /// Fractional ZOH phase increment `min(1.0, target_sr / rate)`, glided smoothly in octaves.
     hold_step: Glide
     mix: Glide
@@ -34,7 +38,10 @@ priv fn new_bitcrusher(rate: f64) -> Bitcrusher {
     let unit = Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
     Bitcrusher {
         rate
-        bits: Glide { now: 12.0, target: 12.0, step: 0.0, left: 0 }
+        bits: 12.0
+        next_bits: 12.0
+        want_bits: 12.0
+        turn: Glide {}
         hold_step: unit
         mix: unit
     }
@@ -44,7 +51,14 @@ priv fn new_bitcrusher(rate: f64) -> Bitcrusher {
 priv fn bitcrusher_set(mut u: Bitcrusher, index: u64, value: f64, snap: bool) {
     let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
     match index {
-        catalog.CRUSH_BITS => glide_to(mut u.bits, value, n)
+        catalog.CRUSH_BITS => {
+            u.want_bits = value
+            if snap {
+                u.bits = value
+                u.next_bits = value
+                u.turn = Glide {}
+            }
+        }
         catalog.CRUSH_RATE => {
             let step = std.num.min(1.0, std.num.max(value, CRUSH_MIN_RATE) / u.rate)
             exp_glide_to(mut u.hold_step, step, n)
@@ -55,7 +69,9 @@ priv fn bitcrusher_set(mut u: Bitcrusher, index: u64, value: f64, snap: bool) {
 
 @budget(max_heap_allocs: 0)
 priv fn bitcrusher_reset(mut u: Bitcrusher) {
-    glide_to(mut u.bits, u.bits.target, 0)
+    u.bits = u.want_bits
+    u.next_bits = u.want_bits
+    u.turn = Glide {}
     exp_glide_to(mut u.hold_step, u.hold_step.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     u.held_l = 0.0
@@ -73,13 +89,20 @@ priv fn crush_quantize(x: f64, bits: f64) -> f64 {
 
 @budget(max_heap_allocs: 0)
 priv fn bitcrusher_process(mut u: Bitcrusher, mut left: [f32], mut right: [f32]) {
+    let fade = frames_in(GLIDE_S, u.rate)
     for i in 0..left.len() {
         let raw_l = left[i]
         let raw_r = right[i]
         let in_l = within(raw_l, LOUDEST).to_f64()
         let in_r = within(raw_r, LOUDEST).to_f64()
 
-        let bits = glide_next(mut u.bits)
+        // A change during a change waits for it to end.
+        if u.turn.left == 0 && u.want_bits != u.bits {
+            u.next_bits = u.want_bits
+            u.turn = Glide {}
+            glide_to(mut u.turn, 1.0, fade)
+        }
+        let turn = glide_next(mut u.turn)
         let step = exp_glide_next(mut u.hold_step)
         let mix = glide_next(mut u.mix).to_f32()
 
@@ -96,10 +119,15 @@ priv fn bitcrusher_process(mut u: Bitcrusher, mut left: [f32], mut right: [f32])
             u.phase += step
         }
 
+        let (fine_l, fine_r) = (crush_quantize(u.held_l, u.bits), crush_quantize(u.held_r, u.bits))
+        if u.next_bits != u.bits {
+            fine_l += turn * (crush_quantize(u.held_l, u.next_bits) - fine_l)
+            fine_r += turn * (crush_quantize(u.held_r, u.next_bits) - fine_r)
+            if u.turn.left == 0 { u.bits = u.next_bits }
+        }
         if mix == 0.0 { continue }
 
-        let wet_l = crush_quantize(u.held_l, bits).to_f32()
-        let wet_r = crush_quantize(u.held_r, bits).to_f32()
+        let (wet_l, wet_r) = (fine_l.to_f32(), fine_r.to_f32())
         if mix == 1.0 {
             left[i] = wet_l
             right[i] = wet_r

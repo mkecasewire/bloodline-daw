@@ -105,6 +105,7 @@ pub fn Model.build_tracker(mut m: Model, ids: [u32]) -> bool {
 priv fn place_tracker(mut m: Model, x: TrackerImport, ids: [u32]) -> bool {
     if m.taking() || ids.len() != x.sounds.len() { return false }
     for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let folded = m.all_folded([])
     if !m.song.reset(ids) { return false }
     m.reset_view()
     m.song.begin()
@@ -141,8 +142,9 @@ priv fn place_tracker(mut m: Model, x: TrackerImport, ids: [u32]) -> bool {
         if !place_tracker_line(mut m, l, track, name, reach) { lines.push(session.ImportLine { part: .LeftOut, text: "Notes or moves of $name, which have no room." }) }
     }
     m.song.commit()
+    if folded { m.fold_new() }
     m.notice = "Imported ${counted(x.module.lines.len(), "track")} from ${x.name}.${if lines.is_empty() { "" } else { " Project menu › What the import changed… lists what is different." }}"
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }

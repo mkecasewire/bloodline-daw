@@ -157,6 +157,8 @@ pub fn Model.scroll_chain(mut m: Model, rows: i64) {
 @derive(Copy, Eq)
 pub enum DeviceMsg {
     Add { kind: u32 }
+    /// Turns the branches of the open Split down so that copies are no louder than the sound itself, or up again.
+    KeepLevel { keep: bool }
     /// Asks which effect to add to a branch of the open Split.
     AddInto { branch: u32 }
     Pick { id: u32 }
@@ -226,6 +228,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         }
         .TuneBoom => ()
         .AddInto { branch } => m.add_into(branch)
+        .KeepLevel { keep } => { let _ = m.song.keep_split_level(d.device, keep) }
         .Pick { id } => m.pick_device(id)
         .Step { down } => {
             let chain = m.chain(d.track)
@@ -310,7 +313,7 @@ pub fn is_chosen(p: catalog.Param) -> bool { p.whole && (p.split > 0.0 || (p.max
 
 // The named responses include more than twenty choices on a track and on a clip.
 fn setting_choices(kind: u32, index: u32, p: catalog.Param) -> bool {
-    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || (kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND) || lists_six(kind, index) || is_chosen(p)
+    (kind == catalog.ROOM && index == catalog.ROOM_SOURCE) || (kind == catalog.BLOODSYNTH && index == catalog.BLOODSYNTH_SOUND) || lists_drip(kind, index) || lists_six(kind, index) || is_chosen(p)
 }
 
 // A scale of one's own begins with the notes of the scale before it, so that nothing changes yet.
@@ -471,7 +474,18 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.GRAINS_IN_TIME { return catalog.GRAINS_STEP_NAMES[value.to_u64()].clone() }
         if index.to_u64() == catalog.GRAINS_SCALE { return catalog.GRAINS_SCALES[value.to_u64()].clone() }
     }
+    if catalog.is_press(kind, index) { return catalog.PRESSES[value.to_u64()].clone() }
     if kind == catalog.BLOODSYNTH { return if index == catalog.BLOODSYNTH_SOUND { catalog.BLOODSYNTH_SOUNDS[value.to_u64()].name.clone() } else { catalog.BLOODSYNTH_ARTICULATIONS[value.to_u64()].clone() } }
+    if kind == catalog.DRIP {
+        match index {
+            catalog.DRIP_SOUND => return catalog.DRIP_SOUNDS[catalog.drip_place(value)].name.clone()
+            catalog.DRIP_PLAYING => return catalog.DRIP_PLAYINGS[value.to_u64()].clone()
+            catalog.DRIP_CHORD => return catalog.DRIP_CHORDS[value.to_u64()].clone()
+            catalog.DRIP_ARPEGGIO => return catalog.DRIP_ARPEGGIOS[value.to_u64()].clone()
+            catalog.DRIP_CHORUS => return catalog.DRIP_CHORUSES[value.to_u64()].clone()
+            _ => ()
+        }
+    }
     if kind == catalog.SIX && six_choice(index, value) is .Some(text) { return text }
     if kind == catalog.DISTORTION { return if index == catalog.DIST_BANDS { catalog.DIST_COUNTS[value.to_u64()].clone() } else { catalog.DIST_KINDS[value.to_u64()].clone() } }
     if catalog.pressure_setting(kind) == .Some(index) {
@@ -499,6 +513,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.GLITCH && index == catalog.GLITCH_DIVISION { ["1/4", "1/8", "1/16", "1/32", "1/64"] }
         else if kind == catalog.SYNTH || kind == catalog.FM || kind == catalog.WAVETABLE || (kind == catalog.CHOIR && index == catalog.VOICES_STEP) { synth_choices(kind, index) }
         else if kind == catalog.DRONE && index == catalog.DRONE_WHEEL { ["Vibrato", "Brightness", "Threat"] }
+        else if kind == catalog.KICK && index == catalog.KICK_CLICK_KIND { [x.clone() for x in catalog.KICK_CLICKS] }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 9 { ["None"] }
@@ -514,6 +529,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.RESONATORS && index.to_u64() == catalog.RESON_SPREAD { [x.clone() for x in catalog.RESON_SPREADS] }
         else if kind == catalog.BUS_GLUE { catalog.bus_glue_choices(index) }
         else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
+        else if kind == catalog.PHASEFIT && index.to_u64() == catalog.FIT_TURN { [x.clone() for x in catalog.FIT_TURNS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
@@ -531,6 +547,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.WINDS && index == catalog.WINDS_MODEL { ["Flute", "Reed", "Brass"] }
         else if kind == catalog.WINDS && index == catalog.WINDS_WHEEL { ["Vibrato", "Breath"] }
         else if kind == catalog.CHIP { chip_choices(index) }
+        else if kind == catalog.VECTOR { vector_choices(index) }
         else if kind == catalog.LIVE_TUNE { catalog.live_tune_choices(index) }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
         else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
@@ -598,9 +615,12 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
     // Past an end the list scrolls by a row for each move of the pointer.
     if row < 0.0 { d.top = std.u64.saturating_sub(d.top, 1) }
     if row > m.chain_rows().to_f64() { d.top += 1 }
-    let len = m.chain(d.track).len()
+    let chain = m.chain(d.track)
+    let len = chain.len()
     d.top = std.num.min(d.top, std.u64.saturating_sub(len, m.chain_rows()))
-    d.gap = .Some(std.num.min(len, d.top + std.f64.clamp(row, 0.0, m.chain_rows().to_f64()).to_u64()))
+    // Below a branch at the end is the end of the branch, and another row down the place behind the Split.
+    let behind = !chain.is_empty() && chain[len - 1].branch != 0 && row > (len - d.top).to_f64()
+    d.gap = .Some(if behind { len + 1 } else { std.num.min(len, d.top + std.f64.clamp(row, 0.0, m.chain_rows().to_f64()).to_u64()) })
     m.dock = .Some(d)
 }
 
@@ -735,9 +755,9 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                         if d.instrument { panel_keys_button(mut v, m, d) }
-                        // A narrow window has no room for it. The command search still has it.
-                        if d.instrument && m.w - m.column_w() >= 802.0 { copy_sound_button(mut v, m, d) }
+                        if d.instrument && m.copy_button_fits(d) { copy_sound_button(mut v, m, d) }
                         draw_compare(mut v, m, d)
+                        draw_bend_button(mut v, m, d)
                         draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
@@ -800,7 +820,12 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
         // Where a dragged effect would go.
         if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(SIGNAL)) }
-        if d.gap == .Some(i + 1) { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
+        if d.gap == .Some(i + 1) {
+            // Beside the mark of the branch if the effect would join it.
+            let left = if x.branch != 0 && i + 1 == m.chain(d.track).len() { 31.0 } else { 0.0 }
+            block(mut v, left, DEVICE_H - 2.0, FILES_W - left, 2.0, rgb(SIGNAL))
+        }
+        if d.gap == .Some(i + 2) && i + 1 == m.chain(d.track).len() { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
         write(mut v, if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 9.0, 6.0, 20.0, 14.0, ink, ui.Font.sized(11.0, 0))
         let label = if x.kind == catalog.MULTIBAND { name.replace(" compressor", "") } else { name.clone() }
         if x.branch != 0 { draw_branch_mark(mut v, x.branch, ink) }
@@ -885,10 +910,16 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
+        if x.kind == catalog.SPLIT { keep_level_button(mut v, x) }
         if x.kind == catalog.LIVE_TUNE { tune_title(mut v, m, x) }
         if x.kind == catalog.NOTE_CANON { line(mut v, "rests", m.canon_hint(d.track, m.heard(x)), 11.0, 0, TEXT) }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.AMPCAP {
+            button(mut v, "choose_capture", "Choose capture", .Plain, 112.0, 23.0, false, Msg.ChooseCapture)
+            v.describe(0, "Choose a .nam file. You can also drop it on this panel.")
+        }
         if x.kind == catalog.LIVE_CLEAN { draw_learning(mut v, m, x) }
+        if x.kind == catalog.LOOPER { draw_looper_title(mut v, m, x) }
         if x.kind == catalog.RESONATORS { resonators_title(mut v, m, x) }
         if x.kind == catalog.PITCHER && x.notes_from() == .Nowhere && x.params[catalog.PITCHER_IN_KEY] != 0.0 && m.song.song_key() is .Some(k)
             && (x.params[catalog.PITCHER_KEY] != k.tonic.to_f64() || x.params[catalog.PITCHER_SCALE] != k.scale.to_f64()) {
@@ -923,6 +954,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if !wide { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
+    if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
     draw_fields(mut v, m, d, x)
     if x.kind == catalog.ROOM && x.on {
         let warning = room_warning(m)
@@ -949,10 +981,13 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
+            if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
+            if x.kind == catalog.DRIP { drip_credit(mut v) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
+        if x.kind == catalog.PHASEFIT { draw_phase_fit(mut v, m, x) }
         draw_moving_meter(mut v, m, x)
     }
 }
@@ -988,9 +1023,11 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(x) = m.song.device(d.device) else { return }
     if m.played_open() { notes_menu(mut v, m, x); return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, NO_KEY)]
+    // To fit the phase takes a track.
+    let fits = m.menu is .FitKey
+    let names: Vec<(u32, str)> = if fits { [] } else { [(0, NO_KEY)] }
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
-    let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
+    let rows = std.num.max(1, std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64()))
     let columns = rows_of(names.len(), rows)
     let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
     panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
@@ -998,7 +1035,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
             for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
                 for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
                     let (track, name) = names[i].clone()
-                    item(mut v, "track", name, FOLLOW_W, track == key, Msg.Device { msg: .Follow { track } })
+                    item(mut v, "track", name, FOLLOW_W, track == key, if fits { Msg.FitPhase { track } } else { Msg.Device { msg: .Follow { track } } })
                 } }
             } }
         }
@@ -1025,7 +1062,7 @@ priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let step = w / 240.0
             for i in 0..240u64 {
                 let top = std.f64.round((h - 8.0) * (1.0 - levels[i])) + 4.0
-                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { ON } else { BUTTON_EDGE }))
+                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { LINK } else { BUTTON_EDGE }))
             }
         }
     }
@@ -1093,7 +1130,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - phase_fit_w(x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
@@ -1188,14 +1225,17 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         draw_knob(mut v, m, m.setting_control(id, index), -10.0, if is_chosen(p) { 8.0 } else { 1.0 })
         if setting_choices(x.kind, index, p) {
-            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
+            let choice_w = if catalog.is_press(x.kind, index) { 62.0 } else if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
                 // In a narrow column of an effect the name comes before the width of the list.
                 let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
                 std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
             }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
-                if p.max == 1.0 {
+                if catalog.is_press(x.kind, index) {
+                    button(mut v, "press", m.press_label(x, index), .Plain, 62.0, 23.0, false, Msg.Looper { msg: .Press { device: id, index } })
+                    teach(mut v, m, .Setting { id, index }, 0, p.name)
+                } else if p.max == 1.0 {
                     let on = value != 0.0
                     button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
                     teach(mut v, m, .Setting { id, index }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
@@ -1206,15 +1246,13 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * height + 27.0 + if x.kind == catalog.SPLIT { SPLIT_HEADS_H } else { 0.0 }
                     group(mut v, "box") { mut v =>
                         let chosen = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
-                        value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
+                        value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: if lists_drip(x.kind, index) { .DripSounds { bank: drip_bank(value), x: left, y: top } } else { .Choice { index, x: left, y: top } } }) { mut v =>
                             teach(mut v, m, .Setting { id, index }, 0, chosen)
                         }
                     }
                 }
             }
-            v.on_input(|move e| {
-                if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
-            })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
             return
         }
         let ink = if idle || waits { OFF_TEXT } else if led || motion.is_some() { LINK } else { TEXT }
@@ -1334,7 +1372,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             let moved = m.moved(x)
             let line = [equaliser_db(moved.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
             v.canvas_static("line", ui.Size { w: out.w.to_f32(), h: out.h.to_f32() }, |mut ctx| {
-                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
+                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { LINK } else { BUTTON_EDGE }) }
                 for i in 0..CURVE_STEPS {
                     let (a, b) = (line[i], line[i + 1])
                     // What lies below the drawing is left out.
@@ -1354,7 +1392,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                     v.stack_at("handle", k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         let (a, b) = (std.f64.round(hx - out.x) - 8.0, std.f64.round(hy - out.y) - 8.0)
                         let chosen = band == d.band
-                        block(mut v, a, b, 17.0, 17.0, rgb(if on { ON } else { BUTTON_EDGE }))
+                        block(mut v, a, b, 17.0, 17.0, rgb(if on { if chosen { ON } else { LINK } } else { BUTTON_EDGE }))
                         if !chosen { block(mut v, a + 1.0, b + 1.0, 15.0, 15.0, rgb(WHITE)) }
                         write(mut v, "${band + 1}", a, b + 2.0, 17.0, 13.0, if chosen { WHITE } else if on { ON } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
                     }

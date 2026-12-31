@@ -612,12 +612,13 @@ fn render_mono(mut v: Voice, q: MonoBlock, b: Block, semis: f32, hiss: f32, mut 
 pub struct Funnel {
     first: [f32; 24] = [0.0; 24],
     second: [f32; 64] = [0.0; 64],
+    top: CleanTop = CleanTop {},
 }
 
 /// A longer one for the last step, which has to be steep.
 const STEEP: [f32; 16] = [0.3172368, -0.102922, 0.0584831, -0.0384726, 0.026776, -0.0190228, 0.0135391, -0.0095388, 0.0065922, -0.0044325, 0.002875, -0.0017806, 0.0010385, -0.0005584, 0.0002666, -0.0001146]
 
-fn Funnel.run(mut f: Funnel, over: u64, n: u64, four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn Funnel.run(mut f: Funnel, over: u64, clean: bool, n: u64, four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     let two: [f32; 32] = [0.0; 32]
     if over == 4 {
         for i in 0..n * 2 {
@@ -631,6 +632,7 @@ fn Funnel.run(mut f: Funnel, over: u64, n: u64, four: [f32; 64], mut left: [f32;
     } else if over == 2 {
         for i in 0..n * 2 { two[i] = four[i] }
     }
+    if over > 1 { f.top.run(clean, mut two[0..n * 2]) }
     for i in 0..n {
         let x = four[i]
         if over > 1 {

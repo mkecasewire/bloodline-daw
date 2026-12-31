@@ -38,8 +38,8 @@ pub enum LaneKnob {
     /// The volume of a track or the level of a send.
     Gain
     Pan
-    /// The pitch wheel under notes, from −1 to 1 for two semitones either way, and the modulation wheel from 0 to 1.
-    Bend
+    /// The pitch wheel under notes, from −1 to 1 for `range` semitones either way, and the modulation wheel from 0 to 1.
+    Bend { range: u32 }
     Modulation
     /// A setting of a kind of device in `catalog`.
     Setting { kind: u32, index: u32 }
@@ -326,7 +326,7 @@ pub fn LaneKnob.param(k: LaneKnob) -> Option<catalog.Param> {
 pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
     match k {
         .Gain => value >= 0.0 && value <= session.MAX_GAIN
-        .Pan | .Bend => value >= -1.0 && value <= 1.0
+        .Pan | .Bend { .. } => value >= -1.0 && value <= 1.0
         .Modulation | .Plugin => value >= 0.0 && value <= 1.0
         .Setting { .. } => if k.param() is .Some(p) { p.accepts(value) } else { false }
     }
@@ -336,7 +336,7 @@ pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
 pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
     match k {
         .Gain => fader_at(value)
-        .Pan | .Bend => (value + 1.0) / 2.0
+        .Pan | .Bend { .. } => (value + 1.0) / 2.0
         .Modulation | .Plugin => value
         .Setting { .. } => if p is .Some(x) { std.f64.clamp(travel_of(x, value), 0.0, 1.0) } else { 0.0 }
     }
@@ -346,7 +346,7 @@ pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
 pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
     match k {
         .Gain => fader_gain(up)
-        .Pan | .Bend => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
+        .Pan | .Bend { .. } => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
         .Modulation => std.f64.clamp(up, 0.0, 1.0)
         // Where the plugin has said how it writes the value.
         .Plugin => std.f64.round(std.f64.clamp(up, 0.0, 1.0) * PLUGIN_STEPS) / PLUGIN_STEPS
@@ -355,13 +355,13 @@ pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
 }
 
 // A switch or a choice has only whole values, between its points too.
-fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) && p.whole { std.f64.round(value) } else { value } }
+fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(p) { p.slider().fitted(value) } else { value } }
 
 // Whether a line that is straight in value is straight on the screen.
 fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     match k {
         .Gain => false
-        .Pan | .Bend | .Modulation | .Plugin => true
+        .Pan | .Bend { .. } | .Modulation | .Plugin => true
         .Setting { .. } => if p is .Some(x) { !x.whole && std.f64.abs(travel_of(x, (x.min + x.max) / 2.0) - 0.5) < 0.01 } else { true }
     }
 }
@@ -377,7 +377,7 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
         .Plugin => "${short_number(value * 100.0, 1)} %"
-        .Bend => "${if value > 0.0 { "+" } else { "" }}${short_number(value * 2.0, 2)} st"
+        .Bend { range } => "${if value > 0.0 { "+" } else { "" }}${short_number(value * range.to_f64(), 2)} st"
         .Modulation => "${short_number(value * 100.0, 0)}%"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
@@ -395,7 +395,7 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
             else if plain.ends_with("l") { if parse_number(plain, "l") is .Some(x) { .Some(-x / 50.0) } else { .None } }
             else if parse_number(plain, "r") is .Some(x) { .Some(x / 50.0) } else { .None }
         .Plugin => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
-        .Bend => if parse_number(plain, "st") is .Some(x) { .Some(x / 2.0) } else { .None }
+        .Bend { range } => if parse_number(plain, "st") is .Some(x) { .Some(x / range.to_f64()) } else { .None }
         .Modulation => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
             let .Some(p) = k.param() else { return .None }
@@ -424,7 +424,7 @@ priv fn LaneKnob.help(k: LaneKnob) -> str {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
         .Plugin => "Type a value exactly as the plugin writes it, or a percentage from 0 to 100 %."
-        .Bend => "Type a bend from -2 to 2 semitones."
+        .Bend { range } => "Type a bend from -$range to $range semitones."
         .Modulation => "Type a strength from 0 to 100%."
         .Setting { .. } => {
             let .Some(p) = k.param() else { return "" }
@@ -531,7 +531,7 @@ fn AutoLane.y_of(l: AutoLane, p: Option<catalog.Param>, value: f64) -> f64 { AUT
 priv fn AutoLane.value_of(l: AutoLane, y: f64) -> f64 {
     let value = l.knob.value(l.knob.param(), 1.0 - (y - AUTO_PAD) / l.plot_h())
     // A pixel beside the middle would leave the notes a little out of tune.
-    if l.knob is .Bend && std.f64.abs(value) * l.plot_h() < 5.0 { 0.0 } else { value }
+    if l.knob is .Bend { .. } && std.f64.abs(value) * l.plot_h() < 5.0 { 0.0 } else { value }
 }
 
 // How far a key moves the selected points, by the grid where the first of them is.
@@ -1023,7 +1023,11 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
             if l.moved(before, l.picked.clone(), by, 0.0) && l.span is .Some(s) { l.span = .Some((std.f64.max(0.0, s.0 + by), std.f64.min(session.MAX_BEATS, s.1 + by))) }
         }
         .Shift { up, fine } => {
-            let by: f64 = match l.knob.param() { .Some(p) if p.whole => 1.0 / (p.max - p.min), _ => if fine { 0.002 } else { 0.02 } }
+            let by: f64 = if l.knob.param() is .Some(p) && p.whole {
+                // The next number is further away beyond a gap.
+                let at = if l.lead() is .Some(ix) { l.list[ix].value } else { p.min }
+                std.f64.max(1.0, (p.slider().stepped(at, if up { 1.0 } else { -1.0 }) - at).abs()) / (p.max - p.min)
+            } else if fine { 0.002 } else { 0.02 }
             let way = if up { by } else { -by }
             if l.span is .Some(s) { l.lifted(before, s, way) } else { let _ = l.moved(before, l.picked.clone(), 0.0, way) }
         }
@@ -1200,12 +1204,12 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
             for i in 1..line.len() {
                 c.line(
                     ui.canvas.Pt.new(line[i - 1].0.to_f32(), line[i - 1].1.to_f32()), ui.canvas.Pt.new(line[i].0.to_f32(), line[i].1.to_f32()),
-                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
+                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(LINK) },
                 )
             }
         })
     } else {
-        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
+        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(LINK)) }
     }
     v.stack("points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
@@ -1227,7 +1231,7 @@ pub fn bend_handle(mut v: ui.View<Msg>, x: f64, y: f64, held: bool) {
     let half = std.f64.floor(HANDLE_PX / 2.0)
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new((std.f64.floor(x) - half).to_f32(), (std.f64.round(y) - half).to_f32(), HANDLE_PX.to_f32(), HANDLE_PX.to_f32())
-        fill: rgb(if held { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
+        fill: rgb(if held { LINK } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(LINK)
     })
 }
 

@@ -4,19 +4,18 @@ namespace abc
 priv const MAX_LINE_WORDS: u64 = 1000
 priv const USUAL_VELOCITY: u8 = 90
 priv const LEVELS: [(str, u8); 9] = [("pppp", 30), ("ppp", 30), ("pp", 45), ("p", 60), ("mp", 75), ("mf", 90), ("f", 105), ("ff", 120), ("fff", 127)]
-priv const JUMPS: [str; 9] = ["segno", "coda", "D.S.", "D.C.", "D.S.alcoda", "D.S.alfine", "D.C.alcoda", "D.C.alfine", "fine"]
 // Without a number, so many notes of a tuplet take the time of these. 0 is 3 in 6/8 and its like and 2 in other metres.
 priv const TUPLETS: [u64; 10] = [0, 0, 3, 2, 3, 0, 2, 0, 3, 0]
 
 /// A note in a bar. `tied` holds it into the next one of the same pitch.
 @derive(Copy)
-priv struct Hit { at: u64, length: u64, pitch: u8, velocity: u8, tied: bool = false }
+priv struct Hit { at: u64, length: u64, pitch: u8, velocity: u8, tied: bool = false, ornament: ornaments.Kind = .None, above: i32 = 2, below: i32 = -2 }
 
 /// A line of words that begins in a bar. `verse` counts from 0 among those of its `group`.
 priv struct Sung { at: u64, text: str, verse: u64, group: u64 }
 
 /// A bar as written, and the repeat signs at its ends. It plays `again` more times from the start of the repeat.
-priv struct Bar {
+struct Bar {
     hits: Vec<Hit> = []
     length: u64 = 0
     opens: bool = false
@@ -28,6 +27,12 @@ priv struct Bar {
     paces: Vec<(u64, f64)> = []
     chords: Vec<(u64, str)> = []
     sung: Vec<Sung> = []
+    graces: Vec<Grace> = []
+    // Where the signs for jumps stand, and what a jump back plays.
+    segno: Option<u64> = .None
+    coda: Option<u64> = .None
+    fine: bool = false
+    jump: Option<Jump> = .None
 }
 
 // So many notes in the time of others, and how many of them are left.
@@ -38,6 +43,11 @@ struct Voice {
     id: str
     name: str = ""
     shift: i32 = 0
+    drums: bool = false
+    // The same from `%%MIDI transpose`.
+    moved: i32 = 0
+    // An accidental holds for its own note only, as music without bar lines has it.
+    loose: bool = false
     alters: [i32; 7] = [0; 7]
     // The accidentals of this bar.
     held: [Option<i32>; 7] = [.None; 7]
@@ -64,11 +74,18 @@ struct Voice {
     line: u64 = 0
     verse_line: u64 = 0
     verse: u64 = 0
+    // Grace notes and an ornament that wait for their note, and whether a trill goes on.
+    graces: Vec<u8> = []
+    long: bool = false
+    ornament: ornaments.Kind = .None
+    trills: bool = false
 }
 
 struct Reader {
     voices: Vec<Voice> = []
     now: u64 = 0
+    // The voice that the last `V:` field names.
+    named: u64 = 0
     // The settings of the head, for every voice.
     head: Voice
     in_body: bool = false
@@ -86,11 +103,17 @@ struct Reader {
     notes: u64 = 0
     texts: u64 = 0
     last_field: u8 = 0
+    // Letters that the tune gives a meaning of its own.
+    letters: Vec<(u8, str)> = []
+    jumps: u64 = 0
+    // Whether to leave ornaments out, and how many there are.
+    plain: bool = false
+    found: u64 = 0
 }
 
 fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
     if raw.starts_with("%") {
-        if raw.starts_with("%%") && !raw.starts_with("%%%") { r.lost.orders += 1 }
+        if raw.starts_with("%%") && !raw.starts_with("%%%") && !r.midi_order(raw) { r.lost.orders += 1 }
         return
     }
     if is_field(raw) { r.field(raw)?; return }
@@ -99,6 +122,30 @@ fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
     if !r.goes_on { r.line_no += 1 }
     r.goes_on = line.ends_with("\\")
     r.music(line)?
+}
+
+// The orders for the player abc2midi that change which notes are meant, and channel 10, which has the drums. False for any other.
+fn Reader.midi_order(mut r: Reader, line: str) -> bool {
+    let words = [x.clone() for x in line.replace("\t", " ").split(" ") if !x.is_empty()]
+    if words.len() < 2 || words[0] != "%%MIDI" { return false }
+    if words[1] == "nobarlines" {
+        r.head.loose = true
+        for i in 0..r.voices.len() { r.voices[i].loose = true }
+        return true
+    }
+    if words[1] == "channel" && words.len() > 2 {
+        let drums = words[2] == "10"
+        if r.in_body { let v = r.voice(); r.voices[v].drums = drums } else if r.voices.is_empty() { r.head.drums = drums } else { r.voices[r.named].drums = drums }
+        return true
+    }
+    if words[1] != "transpose" || words.len() < 3 { return false }
+    let n = std.text.parse_i64(words[2]) catch { std.Malformed | std.Overflow => return false }
+    if n.abs() > 60 { return false }
+    let by = n.to_i32()
+    if r.in_body { let v = r.voice(); r.voices[v].moved = by; return true }
+    r.head.moved = by
+    for i in 0..r.voices.len() { r.voices[i].moved = by }
+    true
 }
 
 fn Reader.field(mut r: Reader, line: str) fails { Refused } {
@@ -128,6 +175,7 @@ fn Reader.field(mut r: Reader, line: str) fails { Refused } {
         's' => r.lost.symbols += 1
         'm' => r.lost.macros += 1
         'I' => r.lost.orders += 1
+        'U' => r.set_letter(value)
         // More words of the line before, on a line of their own here.
         '+' => if after == 'w' && r.in_body { r.add_below(value) }
         _ => ()
@@ -156,6 +204,7 @@ fn Reader.set_voice(mut r: Reader, value: str) fails { Refused } {
     if named.is_none() { named = setting(value, "nm") }
     if named is .Some(name) { r.voices[at].name = name.replace("\\n", " ") }
     if shift_of(value) is .Some(by) { r.voices[at].shift = by }
+    r.named = at
     if r.in_body { r.now = at }
 }
 
@@ -176,7 +225,7 @@ fn Reader.set_key(mut r: Reader, value: str) {
     r.head.alters = k.alters
     if !r.head.fixed { r.head.unit = usual_length(r.head.meter) }
     if r.pace_text.clone() is .Some(text) {
-        r.pace = tempo_of(text, r.head.unit)
+        r.pace = tempo_of(text, r.head.meter.pulse())
         if r.pace.is_none() { r.lost.odd += 1 }
     }
     let by = shift_of(value)
@@ -197,7 +246,7 @@ fn Reader.set_meter(mut r: Reader, m: Meter) {
 }
 
 fn Reader.set_pace(mut r: Reader, v: u64, value: str) {
-    if tempo_of(value, r.voices[v].unit) is .Some(bpm) { let at = r.voices[v].at; r.voices[v].bar.paces.push((at, bpm)) } else { r.lost.odd += 1 }
+    if tempo_of(value, r.voices[v].meter.pulse()) is .Some(bpm) { let at = r.voices[v].at; r.voices[v].bar.paces.push((at, bpm)) } else { r.lost.odd += 1 }
 }
 
 // Whether nothing is in the bar yet.
@@ -206,7 +255,16 @@ fn Voice.is_fresh(v: Voice) -> bool { v.at == 0 && v.bar.length == 0 }
 fn Voice.end_bar(mut v: Voice) fails { Refused } {
     v.held = [.None; 7]
     v.lasted = 0
-    if v.is_fresh() { return }
+    if v.is_fresh() {
+        // Behind the last bar line they belong to the bar before it.
+        if !v.bars.is_empty() && (v.bar.fine || v.bar.jump.is_some()) {
+            let last = v.bars.len() - 1
+            if v.bar.fine { v.bars[last].fine = true; v.bar.fine = false }
+            if v.bars[last].jump.is_none() { v.bars[last].jump = v.bar.jump }
+            v.bar.jump = .None
+        }
+        return
+    }
     if v.bars.len() == MAX_BARS { fail refuse("It has more than $MAX_BARS bars.") }
     v.bar.length = std.num.max(v.bar.length, v.at)
     v.bars.push(std.mem.replace(mut v.bar, Bar {}))
@@ -293,8 +351,8 @@ priv fn note_at(line: str, from: u64) -> Option<Named> {
 
 // An accidental holds for its letter in every octave until the bar ends.
 fn Voice.pitch_of(mut v: Voice, n: Named) -> i32 {
-    let base = n.octave * 12 + STEPS[n.step] + v.shift
-    if n.sign is .Some(by) { v.held[n.step] = .Some(by); return base + by }
+    let base = n.octave * 12 + STEPS[n.step] + v.shift + v.moved
+    if n.sign is .Some(by) { if !v.loose { v.held[n.step] = .Some(by) }; return base + by }
     for (step, octave, pitch) in v.ties { if step == n.step && octave == n.octave { return pitch } }
     base + (v.held[n.step] ?? v.alters[n.step])
 }
@@ -333,10 +391,10 @@ fn Reader.music(mut r: Reader, line: str) fails { Refused } {
                 if end == i + 1 || line.byte(end - 1) != c { i += 1; continue }
                 let name = line[i + 1..end - 1].clone()
                 if LEVELS.find_index({ x => x.0 == name }) is .Some(k) { r.voices[v].velocity = LEVELS[k].1 }
-                else if JUMPS.any({ x => x == name }) { r.lost.jumps += 1 } else { r.lost.signs += 1 }
+                else { r.sign(v, name) }
                 i = end
             }
-            '{' => { r.lost.grace += 1; i = after(line, i + 1, '}') }
+            '{' => i = r.graces(v, line, i + 1)
             '(' => if is_digit(next) { i = r.tuplet(v, line, i + 1) } else { i += 1 }
             '.' => { if !(next is '(' | '-' | '|') { r.lost.signs += 1 }; i += 1 }
             '-' => {
@@ -384,12 +442,13 @@ fn Reader.music(mut r: Reader, line: str) fails { Refused } {
                     let ticks = r.voices[v].take_length(size)
                     r.begin_event(v)
                     r.hit(v, n, start, ticks)?
+                    r.voices[v].decorate()
                     r.end_event(v, ticks, [])
                     i = end
                     continue
                 }
                 // The other letters are signs that a tune can choose.
-                if c is '~' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' { r.lost.signs += 1 }
+                if c is '~' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' { let name = r.letter(c); r.sign(v, name) }
                 else if c < 128 && !(c is '*' | ';' | '?' | '@' | '#') { r.lost.unknown += 1 }
                 i += 1
             }
@@ -417,7 +476,8 @@ fn Reader.hit(mut r: Reader, v: u64, n: Named, at: u64, length: u64) fails { Ref
     r.voices[v].sounding.push((n.step, n.octave, pitch))
     if pitch < 0 || pitch > 127 || length == 0 { r.lost.notes += 1; return }
     let velocity = r.voices[v].velocity
-    r.voices[v].bar.hits.push(Hit { at, length, pitch: pitch.to_u8(), velocity })
+    let (above, below) = r.voices[v].neighbours(n, pitch)
+    r.voices[v].bar.hits.push(Hit { at, length, pitch: pitch.to_u8(), velocity, above, below })
 }
 
 // After a note or chord. The notes in `ties` go on into the next.
@@ -464,6 +524,7 @@ fn Reader.chord(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Refu
             if r.voices[v].bar.hits.len() > before { r.voices[v].bar.hits[before].tied = true }
         }
     }
+    r.voices[v].decorate()
     r.end_event(v, ticks, move ties)
     end
 }

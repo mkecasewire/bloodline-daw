@@ -172,6 +172,12 @@ test('buildSingleTrackPlan and buildSingleClipPlan produce valid isolated plans'
   assert.equal(single[22], 0) // center pan
   assert.equal(single[15], 1) // 1 clip
 
+  // The levels stay outside, but not how far the pitch wheel bends.
+  const wide = Float64Array.from([...plan, 0, 1, 0, 1, 0, 1, 5, 1, 0, 0.5, 0, 12])
+  wide[17] = wide[18] = 2
+  const kept = buildSingleTrackPlan(wide, 20, { unity: true })
+  assert.deepEqual([kept[17], kept[18], ...kept.slice(-6)], [1, 1, 0, 0, 5, 1, 0, 12])
+
   const clipPlan = buildSingleClipPlan([3, 104, 0, 0, 0.5, 1, 0, 0, 0.5], 120)
   assert.equal(clipPlan[8], 1)
   assert.equal(clipPlan[15], 1)
@@ -461,4 +467,32 @@ test('ten-minute song streams with bounded memory', async () => {
   assert.ok(afterHeap - beforeHeap < 30 * 1024 * 1024)
   const read = await readDawproject(result.file)
   assert.equal(read.audio.get('audio/sample-1.wav').channels[0].length, frames)
+})
+
+test('a track with a Split goes along as sound beside its muted recording', async () => {
+  const module = await loadEngineModule()
+  // Two whole copies of a recording side by side: twice as loud.
+  const split = [0, 2, 500, 3000, 8000, ...Array(16).fill(0)]
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1, 1, 1, split.length, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    10, 1, 0, 1, 0, 1, 11, 0, 0, 55, split.length, 0, ...split, 0, 1, 0, 0, 0.5, 1, 0, 0, 1, 0,
+  ])
+  const samples = new Map([[1, makeSine(RATE / 2, 440, RATE, 0.2)]])
+  const clip = { name: 'Take', file: 'audio/sample-1.wav', start: 0, offset: 0, dur: 0.5, gain: 1, fadeIn: 0, fadeOut: 0, sampleRate: RATE, channels: 2, fileDur: 0.5 }
+  const track = (name, more) => ({ id: name, name, colour: '#808080', kind: 'track', parent: null, gain: 1, pan: 0, mute: false, solo: false, sends: [], audioClips: [], noteClips: [], ...more })
+  const project = {
+    title: 'Split', bpm: 120, numerator: 4, denominator: 4, tempos: [], signatures: [], markers: [],
+    tracks: [track('Bass', { gain: 0.5, audioClips: [clip] }), track('Master', { kind: 'master' })],
+  }
+  const exportPlan = {
+    name: 'Split', duration_s: 0.5, rate: RATE, renders: [{ track: 10, id: 'Bass', name: 'Bass', path: 'audio/track-10.wav', instrument: false, split: true }],
+    audio: [{ sample: 1, path: 'audio/sample-1.wav', clip: 1, track: 10, stretched: false, start: 0, start_s: 0, offset: 0, dur: 0.5, dur_s: 0.5, tempo: 0, pitch: 0 }],
+  }
+  const result = await exportDawprojectArchive({ module, rate: RATE, plan, exportPlan, project, mode: 'none', sample: async (id) => samples.get(id) ?? null })
+  const read = await readDawproject(result.file)
+  const [own, sound] = read.project.tracks
+  assert.ok(own.mute && !sound.mute && sound.name === 'Bass (sound)' && Math.abs(sound.gain - 0.5) < 1e-6)
+  assert.ok(result.leftOut.some((x) => x.startsWith('1 track(s) with a Split')))
+  const [left] = read.audio.get('audio/track-10.wav').channels
+  assert.ok(peakDiffDb(left, samples.get(1).channels[0].map((x) => 2 * x)) < -80)
 })

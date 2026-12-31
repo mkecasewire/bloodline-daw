@@ -62,3 +62,23 @@ test "what is damaged, foreign or too large is refused with a sentence" {
     for _ in 0..10001 { many.push("<group><patternID>A</patternID></group>") }
     assert why("$many</patternSequence></song>").contains("longer than")
 }
+
+test "version 0.9.3 keeps the notes of each instrument in a list of its own" {
+    let lists = "<sequenceList><sequence><noteList>${note(0, 0, "")}${note(96, 0, "")}</noteList></sequence><sequence><noteList>${note(24, 7, "")}</noteList></sequence></sequenceList>"
+    let s = song("", "<pattern><name>A</name><size>192</size>$lists</pattern>", "<patternSequence><group><patternID>A</patternID></group></patternSequence>")?
+    assert [(n.instrument, n.start) for n in s.sections[0].notes] == [(0, 0.0), (0, 2.0), (1, 0.5)]
+}
+
+priv fn layer(low: f64, high: f64) -> Layer { Layer { file: "x", low, high, gain: 1.0, pitch: 0.0 } }
+
+test "a pad gets the layers of an instrument with borders of their own" {
+    let x = Instrument { name: "Snare", kit: "", layers: [layer(0.0, 0.2), layer(0.2, 0.75), layer(0.75, 1.0)] }
+    assert x.pad_layers([true, true, true]) == [(0, 1), (1, 25), (2, 95)]
+    // A recording that is missing leaves its strengths to the one below.
+    assert x.pad_layers([true, false, true]) == [(0, 1), (2, 95)] && x.pad_layers([false, true, true]) == [(1, 1), (2, 95)]
+    x.layers = [layer(0.5, 0.6), layer(0.0, 1.0)]
+    assert x.pad_layers([true, true]) == [(1, 1)]
+    x.layers = [layer(i.to_f64() / 20.0, (i + 1).to_f64() / 20.0) for i in 0..20u32]
+    let many = x.pad_layers(Vec.filled(20, true))
+    assert many.len() == 8 && many[0] == (0, 1) && many[7] == (19, 121)
+}

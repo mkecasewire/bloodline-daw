@@ -345,3 +345,33 @@ test "sound library stays readable after saving a plugin whose settings move and
     let other = synth_rig()
     assert r.m.own.book.sounds.len() == 1 && other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
 }
+
+test "a sound saved while the search is open is found at once, and the chosen line stays" {
+    let r = synth_rig()
+    save_as(mut r, "Night bass", false)
+    let kept = std.json.encode(r.m.own.book)
+    let other = synth_rig()
+    other.key(CTRL, 107.0)
+    other.m.find.field.set("bass")
+    other.m.look_up()
+    on(mut other.m, .Find { msg: .Step { by: 2 } }, ui.Cmds.new())
+    let chosen = other.m.find.found[2].target.clone()
+    assert other.m.load_sounds(std.bytes.of_str(kept))
+    assert other.m.find.found.view_of().any({ f => f.name == "Night bass" })
+    assert other.m.find.found[other.m.find.at].target == chosen
+}
+
+test "an own Distortion from before its level counted stays as loud as it was" {
+    let r = synth_rig()
+    let params = [x.default for x in catalog.params(catalog.DISTORTION)]
+    params[10] = -9.0
+    let moves: Vec<session.Moved> = [session.Moved { target: 1, param: 10, low: 0.0, high: 1.0 }, session.Moved { target: 1, param: 2, low: 0.0, high: 1.0 }]
+    let sound = OwnSound { id: 1, name: "Dirt", chain: true, devices: [session.Device { id: 0, kind: catalog.DISTORTION, on: true, params }], macros: [session.Macro { slot: 0, name: "Dirt", value: 0.5, moves }] }
+    let new = std.json.encode(SoundBook { version: 1, plain_levels: true, sounds: [sound.clone()], samples: [] })
+    assert r.m.load_sounds(std.bytes.of_str(new)) && r.m.own.book.sounds[0].devices[0].params[10] == -9.0
+    assert r.m.load_sounds(std.bytes.of_str(new.replace("\"plain_levels\":true,", "")))
+    let kept = r.m.own.book.sounds[0].clone()
+    assert r.m.own.book.plain_levels && kept.devices[0].params[10] == 0.0 && kept.devices[0].id == 0
+    // Its macro stays and holds the level at 0 dB.
+    assert kept.macros[0].moves[0].low == kept.macros[0].moves[0].high && kept.macros[0].moves[1] == sound.macros[0].moves[1]
+}

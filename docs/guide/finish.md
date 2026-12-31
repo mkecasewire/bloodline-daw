@@ -9,7 +9,7 @@ Finish a mix to even out its tone and adjust its loudness. You get a separate
 
 ## Speech goals
 
-In [Export](export.md), choose the whole song and open **Title, artist, picture…**. The speech goal sets the
+In [Export](export.md), choose the whole song and click **For speech…**. The speech goal sets the
 level of the exported mix. It leaves the project alone. **Podcast** aims for −16 LUFS in stereo and **Mono**
 combines the two sides and aims for −19 LUFS. Within half a LU counts as a match.
 
@@ -56,7 +56,7 @@ Save any version you want to keep before changing settings or leaving the page.
 ## If the mix misses the goal
 
 A few loud hits can keep the whole mix below the goal. Turn those hits down
-or try a [compressor](mixing.md) on their track. A very short or quiet song
+or try a [compressor](effects.md) on their track. A very short or quiet song
 may only get its peaks limited.
 
 Long songs need more memory. If Bloodline says the song won’t fit, the job

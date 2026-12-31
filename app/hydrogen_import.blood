@@ -104,8 +104,12 @@ priv fn hydrogen_plan(x: hydrogen.Song) -> HydrogenPlan {
         let one: view hydrogen.Instrument = x.instruments[i]
         let count = one.layers.len()
         if count == 0 { hydrogen_line(mut p, .LeftOut, "${one.name} has no recording, so its notes are silent."); continue }
-        if count > 1 && !alone { hydrogen_line(mut p, .Changed, "${one.name}: only the loudest of its $count layers, ${one.layers[count - 1].file}.") }
-        for k in if alone { 0u64 } else { count - 1 }..count {
+        let used = if alone { [k for k in 0..count] } else { [y.0 for y in one.pad_layers(Vec.filled(count, true))] }
+        if used.len() < count { hydrogen_line(mut p, .LeftOut, "${one.name}: ${count - used.len()} of its $count layers, which others cover or a pad has no room for.") }
+        if !alone && used.view_of().any({ k => one.layers[k].gain != one.layers[count - 1].gain || one.layers[k].pitch != one.layers[count - 1].pitch }) {
+            hydrogen_line(mut p, .Changed, "${one.name}: all layers have the level and the tuning of the loudest.")
+        }
+        for k in used {
             let path = hydrogen_path(one, one.layers[k])
             if !p.files.contains(path) { p.files.push(path) }
         }
@@ -212,7 +216,13 @@ priv fn hydrogen_device(m: Model, x: HydrogenImport, rack: [u64], ids: [u32]) ->
             if loudest(one) is .Some(l) {
                 values[1] = l.pitch
                 values[6] = one.gain * l.gain / boost
-                d.samples[k * catalog.PAD_LAYERS.to_u64()] = hydrogen_sample(x, one, l, ids)
+                let found = [hydrogen_sample(x, one, y, ids) for y in one.layers]
+                let layers = one.pad_layers([id != 0 for id in found])
+                for i in 0..layers.len() { d.samples[k * catalog.PAD_LAYERS.to_u64() + i] = found[layers[i].0] }
+                if layers.len() > 1 {
+                    set_value(mut d, at + DRUM_PAD_LAYERS_USED.to_u64(), layers.len().to_f64())
+                    d.set_layer_borders(k.to_u32(), [y.1 for y in layers[1..]], false)
+                }
             }
         }
         for i in 0..values.len() { set_value(mut d, at + i, values[i]) }
@@ -258,7 +268,7 @@ priv fn place_hydrogen_song(mut m: Model, x: HydrogenImport, ids: [u32]) -> bool
     m.song.commit()
     let lines = x.plan.lines.clone()
     for i in 0..ids.len() { if ids[i] == 0 { lines.push(session.ImportLine { part: .LeftOut, text: "The recording ${x.plan.files[i]}, which was missing." }) } }
-    if !lines.is_empty() { m.song.keep_import(x.name, lines) }
+    if !lines.is_empty() { m.keep_import(x.name, lines) }
     m.fit()
     true
 }

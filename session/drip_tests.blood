@@ -1,0 +1,46 @@
+/// The sound of Drip Synth in a song: its number is kept, and nothing lands on a number without a sound.
+namespace session
+
+priv fn with_drip() -> (Session, Control) {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.DRIP) ?? 0
+    (s, Control { track: 1, target: id, param: catalog.DRIP_SOUND })
+}
+
+priv fn drip_exists(value: f64) -> bool { catalog.DRIP_SOUNDS.any({ x => x.number.to_f64() == value }) }
+
+test "Drip Synth keeps the number of its sound when saved and opened" {
+    let (s, sound) = with_drip()
+    assert s.add_note_clip(1, "Keys", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    for number in [0.0f64, 273.0, 654.0] {
+        assert s.set_device_param(sound.target, catalog.DRIP_SOUND, number)
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        assert copy.project() == s.project() && copy.control_value(sound) == .Some(number)
+        assert plan_kinds(planned(copy)) == [125.0]
+    }
+}
+
+test "a number without a sound of Drip Synth is refused, also in a file" {
+    let (s, sound) = with_drip()
+    assert s.set_device_param(sound.target, catalog.DRIP_SOUND, 479.0)
+    for number in [100.0f64, 480.0, 600.0] { assert !s.set_device_param(sound.target, catalog.DRIP_SOUND, number) }
+    assert s.control_value(sound) == .Some(479.0)
+    let text = s.save()
+    assert text.contains("479")
+    let refused = false
+    s.load(std.bytes.of_str(text.replace("479", "480"))) catch { LoadError { .. } => refused = true }
+    assert refused && s.save() == text
+}
+
+test "automation and macros move Drip Synth between sounds that exist" {
+    let (s, sound) = with_drip()
+    assert s.set_lane_points(sound, [Point { beat: 0.0, value: 0.0 }, Point { beat: 8.0, value: 753.0 }]) && s.add_point(sound, 2.0, 200.0) && s.add_point(sound, 4.0, 500.0)
+    let .Some(l) = s.lane(sound) else { assert false; return }
+    assert [x.value for x in l.points] == [0.0, 272.0, 479.0, 753.0]
+    let t = with_drip()
+    let of = t.0.move_by(t.1, .None, .None) ?? t.1
+    assert t.0.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 8.0, value: 1.0 }])
+    let (_, xs) = only_lane(t.0)
+    assert xs.len() > 377 && xs.all({ x => drip_exists(x.1) })
+}

@@ -64,7 +64,24 @@ rounds in turn.
 - **First picture.** It follows the size: 144 scripts instead of 95 and a larger `app.wasm`. On a second visit it came after about 0.42 s instead of
   0.29 s in six rounds, but the same comparison under more load stayed inside the noise.
 
+## The first picture
+
+Measured for [#874](https://github.com/mkecasewire/bloodline/pull/874) on 31 December 2026: second visits, with the service worker, in turn with main. The
+time runs until after the frame with the first picture. Medians of five, then all five.
+
+| | Main | With #874 |
+|---|---:|---:|
+| Scripts at the start | 186 | 134 |
+| First picture | 258 ms (288, 251, 268, 247, 258) | 190 ms (192, 174, 177, 192, 190) |
+
+- In main the scripts took 135 ms, because the browser found them one in another. Opening the storage took 38 ms, compiling and starting the app
+  50 ms and drawing 16 ms, each after the one before.
+- Announcing the scripts in the page won about 45 ms, and compiling the app while they come about 35 ms. Fewer scripts matter most on the
+  first visit, which this does not measure.
+- Tried without a gain: starting to compile from a script written in the page itself.
+
 ## What has helped
+
 
 - [#199](https://github.com/mkecasewire/bloodline/pull/199) combined pointer moves and cut drag work
   from 28 to 15.6 ms. [#208](https://github.com/mkecasewire/bloodline/pull/208) removed eight full-page
@@ -91,3 +108,45 @@ of its functions, and counting what is left over without a reader.
 - An `app.wasm` with the nine readers emptied is 8% smaller, both as it is and compressed. The first start took 534 ms instead of 539 ms, the
   middle of five each, with the files on the same computer. Single starts differed by more than 100 ms.
 - What turns the result of a reader into a song, and the previews, lie in `app/` and use the session. They would not move along.
+
+## Small or fast
+
+On 31 December 2026 the app was built with `--opt s` for some hours. That made `app.wasm` smaller, but its work for each frame grew
+by 20 to 40%, because small functions are then called instead of copied in, most of them in Blood's own UI library. So it has
+`--opt 2` again. The medians of five runs by turns in Node with the song of `tools/large_song.mjs`, app.wasm alone, on the
+computer above without other work:
+
+| Work of one frame | 2f4bde85 (04:45 UTC) | Main, `--opt s` | Main, `--opt 2` |
+|---|---:|---:|---:|
+| Playing | 3.44 ms | 4.47 ms | 4.10 ms |
+| Scrolling along | 3.96 ms | 5.44 ms | 4.29 ms |
+| Zooming | 3.01 ms | 4.17 ms | 3.65 ms |
+| Dragging a clip | 3.53 ms | 4.32 ms | 3.49 ms |
+| Mixer while playing | 2.62 ms | 3.11 ms | 2.58 ms |
+| Dragging a fader | 5.22 ms | 6.84 ms | 5.30 ms |
+| `app.wasm`, compressed | 5.52 MB | 4.93 MB | 6.03 MB |
+
+`--opt 1` is larger still (6.20 MB), and `--opt s --lto full` saves nothing (4.90 MB).
+
+### Only the drawing code for speed
+
+Tried for [#908](https://github.com/mkecasewire/bloodline/pull/908) on 31 December 2026 with Blood 0.0.28 and Clang 18, and not kept. Blood has one `--opt` for
+the whole app and no mark for a function or a package that leaves it out. The parts it hands to Clang mix all packages, so a program
+in `BLOOD_CC` has to mark the functions in LLVM's code: here all but those of `ui` and `color` as "for size". That works, but with
+any program in place of Clang itself Blood no longer compiles with the LLVM library that it loads, and starts Clang for each part
+instead. Even with `--opt 2` for everything the app then draws about a fifth slower, which eats the gain.
+
+Medians of five runs by turns:
+
+| | Main, `--opt 2` | Drawing for speed, rest for size | `--opt s` |
+|---|---:|---:|---:|
+| Scrolling, 80 tracks and 4,000 clips | 4.13 ms | 4.95 ms | 5.25 ms |
+| Scrolling, 122 tracks with effects | 3.23 ms | 3.49 ms | 3.65 ms |
+| Dragging a fader | 5.35 ms | 6.66 ms | 6.58 ms |
+| First picture, second visit | 301 ms | 280 ms | 288 ms |
+| `app.wasm`, compressed (`gzip -9`) | 6.51 MB | 5.34 MB | 5.32 MB |
+
+- The first pictures of one build lay up to 85 ms apart, so those differences say nothing.
+- `@inline(always)` on `Tempo.after`, `Clip.beat_at` and `Clip.end`, the small functions of this repository that scrolling calls most,
+  changed nothing in either build.
+- Worth another try when Blood can set `--opt` for a package, or marks functions "for size" without `@cold`.

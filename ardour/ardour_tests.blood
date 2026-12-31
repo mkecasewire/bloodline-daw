@@ -43,6 +43,15 @@ test "the same session in the samples of version 6" {
     ardour_layers(s)
 }
 
+test "a track of version 5 names its playlist inside, also for MIDI" {
+    let routes = "<Route id=\"20\" name=\"Voice\" default-type=\"audio\"><Diskstream playlist=\"Voice.2\"/></Route><Route id=\"21\" name=\"Keys\" default-type=\"midi\"><Diskstream playlist=\"Keys.1\"/></Route>"
+    let s = ardour_read(ardour_text("3002", ARDOUR_SOURCES, routes, """
+        <Playlist id="5" name="Voice.1"/><Playlist id="6" name="Voice.2"><Region name="Low" start="0" position="48000" length="96000" channels="1" source-0="1"/></Playlist>
+        <Playlist id="7" name="Keys.1"/>
+""", ""))?
+    assert s.set.tracks.len() == 2 && s.set.tracks[0].clips.len() == 1 && s.set.tracks[0].clips[0].start == 2.0 && s.set.tracks[1].clips.is_empty()
+}
+
 test "beats of version 7 follow the tempo map" {
     let s = ardour_read(ardour_text("7003", ARDOUR_SOURCES, ARDOUR_TRACK, """
         <Playlist id="5" name="Voice.1"><Region name="Low" start="b0" length="b3840@b3840" channels="1" source-0="1"/></Playlist>
@@ -110,6 +119,13 @@ test "a stereo recording of two files, and MIDI with its notes or without" {
     assert without.set.tracks[1].parts.is_empty() && without.set.left_out.view_of().any({ x => x.starts_with("The notes in K.mid") })
 }
 
+test "a combined region whose parts are not in the file is left out by name" {
+    let s = ardour_read(ardour_text("3002", ARDOUR_SOURCES, ARDOUR_TRACK, """
+        <Playlist id="5"><Region name="Both" start="0" position="0" length="48000" channels="1" source-0="9"/><Region name="Low" layer="1" start="0" position="12000" length="12000" channels="1" source-0="1"/></Playlist>
+""", "<Regions><Region name=\"Both\" source-0=\"9\"><NestedSource><Source name=\"Both\" type=\"audio\" id=\"9\" playlist=\"8\"/></NestedSource></Region></Regions>"))?
+    assert s.set.tracks[0].clips.len() == 1 && s.set.left_out.view_of().any({ x => x.starts_with("1 combined region.") })
+}
+
 test "what is not a session is refused" {
     for text in ["", "<Session", "<LMMS/>", "<Session version=\"7003\"/>", ardour_text("2.0.0", "", "", "", ""), ardour_text("7003", "", "", "", "<TempoMap><Tempo npm=\"0\"/></TempoMap>")] {
         let refused = try { let _ = ardour_read(text)?; false } catch { Refused { reason } => !reason.is_empty() }
@@ -120,4 +136,84 @@ test "what is not a session is refused" {
 test "a plugin id with other letters" {
     let s = ardour_read(ardour_text("7003", "", "<Route id=\"2\" name=\"P\"><Processor type=\"vst3\" name=\"Organ\" unique-id=\"é123456789abcdef0123456789abcde\"/></Route>", "", ""))?
     assert s.set.tracks[0].effects.len() == 1
+}
+
+priv const ARDOUR_ONE: str = "<Source name=\"A.wav\" id=\"1\"/><Source name=\"B.wav\" id=\"2\"/>"
+
+priv fn ardour_region(name: str, layer: u32, at: u32, more: str, inside: str) -> str {
+    "<Region name=\"$name\" layer=\"$layer\" start=\"0\" position=\"$at\" length=\"96000\" source-0=\"1\" $more>$inside</Region>"
+}
+
+test "a muted region comes in muted beside the one that is heard" {
+    let list = "<Playlist id=\"5\">${ardour_region("Take", 1, 0, "muted=\"1\"", "")}${ardour_region("Best", 0, 0, "", "")}${ardour_region("Later", 0, 96000, "muted=\"1\"", "")}</Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, list, ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [x.name.clone() for x in t] == ["Voice", "Voice 2"] && s.set.left_out.is_empty()
+    assert [(c.name.clone(), c.mute, c.dur) for c in t[0].clips] == [("Best", false, 2.0), ("Later", true, 2.0)]
+    assert [(c.name.clone(), c.mute, c.dur) for c in t[1].clips] == [("Take", true, 2.0)]
+}
+
+test "a region that lets lower ones through lies on a track beside them" {
+    let routes = """
+        <Route id="7" name="First" audio-playlist="5"><IO direction="Output"><Port><Connection other="Choir/audio_in 1"/></Port></IO></Route>
+        <Route id="8" name="Choir"/><Route id="9" name="Next" audio-playlist="5"><Processor type="intsend" target="10"/></Route><Route id="10" name="Hall"/>
+"""
+    let list = "<Playlist id=\"5\">${ardour_region("Low", 0, 0, "", "")}${ardour_region("Clear", 1, 48000, "opaque=\"0\"", "")}${ardour_region("Top", 2, 96000, "opaque=\"1\"", "")}</Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, routes, list, ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [x.name.clone() for x in t] == ["Choir", "First", "First 2", "Next", "Next 2", "Hall"] && s.set.left_out.is_empty()
+    // The lower one is whole, and the one above both still covers the clear one.
+    assert [(c.name.clone(), c.dur) for c in t[1].clips] == [("Top", 2.0), ("Low", 2.0)] && [(c.name.clone(), c.dur) for c in t[2].clips] == [("Clear", 1.0)]
+    assert t[2].parent == .Some(0) && t[3].sends[0].to == 5 && t[4].sends[0].to == 5
+}
+
+test "the level line of a region goes on in its pieces" {
+    let line = "<Envelope><AutomationList><events>0 0.5 96000 1.5</events></AutomationList></Envelope>"
+    let list = "<Playlist id=\"5\">${ardour_region("Low", 0, 0, "", line)}${ardour_region("Off", 0, 200000, "envelope-active=\"0\"", line)}<Region name=\"High\" layer=\"1\" start=\"0\" position=\"24000\" length=\"24000\" source-0=\"2\"/></Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, list, ""))?
+    let clips: view Vec<reaper.Clip> = s.set.tracks[0].clips
+    assert [c.name.clone() for c in clips] == ["High", "Off", "Low", "Low"] && clips[1].line.is_empty() && s.set.left_out.is_empty()
+    assert [(p.time, p.value) for p in clips[2].line] == [(0.0, 0.5), (2.0, 1.5)] && [(p.time, p.value) for p in clips[3].line] == [(-1.0, 0.5), (1.0, 1.5)]
+}
+
+test "automation of volume and pan that is on" {
+    let list = "<AutomationList automation-id=\"gain\" state=\"Play\" interpolation-style=\"Linear\"><events>0 1 48000 0.5</events></AutomationList>"
+    let s = ardour_read(ardour_text("6000", "", """
+        <Route id="2" name="A"><Pannable><Automation><AutomationList automation-id="pan-azimuth" state="Touch" interpolation-style="Discrete"><events>0 0 48000 1</events></AutomationList></Automation></Pannable>
+        <Processor type="trim"><Controllable name="trimcontrol" value="0.5"/></Processor><Processor type="amp"><Automation>$list</Automation><Controllable name="gaincontrol" value="0.2"/></Processor></Route>
+        <Route id="3" name="B"><Processor type="amp"><Automation>${list.replace("Play", "Off")}</Automation></Processor></Route>
+""", "", ""))?
+    let t: view Vec<reaper.Track> = s.set.tracks
+    assert [(p.time, p.value) for p in t[0].moves.volume] == [(0.0, 0.5), (2.0, 0.25)]
+    assert [(p.time, p.value) for p in t[0].moves.pan] == [(0.0, -1.0), (2.0, -1.0), (2.0, 1.0)]
+    assert t[1].moves.volume.is_empty() && s.set.left_out.len() == 1 && s.set.left_out[0].starts_with("Automation that is switched off")
+}
+
+test "a combined region is unfolded into its parts, also inside another" {
+    // Inside: "A" from 0 to 2 seconds and "B" from 2 to 4 at half the level. The region plays from second 1 to 3.5 of that, at second 10.
+    let parts = "${ardour_region("A", 0, 0, "", "")}<Region name=\"B\" layer=\"0\" start=\"24000\" position=\"96000\" length=\"96000\" source-0=\"2\" scale-amplitude=\"0.5\"/>"
+    let inner = "<NestedSource><Source name=\"Both\" type=\"audio\" id=\"9\" playlist=\"8\"><Playlist id=\"8\">$parts</Playlist></Source></NestedSource>"
+    let lists = "<Playlist id=\"5\">${ardour_combined(9)}${ardour_region("Under", 0, 552000, "", "")}</Playlist>"
+    let s = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, lists, "<Regions><Region name=\"Both\" source-0=\"9\">$inner</Region></Regions>"))?
+    let clips: view Vec<reaper.Clip> = s.set.tracks[0].clips
+    assert s.set.left_out.is_empty()
+    assert ardour_heard(s.set.tracks[0].clips) == ["B 1100 150 50 25", "A 1000 100 100 50", "Under 1250 100 100 100"]
+    assert ardour_near(clips[1].fade_in, 0.1) && clips[0].fade_in == 0.0 && s.set.files[clips[0].file].path == "audiofiles/B.wav"
+    // The same one from the start inside a region that was combined again.
+    let outer = "<NestedSource><Source name=\"All\" type=\"audio\" id=\"11\" playlist=\"12\"><Playlist id=\"12\"><Region name=\"Both\" start=\"0\" position=\"0\" length=\"192000\" source-0=\"9\">$inner</Region></Playlist></Source></NestedSource>"
+    let twice = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, "<Playlist id=\"5\">${ardour_combined(11)}</Playlist>", "<Regions><Region name=\"All\" source-0=\"11\">$outer</Region></Regions>"))?
+    assert ardour_heard(twice.set.tracks[0].clips) == ["B 1100 150 50 25", "A 1000 100 100 50"]
+    // One that holds itself ends.
+    let itself = "<NestedSource><Source name=\"Loop\" type=\"audio\" id=\"13\" playlist=\"14\"><Playlist id=\"14\"><Region name=\"Loop\" start=\"0\" position=\"0\" length=\"192000\" source-0=\"13\"/></Playlist></Source></NestedSource>"
+    let round = ardour_read(ardour_text("6000", ARDOUR_ONE, ARDOUR_TRACK, "<Playlist id=\"5\">${ardour_combined(13)}</Playlist>", "<Regions><Region name=\"Loop\" source-0=\"13\">$itself</Region></Regions>"))?
+    assert round.set.tracks[0].clips.is_empty() && round.set.left_out.len() == 1
+}
+
+priv fn ardour_combined(id: u32) -> str {
+    "<Region name=\"Both\" layer=\"1\" start=\"48000\" position=\"480000\" length=\"120000\" source-0=\"$id\" scale-amplitude=\"0.5\"><FadeIn><AutomationList><events>0 0 4800 1</events></AutomationList></FadeIn></Region>"
+}
+
+// Name, start, length and place in the file in hundredths of a second, and the level in hundredths. The tempo is 120.
+priv fn ardour_heard(clips: [reaper.Clip]) -> Vec<str> {
+    [{ let n = [std.f64.round(100.0 * x).to_i64() for x in [c.start / 2.0, c.dur, c.offset, c.gain]]; "${c.name} ${n[0]} ${n[1]} ${n[2]} ${n[3]}" } for c in clips]
 }

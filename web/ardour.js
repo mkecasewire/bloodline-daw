@@ -22,6 +22,11 @@ export async function readArdour(files) {
   const [session] = sessions
   if (session.size > MAX_SESSION) throw Error('The Ardour session is larger than 32 MiB.')
   const bytes = new Uint8Array(await session.arrayBuffer())
+  return { name: session.name.slice(0, -7), bytes, midi: await midiOf(files), files: files.filter((file) => file !== session) }
+}
+
+/** The MIDI files among `files`: their names, sizes and bytes. */
+async function midiOf(files) {
   const names = []
   const parts = []
   let total = 0
@@ -33,9 +38,25 @@ export async function readArdour(files) {
     names.push(file.name)
     parts.push(part)
   }
-  const midi = { names, sizes: Uint32Array.from(parts, (part) => part.length), bytes: new Uint8Array(total) }
-  parts.reduce((at, part) => (midi.bytes.set(part, at), at + part.length), 0)
-  return { name: session.name.slice(0, -7), bytes, midi, files: files.filter((file) => file !== session) }
+  return packed(names, parts)
+}
+
+function packed(names, parts) {
+  const sizes = Uint32Array.from(parts, (part) => part.length)
+  const bytes = new Uint8Array(sizes.reduce((sum, size) => sum + size, 0))
+  parts.reduce((at, part) => (bytes.set(part, at), at + part.length), 0)
+  return { names, sizes, bytes }
+}
+
+/** The MIDI files of a session with those among `files`, which come first. The same object if there are none. */
+export async function withMidi(midi, files) {
+  const more = await midiOf(files)
+  if (!more.names.length) return midi
+  if (more.bytes.length + midi.bytes.length > MAX_MIDI) throw Error('The MIDI files are larger than 32 MiB.')
+  return packed([...more.names, ...midi.names], [more, midi].flatMap(({ sizes, bytes }) => {
+    let at = 0
+    return [...sizes].map((size) => bytes.subarray(at, at += size))
+  }))
 }
 
 /** One stereo recording from the two files that Ardour keeps for it. */

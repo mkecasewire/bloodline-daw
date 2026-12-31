@@ -114,3 +114,16 @@ test "dawproject mute lanes with very many changes do not hold up a line with ve
     // Halfway along a bent piece lies half of its bend.
     assert(close_to(t.lanes[0].points[1].bend, 0.25) && t.lanes[0].points.len() > n)
 }
+
+test "dawproject export asks for the sound of a track with a Split, and names the others" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(t) = m.song.add_track("Bass") else { assert(false); return }
+    let .Some(split) = m.song.add_effect(t, catalog.SPLIT, 0) else { assert(false); return }
+    assert(m.song.add_to_branch(split, 1, catalog.LIMITER).is_some())
+    let plan = m.export_dawproject_plan()
+    assert(plan.contains("\"split\":true") && plan.contains("\"left_out\":[]"))
+    // One that is off is not heard.
+    assert(m.song.set_device_on(split, false) && !m.export_dawproject_plan().contains("\"split\":true"))
+    assert(m.song.add_effect(0, catalog.SPLIT, 0).is_some())
+    assert(m.export_dawproject_plan().contains("The Split and the effects in its branches left out on Main."))
+}

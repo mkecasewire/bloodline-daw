@@ -13,11 +13,14 @@ priv const VITAL_ROW: f64 = 20.0
 priv const MAX_VITAL: u64 = 32
 priv const MAX_LEFT_OUT: u64 = 40
 priv const VITAL_SLOTS: u32 = 6
+// Added to the number of an LFO that takes the place of an envelope.
+priv const LFO_AS_ENVELOPE: u64 = 100
 
 /// A sound as our Wavetable plays it. Without settings it does not come in, and `left_out` says why.
 /// `tables` has the number of waves of its own table for each of our oscillators, 0 for one of ours. The waves go beside it.
+/// One that is only noise has `noise` in place of settings, for our Sampler, and its recording goes beside it.
 @derive(std.Json)
-pub struct VitalSound { pub name: str, pub params: Vec<f64>, pub came: str, pub left_out: Vec<str>, pub tables: Vec<u32> = [] }
+pub struct VitalSound { pub name: str, pub params: Vec<f64>, pub came: str, pub left_out: Vec<str>, pub tables: Vec<u32> = [], pub noise: Vec<f64> = [] }
 
 /// Sounds that wait for the user to choose Import, the waves of all their tables in order, and the track for a single one, or 0 for new tracks.
 pub struct VitalImport { pub sounds: Vec<VitalSound>, pub waves: Vec<f32>, pub track: u32, pub page: u64 = 0 }
@@ -28,8 +31,8 @@ pub enum VitalMsg { Choose, Page { page: u64 }, Build }
 
 // Turning a sound into settings
 
-// `opener` is the connection that raises the only oscillator from silence, and `gain` what our level is for a full one of theirs.
-priv struct VitalVoice { s: vital.Sound, d: session.Device, opener: Option<u64> = .None, gain: f64 = 0.0, lost: Vec<str> = [], tables: Vec<u32> = [], waves: Vec<f32> = [] }
+// `opener` is the connection that raises the only oscillator from silence, `once` its LFO if that runs once, and `gain` what our level is for a full one of theirs.
+priv struct VitalVoice { s: vital.Sound, d: session.Device, opener: Option<u64> = .None, once: Option<u64> = .None, gain: f64 = 0.0, lost: Vec<str> = [], tables: Vec<u32> = [], waves: Vec<f32> = [] }
 
 fn VitalVoice.get(v: VitalVoice, name: str, other: f64) -> f64 { v.s.value(name, other) }
 
@@ -91,17 +94,16 @@ fn VitalVoice.envelope(mut v: VitalVoice, theirs: u64, at: u32) {
     v.lose(vital_seconds(v.get("${env}_delay", 0.0)) > 0.001 || vital_seconds(v.get("${env}_hold", 0.0)) > 0.001, "delay and hold of envelope $theirs")
 }
 
-fn VitalVoice.filter(mut v: VitalVoice, used: [u64]) -> Option<u64> {
+fn VitalVoice.filter(mut v: VitalVoice, enters: [f64], around: str) -> Option<u64> {
     v.put(catalog.WT_CUTOFF, 20000.0)
     v.put(catalog.WT_RESONANCE, 0.0)
     // An oscillator goes to the first filter, the second, both, or around them.
-    let enters = [std.f64.clamp(v.get("osc_${n}_destination", 0.0), 0.0, 9.0) for n in used]
     let found: Option<u64> = .None
     for n in 1..=2u64 {
         if !v.is_on("filter_${n}_on") { continue }
         if found.is_some() { v.lose(true, "filter $n"); continue }
         if v.get("filter_${n}_model", 0.0) >= 5.0 { v.lose(true, "filter $n, which is a formant, comb or phaser"); continue }
-        if !enters.any({ x => x == (n - 1).to_f64() || x == 2.0 }) { v.lose(true, "filter $n, which no oscillator of ours goes through"); continue }
+        if !enters.any({ x => x == (n - 1).to_f64() || x == 2.0 }) { v.lose(true, "filter $n, which $around"); continue }
         found = .Some(n)
     }
     let .Some(n) = found else { return .None }
@@ -171,8 +173,7 @@ fn VitalVoice.lfo(mut v: VitalVoice, theirs: u64, ours: u32) {
     let lfo = "lfo_$theirs"
     let sync = v.get("${lfo}_sync", 1.0)
     if sync < 0.5 { v.put(catalog.WT_RATE + 2 * ours, std.f64.exp2(std.f64.clamp(v.get("${lfo}_frequency", 1.0), -10.0, 10.0))) } else {
-        // 1 is 32 bars and each step half of the one before. Dotted ones last half as long again, and three triplets as long as two.
-        let beats = std.f64.exp2(8.0 - std.f64.clamp(std.f64.round(v.get("${lfo}_tempo", 7.0)), 0.0, 14.0)) * (if sync < 1.5 { 1.0 } else if sync < 2.5 { 1.5 } else { 2.0 / 3.0 })
+        let beats = v.lfo_beats(theirs)
         let period = synth_period(beats)
         v.put(catalog.WT_SYNC + 2 * ours, period)
         v.put(catalog.WT_FOLLOW, 1.0)
@@ -186,10 +187,14 @@ fn VitalVoice.lfo(mut v: VitalVoice, theirs: u64, ours: u32) {
 // A connection that does something, `at` its place in the file.
 priv struct VitalLink { at: u64, from: str, to: str, amount: f64, bipolar: bool }
 
+fn VitalLink.words(c: VitalLink) -> str { "${c.from.replace("_", " ")} to ${c.to.replace("_", " ")}" }
+
 fn VitalVoice.link(v: VitalVoice, at: u64) -> Option<VitalLink> {
     let (from, to) = (v.s.connections[at].from.clone(), v.s.connections[at].to.clone())
     let one = "modulation_${at + 1}"
     let amount = std.f64.clamp(v.get("${one}_amount", 0.0), -1.0, 1.0)
+    // Our envelope always goes all the way up.
+    if numbered(from, "lfo") is .Some(n) && v.runs_once(n) { amount *= v.peak(n).0 }
     if from.is_empty() || to.is_empty() || amount == 0.0 || v.is_on("${one}_bypass") || !v.is_heard(to) { return .None }
     .Some(VitalLink { at, from, to, amount, bipolar: v.is_on("${one}_bipolar") })
 }
@@ -202,18 +207,12 @@ fn VitalVoice.reach(v: VitalVoice, c: VitalLink, osc: u64) -> (f64, f64) {
     (std.f64.clamp(low, 0.0, 1.0), std.f64.clamp(low + c.amount, 0.0, 1.0))
 }
 
-// Ours goes round as long as the note lasts. One that runs once, stands still or follows the keys would be something else.
-fn VitalVoice.goes_round(v: VitalVoice, lfo: u64) -> bool {
-    let sync = v.get("lfo_${lfo}_sync", 1.0)
-    v.get("lfo_${lfo}_sync_type", 0.0) < 1.5 && sync < 3.5 && (sync < 0.5 || v.get("lfo_${lfo}_tempo", 7.0) >= 0.5)
-}
-
 // The silent oscillator that a connection of ours makes loudest, how loud, and the connection.
 fn VitalVoice.opened(v: VitalVoice) -> Option<(u64, f64, u64)> {
     let best: Option<(u64, f64, u64)> = .None
     for i in 0..v.s.connections.len() {
         let .Some(c) = v.link(i) else { continue }
-        let known = c.from == "velocity" || (if numbered(c.from, "env") is .Some(n) { n <= 6 } else { false }) || (if numbered(c.from, "lfo") is .Some(n) { v.goes_round(n) } else { false })
+        let known = c.from == "velocity" || (if numbered(c.from, "env") is .Some(n) { n <= 6 } else { false }) || (if numbered(c.from, "lfo") is .Some(n) { v.lfo_moves(n) && (c.amount > 0.0 || v.goes_round(n)) } else { false })
         if !known { continue }
         for n in 1..=3u64 {
             if c.to != "osc_${n}_level" || !v.is_on("osc_${n}_on") || v.level(n) > 0.0 { continue }
@@ -241,7 +240,7 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
             v.put(catalog.WT_VELOCITY, std.f64.max(v.d.params[catalog.WT_VELOCITY.to_u64()], amount))
             continue
         }
-        let words = "${from.replace("_", " ")} to ${to.replace("_", " ")}"
+        let words = c.words()
         let .Some((goal, scale)) = v.target(c, used, filter) else { v.lose(true, words); continue }
         let (source, share, shift): (u32, f64, f64) = (0, amount * scale, if c.bipolar { -0.5 * amount * scale } else { 0.0 })
         if numbered(from, "env") is .Some(n) {
@@ -251,11 +250,19 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
                 source = 1 + place
             }
         } else if numbered(from, "lfo") is .Some(n) {
-            if slot >= VITAL_SLOTS || !v.goes_round(n) { v.lose(true, words); continue }
-            let .Some(place) = place_of_source(mut lfos, n, 3) else { v.lose(true, words); continue }
-            source = 3 + place
-            share *= 0.5
-            shift = if c.bipolar { 0.0 } else { share }
+            if v.once == .Some(n) {
+                if slot >= VITAL_SLOTS { v.lose(true, words); continue }
+                let .Some(place) = place_of_source(mut envelopes, LFO_AS_ENVELOPE + n, 2) else { v.lose(true, words); continue }
+                source = 1 + place
+            } else {
+                // One that first plays up to its loop goes round from the start here.
+                if slot >= VITAL_SLOTS || !v.goes_round(n) && v.opener != .Some(i) { v.lose(true, words); continue }
+                let .Some(place) = place_of_source(mut lfos, n, 3) else { v.lose(true, words); continue }
+                v.lose(!v.goes_round(n), "loop of LFO $n within its shape: ours goes round as a whole")
+                source = 3 + place
+                share *= 0.5
+                shift = if c.bipolar { 0.0 } else { share }
+            }
         } else { v.lose(true, words); continue }
         v.put(catalog.WT_SOURCE + 3 * slot, source.to_f64())
         v.put(catalog.WT_DESTINATION + 3 * slot, goal.to_f64())
@@ -263,15 +270,60 @@ fn VitalVoice.connect(mut v: VitalVoice, used: [u64], filter: Option<u64>) -> u3
         if goal != catalog.WT_TO_PAN { v.move_by(goal, shift) }
         slot += 1
     }
-    for i in 0..envelopes.len() { v.envelope(envelopes[i], catalog.WT_ATTACK_2 + 4 * i.to_u32()) }
+    for i in 0..envelopes.len() {
+        let at = catalog.WT_ATTACK_2 + 4 * i.to_u32()
+        if envelopes[i] > LFO_AS_ENVELOPE { v.once(envelopes[i] - LFO_AS_ENVELOPE, at) } else { v.envelope(envelopes[i], at) }
+    }
     for i in 0..lfos.len() { v.lfo(lfos[i], i.to_u32()) }
     slot
 }
 
-/// What our Wavetable makes of a sound.
+// A macro stands where the file has it, so what it adds to the level of an oscillator is a part of that level. A sound that is
+// silent until somebody turns a macro up comes in with it turned up.
+fn VitalVoice.set_levels(mut v: VitalVoice) {
+    let start = [v.level(n) for n in 1..=3u64]
+    for up in [false, true] {
+        let loud = false
+        for n in 1..=3u64 {
+            let name = "osc_${n}_level"
+            let (level, found) = (start[n - 1], false)
+            for i in 0..v.s.connections.len() {
+                let .Some(c) = v.link(i) else { continue }
+                if c.to != name || numbered(c.from, "macro_control").is_none() { continue }
+                level += c.amount * ((if up { 1.0 } else { std.f64.clamp(v.get(c.from, 0.0), 0.0, 1.0) }) - if c.bipolar { 0.5 } else { 0.0 })
+                found = true
+            }
+            level = std.f64.clamp(level, 0.0, 1.0)
+            if found && v.s.settings.find_index({ x => x.name == name }) is .Some(k) { v.s.settings[k].value = level }
+            if found && level > 0.0 && v.is_on("osc_${n}_on") { loud = true }
+        }
+        if up { v.lose(loud, "macros at the bottom, where the sound is silent: they are at the top here"); return }
+        if [n for n in 1..=3u64 if v.is_on("osc_${n}_on") && v.level(n) > 0.0].len() > 0 || v.opened().is_some() { return }
+    }
+}
+
+// Vital's usual volume with one oscillator at its usual level is as loud as our own sounds.
+fn VitalVoice.loudness(v: VitalVoice) -> f64 {
+    let volume = std.f64.sqrt(std.f64.clamp(v.get("volume", 5473.04), 0.0, 7400.0)) - 80.0
+    0.7 * std.f64.exp2((volume + 6.02) / 6.02)
+}
+
+// The list of what stays behind, cut where it gets too long.
+fn VitalVoice.left_out(v: VitalVoice) -> Vec<str> {
+    let left_out = v.lost.clone()
+    if left_out.len() > MAX_LEFT_OUT {
+        let more = left_out.len() - MAX_LEFT_OUT
+        left_out.truncate(MAX_LEFT_OUT)
+        left_out.push("$more more")
+    }
+    left_out
+}
+
+/// What our Wavetable, or our Sampler for noise alone, makes of a sound.
 priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32>) {
     let title = if s.name.is_empty() { name.clone() } else { s.name.clone() }
     let v = VitalVoice { s: move s, d: new_device(catalog.WAVETABLE) }
+    v.set_levels()
     // Levels are square roots of what is heard.
     let loud: Vec<(u64, f64)> = []
     for n in 1..=3u64 {
@@ -284,8 +336,9 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
         let hard = v.link(at) is .Some(c) && c.from == "velocity"
         loud.push((n, if hard { level * level } else { 0.0 }))
         v.opener = .Some(at)
+        if v.link(at) is .Some(c) && numbered(c.from, "lfo") is .Some(k) && v.runs_once(k) { v.once = .Some(k) }
     }
-    if loud.is_empty() { return (VitalSound { name: title, params: [], came: "", left_out: ["this sound: none of its oscillators is on"] }, []) }
+    if loud.is_empty() { return noise_from_vital(title, move v) }
     if loud.len() == 3 {
         let least: u64 = 0
         for i in 1..3u64 { if loud[i].1 <= loud[least].1 { least = i } }
@@ -315,10 +368,8 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
     v.put(catalog.WT_STEREO, if copies > 1.0 { v.get("osc_${lead}_stereo_spread", 1.0) } else { 0.0 })
     for n in used { v.lose(v.get("osc_${n}_pan", 0.0) != 0.0, "pan of oscillator $n") }
     v.envelope(1, catalog.WT_ATTACK)
-    let filter = v.filter(used)
-    // Vital's usual volume with one oscillator at its usual level is as loud as our own sounds.
-    let volume = std.f64.sqrt(std.f64.clamp(v.get("volume", 5473.04), 0.0, 7400.0)) - 80.0
-    v.gain = 0.7 * std.f64.exp2((volume + 6.02) / 6.02)
+    let filter = v.filter([std.f64.clamp(v.get("osc_${n}_destination", 0.0), 0.0, 9.0) for n in used], "no oscillator of ours goes through")
+    v.gain = v.loudness()
     v.put(catalog.WT_LEVEL, std.f64.clamp(v.gain * total, 0.0, 1.0))
     v.put(catalog.WT_VELOCITY, if silent && total > 0.0 { 1.0 } else { v.get("velocity_track", 0.0) })
     v.put(catalog.WT_ONE_VOICE, if v.get("polyphony", 8.0) < 1.5 { 1.0 } else { 0.0 })
@@ -326,23 +377,183 @@ priv fn sound_from_vital(name: str, move s: vital.Sound) -> (VitalSound, Vec<f32
     v.put(catalog.WT_GLIDE, if glide > -9.5 { std.f64.exp2(std.f64.min(glide, 5.0)) } else { 0.0 })
     let connections = v.connect(used, filter)
     v.lose(v.is_on("sample_on") && v.get("sample_level", 0.7071) > 0.0, "sample or noise")
+    v.lose_effects()
+    let own = [n for n in v.tables if n > 0].len()
+    let came = "${counted(loud.len(), "oscillator")}, ${counted(own, "table")}${if filter.is_some() { ", filter" } else { "" }}, ${counted(connections.to_u64(), "connection")}"
+    (VitalSound { name: title, params: v.d.params.clone(), came, left_out: v.left_out(), tables: v.tables.clone() }, v.waves.clone())
+}
+
+// Noise, LFOs that run once, and sounds that are silent
+
+// What `VitalSound.noise` holds: the settings of a recording that plays without oscillators.
+priv const VITAL_NOISE: u64 = 16
+
+// The part of a turn after which an exponential fall of 60 dB has come down to a quarter.
+priv const TO_A_QUARTER: f64 = 0.2007
+priv const SHAPE_STEPS: u64 = 1000
+
+/// Whether anything of the sound comes in.
+fn VitalSound.comes(s: VitalSound) -> bool { !s.params.is_empty() || !s.noise.is_empty() }
+
+// The frames of its recording among the waves, 0 without one.
+fn VitalSound.frames(s: VitalSound) -> u64 { if s.noise.is_empty() { 0 } else { std.f64.clamp(s.noise[0], 0.0, vital.MAX_RECORDING.to_f64()).to_u64() } }
+
+// Whether a preview may hold these numbers.
+fn VitalSound.fair_noise(s: VitalSound) -> bool {
+    let n: view Vec<f64> = s.noise
+    n.is_empty() || (n.len() == VITAL_NOISE && s.params.is_empty() && s.tables.is_empty() && !n.any({ x => !x.is_finite() }) && n[0] >= 1.0 && n[0] <= vital.MAX_RECORDING.to_f64() && n[1] >= 8000.0 && n[1] <= 192000.0)
+}
+
+// The recording as a sampled instrument over all keys.
+priv fn noise_device(n: [f64], sample: u32) -> session.Device {
+    let d = new_device(catalog.SAMPLED)
+    let kinds: [multisample.FilterKind; 6] = [.Low2, .Low4, .Band2, .Band2, .High2, .High4]
+    let zone = multisample.Zone {
+        root: 60.0, tune: n[4], key_track: if n[2] >= 0.5 { 100.0 } else { 0.0 }, loop_kind: if n[3] >= 0.5 { multisample.LoopKind.Always } else { .Off }
+        gain: n[5], pan: n[6], velocity_depth: std.f64.clamp(n[7], 0.0, 1.0)
+        amp: multisample.Envelope { attack: n[8], decay: n[9], sustain: n[10], release: n[11] }
+        filter: if n[12] >= 0.0 { .Some(multisample.Filter { kind: kinds[std.f64.clamp(n[12], 0.0, 5.0).to_u64()], cutoff: n[13], resonance: n[14] }) } else { .None }
+    }
+    multisample.push_zone(mut d.params, zone, n[1], .None)
+    d.samples = [sample]
+    d
+}
+
+// The beats of one round of an LFO that follows the tempo: 1 is 32 bars and each step half of the one before. Dotted ones last half as long
+// again, and three triplets as long as two.
+fn VitalVoice.lfo_beats(v: VitalVoice, n: u64) -> f64 {
+    let sync = v.get("lfo_${n}_sync", 1.0)
+    std.f64.exp2(8.0 - std.f64.clamp(std.f64.round(v.get("lfo_${n}_tempo", 7.0)), 0.0, 14.0)) * (if sync < 1.5 { 1.0 } else if sync < 2.5 { 1.5 } else { 2.0 / 3.0 })
+}
+
+// Whether the LFO moves at a speed of its own: it neither stands still nor follows the keys.
+fn VitalVoice.lfo_moves(v: VitalVoice, n: u64) -> bool {
+    let sync = v.get("lfo_${n}_sync", 1.0)
+    sync < 3.5 && (sync < 0.5 || v.get("lfo_${n}_tempo", 7.0) >= 0.5)
+}
+
+// Ours goes round as long as the note lasts.
+fn VitalVoice.goes_round(v: VitalVoice, n: u64) -> bool { v.get("lfo_${n}_sync_type", 0.0) < 1.5 && v.lfo_moves(n) }
+
+// One that runs once and then stands at its end, like an envelope.
+fn VitalVoice.runs_once(v: VitalVoice, n: u64) -> bool {
+    let kind = v.get("lfo_${n}_sync_type", 0.0)
+    kind >= 1.5 && kind < 3.5 && v.lfo_moves(n)
+}
+
+fn VitalVoice.shape(v: VitalVoice, n: u64) -> vital.Shape {
+    if n <= v.s.drawn.len() && v.s.drawn[n - 1].points.len() > 1 { return v.s.drawn[n - 1].clone() }
+    vital.Shape { points: [(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)] }
+}
+
+// The highest level of an LFO, and where it first gets there.
+fn VitalVoice.peak(v: VitalVoice, n: u64) -> (f64, f64) {
+    let shape = v.shape(n)
+    let best: (f64, f64) = (0.0, 0.0)
+    for i in 0..=SHAPE_STEPS {
+        let x = i.to_f64() / SHAPE_STEPS.to_f64()
+        let y = shape.at(x)
+        if y > best.0 { best = (y, x) }
+    }
+    best
+}
+
+// One of our envelopes for an LFO that runs once: up to its highest place, and down as fast as it falls to a quarter of what is heard.
+fn VitalVoice.once(mut v: VitalVoice, n: u64, at: u32) {
+    let lfo = "lfo_$n"
+    let shape = v.shape(n)
+    let (top, place) = v.peak(n)
+    let synced = v.get("${lfo}_sync", 1.0) >= 0.5
+    // Two beats are a second at 120 BPM.
+    let seconds = if synced { v.lfo_beats(n) / 2.0 } else { std.f64.exp2(0.0 - std.f64.clamp(v.get("${lfo}_frequency", 1.0), -10.0, 10.0)) }
+    let full = std.f64.max(top * top, 0.000001)
+    let last = shape.at(1.0)
+    let rest = last * last / full
+    let fall = 1.0 - place
+    for i in 0..=SHAPE_STEPS {
+        let x = i.to_f64() / SHAPE_STEPS.to_f64()
+        if x <= place { continue }
+        let y = shape.at(x)
+        if y * y / full - rest <= 0.25 * (1.0 - rest) { fall = x - place; break }
+    }
+    v.put(at, place * seconds)
+    v.put(at + 1, fall * seconds / TO_A_QUARTER)
+    v.put(at + 2, rest)
+    v.put(at + 3, vital_seconds(v.get("env_1_release", 0.5476)))
+    v.lose(true, "exact shape of LFO $n, which runs once: an envelope takes its place")
+    v.lose(synced, "tempo of LFO $n: it always runs as at 120 BPM")
+}
+
+fn VitalVoice.lose_effects(mut v: VitalVoice) {
     for (key, what) in [("chorus", "chorus"), ("compressor", "compressor"), ("delay", "delay"), ("distortion", "distortion"), ("eq", "equaliser"), ("filter_fx", "filter among the effects"), ("flanger", "flanger"), ("phaser", "phaser"), ("reverb", "reverb")] {
         v.lose(v.is_on("${key}_on"), "effect: $what")
     }
-    let own = [n for n in v.tables if n > 0].len()
-    let came = "${counted(loud.len(), "oscillator")}, ${counted(own, "table")}${if filter.is_some() { ", filter" } else { "" }}, ${counted(connections.to_u64(), "connection")}"
-    let left_out = v.lost.clone()
-    if left_out.len() > MAX_LEFT_OUT {
-        let more = left_out.len() - MAX_LEFT_OUT
-        left_out.truncate(MAX_LEFT_OUT)
-        left_out.push("$more more")
-    }
-    (VitalSound { name: title, params: v.d.params.clone(), came, left_out, tables: v.tables.clone() }, v.waves.clone())
 }
+
+priv fn no_vital_sound(title: str, why: str) -> (VitalSound, Vec<f32>) { (VitalSound { name: title.clone(), params: [], came: "", left_out: ["this sound: $why"] }, []) }
+
+// The sound without its oscillators, of which none is heard: its recording, or why there is nothing.
+priv fn noise_from_vital(title: str, move v: VitalVoice) -> (VitalSound, Vec<f32>) {
+    let own = std.f64.clamp(v.get("sample_level", 0.7071), 0.0, 1.0)
+    // The recording is silent until one of these opens it.
+    let opener: Option<u64> = .None
+    if v.is_on("sample_on") && own == 0.0 {
+        let most = 0.0
+        for i in 0..v.s.connections.len() {
+            let .Some(c) = v.link(i) else { continue }
+            let known = numbered(c.from, "env").is_some() || (if numbered(c.from, "lfo") is .Some(n) { v.runs_once(n) } else { false })
+            if known && c.to == "sample_level" && !c.bipolar && c.amount > most { most = c.amount; opener = .Some(i) }
+        }
+    }
+    let plays = v.is_on("sample_on") && (own > 0.0 || opener.is_some())
+    if !plays { return no_vital_sound(title, v.why_silent()) }
+    let name = v.s.recording.name.clone()
+    let called = if name.is_empty() { "" } else { " “$name”" }
+    let samples = std.mem.take(mut v.s.recording.samples)
+    if samples.len() < 1000 { return no_vital_sound(title, "it plays only a recording$called, which is not in the file or is damaged") }
+    let level = own
+    v.envelope(1, catalog.WT_ATTACK)
+    if opener is .Some(i) && v.link(i) is .Some(c) {
+        level = c.amount
+        if numbered(c.from, "lfo") is .Some(n) { v.once(n, catalog.WT_ATTACK) }
+        if numbered(c.from, "env") is .Some(n) && n > 1 { v.envelope(n, catalog.WT_ATTACK); v.lose(true, "envelope 1: envelope $n takes its place") }
+    }
+    let filter = v.filter([std.f64.clamp(v.get("sample_destination", 3.0), 0.0, 9.0)], "the recording does not go through")
+    for i in 0..v.s.connections.len() { if opener != .Some(i) && v.link(i) is .Some(c) { v.lose(true, c.words()) } }
+    v.lose(v.s.recording.stereo, "right channel of the recording$called")
+    v.lose(v.is_on("sample_random_phase"), "random start of the recording")
+    v.lose(v.is_on("sample_bounce"), "recording that turns round at its end")
+    v.lose_effects()
+    let d: view Vec<f64> = v.d.params
+    let kind = if filter.is_none() { -1.0 } else { 2.0 * std.f64.clamp(std.f64.round(d[catalog.WT_FILTER.to_u64()]), 0.0, 2.0) + d[catalog.WT_STEEP.to_u64()] }
+    let noise: Vec<f64> = [
+        samples.len().to_f64(), v.s.recording.rate, v.get("sample_keytrack", 0.0), v.get("sample_loop", 1.0)
+        100.0 * (std.f64.clamp(v.get("sample_transpose", 0.0), -96.0, 96.0) + std.f64.clamp(v.get("sample_tune", 0.0), -1.0, 1.0))
+        // Our Sampler stands at half of its level.
+        std.f64.min(2.0 * v.loudness() * level * level, 8.0), std.f64.clamp(v.get("sample_pan", 0.0), -1.0, 1.0), v.get("velocity_track", 0.0)
+        d[catalog.WT_ATTACK.to_u64()], d[catalog.WT_DECAY.to_u64()], d[catalog.WT_SUSTAIN.to_u64()], d[catalog.WT_RELEASE.to_u64()]
+        kind, d[catalog.WT_CUTOFF.to_u64()], 24.0 * d[catalog.WT_RESONANCE.to_u64()], 0.0
+    ]
+    (VitalSound { name: title.clone(), params: [], came: "recording$called on our Sampler${if filter.is_some() { ", filter" } else { "" }}", left_out: v.left_out(), noise }, samples)
+}
+
+// Why nothing is heard, as the end of a sentence.
+fn VitalVoice.why_silent(v: VitalVoice) -> str {
+    let on = [n for n in 1..=3u64 if v.is_on("osc_${n}_on")]
+    let noise = v.is_on("sample_on")
+    if on.is_empty() && !noise { return "none of its oscillators is on" }
+    for i in 0..v.s.connections.len() {
+        let .Some(c) = v.link(i) else { continue }
+        if c.amount > 0.0 && ((noise && c.to == "sample_level") || on.any({ n => c.to == "osc_${n}_level" })) { return "it is silent until ${c.from.replace("_", " ")} opens it, which ours cannot do" }
+    }
+    "it is silent: ${if on.is_empty() { "its recording is at level 0" } else { "its oscillators are at level 0" }}, and nothing opens ${if on.len() > 1 { "them" } else { "it" }}"
+}
+
+// Reading
 
 priv fn vital_sound(name: [u8], file: [u8]) -> (VitalSound, Vec<f32>) {
     let title = if name.len() > 4096 { "Sound" } else { sound_name(std.text.from_utf8_slice(name) catch { std.Malformed => "Sound" }) ?? "Sound" }
-    try { sound_from_vital(title, vital.read(file)?) } catch { vital.Refused { reason } => (VitalSound { name: title, params: [], came: "", left_out: ["this sound: $reason"] }, []) }
+    try { sound_from_vital(title, vital.read(file)?) } catch { vital.Refused { reason } => no_vital_sound(title, reason) }
 }
 
 /// What comes in of a file and what does not, for `app_vital_open`: the length of the JSON in 4 bytes, the JSON, and the waves of its tables as
@@ -372,9 +583,11 @@ pub fn Model.open_vital(mut m: Model, json: [u8], waves: [f32], x: f64, y: f64) 
     let count: u64 = 0
     for s in sounds {
         if s.tables.len() > 2 || s.tables.any({ n => n.to_u64() > vital.MOST_WAVES }) { return false }
-        for n in s.tables { count += n.to_u64() }
+        if !s.fair_noise() { return false }
+        for n in s.tables { count += n.to_u64() * vital.WAVE }
+        count += s.frames()
     }
-    if waves.len() != count * vital.WAVE || waves.any({ v => !(v >= -1.0 && v <= 1.0) }) { return false }
+    if waves.len() != count || waves.any({ v => !(v >= -1.0 && v <= 1.0) }) { return false }
     for s in sounds { if !s.params.is_empty() && s.params.len() != catalog.WT_COUNT.to_u64() || s.left_out.len() > MAX_LEFT_OUT + 1 { return false } }
     m.finish_edit()
     m.cancel_drag()
@@ -410,11 +623,14 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
     let last: u32 = 0
     let at: u64 = 0
     let kept: Vec<(u32, u64, u64)> = []
+    // The recordings, which have no picture of waves.
+    let noises: Vec<u32> = []
     m.song.begin()
     for s in x.sounds {
         let (first, tables) = (at, s.tables.clone())
         for n in tables { at += n.to_u64() * vital.WAVE }
-        if s.params.is_empty() { continue }
+        at += s.frames()
+        if !s.comes() { continue }
         let track = if x.track != 0 && m.takes_sound(x.track) { x.track } else { m.song.add_track(s.name) ?? 0 }
         // Settings from outside go through the same limits as those of a hand.
         let d = new_device(catalog.WAVETABLE)
@@ -432,6 +648,15 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
             } else { whole = false }
             from = to
         }
+        if !s.noise.is_empty() {
+            let part = x.waves[first..first + s.frames()]
+            if m.song.begin_sample(s.name, s.noise[1], 1, part.len()) is .Some(id) {
+                kept.push((id, first, first + part.len()))
+                noises.push(id)
+                whole = m.song.feed_sample(id, part, part)
+                d = noise_device(s.noise, id)
+            } else { whole = false }
+        }
         let own = OwnSound { id: 0, name: s.name.clone(), chain: false, devices: [d] }
         if !whole || track == 0 || place_devices(mut m, own, SoundGoal { id: 0, track, device: 0 }, [(k.0, k.0) for k in kept]).is_none() {
             m.song.cancel()
@@ -446,8 +671,10 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
     m.song.commit()
     // The host stores the tables like those of "Own table…".
     for (id, from, to) in kept {
-        m.table.pictures.push(TablePicture { id, points: table_points(x.waves[from..to]) })
-        m.table.drawn += 1
+        if !noises.contains(id) {
+            m.table.pictures.push(TablePicture { id, points: table_points(x.waves[from..to]) })
+            m.table.drawn += 1
+        }
         m.table.made.push((id, x.waves[from..to].to_vec()))
         m.ask(OWN_TABLE, id.to_f64())
     }
@@ -460,7 +687,7 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
 priv fn vital_rows(x: VitalImport) -> Vec<(str, str, bool)> {
     let out: Vec<(str, str, bool)> = []
     for s in x.sounds {
-        out.push((s.name.clone(), if s.params.is_empty() { "not imported" } else { s.came.clone() }, true))
+        out.push((s.name.clone(), if !s.comes() { "not imported" } else { s.came.clone() }, true))
         for l in s.left_out { out.push(("Left out", l.clone(), false)) }
     }
     out
@@ -469,7 +696,9 @@ priv fn vital_rows(x: VitalImport) -> Vec<(str, str, bool)> {
 priv fn draw_vital(mut v: ui.View<Msg>, m: Model, x: VitalImport) {
     let rows = vital_rows(x)
     let total = rows.len()
-    let good = [s.name.clone() for s in x.sounds if !s.params.is_empty()].len()
+    let good = [s.name.clone() for s in x.sounds if s.comes()].len()
+    let noise = [s.noise.len() for s in x.sounds if !s.noise.is_empty()].len()
+    let ours = if noise == 0 { "Wavetable" } else if noise == good { "Sampler" } else { "Wavetable or Sampler" }
     let size = std.f64.clamp(std.f64.floor((m.h - 190.0) / VITAL_ROW), 1.0, 18.0).to_u64()
     let pages = std.num.max(1, (total + size - 1) / size)
     let page = std.num.min(x.page, pages - 1)
@@ -484,7 +713,7 @@ priv fn draw_vital(mut v: ui.View<Msg>, m: Model, x: VitalImport) {
                 write(mut v, left, 16.0, y, 170.0, 16.0, if head { TEXT } else { DIM_TEXT }, small)
                 write(mut v, right, 194.0, y, w - 210.0, 16.0, TEXT, small)
             }
-            let goal = if good == 0 { "None of this can be played here." } else if m.song.track(x.track) is .Some(t) { "It becomes the instrument of “${t.name}”." } else if good == 1 { "It gets a new track with our Wavetable." } else { "Each gets a new track with our Wavetable." }
+            let goal = if good == 0 { "None of this can be played here." } else if m.song.track(x.track) is .Some(t) { "It becomes the instrument of “${t.name}”." } else if good == 1 { "It gets a new track with our $ours." } else { "Each gets a new track with our $ours." }
             write(mut v, goal, 16.0, h - 72.0, w - 32.0, 16.0, DIM_TEXT, small)
             let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>

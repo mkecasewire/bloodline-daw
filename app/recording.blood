@@ -622,7 +622,15 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             draw_between(mut v, m, 130.0)
         }
         if m.song.adds_notes() { draw_erase(mut v, m, w) } else { draw_keep(mut v, m, w) }
-        button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
+        // What was recorded round the loop is selected afterwards, and its takes are the next thing to look at.
+        let takes = if m.taking() { Option<u32>.None } else { m.takes_track() }
+        v.row("end", ui.Box { h: px(24.0), gap: 5.0 }) { mut v =>
+            if takes is .Some(track) {
+                let label = if m.shows_takes(track) { "Hide takes" } else { "Show ${m.take_count(track)} takes" }
+                button(mut v, "takes", label, .Plain, w - 135.0, 24.0, false, Msg.Takes { msg: .Show { track } })
+            }
+            button(mut v, "close", "Close panel", .Plain, if takes.is_some() { 130.0 } else { w }, 24.0, false, Msg.CloseRecorder)
+        }
     }
 }
 

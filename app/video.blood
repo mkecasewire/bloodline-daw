@@ -29,6 +29,14 @@ pub fn app_video(handle: u64, mut out: [u8]) -> u32 {
     json.len().to_u32()
 }
 
+/// Whether the window of the video would lie over the preferences.
+@export("app_video_covers")
+pub fn app_video_covers(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.menu is .Preferences { .. }
+}
+
 /// Gives the song a video, which keeps the place of the one before and otherwise starts with the song. An empty name takes
 /// it out. False changes nothing.
 @export("app_video_put")

@@ -1,0 +1,161 @@
+/// Tests for clips that lie inside clips of a DAWproject.
+namespace dawproject
+
+priv fn song_with(bpm: str, clips: str) -> Project fails { Refused } {
+    read_project(std.bytes.of_str("<Project version=\"1.0\"><Transport><Tempo unit=\"bpm\" value=\"$bpm\"/></Transport><Structure><Track id=\"a\" name=\"A\"/></Structure>
+<Arrangement><Lanes timeUnit=\"beats\"><Lanes track=\"a\">$clips</Lanes></Lanes></Arrangement></Project>"))?
+}
+
+priv fn sound(seconds: str) -> str { "<Audio channels=\"2\" sampleRate=\"48000\" duration=\"$seconds\"><File path=\"audio/a.wav\"/></Audio>" }
+
+priv fn lies(c: AudioClip, start: f64, offset: f64, dur: f64) -> bool { near(c.start, start, 0.000001) && near(c.offset, offset, 0.000001) && near(c.dur, dur, 0.000001) }
+
+test "a stretched recording inside a clip follows the tempo as in the example of the format" {
+    // From the README of the format, which is under the MIT licence.
+    let p = song_with("149.000000", "<Clips id=\"id25\"><Clip time=\"0.0\" duration=\"8.00003433227539\" playStart=\"0.0\" loopStart=\"0.0\" loopEnd=\"8.00003433227539\" fadeTimeUnit=\"beats\" fadeInTime=\"0.0\" fadeOutTime=\"0.0\" name=\"Drumfunk3 170bpm\">
+<Clips id=\"id26\"><Clip time=\"0.0\" duration=\"8.00003433227539\" contentTimeUnit=\"beats\" playStart=\"0.0\" fadeTimeUnit=\"beats\" fadeInTime=\"0.0\" fadeOutTime=\"0.0\">
+<Warps contentTimeUnit=\"seconds\" timeUnit=\"beats\" id=\"id28\">${sound("2.823541666666667")}<Warp time=\"0.0\" contentTime=\"0.0\"/><Warp time=\"8.00003433227539\" contentTime=\"2.823541666666667\"/></Warps>
+</Clip></Clips></Clip></Clips>")?
+    assert p.left_out.is_empty() && p.tracks[0].audio_clips.len() == 1
+    let c = p.tracks[0].audio_clips[0]
+    assert lies(c, 0.0, 0.0, 2.823541666666667) && near(c.tempo, 170.0, 0.01) && c.name == "Drumfunk3 170bpm"
+}
+
+test "a recording two clips deep keeps its place, start, length and fades in beats and in seconds" {
+    let p = song_with("120", "<Clips><Clip time=\"4\" duration=\"4\" playStart=\"1\" fadeTimeUnit=\"beats\" fadeOutTime=\"1\">
+<Clips><Clip time=\"2\" duration=\"4\" contentTimeUnit=\"seconds\" playStart=\"0.5\" fadeInTime=\"0.1\" fadeOutTime=\"0.1\">${sound("9")}</Clip></Clips></Clip></Clips>")?
+    let c = p.tracks[0].audio_clips[0]
+    assert lies(c, 5.0, 0.5, 1.5) && c.tempo == 0.0 && near(c.fade_in, 0.1, 0.000001) && near(c.fade_out, 0.5, 0.000001)
+
+    let q = song_with("120", "<Clips timeUnit=\"seconds\"><Clip time=\"2\" duration=\"3\" contentTimeUnit=\"seconds\" playStart=\"1\">
+<Clips><Clip time=\"1.5\" duration=\"1\" playStart=\"0.25\">${sound("9")}</Clip></Clips></Clip></Clips>")?
+    assert lies(q.tracks[0].audio_clips[0], 5.0, 0.25, 1.0) && p.left_out.is_empty() && q.left_out.is_empty()
+}
+
+test "a clip that goes round becomes clips, and not without end" {
+    let ring = "loopStart=\"0\" loopEnd=\"2\"><Clips><Clip time=\"0\" duration=\"2\">${sound("1")}</Clip></Clips></Clip></Clips>"
+    let p = song_with("120", "<Clips><Clip time=\"8\" duration=\"6.5\" playStart=\"1\" $ring")?
+    let xs = p.tracks[0].audio_clips
+    assert xs.len() == 4 && p.left_out.is_empty()
+    assert lies(xs[0], 8.0, 0.5, 0.5) && lies(xs[1], 9.0, 0.0, 1.0) && lies(xs[2], 11.0, 0.0, 1.0) && lies(xs[3], 13.0, 0.0, 0.75)
+
+    let long = song_with("120", "<Clips><Clip time=\"0\" duration=\"1e300\" $ring")?
+    assert long.tracks[0].audio_clips.len() <= MAX_MADE + 1 && std.text.join(long.left_out, " ").contains("repeat too often")
+
+    let notes = song_with("120", "<Clips><Clip time=\"0\" duration=\"8\" loopStart=\"0\" loopEnd=\"4\"><Notes><Note time=\"1\" duration=\"1\" key=\"60\"/></Notes></Clip></Clips>")?
+    let ys = notes.tracks[0].note_clips
+    assert ys.len() == 2 && ys[1].start == 4.0 && ys[1].dur == 4.0 && ys[1].notes[0].time == 1.0
+}
+
+test "recordings are read eight clips deep, and deeper ones are named" {
+    for levels in [8u64, 9] {
+        let around = std.text.repeat("<Clips><Clip time=\"1\" duration=\"20\">", levels - 1)
+        let p = song_with("60", "$around<Clips><Clip time=\"1\" duration=\"2\">${sound("4")}</Clip></Clips>${std.text.repeat("</Clip></Clips>", levels - 1)}")?
+        let xs = p.tracks[0].audio_clips
+        if levels == 8 { assert xs.len() == 1 && lies(xs[0], 8.0, 0.0, 2.0) && p.left_out.is_empty() }
+        else { assert xs.is_empty() && std.text.join(p.left_out, " ").contains("inside more than 8") }
+    }
+}
+
+test "warp points cut a recording where its speed changes and nowhere else" {
+    let p = song_with("120", "<Clips><Clip time=\"0\" duration=\"12\"><Warps contentTimeUnit=\"seconds\" timeUnit=\"beats\">${sound("9")}
+<Warp time=\"0\" contentTime=\"0\"/><Warp time=\"2\" contentTime=\"1.001\"/><Warp time=\"4\" contentTime=\"2\"/><Warp time=\"8\" contentTime=\"5\"/></Warps></Clip></Clips>")?
+    let xs = p.tracks[0].audio_clips
+    assert xs.len() == 2 && lies(xs[0], 0.0, 0.0, 2.0) && near(xs[0].tempo, 120.0, 0.000001)
+    assert lies(xs[1], 4.0, 2.0, 6.0) && near(xs[1].tempo, 80.0, 0.000001)
+
+    // Six times as fast is more than a clip can do.
+    let fast = song_with("120", "<Clips><Clip time=\"0\" duration=\"1\"><Warps contentTimeUnit=\"seconds\" timeUnit=\"beats\">${sound("9")}<Warp time=\"0\" contentTime=\"0\"/><Warp time=\"3\" contentTime=\"9\"/></Warps></Clip></Clips>")?
+    assert fast.tracks[0].audio_clips[0].tempo == 0.0 && lies(fast.tracks[0].audio_clips[0], 0.0, 0.0, 0.5)
+    assert std.text.join(fast.left_out, " ").contains("four times")
+}
+
+test "linked clips and crossfades that do not come in are named" {
+    let p = song_with("120", "<Clips><Clip time=\"0\" duration=\"1\" reference=\"x\"/><Clip time=\"1\" duration=\"1\" fadeInTime=\"-0.1\">${sound("9")}</Clip></Clips>")?
+    let said = std.text.join(p.left_out, " ")
+    assert p.tracks[0].audio_clips.len() == 1 && said.contains("1 linked") && said.contains("1 crossfade")
+}
+
+test "what we write reads back the same" {
+    let first = make_sample_project()
+    let once = read_project(std.bytes.of_str(write_project(first)))?
+    let twice = read_project(std.bytes.of_str(write_project(once)))?
+    let a = first.tracks[1].audio_clips.clone()
+    let b = twice.tracks[2].audio_clips.clone()
+    assert a.len() == b.len() && twice.left_out.is_empty()
+    for i in 0..a.len() {
+        assert lies(b[i], a[i].start, a[i].offset, a[i].dur) && b[i].tempo == 0.0 && b[i].name == a[i].name && b[i].file == a[i].file
+        assert near(b[i].fade_in, a[i].fade_in, 0.000001) && near(b[i].fade_out, a[i].fade_out, 0.000001) && b[i].gain == a[i].gain
+    }
+    assert twice.tracks[3].note_clips == first.tracks[2].note_clips
+}
+
+priv fn song_in_time(tempos: str, clips: str) -> Project fails { Refused } {
+    read_project(std.bytes.of_str("<Project version=\"1.0\"><Structure><Track id=\"a\" name=\"A\"/></Structure>
+<Arrangement><Lanes timeUnit=\"seconds\"><Lanes track=\"a\">$clips</Lanes></Lanes><Markers timeUnit=\"seconds\"><Marker time=\"11\" name=\"M\"/></Markers>$tempos</Arrangement></Project>"))?
+}
+
+test "in a song with three tempos every clip lies within a millisecond after writing and reading" {
+    let song = Project { tempos: [TempoChange { beat: 0.0, bpm: 120.0 }, TempoChange { beat: 8.0, bpm: 60.0 }, TempoChange { beat: 16.0, bpm: 150.0, ramp: true }] }
+    // Within a tempo, over a change, on the slide and behind it.
+    let places: Vec<(f64, f64)> = [(1.0, 2.0), (6.0, 3.0), (12.0, 2.0), (20.0, 4.0)]
+    let clips = [AudioClip { name: "c", file: "a.wav", start: x.0, offset: 0.5, dur: x.1, fade_in: 0.25, fade_out: 0.5 } for x in places]
+    song.tracks = [Track { id: "a", name: "A", audio_clips: clips.clone() }]
+    let tempo = song.tempo()
+    let back = read_project(std.bytes.of_str(write_project(song)))?
+    let got = back.tracks[1].audio_clips.clone()
+    assert back.left_out.is_empty() && got.len() == 4 && back.tempo() == tempo
+    for i in 0..4 {
+        assert near(tempo.between(0.0, got[i].start), tempo.between(0.0, clips[i].start), 0.001) && lies(got[i], clips[i].start, 0.5, clips[i].dur)
+        assert near(got[i].fade_in, 0.25, 0.000001) && near(got[i].fade_out, 0.5, 0.000001)
+    }
+    // The file also says in beats how long a clip is, for programs that go by that.
+    let beats = read_project(std.bytes.of_str(std.text.replace(write_project(song), "playStop=", "other=")))?.tracks[1].audio_clips.clone()
+    for i in 0..4 { assert near(beats[i].dur, clips[i].dur, 0.000001) }
+}
+
+test "places in seconds follow three tempos, also in clips and around the loop" {
+    let tempos = "<TempoAutomation timeUnit=\"seconds\"><RealPoint time=\"0\" value=\"120\"/><RealPoint time=\"4\" value=\"60\"/><RealPoint time=\"12\" value=\"240\"/></TempoAutomation>"
+    let p = song_in_time(tempos, "<Clips><Clip time=\"3\" duration=\"2\">${sound("9")}</Clip><Clip time=\"13\" duration=\"2\" playStart=\"1\">
+<Clips><Clip time=\"0.5\" duration=\"2\">${sound("9")}</Clip></Clips></Clip><Clip time=\"20\" duration=\"1\"><Notes><Note time=\"0.5\" duration=\"0.25\" key=\"60\"/></Notes></Clip></Clips>")?
+    assert p.left_out.is_empty() && [t.beat for t in p.tempos] == [0.0, 8.0, 16.0] && near(p.markers[0].beat, 15.0, 0.000001)
+    let xs = p.tracks[0].audio_clips
+    assert xs.len() == 2 && lies(xs[0], 6.0, 0.0, 2.0) && lies(xs[1], 20.0, 0.5, 1.5)
+    let n = p.tracks[0].note_clips[0].clone()
+    assert near(n.start, 48.0, 0.000001) && near(n.dur, 4.0, 0.000001) && near(n.notes[0].time, 2.0, 0.000001) && near(n.notes[0].duration, 1.0, 0.000001)
+
+    // Two seconds, three times, from second 2 on.
+    let ring = song_in_time(tempos, "<Clips><Clip time=\"2\" duration=\"6\" contentTimeUnit=\"seconds\" loopStart=\"0\" loopEnd=\"2\">${sound("2")}</Clip></Clips>")?.tracks[0].audio_clips.clone()
+    assert ring.len() == 3 && lies(ring[0], 4.0, 0.0, 2.0) && lies(ring[1], 8.0, 0.0, 2.0) && lies(ring[2], 10.0, 0.0, 2.0)
+}
+
+test "clips that cross in the file touch in the middle of their crossfade" {
+    // The format says it with a fade below 0, others with clips that overlap by their fades.
+    let said = song_with("120", "<Clips><Clip time=\"0\" duration=\"4\">${sound("9")}</Clip><Clip time=\"4\" duration=\"4\" contentTimeUnit=\"seconds\" playStart=\"1\" fadeInTime=\"-0.2\">${sound("9")}</Clip></Clips>")?
+    let laid = song_with("120", "<Clips><Clip time=\"0\" duration=\"4\" fadeOutTime=\"0.2\">${sound("9")}</Clip><Clip time=\"3.6\" duration=\"4.4\" contentTimeUnit=\"seconds\" playStart=\"0.8\" fadeInTime=\"0.2\">${sound("9")}</Clip></Clips>")?
+    for p in [said, laid] {
+        let xs = p.tracks[0].audio_clips
+        assert p.left_out.is_empty() && lies(xs[0], 0.0, 0.0, 1.9) && lies(xs[1], 3.8, 0.9, 2.1)
+        assert near(xs[0].cross_out, 0.2, 0.000001) && near(xs[1].cross_in, 0.2, 0.000001) && xs[0].fade_out == 0.0 && xs[1].fade_in == 0.0
+    }
+}
+
+test "a linked clip shows what it refers to, and circles end" {
+    let p = song_with("120", "<Clips><Clip time=\"0\" duration=\"2\"><Notes id=\"n\"><Note time=\"1\" duration=\"1\" key=\"60\"/></Notes></Clip><Clip time=\"4\" duration=\"3\" reference=\"n\"/>
+<Clip time=\"8\" duration=\"2\"><Notes id=\"m\"/></Clip></Clips>")?
+    let xs = p.tracks[0].note_clips
+    assert p.left_out.is_empty() && xs.len() == 3 && xs[0].link != 0 && xs[1].link == xs[0].link && xs[2].link == 0
+    assert xs[1].start == 4.0 && xs[1].dur == 3.0 && xs[1].notes == xs[0].notes
+
+    let many = std.text.repeat("<Clip time=\"0\" duration=\"1\" reference=\"c\"/>", 100)
+    let round = song_with("120", "<Clips id=\"c\">$many</Clips>")?
+    assert std.text.join(round.left_out, " ").contains("linked clip(s) skipped")
+}
+
+test "with more clips than fit, the tracks that fit come and the others are named" {
+    let clips = [std.text.repeat("<Clip time=\"0\" duration=\"1\"><Notes/></Clip>", n) for n in [MAX_CLIPS - 1, 2, 1]]
+    let p = read_project(std.bytes.of_str("<Project version=\"1.0\"><Structure><Track id=\"a\" name=\"Most\"/><Track id=\"b\" name=\"Two\"/><Track id=\"c\" name=\"One\"/></Structure>
+<Arrangement><Lanes><Clips track=\"a\">${clips[0]}</Clips><Clips track=\"b\">${clips[1]}</Clips><Clips track=\"c\">${clips[2]}</Clips></Lanes></Arrangement></Project>"))?
+    assert [t.note_clips.len() for t in p.tracks] == [MAX_CLIPS - 1, 0, 1]
+    assert p.left_out.len() == 1 && p.left_out[0].contains("“Two” comes without its clips")
+}

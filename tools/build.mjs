@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, join, sep } from 'node:path'
+import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
 
@@ -152,9 +152,38 @@ function attempt(work) {
 
 /** Lets the scripts written in the page itself run, and no others. Browsers hash them with plain line ends. */
 export function allowInlineScripts(html) {
-  const hashes = [...html.replaceAll('\r\n', '\n').matchAll(/<script>(.*?)<\/script>/gs)]
+  const hashes = [...html.replaceAll('\r\n', '\n').matchAll(/<script(?: type="importmap")?>(.*?)<\/script>/gs)]
     .map(([, code]) => `'sha256-${hash(code).digest('base64')}'`)
   return html.replace("'inline-scripts'", () => hashes.join(' '))
+}
+
+/** The scripts that `start` imports, all of them, and those that they load later. Comments and strings may not look like either. */
+export function scriptsOf(read, start) {
+  const now = new Set(), later = new Set()
+  function follow(file, into) {
+    if (now.has(file) || into.has(file)) return
+    into.add(file)
+    const code = read(file)
+    const at = (path) => posix.join(posix.dirname(file), path)
+    for (const [, path] of code.matchAll(/^(?:import|export)\s[^'";]*?from '(\.[^']+)'/gm)) follow(at(path), into)
+    for (const [, path] of code.matchAll(/\bimport\('(\.[^']+)'\)/g)) waiting.push(at(path))
+  }
+  const waiting = []
+  follow(start, now)
+  while (waiting.length) follow(waiting.pop(), later)
+  return { now: [...now], later: [...later].filter((file) => !now.has(file)) }
+}
+
+/**
+ * Has the browser ask for all scripts of the first picture at once, instead of finding them one in another. Those that come later
+ * get their hashes, so that a page never runs one of a newer version that was published since it was opened.
+ */
+function announceScripts(web) {
+  const read = (file) => readFileSync(join(web, file), 'utf8')
+  const { now, later } = scriptsOf(read, 'main.js')
+  const integrity = Object.fromEntries(later.sort().map((file) => ['./' + file, 'sha256-' + hash(readFileSync(join(web, file))).digest('base64')]))
+  const links = now.filter((file) => file !== 'main.js').map((file) => `<link rel="modulepreload" href="${file}">`)
+  return [`<script type="importmap">${JSON.stringify({ integrity })}</script>`, ...links].join('\n')
 }
 
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
@@ -167,7 +196,7 @@ export function collectSite(folder) {
     if (file === 'sw.js' || file.endsWith('.test.mjs') || file === 'package.json') continue
     if (!statSync(join(web, path)).isFile()) continue
     if (file === 'index.html') {
-      const html = readFileSync(join(web, path), 'utf8')
+      const html = readFileSync(join(web, path), 'utf8').replace('<!-- scripts -->', () => announceScripts(web))
       writeFileSync(join(dist, path), allowInlineScripts(html).replace('<!-- guide-pages -->', () => {
         paths.push('guide.html')
         return guidePages(join(folder, 'docs', 'guide'), dist)
@@ -234,7 +263,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`${out}: ${Math.round(found.length / 1024)} KB, saved by an earlier build of the same code`)
       continue
     }
-    const opt = name === 'app' ? ['--release', '--opt', 's'] : name === 'engine' ? ['--release', '--opt', '2'] : []
+    // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
+    const opt = name === 'app' || name === 'engine' ? ['--release', '--opt', '2'] : []
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')

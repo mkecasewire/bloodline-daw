@@ -2,6 +2,10 @@
 /// and repeat with the clip.
 namespace session
 
+/// Semitones that the pitch wheel bends a new track either way, and the most it can.
+pub const BEND_RANGE: u32 = 2
+pub const MAX_BEND_RANGE: u32 = 24
+
 /// Most points of wheels in a project: in the lists its clips use, and also as placed in the song.
 pub const MAX_TURNS: u64 = 100000
 // Movements further apart than this many beats are steps, not one smooth move.
@@ -161,7 +165,7 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
     for t in 0..p.tracks.len() {
         let id = p.tracks[t].id
         if take.silences(id) { continue }
-        let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
+        let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && p.clips[i].mute.is_none() && list_index(lists, p.clips[i].sample).is_some()]
         clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
         for param in 0..TURNS {
             let out: Vec<Point> = []
@@ -187,6 +191,40 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
     rows
 }
 
+/// How many semitones the pitch wheel bends the instrument of a track either way. A layer follows its source.
+pub fn Session.bend_range(s: Session, id: u32) -> u32 { bend_range_of(s.p, id) }
+
+/// Sets that, clamped to `MAX_BEND_RANGE`, also for the notes that are there. False for a group, a return and a layer.
+pub fn Session.set_bend_range(mut s: Session, id: u32, semitones: u32) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    if s.p.tracks[i].kind != TRACK || s.p.tracks[i].layer.is_some() { return false }
+    let x = std.num.clamp(semitones, 1, MAX_BEND_RANGE)
+    edit_track(mut s, id) { mut t => t.bend_range = if x == BEND_RANGE { .None } else { .Some(x) } }
+}
+
+priv fn bend_range_of(p: Project, id: u32) -> u32 {
+    let found: Option<u32> = .None
+    let from: Vec<u32> = [id]
+    from.append_move(note_sources(p, id))
+    // Those that are in the project: a part of a song can stand alone.
+    for x in from { if track_index(p, x) is .Some(i) { found = p.tracks[i].bend_range } }
+    found ?? BEND_RANGE
+}
+
+// The same for a copy of the track that may stand alone.
+priv fn chosen_range(p: Project, id: u32) -> Option<u32> { let x = bend_range_of(p, id); if x == BEND_RANGE { .None } else { .Some(x) } }
+
+// The rows of the tracks whose wheel does not bend as far as usual, each with that as a point for the plan.
+priv fn bend_reaches(p: Project) -> Vec<(u64, Vec<Point>)> {
+    let out: Vec<(u64, Vec<Point>)> = []
+    if !p.tracks.view_of().any({ t => t.bend_range.is_some() }) { return out }
+    for i in 0..p.tracks.len() {
+        let x = if p.tracks[i].kind == TRACK { bend_range_of(p, p.tracks[i].id) } else { BEND_RANGE }
+        if x != BEND_RANGE { out.push((i, [Point { beat: 0.0, value: x.to_f64() }])) }
+    }
+    out
+}
+
 // A cell as a clip at beat 0.
 priv fn as_clip(x: CellClip) -> Clip {
     Clip { id: x.id, track: 0, sample: x.sample, name: "", start: 0.0, offset: x.offset, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: x.tempo }
@@ -201,6 +239,7 @@ priv fn cell_wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<(u6
         if take.covers(cell.track) { continue }
         place += 1
         let .Some(x) = cell.clip else { continue }
+        if x.mute.is_some() { continue }
         let .Some(k) = list_index(lists, x.sample) else { continue }
         for param in 0..TURNS {
             let points = placed_turns(lists[k].wheels.curve(param), as_clip(x), p.bpm)

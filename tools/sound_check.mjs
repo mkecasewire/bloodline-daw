@@ -79,6 +79,14 @@ const songs = [
     effects: [{ id: 900, kind: 46, on: true, params: [50, 40, 30, 60, 120, 150, 20, 50, 90, 8, 12, 20000] }],
     lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
   }] },
+  // A small made-up network as the numbers of captures/shape.blood, made at another rate than the song has.
+  { name: 'Amp capture', live: true, capture: [5128013, 1, 1, 44100, 1000, 1, 41, 24, 1, 2, 1, 1, 0, 2, 2, 1, 0, 0, 0, 2, 2, 0, 0, 0,
+    0.9, -0.4, 0.3, 1.1, -0.2, 0.5, 0.4, -0.7, 0.6, 0.2, 0.1, -0.05, 0.8, 0.5, 0.6, -0.3, 0.2, 0.4, 0.02, 0.03,
+    -0.5, 0.9, 0.3, 0.4, 0.7, -0.6, 0.1, 0.8, -0.1, 0.07, 0.3, 0.6, 0.4, 0.2, -0.3, 0.5, 0.01, -0.04, 0.6, 0.45, 1, ...Array(191).fill(0)],
+  project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 56, on: true, params: [12, 3, -4, 5, -50, -3, 80] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -12 }, { beat: 1, value: 18 }] }],
+  }] },
   { name: 'Channel strip', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 50, on: true, params: [80, -40, 50, 3, -4, 2, 4, 50, 1, 90, 1, 1, 1, 1, 1, 1, 0, 1, 100, 400, 2500, 9000] }],
     lanes: [{ target: 900, param: 2, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
@@ -118,6 +126,13 @@ const songs = [
   { name: 'Steady level above another track, exported', seconds: 2, project: { next_id: 100 }, tracks: [{ gain: 0.3, clips: [{ dur: 2 }],
     effects: [{ id: 50, kind: 49, on: true, key: 102, key_before: true, params: [-30, 24, 24, 2, -60, 9, 90] }],
   }, { clips: [{ start: 0.5, dur: 1 }] }] },
+  { name: 'Phase fit with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 53, on: true, key: 102, key_before: true, params: [0, 1.3, 2, 120, 1, 100] }],
+    lanes: [
+      { target: 50, param: 1, points: [{ beat: 0, value: 0 }, { beat: 1, value: 10 }] },
+      { target: 50, param: 3, points: [{ beat: 0, value: 40 }, { beat: 1, value: 900 }] },
+    ],
+  }, { clips: [{ start: 0.5, dur: 0.4 }] }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
@@ -145,6 +160,17 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // The level of a single band and of one of three jumps with the match on.
+  { name: 'Distortion with levels that jump', live: true, project: { next_id: 100 }, tracks: [0, 2].map((bands) => ({ gain: 0.5, clips: [{ dur: 1 }],
+    effects: [{ id: 50 + bands, kind: 34, on: true, params: [bands, 2, 12, 0, 0, 20000, -90, 1, 0, 100, 0, 1, 20, 0, 220, 150, 2, 12, 0, 1, 2500, 2, 12, 0, 1] }],
+    lanes: [{ target: 50 + bands, param: bands ? 18 : 10, points: [{ beat: 0, value: -3 }, { beat: 0.5, value: -3 }, { beat: 0.5, value: 3 }] }],
+  })) },
+  // The tremolo of a struck bar jumps while it rings.
+  { name: 'Struck with a jump of its tremolo', seconds: 1, notes: [{ id: 920, notes: [0, 2, 48, 0.8, 0] }], project: { next_id: 1000 }, tracks: [
+    { instrument: { id: 930, kind: 120, on: true, params: [0, 55, 22, 50, 3.2, 40, 0, 1, 0.25, 35, 0, 4.5, 4, 0, 100, 80] }, clips: [{ sample: 920, dur: 2, tempo: 60 }],
+      lanes: [{ target: 930, param: 10, points: [{ beat: 0, value: 0 }, { beat: 1, value: 0 }, { beat: 1, value: 100 }] }] },
+    { gain: 0 },
+  ] },
   // Resonators, a filter and two sung voices that the notes of the first track and the chords of the song play.
   { name: 'Effects played by notes', live: true, notes: [
     { id: 900, notes: [[0.31, 0.4, 57, 0.9, 0], [0.31, 0.4, 64, 0.5, 0], [0.93, 0.3, 60, 0.7, 0]].flat() },
@@ -281,9 +307,9 @@ function prepare({ app, engine, wasm }, song) {
   const samples = new Map()
   const text = new TextEncoder()
 
-  function add(name, channels) {
+  function add(name, channels, own = rate) {
     const id = wasm.lend(x, [text.encode(name)], (p, n) =>
-      x.app_import_begin(h, p, n, rate, channels.length, channels[0].length))
+      x.app_import_begin(h, p, n, own, channels.length, channels[0].length))
     if (!id) throw new Unsupported('sample refused')
     for (const { parts } of wasm.chunks(channels)) {
       const [l, r = l] = parts
@@ -311,9 +337,11 @@ function prepare({ app, engine, wasm }, song) {
     } else if (!x.app_import_end(h, add(song.name, audio(song, rate)), -1, -1)) {
       throw new Unsupported('import refused')
     }
+    const capture = song.capture && add('Capture', [Float32Array.from(song.capture)], 65535)
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (capture) saved.project.tracks[0].effects[0].samples = [capture]
     if (song.notes) saved.notes = song.notes
     if (song.instrument) {
       const { project } = saved, [track] = project.tracks, [clip] = project.clips

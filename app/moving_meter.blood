@@ -32,7 +32,7 @@ pub fn Model.moving_meter_w(m: Model) -> f64 {
     if d.instrument { return 0.0 }
     let .Some(found) = m.song.device(d.device) else { return 0.0 }
     if !catalog.is_effect(found.kind) { return 0.0 }
-    let room = m.w - FILES_W - 24.0
+    let room = m.w - FILES_W - 24.0 - phase_fit_w(found.kind)
     if found.kind == catalog.EQUALISER || found.kind == catalog.LARGE_EQ { return if room - eq_width(found.kind) - METER_BARS_W >= (if found.kind == catalog.LARGE_EQ { METER_LARGE_CURVE_W } else { METER_CURVE_W }) { METER_BARS_W } else { 0.0 } }
     let kind = found.kind
     let n = m.column_count(found.to_owned()).to_f64()
@@ -121,7 +121,7 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                     if most > METER_LOW_DB { block(mut v, at, std.f64.min(high - 2.0, meter_y(most, high)), bar_w, 2.0, rgb(METER_PEAK)) }
                 } else {
                     // From the top, on the same scale: as long as the sound was lowered.
-                    block(mut v, at, 0.0, bar_w, meter_cut(std.f64.max(0.0, falling_level(levels)), high), rgb(ON))
+                    block(mut v, at, 0.0, bar_w, meter_cut(std.f64.max(0.0, falling_level(levels)), high), rgb(LINK))
                     if most > 0.05 { block(mut v, at, std.f64.min(high - 2.0, meter_cut(most, high)), bar_w, 2.0, rgb(TEXT)) }
                 }
                 write(mut v, ["In", "Out", "Cut"][i], at - 3.0, high + 3.0, bar_w + 6.0, 13.0, TEXT, ui.Font.aligned(10.0, 0, .Center))
@@ -151,7 +151,7 @@ priv fn draw_passed(mut v: ui.View<Msg>, passed: [Passed], x: session.Device, w:
         let to = 1.0 + std.f64.round((first + i + 1).to_f64() * each)
         let y = std.f64.max(1.0, meter_y(passed[i].before, h))
         block(mut v, from, y, to - from, last - y, rgb(SOFT_RULE))
-        if cuts { block(mut v, from, 1.0, to - from, meter_cut(passed[i].cut, h), rgb(ON)) }
+        if cuts { block(mut v, from, 1.0, to - from, meter_cut(passed[i].cut, h), rgb(LINK)) }
     }
     let was = last
     for i in 0..passed.len() {

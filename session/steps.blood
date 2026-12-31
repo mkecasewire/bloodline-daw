@@ -46,6 +46,7 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     if done > s.undos.len() + s.redos.len() { return false }
     if done == s.undos.len() { return true }
     let any_mat = false
+    let held = s.pressed()
     while s.undos.len() > done {
         let u = s.undos.pop() catch { NotFound { .. } => break }
         s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
@@ -60,6 +61,7 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
         s.history_weight += u.weight
         s.undos.push(move u)
     }
+    s.keep_pressed(held)
     s.wrote = 0
     s.rev += 1
     if any_mat { new_material(mut s) }
@@ -73,6 +75,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 
 // The first kind of difference that is found names the step: what is above often brings what is below with it.
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
+    if a.imports.len() == b.imports.len() && a.imports != b.imports { return step("Find missing audio") }
     if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
     if compare_links(a.links, b.links) is .Some(name) { return step(name) }
@@ -98,6 +101,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
     if a.chords != b.chords { return compare_chords(a.chords, b.chords) }
     if a.lyrics != b.lyrics { return compare_lyrics(a.lyrics, b.lyrics) }
+    if a.to_dos != b.to_dos { return compare_to_dos(a.to_dos, b.to_dos) }
     if a.bpm != b.bpm {
         let (x, y) = (a.bpm.points(), b.bpm.points())
         if x.len() == 1 && y.len() == 1 { return step("Change the tempo to ${short(b.bpm.start())}") }
@@ -116,6 +120,8 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
     if a.name != b.name { return step("Rename the song") }
     if a.tuning != b.tuning { return step("Change the tuning") }
+    if a.credits != b.credits { return step("Change the credits") }
+    if a.imports != b.imports { return step(if b.imports.len() < a.imports.len() { "Remove the list of an import" } else { "Keep the list of an import" }) }
     if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
@@ -253,7 +259,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         let cut = from.get_view(c.track) is .Some(own) && own.any({ i => is_tail(c, a.clips[i]) })
         if cut { tails.push(k) } else { fresh.push(k) }
     }
-    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.lyrics != b.lyrics || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
+    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.lyrics != b.lyrics || a.to_dos != b.to_dos || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
         let later = both.view_of().any({ x => x.1 == moved[0] && b.clips[x.1].start > a.clips[x.0].start })
         return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
     }
@@ -307,7 +313,9 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
+    if a.mute != b.mute { return if b.mute.is_some() { "Mute a clip" } else { "Unmute a clip" } }
     if a.link != b.link { return "Make a clip independent" }
+    if a.boxed != b.boxed { return if b.boxed.is_none() { "Take clips out of a box" } else if a.boxed is .Some(x) && b.boxed is .Some(y) && x.id == y.id { "Rename a box" } else { "Put clips into a box" } }
     "Change clips"
 }
 
@@ -389,6 +397,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         return step(if b.sends.len() > a.sends.len() { "Add a send to $name" } else if b.sends.len() < a.sends.len() { "Remove a send of $name" } else { "Change a send of $name" })
     }
     if a.lanes != b.lanes { return compare_lanes(a.lanes, b.lanes, name) }
+    if a.bend_range != b.bend_range { return step("Change how far the pitch wheel bends $name") }
     if a.delay != b.delay { return step("Change the delay of $name") }
     if a.motions != b.motions { return step("Change how $name moves by itself") }
     if a.macros != b.macros { return step(macro_change(a.macros.len(), b.macros.len(), name)) }
@@ -420,6 +429,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.pad_borders != b.pad_borders && a.samples == b.samples { return "Change when the layers of $what on $of play" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
     if (a.key != b.key || a.played != b.played) && catalog.takes_notes(b.kind) { return "Change the notes that play $what on $of" }

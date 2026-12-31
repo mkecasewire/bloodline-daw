@@ -1,29 +1,45 @@
 /// Render an editable velocity grid with the drum machine's own built-in sounds.
 namespace lab
 
-// Map the style's stick to the clap and its top two fill toms to the high tom.
+// Map the style's stick to the clap, its top two fill toms to the high tom, and the ride and the foot on the hats to the closed hat.
 priv fn style_row(pitch: i32) -> u64 {
     match pitch {
         36 => 0
         38 => 1
         37 => 2
-        42 => 3
-        45 => 5
+        42 | 44 | 51 => 3
+        46 => 4
+        41 | 45 => 5
+        49 => 7
         _ => 6
     }
 }
 
-priv fn fill_style(mut grid: [f64], steps: u32, bars: u32, style: u32, seed: u32) -> bool {
-    let .Some(groove) = patterns.style(style) else { return false }
-    let .Some(pattern) = patterns.generate(patterns.Settings { style, bars, humanise: 0 }, seed.to_u64()) else { return false }
+priv fn fill_style(mut grid: [f64], steps: u32, bars: u32, meter: f64, style: u32, seed: u32) -> bool {
+    let .Some(groove) = patterns.idea_style(style) else { return false }
+    // A written beat may be all fill in its last bar, so a single bar is the first of two.
+    let made = if bars == 1 && style >= patterns.STYLE_COUNT { 2 } else { bars }
+    let .Some(drums) = patterns.idea_line(patterns.Settings { style, bars: made, humanise: 0 }, seed.to_u64(), 0, 0, 0) else { return false }
     let beats = groove.numerator.to_f64() * 4.0 / groove.denominator.to_f64()
+    let (wide, long) = (steps.to_u64(), std.f64.round(beats * 4.0).to_u64())
     for x in mut grid { x = 0.0 }
-    for n in pattern.drums {
+    for n in drums {
         // Recover the original sixteenth before mapping the bar to our grid. Swing is applied once below.
-        let pos = std.f64.floor(n.start * 4.0) / (4.0 * beats)
-        let column = std.f64.round(pos * steps.to_f64()).to_u64()
-        let cell = style_row(n.pitch) * (steps * bars).to_u64() + std.num.min(column, (steps * bars - 1).to_u64())
-        grid[cell] = std.f64.max(grid[cell], n.velocity)
+        let sixteenth = std.f64.floor(n.start * 4.0)
+        let columns: Vec<u64> = []
+        if steps == 16 || steps == 32 || beats == meter {
+            columns.push(std.f64.round(sixteenth / (4.0 * beats) * steps.to_f64()).to_u64())
+        } else {
+            // A bar of another length is cut off or begins again.
+            let each = std.f64.round(steps.to_f64() / (meter * 4.0)).to_u64()
+            let (bar, at) = (sixteenth.to_u64() / long, sixteenth.to_u64() % long * each)
+            while at < wide { columns.push(bar * wide + at); at += long * each }
+        }
+        for column in columns {
+            if made > bars && column >= wide { continue }
+            let cell = style_row(n.pitch) * (steps * bars).to_u64() + std.num.min(column, (steps * bars - 1).to_u64())
+            grid[cell] = std.f64.max(grid[cell], n.velocity)
+        }
     }
     true
 }

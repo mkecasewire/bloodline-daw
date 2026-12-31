@@ -170,7 +170,11 @@ export function openRenders({ most = MAX_BYTES, now = Date.now } = {}) {
       }
     },
 
-    /** Deletes all of them. Fails if the browser refuses. */
-    clear: empty,
+    /** Deletes all of them. False if there were none. Fails if the browser refuses. */
+    async clear() {
+      const had = (await this.size()) > 0
+      await empty()
+      return had
+    },
   }
 }

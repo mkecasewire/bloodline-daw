@@ -103,7 +103,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
 
 1. Set the **loop** around the part and turn it on.
 2. Press **Record**. The recording starts where the loop starts, and goes round until you stop it. If the start marker
-   is behind the loop, it starts there and does not go round.
+   is behind the loop, it starts there and does not go round. The Recording panel says where it will begin.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
 To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
@@ -137,11 +137,12 @@ With the launcher open, **Record** writes into its cells instead of the song, an
 
 Pick the best part of each take and let them play as one.
 
-1. Select the clip and click **Take 5 of 5** at the bottom left, or right-click it and choose **Takes › Show takes**.
+1. After the recording, click **Show 5 takes** in the Recording panel. With the panel closed, select the clip and click **Take 5 of 5**
+   at the bottom left, or right-click it and choose **Takes › Show takes**.
    Each take gets a lane below the track. What plays is bright, the rest is pale.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
-3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
+3. Drag the edge between two parts to move it, best in a lane that plays beside it. Hold **Alt** to ignore the grid.
 4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
@@ -177,6 +178,17 @@ Choose **Takes › Names, order and cuts** in the right-click menu.
   goes from all of them, as one step to undo. If it plays on one of them, or their takes do not match, nothing is deleted.
 - **Blend at its start** and **Blend at its end** set how long the cut between the selected part and the next one blends: from no blend to
   300 milliseconds. A new cut has 10.
+
+**Correct pitch…**, **Clean up…** and **Cut out pauses…** work on all parts of a take at once, also when only one of them is selected. The
+panel shows and plays the part under the start marker, or the first one. After **Apply** you can still choose other takes: the first two
+tools change all takes of the recording, so each one sounds corrected or clean. They need longer than for one short clip.
+
+You can also select several clips, on one track or on many. All get the same settings, and one **Undo** takes it back. If one of the
+recordings fails, for example because it has no hum, nothing changes and the message names the clip. Notes that you move by hand and a
+place that you mark for the noise count only for the recording that the panel shows. Linked copies that you did not select stay as they are.
+
+Other tools work on one recording at a time. To use them on a take of several parts, select the parts and choose **Edit › Bounce in
+place** in the right-click menu first.
 
 When you are happy, right-click the clip and choose **Takes › Keep only what plays**. The lanes go and the parts stay as ordinary
 clips. The recording stays in the project, so you can still pull out their edges, as far as their own take goes.
@@ -229,8 +241,9 @@ Build a beat kick first, then snare, then hats, all in one clip.
 - To take out a wrong note, hold its key and press **Delete** while you record. All notes of that key go as the song passes them. The button
   **Erase the keys I hold** does the same without the second hand.
 - If you edit the clip while you record, your edit stays and the new notes join it.
-- If the browser crashes, the notes come back into the clip, with those you had taken back or erased.
-- Notes for plugins and hardware synths are kept in the same way, but you only hear them again after you stop.
+- If the browser crashes, the notes come back into the clip, without those you had taken back or erased.
+- VST3 instruments and hardware synths play each round again too. While you record, a VST3 instrument leaves out the wheel movements
+  that are already in the clip, as you hold the wheels. You hear them after you stop.
 
 Choose **New clip** to record as before.
 

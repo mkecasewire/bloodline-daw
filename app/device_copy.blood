@@ -382,9 +382,18 @@ pub fn Model.drop_strip_effect(mut m: Model, from: u32, id: u32, copy: bool) {
 /// Moves or copies effects to a place of a chain as one undo step, and gives their ids there. An open panel goes along.
 pub fn Model.put_effects(mut m: Model, ids: [u32], from: u32, track: u32, at: u64, copy: bool) -> Vec<u32> {
     let held = m.song.copy_effects(ids)
-    let inside = m.is_in_split(track, at)
+    let end = m.last_branch(track, at, ids)
+    let inside = m.is_in_split(track, at) || end.is_some()
+    m.song.begin()
     let placed = if copy { m.song.paste_effects(held, track, at) } else { m.song.move_effects(ids, track, at) }
-    if placed.ids.is_empty() { m.notice = no_place(m, track, held); return [] }
+    if placed.ids.is_empty() { m.song.cancel(); m.notice = no_place(m, track, held); return [] }
+    // Behind the last effect of a branch at the end of the chain is still that branch.
+    if end is .Some((split, branch)) {
+        for id in placed.ids {
+            if m.song.device(id) is .Some(x) && x.branch == 0 && session.fits_in_branch(x.kind) { let _ = m.song.move_to_branch(id, split, branch) }
+        }
+    }
+    m.song.commit()
     if m.dock is .Some(d) && d.track != track && (d.track == from || copy) { m.target_effects(track) }
     show_placed(mut m, placed)
     if inside && stays_out(m, placed.ids) != "" { m.notice = stays_out(m, placed.ids) }
@@ -468,12 +477,30 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     }
 }
 
+// What the views, A and B, "Copy A to B" and Close leave of the row above the settings of an instrument.
+priv fn Model.row_left(m: Model, d: Dock) -> f64 {
+    m.w - m.column_w() - 516.0 - (if m.song.compared(d.device).0 { 90.0 } else { 0.0 })
+}
+
+/// Whether that row has room for "Add a layer". The menu of the track always has it.
+pub fn Model.layer_button_fits(m: Model, d: Dock) -> bool { m.row_left(d) >= 104.0 }
+
+// The same with "Reset settings" beside it. The command search always has that.
+priv fn Model.reset_button_fits(m: Model, d: Dock) -> bool { !d.instrument || m.row_left(d) >= 194.0 }
+
+/// The same with the switch for the keys and "Sampled copy…" as well. The command search always has them.
+pub fn Model.copy_button_fits(m: Model, d: Dock) -> bool { m.row_left(d) >= if m.keys_button_fits(d) { 394.0 } else { 308.0 } }
+
+/// The same with the button for the pitch wheel, and with the note about A and B if there are both.
+pub fn Model.bend_button_fits(m: Model, d: Dock) -> bool { m.copy_button_fits(d) && m.row_left(d) >= if m.song.compared(d.device).0 { 672.0 } else { 484.0 } }
+
 /// A and B of the open device, beside the tabs.
 pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }
     let (has_b, b) = m.song.compared(d.device)
     v.row("compare", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-        if has_b && m.w - m.column_w() >= 892.0 { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
+        let noted = if d.instrument { m.copy_button_fits(d) && m.row_left(d) >= 582.0 } else { m.w - m.column_w() >= 892.0 }
+        if has_b && noted { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
         group(mut v, "sides") { mut v =>
             for side in [false, true] {
                 let name = if side { "B" } else { "A" }
@@ -481,7 +508,7 @@ pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
             }
         }
         if has_b { button(mut v, "match", if b { "Copy B to A" } else { "Copy A to B" }, .Plain, 82.0, 21.0, false, Msg.Chain { msg: .Match }) }
-        button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset })
+        if m.reset_button_fits(d) { button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset }) }
     }
 }
 

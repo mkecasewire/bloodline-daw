@@ -72,23 +72,33 @@ pub fn MpcProgram.first_bank(p: MpcProgram) -> MpcProgram {
     out
 }
 
-/// The zones of a pad for each of the fewest equal steps of strength, at most eight, that give what the file asks for. Only the
+/// What a pad plays from soft to loud: zones with the lowest of the velocities 1 to 127 of each, at most eight. Only the
 /// loudest of those that sound together fits. For a pad with turns, its layers in order. `there` says which recordings can
 /// be played: a layer without its recording takes no place from the others.
-pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<u64> {
+pub fn MpcProgram.steps(p: MpcProgram, pad: MpcPad, there: [bool]) -> Vec<(u64, u32)> {
     let all = [i for i in pad.first..pad.first + pad.count if there[p.instrument.zones[i].recording]]
-    if pad.turns { return [i for i in all[0..std.num.min(all.len(), 8)]] }
+    if pad.turns { return [(i, 1) for i in all[0..std.num.min(all.len(), 8)]] }
     let best = [loudest_at(p.instrument.zones, all, v) for v in 1..128u8]
-    for n in 1..9u64 {
-        let steps: Vec<Option<u64>> = []
-        for k in 0..n { steps.push(best[std.num.min(126, (127 * (2 * k + 1)) / (2 * n))]) }
-        let same = true
-        // As the drum machine chooses.
-        for v in 0..127u64 { if best[v] != steps[std.num.min(n - 1, (v + 1) * n / 127)] { same = false } }
-        if same || n == 8 { return [i ?? NO_ZONE for i in steps] }
+    let out: Vec<(u64, u32)> = []
+    for v in 0..127u64 {
+        let i = best[v] ?? NO_ZONE
+        if out.is_empty() || out[out.len() - 1].0 != i { out.push((i, v.to_u32() + 1)) }
     }
-    []
+    // The shortest go where there are too many, and the one below each goes on.
+    while out.len() > 8 {
+        let short = 1u64
+        let least = 128u32
+        for k in 1..out.len() {
+            let long = (if k + 1 < out.len() { out[k + 1].1 } else { 128 }) - out[k].1
+            if long < least { least = long; short = k }
+        }
+        out = [out[k] for k in 0..out.len() if k != short]
+    }
+    out
 }
+
+/// How a program that gives no root keys is named among what is left out, unless the files of its recordings have them.
+pub const NO_ROOT: str = "root keys the recordings do not have"
 
 /// A step of strength without a sound.
 pub const NO_ZONE: u64 = 1_000_000_000
@@ -123,6 +133,8 @@ priv struct MpcReader {
     // The audio files of the selection by name without ending, in small letters.
     audio: Map<str, Vec<u64>> = Map.new<str, Vec<u64>>()
     lost: Tally = Tally {}
+    // The LFO of a pad or key group without recordings: how the program has it where nobody has set it.
+    resting: [f64; 4] = [0.0; 4]
     estimated: bool = false
 }
 
@@ -177,18 +189,18 @@ priv fn MpcReader.envelope(mut r: MpcReader, part: str) -> Envelope {
     e
 }
 
-// The numbers are assumed to follow the list in the program: off, classic, then low, high, band and notch filters with 1, 2, 4, 6
-// and 8 poles each.
+// The numbers follow the list in the program: off, five low and five high filters with 1, 2, 4, 6 and 8 poles, four band and four
+// notch filters from 2 poles on, and from 23 on some that are named after devices, of which these are low ones.
 priv fn MpcReader.filter(mut r: MpcReader) -> Option<Filter> {
     let kind = mpc_number(r.own, "FilterType", 0.0, 0.0, 1000.0, mut r.lost).to_u64()
     let place = mpc_number(r.own, "Cutoff", 1.0, 0.0, 1.0, mut r.lost)
     let depth = mpc_number(r.own, "FilterEnvAmt", 0.0, -1.0, 1.0, mut r.lost)
-    let low = kind >= 1 && kind <= 6
-    if kind == 0 || (low && place >= 1.0) || (kind >= 7 && kind <= 11 && place == 0.0 && depth == 0.0) { return .None }
+    let low = kind <= 5 || kind >= 23 && kind <= 25 || kind >= 29 && kind <= 31
+    if kind == 0 || (low && place >= 1.0) || (kind >= 6 && kind <= 10 && place == 0.0 && depth == 0.0) { return .None }
     let shape: FilterKind = match kind {
-        1 | 3 => .Low2, 2 => .Low1, 4 => .Low4, 5 | 6 => .Low6
-        7 => .High1, 8 => .High2, 9 => .High4, 10 | 11 => .High6
-        12 => .Band1, 13 | 14 | 15 | 16 => .Band2, 17 => .Notch1, 18 | 19 | 20 | 21 => .Notch2
+        1 => .Low1, 2 | 23 | 24 | 25 | 30 | 31 => .Low2, 3 | 29 => .Low4, 4 | 5 => .Low6
+        6 => .High1, 7 => .High2, 8 => .High4, 9 | 10 => .High6
+        11 => .Band1, 12 | 13 | 14 => .Band2, 15 => .Notch1, 16 | 17 | 18 => .Notch2
         _ => { r.lost.add("special filters"); return .None }
     }
     r.estimated = true
@@ -200,10 +212,19 @@ priv fn MpcReader.filter(mut r: MpcReader) -> Option<Filter> {
     })
 }
 
+// How far the LFO moves pitch, cutoff, level and pan.
+priv fn mpc_lfo(own: Map<str, str>) -> [f64; 4] {
+    let none = Tally {}
+    let out: [f64; 4] = [0.0; 4]
+    let names = ["LfoPitch", "LfoCutoff", "LfoVolume", "LfoPan"]
+    for i in 0..4u64 { out[i] = mpc_number(own, names[i], 0.0, -1.0e9, 1.0e9, mut none) }
+    out
+}
+
 // What cannot be played, in the words of a person.
 priv fn MpcReader.count_unused(mut r: MpcReader) {
-    let groups: [(str, [str; 5]); 6] = [
-        ("slow movements (LFO)", ["LfoPitch", "LfoCutoff", "LfoVolume", "LfoPan", ""])
+    if mpc_lfo(r.own) != r.resting && mpc_lfo(r.own).any({ x => x != 0.0 }) { r.lost.add("slow movements (LFO)") }
+    let groups: [(str, [str; 5]); 5] = [
         ("strength moving the sound", ["VelocityToStart", "VelocityToFilter", "VelocityToFilterEnvelope", "VelocityToPitch", "VelocityToPan"])
         ("strength moving envelopes", ["VelocityToFilterAttack", "VelocityToVolumeAttack", "", "", ""])
         ("pads that stop named pads", ["MuteTarget1", "MuteTarget2", "MuteTarget3", "MuteTarget4", ""])
@@ -312,7 +333,8 @@ priv fn MpcReader.zone(mut r: MpcReader, layer: Map<str, str>, recording: u64) -
         tune += 100.0 * mpc_number(from, "TuneCoarse", 0.0, -120.0, 120.0, mut r.lost) + mpc_number(from, "TuneFine", 0.0, -100.0, 100.0, mut r.lost)
         if mpc_number(from, "Pitch", 0.0, -1.0e9, 1.0e9, mut r.lost) != 0.0 { r.lost.add("the extra setting Pitch") }
     }
-    if !r.drums { tune += 100.0 * mpc_number(r.program, "KeygroupMasterTranspose", 0.0, -120.0, 120.0, mut r.lost) }
+    // From 0 to 1 for three octaves down to three up, in whole semitones.
+    if !r.drums { tune += 100.0 * std.f64.round(72.0 * (mpc_number(r.program, "KeygroupMasterTranspose", 0.5, 0.0, 1.0, mut r.lost) - 0.5)) }
     let start = mpc_frames(layer, "SampleStart", mut r.lost)
     let end = mpc_frames(layer, "SampleEnd", mut r.lost)
     // A pad that plays a part keeps its places here; a number below 128 means a mark inside the recording instead.
@@ -355,9 +377,17 @@ priv fn MpcReader.zone(mut r: MpcReader, layer: Map<str, str>, recording: u64) -
     }
     // One more than the key; 0 is none.
     let root = mpc_number(layer, "RootNote", 0.0, 0.0, 128.0, mut r.lost)
-    if root == 0.0 { r.lost.add("root keys (middle C is used instead)") }
-    z.root = if root == 0.0 { 60.0 } else { root - 1.0 }
-    z.key_track = if mpc_on(layer, "KeyTrack", true) { 100.0 } else { 0.0 }
+    let fixed = mpc_on(r.own, "IgnoreBaseNote", false)
+    z.root = root - 1.0
+    if root == 0.0 {
+        // Next comes the root in the file of the recording. Without that, the lowest key of a group stands for a root that was never set. A group over all keys has no such hint.
+        let low = mpc_number(r.own, "LowNote", 0.0, 0.0, 127.0, mut r.lost)
+        z.root = if low > 0.0 || mpc_number(r.own, "HighNote", 127.0, 0.0, 127.0, mut r.lost) < 127.0 { low } else { 60.0 }
+        z.root_guessed = true
+        if !fixed { r.lost.add(NO_ROOT) }
+    }
+    // `KeyTrack` is off in groups that nobody has touched, and they follow the keys all the same.
+    z.key_track = if fixed { 0.0 } else { 100.0 }
     z
 }
 
@@ -434,6 +464,11 @@ priv fn mpc_read(path: str, s: str, files: [str]) -> MpcProgram fails { Error } 
     }
     if !stack.is_empty() { fail .Truncated }
     if !seen { fail .Damaged }
+    for part in r.waiting {
+        if part.layers.any({ l => [l.lookup(n) ?? "" for n in ["SampleName", "SampleFile"]].view_of().any({ x => !x.trim().is_empty() }) }) { continue }
+        r.resting = mpc_lfo(part.own)
+        break
+    }
     for part in move std.mem.replace(mut r.waiting, []) {
         let MpcPart { number, own, layers } = move part
         r.number = number

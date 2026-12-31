@@ -8,6 +8,8 @@ priv struct Watch {
     id: u64
     before: meter.Meter
     after: meter.Meter
+    /// Hears the sound of Phase fit beside the track that it follows. Other effects give it nothing.
+    pair: fx.PhaseEar
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
     peak: f32 = 0.0
@@ -27,7 +29,8 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let rate = e.rate.to_f32()
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
-    e.watch.push(Watch { id, before: move before, after: move after })
+    let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
+    e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
 }
 
 @budget(max_heap_allocs: 0)
@@ -70,6 +73,7 @@ priv fn rest_watch(mut w: Watch) {
     if w.rested { return }
     w.before.reset()
     w.after.reset()
+    w.pair.reset()
     w.cut = 0.0
     w.peak = 0.0
     w.peak_in = 0.0
@@ -87,6 +91,7 @@ priv fn peak_db(peak: f32) -> f32 {
 }
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
+/// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -95,7 +100,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
         let .Some(r) = recording(e.samples, p.places[0]) else { return 0 }
         return p.instrument.heads(r.left.len(), mut out)
     }
-    if out.len() < WATCHED { return WATCHED }
+    let id = e.watch[0].id
+    let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    if out.len() < need { return need }
+    if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)
@@ -112,7 +121,7 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     out[WATCHED - 2] = peak_db(std.mem.replace(mut e.watch[0].peak_in, 0.0))
     out[WATCHED - 1] = peak_db(std.mem.replace(mut e.watch[0].peak_out, 0.0))
-    WATCHED
+    need
 }
 
 /// Writes how much each effect turned down since the last call, as pairs of its id and dB, if `out` holds them all, and

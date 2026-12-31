@@ -91,8 +91,8 @@ export function buildSingleTrackPlan(plan, trackId, { unity = false } = {}) {
   for (const l of parsed.lanes) {
     const [what, index, param, count] = l.row
     if (what === 0 && index === trackIdx) {
-      // Keep track delay (param 2); skip volume/pan if caller keeps them on the DAWproject channel.
-      if (!unity || param === 2) keptLanes.push({ row: [0, 0, param, count], points: l.points })
+      // Keep the delay (param 2) and how far the pitch wheel bends (5); skip volume/pan if caller keeps them on the DAWproject channel.
+      if (!unity || param === 2 || param === 5) keptLanes.push({ row: [0, 0, param, count], points: l.points })
     } else if (what === 1 && deviceMap.has(index)) {
       keptLanes.push({ row: [1, deviceMap.get(index), param, count], points: l.points })
     } else if (what === 3 && index === trackIdx) {
@@ -271,6 +271,8 @@ function makeEocd(entryCount, cdSize, cdOffset) {
  *
  * - `mode`: `'none'` (notes only for instruments), `'beside'` (muted audio track beside notes),
  *   or `'replace'` (replace notes with rendered audio).
+ * - A track in `renders` with `split` has effects side by side, which the format cannot hold: its sound is written in every
+ *   mode, and unless it replaces the track, it is what is heard and the track itself is muted.
  * - `sample(id)`: resolves to `{ rate, channels: Float32Array[] }` or null if missing.
  * - Uses `createRenderer` and `openOutput` from `web/stems.js` for all rendering and streaming writes.
  */
@@ -307,9 +309,7 @@ export async function exportDawprojectArchive(
 
   const frozenWork = renderItems.filter((r) => r.plays_frozen && r.frozen_sample)
   const outdatedFrozen = renderItems.filter((r) => r.frozen && !r.plays_frozen)
-  const instrumentWork = mode === 'none'
-    ? []
-    : renderItems.filter((r) => r.instrument && !r.plays_frozen)
+  const instrumentWork = renderItems.filter((r) => !r.plays_frozen && (r.split || (r.instrument && mode !== 'none')))
 
   const totalWork = audioItems.length + frozenWork.length + instrumentWork.length
   let doneWork = 0
@@ -457,9 +457,9 @@ export async function exportDawprojectArchive(
       report(`Packed frozen track “${item.name}”.`, 0, item.name)
     }
 
-    // 3. Instrument tracks rendered one at a time via web/stems.js.
+    // 3. Instrument tracks and those with a Split, rendered one at a time via web/stems.js.
     if (instrumentWork.length > 0 && !canRender) {
-      leftOut.push(`${instrumentWork.length} instrument track(s) could not be rendered because the engine or plan was unavailable.`)
+      leftOut.push(`${instrumentWork.length} track(s) could not be rendered because the engine or plan was unavailable.`)
       doneWork += instrumentWork.length
     } else if (instrumentWork.length > 0) {
       const songSeconds = Math.max(
@@ -474,7 +474,7 @@ export async function exportDawprojectArchive(
         report(`Rendering “${item.name}”…`, 0, item.name)
         const singlePlan = buildSingleTrackPlan(plan, item.track, { unity: true })
         if (!singlePlan) {
-          leftOut.push(`Instrument track “${item.name}” was not in the plan and was skipped.`)
+          leftOut.push(`Track “${item.name}” was not in the plan and was skipped.`)
           doneWork++
           continue
         }
@@ -538,7 +538,8 @@ export async function exportDawprojectArchive(
           noteClips: [],
         }
       } else {
-        // Beside mode: insert a second, muted audio track right after the note track.
+        // Beside mode: insert a second, muted audio track right after the note track. With a Split only the second one sounds right.
+        const heard = Boolean(r.item.split)
         const audioTrack = {
           id: `${orig.id}_sound`,
           name: `${orig.name} (sound)`,
@@ -547,12 +548,13 @@ export async function exportDawprojectArchive(
           parent: orig.parent,
           gain: orig.gain,
           pan: orig.pan,
-          mute: true,
-          solo: false,
+          mute: heard ? orig.mute : true,
+          solo: heard ? orig.solo : false,
           ...ownMix(orig),
           audioClips: [clip],
           noteClips: [],
         }
+        if (heard) tracks[idx] = { ...orig, mute: true, solo: false }
         tracks.splice(idx + 1, 0, audioTrack)
         // Groups and sends name tracks by their place in the list.
         const moved = (place) => (place > idx ? place + 1 : place)
@@ -563,9 +565,12 @@ export async function exportDawprojectArchive(
       }
     }
 
+    const split = renderedTracks.filter((r) => r.item.split).length
+    if (split) leftOut.push(`${split} track(s) with a Split written as sound${mode === 'replace' ? '' : ', each beside its muted track'}.`)
+
     // Report what still cannot be carried along in DAWproject.
     if (mode === 'none') {
-      const unrendered = renderItems.filter((r) => r.instrument && !r.plays_frozen)
+      const unrendered = renderItems.filter((r) => r.instrument && !r.plays_frozen && !r.split)
       if (unrendered.length) {
         leftOut.push(`${unrendered.length} instrument track(s) exported as notes only.`)
       }

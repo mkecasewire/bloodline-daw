@@ -58,7 +58,8 @@ test "a silent oscillator of a sound for Vital comes in if a connection of ours 
     assert hard.at(catalog.WT_LEVEL) == still.at(catalog.WT_LEVEL) && hard.at(catalog.WT_VELOCITY) == 1.0
     // One that nothing opens stays out, and so does one that is switched off.
     for (on, more) in [(1u32, "\"modulation_1_amount\":-0.7"), (1, "\"modulation_1_amount\":0.7,\"modulation_1_bypass\":1"), (0, "\"modulation_1_amount\":0.7"), (1, "\"modulation_2_amount\":0.7")] {
-        assert vital_said(vital_file("Off", "\"osc_1_on\":$on,\"osc_1_level\":0,$more", level)).left_out == ["this sound: none of its oscillators is on"]
+        let why = if on == 1 { "it is silent: its oscillators are at level 0, and nothing opens it" } else { "none of its oscillators is on" }
+        assert vital_said(vital_file("Off", "\"osc_1_on\":$on,\"osc_1_level\":0,$more", level)).left_out == ["this sound: $why"]
     }
     // Beside one that is heard there is no such connection, and the list says so.
     let two = vital_said(vital_file("Two", "\"osc_1_on\":1,\"osc_1_level\":0,\"osc_2_on\":1,\"osc_2_level\":0.5,\"modulation_1_amount\":0.7", level))
@@ -70,6 +71,19 @@ test "a silent oscillator of a sound for Vital comes in if a connection of ours 
     r.press_button("Import")
     let p = r.m.song.project()
     assert p.tracks.len() == 1 && p.tracks[0].instrument is .Some(d) && d.params[catalog.WT_DESTINATION.to_u64()] == catalog.WT_LEVEL.to_f64()
+}
+
+priv fn vital_knob(more: str) -> VitalSound {
+    vital_said(vital_file("Knob", "\"osc_1_on\":1,\"modulation_1_amount\":0.8,$more", "{\"source\":\"macro_control_2\",\"destination\":\"osc_1_level\"}"))
+}
+
+test "a macro that a sound for Vital uses as its volume counts with the level" {
+    let still = [vital_said(vital_file("Still", "\"osc_1_on\":1,\"osc_1_level\":$level", "")).at(catalog.WT_LEVEL) for level in ["0.4", "0.6", "0.8"]]
+    assert vital_near(vital_knob("\"osc_1_level\":0,\"macro_control_2\":0.5").at(catalog.WT_LEVEL), still[0])
+    assert vital_near(vital_knob("\"osc_1_level\":0.2,\"macro_control_2\":0.5").at(catalog.WT_LEVEL), still[1])
+    // At the bottom nothing would be heard, so it is turned up.
+    let s = vital_knob("\"osc_1_level\":0,\"macro_control_2\":0")
+    assert vital_near(s.at(catalog.WT_LEVEL), still[2]) && s.left_out.any({ x => x.starts_with("macros at the bottom") }) && s.left_out.contains("macro control 2 to osc 1 level")
 }
 
 test "a table without drawn waves is named, and one of ours takes its place" {
@@ -135,4 +149,57 @@ test "one sound for Vital goes on the instrument track where it was dropped" {
     r.press_button("Import")
     let p = r.m.song.project()
     assert p.tracks.len() == 1 && p.tracks[0].id == id && p.tracks[0].name == "Keys" && p.tracks[0].instrument.is_some()
+}
+
+priv fn vital_noise_file(more: str, connections: str) -> str {
+    let bytes: Vec<u8> = []
+    for i in 0..4000u64 { bytes.push((i * 73 % 251).to_u8()); bytes.push((i * 31 % 241).to_u8()) }
+    let fall = "\"lfos\":[{\"num_points\":3,\"points\":[0,1,0,0,1,1],\"powers\":[0,0,0]}]"
+    vital_file("Hiss", "\"osc_1_on\":0,\"sample_on\":1,$fall,\"sample\":{\"name\":\"White Noise\",\"sample_rate\":22050,\"samples\":\"${std.enc.base64_str(bytes, .Standard)}\"},$more", connections)
+}
+
+test "an LFO that runs once opens a silent oscillator as an envelope" {
+    let level = "{\"source\":\"lfo_1\",\"destination\":\"osc_1_level\"},{\"source\":\"lfo_1\",\"destination\":\"filter_1_cutoff\"}"
+    let osc = "\"osc_1_on\":1,\"osc_1_level\":0,\"filter_1_on\":1,\"modulation_1_amount\":0.7,\"modulation_2_amount\":0.5,\"lfo_1_sync\":0,\"lfo_1_frequency\":1"
+    // Half a second in all: up in the first tenth of it, then down in a straight line.
+    let shape = "\"lfos\":[{\"num_points\":3,\"points\":[0,1,0.1,0,1,1],\"powers\":[0,0,0]}]"
+    let s = vital_said(vital_file("Pluck", "$osc,$shape,\"lfo_1_sync_type\":2", level))
+    assert s.came == "1 oscillator, 1 table, filter, 2 connections" && s.at(catalog.WT_LEVEL) == 0.0
+    assert s.at(catalog.WT_SOURCE) == 1.0 && s.at(catalog.WT_SOURCE + 3) == 1.0 && s.at(catalog.WT_AMOUNT) > 0.3
+    assert vital_near(s.at(catalog.WT_ATTACK_2), 0.05) && s.at(catalog.WT_SUSTAIN_2) == 0.0
+    // It is at a quarter of the loudness after 0.225 seconds, and at a thousandth after five times that.
+    assert (s.at(catalog.WT_ATTACK_2 + 1) - 0.225 / 0.2007).abs() < 0.01
+    assert s.left_out == ["exact shape of LFO 1, which runs once: an envelope takes its place"]
+    // One with a loop inside its shape goes round as a whole. One at random stays out, with the reason.
+    let loops = vital_said(vital_file("Loop", "$osc,$shape,\"lfo_1_sync_type\":4", level))
+    assert loops.at(catalog.WT_SOURCE) == 3.0 && loops.left_out.any({ x => x.starts_with("loop of LFO 1") })
+    let random = vital_said(vital_file("Dice", "$osc", level.replace("lfo_1", "random_1")))
+    assert random.left_out == ["this sound: it is silent until random 1 opens it, which ours cannot do"]
+}
+
+test "a sound for Vital that is only noise plays its recording on our Sampler" {
+    let hat = vital_noise_file("\"sample_level\":0,\"sample_loop\":1,\"sample_destination\":0,\"filter_1_on\":1,\"filter_1_cutoff\":81,\"filter_1_blend\":2,\"lfo_1_sync\":0,\"lfo_1_frequency\":3,\"lfo_1_sync_type\":2,\"modulation_1_amount\":0.7", "{\"source\":\"lfo_1\",\"destination\":\"sample_level\"}")
+    let (sound, waves) = vital_sound([], std.bytes.of_str(hat))
+    assert sound.came == "recording “White Noise” on our Sampler, filter" && sound.params.is_empty() && waves.len() == 4000
+    let r = Rig.empty()
+    assert r.m.open_vital(std.bytes.of_str("[${std.json.encode(sound)}]"), waves, -1.0, -1.0)
+    r.redraw()
+    r.press_button("Import")
+    let p = r.m.song.project()
+    let .Some(d) = p.tracks[0].instrument else { assert false; return }
+    assert d.kind == catalog.SAMPLED && r.m.song.sample(d.samples[0]) is .Some(x) && x.rate == 22050.0 && x.frames == 4000 && r.m.table.made[0].1 == waves
+    let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
+    let z: view multisample.Placed = zones[0]
+    // The same pitch on every key, round and round, and gone within a fraction of a second.
+    assert z.zone.key_track == 0.0 && z.zone.loop_kind == .Always && z.zone.amp.attack <= 0.001 && z.zone.amp.sustain == 0.0 && vital_near(z.zone.amp.decay, 0.0625 / 0.2007)
+    assert z.zone.filter is .Some(f) && f.kind == .High2 && vital_near(f.cutoff, 880.0)
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty()
+    // At a level of its own the first envelope counts. A silent one and one without its audio say so.
+    let steady = vital_said(vital_noise_file("\"sample_level\":0.5,\"env_1_attack\":1", ""))
+    assert steady.noise.len() == 16 && steady.noise[8] == 1.0 && steady.noise[12] == -1.0
+    assert vital_said(vital_noise_file("\"sample_level\":0", "")).left_out == ["this sound: it is silent: its recording is at level 0, and nothing opens it"]
+    assert vital_said(vital_noise_file("\"sample_level\":1", "").replace("\"samples\"", "\"other\"")).left_out == ["this sound: it plays only a recording “White Noise”, which is not in the file or is damaged"]
+    for bad in ["[1]", "[1e9${",1".repeat(15)}]", "[0${",9000".repeat(15)}]"] {
+        assert !r.m.open_vital(std.bytes.of_str("[{\"name\":\"a\",\"params\":[],\"came\":\"\",\"left_out\":[],\"noise\":$bad}]"), [], -1.0, -1.0)
+    }
 }

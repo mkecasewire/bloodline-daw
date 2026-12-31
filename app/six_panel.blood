@@ -121,7 +121,7 @@ priv fn draw_six_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen
     v.stack("operators", ui.Box { w: px(SIX_W), h: px(room) }) { mut v =>
         let back = x.params[catalog.SIX_FEEDBACK.to_u64()] > 0.0
         v.canvas_static("lines", ui.Size { w: SIX_W.to_f32(), h: room.to_f32() }, |mut c| {
-            six_lines(mut c, wiring, at, w, h, area, 2.0, if x.on { ON } else { RULE }, .Some(if back && x.on { ON } else { RULE }))
+            six_lines(mut c, wiring, at, w, h, area, 2.0, if x.on { LINK } else { RULE }, .Some(if back && x.on { LINK } else { RULE }))
         })
         v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
@@ -279,6 +279,7 @@ priv fn six_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let now = six_choice(catalog.SIX_ALGORITHM, x.params[catalog.SIX_ALGORITHM.to_u64()]) ?? ""
         let (_, tall) = six_menu_size()
         button(mut v, "algorithm", now, .Field, w, 23.0, false, Msg.Open { menu: .Choice { index: catalog.SIX_ALGORITHM, x: 8.0, y: std.f64.max(8.0, m.dock_top() - tall) } })
+        v.on_input(|move e| { heed(m, e, .Setting { id: x.id, index: catalog.SIX_ALGORITHM }) })
         v.describe(0, "How the six operators are wired")
         button(mut v, "file", "Open a .syx file…", .Plain, w, 23.0, false, Msg.Instrument { msg: .SixFile { track: 0 } })
         v.describe(0, "One voice or a bank of 32, as the DX7 and its relatives keep them")

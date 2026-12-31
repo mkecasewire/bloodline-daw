@@ -99,7 +99,10 @@ pub fn Session.outdated(s: Session) -> u64 {
     n
 }
 
-priv fn part_clips(p: Project, part: Part) -> Vec<Clip> {
+// Without muted ones, which add nothing to a render.
+priv fn part_clips(p: Project, part: Part) -> Vec<Clip> { [c.clone() for c in all_clips(p, part) if c.mute.is_none()] }
+
+priv fn all_clips(p: Project, part: Part) -> Vec<Clip> {
     match part {
         .Track { id } => [c.clone() for c in p.clips if c.track == id]
         .Clips { track, ids } => [c.clone() for c in p.clips if c.track == track && has(ids, c.id)]
@@ -152,7 +155,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
+        bend_range: chosen_range(p, t.id), instrument: t.instrument.clone(), output: t.output, effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -163,7 +166,8 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
 pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let .Some(i) = track_index(s.p, part.track()) else { return 0 }
     let t: view Track = s.p.tracks[i]
-    let clips = part_clips(s.p, part)
+    // A muted clip still fades its neighbours.
+    let clips = all_clips(s.p, part)
     let all = heard_part(s, part)
     if t.kind != TRACK || all.is_empty() || t.plays_frozen(s.p.bpm) { return 0 }
     let own = if s.is_whole(part) { [] } else { [d.id for d in track_devices(t)] }
@@ -223,8 +227,8 @@ priv fn same_content(a: Project, b: Project, id: u32) -> bool {
     let .Some(k) = track_index(b, id) else { return false }
     let x: view Track = a.tracks[i]
     let y: view Track = b.tracks[k]
-    x.instrument == y.instrument && x.layer == y.layer && x.effects == y.effects && device_lanes(x) == device_lanes(y)
-        && [Clip { link: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, ..c.clone() } for c in b.clips if c.track == id]
+    x.instrument == y.instrument && x.layer == y.layer && x.bend_range == y.bend_range && x.effects == y.effects && device_lanes(x) == device_lanes(y)
+        && [Clip { link: .None, boxed: .None, ..c.clone() } for c in a.clips if c.track == id] == [Clip { link: .None, boxed: .None, ..c.clone() } for c in b.clips if c.track == id]
 }
 
 // Whether an edit left alone what is on tracks that are frozen before and after it.
@@ -524,9 +528,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.tracks = tracks
     mark_links(mut song, rows)
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.only = .None; c.colour = .None; c.link = .None; c.boxed = .None }
     song.video = .None
     song.lyrics.clear()
+    song.credits = .None
+    song.imports.clear()
+    song.to_dos.clear()
     // Without that, they change no sound.
     if chords { song.key = p.key; song.chords = p.chords.clone() }
     song.mixes = []

@@ -65,6 +65,8 @@ pub struct Tune {
     pub song: midi.Song = midi.Song {}
     pub chords: Vec<Chord> = []
     pub words: Vec<Words> = []
+    /// How many ornaments and groups of grace notes it has that can be played, also if they are left out.
+    pub ornaments: u64 = 0
     /// What does not come in, each with how often.
     pub left_out: Vec<str> = []
 }
@@ -80,7 +82,7 @@ fn Lost.lines(x: Lost) -> Vec<str> {
     for (n, one, many) in [
         (x.grace, "group of grace notes", "groups of grace notes")
         (x.signs, "ornament or other sign", "ornaments and other signs")
-        (x.jumps, "jump to a sign", "jumps to a sign")
+        (x.jumps, "sign for a jump", "signs for jumps")
         (x.remarks, "remark in the music", "remarks in the music")
         (x.symbols, "line of symbols", "lines of symbols")
         (x.macros, "macro", "macros")
@@ -150,9 +152,14 @@ pub fn open(data: [u8]) -> Book fails { Refused } {
 }
 
 /// Reads one of the tunes.
-pub fn Book.read(b: Book, index: u64) -> Tune fails { Refused } {
+pub fn Book.read(b: Book, index: u64) -> Tune fails { Refused } { b.read_as(index, false)? }
+
+/// The same without grace notes and other ornaments, which `left_out` counts.
+pub fn Book.read_plain(b: Book, index: u64) -> Tune fails { Refused } { b.read_as(index, true)? }
+
+priv fn Book.read_as(b: Book, index: u64, plain: bool) -> Tune fails { Refused } {
     if index >= b.tunes.len() { fail refuse("There is no such tune.") }
-    let r = Reader { head: Voice { id: "" } }
+    let r = Reader { head: Voice { id: "" }, plain }
     for line in b.common { r.field(line)? }
     let x = b.tunes[index]
     for i in x.from..x.to { r.line(b.lines[i])? }

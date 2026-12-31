@@ -28,3 +28,13 @@ test "Live preset in My sounds keeps the macro of a one-effect rack" {
     assert sound.chain && sound.macros.len() == 1 && sound.macros[0].name == "Dirt"
     assert sound.macros[0].moves.len() == 1 && sound.macros[0].moves[0].target == 1
 }
+
+test "Live preset in an imported song keeps the list of the import and gets its own" {
+    let m = Model.new(1440.0, 900.0)
+    m.keep_import("Set", [session.ImportLine { part: .LeftOut, text: "A plugin." }])
+    assert m.open_live_preset("Keys", "<Ableton><Operator/></Ableton>", 0) && m.build_live([])
+    let lists = m.song.imports()
+    assert lists.len == 2 && lists[0].name == "Set" && lists[0].lines[0].text == "A plugin." && lists[1].name == "Keys"
+    assert m.import_text().contains("The preset “Keys” on the selected track.")
+    assert m.song.undo() && m.song.imports().len == 1 && m.song.imports()[0].name == "Set"
+}

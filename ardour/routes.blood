@@ -3,7 +3,7 @@ namespace ardour
 
 
 // A plugin, a send and the levels of the chain of a route.
-struct Chain { gain: f64 = 1.0, effects: Vec<reaper.Effect> = [], sends: Vec<(str, f64, bool)> = [] }
+struct Chain { gain: f64 = 1.0, volume: Vec<reaper.Point> = [], position: Vec<reaper.Point> = [], effects: Vec<reaper.Effect> = [], sends: Vec<(str, f64, bool)> = [] }
 
 priv fn is_plugin(kind: str) -> bool {
     match kind { "lv2" | "ladspa" | "vst" | "lxvst" | "windows-vst" | "mac-vst" | "vst3" | "audiounit" | "luaproc" | "lua" => true, _ => false }
@@ -47,6 +47,8 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
                 if all.len() >= MAX_ROUTES { fail refuse("It has more than $MAX_ROUTES tracks and buses") }
                 let midi = text_at(d, n, "midi-playlist")
                 let audio = text_at(d, n, "audio-playlist")
+                // Up to version 5 a part of the track names its playlist.
+                if audio.is_empty() { audio = text_at(d, d.child(n, "Diskstream"), "playlist") }
                 all.push(Route { node: n, name, order: number(d, info, "order", all.len().to_f64()), playlist: if midi.is_empty() { audio } else { midi.clone() }, midi: !midi.is_empty() || text_at(d, n, "default-type") == "midi" })
             }
         }
@@ -58,6 +60,8 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
         r.out.set.master_gain = chain.gain
         r.out.set.master_pan = pan_of(d, master)
         r.out.set.master_mute = mute_of(d, master)
+        r.out.set.master.moves.volume = move chain.volume
+        r.out.set.master.moves.pan = move chain.position
         r.out.set.master.effects = move chain.effects
     }
     let chains = [r.chain(d, x.node, x.midi) for x in all]
@@ -77,14 +81,19 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
         for k in 0..all.len() { let j = all.len() - 1 - k; if all[j].parent == .Some(i) { waiting.push(j) } }
     }
     let place = [0u64 for _ in all]
+    // Where each stands once the tracks beside others are there too.
+    let row = [0u64 for _ in all]
     for k in 0..order.len() { place[order[k]] = k }
     for i in order {
         let x: view Route = all[i]
+        row[place[i]] = r.out.set.tracks.len()
         let t = reaper.empty_track()
         t.name = x.name.clone()
         t.colour = native(number(d, d.child(x.node, "PresentationInfo"), "color", 0.0))
         t.gain = chains[i].gain
         t.pan = pan_of(d, x.node)
+        t.moves.volume = chains[i].volume.clone()
+        t.moves.pan = chains[i].position.clone()
         let active = text_at(d, x.node, "active")
         t.mute = mute_of(d, x.node) || is_off(active)
         t.solo = solo_of(d, x.node)
@@ -96,8 +105,17 @@ fn Reader.read_routes(mut r: Reader, d: dawproject.Doc, list: u32, midi_files: M
         for k in x.outs { t.sends.push(reaper.Send { to: place[k], gain: 1.0, pan: 0.0, before: false, moves: reaper.Moves {} }) }
         if x.playlist.is_empty() { r.out.set.tracks.push(move t); continue }
         let .Some(own) = r.playlists.lookup(x.playlist) else { r.out.set.tracks.push(move t); continue }
-        if x.midi { t.parts = r.midi_regions(d, own, midi_files)? } else { t.clips = r.audio_regions(d, own)? }
-        r.out.set.tracks.push(move t)
+        if x.midi { t.parts = r.midi_regions(d, own, midi_files)?; r.out.set.tracks.push(move t); continue }
+        for clips in r.audio_regions(d, own)? {
+            let next = t.clone()
+            t.name = "${x.name} ${r.out.set.tracks.len() - row[place[i]] + 2}"
+            next.clips = clips.clone()
+            r.out.set.tracks.push(move next)
+        }
+    }
+    for t in mut r.out.set.tracks {
+        if t.parent is .Some(p) { t.parent = .Some(row[p]) }
+        for s in mut t.sends { s.to = row[s.to] }
     }
 }
 
@@ -179,22 +197,57 @@ priv fn level_of(d: dawproject.Doc, n: u32, depth: u64) -> Option<f64> {
     .None
 }
 
-priv fn moves(d: dawproject.Doc, n: u32) -> bool {
-    for list in d.all(d.child(n, "Automation"), "AutomationList") { if d.child(list, "events") != 0 { return true } }
+// Whether an element has automation other than one that was read.
+priv fn moves(d: dawproject.Doc, n: u32, read: u32) -> bool {
+    for list in d.all(d.child(n, "Automation"), "AutomationList") { if list != read && d.child(list, "events") != 0 { return true } }
     false
+}
+
+// The automation of a control, if it is switched on: its points in beats, the values times `by` and more by `add`, and its element.
+fn Reader.course(r: Reader, d: dawproject.Doc, n: u32, name: str, by: f64, add: f64) -> (Vec<reaper.Point>, u32) {
+    let made: Vec<reaper.Point> = []
+    for list in d.all(d.child(n, "Automation"), "AutomationList") {
+        let state = text_at(d, list, "state")
+        if text_at(d, list, "automation-id") != name || state.is_empty() || state == "Off" || state == "Manual" { continue }
+        let steps = text_at(d, list, "interpolation-style") == "Discrete"
+        let points = events_of(d, list)
+        if points.is_empty() || points.len() > MAX_MOVES { continue }
+        for (time, value) in points {
+            let at = r.time.beat_of(time)
+            let k = made.len()
+            if k > 0 && at < made[k - 1].time { continue }
+            if steps && k > 0 { let before = made[k - 1].value; made.push(reaper.Point { time: at, value: before }) }
+            made.push(reaper.Point { time: at, value: std.f64.clamp(value * by + add, -1.0, 1000.0) })
+        }
+        return (made, list)
+    }
+    (made, 0)
 }
 
 fn Reader.chain(mut r: Reader, d: dawproject.Doc, n: u32, midi: bool) -> Chain {
     let out = Chain {}
     let (faded, alone) = (false, midi)
     if text_at(d, n, "phase-invert").contains("1") { r.flipped = true }
-    let moving = moves(d, d.child(n, "Pannable")) || moves(d, n)
+    let (position, read) = r.course(d, d.child(n, "Pannable"), "pan-azimuth", 2.0, -1.0)
+    out.position = position
+    for p in mut out.position { p.value = std.f64.min(p.value, 1.0) }
+    let moving = moves(d, d.child(n, "Pannable"), read) || moves(d, n, 0)
+    // What the trims before and after the fader add to its automation.
+    let trims: f64 = 1.0
     for x in d.all(n, "Processor") {
         let kind = text_at(d, x, "type")
         let on = !is_off(text_at(d, x, "active"))
-        if moves(d, x) { moving = true }
+        let read: u32 = 0
+        if kind == "amp" && out.volume.is_empty() {
+            let (volume, list) = r.course(d, x, "gain", 1.0, 0.0)
+            out.volume = volume
+            read = list
+        }
+        if moves(d, x, read) { moving = true }
         if kind == "amp" || kind == "trim" {
-            out.gain = std.f64.min(out.gain * (level_of(d, x, 0) ?? 1.0), 1000.0)
+            let level = level_of(d, x, 0) ?? 1.0
+            out.gain = std.f64.min(out.gain * level, 1000.0)
+            if read == 0 { trims = std.f64.min(trims * level, 1000.0) }
             if kind == "amp" { faded = true }
         } else if kind == "intsend" || kind == "send" || kind == "port" {
             let to = text_at(d, x, "target")
@@ -214,6 +267,7 @@ fn Reader.chain(mut r: Reader, d: dawproject.Doc, n: u32, midi: bool) -> Chain {
             alone = false
         }
     }
-    if moving { omit(mut r.out.set, "Automation. Faders and settings stay where they were saved.") }
+    for p in mut out.volume { p.value = std.f64.clamp(p.value * trims, 0.0, 1000.0) }
+    if moving { omit(mut r.out.set, "Automation that is switched off, and that of anything but volume and pan. Settings stay where they were saved.") }
     out
 }

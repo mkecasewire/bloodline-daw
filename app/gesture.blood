@@ -36,9 +36,9 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
         // Where clips overlap, the later one is heard and lies on top.
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
-        return grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
+        return m.box_grab(grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track)))
     }
-    if m.fingers.now && y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) < 26.0 { grab_beside(m, track, x - m.timeline_x()) } else { .Lane }
+    if m.fingers.now && y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) < FINGER_H { grab_beside(m, track, x - m.timeline_x()) } else { .Lane }
 }
 
 /// What is under a point of a track's header.
@@ -47,7 +47,7 @@ pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
     if y >= m.lanes_y() + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
 }
 
-// The end of a clip that a finger beside it, at the height of its name strip, is near enough to.
+// The end of a clip that a finger beside it, near the height of its name strip, is near enough to.
 priv fn grab_beside(m: Model, track: u32, x: f64) -> Grab {
     let near = FINGER_PX
     let best: Grab = .Lane
@@ -71,12 +71,14 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     if !folded && !m.has_notes(c) && wide >= FADES_W && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
         let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
         let (a, b) = fade_ends(m, c, blends)
-        if std.f64.abs(x - (a + HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: false } }
-        if std.f64.abs(x - (b - HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: true } }
+        let (left, right) = (std.f64.abs(x - (a + HANDLE / 2.0)), std.f64.abs(x - (b - HANDLE / 2.0)))
+        // Where the reach of a finger covers both handles, the nearer one wins.
+        if left <= corner && (left <= right || !m.fingers.now) { return .Fade { clip: c.id, right: false } }
+        if right <= corner { return .Fade { clip: c.id, right: true } }
     }
     if grab_level(m, c, x, y, false) is .Some(g) { return g }
     let head = y < m.reach(CLIP_HEAD_H, if folded { FOLD_H } else { 26.0 })
-    let edge = std.f64.min(if head || folded { m.reach(EDGE_PX, FINGER_PX) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
+    let edge = std.f64.min(if y < m.reach(CLIP_HEAD_H, if folded { FOLD_H } else { FINGER_H }) || folded { m.reach(EDGE_PX, FINGER_PX) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
     if !head && grab_fade_line(m, c, x, y) is .Some(g) { return g }
@@ -143,7 +145,10 @@ pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     if m.reduced() { return .Ruler }
     let p = m.song.project()
     if y >= LANES_Y { return .Ruler }
-    if y - RULER_Y >= m.reach(LOOP_H, 20.0) { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
+    let below = y - RULER_Y >= m.reach(LOOP_H, 20.0)
+    if below && m.part_under(x) is .Some(id) { return .Part { id } }
+    // A finger takes hold of the ends of the loop over the whole height. A tap there sets the start marker all the same.
+    if below && !m.fingers.now { return .Ruler }
     let from = m.x_of(p.loop_start) + m.timeline_x()
     let to = m.x_of(p.loop_end) + m.timeline_x()
     let reach = m.reach(EDGE_PX, FINGER_PX)
@@ -151,7 +156,7 @@ pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     let edge = std.f64.min(reach, (to - from) / 4.0)
     if x < from + edge { return .LoopEnd { right: false } }
     if x > to - edge { return .LoopEnd { right: true } }
-    .LoopBar
+    if below { .Ruler } else { .LoopBar }
 }
 
 /// The clip a grab belongs to.
@@ -211,12 +216,14 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Handle { id, across, up } => .Handle { id, across, up }
         .Room => m.grab_room(t.x, t.y)
         .Drawbar { id, index } => .Drawbar { id, index }
+        .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
         .Key => .Key
         .Source { from } => .Source { from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
     }
     if !(area is .Chords) { m.chords.picked.clear() }
+    if area is .Lanes { m.leave_box(grab) }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
         return
@@ -229,6 +236,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
+        if grab is .PadBorder { .. } { m.on_drum(.Evenly); return }
         if grab is .Drawbar { id, index } { m.reset_handle(id, .None, .Some(index)); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
@@ -249,6 +257,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if grab is .Detail { clip } && m.edit_mark(clip, t.x) { return }
+        if area is .Lanes && grab.clip() is .Some(id) && m.open_box(id) { return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
@@ -267,7 +276,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
         alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })
@@ -288,7 +297,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
@@ -342,7 +351,12 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .NotePattern | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
+        m.drag = .Some(move d)
+        return
+    }
+    // A press on a fader beside its handle changes nothing until the hand moves along it.
+    if !d.moved && (d.grab is .Knob { .. } && t.x == d.x || d.grab is .Fader { .. } && t.y == d.y) {
         m.drag = .Some(move d)
         return
     }
@@ -456,7 +470,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .NotesEdge => m.set_notes_h(d.notes_h + d.y - t.y)
         .InstrumentEdge => m.set_instrument_h(d.notes_h + d.y - t.y)
         .Knob { knob } => {
-            let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
+            // From where the slider stands, wherever it was pressed.
+            let at = std.f64.clamp(slider_at(knob, d.stood) + (t.x - d.x) / std.f64.max(1.0, t.width), 0.0, 1.0)
             let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
@@ -472,13 +487,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
-            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
-            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
-            // The handle keeps its place under the pointer; a press on the rail brings it there.
-            let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
-            if held && t.y == d.y { return }
-            let to = if held { y + t.y - d.y } else { t.y }
-            let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
+            // From where the handle stands, wherever the rail was pressed.
+            let gain = fader_gain(std.f64.clamp(fader_at(d.stood) + (d.y - t.y) / long, 0.0, 1.0))
             let value = if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain }
             match knob {
                 .Volume { id } => { let _ = m.gain_along(id, value, t.alt) }
@@ -490,6 +500,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
+        .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
@@ -765,6 +776,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Part { id } => m.go_to_part(id)
         .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
+        .LoopEnd { .. } if m.fingers.now => seek(mut m, d, t)
         .Fold { id } => m.fold(id, t.alt)
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => {
@@ -783,10 +795,10 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
     if d.was_picked && (d.shift || d.copy) {
-        let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
+        let out: Vec<u32> = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
         m.picked.retain { x => !out.contains(x) }
     } else if d.was_picked {
-        m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
+        m.picked = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
     }
     if !d.shift && !d.copy { start_at_clip(mut m, clip) }
 }
@@ -883,6 +895,11 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
         .Way { .. } => m.way_end(knob)
     }
+}
+
+// Where a drag of a slider counts from. While it is written, that is the value of the hand, which a trim adds to its lane.
+priv fn Model.hand_at(m: Model, knob: Knob) -> f64 {
+    (if m.control_of(knob) is .Some(of) { m.hand_value(of) } else { Option<f64>.None }) ?? m.knob(knob)
 }
 
 /// Steps a slider from the keyboard: 1 dB, or a twentieth of the pan range.

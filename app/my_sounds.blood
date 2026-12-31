@@ -58,6 +58,8 @@ pub struct SoundBook {
     pub version: u32
     /// Once written, the library is the only source of stars for own sounds.
     pub shared_stars: bool = false
+    /// Written since the level of a Distortion with one band counts; see `session.keep_sound_loudness`.
+    pub plain_levels: bool = false
     pub sounds: Vec<OwnSound>
     pub samples: Vec<SoundAudio>
 }
@@ -72,7 +74,7 @@ pub enum SoundAsk { Nothing, Replace, Delete }
 
 /// The sounds and what their panels show.
 pub struct OwnSounds {
-    pub book: SoundBook = SoundBook { version: BOOK_VERSION, sounds: [], samples: [] }
+    pub book: SoundBook = SoundBook { version: BOOK_VERSION, plain_levels: true, sounds: [], samples: [] }
     /// Recordings the host has yet to store: the id here, then that in the song or in the file that was read.
     pub fresh: Vec<(u32, u32)> = []
     priv next: u32 = 1
@@ -167,7 +169,7 @@ priv fn same_kind(a: session.Device, b: session.Device) -> bool {
 priv fn own_motions(d: session.Device) -> Vec<session.Motion> { [x.clone() for x in d.motions if x.track == 0 && d.plugin.is_none()] }
 
 priv fn same_state(a: session.Device, b: session.Device) -> bool {
-    same_kind(a, b) && a.params == b.params && own_motions(a) == own_motions(b) && a.samples.len() == b.samples.len()
+    same_kind(a, b) && a.params == b.params && own_motions(a) == own_motions(b) && a.pad_borders == b.pad_borders && a.samples.len() == b.samples.len()
 }
 
 priv fn plugin_state(d: session.Device) -> str { if d.plugin is .Some(p) { p.state.clone() } else { "" } }
@@ -270,6 +272,7 @@ fn Model.store_sounds(mut m: Model) {
     m.own.book.samples = [x.clone() for x in old if used.get(x.id) ?? false]
     m.own.book.sounds.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
     m.list_builtin()
+    m.find_again()
     m.stale = true
 }
 
@@ -280,7 +283,7 @@ fn Model.new_sound_id(mut m: Model) -> u32 {
 }
 
 // Copies devices of the song. Recordings get ids of their own, each once.
-priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<session.Device> {
+fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<session.Device> {
     let out: Vec<session.Device> = []
     m.own.fresh.clear()
     for d in from {
@@ -296,7 +299,7 @@ priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) ->
             samples.push(audio.id)
             m.own.book.samples.push(audio)
         }
-        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), key_names: d.key_names.clone(), branch: if chain { d.branch } else { 0 } })
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: m.song.whole_plugin(d), motions: own_motions(d), pad_names: d.pad_names.clone(), pad_borders: d.pad_borders.clone(), key_names: d.key_names.clone(), branch: if chain { d.branch } else { 0 } })
     }
     out
 }
@@ -370,7 +373,7 @@ fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
 // Using
 
 // Gives a device the settings of a saved one. Only what differs is changed, because every change copies the project.
-priv fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
+fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
     let .Some(found) = m.song.device(id) else { return false }
     let old = found.to_owned()
     if old.params.len() != from.params.len() || old.samples.len() != from.samples.len() { return false }
@@ -381,7 +384,12 @@ priv fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pai
         let sample = if pairs.find_index({ p => p.0 == from.samples[i] }) is .Some(k) { pairs[k].1 } else { 0 }
         if old.samples[i] != sample && !m.song.set_device_sample(id, i.to_u32(), sample) { return false }
     }
-    if from.kind == catalog.DRUMS { for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, session.pad_name(from, pad)) } }
+    if from.kind == catalog.DRUMS {
+        for pad in 0..catalog.DRUM_PADS {
+            let _ = m.song.rename_pad(id, pad, session.pad_name(from, pad))
+            if !m.song.set_pad_borders(id, pad, session.pad_borders(from, pad), session.pad_blends(from, pad)) { return false }
+        }
+    }
     if from.plugin is .Some(p) { return m.song.set_plugin_state(id, p.state) }
     put_own_motions(mut m.song, track, id, from.motions)
 }
@@ -1079,6 +1087,7 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
         if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) || multisample.zone_count(d.zones()) == 0 { return false }
     } else if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
     for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
+    if !d.pad_borders.is_empty() && (d.kind != catalog.DRUMS || !catalog.valid_pad_borders(d.pad_borders)) { return false }
     if !d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) }) { return false }
     if d.motions.is_empty() { return true }
     let made = if catalog.is_instrument(d.kind) { scratch.set_instrument(track, d.kind) } else { scratch.add_effect(track, d.kind, 0) }
@@ -1087,6 +1096,13 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     let ok = put_own_motions(mut scratch, track, id, d.motions) && scratch.device(id) is .Some(x) && x.motions == d.motions
     if catalog.is_effect(d.kind) { scratch.remove_device(id) }
     ok
+}
+
+// Settings of an own sound that a track moves count as moved too.
+priv fn keep_own_loudness(mut s: OwnSound) {
+    let follows = [(f.position.to_u32() + 1, f.motion.param) for f in s.follows]
+    let rest = session.keep_sound_loudness(mut s.devices, mut s.macros, follows)
+    s.follows = [f.clone() for f in s.follows if f.motion.param != session.ONE_LEVEL || !rest.contains(f.position.to_u32() + 1)]
 }
 
 priv fn read_book(json: [u8]) -> Option<SoundBook> {
@@ -1120,6 +1136,10 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
             session.extend_arpeggiator(mut d)
             if d.motions.view_of().any({ x => x.track != 0 }) || !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }
+    }
+    if !b.plain_levels {
+        for s in mut b.sounds { keep_own_loudness(mut s) }
+        b.plain_levels = true
     }
     // Check the settings together on a temporary source, including duplicate or conflicting targets.
     for s in b.sounds {
@@ -1168,6 +1188,7 @@ pub fn Model.load_sounds(mut m: Model, json: [u8]) -> bool {
     m.own.picked = 0
     m.own.ask = .Nothing
     m.list_builtin()
+    m.find_again()
     true
 }
 

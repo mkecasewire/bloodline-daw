@@ -27,8 +27,12 @@ pub const ZONE_SIDEWAYS: u32 = 2
 pub const ZONE_PRESS: u32 = 4
 /// The same, and held still it opens the menu, as on the pads of a drum kit.
 pub const ZONE_PAD: u32 = 5
+/// Added to a zone where one finger is on a handle of the lanes, which no button beside it may take from it.
+pub const ON_HANDLE: u32 = 8
 /// How near a finger takes hold of a handle, in pixels. The handle looks as small as it is for the mouse.
 pub const FINGER_PX: f64 = 22.0
+/// The height in which a finger takes hold of the end of a clip, from the top of the clip, in pixels.
+pub const FINGER_H: f64 = 40.0
 
 @derive(Copy)
 pub struct Fingers {
@@ -106,11 +110,11 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
         .LevelLine { .. } => !(m.menu is .CellDetails)
-        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
-        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Cover { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .MuteClips | .Open { menu: .ClipColour { .. } } => true
         .BeatMarks { .. } | .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .Swell { .. } | .Words { .. } | .PartOrder { .. } | .FitLength { .. } | .LoopSong { .. } => true
+        .Boxed { .. } | .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Pencil { .. } | .Harmony { .. } | .Swell { .. } | .Words { .. } | .PartOrder { .. } | .FitLength { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false
@@ -135,13 +139,15 @@ pub fn Model.zone(m: Model, x: f64, y: f64) -> u32 {
     if m.mixer { return if y < m.desk_end() { ZONE_SCROLL } else { ZONE_HOLD } }
     if y >= m.h - m.status_h() - m.detail_h() { return ZONE_HOLD }
     if x < m.timeline_x() { return ZONE_SIDEWAYS }
-    if y < m.lanes_y() { return ZONE_HOLD }
-    if x >= m.w - m.heads_w() {
-        let edge = y < m.lanes_y() + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. }
-        return if edge { ZONE_HOLD } else { ZONE_SCROLL }
-    }
-    if m.lane_at(x, y) is .Some(held) { return if held { ZONE_HOLD } else { ZONE_SCROLL } }
-    if m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. } { ZONE_SCROLL } else { ZONE_HOLD }
+    if y < m.lanes_y() || m.on_handle(x, y) { ZONE_HOLD } else { ZONE_SCROLL }
+}
+
+/// Whether something to take hold of lies at a place of the lanes or of the track headers beside them.
+pub fn Model.on_handle(m: Model, x: f64, y: f64) -> bool {
+    if m.reduced() || !(m.menu is .None) || m.launch.open || m.mixer || x < m.timeline_x() || y < m.lanes_y() { return false }
+    if y >= m.h - m.status_h() - std.f64.max(m.detail_h(), std.f64.max(m.notes_h(), m.dock_h())) { return false }
+    if x >= m.w - m.heads_w() { return y < m.lanes_y() + m.lanes_h() && m.track_at(y) is .Some(id) && m.grab_head(id, y) is .HeadEdge { .. } }
+    m.lane_at(x, y) ?? !(m.grab_lane(x, y) is .Lane | .Body { .. } | .TakeLane { .. } | .AddLevel { .. })
 }
 
 /// The same for each kind of pointer of `app_pointer`. A pen takes hold of everything, and like a finger holds down the keys that sound.
@@ -260,7 +266,7 @@ pub fn draw_rail(mut v: ui.View<Msg>, m: Model) -> bool {
 /// Tells which pointer is used now, 0 the mouse, 1 a finger, 2 a pen, 3 a finger that was just lifted and 4 one that was held still, after
 /// the page moved the pointer there and before it opens the menu, and where it is on the surface. Returns what a
 /// finger or a pen that sets off there does: 0 it takes hold, 1 it scrolls, 2 it takes hold sideways and scrolls up and down, 4 it presses at once,
-/// 5 the same with a menu when it is held still.
+/// 5 the same with a menu when it is held still. `ON_HANDLE` is added where a finger is on a handle of the lanes.
 @export("app_pointer")
 pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -282,17 +288,22 @@ pub fn app_pointer(handle: u64, kind: u32, x: f32, y: f32) -> u32 {
         s.model.stale = true
     }
     if kind == 4 {
-        // Somebody who asks what is here has read the last message.
-        s.model.notice = ""
-        s.model.finger_hint = s.model.explaining() ?? status_text(s.model)
-        s.model.stale = true
+        s.model.finger_holds()
     } else if kind != 3 && !s.model.finger_hint.is_empty() {
         s.model.finger_hint = ""
         s.model.stale = true
     }
     s.model.fingers.x = x.to_f64()
     s.model.fingers.y = y.to_f64()
-    s.model.zone_for(kind, x.to_f64(), y.to_f64())
+    s.model.zone_for(kind, x.to_f64(), y.to_f64()) + if kind == 1 && s.model.on_handle(x.to_f64(), y.to_f64()) { ON_HANDLE } else { 0 }
+}
+
+/// A finger that holds still asks what is here, so it has read the last message.
+fn Model.finger_holds(mut m: Model) {
+    m.notice = ""
+    // The line about a take moves on, so it is not kept.
+    m.finger_hint = if m.taking() || m.cell_taking() { "" } else { m.explaining() ?? status_text(m) }
+    m.stale = true
 }
 
 /// The keys that the buttons at the bottom hold down: 1 Ctrl, or Cmd on a Mac, 2 Shift, 4 Alt.

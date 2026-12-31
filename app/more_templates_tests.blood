@@ -20,7 +20,7 @@ test "every style is chosen from the list, saved and opened, and undone in one s
         answer(mut r)
         let saved = r.m.song.save()
         assert r.m.song.project().bpm.change(0.0).bpm == bpm
-        assert !r.m.launch.open && r.m.track.is_some()
+        assert r.m.launch.open == (which == .LiveTechno) && r.m.track.is_some()
         r.key(CTRL, 122.0)
         assert r.m.song.save() == empty
         assert r.m.rec.armed.is_empty()
@@ -60,7 +60,7 @@ test "all notes but those of drums and noise belong to the key of the song" {
         let heard: u64 = 0
         for c in p.clips {
             let .Some(t) = r.m.song.track(c.track) else { assert false; return }
-            if t.instrument is .Some(d) && d.kind == catalog.DRUMS { continue }
+            if t.instrument is .Some(d) && d.kind is catalog.DRUMS | catalog.DRUM_SYNTH | catalog.ACOUSTIC_KIT { continue }
             for n in r.m.song.clip_notes(c.id) ?? [] {
                 assert scale.view_of().any({ x => (n.pitch - key.tonic.to_i32() - x) % 12 == 0 })
                 heard += 1
@@ -89,6 +89,13 @@ test "the music of the podcast follows the voices, and the main track is limited
     assert device_kinds(p.tracks[music]) == [catalog.COMPRESSOR] && p.tracks[music].effects[0].key == p.tracks[voices].id
     assert [t.group for t in p.tracks if t.name == "Host" || t.name == "Guest"] == [p.tracks[voices].id, p.tracks[voices].id]
     assert [d.kind for d in p.main_effects] == [catalog.LIMITER]
+}
+
+test "music that is put into the podcast later is heard" {
+    let r = made(.Podcast)
+    let music = [t.id for t in r.m.song.project().tracks if t.name == "Music"][0]
+    let .Some(volume) = r.m.song.lane(session.Control { track: music, target: 0, param: session.VOLUME }) else { assert false; return }
+    assert volume.value_at(64.0) == 0.0 && volume.value_at(200.0) == 1.0
 }
 
 // What the host was asked to play since the last time: a template counted from 1, or 0 for silence.

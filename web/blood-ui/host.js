@@ -3,7 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
 import { isClip, settling } from './settle.js' // Bloodline
-import { gestures, HOLD_MS, ZONE } from './touch.js' // Bloodline
+import { aim, gestures, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -316,7 +316,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 // Bloodline: the keys that the stock host drops, by the codes of the app. Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = {
   ' ': 32, Home: 63273, End: 63275, PageUp: 63276, PageDown: 63277, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233,
-  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, '\u2212': 45,
+  ArrowLeft: 63234, ArrowRight: 63235, ContextMenu: 63285, Insert: 63271, '\u2212': 45,
 }
 const KEY_TEXT = {
   ' ': 'Space', PageUp: 'Page Up', PageDown: 'Page Down', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
@@ -366,8 +366,8 @@ const isControlKey = (mods, code, key) =>
 export function shortcutCode(e, shortcuts) {
   const mods = modBits(e)
   const key = baseKey(e)
-  // On a button, Enter presses it.
-  if (key === 'Enter') return mods === 0 && e.target?.tagName !== 'BUTTON' ? 13 : 0
+  // On a button, Enter presses it. Shift and Enter is a command of its own.
+  if (key === 'Enter') return (mods === 0 || (mods === 2 && shortcuts.has('2:13'))) && e.target?.tagName !== 'BUTTON' ? 13 : 0
   const code = codeOf(key)
   return code && (shortcuts.has(`${mods}:${code}`) || isControlKey(mods, code, key)) ? code : 0
 }
@@ -384,6 +384,11 @@ export function controlRole(value) {
   const [, kind, now, text, about] = value.split('\u0001')
   return { kind, now, value: text, ...(about && { about }) }
 }
+// Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
+// keyboard and screen readers would stop at them for nothing.
+export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
+// Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
+export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
   if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
   else if (node.getAttribute(name) !== value) node.setAttribute(name, value)
@@ -1049,7 +1054,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1104,6 +1109,7 @@ export async function start(opts = {}) {
     throw startupLoss
   }
   runtimeReady = true
+  let shownTitle = '' // Bloodline
 
   function clearSchedule() {
     if (raf) { cancelAnimationFrame(raf); raf = 0 }
@@ -1210,7 +1216,15 @@ export async function start(opts = {}) {
       lastFrame = frame
       frame.pointerFocus = lastInputWasPointer
       paint(frame)
-      sync({ ...frame, controls: settled(frame.controls, frame.focus) }, type === ev.down) // Bloodline
+      sync({ ...frame, controls: settled(forKeys(frame.controls), frame.focus) }, type === ev.down) // Bloodline
+      // Bloodline: a panel is a group with its title as the name, and is announced when it opens.
+      const title = panelTitle(frame.runs)
+      if (title !== shownTitle) {
+        shownTitle = title
+        setAttr(accessOverlay, 'role', title ? 'group' : undefined)
+        setAttr(accessOverlay, 'aria-label', title || undefined)
+        if (title) announcer.announce(title)
+      }
     } catch (err) {
       failRuntime(err, serial === 0)
       return null
@@ -1399,7 +1413,7 @@ export async function start(opts = {}) {
       return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
-      const zone = tell('touch', x, y)
+      const zone = tell('touch', x, y) & ~ON_HANDLE
       if (zone === ZONE.press || zone === ZONE.pad) return zone
       const controls = controlsAt({ x, y })
       const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
@@ -1407,6 +1421,15 @@ export async function start(opts = {}) {
       const [, , wide, high] = slider.rect
       // A knob with its name may be wider than high, and turns up and down all the same.
       return wide < high ? ZONE.upright : wide < 2 * high ? ZONE.hold : ZONE.sideways
+    }
+    // How far the press of the first finger lies from the finger, which a small control beside it draws to itself.
+    let shift = [0, 0]
+    const drawn = ({ x, y }) => {
+      const zone = tell('touch', x, y)
+      if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
+      const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
+      const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
+      return [to.x - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1466,6 +1489,8 @@ export async function start(opts = {}) {
       const pt = at(e)
       if (!pt) return true
       const pen = e.pointerType === 'pen'
+      if (type === 'down' && e.isPrimary) shift = pen || held ? [0, 0] : drawn(pt)
+      if (!pen && e.isPrimary) { pt.x += shift[0]; pt.y += shift[1] }
       const event = { type, id: e.pointerId, ...pt, t: e.timeStamp, pen, wide: Math.max(e.width || 0, e.height || 0) }
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {

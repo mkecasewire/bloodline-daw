@@ -143,9 +143,7 @@ priv fn synth_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", p.name, .Fill, .Fill, style, move msg)
         if look is .Field { v.describe(0, word) } else { v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") }
-        v.on_input(|move e| {
-            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-        })
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
         let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { CHALK } else { TEXT })), font: ui.Font.aligned(11.0, if look is .On { ui.FACE_BOLD } else { 0 }, .Center), pad: ui.Insets.zero() })
         v.text_box("text", word, .Fill, .Fill, ink)
         v.decorative()

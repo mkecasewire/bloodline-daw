@@ -109,6 +109,8 @@ test('a shortcut is changed with the keyboard and kept after a reload', async ({
 
   await page.reload()
   await expect(mixer).toBeAttached()
+  // The controls are there a moment before the page takes keys. Then it has the focus.
+  await expect(page.locator('#surface')).toBeFocused()
   await run(page, 'Preferences: Keyboard')
   await tabTo(page, 'Find a command or its keys')
   await page.keyboard.type('mixer or')
@@ -137,7 +139,16 @@ test('the arrow keys go through the groups of a menu', async ({ page }) => {
   await heard(page, 'Select two clips first.')
   await keys(page, 'ArrowLeft')
   await expect(focused(page)).toHaveAttribute('aria-label', 'Edit')
-  await keys(page, 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter')
+  // By their names, as entries come and go.
+  const downTo = async (name) => {
+    for (let i = 0; i < 12 && (await focused(page).getAttribute('aria-label')) !== name; i++) await keys(page, 'ArrowDown')
+    await expect(focused(page)).toHaveAttribute('aria-label', name)
+  }
+  await downTo('Time')
+  await keys(page, 'ArrowRight')
+  await expect(focused(page)).not.toHaveAttribute('aria-label', 'Time')
+  await downTo('Repeat…')
+  await keys(page, 'Enter')
   await expect(page.getByRole('button', { name: 'Repeat', exact: true })).toBeAttached()
 })
 

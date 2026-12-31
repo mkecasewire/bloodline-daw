@@ -53,6 +53,16 @@ priv fn lost_jumps(bars: [Bar]) -> bool {
     false
 }
 
+// Whether an ending is for a round, counted from 1.
+priv fn in_round(endings: u32, round: u32) -> bool { round <= 32 && (endings >> (round - 1)) & 1 == 1 }
+
+// Keeps the rounds of what lies between two openings. Endings without a repeat are played like any bar.
+priv fn close_section(bars: [Bar], mut endings: Vec<u32>, mut rounds: Vec<u32>, first: u64, most: u32) {
+    let repeated = false
+    for k in first..endings.len() { rounds[k] = most; if bars[k].plays > 0 { repeated = true } }
+    if !repeated { for k in first..endings.len() { endings[k] = 0 } }
+}
+
 // The bars with their repeats, before any jump. True stands for the last round of a repeat, and for bars outside of one.
 priv fn repeated(bars: [Bar]) -> Vec<(u64, bool)> {
     let n = bars.len()
@@ -62,7 +72,7 @@ priv fn repeated(bars: [Bar]) -> Vec<(u64, bool)> {
     let (now, first, most) = (0u32, 0u64, 0u32)
     for i in 0..n {
         if bars[i].open {
-            for k in first..i { rounds[k] = most }
+            close_section(bars, mut endings, mut rounds, first, most)
             first = i
             most = 0
             now = 0
@@ -72,13 +82,28 @@ priv fn repeated(bars: [Bar]) -> Vec<(u64, bool)> {
         for k in 0..32u32 { if (now >> k) & 1 == 1 { most = std.num.max(most, k + 1) } }
         if bars[i].plays > 0 { now = 0 }
     }
-    for k in first..n { rounds[k] = most }
+    close_section(bars, mut endings, mut rounds, first, most)
+
+    // The rounds of the endings behind each bar, up to the next opening.
+    let ahead = Vec.filled(n, 0u32)
+    for back in 1..n { let k = n - 1 - back; if !bars[k + 1].open { ahead[k] = ahead[k + 1] | endings[k + 1] } }
 
     let out: Vec<(u64, bool)> = []
     let (i, start, round, from) = (0u64, 0u64, 1u32, 0u64)
     while i < n && out.len() < MAX_PLAYED {
         if bars[i].open && i != start { start = i; round = 1; from = out.len() }
-        if endings[i] != 0 && (round > 32 || (endings[i] >> (round - 1)) & 1 == 0) { i += 1; continue }
+        if endings[i] != 0 && !in_round(endings[i], round) {
+            // A repeat can end in a bar that this round leaves out. It goes back only if a later round has an ending.
+            if bars[i].plays > 0 && round < rounds[i] && !in_round(ahead[i], round) {
+                for k in from..out.len() { out[k] = (out[k].0, false) }
+                from = out.len()
+                round += 1
+                i = start
+                continue
+            }
+            i += 1
+            continue
+        }
         out.push((i, true))
         if bars[i].plays > 0 {
             let wanted = if endings[i] == 0 { bars[i].plays } else { std.num.max(bars[i].plays, rounds[i]) }

@@ -64,6 +64,7 @@ column, and **Then** shows what to press instead. Click **Use these keys** to ta
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
 | Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
+| Alt+Shift+`,` or Alt+Shift+`.` | Go to the previous or next cut in the video. |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
 ## Edit the arrangement
@@ -77,6 +78,7 @@ For a whole track, click its name on the right.
 | Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. With only tracks selected, Ctrl+C copies the sound of the track. |
 | Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
 | Ctrl+D | Duplicate the selected clips, time range or track. |
+| Alt+M | Mute the selected clips, or let them sound again. |
 | Ctrl+Shift+D | Duplicate the selected clips or time range as linked copies, which change together. |
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
@@ -93,6 +95,7 @@ For a whole track, click its name on the right.
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
 | Delete or Backspace | Delete the selected clips, contents of the time range or selected track. |
+| Shift+Delete | Delete the selected clips or time and close the gap on every track. |
 
 In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
 act on the selected track. With a mixer strip in focus, use **Left** or
@@ -108,6 +111,7 @@ act on the selected track. With a mixer strip in focus, use **Left** or
 | `+` or `-`, also with Ctrl | Zoom in or out around the start marker, or the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
 | Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Enter | Write a [note to yourself](lyrics.md) at the selection or the start marker. During playback, at the playhead. |
 | Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
 | Double-click the numbered ruler | Loop the part of the song there. |
 | Wheel over tracks | Scroll up or down. |

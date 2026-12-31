@@ -18,7 +18,7 @@
 }
 :root[data-theme="contrast"] {
   color-scheme: dark;
-  --base: #000000; --field: #000000; --white: #000000; --button: #1a1a1a; --button-hover: #3a3a3a;
+  --base: #000000; --field: #000000; --white: #000000; --button: #333333; --button-hover: #4d4d4d;
   --button-edge: #ffffff; --text: #ffffff; --rule: #595959; --detail-rule: #ffffff; --soft-rule: #8c8c8c;
   --on: #0a4b9e; --on-edge: #9ccbff; --red: #a3152a; --row-picked: #333333; --outline: #ffffff;
   --white-ink: #ffffff; --dark-ink: #ffffff; --dim-text-ink: #e6e6e6; --link-ink: #9ccbff; --on-ink: #9ccbff;
@@ -67,7 +67,8 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
   background: var(--base); color: var(--dark-ink); font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }
 
-#film { position: fixed; z-index: 1; box-sizing: border-box; background: var(--field); border: 1px solid var(--detail-rule); user-select: none }
+/* Below the guide. */
+#film { position: fixed; z-index: 0; box-sizing: border-box; background: var(--field); border: 1px solid var(--detail-rule); user-select: none }
 #film header { display: flex; background: var(--base); border-bottom: 1px solid var(--rule) }
 #film :is(button, input) { font: inherit; color: inherit; background: var(--button); border: 1px solid var(--button-edge); border-radius: 0; padding: 2px 7px }
 #film button { cursor: pointer }

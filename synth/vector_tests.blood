@@ -1,0 +1,171 @@
+namespace synth
+
+// One corner with a sine, and nothing else that moves.
+priv fn vector_still(rate: f64, more: [(u32, f64)]) -> Instrument {
+    let i = make(VECTOR, rate)
+    set_all(mut i, [
+        (catalog.VECTOR_ACROSS, 0.0), (catalog.VECTOR_UP, 1.0), (catalog.VECTOR_WAVE, 20.0), (catalog.VECTOR_CUTOFF, 20_000.0), (catalog.VECTOR_RESONANCE, 0.0)
+        (catalog.VECTOR_AMOUNT, 0.0), (catalog.VECTOR_CHORUS, 0.0), (catalog.VECTOR_ATTACK, 0.001), (catalog.VECTOR_SUSTAIN, 1.0), (catalog.VECTOR_RELEASE, 0.05)
+    ])
+    set_all(mut i, more)
+    i
+}
+
+priv fn vector_lufs(left: [f32], right: [f32], rate: u32) -> f64 {
+    let both: Vec<f32> = Vec.with_capacity(2 * left.len())
+    for k in 0..left.len() { both.push(left[k]); both.push(right[k]) }
+    audio.measure_lufs(both, rate).integrated_lufs.to_f64()
+}
+
+test "four sounds: a corner plays its own wave and nothing of the others" {
+    let tunes = [0.0f64, 400.0, 700.0, 1600.0]
+    for corner in 0..4u64 {
+        let i = vector_still(48_000.0, [(catalog.VECTOR_ACROSS, (corner % 2).to_f64()), (catalog.VECTOR_UP, 1.0 - (corner / 2).to_f64())])
+        for k in 0..4u32 { set_all(mut i, [(catalog.VECTOR_WAVE + k, 20.0), (catalog.VECTOR_TUNE + k, tunes[k.to_u64()])]) }
+        assert i.note_on(57, 0.8)
+        let xs = play(mut i, [], 24_000)
+        for k in 0..4u64 {
+            let level = level_at(xs[4800..], hertz(57.0 + tunes[k] / 100.0), 48_000.0)
+            assert if k == corner { level > 0.02 } else { level < 0.0001 }
+        }
+    }
+}
+
+test "four sounds are as loud everywhere on both diagonals" {
+    // The set it starts with, four that are the same, and octaves of one wave.
+    let sets: [([f64; 4], [f64; 4]); 3] = [([0.0, 10.0, 17.0, 6.0], [0.0, 5.0, -5.0, 0.0]), ([0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]), ([1.0, 0.0, 0.0, 1.0], [0.0, 1200.0, -1200.0, 7.0])]
+    let ok = true
+    for (waves, tunes) in sets {
+        for falling in [false, true] {
+            let all: Vec<f64> = []
+            for step in 0..5u64 {
+                let x = step.to_f64() / 4.0
+                let i = vector_still(48_000.0, [(catalog.VECTOR_ACROSS, x), (catalog.VECTOR_UP, if falling { 1.0 - x } else { x })])
+                for k in 0..4u32 { set_all(mut i, [(catalog.VECTOR_WAVE + k, waves[k.to_u64()]), (catalog.VECTOR_TUNE + k, tunes[k.to_u64()])]) }
+                assert i.note_on(57, 0.8)
+                let xs = play(mut i, [], 96_000)
+                all.push(vector_lufs(xs, xs, 48_000))
+            }
+            // Between the ends the loudness goes evenly from one to the other.
+            for step in 0..5u64 {
+                let line = all[0] + (all[4] - all[0]) * step.to_f64() / 4.0
+                let _ = dbg("falling $falling, $step: ${all[step]} LUFS, ${all[step] - line} dB off the line")
+                ok = ok && (all[step] - line).abs() < 1.5
+            }
+            ok = ok && (all[4] - all[0]).abs() < 1.5
+        }
+    }
+    assert ok
+}
+
+test "the path of four sounds is where it should be after two bars" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = vector_still(rate, [(catalog.VECTOR_PATH, 1.0), (catalog.VECTOR_LENGTH, 5.0), (catalog.VECTOR_POINTS, 4.0)])
+        for (k, x, y) in [(0u32, 0.0f64, 1.0f64), (1, 1.0, 1.0), (2, 0.9, 0.2), (3, 0.0, 0.0)] { set_all(mut i, [(catalog.VECTOR_PLACES + 2 * k, x), (catalog.VECTOR_PLACES + 2 * k + 1, y)]) }
+        i.swap_moves(mut [], 150.0)
+        // Sixteen beats at 150 bpm are 6.4 s, and two bars half of them.
+        assert i.note_on(57, 0.8)
+        let slot = i.notes.slots.find_index({ n => n.used }) ?? 0
+        let bar = (1.6 * rate).to_u64()
+        let _ = play(mut i, [], bar)
+        assert (i.vectors[0].voices[slot].point[0] - 1.0).abs() < 0.002 && (i.vectors[0].voices[slot].point[1] - 1.0).abs() < 0.002
+        let _ = play(mut i, [], bar)
+        assert (i.vectors[0].voices[slot].point[0] - 0.9).abs() < 0.002 && (i.vectors[0].voices[slot].point[1] - 0.2).abs() < 0.002
+        // A new note begins at the first point, or goes on if the path runs through.
+        for mode in [1.0f64, 2.0] {
+            assert i.set(catalog.VECTOR_PATH, mode) && i.note_on(60 + mode.to_u32(), 0.8)
+            let new = i.notes.slots.find_index({ n => n.used && n.pitch == 60 + mode.to_u32() }) ?? 0
+            assert (i.vectors[0].voices[new].point[0] - if mode == 1.0 { 0.0 } else { 0.9 }).abs() < 0.002
+        }
+        // In the song it is where the song is: after one bar more than a whole round.
+        i.path_from(62, 0, 5 * bar)
+        let new = i.notes.slots.find_index({ n => n.used && n.pitch == 62 }) ?? 0
+        assert (i.vectors[0].voices[new].point[0] - 1.0).abs() < 0.002 && (i.vectors[0].voices[new].point[1] - 1.0).abs() < 0.002
+    }
+}
+
+test "four sounds have starting sounds of an even level that end" {
+    let ok = true
+    for index in 0..catalog.preset_count(VECTOR) {
+        // As written: `tools/sound_levels.mjs` brings each to its level in a phrase that suits it.
+        let .Some(sound) = catalog.first_preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        let low = catalog.sound_group(VECTOR, index) == "Bass"
+        for key in if low { [33u32, 36, 40, 45] } else { [57u32, 60, 64, 69] } { assert i.note_on(key, 0.8) }
+        let (l, r) = play_stereo(mut i, [], 144_000)
+        let loud = vector_lufs(l, r, 48_000)
+        let most = std.f32.max(peak(l), peak(r))
+        let _ = dbg("$index ${sound.name}: $loud LUFS, peak $most")
+        ok = ok && loud > -22.5 && loud < -18.5 && most < 0.8
+        i.release_all()
+        let _ = play_stereo(mut i, [], (2.0 * sound.values[catalog.VECTOR_RELEASE.to_u64()] * 48_000.0).to_u64() + 1000)
+        assert !i.active()
+    }
+    assert ok
+}
+
+test "a hard chord of four notes stays below full level in every one of the four sounds, as it is offered" {
+    let over: Vec<str> = []
+    for index in 0..catalog.preset_count(VECTOR) {
+        let .Some(sound) = catalog.preset(VECTOR, index) else { assert false; return }
+        let i = make(VECTOR, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        for key in if catalog.sound_group(VECTOR, index) == "Bass" { [33u32, 36, 40, 45] } else { [57u32, 60, 64, 69] } { assert i.note_on(key, 1.0) }
+        let (l, r) = play_stereo(mut i, [], 144_000)
+        let most = std.f32.max(peak(l), peak(r))
+        if most >= 1.0 { over.push("${sound.name}: $most") }
+    }
+    assert over == []
+}
+
+test "a full chord of four sounds allocates nothing, beside the Synth" {
+    for kind in [SYNTH, VECTOR] {
+        let i = make(kind, 48_000.0)
+        if kind == VECTOR { assert i.set(catalog.VECTOR_PATH, 1.0) }
+        let start = std.perf.now_ns()
+        let (most, voices) = sing_without_heap(mut i, 160)
+        let each = (std.perf.now_ns() - start) / 160
+        assert voices == 8 && most > 0.01 && most < 8.0
+        let _ = dbg("Instrument $kind, eight notes, $each ns per 128 frames")
+    }
+}
+
+test "four sounds leave without a click, also with the chorus, and hear the wheels and one finger" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = vector_still(rate, [(catalog.VECTOR_CHORUS, 0.6)])
+        assert i.note_on(45, 1.0)
+        let _ = play_stereo(mut i, [], 4800)
+        let .Some((slot, _)) = i.quietest() else { assert false; return }
+        i.fade_voice(slot)
+        let (fade, _) = play_stereo(mut i, [], 4800)
+        assert peak(fade) > 0.01 && largest_step(fade) < 0.01 && !i.active()
+        // Everything at once is silent as soon as without a chorus.
+        assert i.note_on(45, 1.0)
+        let _ = play_stereo(mut i, [], 4800)
+        i.silence()
+        let (hushed, _) = play_stereo(mut i, [], (0.006 * rate).to_u64())
+        assert largest_step(hushed) < 0.01 && !i.active()
+    }
+    let i = pure(VECTOR)
+    i.tune_keys(only(60, 57.0))
+    assert i.wheels(1.0, 0.0, 0.0) && i.touch_on(60, 0.8, true, Finger { bend: 1.0 })
+    let xs = play(mut i, [], 24_000)
+    assert cents_off(xs[4096..], hertz(60.0), 48_000.0).abs() < 0.1
+    assert i.wheels(1.0, 1.0, 0.0)
+    let wheel = play(mut i, [], 9600)
+    assert cents_off(wheel[1024..4800], hertz(60.0), 48_000.0).abs() > 15.0
+}
+
+test "high notes of four sounds do not fold back" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for wave in [0.0f64, 19.0, 30.0] {
+            let i = vector_still(rate, [(catalog.VECTOR_WAVE, wave), (catalog.VECTOR_COLOUR, 1.0)])
+            assert i.note_on(100, 0.8)
+            let _ = play(mut i, [], 4096)
+            let stray = worst_stray(play(mut i, [], 16_384), hertz(100.0), rate, rate / 2.0)
+            let _ = dbg("$rate Hz, wave $wave: stray $stray dB")
+            assert stray < -60.0
+        }
+    }
+}

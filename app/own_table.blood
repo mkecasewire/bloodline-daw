@@ -290,7 +290,7 @@ priv fn own_table_panel(mut v: ui.View<Msg>, m: Model) {
                         paper(mut v, w, h)
                         for i in 0..PICTURE_LINES {
                             let at = 1.0 - i.to_f64() / (PICTURE_LINES - 1).to_f64()
-                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { ON } else { FILL })
+                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { LINK } else { FILL })
                         }
                     }
                     v.end_memo(move memo)
@@ -389,6 +389,14 @@ pub fn app_table_made(handle: u64, id: u32, mut out: [f32]) -> u32 {
     for i in 0..need { out[i] = s.model.table.made[k].1[i] }
     s.model.table.made.retain({ x => x.0 != id })
     need.to_u32()
+}
+
+/// The rate of the audio that `app_table_made` writes for this sample: that of a table, or of a recording that came with a sound. 0 for no sample.
+@export("app_table_rate")
+pub fn app_table_rate(handle: u64, id: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.song.sample(id) is .Some(x) { x.rate } else { 0.0 }
 }
 
 /// Takes the audio of a table of the song, for its picture.

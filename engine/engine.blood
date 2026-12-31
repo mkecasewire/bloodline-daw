@@ -245,6 +245,8 @@ priv struct Mix {
     /// The Splits with something in their branches, and how much sooner than the end of its Split a device in one has the sound.
     forks: Vec<Fork> = []
     ahead: Vec<u64> = []
+    /// How many frames after a Split divides the sound it adds its branches up.
+    joins: Vec<u64> = []
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
@@ -370,6 +372,8 @@ pub struct Engine {
     priv by_hand: bool = false
     /// Plans leave out the effects whose delay a player feels.
     priv skips_late: bool = false
+    /// New loopers get memory; see `Engine.let_loops`.
+    priv lets_loop: bool = false
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -426,7 +430,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     let cells_at = last - words[19].to_u64() * CELL_WORDS
     let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], if words[19] == 0.0 { words[0..0] } else { words[last..] }, e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_controls(mut plan, [], [], e.moment(0))
+    read_controls(mut plan, [], [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -451,8 +455,9 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
-    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches)
-    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples)
+    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches, e.lets_loop)
+    let live = e.live()
+    prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples, live)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_leads(mut e.next, mut e.units)
@@ -516,6 +521,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.paced, mut b.paced)
     std.mem.swap(mut a.bars, mut b.bars)
     std.mem.swap(mut a.tuning, mut b.tuning)
+    std.mem.swap(mut a.bend_ranges, mut b.bend_ranges)
     settle(mut a)
     settle(mut b)
 }
@@ -536,7 +542,7 @@ priv fn Engine.activate(mut e: Engine) {
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
         read_hands(mut e.current, e.players)
-        read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+        read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -568,7 +574,7 @@ priv fn Engine.activate(mut e: Engine) {
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
     read_hands(mut e.current, e.players)
-    read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
+    read_controls(mut e.current.plan, e.current.late, e.current.joins, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_leads(e.current, mut e.units)
@@ -832,6 +838,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
     if to.play {
         e.end_tail()
     } else if was_playing {
+        e.stop_loops()
         e.tailing = e.sounds()
         e.tail = 0
         e.tail_from = 0
@@ -908,13 +915,14 @@ priv fn Engine.rest_chains(mut e: Engine) {
 /// Counts the tail and ends it: when every chain rests, after a second stop, or when it is too long.
 priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     e.tail += frames
-    if e.live_held() || e.given() { e.tail_from = e.tail }
+    if e.live_held() || e.given() || e.has_loops() { e.tail_from = e.tail }
     if e.tail == e.tail_fade_at() && e.fade.target != 0.0 {
         ramp_to(mut e.fade, 0.0, to_frame(TAIL_FADE_S, e.rate).to_u32())
     }
     let cut = e.fade.target == 0.0 && e.fade.left == 0
     if cut {
         for u in mut e.units { u.stale = true }
+        e.end_loops()
         e.rest_chains()
     }
     if cut || !e.sounds() {
@@ -966,6 +974,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK { return 0 }
     tidy(mut e.units)
+    e.wake_loops()
     for o in mut e.current.outsides { o.left_at = .None }
     drain_one(mut e.players)
     e.begin_outlets(n)
@@ -1116,6 +1125,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let clock = EffectClock { frame: e.place(), rate: e.rate,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 },
         origin: e.origin, since: if e.playing { e.since } else { NEVER }, lead: e.current.lead }
+    e.tell_bars(clock)
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
         std.slice.fill(mut bus.right[0..n], 0.0)
