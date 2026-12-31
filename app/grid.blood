@@ -610,6 +610,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     let missing = cell.kind is .Missing
     let stop = cell.kind is .Stop
     let next = cell.state is .Next
+    let live = cell.state is .Live
     grid_block(mut v, x, y, GRID_TRACK - 1.0, h - 1.0, grid_ground(cell, hue))
     grid_block(mut v, x, y, 4.0, h - 1.0, hue)
     if missing {
@@ -630,14 +631,14 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     let label = if stop { "Stop" } else { cell.name.clone() }
     let state = if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+    grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if live { TEXT } else if next || !cell.coming.is_empty() { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {
-        grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, DIM_TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, if live { TEXT } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
     }
     if cell.linked { link_mark(mut v, x + 48.0 + width + 2.0, mid - 14.0, rgb(TEXT)) }
     if !handle && cell.notes {
         // Three notes, to tell it from a recording.
-        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, hue) }
+        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, if live { rgb(TEXT) } else { hue }) }
     }
     grid_line(mut v, cell.state, cell.progress, x + 5.0, y + h - 5.0, GRID_TRACK - 10.0)
 }
