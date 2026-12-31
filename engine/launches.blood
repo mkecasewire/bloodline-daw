@@ -44,6 +44,8 @@ priv struct Deck {
     at: u64 = 0
     /// The cycles before this one since the cell was launched.
     round: u64 = 0
+    /// Beats since launch, including earlier rounds of this cell.
+    elapsed: f64 = 0.0
     /// How a cell plays while the tempo slides.
     bent: Option<Bent> = .None
 }
@@ -369,6 +371,7 @@ priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
     d.turned = true
     d.at = 0
     d.round = 0
+    d.elapsed = 0.0
     d.bent = .None
 }
 
@@ -439,7 +442,9 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
 /// Moves on by frames without a switch in them.
 fn Engine.advance_grid(mut e: Engine, frames: u64) {
     let _ = e.grid.launcher.process(frames.to_u32()) { _ => }
+    let passed = frames.to_f64() * e.grid.launcher.bpm() / (60.0 * e.rate)
     for d in mut e.grid.decks {
+        d.elapsed += passed
         d.left = std.u64.saturating_sub(d.left, frames)
         if d.now is .Notes(_) { d.at += frames }
     }

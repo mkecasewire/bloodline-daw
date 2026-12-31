@@ -11,6 +11,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) Read more in [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
+- **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
+  [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with

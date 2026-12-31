@@ -83,7 +83,9 @@ priv fn device_key(d: Device) -> ((u32, u32), (u32, bool), u32) {
 }
 
 // Gives the sends and devices of a copied track ids of their own, which its lanes follow.
-priv fn renew_parts(mut p: Project, mut t: Track) {
+priv fn renew_parts(mut p: Project, mut t: Track) { let _ = renew_part_ids(mut p, mut t) }
+
+priv fn renew_part_ids(mut p: Project, mut t: Track) -> Vec<(u32, u32)> {
     let ids: Vec<(u32, u32)> = []
     for x in mut t.sends {
         ids.push((x.id, new_id(mut p)))
@@ -100,6 +102,7 @@ priv fn renew_parts(mut p: Project, mut t: Track) {
     }
     for l in mut t.lanes { l.target = renamed(ids, l.target) }
     for m in mut t.macros { for x in mut m.moves { x.target = renamed(ids, x.target) } }
+    ids
 }
 
 /// The device with this id, on any track or the main track.

@@ -70,6 +70,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.sync_sample_view()
     m.place_builtins()
     m.list_grid()
+    m.sync_cell_lane()
     m.sync_notes()
     m.tick_fade()
     m.tick_moves()

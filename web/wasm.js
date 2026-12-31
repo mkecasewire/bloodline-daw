@@ -10,8 +10,9 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-// What a lane moves, by its first word: those of the launcher's cells, and those whose times count from the start of a note.
-const CELL_LANES = [4, 7]
+// What a lane moves, by its first word: those of the launcher's cells, which from 8 on are what automation in a cell moves, and
+// those whose times count from the start of a note.
+const isCellLane = (what) => what === 4 || what === 7 || what >= 8
 const NOTE_LANES = 6
 const CELL_WORDS = 13
 const HEADER_WORDS = 20
@@ -248,7 +249,7 @@ function withoutCellLanes(words) {
   let at = points
   for (let i = lanes; i < points; i += LANE_WORDS) {
     const next = at + words[i + 3] * POINT_WORDS
-    if (!CELL_LANES.includes(words[i])) {
+    if (!isCellLane(words[i])) {
       kept.push(words.subarray(i, i + LANE_WORDS))
       keptPoints.push(words.subarray(at, next))
     }

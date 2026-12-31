@@ -34,6 +34,8 @@ pub fn Session.capture(mut s: Session, spans: [Played]) -> Option<Vec<u32>> {
             n += 1
             if c.dur < MIN_CLIP_S { continue }
             if made.len() == MAX_CLIPS { return .None }
+            let end = c.end(bpm)
+            if !place_cell_lanes(mut project, x, span.track, start, end, start - span.from) { return .None }
             c.id = new_id(mut project)
             made.push(move c)
         }

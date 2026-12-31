@@ -130,6 +130,9 @@ test('an export leaves out what moves cells, and curves of notes do not make it 
   }
   const [volume, note] = [[0, 0, 1, 0.5, 5, 0.7], [6, 0, 90, 2]]
   assert.deepEqual(mixPlan(withLanes([volume, [4, 0, 1, 0.5], note, [7, 0, 0, 1, 80, 2]])), mixPlan(withLanes([volume, note])))
+  // Volume, a setting of an effect and a send, moved in the first and the second cell. Their first pair is the period and the track.
+  const inCells = [[8, 0, 0, 0, 0, 0.5, 2, 1], [9, 0, 2, 0, 0, 1], [13, 0, 0, 0, 1, 0.2]]
+  assert.deepEqual(mixPlan(withLanes([volume, note, ...inCells])), mixPlan(withLanes([volume, note])))
   assert.equal(planLanesEnd(withLanes([volume, note])), 5)
 })
 
