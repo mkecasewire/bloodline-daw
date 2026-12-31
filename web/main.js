@@ -19,7 +19,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { createControls } from './controls.js'
-import { createGamepad, GAMEPAD } from './gamepad.js'
+import { createGamepad, createGamepadChoices, GAMEPAD } from './gamepad.js'
 import { createCopied } from './copied.js'
 import { copyChapters } from './chapters.js'
 import { collection as webEffects } from './effects/collection.js'
@@ -994,7 +994,9 @@ const problems = createProblems({
 
 function disableApp() {
   appFailed = true
+  secondGamepad.want(false)
   gamepad.want(false)
+  secondPlay.close()
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1271,28 +1273,40 @@ const capture = createCapture({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
-const gamepad = createGamepad({
-  hear: (bytes, at) => livePlay.hear(GAMEPAD, bytes, at),
-  gone: () => livePlay.unplug(GAMEPAD),
+const gamepadChoices = createGamepadChoices({
+  settings,
+  read: () => ui.exports.app_gamepad_choices(ui.handle),
+  use: (player, choices) => ui.exports.app_gamepad_choose(ui.handle, player, choices),
+})
+/** What the first (0) and the second (1) game controller have in common. */
+const gamepadPlayer = (player, keys) => ({
+  hear: (bytes, at) => keys().hear(GAMEPAD, bytes, at),
+  gone: () => keys().unplug(GAMEPAD),
   button(index, down) {
     if (!ui || appFailed) return 0
-    const keys = ui.exports.app_gamepad_button(ui.handle, index, down)
+    const played = ui.exports.app_gamepad_button(ui.handle, player, index, down)
     ui.wake()
-    return keys
+    return played
   },
   takes: (bytes) => controls.takes(GAMEPAD, bytes),
+  found: (kind) => gamepadChoices.found(player, kind),
+  moved(connected, ...places) {
+    if (!ui || appFailed) return
+    ui.exports.app_gamepad_moved(ui.handle, player, connected, ...places)
+    ui.wake()
+  },
+})
+const gamepad = createGamepad({
+  ...gamepadPlayer(0, () => livePlay),
   stick: (bytes) => controls.stick(bytes),
   // Its learned buttons need it as an input.
   ready() {
     const work = controls.useGamepad()
     return work && settle(work)
   },
-  moved(connected, ...places) {
-    if (!ui || appFailed) return
-    ui.exports.app_gamepad_moved(ui.handle, connected, ...places)
-    ui.wake()
-  },
 })
+// The settings of the open instrument belong to the stick of the first.
+const secondGamepad = createGamepad({ ...gamepadPlayer(1, () => secondPlay), stick() {}, first: gamepad })
 const controls = createControls({
   navigator: gamepad.midi,
   settings,
@@ -1505,6 +1519,15 @@ const livePlay = createLivePlay({
   },
   report: show,
 })
+// The track of a second game controller. It is heard, but not recorded.
+const secondPlay = createLivePlay({
+  context: audio.context,
+  play: (track, ...key) => midiOut.play(track, ...key) || pluginTracks.play(track, ...key) || audio.live(track, ...key),
+  wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
+  onNote() {}, onWheels() {}, onKeys() {}, onDevices() {},
+  taken: (device, data) => controls.takes(device, data),
+  report: show,
+})
 // Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
 function feedCell(id, channels) {
   for (const { parts } of chunks(channels)) {
@@ -1627,6 +1650,7 @@ watchSound({
   renew: audio.renew,
   onSlept() {
     livePlay.releaseAll()
+    secondPlay.releaseAll()
     if (!songPlaying && !take) return
     // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
     if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
@@ -1817,7 +1841,12 @@ function aimKeys() {
   // The notes on the track before end first, through its own effects.
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
-  gamepad.want(!onStage() && !!ui.exports.app_gamepad_wanted(ui.handle))
+  const second = onStage() ? 0 : ui.exports.app_gamepad_track(ui.handle)
+  secondPlay.setTrack(second)
+  const wanted = !onStage() && !!ui.exports.app_gamepad_wanted(ui.handle)
+  gamepad.want(wanted)
+  secondGamepad.want(wanted && second !== 0)
+  gamepadChoices.keep()
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)

@@ -113,7 +113,7 @@ export async function connectControllers(program, {
         const surface = feedback && mackie(program, feedback)
         ports.set(id, { input, feedback, surface, lamps: { out: midiOutput(clock, false), off: new Map(), used: false } })
         input.onmidimessage = ({ data }) => {
-          if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || data[2] > 127) return
+          if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || !(data[2] < 128)) return
           if (surface) surface.receive(data)
           else {
             controls.receive(id, data)
