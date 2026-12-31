@@ -1,0 +1,175 @@
+/// Tests for keeping the undo steps beside a saved song.
+namespace session
+
+// The song as it is opened again, with its steps, and how many there are. All its recordings are there.
+priv fn kept_reopen(s: Session) -> (Session, u64) {
+    let r = Session.new()
+    assert (try r.load(std.bytes.of_str(s.save()))).is_ok()
+    let rev = r.revision()
+    let n = r.load_steps(std.bytes.of_str(s.save_steps(false)), [x.id for x in s.samples()])
+    // Otherwise the page would save a song that did not change.
+    assert r.revision() == rev && r.save() == s.save()
+    (r, n)
+}
+
+priv fn kept_after_damage(s: Session, from: str, to: str) -> u64 {
+    let json = s.save_steps(false)
+    assert json.contains(from)
+    let r = Session.new()
+    assert (try r.load(std.bytes.of_str(s.save()))).is_ok()
+    let n = r.load_steps(std.bytes.of_str(json.replace(from, to)), [x.id for x in s.samples()])
+    // Whatever was in them, the song is the same and all that is left can be used.
+    assert r.save() == s.save()
+    while r.undo() {}
+    let again = Session.new()
+    while r.redo() { assert (try again.load(std.bytes.of_str(r.save()))).is_ok() }
+    assert r.save() == s.save() || !s.redos.is_empty()
+    n
+}
+
+test "the kept steps of random edits lead through the same songs after opening" {
+    for seed in 1..13u64 {
+        let t = std.tape.fresh(seed)
+        let s = fixture()
+        for _ in 0..70u64 { random_edit(mut s, mut t, true) }
+        for _ in 0..seed { s.undo() }
+        let (undos, redos) = s.step_counts()
+        let (r, n) = kept_reopen(s)
+        assert n > 20 && n <= MAX_KEPT_STEPS
+        if undos + redos <= MAX_KEPT_STEPS {
+            let idle: u64 = 0
+            for u in s.undos { if kept_text(u).is_empty() { idle += 1 } }
+            for u in s.redos { if kept_text(u).is_empty() { idle += 1 } }
+            assert n == undos + redos - idle
+        }
+        let (done, undone) = r.step_counts()
+        assert done > 0 && undone > 0
+        for back in [true, false, false, true] {
+            for _ in 0..if back { r.step_counts().0 } else { r.step_counts().1 } {
+                if back {
+                    while kept_text(s.undos[s.undos.len() - 1]).is_empty() { s.undo() }
+                    assert (s.next_step(true) ?? step("")).name == (r.next_step(true) ?? step("")).name
+                    assert s.undo() && r.undo()
+                } else {
+                    while kept_text(s.redos[s.redos.len() - 1]).is_empty() { s.redo() }
+                    assert s.redo() && r.redo()
+                }
+                assert s.save() == r.save()
+            }
+            if !back && r.step_counts().1 == 0 { while !s.redos.is_empty() && kept_text(s.redos[s.redos.len() - 1]).is_empty() { s.redo() } }
+        }
+    }
+}
+
+test "a deleted clip and its recording come back after opening, and the recording cannot be cleared meanwhile" {
+    let s = fixture()
+    let id = add_sample(mut s, 16000)
+    let clip = s.add_clip(1, id, 0.0) ?? 0
+    let whole = s.save()
+    assert s.delete_clips([clip])
+    let (r, _) = kept_reopen(s)
+    assert !r.drop_sample(id)
+    assert r.undo() && r.save() == whole
+    // Without its audio the list ends there, and what is newer stays.
+    s.set_bpm(90.0)
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.load_steps(std.bytes.of_str(s.save_steps(false)), [1]) == 1
+    assert other.undo() && !other.can_undo() && other.save().contains("\"bpm\":60.0")
+}
+
+test "deleted notes and long settings of a deleted plugin come back after opening" {
+    let s = fixture()
+    let bent = notes.Note { start: 1.0, length: 1.0, pitch: 64 }
+    let clip = s.add_note_clip(2, "N", 0.0, 8.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, bent]) ?? 0
+    let d = s.add_plugin(1, "0123456789ABCDEF0123456789ABCDEF", "P", "V", 0) ?? 0
+    let long = "QUJD".repeat(8000)
+    assert s.set_plugin_state(d, long)
+    let whole = s.save()
+    assert s.remove_device(d) && s.delete_clips([clip])
+    let bare = s.save()
+    let (r, _) = kept_reopen(s)
+    assert r.undo() && r.undo() && r.save() == whole && whole.contains(long)
+    assert r.redo() && r.redo() && r.save() == bare
+    // Without the text the plugin cannot come back, but the notes can.
+    assert kept_after_damage(s, "\"$long\"", "\"QUJD\"") == 1
+}
+
+test "what had nothing before has nothing again after opening and undoing" {
+    let s = fixture()
+    s.add_clip(1, 1, 0.0)
+    let states: Vec<str> = [s.save()]
+    let edits: [fn(mut Session) -> bool; 8] = [
+        { mut x => x.set_song_key(.Some(SongKey { tonic: 2, scale: 0 })) }
+        { mut x => x.set_side(1, .Some(.A)) }
+        { mut x => x.join_tracks([1, 3]) }
+        { mut x => x.set_crossfader(0.2) }
+        { mut x => x.set_video("Film", 1000.0, 0.0) }
+        { mut x => x.set_instrument(2, catalog.SYNTH).is_some() }
+        { mut x => x.set_layer(3, .Some(Layer { of: 2 })) }
+        { mut x => x.keep_mix("Loud").is_some() }
+    ]
+    for f in edits { assert f(mut s); states.push(s.save()) }
+    let (r, n) = kept_reopen(s)
+    assert n >= edits.len
+    for i in 0..edits.len { assert r.undo() && r.save() == states[edits.len - 1 - i] }
+    for i in 0..edits.len { assert r.redo() && r.save() == states[i + 1] }
+}
+
+test "damaged steps, those of another version or another song leave the song alone and never trap" {
+    let s = fixture()
+    let clip = s.add_clip(1, 1, 0.0) ?? 0
+    s.move_clips([clip], 4.0, 1)
+    s.set_track_gain(2, 0.5)
+    let json = s.save_steps(false)
+    assert kept_after_damage(s, "\"version\":$VERSION", "\"version\":${VERSION - 1}") == 0
+    assert kept_after_damage(s, "\"version\":$VERSION", "\"version\":${VERSION + 1}") == 0
+    assert kept_after_damage(s, "\"undos\":[", "\"undos\":[7,") == 0
+    for name in ["", "é"] { assert kept_after_damage(s, "\"name\":\"Move", "\"name\":\"${name}\",\"was\":\"Move") == 1 }
+    // The second step has the clip where it was before.
+    for to in ["\"at\":1", "\"at\":18446744073709551615"] { assert kept_after_damage(s, "\"at\":0", to) == 1 }
+    assert kept_after_damage(s, "\"start\":0.0", "\"start\":-1.0") == 1
+    assert kept_after_damage(s, "\"sample\":1", "\"sample\":77") == 1
+    assert kept_after_damage(s, "\"start\":0,\"len\":1", "\"start\":1,\"len\":18446744073709551615") == 2
+    let r = Session.new()
+    r.load(std.bytes.of_str(s.save()))?
+    for n in 0..json.len() { assert r.load_steps(std.bytes.of_str(json)[0..n], [1]) == 0 }
+    let empty = Session.new()
+    let n = empty.load_steps(std.bytes.of_str(json), [1])
+    while empty.undo() {}
+    assert n == 0 && empty.save() == Session.new().save()
+    // They only go onto a song that was just opened.
+    assert r.load_steps(std.bytes.of_str(json), [1]) > 0 && r.load_steps(std.bytes.of_str(json), [1]) == 0
+}
+
+test "the oldest steps are left out beyond the limits, and an open gesture is a step" {
+    let s = fixture()
+    for i in 0..80u64 { s.rename_track(1, "Name $i") }
+    let (r, n) = kept_reopen(s)
+    assert n == MAX_KEPT_STEPS
+    while r.undo() {}
+    assert r.project().tracks[0].name == "Name 29"
+    // Each has its own notes, and three of them are too much.
+    let heavy = [notes.Note { start: i.to_f64() / 3.0, length: 0.1234567, pitch: 60, velocity: 0.7654321 } for i in 0..40000u64]
+    let clip = s.add_note_clip(1, "N", 0.0, 8.0, heavy) ?? 0
+    for i in 0..5u64 {
+        heavy[0].velocity = i.to_f64() / 10.0
+        assert s.set_clip_notes(clip, heavy)
+    }
+    let size = s.save_steps(false).len()
+    assert size > 1000000 && size <= MAX_KEPT_BYTES
+    let few = kept_reopen(s).1
+    assert few > 0 && few < 5
+
+    let g = fixture()
+    let start = g.save()
+    g.begin()
+    g.set_track_pan(1, 0.5)
+    let (open, _) = kept_reopen(g)
+    assert open.undo() && open.save() == start
+    // What is only tried is not in the song that is saved, and not in its steps.
+    assert g.save_steps(true) == { let c = fixture(); c.save_steps(false) }
+    g.cancel()
+    g.begin_practice()
+    assert g.save_steps(false) == ""
+}
