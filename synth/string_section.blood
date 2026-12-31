@@ -241,8 +241,10 @@ priv fn StringSection.way_of(q: StringSection, velocity: f64, v: Values) -> Sect
 }
 
 /// Whether the next note goes on with the stroke of the last.
-fn StringSection.bows_on(q: StringSection, v: Values) -> bool {
-    (q.last == .Long || q.last == .Trembling) && (v.target(catalog.SECTION_CHOOSE) != 0.0 || q.last == section_way(v.target(catalog.SECTION_PLAY)))
+fn StringSection.bows_on(q: StringSection, v: Values, incoming: Option<f64>) -> bool {
+    if q.last != .Long && q.last != .Trembling { return false }
+    // Releasing a key returns to the previous pitch within the same stroke.
+    if incoming is .Some(velocity) { q.way_of(velocity, v) == q.last } else { true }
 }
 
 priv fn section_trait(key: u32, player: u64, which: u64) -> f64 { catalog.chance(key + 4210, player * 16 + which) }

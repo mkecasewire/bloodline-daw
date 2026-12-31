@@ -150,3 +150,20 @@ test "eight notes of the string section beside eight notes of the Synth" {
         assert i.voices() == 8
     }
 }
+
+test "one line starts a new string stroke when the low key or strength changes it" {
+    for choose in [1.0f64, 2.0] {
+        for (key, strength, way) in [(14u32, 0.2f64, SectionWay.Plucked), (13, 0.95, .Short)] {
+            let i = still_section(48_000.0, [(catalog.SECTION_ONE, 1.0), (catalog.SECTION_CHOOSE, choose), (catalog.SECTION_RING, 0.3)])
+            assert i.note_on(57, 0.6)
+            let _ = play(mut i, [], 12_000)
+            if choose == 1.0 { assert i.note_on(key, 0.8); i.note_off(key) }
+            assert i.note_on(64, if choose == 1.0 { 0.6 } else { strength })
+            assert i.sections[0].last == way
+            i.note_off(57)
+            let xs = play(mut i, [], 60_000)
+            assert peak(xs[480..4800]) > 0.001
+            assert section_db(xs[48_000..]) < -80.0
+        }
+    }
+}

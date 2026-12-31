@@ -468,7 +468,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     for b in mut i.basses { b.press(pitch, velocity, live) }
     for d in i.pads { pads_choke(d, mut i.notes, pitch, i.values) }
     for a in mut i.acoustic { kit_choke(mut a, mut i.notes, pitch) }
-    let (one, glide) = i.leading()
+    let (one, glide) = i.leading(.Some(velocity))
     if one && glide > 0.0 && i.lead.slide_to(mut i.notes, pitch, place) is .Some(way) {
         i.notes.slots[way.0].finger.move_to(i.incoming, i.values.wheels.seconds)
         i.slide_by(way)
@@ -530,11 +530,11 @@ priv fn Instrument.press_own(mut i: Instrument, pitch: u32, place: f64, velocity
 }
 
 /// Whether one voice plays all notes, and how long it slides from one to the next.
-priv fn Instrument.leading(i: Instrument) -> (bool, f64) {
+priv fn Instrument.leading(i: Instrument, incoming: Option<f64>) -> (bool, f64) {
     if i.kind == WINDS { return if i.values.target(catalog.WINDS_VOICES) == 1.0 { (true, i.values.target(catalog.WINDS_SLUR)) } else { (false, 0.0) } }
     for s in i.sections {
-        // Plucked and short notes start anew, and long ones always go on with the same stroke.
-        return (i.values.target(catalog.SECTION_ONE) == 1.0, if s.bows_on(i.values) { std.f64.max(0.001, i.values.target(catalog.SECTION_SLIDE)) } else { 0.0 })
+        // A change of stroke needs a new attack even when the pitches overlap.
+        return (i.values.target(catalog.SECTION_ONE) == 1.0, if s.bows_on(i.values, incoming) { std.f64.max(0.001, i.values.target(catalog.SECTION_SLIDE)) } else { 0.0 })
     }
     let (one, glide) = if i.kind == SYNTH { (catalog.SYNTH_ONE_VOICE, SYNTH_GLIDE) }
         else if i.kind == SAMPLER { (catalog.SAMPLER_ONE_VOICE, catalog.SAMPLER_GLIDE) }
@@ -589,7 +589,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     if catalog.is_drums(i.kind) {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else {
-        let (one, glide) = i.leading()
+        let (one, glide) = i.leading(.None)
         if one && glide > 0.0 && i.lead.slide_back(mut i.notes, pitch) is .Some(way) {
             i.slide_by(way)
             return
