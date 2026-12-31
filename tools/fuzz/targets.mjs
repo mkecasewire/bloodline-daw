@@ -642,6 +642,7 @@ const CALLS = {
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
     app_save: ['h', 'out8'],
     app_save_apart: ['h', 'out8'],
+    app_save_layers: ['h', 'out8'],
     app_setting: ['h', 'text', 'out8'],
     app_steps_save: ['h', 'out8'],
     app_steps_load: ['h', 'json', 'ids'],
