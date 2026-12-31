@@ -21,14 +21,14 @@ function appWith(answers) {
   const app = {
     memory, taken: 0, look: 1, asked: [],
     blood_alloc: () => (++app.taken) * 1024, blood_free: () => { app.taken-- },
-    read_surface_drip(handle, w, h, dt, still, list) {
+    app_face_drip(handle, w, h, dt, still, list) {
       app.asked.push([w, h])
       const { next, places } = answers.shift()
       new Int32Array(memory.buffer, list, places.length).set(places)
       return next * 256 + places.length / 4
     },
-    read_surface_drip_pixels: () => 1,
-    read_surface_drip_look: (handle, look) => (look < 3 ? (app.look = look) : app.look),
+    app_face_drip_pixels: () => 1,
+    app_face_drip_look: (handle, look) => (look < 3 ? (app.look = look) : app.look),
   }
   return app
 }

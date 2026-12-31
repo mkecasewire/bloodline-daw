@@ -14,11 +14,11 @@ export function dripFront(surface, { page = window } = {}) {
 
   function frame(ui) {
     const { exports: app, handle } = ui
-    if (!app.read_surface_drip) return
+    if (!app.app_face_drip) return
     if (look === undefined) {
       let kept
       try { kept = page.localStorage.getItem(LOOK) } catch {}
-      look = app.read_surface_drip_look(handle, kept === null || kept === undefined ? 9 : Number(kept))
+      look = app.app_face_drip_look(handle, kept === null || kept === undefined ? 9 : Number(kept))
     }
     const box = surface.getBoundingClientRect(), pixels = Math.min(page.devicePixelRatio || 1, 3)
     const w = Math.round(box.width * pixels), h = Math.round(box.height * pixels)
@@ -27,7 +27,7 @@ export function dripFront(surface, { page = window } = {}) {
     const list = alloc(app, PLACES * 4)
     let next
     try {
-      const said = app.read_surface_drip(handle, w, h, dt, page.document.documentElement.dataset.motion === 'less' ? 1 : 0, list, PLACES)
+      const said = app.app_face_drip(handle, w, h, dt, page.document.documentElement.dataset.motion === 'less' ? 1 : 0, list, PLACES)
       next = said >> 8
       if (canvas) canvas.hidden = next === HIDDEN
       if (next === HIDDEN) { last = 0; return }
@@ -43,7 +43,7 @@ export function dripFront(surface, { page = window } = {}) {
       const places = new Int32Array(app.memory.buffer, list, PLACES).slice(0, (said & 255) * 4)
       for (let i = 0; i < places.length; i += 4) put(app, handle, ...places.subarray(i, i + 4))
     } finally { app.blood_free(list, PLACES * 4) }
-    const worn = app.read_surface_drip_look(handle, 9)
+    const worn = app.app_face_drip_look(handle, 9)
     if (worn !== look) {
       look = worn
       try { page.localStorage.setItem(LOOK, worn) } catch {}
@@ -61,7 +61,7 @@ export function dripFront(surface, { page = window } = {}) {
   function put(app, handle, x, y, w, h) {
     const count = w * h, at = alloc(app, count * 4)
     try {
-      if (app.read_surface_drip_pixels(handle, x, y, w, h, at, count)) picture.putImageData(new page.ImageData(new Uint8ClampedArray(app.memory.buffer, at, count * 4), w, h), x, y)
+      if (app.app_face_drip_pixels(handle, x, y, w, h, at, count)) picture.putImageData(new page.ImageData(new Uint8ClampedArray(app.memory.buffer, at, count * 4), w, h), x, y)
     } finally { app.blood_free(at, count * 4) }
   }
 

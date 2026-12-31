@@ -158,8 +158,8 @@ priv fn Model.drip_stands(m: Model, x: session.Device, still: bool) -> drip.Fron
 /// Moves the front of Drip Synth on by `dt` seconds in a canvas of `w` by `h` pixels. Every four numbers in `rects` are a place that
 /// changed: x, y, width and height. Returns how many places there are, and 256 times what comes next: 0 nothing, 1 the dance goes
 /// on, 2 something is on its way, 3 the front is not on the window. It is for the surface in front, as `step_surface` is.
-@export("read_surface_drip")
-pub fn read_surface_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut rects: [i32]) -> u32 {
+@export("app_face_drip")
+pub fn app_face_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut rects: [i32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.face.front || !s.model.drip_front() { return 768 }
@@ -176,16 +176,16 @@ pub fn read_surface_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut 
 }
 
 /// Copies a place of the front as it was painted last, each pixel as 0xAABBGGRR. False if it does not lie in it or `out` has another size.
-@export("read_surface_drip_pixels")
-pub fn read_surface_drip_pixels(handle: u64, x: u32, y: u32, w: u32, h: u32, mut out: [u32]) -> bool {
+@export("app_face_drip_pixels")
+pub fn app_face_drip_pixels(handle: u64, x: u32, y: u32, w: u32, h: u32, mut out: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.face is .Some(f) && f.drip.read(x, y, w, h, mut out)
 }
 
 /// Puts on a look of the front, 0 to 2, or keeps it for any other number. Returns the one it has.
-@export("read_surface_drip_look")
-pub fn read_surface_drip_look(handle: u64, look: u32) -> u32 {
+@export("app_face_drip_look")
+pub fn app_face_drip_look(handle: u64, look: u32) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     if look < 3 { s.model.drip.look = look; s.model.stale = true }

@@ -209,7 +209,7 @@ fn Front.move_animal(mut p: Front, now: FrontNow, step: f32) -> bool {
         to_x = std.f32.clamp((FRONT_PARTS[i].x + FRONT_PARTS[i].w * 0.5 - MASCOT_X) / 260.0, -1.0, 1.0)
         to_y = std.f32.clamp((FRONT_PARTS[i].y - MASCOT_Y) / 220.0, -1.0, 1.0)
     } }
-    let part = if now.still { 1.0 } else { unit(step * 9.0) }
+    let part = if now.still { 1.0 } else { unit(step * 14.0) }
     let looks = near_to(mut p.look_x, to_x, part)
     looks = near_to(mut p.look_y, to_y, part) || looks
     let struck = now.keys > 0 && now.struck != p.struck

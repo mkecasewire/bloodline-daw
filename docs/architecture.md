@@ -4125,6 +4125,10 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   of the panels work too. `at_place` puts a part somewhere.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
+- **Drip Synth** has the front of the original. `drip/front.blood` paints it into pixels and says which places changed; `app_face_drip` moves it on
+  and `app_face_drip_pixels` copies a place, which `web/face-drip.js` puts on a canvas below the surface. The controls over it are
+  those of `app/face_drip.blood` and show nothing themselves. It runs only while something moves. The look (`app_face_drip_look`) is that of the
+  person, in `bloodline-drip-look`.
 - Host request `470` opens the window with the instrument as its argument.
 
 ## Parts of an instrument's panel

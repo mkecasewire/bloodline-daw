@@ -57,15 +57,15 @@ test "the front of Drip Synth is painted once and then rests, and it hides behin
     let header = [0u32; 32]
     assert app_face_open(h, drip_face_add(h), DRIP_FACE.0.to_f32(), DRIP_FACE.1.to_f32(), true)
     let places = [0i32; 128]
-    assert read_surface_drip(h, 540, 252, 0.0, true, mut places) == 768
+    assert app_face_drip(h, 540, 252, 0.0, true, mut places) == 768
     assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0
-    assert read_surface_drip(h, 540, 252, 0.0, true, mut places) % 256 > 0 && places[2] == 540 && places[3] == 252
-    for _ in 0..3 { let _ = read_surface_drip(h, 540, 252, 0.03, true, mut places) }
-    assert read_surface_drip(h, 540, 252, 0.03, true, mut places) == 0
+    assert app_face_drip(h, 540, 252, 0.0, true, mut places) % 256 > 0 && places[2] == 540 && places[3] == 252
+    for _ in 0..3 { let _ = app_face_drip(h, 540, 252, 0.03, true, mut places) }
+    assert app_face_drip(h, 540, 252, 0.03, true, mut places) == 0
     let out = Vec.filled<u32>(100, 0)
-    assert read_surface_drip_pixels(h, 300, 100, 10, 10, mut out) && out[0] != 0 && !read_surface_drip_pixels(h, 535, 0, 10, 10, mut out)
-    assert read_surface_drip_look(h, 2) == 2 && read_surface_drip(h, 540, 252, 0.03, true, mut places) % 256 > 0
+    assert app_face_drip_pixels(h, 300, 100, 10, 10, mut out) && out[0] != 0 && !app_face_drip_pixels(h, 535, 0, 10, 10, mut out)
+    assert app_face_drip_look(h, 2) == 2 && app_face_drip(h, 540, 252, 0.03, true, mut places) % 256 > 0
     for (kind, mods, x, y) in drip_face_drag((490, 238), (490, 238)) { let _ = step_surface(h, 2, kind, mods, x, y, mut header) }
-    assert read_surface_drip(h, 540, 252, 0.03, true, mut places) == 768
+    assert app_face_drip(h, 540, 252, 0.03, true, mut places) == 768
     assert close_surface(h)
 }
