@@ -817,7 +817,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Sync { msg: sync_msg } => {
             m.menu = .Preferences { page: .Sync }
-            on_sync(mut m, sync_msg)
+            on_sync(mut m, move sync_msg)
         }
         _ => ()
     }
