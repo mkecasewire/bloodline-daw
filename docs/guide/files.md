@@ -67,7 +67,7 @@ loop. Drag its title to move the window and its corner to resize it.
 
 - **Starts at** says where the video begins. Type a bar such as `5.1.1`, or click **At the marker**.
 - **Sound on a track** puts the sound of the video on a new track. The window itself is silent.
-- The cross hides the window. Press Ctrl+K and choose **Video** to show it again.
+- The cross hides the window. Choose **Finish and share › Video** in the project menu to show it again.
 - **Remove** takes the video out of the song. **Undo** brings it back.
 
 A strip under the ruler shows pictures as the browser reads them. Thin lines mark strong cuts. Click there to
@@ -140,6 +140,10 @@ stabs, falls and slides. Put one on a sampler to play it on the keys; the held o
 bars that follow the tempo and the key like the other loops. They come in five sets, each with a hook, chops, a short answer and
 voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
 "pitched", "breathy" or "room" in the search.
+
+**Places** holds forty loops of 20 to 40 seconds to put behind a song: rain, wind, waves, a stream, fire, thunder far
+away, crickets, birds, rooms, a train, streets, voices, applause, machines and space. Search for a word such as "water",
+"night" or "city". A place keeps its length at any tempo and repeats without a gap, so you can loop its clip for as long as you like.
 
 [Playable loops](sound.md) are notes. Drag one below the tracks for a new instrument track or onto an instrument
 track to play the notes with that instrument. Other sounds become files in **Project audio**. If you change the tempo later, drag the
@@ -325,7 +329,7 @@ project file stay behind. A project can be up to 64 MiB when unpacked and hold 2
 
 ## Open a tracker module
 
-Choose **Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
+Choose **Import › Import tracker module…** in the project menu, or drop a `.mod`, `.xm`, `.it` or `.s3m` file on the window. Bloodline shows
 its length, channels, samples and what cannot come along. Choose **Import** to open it as a new song.
 
 - Every instrument that plays gets a track with its samples, loops, volumes and tuning. The volume envelopes of XM and IT become
@@ -354,7 +358,7 @@ Audio is read one file at a time so large projects stay within memory. Damaged f
 
 ## Open a Renoise song
 
-Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+Drop an **.xrns** file on the page or choose **Import › Import Renoise song…** in the project menu.
 The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
 make a new song. The current song stays in **Songs**.
 
