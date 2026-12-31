@@ -3,7 +3,7 @@
 const [KIND_PLACE, RE_PLACE, PLUGIN_PLACE, FRAMES_PLACE, COUNT_PLACE, EXTRA_PLACE] = [0, 4, 8, 12, 40, 44]
 const HEAD = 48
 const MOVE = 16
-const AUDIO = 1
+const AUDIO = 1, SIDE_AUDIO = 5
 // The page numbers its own requests below this.
 const FIRST_RE = 2 ** 30
 
@@ -22,7 +22,8 @@ export function createBridge(post, Socket) {
   function pass(request, data) {
     const re = FIRST_RE + (last = (last + 1) % FIRST_RE)
     const view = new DataView(data)
-    view.setUint32(KIND_PLACE, AUDIO, true)
+    const side = request.sides?.[request.place]
+    view.setUint32(KIND_PLACE, side ? SIDE_AUDIO : AUDIO, true)
     view.setUint32(RE_PLACE, re, true)
     view.setUint32(PLUGIN_PLACE, request.chain[request.place], true)
     const moves = request.moves?.[request.place - 1]
@@ -33,11 +34,14 @@ export function createBridge(post, Socket) {
     }
     if (request.socket.readyState !== 1) return
     waiting.set(re, request)
-    if (!moves?.byteLength) return request.socket.send(data)
+    if (!side && !moves?.byteLength && (!request.place || data.byteLength === HEAD + view.getUint32(FRAMES_PLACE, true) * 8)) return request.socket.send(data)
     const sound = HEAD + view.getUint32(FRAMES_PLACE, true) * 8
-    const all = new Uint8Array(sound + moves.byteLength)
+    // A returned block can have parameter edits. Only forward its audio.
+    const rows = request.place ? new Uint8Array(moves ?? 0) : new Uint8Array(data, sound)
+    const all = new Uint8Array(sound + (side?.byteLength ?? 0) + rows.byteLength)
     all.set(new Uint8Array(data, 0, sound))
-    all.set(new Uint8Array(moves), sound)
+    if (side) all.set(new Uint8Array(side), sound)
+    all.set(rows, all.length - rows.length)
     request.socket.send(all.buffer)
   }
 
@@ -69,7 +73,7 @@ export function createBridge(post, Socket) {
     const socket = sockets.get(id)
     if (!socket) return
     if (close) socket.close()
-    else if (chain) port.onmessage = ({ data: { serial, data, moves } }) => pass({ socket, port, chain, serial, moves, place: 0 }, data)
+    else if (chain) port.onmessage = ({ data: { serial, data, moves, sides } }) => pass({ socket, port, chain, serial, moves, sides, place: 0 }, data)
     else socket.send(send)
   }
 }

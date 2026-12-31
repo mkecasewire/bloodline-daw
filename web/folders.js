@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importScore, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openTracker, openVideo, importMidi, importScore, importGuitarPro, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -42,9 +42,11 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         if (!folder) {
           const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks|bloodsounds|bloodbackup)$/i.test(f.file.name))
           const live = files.find((f) => f.kind === 'live')
-          if (ours || live) progress('')
+          const tracker = files.find((f) => f.kind === 'tracker')
+          if (ours || live || tracker) progress('')
           if (ours) return openOurFile(ours.file)
           if (live) return await loading.around(() => openLiveSet(live.file))()
+          if (tracker) return await openTracker(tracker.file)
         }
         if (await openWhole?.()) return
         // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
@@ -68,19 +70,19 @@ export function connectFolders({ picker, enqueue, show, status, decode, loading,
         for (const item of files) {
           const { path, kind } = item
           if (kind === 'audio' || kind === 'video') sounds.push(item)
-          else if (!folder && kind === 'midi') midi.push(item)
+          else if (!folder && (kind === 'midi' || kind === 'guitarpro')) midi.push(item)
           else if (!folder && kind === 'score') scores.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', score: 'sheet music' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', audacity: 'an Audacity project', lmms: 'an LMMS project', project: 'a project', midi: 'a MIDI file', score: 'sheet music', guitarpro: 'a Guitar Pro file', tracker: 'a tracker module' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
         for (const { path } of scores.splice(1)) messages.push(`${path} was skipped: open sheet music one file at a time.`)
-        // Loose MIDI files make note clips, with their own import report from the app. Sheet music shows what is in it first.
+        // Loose MIDI and Guitar Pro files make note clips, with their own import report from the app. Sheet music shows what is in it first.
         for (const { file, path, kind } of [...midi, ...scores]) {
           if (signal.aborted) break
           try {
-            await (kind === 'score' ? importScore : importMidi)(file, ...point)
+            await (kind === 'score' ? importScore : kind === 'midi' ? importMidi : importGuitarPro)(file, ...point)
           } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)

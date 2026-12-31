@@ -309,7 +309,7 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
         button(mut v, "narrow", "Narrow", if m.looks.narrow { .On } else { .Plain }, 54.0, 23.0, false, Msg.Strips { msg: .Narrow })
         v.describe(if m.looks.narrow { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Makes all strips narrow")
         if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
-        draw_write(mut v, m, 23.0)
+        draw_write(mut v, m, 23.0, if p.tracks.view_of().any({ t => t.solo }) { 472.0 } else { 407.0 }, BAR_H + TOOLS_H)
         button(mut v, "mixes", "Mixes", if m.mixing.open { .On } else { .Plain }, 60.0, 23.0, false, Msg.Mixes { msg: .Toggle })
         if m.hidden_count() > 0 {
             button(mut v, "views", "All tracks", if m.views.whole_desk { .On } else { .Plain }, 70.0, 23.0, false, Msg.Views { msg: .Desk })

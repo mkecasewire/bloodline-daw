@@ -62,18 +62,19 @@ priv fn draw_clip_rows(mut v: ui.View<Msg>, r: Roll) {
     let fits = r.rows()
     let from = if all > fits { std.num.min(r.first, all - 1) } else { 0 }
     let to = if all > fits { std.num.min(all, from + std.num.max(1, fits - 1)) } else { all }
-    for i in from..to { v.row_ix(i, ui.Box { h: px(CLIP_ROW_H - 2.0) }) { mut v =>
+    for i in from..to { v.row_ix(i, ui.Box { h: px(CLIP_ROW_H - 2.0), pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let c = r.clips[i]
         let on = c.id == r.clip
-        button(mut v, "clip", "${c.name}, bar ${ruler_label(c.from, r.meter)}", if on { .On } else { .Plain }, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, Msg.EditNotes { clip: c.id })
-        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        block(mut v, 0.0, 0.0, 6.0, CLIP_ROW_H - 2.0, track_colour(c.colour))
+        button(mut v, "clip", r.clip_title(c), if on { .On } else { .Plain }, FILES_W - 30.0, CLIP_ROW_H - 2.0, false, Msg.EditNotes { clip: c.id })
+        if on { v.describe(ui.SELECTABLE | ui.SELECTED, "New notes go here") }
     } }
     if all > fits { button(mut v, "more", "${all - (to - from)} more clips", .Plain, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, ask(.MoreClips)) }
 }
 
 // What is selected, `down` pixels lower than for a clip alone.
 priv fn draw_titles(mut v: ui.View<Msg>, r: Roll, down: f64) {
-    let mine = r.chosen()
+    let mine = r.chosen_all()
     let title = if mine.is_empty() { "${r.list.len()} ${if r.list.len() == 1 { "note" } else { "notes" }}" } else if mine.len() == 1 { "Selected note" } else { "${mine.len()} notes selected" }
     write(mut v, title, 10.0, 42.0 + down, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     if mine.len() > 2 {
@@ -146,6 +147,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             }
             button(mut v, "apply", "Apply", .On, 60.0, 23.0, false, ask(.Apply))
             button(mut v, "cancel", "Cancel", .Plain, 60.0, 23.0, false, ask(.Escape))
+            if !r.wheels.is_empty() { value_button(mut v, "curves", "Take bends, modulation and pressure along", "With bends", if r.with_curves { .On } else { .Plain }, 76.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.TakeCurves)) }
             let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
             let lost = if q.dropped == 0 { "" } else { " ${q.dropped} on the same place ${if q.dropped == 1 { "goes" } else { "go" }}." }
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
@@ -304,11 +306,11 @@ priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
 // The selection in words, for screen readers.
 priv fn spoken(r: Roll) -> str {
     let .Some(n) = r.lead() else { return "Nothing selected" }
-    let count = r.picked.count { x => x }
-    if count > 1 { return "$count notes selected" }
+    let count = r.chosen_all().len()
+    if count > 1 { return "$count notes selected${r.spoken_clip()}" }
     let range = if n.range == 0.0 { "" } else { ", range ${r.field_text(n, .Range)}" }
     let odds = if n.group != 0 { ", one of a group" } else if n.chance < 1.0 { ", plays ${r.field_text(n, .Chance)} of the time" } else { "" }
-    "${pitch_text(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds"
+    "${pitch_text(n.pitch)} at ${r.field_text(n, .Start)}, velocity ${r.field_text(n, .Velocity)}${if r.is_silent(n.pitch) { ", silent in this tuning" } else { "" }}$range$odds${r.spoken_clip()}"
 }
 
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
@@ -422,7 +424,9 @@ priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip, strength: f64, b
     let hue = track_colour(c.colour)
     let edge = ClipInks.of(hue, false).edge
     let (w, h) = (r.grid_w(), r.grid_h())
-    for n in c.list {
+    for i in 0..c.list.len() {
+        let n = c.list[i]
+        let on = i < c.picked.len() && c.picked[i]
         let from = n.start + c.origin
         if from < c.from || from >= c.to { continue }
         let x0 = std.f64.floor(r.x_of(from))
@@ -431,7 +435,7 @@ priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip, strength: f64, b
         if r.hides(n.pitch) || x1 <= 0.0 || x0 >= w || y <= -PITCH_H || y >= h { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), (PITCH_H - 1.0).to_f32())
-            fill: hue.with_alpha(strength.to_f32()), border_w: border.to_f32(), border_color: edge.with_alpha(0.6)
+            fill: if on { rgb(ON) } else { hue.with_alpha(strength.to_f32()) }, border_w: border.to_f32(), border_color: if on { rgb(ON_EDGE) } else { edge.with_alpha(0.6) }
         })
     }
 }
@@ -460,6 +464,11 @@ priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
     paint_lines(mut v, r, VELOCITY_H)
     block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
     let ink = TrackInks.of(track_colour(r.colour)).column
+    // Of the other clips only what is selected, because that changes along.
+    for (k, xs) in r.chosen_beside() { for n in xs {
+        let (x, top) = (std.f64.floor(r.x_of(n.start + r.clips[k].origin)), std.f64.round(r.level(n) * COLUMN_H))
+        if x >= 0.0 && x < r.grid_w() { block(mut v, x, VELOCITY_H - top, 6.0, top, rgb(ON).with_alpha(0.5)) }
+    } }
     let n = r.grid_w().to_u64() + 1
     for front in [false, true] {
         // Of the columns on one pixel only the tallest shows. A range begins at the velocity.

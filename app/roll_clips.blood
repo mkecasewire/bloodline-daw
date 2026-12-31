@@ -1,0 +1,397 @@
+/// The notes of several clips in one note editor. One clip is the active one: `Roll.list` has its notes, and new ones go there.
+/// The others wait in `Roll.clips` with their own selection. What acts on the selected notes acts on those of every clip:
+/// `in_clip` puts another clip in the place of the active one for a moment, so that one rule serves all of them.
+///
+/// Of linked copies only one holds the selection, because the session gives a change of it to the others.
+namespace app;
+
+// Puts another clip in the place of the active one, which goes back to `clips`.
+priv fn Roll.enter(mut r: Roll, i: u64) {
+    if r.clips.find_index({ c => c.id == r.clip }) is .Some(k) {
+        r.clips[k].list = std.mem.replace(mut r.list, [])
+        r.clips[k].picked = std.mem.replace(mut r.picked, [])
+    }
+    r.clip = r.clips[i].id
+    r.from = r.clips[i].from
+    r.to = r.clips[i].to
+    r.origin = r.clips[i].origin
+    r.list = std.mem.replace(mut r.clips[i].list, [])
+    r.picked = std.mem.replace(mut r.clips[i].picked, [])
+    // A clip that was only drawn so far has none.
+    if r.picked.len() != r.list.len() { r.picked = Vec.filled(r.list.len(), false) }
+}
+
+/// Does something in another clip as if it were the active one.
+fn Roll.in_clip(mut r: Roll, i: u64, act: |mut Roll| -> ()) {
+    let .Some(home) = r.clips.find_index({ c => c.id == r.clip }) else { return }
+    r.enter(i)
+    act(mut r)
+    r.enter(home)
+}
+
+/// Makes another clip the active one, and leaves the view and the selection. False if it is not shown.
+fn Roll.enter_clip(mut r: Roll, id: u32) -> bool {
+    r.typing = .None
+    r.hover = .None
+    cancel_roll(mut r)
+    drop_quantise(mut r)
+    let .Some(i) = r.clips.find_index({ c => c.id == id }) else { return false }
+    if id != r.clip { r.enter(i) }
+    r.gather()
+    true
+}
+
+/// The other clips with selected notes, by their place in `clips`.
+fn Roll.others(r: Roll) -> Vec<u64> { [i for i in 0..r.clips.len() if r.clips[i].id != r.clip && r.clips[i].picked.any({ on => on })] }
+
+/// Their selected notes.
+fn Roll.chosen_beside(r: Roll) -> Vec<(u64, Vec<notes.Note>)> { [(k, picked_of(r.clips[k])) for k in r.others()] }
+
+priv fn picked_of(c: RollClip) -> Vec<notes.Note> { [c.list[i] for i in 0..std.num.min(c.list.len(), c.picked.len()) if c.picked[i]] }
+
+/// All selected notes, in beats of the song.
+fn Roll.chosen_all(r: Roll) -> Vec<notes.Note> {
+    let out = [notes.Note { start: n.start + r.origin, ..n } for n in r.chosen()]
+    for (k, xs) in r.chosen_beside() { for n in xs { out.push(notes.Note { start: n.start + r.clips[k].origin, ..n }) } }
+    out
+}
+
+/// Takes in the clips to show. Those with the same notes keep their selection, and what shows without being applied stays
+/// only if nothing under it has changed.
+fn Roll.lay_clips(mut r: Roll, move clips: Vec<RollClip>) {
+    if !r.rest.is_empty() {
+        let same = clips.len() == r.rest.len() && (for c in clips { if !(r.rest.any({ x => same_place(x, c) && (c.id == r.clip || x.list == c.list) })) { break false } } else { true })
+        if same { return }
+        cancel_roll(mut r)
+        drop_quantise(mut r)
+    }
+    for c in mut clips {
+        c.picked = Vec.filled(c.list.len(), false)
+        if r.clips.find_index({ x => x.id == c.id }) is .Some(i) && r.clips[i].list == c.list && r.clips[i].picked.len() == c.list.len() { c.picked = r.clips[i].picked.clone() }
+    }
+    r.clips = clips
+}
+
+priv fn same_place(a: RollClip, b: RollClip) -> bool { a.id == b.id && a.from == b.from && a.to == b.to && a.origin == b.origin }
+
+// The pointer
+
+/// The other clip that a press at a place of the grid or of the strip goes to: the one beside the active clip on its track,
+/// or the one whose note is there while none of the active clip is. With Draw on, a note can be written over those of others.
+fn Roll.other_at(r: Roll, part: RollPart, x: f64, y: f64) -> Option<u64> {
+    if r.clips.len() < 2 { return .None }
+    let near = r.beside(part, x)
+    if r.drawing || (near is .Some(i) && !(r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) is .Empty)) { return near }
+    if part is .Velocity {
+        if !(roll_hit(r, part, x, y) is .Ramp) { return .None }
+        let reach: f64 = if r.finger { 16.0 } else { 6.0 }
+        return for k in r.others() { if picked_of(r.clips[k]).any({ n => std.f64.abs(r.x_of(n.start + r.clips[k].origin) + 3.0 - x) <= reach }) { break .Some(k) } } else { .None }
+    }
+    if !(roll_hit(r, part, x, y) is .Empty) { return .None }
+    let beat = r.beat_at(x)
+    // The one drawn last lies in front.
+    for i in 0..r.clips.len() {
+        let k = r.clips.len() - 1 - i
+        let c: view RollClip = r.clips[k]
+        if c.id != r.clip && beat >= c.from && beat < c.to && !(r.hit_note(c.list, c.origin, x, y) is .Empty) { return .Some(k) }
+    }
+    near
+}
+
+/// Remembers the clips as they are, before something that can be taken back.
+fn Roll.keep_rest(mut r: Roll) { r.rest = if r.clips.len() > 1 { r.clips.clone() } else { [] } }
+
+/// Shows the clips again as they were.
+fn Roll.show_rest(mut r: Roll) { if !r.rest.is_empty() { r.clips = r.rest.clone() } }
+
+/// The same for the last time.
+fn Roll.restore_rest(mut r: Roll) { if !r.rest.is_empty() { r.clips = std.mem.replace(mut r.rest, []) } }
+
+/// Hands over the lists of the other clips that have changed since `keep_rest`.
+fn Roll.finish_rest(mut r: Roll) {
+    let before = std.mem.replace(mut r.rest, [])
+    if before.len() != r.clips.len() { return }
+    for i in 0..before.len() {
+        if r.clips[i].id != r.clip && r.clips[i].list != before[i].list { r.made_rest.push((r.clips[i].id, r.clips[i].list.clone())) }
+    }
+}
+
+/// The new lists of the clips that are not active after a finished gesture, once. That of the clip that was active when it was made is
+/// one of them if another is active by now.
+fn Roll.take_rest(mut r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
+    let made = std.mem.replace(mut r.made_rest, [])
+    if r.made_clip != r.clip && r.take() is .Some(xs) { made.push((r.made_clip, xs)) }
+    made
+}
+
+/// The notes of the other clips that a drag takes along.
+fn Roll.taken_along(r: Roll, d: RollDrag) -> Vec<(u64, Vec<notes.Note>)> {
+    if !(d.was_picked || d.from.shift) { return [] }
+    [(k, picked_of(r.rest[k])) for k in 0..r.rest.len() if r.rest[k].id != r.clip && r.rest[k].picked.any({ on => on })]
+}
+
+/// Shows the notes that a drag takes along as `make` gives them, clip by clip; `copy` leaves the old ones too. False if two
+/// start at the same place.
+fn Roll.follow_rest(mut r: Roll, others: Vec<(u64, Vec<notes.Note>)>, copy: bool, make: |Roll, u64, [notes.Note]| -> Vec<notes.Note>) -> bool {
+    let ok = true
+    for i in 0..others.len() {
+        let k = others[i].0
+        let (list, picked) = (r.rest[k].list.clone(), r.rest[k].picked.clone())
+        r.in_clip(k) { mut c =>
+            c.list = list.clone()
+            let made = make(c, i, others[i].1)
+            let xs = [(list[j], false) for j in 0..list.len() if copy || !picked[j]]
+            for n in if copy { notes.regroup(made, list) } else { made } { xs.push((n, true)) }
+            ok = c.preview(move xs) && ok
+        }
+    }
+    ok
+}
+
+/// Selects with the box in the other clips too, but only what is heard there.
+fn box_rest(mut r: Roll, d: RollDrag, t: Touch) {
+    for k in 0..r.rest.len() {
+        if r.rest[k].id == r.clip { continue }
+        let before = r.rest[k].picked.clone()
+        r.in_clip(k) { mut c =>
+            select_box(mut c, d, before, t)
+            c.unpick_unheard()
+        }
+    }
+}
+
+priv fn Roll.unpick_unheard(mut r: Roll) {
+    for i in 0..r.list.len() {
+        let at = r.list[i].start + r.origin
+        if at < r.from || at >= r.to { r.picked[i] = false }
+    }
+}
+
+/// Goes to the clip of the selected notes if the active one has none.
+fn Roll.follow_choice(mut r: Roll) {
+    let others = r.others()
+    if r.picked.any({ on => on }) || others.is_empty() { return }
+    r.enter(others[0])
+    r.gather()
+}
+
+/// Puts the columns of the strip on a line, or draws them: of the selected notes of all clips if there are several.
+fn draw_all_columns(mut r: Roll, picked: [bool], a: (f64, f64), b: (f64, f64)) {
+    let count = [on for on in picked if on].len()
+    let others = [k for k in 0..r.rest.len() if r.rest[k].id != r.clip && r.rest[k].picked.any({ on => on })]
+    for k in others { count += picked_of(r.rest[k]).len() }
+    draw_columns(mut r, picked, count < 2, a, b)
+    if count < 2 { return }
+    for k in others {
+        let mine = r.rest[k].picked.clone()
+        r.in_clip(k) { mut c => draw_columns(mut c, mine, false, a, b) }
+    }
+}
+
+// Changes
+
+/// `by`, limited so that the notes of every clip stay inside it.
+fn Roll.within_all(mut r: Roll, mine: [notes.Note], others: Vec<(u64, Vec<notes.Note>)>, by: f64) -> f64 {
+    let to = if mine.len == 0 { by } else { r.within(mine, by) }
+    for (k, xs) in others { r.in_clip(k) { mut c => to = c.within(xs, to) } }
+    to
+}
+
+/// Moves notes up or down by the same number of steps in every clip: the first list is that of the active one.
+fn Roll.moved_all(r: Roll, mine: [notes.Note], others: Vec<(u64, Vec<notes.Note>)>, by: i32) -> Vec<Vec<notes.Note>> {
+    let all = mine.to_vec()
+    for (_, xs) in others { for n in xs { all.push(n) } }
+    let moved = r.moved(all, by)
+    let out: Vec<Vec<notes.Note>> = [moved[0..mine.len].to_vec()]
+    let at = mine.len
+    for (_, xs) in others {
+        out.push(moved[at..at + xs.len()].to_vec())
+        at += xs.len()
+    }
+    out
+}
+
+/// Replaces the selected notes of every clip with what `make` gives for them, or adds that, as one change. `make` gets the
+/// clip as if it were the active one, and its place: 0 for the active one, and then those of `others`.
+fn Roll.change_each(mut r: Roll, keep: bool, make: |Roll, u64, [notes.Note]| -> Vec<notes.Note>) {
+    let others = r.others()
+    if others.is_empty() && !(r.picked.any({ on => on })) { return }
+    r.keep_rest()
+    let (list, picked) = (r.list.clone(), r.picked.clone())
+    let ok = r.renew(make(r, 0, r.chosen()), keep)
+    for i in 0..others.len() { r.in_clip(others[i]) { mut c => ok = c.renew(make(c, i + 1, c.chosen()), keep) && ok } }
+    if ok {
+        r.finish(list)
+        r.finish_rest()
+    } else {
+        r.restore_rest()
+        r.list = list
+        r.picked = picked
+        r.notice = "Another note starts at the same place on this pitch."
+    }
+}
+
+priv fn Roll.renew(mut r: Roll, move made: Vec<notes.Note>, keep: bool) -> bool {
+    let xs = [(r.list[i], false) for i in 0..r.list.len() if keep || !r.picked[i]]
+    for n in made { xs.push((n, true)) }
+    r.preview(move xs)
+}
+
+// Selecting
+
+/// Selects all notes that are heard in the other clips.
+fn Roll.pick_rest(mut r: Roll) {
+    for k in 0..r.clips.len() { if r.clips[k].id != r.clip { r.in_clip(k) { mut c =>
+        for on in mut c.picked { on = true }
+        c.unpick_unheard()
+    } } }
+}
+
+/// Moves the selection of linked copies to one of them: the active one, or the first.
+fn Roll.gather(mut r: Roll) {
+    if r.clips.len() < 2 || !r.rest.is_empty() || r.drag.is_some() || r.changing.is_some() { return }
+    for k in r.others() {
+        let link = r.clips[k].link
+        if link == 0 { continue }
+        let first = r.clips.find_index({ c => c.link == link && c.id == r.clip }) ?? r.clips.find_index({ c => c.link == link }) ?? k
+        if first == k { continue }
+        let mine = r.clips[k].picked.clone()
+        if r.clips[first].id == r.clip {
+            if r.list != r.clips[k].list { continue }
+            for i in 0..mine.len() { r.picked[i] = r.picked[i] || mine[i] }
+        } else {
+            if r.clips[first].list != r.clips[k].list { continue }
+            for i in 0..mine.len() { r.clips[first].picked[i] = r.clips[first].picked[i] || mine[i] }
+        }
+        r.clips[k].picked = Vec.filled(mine.len(), false)
+    }
+}
+
+/// Selects the next or the previous note of all clips, in the order of the song, and goes to its clip. False without notes.
+fn Roll.pick_beside(mut r: Roll, later: bool) -> bool {
+    // Start in the song, pitch, clip and place in its list.
+    let all: Vec<(f64, i32, u64, u64)> = []
+    let now: Option<(u64, u64)> = .None
+    for k in 0..r.clips.len() {
+        let mine = r.clips[k].id == r.clip
+        let list = if mine { r.list.view_of() } else { r.clips[k].list.view_of() }
+        if mine && r.picked.find_index({ on => on }) is .Some(i) { now = .Some((k, i)) }
+        for i in 0..list.len {
+            let at = list[i].start + r.clips[k].origin
+            if mine || (at >= r.clips[k].from && at < r.clips[k].to) { all.push((at, list[i].pitch, k, i)) }
+        }
+    }
+    if all.is_empty() { return false }
+    all.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)) }
+    let last = all.len() - 1
+    let at = if now is .Some(n) { all.find_index({ x => x.2 == n.0 && x.3 == n.1 }) } else { Option<u64>.None }
+    let next = if at is .Some(i) { if later { std.num.min(i + 1, last) } else { std.u64.saturating_sub(i, 1) } } else if later { 0 } else { last }
+    let (_, _, k, i) = all[next]
+    r.pick_none()
+    if r.clips[k].id != r.clip { r.enter(k) }
+    r.picked[i] = true
+    true
+}
+
+/// What an announcement adds about the clip of the selected notes, if several are open.
+fn Roll.spoken_clip(r: Roll) -> str {
+    if r.clips.len() < 2 { return "" }
+    let others = r.others()
+    let mine = r.picked.any({ on => on })
+    if others.is_empty() || (!mine && others.len() == 1) {
+        let id = if others.is_empty() { r.clip } else { r.clips[others[0]].id }
+        return if r.clips.find_index({ c => c.id == id }) is .Some(i) { ", in ${r.clip_title(r.clips[i])}" } else { "" }
+    }
+    " in ${others.len() + if mine { 1 } else { 0 }} clips"
+}
+
+/// A clip by its name and its first bar.
+fn Roll.clip_title(r: Roll, c: RollClip) -> str { "${c.name}, bar ${ruler_label(c.from, r.meter)}" }
+
+// Copying
+
+/// Copies the selected notes of all clips, and remembers which came from where. False without any.
+fn Roll.copy_notes(mut r: Roll) -> bool {
+    let all = [(n, r.clip) for n in r.chosen()]
+    let others = r.chosen_beside()
+    for (k, xs) in others { for n in xs { all.push((notes.Note { start: n.start + r.clips[k].origin - r.origin, ..n }, r.clips[k].id)) } }
+    if all.is_empty() { return false }
+    all.sort_by { a, b => a.0.start.cmp(b.0.start) }
+    let first = all[0].0.start
+    r.copied = [notes.Note { start: std.f64.max(0.0, x.0.start - first), ..x.0 } for x in all]
+    r.copied_from = if others.is_empty() { [] } else { [x.1 for x in all] }
+    true
+}
+
+/// The copied notes for one clip: of those on one pitch and start, from several clips, the first.
+fn Roll.copied_once(r: Roll) -> Vec<notes.Note> {
+    if r.copied_from.is_empty() { return r.copied.clone() }
+    let out: Vec<notes.Note> = []
+    for n in r.copied {
+        let twice = for i in 0..out.len() {
+            let x = out[out.len() - 1 - i]
+            if n.start - x.start >= notes.MIN_LENGTH { break false }
+            if x.pitch == n.pitch { break true }
+        } else { false }
+        if !twice { out.push(n) }
+    }
+    out
+}
+
+/// Puts copied notes of several clips back into their own clips, the first at a beat of the song. False, changing nothing, if
+/// they came from one clip or not all of those are open.
+fn Roll.paste_each(mut r: Roll, at: f64) -> bool {
+    if r.copied_from.len() != r.copied.len() || r.copied_from.is_empty() || r.copied_from.view_of().any({ id => r.clips.find_index({ c => c.id == id }).is_none() }) { return false }
+    let left_out: u64 = 0
+    let (from, copied) = (r.copied_from.clone(), r.copied.clone())
+    let places = [i for i in 0..r.clips.len() if from.contains(r.clips[i].id)]
+    r.keep_rest()
+    r.pick_none()
+    let list = r.list.clone()
+    for k in places {
+        let id = r.clips[k].id
+        let xs = [copied[i] for i in 0..copied.len() if from[i] == id]
+        if id == r.clip { left_out += r.paste_here(xs, at) } else { r.in_clip(k) { mut c => left_out += c.paste_here(xs, at) } }
+    }
+    r.finish(list)
+    r.finish_rest()
+    r.follow_choice()
+    r.tell_left_out(left_out)
+    true
+}
+
+// Puts notes into the clip in place of those that start where one of them does. How many are outside of it.
+priv fn Roll.paste_here(mut r: Roll, xs: [notes.Note], at: f64) -> u64 {
+    let (first, room) = (r.from - r.origin, r.to - r.origin)
+    let made: Vec<notes.Note> = []
+    for n in xs {
+        let start = n.start + at - r.origin
+        if start < first || start >= room { continue }
+        made.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - start)), ..n })
+    }
+    let all = [(n, false) for n in r.list if !(made.any({ x => x.pitch == n.pitch && std.f64.abs(x.start - n.start) < notes.MIN_LENGTH }))]
+    let count = made.len()
+    for n in notes.regroup(made, r.list) { all.push((n, true)) }
+    r.preview(move all)
+    xs.len - count
+}
+
+// The panel
+
+/// The selected note clips in the editor, each with a colour of its own: a clip that looks like one before it takes the next
+/// colour that is free.
+fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
+    let out: Vec<RollClip> = []
+    let used: Vec<u32> = []
+    let clips = [i for i in 0..m.song.project().clips.len() if ids.contains(m.song.project().clips[i].id)]
+    clips.sort_by { a, b => m.song.project().clips[a].id.cmp(m.song.project().clips[b].id) }
+    for i in clips {
+        let c = m.song.project().clips[i].clone()
+        let list = (m.song.clip_notes(c.id) ?? []).to_vec()
+        let own = (c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }) % session.PALETTE_SIZE
+        let colour = for k in 0..session.PALETTE_SIZE { if !used.contains((own + k) % session.PALETTE_SIZE) { break (own + k) % session.PALETTE_SIZE } } else { own }
+        used.push(colour)
+        out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list, track: c.track, link: c.link ?? 0 })
+    }
+    out
+}

@@ -81,7 +81,7 @@ test "a loop keeps each round as a take, and a hand early for the next round cou
     assert sheet(r, id) == "0+4 1:0.5:50 4:0.6:60 5:3:62 7:1:64"
     // Two rounds have notes. The clip plays the second, and the panel under it goes back to the first.
     let clip = r.m.picked[0]
-    assert r.m.song.clip(clip) is .Some(c) && c.takes == .Some(session.Takes { count: 2, take: 1, pass: 4.0 })
+    assert r.m.song.clip(clip) is .Some(c) && c.takes == .Some(session.Takes { count: 2, take: 1, pass: 4.0, first: .Some(0.0) })
     r.m.rec.open = false
     r.redraw()
     r.click_on(0, "Earlier take")

@@ -183,6 +183,8 @@ the bottom. A blue line appears over the waveform.
 - The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
   at the middle; hold **Alt** to place it close by.
 - Double-click a point to remove it.
+- Drag the round handle in the middle of a line up or down to [bend the line](automation.md). Double-click the handle to make it
+  straight again.
 - Without a mouse, press **L** and use the [keys for points](shortcuts.md).
 
 The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
@@ -276,7 +278,7 @@ boundaries with the music.
 
 ## Edit one audio clip
 
-Right-click one audio clip. **Sound › Turn upside down…** flips the waveform above
+Right-click one audio clip. **Edit audio › Turn upside down…** flips the waveform above
 and below its centre line on both channels. This changes polarity. To play
 backwards, open **Edit audio** and choose **Reverse**.
 

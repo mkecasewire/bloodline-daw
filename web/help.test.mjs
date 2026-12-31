@@ -32,3 +32,10 @@ test('the line about an update names the best entry that was not seen, and count
   assert.equal(newsLine(entries, ['Ideas', 'Match a song']), 'Clean up')
   assert.equal(newsLine(entries, entries), '')
 })
+
+test('a short search can use the heading and a control in either order', () => {
+  assert.deepEqual(searchPages(pages, 'tap time'), [
+    { id: 'time', title: 'Time and tempo', index: 0, snippet: 'Set the tempo with Tap.' }
+  ])
+  assert.deepEqual(searchPages(pages, 'missing words'), [])
+})

@@ -16,18 +16,29 @@ priv const BAND_GAIN: f64 = 0.5
 /// marker for a negative x. A project without clips takes over the file's tempos and meters. The status bar says what came
 /// in and what did not. False, changing nothing, for a file that cannot be read, has no notes or does not fit.
 pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
+    if !can_import_notes(mut m, x, y, "import MIDI") { return false }
+    let song = match midi.read(bytes) {
+        .Ok(d) => move d.song
+        .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
+    }
+    place_read_song(mut m, name, move song, [], x, y)
+}
+
+/// Ends what is under way before notes come in. False if they cannot now.
+fn can_import_notes(mut m: Model, x: f64, y: f64, what: str) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
     m.finish_edit()
     m.cancel_drag()
     m.stale = true
-    if m.taking() { m.notice = stop_first("import MIDI"); return false }
-    let read = match midi.read(bytes) {
-        .Ok(d) => move d.song
-        .Err(e) => { m.notice = "$name was not imported. ${midi.Error.reason(e)}"; return false }
-    }
+    if m.taking() { m.notice = stop_first(what); return false }
+    true
+}
+
+/// Adds the parts of a song from a file as one undo step. `lost_before` names what the reader of the file left out.
+fn place_read_song(mut m: Model, name: str, move read: midi.Song, lost_before: [str], x: f64, y: f64) -> bool {
     let (song, fingers) = join_fingers(move read)
     let words = lyrics_of(song)
-    m.place_song(name, song, fingers, words, .None, [], x, y)
+    m.place_song(name, song, fingers, words, .None, [x.clone() for x in lost_before], x, y)
 }
 
 /// Adds the parts of a song as `import_midi` does. `fingers` are the curves its notes name, `words` are its lyrics, `key` is for a project without clips and without
@@ -258,6 +269,13 @@ priv fn write_time(p: session.Project, from: f64, mut song: midi.Song) {
 
 /// Turns the project's notes in `scope` into a `midi.Song`; with `whole_bars`, selected clips shift by whole bars.
 pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Song {
+    let (song, _, _) = m.midi_parts(scope, whole_bars)
+    song
+}
+
+/// Sheet music also needs the track id behind each part and the beat where the file begins.
+pub fn Model.midi_parts(m: Model, scope: MidiScope, whole_bars: bool) -> (midi.Song, Vec<u32>, f64) {
+    let ids: Vec<u32> = []
     let p = m.song.project()
     let song = midi.Song {
         tempos: []
@@ -298,9 +316,10 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
         }
         let part = midi.Track { name: t.name.clone(), channel, notes: move out }
         write_wheels(m.song, move shown, from, mut part)
+        ids.push(t.id)
         song.tracks.push(move part)
     }
-    song
+    (move song, move ids, from)
 }
 
 /// What the status bar says if some of the exported notes play by chance, or nothing.

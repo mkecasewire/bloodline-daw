@@ -65,6 +65,8 @@ pub const PITCHER: u32 = catalog.PITCHER
 pub const SHIFTER: u32 = catalog.SHIFTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Corrects a voice while it is sung.
+pub const LIVE_TUNE: u32 = catalog.LIVE_TUNE
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
 /// A slow and gentle compressor for groups and the whole mix.
@@ -77,18 +79,24 @@ pub const GRAINS: u32 = catalog.GRAINS
 pub const DISTORTION: u32 = catalog.DISTORTION
 /// Shapes the sound like the vowels of a voice, by hand, in time or by loudness.
 pub const VOWEL: u32 = catalog.VOWEL
+/// Turns down only the frequencies that its key has at that moment. Without one the sound passes through.
+pub const MAKE_ROOM: u32 = catalog.MAKE_ROOM
 /// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
+/// Turns down narrow bands that stick out, for as long as they do.
+pub const SOFTEN: u32 = catalog.SOFTEN
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
 pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
+/// Draws the volume over every beat, or after every hit.
+pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
 /// Every kind, in menu order.
-pub const KINDS: [u32; 40] = catalog.EFFECTS
+pub const KINDS: [u32; 44] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -134,18 +142,22 @@ priv enum Unit {
     Pitcher(Pitcher)
     Shifter(Shifter)
     Tremolo(Tremolo)
+    LiveTune(LiveTune)
     Rotary(Rotary)
     BusGlue(BusGlue)
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
     Vowel(Vowel)
+    VolumeShape(VolumeShape)
+    MakeRoom(MakeRoom)
     Clipper(Clipper)
     Worn(Worn)
     StepFx(StepFx)
     Warmth(Warmth)
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
+    Soften(Soften)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -208,17 +220,21 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPACE => .Space(new_space(hz))
         catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.LIVE_TUNE => .LiveTune(new_live_tune(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.BUS_GLUE => .BusGlue(new_bus_glue(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
+        catalog.VOLUME_SHAPE => .VolumeShape(new_volume_shape(hz))
+        catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
         catalog.WARMTH => .Warmth(new_warmth(hz))
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
+        catalog.SOFTEN => .Soften(new_soften(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -350,6 +366,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             pitcher_set(mut u, i, value, snap)
             d.unit = .Pitcher(move u)
         }
+        .LiveTune(u) => {
+            live_tune_set(mut u, index, value, snap)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_set(mut u, i, value, snap)
             d.unit = .Rotary(move u)
@@ -390,6 +410,14 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             vowel_set(mut u, i, value, snap)
             d.unit = .Vowel(move u)
         }
+        .VolumeShape(u) => {
+            volume_shape_set(mut u, i, value, snap)
+            d.unit = .VolumeShape(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_set(mut u, i, value, snap)
+            d.unit = .MakeRoom(move u)
+        }
         .Clipper(u) => {
             clipper_set(mut u, i, value, snap)
             d.unit = .Clipper(move u)
@@ -413,6 +441,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .SurroundWidth(u) => {
             surround_width_set(mut u, i, value, snap)
             d.unit = .SurroundWidth(move u)
+        }
+        .Soften(u) => {
+            soften_set(mut u, i, value, snap)
+            d.unit = .Soften(move u)
         }
     }
     true
@@ -485,6 +517,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             vowel_set_tempo(mut u, bpm)
             d.unit = .Vowel(move u)
         }
+        .VolumeShape(u) => {
+            volume_shape_set_tempo(mut u, bpm)
+            d.unit = .VolumeShape(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -503,6 +539,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
         .Shifter(u) => shifter_place(u)
         .Tremolo(u) => tremolo_place(u)
         .Vowel(u) => vowel_beat(u)
+        .VolumeShape(u) => volume_shape_place(u)
         .GrainCloud(u) => grain_cloud_place(u)
         .StepFx(u) => step_fx_place(u)
         _ => (0.0f64, DEFAULT_BPM)
@@ -635,6 +672,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
         }
+        .LiveTune(u) => {
+            live_tune_process(mut u, mut left, mut right)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
@@ -654,6 +695,14 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
         .Vowel(u) => {
             vowel_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Vowel(move u)
+        }
+        .VolumeShape(u) => {
+            volume_shape_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .VolumeShape(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .None)
+            d.unit = .MakeRoom(move u)
         }
         .Clipper(u) => {
             clipper_process(mut u, mut left, mut right)
@@ -679,11 +728,15 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             surround_width_process(mut u, mut left, mut right)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_process(mut u, mut left, mut right)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
-/// Like `process`, but both compressors follow the key instead of the sound they turn down, and a vocoder gives the sound
-/// the shape of the key. Other kinds ignore the key.
+/// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
+/// the shape of the key, and Make room turns down what the key has. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
     let n = left.len()
@@ -707,6 +760,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Vocoder(u) => {
             u.process(mut left, mut right, key_left, key_right)
             d.unit = .Vocoder(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .MakeRoom(move u)
         }
         other => { d.unit = move other }
     }
@@ -833,6 +890,10 @@ pub fn Device.reset(mut d: Device) {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
         }
+        .LiveTune(u) => {
+            live_tune_reset(mut u)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_reset(mut u)
             d.unit = .Rotary(move u)
@@ -852,6 +913,14 @@ pub fn Device.reset(mut d: Device) {
         .Vowel(u) => {
             vowel_reset(mut u)
             d.unit = .Vowel(move u)
+        }
+        .VolumeShape(u) => {
+            volume_shape_reset(mut u)
+            d.unit = .VolumeShape(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_reset(mut u)
+            d.unit = .MakeRoom(move u)
         }
         .Clipper(u) => {
             clipper_reset(mut u)
@@ -877,6 +946,10 @@ pub fn Device.reset(mut d: Device) {
             surround_width_reset(mut u)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_reset(mut u)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
@@ -891,6 +964,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Pitcher(u) => pitcher_latency(u)
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
+        .Soften(u) => soften_latency(u)
         _ => 0
     }
 }
@@ -903,6 +977,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Limiter(u) => limiter_reduction(u)
         .Gate(u) => gate_reduction(u)
         .DeEsser(u) => de_esser_reduction(u)
+        .Soften(u) => soften_reduction(u)
         .DynamicEq(u) => u.reduction()
         .Multiband(u) => {
             // Upwards compression reports a negative reduction. Show only the largest cut.
@@ -913,8 +988,10 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Ducker(u) => ducker_reduction(u)
         .BusGlue(u) => bus_glue_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
+        .MakeRoom(u) => make_room_reduction(u)
         .Clipper(u) => clipper_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)
+        .VolumeShape(u) => volume_shape_reduction(u)
         _ => 0.0
     }
 }
