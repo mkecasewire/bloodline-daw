@@ -1,0 +1,362 @@
+/// Writes the container of an AAF file and the objects in it. The recordings are not part of it: the host puts them right behind
+/// the head, one after the other, so they never pass through the memory of the app.
+namespace aaf
+
+// Bytes of a sector, a multiple of which every recording takes.
+priv const PAGE: u64 = 4096
+// The sector behind this would have a meaning of its own, which not every program knows.
+priv const MOST_BYTES: u64 = 0x7FFF_0000
+
+priv const WEAK_LIST: u16 = 0x12
+priv const WEAK_SET: u16 = 0x1A
+
+@derive(Copy, Eq)
+priv enum OutKind { Storage, Stream, Recording }
+
+// A storage or a stream. `class` stands for the number of its class, see `class_id`.
+struct OutNode { above: u64, name: str, kind: OutKind, class: u16 = 0, data: Vec<u8> = [], rows: Vec<OutRow> = [], first: u32 = 0, size: u64 = 0 }
+
+struct OutRow { id: u16, kind: u16, data: Vec<u8> }
+
+// The objects that belong to another one, in a row, or by their keys if it is a set.
+struct OutList { above: u64, name: str, set: bool, count: u32 = 0, index: Vec<u8> = [] }
+
+struct Writer {
+    nodes: Vec<OutNode> = []
+    lists: Vec<OutList> = []
+    // The places of the definitions that others point at, each a way through the objects.
+    paths: Vec<Vec<u16>> = []
+}
+
+// A number that is written down as `id_at` reads it.
+priv fn id_bytes(x: (u64, u64)) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_u32_le((x.0 >> 32).to_u32())
+    v.push_u16_le(((x.0 >> 16) & 0xFFFF).to_u16())
+    v.push_u16_le((x.0 & 0xFFFF).to_u16())
+    v.push_u64_be(x.1)
+    v
+}
+
+// 0x01xx are the classes of a session, 0x02xx those that describe classes and types, and 0 is the outermost object.
+priv fn class_id(class: u16) -> (u64, u64) {
+    let c = class.to_u64()
+    if c == 0 { return (0xB3B398A5_1C90_11D4, 0x80530800_36210804) }
+    (if c >> 8 == 1 { 0x0D010101_0101_0000 | ((c & 255) << 8) } else { 0x0D010101_0000_0000 | (c << 16) }, 0x060E2B34_02060101)
+}
+
+// Text in two bytes a letter, with a zero at the end.
+priv fn out_wide(text: str) -> Vec<u8> {
+    let v: Vec<u8> = []
+    push_wide(mut v, text)
+    v
+}
+
+priv fn push_wide(mut v: Vec<u8>, text: str) {
+    for c in text.chars() {
+        let x: u32 = c
+        if x == 0 { continue }
+        if x >= 0x10000 {
+            v.push_u16_le((0xD800 + ((x - 0x10000) >> 10)).to_u16())
+            v.push_u16_le((0xDC00 + ((x - 0x10000) & 0x3FF)).to_u16())
+        } else { v.push_u16_le(x.to_u16()) }
+    }
+    v.push_u16_le(0)
+}
+
+priv fn out_hex(x: u64) -> str {
+    let hex: Vec<u8> = []
+    hex.push_hex(x, 0, .Lower)
+    std.text.from_utf8_lossy(hex)
+}
+
+// The name of a storage, which may have 31 letters with what a list appends.
+priv fn out_name(name: str, id: u16) -> str { "${name[0..std.num.min(name.len(), 16)]}-${out_hex(id.to_u64())}" }
+
+fn Writer.add(mut w: Writer, above: u64, name: str, kind: OutKind, class: u16) -> u64 {
+    w.nodes.push(OutNode { above, name: name.clone(), kind, class })
+    w.nodes.len() - 1
+}
+
+fn Writer.plain(mut w: Writer, at: u64, id: u16, move data: Vec<u8>) { w.nodes[at].rows.push(OutRow { id, kind: PLAIN, data }) }
+
+fn Writer.byte(mut w: Writer, at: u64, id: u16, x: u8) { w.plain(at, id, [x]) }
+
+fn Writer.short(mut w: Writer, at: u64, id: u16, x: u16) { let v: Vec<u8> = []; v.push_u16_le(x); w.plain(at, id, v) }
+
+fn Writer.word(mut w: Writer, at: u64, id: u16, x: u32) { let v: Vec<u8> = []; v.push_u32_le(x); w.plain(at, id, v) }
+
+fn Writer.long(mut w: Writer, at: u64, id: u16, x: u64) { let v: Vec<u8> = []; v.push_u64_le(x); w.plain(at, id, v) }
+
+fn Writer.words(mut w: Writer, at: u64, id: u16, text: str) { w.plain(at, id, out_wide(text)) }
+
+fn Writer.id(mut w: Writer, at: u64, id: u16, x: (u64, u64)) { w.plain(at, id, id_bytes(x)) }
+
+fn Writer.fraction(mut w: Writer, at: u64, id: u16, over: u32, under: u32) {
+    let v: Vec<u8> = []
+    v.push_u32_le(over)
+    v.push_u32_le(under)
+    w.plain(at, id, v)
+}
+
+// A fraction that says its own type first.
+fn Writer.value(mut w: Writer, at: u64, id: u16, over: u32, under: u32) {
+    let v: Vec<u8> = [0x4C]
+    v.push_bytes(id_bytes((0x03010100_0000_0000, 0x060E2B34_01040101)))
+    v.push_u32_le(over)
+    v.push_u32_le(under)
+    w.plain(at, id, v)
+}
+
+// The one object that a property holds.
+fn Writer.one(mut w: Writer, at: u64, id: u16, name: str, class: u16) -> u64 {
+    let whole = out_name(name, id)
+    w.nodes[at].rows.push(OutRow { id, kind: ONE, data: out_wide(whole) })
+    w.add(at, whole, .Storage, class)
+}
+
+// A list for `member`.
+fn Writer.list(mut w: Writer, at: u64, id: u16, name: str) -> u64 {
+    let whole = out_name(name, id)
+    w.nodes[at].rows.push(OutRow { id, kind: VECTOR, data: out_wide(whole) })
+    w.lists.push(OutList { above: at, name: whole, set: false })
+    w.lists.len() - 1
+}
+
+// A set for `keyed`, whose objects have a key of `size` bytes in their property `key`.
+fn Writer.set(mut w: Writer, at: u64, id: u16, name: str, key: u16, size: u8) -> u64 {
+    let whole = out_name(name, id)
+    w.nodes[at].rows.push(OutRow { id, kind: SET, data: out_wide(whole) })
+    let index: Vec<u8> = []
+    index.push_u16_le(key)
+    index.push(size)
+    w.lists.push(OutList { above: at, name: whole, set: true, index })
+    w.lists.len() - 1
+}
+
+fn Writer.member(mut w: Writer, list: u64, class: u16) -> u64 { w.keyed(list, class, []) }
+
+fn Writer.keyed(mut w: Writer, list: u64, class: u16, key: [u8]) -> u64 {
+    let n = w.lists[list].count
+    w.lists[list].count += 1
+    w.lists[list].index.push_u32_le(n)
+    if w.lists[list].set {
+        w.lists[list].index.push_u32_le(1)
+        w.lists[list].index.push_bytes(key)
+    }
+    let name = "${w.lists[list].name}{${out_hex(n.to_u64())}}"
+    let above = w.lists[list].above
+    w.add(above, name, .Storage, class)
+}
+
+priv fn Writer.way(mut w: Writer, path: [u16]) -> u16 {
+    for i in 0..w.paths.len() { if w.paths[i].view_of() == path { return i.to_u16() } }
+    w.paths.push(path.to_vec())
+    (w.paths.len() - 1).to_u16()
+}
+
+// Points at an object at the end of `path` whose property `by` is `key`.
+fn Writer.points_at(mut w: Writer, at: u64, id: u16, path: [u16], by: u16, key: [u8]) {
+    let v: Vec<u8> = []
+    v.push_u16_le(w.way(path))
+    v.push_u16_le(by)
+    v.push(key.len().to_u8())
+    v.push_bytes(key)
+    w.nodes[at].rows.push(OutRow { id, kind: WEAK, data: v })
+}
+
+// Points at several.
+fn Writer.points_at_all(mut w: Writer, at: u64, id: u16, name: str, set: bool, path: [u16], by: u16, keys: Vec<Vec<u8>>) {
+    let whole = out_name(name, id)
+    w.nodes[at].rows.push(OutRow { id, kind: if set { WEAK_SET } else { WEAK_LIST }, data: out_wide(whole) })
+    let v: Vec<u8> = []
+    v.push_u32_le(keys.len().to_u32())
+    v.push_u16_le(w.way(path))
+    v.push_u16_le(by)
+    v.push(16)
+    for k in keys { v.push_bytes(k) }
+    let n = w.add(at, "$whole index", .Stream, 0)
+    w.nodes[n].data = v
+}
+
+// A recording of `size` bytes that begins at a sector.
+fn Writer.recording(mut w: Writer, at: u64, id: u16, name: str, first: u32, size: u64) {
+    let whole = out_name(name, id)
+    let v: Vec<u8> = [0x55]
+    v.push_bytes(out_wide(whole))
+    w.nodes[at].rows.push(OutRow { id, kind: STREAM, data: v })
+    let n = w.add(at, whole, .Recording, 0)
+    w.nodes[n].first = first
+    w.nodes[n].size = size
+}
+
+// Turns the properties and lists into streams.
+priv fn Writer.settle(mut w: Writer) {
+    for i in 0..w.nodes.len() {
+        if w.nodes[i].kind != .Storage { continue }
+        let v: Vec<u8> = [0x4C, 0x20]
+        let rows = std.mem.replace(mut w.nodes[i].rows, [])
+        v.push_u16_le(rows.len().to_u16())
+        for r in rows { v.push_u16_le(r.id); v.push_u16_le(r.kind); v.push_u16_le(r.data.len().to_u16()) }
+        for r in rows { v.push_bytes(r.data) }
+        let n = w.add(i, "properties", .Stream, 0)
+        w.nodes[n].data = v
+    }
+    for l in std.mem.replace(mut w.lists, []) {
+        let v: Vec<u8> = []
+        v.push_u32_le(l.count)
+        v.push_u32_le(l.count)
+        v.push_u32_le(NONE)
+        v.push_bytes(l.index)
+        let n = w.add(l.above, "${l.name} index", .Stream, 0)
+        w.nodes[n].data = v
+    }
+    let v: Vec<u8> = [0x4C]
+    v.push_u16_le(w.paths.len().to_u16())
+    let count: u64 = 0
+    for p in w.paths { count += p.len() + 1 }
+    v.push_u32_le(count.to_u32())
+    for p in w.paths {
+        for id in p { v.push_u16_le(id) }
+        v.push_u16_le(0)
+    }
+    let n = w.add(0, "referenced properties", .Stream, 0)
+    w.nodes[n].data = v
+}
+
+priv fn out_pad(mut v: Vec<u8>, unit: u64, with: u8) {
+    let left = v.len() % unit
+    if left > 0 { let len = v.len() + unit - left; v.resize_u8(len, with) }
+}
+
+// Adds data in whole sectors and their chain; returns the first.
+priv fn out_chain(mut body: Vec<u8>, mut table: Vec<u32>, data: [u8], unit: u64, base: u64) -> u32 {
+    if data.is_empty() { return LAST }
+    let first = base + body.len() / unit
+    body.push_bytes(data)
+    out_pad(mut body, unit, 0)
+    let end = base + body.len() / unit
+    for n in first..end { table.push(if n + 1 == end { LAST } else { (n + 1).to_u32() }) }
+    first.to_u32()
+}
+
+// The order in which a storage keeps what is inside: short names first. All are in plain letters.
+priv fn out_order(a: str, b: str) -> std.Ordering { if a.len() != b.len() { a.len().cmp(b.len()) } else { std.text.upper(a).cmp(std.text.upper(b)) } }
+
+// The tree of a storage: for each node those before and after it.
+struct OutTree { left: Vec<u32>, right: Vec<u32>, black: Vec<bool> }
+
+// Makes a tree of `kids[from..to]`, which are in order; returns its top. After `rows` full rows the last one is red.
+priv fn OutTree.grow(mut t: OutTree, kids: [u64], from: u64, to: u64, rows: u64) -> u32 {
+    if from >= to { return NONE }
+    let middle = (from + to) / 2
+    let k = kids[middle]
+    t.black[k] = rows != 0
+    let below = if rows == 0 { 0 } else { rows - 1 }
+    t.left[k] = t.grow(kids, from, middle, below)
+    t.right[k] = t.grow(kids, middle + 1, to, below)
+    k.to_u32()
+}
+
+/// What the host puts around the recordings.
+pub struct Written { pub head: Vec<u8>, pub tail: Vec<u8> }
+
+// The file. `sizes` are the bytes of the recordings, which lie behind the head, each from a new sector on.
+fn Writer.finish(move w: Writer, sizes: [u64]) -> Written fails { Refused } {
+    w.settle()
+    let table: Vec<u32> = []
+    for size in sizes {
+        if size >= MOST_BYTES || table.len() * PAGE >= MOST_BYTES { fail too_large() }
+        let end = table.len() + (size + PAGE - 1) / PAGE
+        while table.len() < end { table.push(if table.len() + 1 == end { LAST } else { (table.len() + 1).to_u32() }) }
+    }
+    let base = table.len()
+    let (body, small, minis) = (Vec<u8>.new(), Vec<u8>.new(), Vec<u32>.new())
+    for n in mut w.nodes {
+        if n.kind != .Stream { continue }
+        let data = std.mem.replace(mut n.data, [])
+        n.size = data.len()
+        n.first = if data.len() < SMALL { out_chain(mut small, mut minis, data, MINI, 0) } else { out_chain(mut body, mut table, data, PAGE, base) }
+    }
+    // What lies in each storage, as a tree by name.
+    let count = w.nodes.len()
+    let inside: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for i in 1..count { inside[w.nodes[i].above].push(i) }
+    let tree = OutTree { left: Vec.filled(count, NONE), right: Vec.filled(count, NONE), black: Vec.filled(count, true) }
+    let child = Vec.filled(count, NONE)
+    for i in 0..count {
+        if inside[i].is_empty() { continue }
+        let nodes: view Vec<OutNode> = w.nodes
+        inside[i].sort_by { a, b => out_order(nodes[a].name, nodes[b].name) }
+        // Full rows are black, so that every way down has the same number of them.
+        let rows: u64 = 0
+        while (1u64 << (rows + 1).to_u32()) - 1 <= inside[i].len() { rows += 1 }
+        child[i] = tree.grow(inside[i], 0, inside[i].len(), rows)
+    }
+    let first_small = out_chain(mut body, mut table, small, PAGE, base)
+    let entries: Vec<u8> = []
+    for i in 0..count {
+        let n: view OutNode = w.nodes[i]
+        let start = entries.len()
+        let name = if i == 0 { "Root Entry" } else { n.name.clone() }
+        push_wide(mut entries, name)
+        entries.resize_u8(start + 64, 0)
+        entries.push_u16_le((name.len() * 2 + 2).to_u16())
+        entries.push(if i == 0 { 5 } else if n.kind == .Storage { 1 } else { 2 })
+        entries.push(if tree.black[i] { 1 } else { 0 })
+        entries.push_u32_le(tree.left[i])
+        entries.push_u32_le(tree.right[i])
+        entries.push_u32_le(child[i])
+        if n.kind == .Storage { entries.push_bytes(id_bytes(class_id(n.class))) }
+        entries.resize_u8(start + 116, 0)
+        entries.push_u32_le(if i == 0 { first_small } else if n.kind == .Storage { 0 } else { n.first })
+        entries.push_u64_le(if i == 0 { small.len() } else { n.size })
+    }
+    // An entry that is not used has no neighbours.
+    while entries.len() % PAGE != 0 {
+        let start = entries.len()
+        entries.resize_u8(start + 68, 0)
+        entries.resize_u8(start + 80, 255)
+        entries.resize_u8(start + ENTRY, 0)
+    }
+    let directory = out_chain(mut body, mut table, entries, PAGE, base)
+    let list: Vec<u8> = []
+    for n in minis { list.push_u32_le(n) }
+    out_pad(mut list, PAGE, 255)
+    let first_mini = out_chain(mut body, mut table, list, PAGE, base)
+    // The table also has room for its own sectors and for the list of those.
+    let per = PAGE / 4
+    let used = table.len()
+    let (tables, more) = (1u64, 0u64)
+    while used + tables + more > tables * per {
+        tables += 1
+        more = if tables > 109 { (tables - 109 + per - 2) / (per - 1) } else { 0 }
+    }
+    if (used + tables + more + 1) * PAGE > MOST_BYTES { fail too_large() }
+    for _n in 0..tables { table.push(0xFFFF_FFFD) }
+    for _n in 0..more { table.push(0xFFFF_FFFC) }
+    while table.len() < tables * per { table.push(NONE) }
+    for n in table { body.push_u32_le(n) }
+    for k in 0..more {
+        for i in 0..per - 1 { let at = 109 + k * (per - 1) + i; body.push_u32_le(if at < tables { (used + at).to_u32() } else { NONE }) }
+        body.push_u32_le(if k + 1 == more { LAST } else { (used + tables + k + 1).to_u32() })
+    }
+    let head: Vec<u8> = []
+    head.push_u64_le(0xE11A_B1A1_E011_CFD0)
+    head.push_bytes(id_bytes((0x0D010201_0200_0000, 0x060E2B34_03020101)))
+    for x in [62u16, 4, 0xFFFE, 12, 6, 0, 0, 0] { head.push_u16_le(x) }
+    head.push_u32_le((entries.len() / PAGE).to_u32())
+    head.push_u32_le(tables.to_u32())
+    head.push_u32_le(directory)
+    head.push_u32_le(0)
+    head.push_u32_le(SMALL.to_u32())
+    head.push_u32_le(first_mini)
+    head.push_u32_le((list.len() / PAGE).to_u32())
+    head.push_u32_le(if more == 0 { LAST } else { (used + tables).to_u32() })
+    head.push_u32_le(more.to_u32())
+    for i in 0..109u64 { head.push_u32_le(if i < tables { (used + i).to_u32() } else { NONE }) }
+    head.resize_u8(PAGE, 0)
+    Written { head, tail: body }
+}
+
+priv fn too_large() -> Refused { refuse("The recordings need more than 2 GB, and an AAF file cannot hold more. Leave tracks out or export a part of the song.") }

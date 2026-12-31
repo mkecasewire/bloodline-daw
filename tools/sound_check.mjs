@@ -156,6 +156,15 @@ const songs = [
       lanes: [{ target: 930, param: 10, points: [{ beat: 0, value: 0 }, { beat: 1, value: 0 }, { beat: 1, value: 100 }] }] },
     { gain: 0 },
   ] },
+  // Resonators, a filter and two sung voices that the notes of the first track and the chords of the song play.
+  { name: 'Effects played by notes', live: true, notes: [
+    { id: 900, notes: [[0.31, 0.4, 57, 0.9, 0], [0.31, 0.4, 64, 0.5, 0], [0.93, 0.3, 60, 0.7, 0]].flat() },
+  ], project: { next_id: 1000, chords: [{ beat: 0, length: 0.7, root: 9, kind: 1, bass: 9 }, { beat: 0.7, length: 0.4, root: 5, kind: 0, bass: 5 }] },
+  tracks: [{ clips: [{ sample: 900, dur: 4, tempo: 60 }] }, ...[
+    [27, [0, 1, 48, 0, 0.5, 50, 20, 100, ...[48, 55, 60, 64, 67, 72].flatMap((key) => [key, 0, 100, 0])], 1000, { chords: false, keeps: true }],
+    [22, [0, 1, 300, 60, 0, 0, 1, 0, 0, 100, 3, 9, 0, 0, 10, 150], 0, { chords: true, keeps: false }],
+    [25, [-12, 100, 7, 80, 0, 2, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 70], 1000, undefined],
+  ].map(([kind, params, key, played], i) => ({ gain: 0.4, effects: [{ id: 910 + i, kind, on: true, params, key, played }] }))] },
   // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
   { name: 'Winds and brass', seconds: 2, notes: [
     { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },

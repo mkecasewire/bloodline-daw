@@ -13,6 +13,8 @@ const MAX_DEPTH = 60
 // Names in one message to the app, and how often one goes there.
 const NEWS_NAMES = 5000
 const NEWS_MS = 150
+// How long a search for similar sounds waits for the folders.
+const LOOK_MS = 500
 // Longer recordings are heard at their own tempo, because changing it takes too long.
 const LONGEST_LOOP_S = 60
 const MOST_BEATS = 256
@@ -156,9 +158,15 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     tell()
   }
 
-  async function show(root, listing) {
+  // Its files get new numbers.
+  function empty(root) {
     if (root.places.length) out.again.push(root.id)
     root.places = []
+    root.from = files.length
+  }
+
+  async function show(root, listing) {
+    empty(root)
     root.listing = listing
     for (const folder of listing) await add(root, folder)
   }
@@ -178,8 +186,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     let count = 0
     try {
       if (!before) {
-        if (root.places.length) out.again.push(root.id)
-        root.places = []
+        empty(root)
         root.listing = listing
       }
       for await (const folder of readFolders(top)) {
@@ -405,6 +412,24 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       if (root.kind === 'companion') await companion()?.forgetFolder?.(root.key).catch(() => {})
     },
     keepMarks: () => storage.put('marks', app.marks()).catch((error) => report(`Your stars could not be kept: ${error.message}.`)),
+    /** The audio files in the list, for `similar.js`: `ready` if one can be read now, and `turn` changes when its folder is read again.
+     * Those of the companion app come whole, so asking for one only to see whether it has changed is `costly`. */
+    async files() {
+      await start()
+      // Until it is known which folders the browser lets us read. Reading the names again can take longer, and is not needed.
+      await Promise.race([Promise.all(roots.map((root) => root.looked)), new Promise((resolve) => setTimeout(resolve, LOOK_MS))])
+      // The app must know them all before it hears of one.
+      if (timer) send()
+      const all = []
+      for (let number = 0; number < files.length; number++) {
+        const [root, folder, name] = files[number]
+        if (number < root.from || !roots.includes(root) || !AUDIO_NAME.test(name)) continue
+        const costly = root.kind === 'companion'
+        all.push({ number, key: `${costly ? `${root.key}:` : ''}${root.name}/${folder}${name}`, ready: root.state === STATE.ready || root.state === STATE.reading, costly, turn: root.turn })
+      }
+      return all
+    },
+    file: (number) => fileOf(files[number]),
     /** The companion app is there now. */
     async connected() {
       if (!started) return
