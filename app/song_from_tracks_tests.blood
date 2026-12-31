@@ -106,6 +106,60 @@ test "files begin where they say that they were recorded, and sides stay apart o
     assert [c.start for c in p.clips] == [0.0, 8.0, 0.0, 0.0]
 }
 
+test "ticks while the host listens do not change what it was asked, and the window opens the song after it" {
+    let r = Rig.empty()
+    assert r.m.take_song_files(song_folder(mut r, ["Kick", "Bass", "Keys", "Zither"]))
+    r.m.on_song_files(.Open)
+    let asked = r.m.song_files_job()
+    r.redraw()
+    r.click_on(0, "Keys")
+    r.m.on_song_files(.Kind { at: 0 })
+    assert !asked.is_empty() && r.m.song_files_job() == asked && r.m.end_song_files_job([], heard_song_files())
+    r.redraw()
+    r.click_on(0, "Open as a song")
+    assert r.m.menu is .None && track_outline(r) == ["+Bass", "-Kick", "-Bass", "Zither"] && r.m.song.project().clips[0].start == 2.5
+}
+
+test "without the file that begins first, the host listens again, as the beats count from there" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, ["Kick", "Bass", "Keys"])
+    for i in 0..3 { r.m.recorded.at.insert(files[i].id, if i == 0 { 10.0 } else { 10.3 }) }
+    assert r.m.take_song_files(files.clone())
+    r.m.on_song_files(.Open)
+    assert r.m.end_song_files_job([], heard_song_files()) && r.m.song_files_job().is_empty()
+    r.redraw()
+    r.click_on(0, "Kick")
+    let again = r.m.song_files_job()
+    assert again.contains("\"all\":[{\"id\":${files[1].id},\"at\":0")
+    r.m.on_song_files(.Tick { at: 1 })
+    assert r.m.song_files_job() == again && r.m.end_song_files_job([], heard_song_files())
+}
+
+priv fn song_file_place(r: Rig, name: str) -> u64 { r.m.song_files.rows.view_of().find_index({ x => x.name == name }) ?? 99 }
+
+// The rows by name, with what the test chose.
+priv fn song_file_marks(r: Rig) -> Vec<str> { ["${x.name}${if x.on { "" } else { " off" }}${if x.kind == .Some(.Bass) { " bass" } else { "" }}" for x in r.m.song_files.rows] }
+
+test "joining and parting left and right keeps every tick and kind" {
+    let r = Rig.empty()
+    let files = song_folder(mut r, ["Kick", "Zither", "Choir L", "Choir R"])
+    // The same sound twice is two rows.
+    files.push(SongFile { id: files[0].id, name: "Kick copy" })
+    assert r.m.take_song_files(files)
+    r.m.on_song_files(.Open)
+    let _ = r.m.end_song_files_job([], [])
+    r.m.on_song_files(.Tick { at: song_file_place(r, "Kick") })
+    r.m.on_song_files(.Tick { at: song_file_place(r, "Kick copy") })
+    while r.m.song_files.rows[song_file_place(r, "Zither")].kind != .Some(.Bass) { r.m.on_song_files(.Kind { at: song_file_place(r, "Zither") }) }
+    r.m.on_song_files(.Set { what: .Join })
+    assert song_file_marks(r) == ["Kick off", "Kick copy", "Choir L", "Choir R", "Zither bass"]
+    r.m.on_song_files(.Tick { at: song_file_place(r, "Choir L") })
+    r.m.on_song_files(.Set { what: .Join })
+    assert song_file_marks(r) == ["Kick off", "Kick copy", "Choir", "Zither bass"]
+    r.m.on_song_files(.Set { what: .Join })
+    assert song_file_marks(r) == ["Kick off", "Kick copy", "Choir L off", "Choir R", "Zither bass"]
+}
+
 test "only several long files of about one length are offered as a song" {
     let r = Rig.empty()
     let loops: Vec<SongFile> = []
