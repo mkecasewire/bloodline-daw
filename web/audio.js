@@ -8,6 +8,8 @@ import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Samples read and decoded at the same time, as many as there are workers for it.
 const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
+// `session.FIRST_RENDER`: from here on, samples are the sounds of plugin tracks.
+const FIRST_RENDER = 2 ** 30
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -462,7 +464,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       queueMicrotask(() => onCells(cells))
     }
     used = new Set(places.keys())
-    const soon = uploads.want(places, (error) => report(`An audio file could not be loaded: ${error.message}`))
+    const soon = uploads.want(places, (error, id) => {
+      // The sound of a plugin track was made anew before this one was read. A plan with the new one follows.
+      if (error.missing && id >= FIRST_RENDER) return
+      report(`An audio file could not be loaded: ${error.message}`)
+    })
     if (uploads.arriving().length) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
