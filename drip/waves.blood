@@ -517,7 +517,7 @@ fn render_waves(mut v: Voice, w: Waves, t: Tables, b: Block, semis: f32, step: f
         if s.strikes == 0u32 {
             if s.wait < 0.0 { s.wait = layer.late.to_f64() }
             if s.wait > 0.0 {
-                s.wait = std.f64.max(s.wait - b.dt.to_f64(), 0.0)
+                s.wait = std.f32.max(s.wait.to_f32() - b.dt, 0.0).to_f64()
                 v.waves.strands[i] = s
                 if v.held == 1 { coming = true }
                 continue
