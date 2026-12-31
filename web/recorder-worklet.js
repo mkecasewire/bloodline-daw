@@ -134,6 +134,11 @@ class Recorder extends AudioWorkletProcessor {
       take.begun = true
       this.port.postMessage({ type: 'begin', id: take.id, at: currentFrame + from })
     }
+    const missFrom = this.lost ? Math.max(from, this.lost[0] - currentFrame) : end
+    const missTo = this.lost ? Math.min(end, this.lost[1] - currentFrame) : end
+    if (take.device && missFrom < missTo) {
+      this.port.postMessage({ type: 'gap', id: take.id, at: currentFrame + missFrom, frames: missTo - missFrom })
+    }
     // Without a device nothing can be missing: a song that is not there is silent.
     while ((input.length || !take.device) && from < end) {
       const frame = currentFrame + from
@@ -148,8 +153,12 @@ class Recorder extends AudioWorkletProcessor {
       take.parts.forEach((part, i) => {
         const channel = take.use[i]
         const data = channel < SONG ? input[channel] : song[channel - SONG]
-        if (data) for (let k = 0; k < count; k++) part[take.filled + k] = data[from + k]
-        else part.fill(0, take.filled, take.filled + count)
+        if (data) {
+          for (let k = 0; k < count; k++) {
+            const at = from + k
+            part[take.filled + k] = channel < SONG && at >= missFrom && at < missTo ? 0 : data[at]
+          }
+        } else part.fill(0, take.filled, take.filled + count)
       })
       take.filled += count
       from += count

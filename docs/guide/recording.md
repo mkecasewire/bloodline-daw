@@ -48,7 +48,8 @@ Bloodline can record up to 32 inputs together. Use **Hear yourself** with headph
 
 The driver reports both input and output delay. Bloodline includes the extra time set aside for the sound to travel
 to the companion and back, so you can skip **Measure delay**. You can still move a clip by hand. Your browser
-input keeps its own measurement. If the driver reports a late block, check the marked area in the recording.
+input keeps its own measurement. If the computer stood still for so long that inputs were lost, the recording has
+silence there and a mark on exactly that place. What follows is in time. With an older companion, check the marked area.
 
 ASIO is a trademark of Steinberg Media Technologies GmbH.
 

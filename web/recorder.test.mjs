@@ -1330,7 +1330,7 @@ function driverDesk(t, buffer, listening = true) {
   const source = madeUpDriver((data) => {
     if (typeof data === 'string') answer = JSON.parse(data)
     else block = data
-  }, { pace: 0, listening })
+  }, { pace: 0, listening, old: true })
   t.after(source.stop)
   source.message('1 drivers')
   source.message('2 driver open ' + answer.drivers[0].id)
@@ -1402,7 +1402,7 @@ test('driver inputs require permission in the companion, without a fallback to t
   assert.equal(nodes.length, 0)
 })
 
-test('driver inputs can be heard through a limiter while the dry loop and late blocks are kept', async (t) => {
+test('driver inputs can be heard through a limiter while the dry loop is kept, with a mark near the late block of an older companion', async (t) => {
   const { device, info, run, delay } = driverDesk(t, 128)
   await device.open()
   const song = player(songOf(0, true), noise)

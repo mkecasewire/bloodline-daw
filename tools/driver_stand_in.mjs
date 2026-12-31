@@ -47,21 +47,30 @@ function unpacker(onMessage, onEnd) {
 /**
  * Answers the words of one page and plays the part of the driver. `send(text or bytes)` goes to the page. `onOutput(at, channels)` sees what is heard,
  * `at` counted in frames of the output, `pace` is 0 for as fast as the page answers and 1 for real time.
+ * `losses` has gaps in the inputs as `[at, frames]`, in whole messages, and `input(at, channel)` takes the place of the cable. With `old` it is a companion that
+ * says only how many answers were late.
  */
-export function madeUpDriver(send, { pace = 1, listening = true, onOutput = () => {} } = {}) {
+export function madeUpDriver(send, { pace = 1, listening = true, onOutput = () => {}, losses = [], input: heard, old = false } = {}) {
   let run = null
   const answer = (re, more = {}) => send(JSON.stringify({ re: Number(re), ...more }))
 
   /** The next part of the inputs: what was heard `IN_DELAY + OUT_DELAY` frames ago. */
   function ask() {
-    const { step, inputs, at } = run
+    const { step, inputs } = run
+    const lost = losses.find(([at]) => at === run.at)
+    if (lost) {
+      send(JSON.stringify({ event: 'driver', at: lost[0], lost: lost[1] }))
+      run.at += lost[1]
+      run.answered = run.at
+    }
+    const { at } = run
     const data = Buffer.alloc(HEAD + inputs.length * step * 4)
     data.writeUInt32LE(FROM_DRIVER, 0)
     data.writeUInt32LE(step, 12)
     data.writeDoubleLE(at, 16)
     data.writeUInt32LE(inputs.length, 40)
     inputs.forEach((input, c) => {
-      for (let i = 0; i < step; i++) data.writeFloatLE(run.heard.get(at + i - IN_DELAY - OUT_DELAY)?.[input % 2] ?? 0, HEAD + (c * step + i) * 4)
+      for (let i = 0; i < step; i++) data.writeFloatLE(heard ? heard(at + i, input) : run.heard.get(at + i - IN_DELAY - OUT_DELAY)?.[input % 2] ?? 0, HEAD + (c * step + i) * 4)
     })
     for (let i = 0; i < step; i++) run.heard.delete(at + i - IN_DELAY - OUT_DELAY)
     run.at += step
@@ -108,7 +117,7 @@ export function madeUpDriver(send, { pace = 1, listening = true, onOutput = () =
       const step = buffer * Math.ceil(LEAST / buffer)
       run = { rate, step, margin, inputs: listening ? channels(more[3]) : [], outputs: channels(more[4]), at: 0, answered: 0, late: 0,
         heard: new Map(), from: performance.now() }
-      answer(re, { rate, buffer, in: IN_DELAY, out: OUT_DELAY })
+      answer(re, { rate, buffer, in: IN_DELAY, out: OUT_DELAY, ...(old ? {} : { gaps: true }) })
       return turn(run)
     }
     if (verb === 'margin' && run) run.margin = Number(more[0])
