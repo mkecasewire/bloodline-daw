@@ -193,3 +193,14 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
         }
     }
 }
+
+// Cuts a long sentence between words, before a line has more than so many letters.
+priv fn wrap_said(mut lines: Vec<str>, text: str, most: u64) {
+    let line = ""
+    for word in text.split(" ") {
+        if !line.is_empty() && line.len() + word.len() >= most { lines.push(std.mem.replace(mut line, "    ")) }
+        else if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    lines.push(line)
+}
