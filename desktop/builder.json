@@ -1,7 +1,9 @@
 {
   "appId": "io.github.mkecasewire.bloodline",
   "directories": { "output": "../out/desktop", "buildResources": "../out/wizard" },
-  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json"],
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/x64/dxcompiler.dll"],
+  "asarUnpack": ["node_modules/onnxruntime-node/bin/napi-v6/**"],
+  "afterPack": "./licences.mjs",
   "extraResources": [
     {
       "from": "../dist",
@@ -12,6 +14,11 @@
       "from": "../out/companion/Release",
       "to": "companion",
       "filter": ["BloodlineCompanion.exe"]
+    },
+    {
+      "from": "../out/vcruntime",
+      "to": "app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/win32/x64",
+      "filter": ["*.dll"]
     }
   ],
   "electronFuses": {

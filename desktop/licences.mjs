@@ -8,6 +8,22 @@ const project = fileURLToPath(new URL('../', import.meta.url))
 // These name the MIT licence in package.json and have no text of it, neither in the package nor in their repository.
 const WITHOUT_TEXT = ['lazy-val']
 
+const NOTICES = fileURLToPath(new URL('notices/', import.meta.url))
+// The model is fetched later, but its makers belong in the list from the beginning.
+const MODEL = [
+  ['Stem Fission by Meta', 'stem-fission.txt'],
+  ['PupuM2D, the audio encoder of Stem Fission', 'pupum2d.txt'],
+]
+// ONNX Runtime comes without the text of its licence. DirectML is a part of it on Windows only.
+const RUNTIME = [
+  ['ONNX Runtime', 'onnxruntime.txt'],
+  ['ONNX Runtime · work of others', 'onnxruntime-others.txt'],
+]
+const DIRECTML = [
+  ['DirectML', 'directml.txt'],
+  ['DirectML · work of others', 'directml-others.txt'],
+]
+
 /** On a Mac everything lies within Bloodline.app, also the notices of Electron. */
 function resourcesOf(out) {
   const mac = readdirSync(out).find(name => name.endsWith('.app'))
@@ -35,6 +51,7 @@ export function licences(out, packages, root = project) {
   add('Drip', join(site, 'drip/LICENSE.txt'))
   add('Drip notices', join(site, 'drip/NOTICE.txt'))
   add('Apache 2.0', join(site, 'drip/LICENSE-Apache-2.0.txt'))
+  for (const [name, file] of MODEL) add(name, join(NOTICES, file))
 
   if (['BloodlineCompanion', 'BloodlineCompanion.exe', 'Bloodline Companion.app'].some(file => existsSync(join(resources, 'companion', file)))) {
     const companion = join(root, 'companion')
@@ -50,6 +67,14 @@ export function licences(out, packages, root = project) {
     if (!notices.length && WITHOUT_TEXT.includes(name) && license === 'MIT') {
       const words = readFileSync(join(root, 'LICENSE'), 'utf8')
       add(name + ' ' + version, 'mit.txt', `${name} ${version} by ${author}. Its package.json names the MIT licence:\n\n${words.slice(words.indexOf('Permission is hereby granted'))}`)
+      continue
+    }
+    if (!notices.length && name.startsWith('onnxruntime-') && license === 'MIT') {
+      // Its two packages share one notice.
+      if (name === 'onnxruntime-node') {
+        const windows = packages.files.some(file => file.startsWith(dir) && file.endsWith('/DirectML.dll'))
+        for (const [title, file] of windows ? [...RUNTIME, ...DIRECTML] : RUNTIME) add(title, join(NOTICES, file))
+      }
       continue
     }
     if (!notices.length) throw Error('Missing licence for ' + name)
