@@ -15,6 +15,8 @@ pub struct Command {
     pub lanes: bool = false
     /// It works on the chosen track, whose row comes into view.
     pub track: bool = false
+    /// Others that people type for it. The search finds it by how they begin.
+    pub words: str = ""
 }
 
 /// All shortcuts that the table gives a command, the one that people read first.
@@ -38,7 +40,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, AudioClips, Recording, N
 pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
-pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "" }
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
 
 /// The state of the search. What was used stays while the window is open, the last first.
 pub struct Finder {
@@ -70,7 +72,7 @@ priv const FIND_ROWS: u64 = 12
 priv const FIND_SOUNDS: u64 = 8
 priv const SIDE_W: f64 = 220.0
 priv const USED_KEPT: u64 = 20
-priv const LOOSE_QUESTION: u64 = USED_KEPT + 5
+priv const LOOSE_QUESTION: u64 = USED_KEPT + 6
 
 /// The table. A new command is one line in it; a test names the menu entries that are missing here.
 pub fn commands(m: Model) -> Vec<Command> { commands_on(m, chosen_track(m) ?? 0) }
@@ -523,6 +525,17 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Edit audio: Make mono", msg: .EditSound { edit: .Mono }, needs: .Audio, lanes: true },
         Command { name: "Edit audio: Swap left and right", msg: .EditSound { edit: .Swap }, needs: .Audio, lanes: true },
         Command { name: "Edit audio: Remove offset", msg: .EditSound { edit: .Offset }, needs: .Audio, lanes: true },
+        // Behind those for clips, which a search for one word finds first.
+        Command { name: "Launcher: Add a fill to the cell…", msg: .Fill { msg: .OpenCell }, needs: .Launcher },
+        Command { name: "Launcher: Quantise the notes of the cell", msg: .CellRoll { msg: .Quantise }, needs: .Launcher },
+        Command { name: "Launcher: Vary the notes of the cell a little", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 8 } } }, needs: .Launcher },
+        Command { name: "Launcher: Strum the notes of the cell", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 9 } } }, needs: .Launcher },
+        Command { name: "Launcher: Make chords of the notes of the cell", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 11 } } }, needs: .Launcher },
+        Command { name: "Launcher: Notes of the cell an octave up", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 0 } } }, needs: .Launcher },
+        Command { name: "Launcher: Notes of the cell an octave down", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 1 } } }, needs: .Launcher },
+        Command { name: "Launcher: Reverse the notes of the cell", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 7 } } }, needs: .Launcher },
+        Command { name: "Launcher: Notes of the cell twice as fast", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 4 } } }, needs: .Launcher },
+        Command { name: "Launcher: Notes of the cell twice as slow", msg: .CellRoll { msg: .Change { msg: .Pick { ix: 5 } } }, needs: .Launcher },
         Command { name: "Fit the clips to the key of the song", msg: .Builtin { msg: .Fit { msg: .Clips { fit: true } } }, needs: .Clips, lanes: true },
         Command { name: "Give the clips their own key back", msg: .Builtin { msg: .Fit { msg: .Clips { fit: false } } }, needs: .Clips, lanes: true },
         Command { name: "Correct pitch…", msg: .Tune { edit: .Open }, needs: .Audio, lanes: true },
@@ -671,13 +684,13 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
     for kind in catalog.EFFECTS {
-        all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true })
+        all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true, words: catalog.search_words(kind) })
     }
     for kind in catalog.NOTE_EFFECTS {
-        all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true })
+        all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true, words: catalog.search_words(kind) })
     }
     for kind in offered_instruments() {
-        all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
+        all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true, words: catalog.search_words(kind) })
     }
     for index in 0..patterns.HAND_BEATS.len() {
         let b: view patterns.HandBeat = patterns.HAND_BEATS[index]
@@ -688,7 +701,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
             all.push(Command { name: "Use drum kit: ${p.name}", msg: .Find { msg: .UseKit { index } }, needs: .Plain, track: true })
         }
     }
-    all.push(Command { name: "Use instrument: Hardware synth", msg: .Find { msg: .UseInstrument { kind: catalog.HARDWARE } }, needs: .Plain, track: true })
+    all.push(Command { name: "Use instrument: Hardware synth", msg: .Find { msg: .UseInstrument { kind: catalog.HARDWARE } }, needs: .Plain, track: true, words: catalog.search_words(catalog.HARDWARE) })
     for colour in 0..12 {
         all.push(Command { name: "Track colour ${colour + 1}", msg: .Colour { id, colour: colour.to_u32() }, needs: .Track, track: true })
     }
@@ -708,7 +721,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Selected => (some, "Select clips or drag across audio first.")
         .Chosen => (some || m.has_chords() || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
         .Clip => (m.picked.len() == 1, "Select one clip first.")
-        .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), if m.sole_clip().is_some() && m.picked.len() > 1 { "Hold Alt and click one clip first: this changes one alone." } else { "Select one audio clip first." })
+        .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), if m.sole_clip().is_some() && m.picked.len() > 1 { "Hold Alt and click one clip first: this changes one alone." } else if m.picks_pieces() { "Choose Edit › Bounce in place first: it makes one recording of these pieces." } else { "Select one audio clip first." })
         .AudioClips => (!picked_audio_clips(m).is_empty(), "Select audio clips first.")
         .Recording => (m.picks_recording(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
@@ -736,6 +749,12 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Sender => (kind.is_some() && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN && t.id != id }), "Select a track first, and add a return.")
     }
     if met { "" } else { why }
+}
+
+/// Whether several recordings of one track are selected, such as the parts of the best take.
+priv fn Model.picks_pieces(m: Model) -> bool {
+    let tracks = [c.track for c in m.song.project().clips if m.is_picked(c.id) && m.song.sample(c.sample).is_some()]
+    tracks.len() > 1 && tracks.len() == m.picked.len() && tracks.view_of().all({ t => t == tracks[0] })
 }
 
 /// Handles a message of the search.
@@ -890,8 +909,9 @@ pub fn Model.show_track(mut m: Model, id: u32) {
 }
 
 /// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
-/// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, and the rest, each in
-/// the order of the table and the project. Sounds stand below these, and other questions of the guide come last.
+/// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, the rest, and effects
+/// and instruments that people also call so, each in the order of the table and the project. Sounds stand below these, and other
+/// questions of the guide come last.
 pub fn Model.look_up(mut m: Model) {
     let raw = m.find.field.value.trim()
     let text = std.text.lower(raw)
@@ -903,12 +923,15 @@ pub fn Model.look_up(mut m: Model) {
     for f in move findable(m) {
         let name = std.text.lower(f.name)
         let whole = "$name ${std.text.lower(f.side)}"
-        if !words.all({ w => whole.contains(w) }) { continue }
+        let named = words.all({ w => whole.contains(w) })
+        let also = " ${f.words}"
+        if !named && !words.all({ w => whole.contains(w) || also.contains(" $w") }) { continue }
         let rank = if name == text { 0 }
             else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
             else if whole.starts_with(text) { USED_KEPT + 1 }
             else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 3 }
-            else { USED_KEPT + 4 }
+            else if named { USED_KEPT + 4 }
+            else { USED_KEPT + 5 }
         ranked.push((rank, move f))
     }
     for (at, named) in find_questions(raw) {
@@ -939,7 +962,7 @@ priv fn findable(m: Model) -> Vec<Found> {
         let why = missing(m, c.needs)
         let keys = m.keys_of(c)
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" } })
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" } })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }

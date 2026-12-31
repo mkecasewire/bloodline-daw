@@ -518,8 +518,8 @@ each other. A track without a clip there stays as it is. Volume, pan and effects
 To change one clip alone, hold **Alt** while you press it. The same entry takes the tracks apart again.
 
 To tighten the playing, choose **Tracks together › Find hits here** on the tracks that show the hits best, such as the kick and
-the snare. Then select a clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the
-same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
+the snare. Then choose **Tracks together › Put hits on the grid** in the menu of one of them or of their group. To do it to one clip, or
+only half way, select the clip, press **Ctrl+K** and choose **Put hits on the grid 50%** or **100%**. All tracks are cut at the same moments and moved by the same amount. Nothing is stretched, because that would change each recording in its own way. A
 short gap is filled with the sound from just before the next hit. **Beats… › Straighten** works the same way for a whole take.
 The recordings need to be near the tempo of the song: otherwise choose **Use this tempo** first.
 

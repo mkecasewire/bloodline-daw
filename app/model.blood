@@ -529,7 +529,7 @@ pub enum Msg {
     Explain { msg: ExplainMsg }
     /// Opens the preferences at a page.
     Preferences { page: Page }
-    /// For MIDI clock sync; see `on_sync`.
+    /// For MIDI clock and timecode; see `on_sync`.
     Sync { msg: SyncMsg }
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
@@ -574,6 +574,8 @@ pub enum Msg {
     Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// The same for the notes of the cell under the launcher's cursor, which it opens first.
+    CellRoll { msg: RollMsg }
     /// For step-by-step note entry; see `on_step_notes`.
     StepNotes { msg: StepNoteMsg }
     /// For a drum clip shown as steps; see `on_step_grid`.

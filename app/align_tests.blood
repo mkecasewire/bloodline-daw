@@ -118,3 +118,14 @@ test "Line up says that a clip would begin before the song, and moves the song b
     assert align_clip_start(r, clips[0]) == 4.0 && (align_clip_start(r, clips[2]) - 3.0).abs() < 1e-9 && align_clip_start(r, clips[1]) == 12.0
     assert r.m.song.undo() && r.m.song.project() == before
 }
+
+test "a long answer of Line up is cut into lines between words" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    r.m.picked = [ids[0], ids[1]]
+    on_align(mut r.m, .Start)
+    assert align_apply(mut r.m, [ids[1]], [1], [0.5], [0.9], [1])
+    let lines: Vec<str> = []
+    wrap_said(mut lines, r.m.aligning.note, NOTE_LETTERS)
+    assert lines.len() == 2 && lines.view_of().all({ x => x.len() <= NOTE_LETTERS })
+}
