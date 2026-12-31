@@ -48,6 +48,7 @@ pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     m.stale = true
     if m.follow_take(at, playing) { return }
+    if !playing && m.clashes.listening.is_some() { m.quiet_clash(); return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
     } else {
@@ -66,6 +67,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_drag(passed)
     m.scroll_notes(passed)
     m.list_files()
+    m.sync_sample_view()
     m.place_builtins()
     m.list_grid()
     m.sync_notes()
@@ -78,6 +80,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_tracks()
     m.check_hint()
     m.check_tour()
+    if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()
