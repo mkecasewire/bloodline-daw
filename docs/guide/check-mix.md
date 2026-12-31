@@ -72,7 +72,7 @@ You can also try **EQ cut**,
 
 ## Compare with a finished song
 
-Choose **Finish and share › Reference songs…** in the project menu. Use **Add songs…** to keep up to
+Choose **Finish and share › Reference songs…** in the project menu. Drop a song on the open panel or use **Add songs…** to keep up to
 eight audio files in this browser. Choose one and press **Play** to let Bloodline measure your mix.
 Press **Q** to switch between the mix and the reference at the loudness of the mix heard so far.
 The key works with the panel closed too. Turn on **Switch on bar** to wait for the next bar.
@@ -96,7 +96,8 @@ It is never stored or added to the project. Choose an **Amount** and press **Sta
 and the suggested settings for an equaliser, a [compressor](words.md#compressor) and a [limiter](words.md#limiter).
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.
-Click **Add to Main** to place the three [effects](words.md#effect) at the end of **Main** as one undo step.
+Click **Add to Main** to place the three [effects](words.md#effect) at the end of **Main** as one undo step. They also set the level, so the
+volume of **Main** goes to 0 dB, or lower if your mix was louder than the goal. If automation moves it, it stays as it is.
 You can adjust them afterwards like any other effects. Running **Match a song…** again and
 clicking **Add to Main** replaces only the three effects it added before, leaving your
 other effects on **Main** alone.

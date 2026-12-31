@@ -1,5 +1,5 @@
 // Puts the finished music under the picture of the song's video. The picture is copied as it is.
-import { box, movieDetails, uint } from './encode.js'
+import { box, full, movieDetails, sampleEntry, uint } from './encode.js'
 import { join } from './file-tags.js'
 import { readWebM, writeWebM } from './webm.js'
 import { readMovie, writeMovie } from './mp4.js'
@@ -109,16 +109,54 @@ async function wavTrack(file) {
   }
 }
 
+const KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+const RATES = [44100, 48000, 32000]
+// Samples in a frame, and those that every decoder is late.
+const FRAME = 1152, LATE = 529
+
+/** The sound of an MP3 file of `encode.js`, frame by frame. */
+async function mp3Track(file) {
+  const data = new Uint8Array(await file.arrayBuffer())
+  const view = new DataView(data.buffer)
+  let at = data[0] === 0x49 ? 10 + data.subarray(6, 10).reduce((sum, x) => sum * 128 + x, 0) : 0
+  const offsets = [], sizes = []
+  let rate, bitrate
+  while (at + 4 <= data.length && data[at] === 0xff && data[at + 1] >> 1 === 0x7d) {
+    bitrate = KBPS[data[at + 2] >> 4] * 1000
+    rate = RATES[(data[at + 2] >> 2) & 3]
+    const size = Math.floor(144 * bitrate / rate) + ((data[at + 2] >> 1) & 1)
+    if (!(size > 4) || at + size > data.length) break
+    offsets.push(at)
+    sizes.push(size)
+    at += size
+  }
+  // The first frame is no sound: it says how much of the others to leave out at both ends.
+  const channels = data[offsets[0] + 3] >> 6 === 3 ? 1 : 2
+  const info = offsets[0] + (channels === 1 ? 21 : 36)
+  if (offsets.length < 2 || view.getUint32(info) !== 0x496e666f) throw Error('The sound could not be put into the video.')
+  const cut = view.getUint32(info + 140) & 0xffffff
+  offsets.shift()
+  sizes.shift()
+  const count = offsets.length * FRAME
+  const list = (value) => offsets.map(value)
+  return {
+    kind: 'soun', scale: rate, source: file, description: full('stsd', uint(1), sampleEntry(rate, bitrate, null, channels)),
+    edits: [{ start: (cut >> 12) + LATE, length: (count - (cut >> 12) - (cut & 4095)) / rate }],
+    samples: { offsets, sizes, times: list((_, i) => i * FRAME), delays: list(() => 0), sync: list(() => true), end: count },
+  }
+}
+
 /**
- * A video file with the picture of `file` and the sound of `sound`, an M4A or a WAV file that `encode.js` or `wav.js` made.
- * M4A gives an MP4, and WAV a MOV with the same uncompressed sound. `start` is where the sound begins in seconds of the video,
+ * A video file with the picture of `file` and the sound of `sound`, an M4A, MP3 or WAV file that `encode.js` or `wav.js` made.
+ * M4A and MP3 give an MP4, and WAV a MOV with the same uncompressed sound, which Firefox plays without sound. `start` is where the sound begins in seconds of the video,
  * negative if the video begins later. With `whole` the picture goes on to its end, even if the sound is shorter. `film` comes
  * from `readFilm`, and `tags` are as in `file-tags.js`.
  */
 export async function filmFile({ file, film, sound, start, whole, tags = {}, signal }) {
   if (film.webm) return writeWebM({ file, film, sound, start, whole, tags, signal })
-  const wav = new TextDecoder().decode(await sound.slice(0, 4).arrayBuffer()) === 'RIFF'
-  const [heard] = wav ? [await wavTrack(sound)] : (await readMovie(sound, 'soun')).tracks
+  const begin = new TextDecoder('latin1').decode(await sound.slice(0, 4).arrayBuffer())
+  const wav = begin === 'RIFF'
+  const [heard] = wav ? [await wavTrack(sound)] : /^(ID3|\xff\xfb)/.test(begin) ? [await mp3Track(sound)] : (await readMovie(sound, 'soun')).tracks
   heard.source = sound
   const length = heard.edits.reduce((sum, edit) => sum + edit.length, 0)
   const lead = Math.max(0, -start)

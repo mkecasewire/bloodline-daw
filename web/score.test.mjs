@@ -86,7 +86,7 @@ test('damaged and oversized packed files are refused with a sentence', async () 
   const bomb = zip([['score.xml', Buffer.alloc(2 ** 20, 32)]])
   for (const at of [22, bomb.indexOf('PK\x01\x02') + 24]) bomb.writeUInt32LE(1000, at)
   await refuses(bomb, 'the packed file is damaged')
-  await refuses(XML.replace('UTF-8', 'x-none'), 'its letters are written in a way that the browser does not know')
+  await refuses(XML.replace('UTF-8', 'x-none'), 'its letters are written in a way that Bloodline does not know')
 })
 
 test('a dropped file opens the preview where it was dropped, and one at a time', async () => {
