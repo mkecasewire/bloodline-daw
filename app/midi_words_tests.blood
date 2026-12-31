@@ -56,7 +56,7 @@ test "an exported song has its words, which come in again as the same lines at t
     assert r.m.import_midi("tune", file_of(karaoke_song([])), -1.0, -1.0) && !r.m.notice.contains("lyrics")
     let lines = [
         session.LyricLine { text: "/ Größe", beat: .Some(0.5) }, session.LyricLine { text: "", beat: .Some(1.25) }, session.LyricLine { text: "" }
-        session.LyricLine { text: "wait-", beat: .Some(3.0) }, session.LyricLine { text: "@home", beat: .Some(4.0) }
+        session.LyricLine { text: "wait- a while", beat: .Some(3.0), words: [session.WordTime { at: 0, after: 0.0 }, session.WordTime { at: 6, after: 0.25 }, session.WordTime { at: 10, after: 0.5 }] }, session.LyricLine { text: "@home", beat: .Some(4.0) }
     ]
     let _ = r.m.song.set_lyrics(lines)
     r.m.export_midi(.Song)
