@@ -732,6 +732,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   detail](each-effect.md).
 - **Climb without an end.** The new effect **Endless** lets a sound, a filter or a phaser rise or fall for as long as you
   like, in time with the song or by hand. Find it under **Split, buses and more** in **Effects**. See [Each effect in
+  detail](each-effect.md).
 - **Turn one voice into a crowd.** The new effect **Crowd** makes a choir, a gang that shouts or a whole stadium of one
   voice, clap or stamp. Find it under **Split, buses and more** in **Effects**. See [Each effect in
   detail](each-effect.md).
