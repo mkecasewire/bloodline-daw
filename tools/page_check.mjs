@@ -1,4 +1,5 @@
 // node tools/page_check.mjs [folder] [--compare other/dist] [--panels]
+// node tools/page_check.mjs [folder] --only equaliser,limiter     only the panels with these words in their names
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -296,14 +297,17 @@ async function compare(before, after) {
 async function main(args) {
   const at = args.indexOf('--panels')
   const all = at >= 0 && args.splice(at, 1).length > 0
+  const onlyAt = args.indexOf('--only')
+  const only = onlyAt >= 0 ? args.splice(onlyAt, 2)[1]?.split(',').filter(Boolean) : undefined
   const index = args.indexOf('--compare')
   const other = index >= 0 ? args.splice(index, 2)[1] : undefined
-  if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist] [--panels]')
+  if (args.length > 1 || (index >= 0 && !other) || (onlyAt >= 0 && !only?.length)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist] [--panels] [--only panel,panel]')
   const images = await withSite(args[0] ?? 'dist', async url => {
+    const panels = () => checkPanels(() => open(url), { folder: join(output, 'panels'), readPng, all, only }).then(() => console.log('Passed: panels'))
+    if (only) return panels()
     await check(url, 'startup', startup)
     await check(url, 'slowStart', slowStart)
     await check(url, 'firstClick', firstClick)
-    const panels = () => checkPanels(() => open(url), { folder: join(output, 'panels'), readPng, all }).then(() => console.log('Passed: panels'))
     if (all) return panels()
     await check(url, 'plantedFaults', (page) => plantedFaults(page, readPng))
     const tests = { playback, roundTrip, accessibility, pictures }

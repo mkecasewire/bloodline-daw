@@ -12,6 +12,8 @@ pub struct Listening {
     progress: f64 = 0.0
     answer: str = ""
     spans: Vec<str> = []
+    /// The same chords as seconds from and to, the root or -1, and the number of the kind.
+    heard: Vec<(f64, f64, i32, u32)> = []
     first: u64 = 0
 }
 
@@ -106,6 +108,7 @@ priv fn read_harmony(mut job: Listening, words: [f64]) -> bool {
             || !(words[i+2] >= 0.0 && words[i+2] <= 1.0) { return false }
     }
     let spans: Vec<str> = []
+    let heard: Vec<(f64, f64, i32, u32)> = []
     let i: u64 = 6
     while i < words.len() {
         let start = words[i]
@@ -116,12 +119,14 @@ priv fn read_harmony(mut job: Listening, words: [f64]) -> bool {
         let suffix = ["", "m", "7", "m7", "sus2", "sus4", "5"][kind.to_u64()]
         let chord = if root < 0.0 { "No chord" } else { "${tone_name(root)}$suffix" }
         spans.push("${short_number(start, 2)} – ${short_number(end, 2)} s      $chord")
+        heard.push((start, end, root.to_i32(), kind.to_u32()))
         i += 4
     }
     job.answer = if words[0] < 0.0 { "No clear key" }
         else if words[3] < 0.0 { key_name(words) }
         else { "${key_name(words)}     Runner-up  ${key_name(words[3..])}" }
     job.spans = move spans
+    job.heard = move heard
     true
 }
 
@@ -199,6 +204,7 @@ priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
                     if job.first > 0 { button(mut v, "prev", "Previous", .Plain, 74.0, 24.0, false, Msg.Listen { action: .Earlier }) }
                     if job.first + PAGE_SPANS < job.spans.len() { button(mut v, "next", "Next", .Plain, 64.0, 24.0, false, Msg.Listen { action: .Later }) }
                     v.space()
+                    if job.heard.any({ x => x.2 >= 0 }) { button(mut v, "use", "Use as chords of the song", .On, 160.0, 24.0, false, Msg.Chords { msg: .UseHeard }) }
                     button(mut v, "close", if choosing { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
                 }
             }

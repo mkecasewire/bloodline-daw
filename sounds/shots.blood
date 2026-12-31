@@ -13,6 +13,39 @@ priv enum Shot {
     StabMinor, StabOrgan, StabBrass, StabGlass, StabStrings
     RiserNoise, RiserTone, RiserReverse
     ImpactBoom, ImpactCrash, ImpactFall, ImpactMetal, ImpactHorn
+    // For the kits of the drum machine.
+    KickDeep, KickRumble, KickSlam, KickKnock, KickLive, KickFelt, KickDry, KickBounce, KickGated
+    SnareKnock, SnareLive, SnareDry, SnareShort, SnareBreak, SnareSteel, SnareNoise, SnareSweep
+    ClapStack, ClapDust, ClapHard
+    HatAir, HatAirOpen, HatSteel, HatSteelOpen, HatLive, HatLiveFoot, HatLiveOpen, HatDustOpen, HatTightOpen
+    RideDark, CrashDark, CrashShort
+    TomLiveLow, TomLiveHigh, TomSynth
+    StickCross, BongoLow, BongoHigh, Agogo, Timbale, Maracas, HandDrum, Guiro
+    // In `more_loops.blood`.
+    Anvil, Djembe, TalkingDrum, Shekere, GuitarScratch, GreatDrum, LogDrum
+    RiserSiren, RiserChoir, RiserRoll, ImpactSub, ImpactZap, VoxAh, VoxHey, VoxChoir
+    AnchorKick, CellarKick, QuakeKick, DubKick, TunnelKick, ThrobKick, BoomerKick
+    PlungeKick, WoolKick, CanvasKick, LeatherKick, MalletKick, StompKick, BrickKick
+    GravelKick, FuzzKick, PulseKick, PopKick, SkipKick, ZipKick, PuffKick
+    PinKick, SpringKick, LaserKick, DartKick, FloorKick, DomeKick, FistKick
+    PaperKick, PistonKick, BarrelSnare, ChestSnare, OakSnare, PiccoloSnare, MarchSnare
+    WireSnare, StoneSnare, RopeSnare, GhostSnare, SandSnare, SilkSnare, TapeSnare
+    BoxSnare, WhipSnare, CutSnare, EdgeSnare, ArenaSnare, HissSnare, CanSnare
+    PunchySnare, PalmClap, FlickClap, CrowdClap, DuoClap, StudioClap, HallClap
+    SmackClap, FlamClap, CupClap, SprayClap, NeedleHat, TinHat, SteamHat
+    VelvetHat, ChickHat, FrostHat, LooseHat, MutedHat, GrainHat, BeadHat
+    ChatterHat, TrashHat, SilveryHat, BrushHat, GlassRide, CopperRide, HeavyRide
+    TapeRide, TinySplash, FastSplash, WhiteCrash, RustCrash, WideCrash, FogCrash
+    ThinCrash, DjembeBass, DjembeSlap, SqueezeDrum, Dunun, Bata, Surdo
+    Repinique, PandeiroTap, CajonBass, CajonSlap, Bombo, TablaDayan, TablaBayan
+    Dhol, DarbukaDoum, DarbukaTek, Bendir, Bodhran, Taiko, Tsuzumi
+    Kendang, SlitDrum, BambooTap, TempleBlock, Castanet, Cowbell, Gankoqui
+    Bonang, Gong, FingerCymbal, ThunderImpact, ThunderSwell, BlastImpact, BlastSwell
+    AnvilImpact, AnvilSwell, DoorImpact, DoorSwell, CavernImpact, CavernSwell, ShatterImpact
+    ShatterSwell, DropImpact, DropSwell, PipesImpact, PipesSwell, WhackImpact, WhackSwell
+    CrushImpact, CrushSwell, SwitchClick, KeyClick, Latch, ClockTick, VinylPop
+    VinylCrackle, PaperTear, FabricRustle, FootScuff, RoomAir, RoomHum, RoomVent
+    Breath, RainDrop, RadioStatic
 }
 
 priv const LOW_C: f32 = 36.0
@@ -256,6 +289,361 @@ priv fn build(shot: Shot, seed: u64) -> Bus {
             b.reverb(2.4, 0.5, 0.5)
             b
         }
+        .KickDeep => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 47.0, tone_ms: 600.0, sweep: 1.2, sweep_ms: 26.0, snap: 0.05 })
+            b.drive(0.2, 0.6)
+            b.filter(.LowPass, 2600.0)
+            b
+        }
+        .KickRumble => {
+            let b = Bus.shot(1.2)
+            b.drum(0, Drum { tone: 1.0, hz: 50.0, tone_ms: 360.0, sweep: 2.8, sweep_ms: 14.0, snap: 0.35 }, 1.0, seed)
+            b.drive(1.0, 0.8)
+            // The room of the kick alone, dark and driven, as its tail.
+            let tail = Bus.shot(1.2)
+            tail.mix(b, 0, 1.0, 0.0, b.frames)
+            tail.reverb(0.8, 0.8, 1.0)
+            tail.filter(.LowPass, 130.0)
+            tail.drive(0.8, 0.8)
+            b.mix(tail, 0, 0.35 * b.peak() / std.num.max(tail.peak(), 0.001), 0.0, 38_000)
+            b
+        }
+        .KickSlam => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 48.0, tone_ms: 780.0, sweep: 2.7, sweep_ms: 13.0, snap: 0.45 })
+            b.drive(0.75, 0.5)
+            b
+        }
+        .KickKnock => {
+            let b = hit(seed, Drum {
+                tone: 1.0, hz: 66.0, tone_ms: 240.0, sweep: 1.0, sweep_ms: 14.0, ratio: 2.1, upper: 0.35
+                noise: 0.35, noise_ms: 45.0, mode: .LowPass, cut: 900.0, snap: 0.2
+            })
+            b.drive(0.6, 0.6)
+            b
+        }
+        .KickLive => {
+            let b = hit(seed, Drum {
+                tone: 1.0, hz: 62.0, tone_ms: 270.0, sweep: 0.9, sweep_ms: 9.0, ratio: 1.9, upper: 0.35
+                noise: 0.45, noise_ms: 24.0, mode: .BandPass, cut: 3400.0, q: 0.9, snap: 0.3
+            })
+            b.reverb(0.35, 0.5, 0.12)
+            b
+        }
+        .KickFelt => {
+            let b = hit(seed, Drum {
+                tone: 1.0, hz: 56.0, tone_ms: 340.0, sweep: 0.5, sweep_ms: 14.0, ratio: 1.7, upper: 0.2
+                noise: 0.2, noise_ms: 50.0, mode: .LowPass, cut: 1200.0
+            })
+            b.filter(.LowPass, 1800.0)
+            b
+        }
+        .KickDry => hit(seed, Drum {
+            tone: 1.0, hz: 72.0, tone_ms: 160.0, sweep: 0.8, sweep_ms: 10.0, ratio: 1.8, upper: 0.3
+            noise: 0.35, noise_ms: 30.0, mode: .LowPass, cut: 2400.0, snap: 0.2
+        })
+        .KickBounce => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 57.0, tone_ms: 290.0, sweep: 1.9, sweep_ms: 22.0, snap: 0.16 })
+            b.drive(0.25, 0.4)
+            b
+        }
+        .KickGated => gated(seed, Drum { tone: 1.0, hz: 56.0, tone_ms: 260.0, sweep: 1.6, sweep_ms: 12.0, snap: 0.45, noise: 0.15, noise_ms: 80.0, cut: 1500.0 }, 0.3, 12_500)
+        .SnareKnock => {
+            let b = hit(seed, Drum {
+                tone: 0.9, hz: 196.0, tone_ms: 120.0, sweep: 0.5, sweep_ms: 9.0, ratio: 1.6, upper: 0.4
+                noise: 2.2, noise_ms: 200.0, mode: .BandPass, cut: 2600.0, q: 0.5, snap: 0.3
+            })
+            b.drive(0.6, 0.6)
+            b
+        }
+        .SnareLive => {
+            let b = Bus.shot(0.8)
+            b.drum(0, Drum {
+                tone: 0.7, hz: 182.0, tone_ms: 170.0, sweep: 0.25, sweep_ms: 8.0, ratio: 1.83, upper: 0.45
+                noise: 0.6, noise_ms: 240.0, mode: .HighPass, cut: 1700.0, snap: 0.4
+            }, 1.0, seed)
+            b.reverb(0.45, 0.4, 0.2)
+            b
+        }
+        .SnareDry => {
+            let b = hit(seed, Drum {
+                tone: 0.75, hz: 205.0, tone_ms: 100.0, sweep: 0.2, sweep_ms: 8.0, ratio: 1.7, upper: 0.3
+                noise: 1.8, noise_ms: 150.0, mode: .BandPass, cut: 3000.0, q: 0.5, snap: 0.2
+            })
+            b.drive(0.5, 0.4)
+            b
+        }
+        .SnareShort => {
+            let b = hit(seed, Drum {
+                tone: 0.6, hz: 236.0, tone_ms: 90.0, sweep: 0.6, sweep_ms: 6.0, ratio: 1.8, upper: 0.35
+                noise: 0.6, noise_ms: 130.0, mode: .HighPass, cut: 2400.0, snap: 0.35
+            })
+            b.drive(0.7, 0.3)
+            b
+        }
+        .SnareBreak => {
+            let b = hit(seed, Drum {
+                tone: 0.7, hz: 228.0, tone_ms: 200.0, sweep: 0.3, sweep_ms: 7.0, ratio: 2.24, upper: 0.5
+                noise: 2.0, noise_ms: 190.0, mode: .BandPass, cut: 3600.0, q: 0.5, snap: 0.4
+            })
+            b.drive(0.5, 0.5)
+            b.filter(.HighPass, 140.0)
+            b
+        }
+        .SnareSteel => {
+            let b = hit(seed, Drum {
+                tone: 0.4, hz: 262.0, tone_ms: 160.0, sweep: 0.3, sweep_ms: 6.0, ratio: 2.76, upper: 0.5
+                noise: 0.5, noise_ms: 150.0, mode: .HighPass, cut: 2800.0
+                metal: 0.35, metal_hz: 540.0, metal_ms: 130.0, metal_cut: 3000.0, snap: 0.55
+            })
+            b.drive(0.4, 0.2)
+            b
+        }
+        .SnareNoise => {
+            let b = hit(seed, Drum {
+                tone: 0.3, hz: 172.0, tone_ms: 90.0, sweep: 0.8, sweep_ms: 10.0
+                noise: 1.0, noise_ms: 280.0, mode: .BandPass, cut: 1900.0, q: 0.4, snap: 0.3
+            })
+            b.drive(0.9, 0.3)
+            b
+        }
+        .SnareSweep => hit(seed, Drum { noise: 1.0, noise_ms: 420.0, noise_attack_ms: 110.0, mode: .BandPass, cut: 4200.0, q: 0.5 })
+        .ClapStack => gated(seed, Drum { noise: 1.0, noise_ms: 200.0, mode: .BandPass, cut: 1500.0, q: 0.9, bursts: 4, wide: 0.7 }, 0.7, 15_000)
+        .ClapDust => {
+            let b = hit(seed, Drum { noise: 1.0, noise_ms: 130.0, mode: .BandPass, cut: 1250.0, q: 0.9, bursts: 3 })
+            b.drive(0.6, 0.7)
+            b.filter(.LowPass, 5200.0)
+            b
+        }
+        .ClapHard => {
+            let b = hit(seed, Drum { noise: 1.0, noise_ms: 150.0, mode: .BandPass, cut: 2100.0, q: 0.7, bursts: 3, snap: 0.3 })
+            b.drive(1.0, 0.2)
+            b
+        }
+        // Hats that belong together have the same metal and noise, and differ in how long they ring.
+        .HatAir => hit(seed, Drum { metal: 0.3, metal_hz: 470.0, metal_ms: 55.0, metal_cut: 9000.0, noise: 0.6, noise_ms: 60.0, cut: 9500.0 })
+        .HatAirOpen => hit(seed, Drum { metal: 0.3, metal_hz: 470.0, metal_ms: 330.0, metal_cut: 9000.0, noise: 0.6, noise_ms: 360.0, cut: 9500.0, wide: 0.5 })
+        .HatSteel => {
+            let b = hit(seed, Drum { metal: 0.9, metal_hz: 620.0, metal_ms: 50.0, metal_cut: 6400.0, noise: 0.15, noise_ms: 40.0, cut: 8000.0 })
+            b.drive(0.5, 0.0)
+            b
+        }
+        .HatSteelOpen => {
+            let b = hit(seed, Drum { metal: 0.9, metal_hz: 620.0, metal_ms: 300.0, metal_cut: 6400.0, noise: 0.15, noise_ms: 260.0, cut: 8000.0, wide: 0.4 })
+            b.drive(0.5, 0.0)
+            b
+        }
+        .HatLive => hit(seed, Drum { metal: 0.5, metal_hz: 330.0, metal_ms: 90.0, metal_cut: 4800.0, noise: 0.35, noise_ms: 80.0, cut: 6500.0, snap: 0.2 })
+        .HatLiveFoot => hit(seed, Drum { metal: 0.5, metal_hz: 330.0, metal_ms: 65.0, metal_cut: 4800.0, noise: 0.35, noise_ms: 70.0, noise_attack_ms: 8.0, cut: 5200.0 })
+        .HatLiveOpen => hit(seed, Drum {
+            metal: 0.5, metal_hz: 330.0, metal_ms: 620.0, metal_cut: 4800.0, noise: 0.35, noise_ms: 540.0, cut: 6500.0, snap: 0.2, wide: 0.5
+        })
+        .HatDustOpen => {
+            let b = hit(seed, Drum { metal: 0.45, metal_hz: 350.0, metal_ms: 360.0, metal_cut: 5200.0, noise: 0.5, noise_ms: 300.0, cut: 5000.0 })
+            b.filter(.LowPass, 9000.0)
+            b
+        }
+        .HatTightOpen => hit(seed, Drum { metal: 0.4, metal_hz: 520.0, metal_ms: 210.0, metal_cut: 8600.0, noise: 0.5, noise_ms: 200.0, cut: 9000.0, wide: 0.4 })
+        .RideDark => hit(seed, Drum {
+            tone: 0.14, hz: 2240.0, tone_ms: 420.0, ratio: 1.38, upper: 0.08
+            metal: 0.4, metal_hz: 430.0, metal_ms: 1300.0, metal_cut: 3400.0, noise: 0.08, noise_ms: 500.0, cut: 6000.0, snap: 0.12, wide: 0.4
+        })
+        .CrashDark => {
+            let b = hit(seed, Drum {
+                metal: 0.45, metal_hz: 360.0, metal_ms: 1500.0, metal_cut: 2600.0
+                noise: 0.5, noise_ms: 1200.0, noise_attack_ms: 2.0, cut: 3000.0, wide: 0.8, snap: 0.2
+            })
+            b.filter(.LowPass, 8500.0)
+            b
+        }
+        .CrashShort => hit(seed, Drum {
+            metal: 0.35, metal_hz: 560.0, metal_ms: 800.0, metal_cut: 5200.0
+            noise: 0.6, noise_ms: 700.0, noise_attack_ms: 1.0, cut: 5600.0, wide: 0.9, snap: 0.25
+        })
+        .TomLiveLow => live_tom(seed, 88.0, 480.0)
+        .TomLiveHigh => live_tom(seed, 156.0, 340.0)
+        .TomSynth => gated(seed, Drum {
+            tone: 1.0, hz: 96.0, tone_ms: 420.0, sweep: 1.1, sweep_ms: 70.0, ratio: 1.5, upper: 0.15
+            noise: 0.3, noise_ms: 160.0, mode: .BandPass, cut: 1600.0, snap: 0.3
+        }, 0.25, 21_000)
+        .StickCross => {
+            let b = Bus.shot(0.4)
+            b.drum(0, Drum { tone: 0.8, hz: 415.0, tone_ms: 55.0, ratio: 2.63, upper: 0.7, noise: 0.35, noise_ms: 22.0, mode: .BandPass, cut: 2900.0, snap: 0.25 }, 1.0, seed)
+            b.reverb(0.3, 0.5, 0.1)
+            b
+        }
+        .BongoLow => hit(seed, Drum { tone: 1.0, hz: 318.0, tone_ms: 150.0, sweep: 0.18, sweep_ms: 9.0, ratio: 1.68, upper: 0.3, snap: 0.25 })
+        .BongoHigh => hit(seed, Drum { tone: 1.0, hz: 452.0, tone_ms: 105.0, sweep: 0.15, sweep_ms: 7.0, ratio: 1.68, upper: 0.4, snap: 0.35 })
+        .Agogo => hit(seed, Drum { tone: 0.8, hz: 905.0, tone_ms: 330.0, ratio: 2.71, upper: 0.45, snap: 0.1 })
+        .Timbale => hit(seed, Drum {
+            tone: 0.9, hz: 338.0, tone_ms: 260.0, sweep: 0.12, sweep_ms: 8.0, ratio: 2.3, upper: 0.5
+            metal: 0.15, metal_hz: 700.0, metal_ms: 120.0, metal_cut: 3000.0, snap: 0.45
+        })
+        .Maracas => hit(seed, Drum { noise: 1.0, noise_ms: 45.0, noise_attack_ms: 9.0, mode: .BandPass, cut: 9000.0, q: 1.1 })
+        .HandDrum => hit(seed, Drum {
+            tone: 1.0, hz: 84.0, tone_ms: 380.0, sweep: 0.35, sweep_ms: 20.0, ratio: 1.75, upper: 0.2
+            noise: 0.3, noise_ms: 30.0, mode: .BandPass, cut: 1200.0, snap: 0.12
+        })
+        .Guiro => {
+            let b = Bus.shot(0.5)
+            // A stick over a row of notches, faster towards the end.
+            let at: u64 = 0
+            for k in 0..16u64 {
+                b.drum(at, Drum { noise: 1.0, noise_ms: 9.0, noise_attack_ms: 0.2, mode: .BandPass, cut: 2900.0, q: 1.8 }, 0.35 + 0.04 * k.to_f32(), seed + k)
+                at += 720 - 20 * k
+            }
+            b
+        }
+        .AnchorKick => kick_hit(seed, 38.0, 1510.0, 1.2, 33.0, 0.07, 0.0)
+        .CellarKick => kick_hit(seed, 42.0, 1050.0, 1.7, 26.0, 0.2, 0.7)
+        .QuakeKick => kick_hit(seed, 35.0, 1880.0, 2.5, 48.0, 0.14, 0.42)
+        .DubKick => kick_hit(seed, 46.0, 890.0, 0.85, 24.0, 0.08, 0.23)
+        .TunnelKick => kick_hit(seed, 52.0, 1220.0, 3.0, 12.0, 0.23, 0.88)
+        .ThrobKick => kick_hit(seed, 57.0, 840.0, 0.6, 50.0, 0.13, 0.0)
+        .BoomerKick => kick_hit(seed, 48.0, 1640.0, 2.1, 11.0, 0.42, 0.65)
+        .PlungeKick => kick_hit(seed, 40.0, 790.0, 3.5, 64.0, 0.14, 0.36)
+        .WoolKick => kick_hit(seed, 66.0, 460.0, 0.55, 18.0, 0.04, 0.0)
+        .CanvasKick => kick_hit(seed, 76.0, 300.0, 0.8, 21.0, 0.09, 0.16)
+        .LeatherKick => kick_hit(seed, 62.0, 530.0, 1.3, 15.0, 0.34, 0.42)
+        .MalletKick => kick_hit(seed, 84.0, 370.0, 0.45, 32.0, 0.2, 0.0)
+        .StompKick => kick_hit(seed, 70.0, 410.0, 2.4, 29.0, 0.4, 0.75)
+        .BrickKick => kick_hit(seed, 59.0, 280.0, 3.2, 17.0, 0.54, 1.0)
+        .GravelKick => kick_hit(seed, 45.0, 410.0, 2.8, 20.0, 0.32, 0.9)
+        .FuzzKick => kick_hit(seed, 54.0, 780.0, 1.1, 8.0, 0.2, 1.0)
+        .PulseKick => kick_hit(seed, 51.0, 340.0, 1.2, 12.0, 0.18, 0.0)
+        .PopKick => kick_hit(seed, 92.0, 215.0, 1.7, 9.0, 0.25, 0.15)
+        .SkipKick => kick_hit(seed, 73.0, 245.0, 2.1, 14.0, 0.19, 0.24)
+        .ZipKick => kick_hit(seed, 81.0, 182.0, 3.0, 7.0, 0.45, 0.7)
+        .PuffKick => kick_hit(seed, 64.0, 225.0, 0.72, 8.0, 0.06, 0.0)
+        .PinKick => kick_hit(seed, 103.0, 162.0, 1.6, 6.0, 0.43, 0.0)
+        .SpringKick => kick_hit(seed, 86.0, 390.0, 2.1, 38.0, 0.18, 0.34)
+        .LaserKick => kick_hit(seed, 68.0, 630.0, 3.6, 34.0, 0.17, 0.0)
+        .DartKick => kick_hit(seed, 56.0, 255.0, 2.9, 6.0, 0.52, 0.38)
+        .FloorKick => kick_hit(seed, 47.0, 495.0, 2.2, 9.0, 0.28, 0.49)
+        .DomeKick => kick_hit(seed, 60.0, 720.0, 1.1, 42.0, 0.15, 0.22)
+        .FistKick => kick_hit(seed, 79.0, 310.0, 1.5, 16.0, 0.25, 0.78)
+        .PaperKick => kick_hit(seed, 112.0, 244.0, 0.62, 16.0, 0.35, 0.12)
+        .PistonKick => kick_hit(seed, 65.0, 610.0, 2.6, 11.0, 0.48, 0.97)
+        .BarrelSnare => wire_hit(seed, 119.0, 320.0, 0.32, 380.0, 980.0)
+        .ChestSnare => wire_hit(seed, 139.0, 220.0, 0.5, 250.0, 1650.0)
+        .OakSnare => wire_hit(seed, 173.0, 245.0, 0.29, 185.0, 2900.0)
+        .PiccoloSnare => wire_hit(seed, 341.0, 148.0, 0.55, 182.0, 4900.0)
+        .MarchSnare => wire_hit(seed, 272.0, 284.0, 0.53, 330.0, 3250.0)
+        .WireSnare => wire_hit(seed, 208.0, 184.0, 0.95, 484.0, 5650.0)
+        .StoneSnare => wire_hit(seed, 156.0, 192.0, 0.48, 182.0, 3750.0)
+        .RopeSnare => wire_hit(seed, 188.0, 140.0, 0.4, 166.0, 980.0)
+        .GhostSnare => wire_hit(seed, 241.0, 92.0, 0.63, 115.0, 2310.0)
+        .SandSnare => wire_hit(seed, 152.0, 176.0, 1.25, 340.0, 1900.0)
+        .SilkSnare => wire_hit(seed, 230.0, 108.0, 1.4, 467.0, 6850.0)
+        .TapeSnare => wire_hit(seed, 201.0, 162.0, 0.81, 233.0, 1310.0)
+        .BoxSnare => wire_hit(seed, 145.0, 126.0, 0.72, 170.0, 720.0)
+        .WhipSnare => wire_hit(seed, 305.0, 94.0, 0.73, 175.0, 7600.0)
+        .CutSnare => wire_hit(seed, 215.0, 119.0, 0.56, 106.0, 4200.0)
+        .EdgeSnare => wire_hit(seed, 390.0, 168.0, 0.23, 98.0, 2830.0)
+        .ArenaSnare => wire_hit(seed, 167.0, 410.0, 0.69, 560.0, 2550.0)
+        .HissSnare => wire_hit(seed, 183.0, 88.0, 1.6, 273.0, 8910.0)
+        .CanSnare => wire_hit(seed, 293.0, 418.0, 0.29, 297.0, 1890.0)
+        .PunchySnare => wire_hit(seed, 133.0, 200.0, 0.75, 189.0, 4780.0)
+        .PalmClap => palm_hit(seed, 983.0, 154.0, 1, 0.1)
+        .FlickClap => palm_hit(seed, 4130.0, 117.0, 2, 0.44)
+        .CrowdClap => palm_hit(seed, 1760.0, 453.0, 6, 1.0)
+        .DuoClap => palm_hit(seed, 1270.0, 231.0, 2, 0.8)
+        .StudioClap => palm_hit(seed, 2520.0, 197.0, 3, 0.32)
+        .HallClap => palm_hit(seed, 866.0, 584.0, 4, 0.84)
+        .SmackClap => palm_hit(seed, 3140.0, 162.0, 1, 0.2)
+        .FlamClap => palm_hit(seed, 2130.0, 294.0, 5, 0.95)
+        .CupClap => palm_hit(seed, 695.0, 210.0, 2, 0.12)
+        .SprayClap => palm_hit(seed, 5920.0, 342.0, 4, 0.67)
+        .NeedleHat => brass_hit(seed, 675.0, 55.0, 10100.0, 0.28)
+        .TinHat => brass_hit(seed, 322.0, 101.0, 4120.0, 0.17)
+        .SteamHat => brass_hit(seed, 484.0, 273.0, 8800.0, 0.74)
+        .VelvetHat => brass_hit(seed, 262.0, 166.0, 3430.0, 0.53)
+        .ChickHat => brass_hit(seed, 552.0, 92.0, 7510.0, 0.39)
+        .FrostHat => brass_hit(seed, 765.0, 540.0, 9900.0, 0.5)
+        .LooseHat => brass_hit(seed, 362.0, 680.0, 4560.0, 0.65)
+        .MutedHat => brass_hit(seed, 216.0, 67.0, 2740.0, 0.28)
+        .GrainHat => brass_hit(seed, 271.0, 126.0, 5830.0, 0.19)
+        .BeadHat => brass_hit(seed, 904.0, 88.0, 8140.0, 0.15)
+        .ChatterHat => brass_hit(seed, 432.0, 210.0, 5890.0, 0.33)
+        .TrashHat => brass_hit(seed, 235.0, 420.0, 3300.0, 0.27)
+        .SilveryHat => brass_hit(seed, 631.0, 745.0, 8350.0, 0.31)
+        .BrushHat => brass_hit(seed, 330.0, 348.0, 6780.0, 0.87)
+        .GlassRide => brass_hit(seed, 818.0, 1590.0, 6050.0, 0.17)
+        .CopperRide => brass_hit(seed, 372.0, 1820.0, 2980.0, 0.24)
+        .HeavyRide => brass_hit(seed, 184.0, 2390.0, 1830.0, 0.12)
+        .TapeRide => brass_hit(seed, 297.0, 925.0, 3450.0, 0.34)
+        .TinySplash => brass_hit(seed, 967.0, 421.0, 6780.0, 0.22)
+        .FastSplash => brass_hit(seed, 518.0, 658.0, 5400.0, 0.56)
+        .WhiteCrash => brass_hit(seed, 547.0, 2420.0, 7650.0, 0.84)
+        .RustCrash => brass_hit(seed, 203.0, 1230.0, 2190.0, 0.44)
+        .WideCrash => brass_hit(seed, 396.0, 3140.0, 4930.0, 0.69)
+        .FogCrash => brass_hit(seed, 155.0, 2280.0, 1720.0, 0.85)
+        .ThinCrash => brass_hit(seed, 681.0, 1820.0, 8820.0, 0.49)
+        .DjembeBass => shell_hit(seed, 93.0, 405.0, 1.57, 0.25, 0.08, 0.32)
+        .DjembeSlap => shell_hit(seed, 344.0, 166.0, 1.73, 0.49, 0.51, 0.1)
+        .SqueezeDrum => shell_hit(seed, 180.0, 360.0, 1.53, 0.36, 0.14, 1.23)
+        .Dunun => shell_hit(seed, 75.0, 582.0, 1.69, 0.48, 0.15, 0.19)
+        .Bata => shell_hit(seed, 224.0, 297.0, 1.6, 0.4, 0.32, 0.33)
+        .Surdo => shell_hit(seed, 63.0, 764.0, 1.5, 0.29, 0.06, 0.18)
+        .Repinique => shell_hit(seed, 413.0, 327.0, 1.71, 0.47, 0.34, 0.23)
+        .PandeiroTap => shell_hit(seed, 312.0, 121.0, 1.8, 0.26, 0.74, 0.08)
+        .CajonBass => shell_hit(seed, 102.0, 226.0, 1.56, 0.34, 0.31, 0.38)
+        .CajonSlap => shell_hit(seed, 289.0, 116.0, 1.9, 0.22, 0.87, 0.19)
+        .Bombo => shell_hit(seed, 81.0, 613.0, 1.43, 0.28, 0.21, 0.09)
+        .TablaDayan => shell_hit(seed, 294.0, 540.0, 2.0, 0.55, 0.09, 0.05)
+        .TablaBayan => shell_hit(seed, 116.0, 628.0, 2.01, 0.38, 0.11, 0.62)
+        .Dhol => shell_hit(seed, 135.0, 402.0, 1.63, 0.52, 0.3, 0.26)
+        .DarbukaDoum => shell_hit(seed, 159.0, 431.0, 1.5, 0.23, 0.11, 0.11)
+        .DarbukaTek => shell_hit(seed, 528.0, 147.0, 1.85, 0.47, 0.4, 0.13)
+        .Bendir => shell_hit(seed, 147.0, 364.0, 1.42, 0.36, 0.58, 0.08)
+        .Bodhran => shell_hit(seed, 124.0, 289.0, 1.56, 0.25, 0.15, 0.45)
+        .Taiko => shell_hit(seed, 88.0, 981.0, 1.58, 0.35, 0.33, 0.21)
+        .Tsuzumi => shell_hit(seed, 388.0, 314.0, 1.47, 0.3, 0.17, 0.84)
+        .Kendang => shell_hit(seed, 247.0, 257.0, 1.59, 0.37, 0.21, 0.53)
+        .SlitDrum => shell_hit(seed, 395.0, 354.0, 2.37, 0.56, 0.08, 0.0)
+        .BambooTap => shell_hit(seed, 1030.0, 139.0, 2.83, 0.32, 0.12, 0.0)
+        .TempleBlock => shell_hit(seed, 670.0, 244.0, 2.24, 0.44, 0.15, 0.0)
+        .Castanet => shell_hit(seed, 1580.0, 89.0, 2.43, 0.61, 0.37, 0.0)
+        .Cowbell => shell_hit(seed, 571.0, 494.0, 1.46, 0.82, 0.08, 0.0)
+        .Gankoqui => shell_hit(seed, 805.0, 617.0, 2.69, 0.51, 0.11, 0.0)
+        .Bonang => shell_hit(seed, 460.0, 1070.0, 2.41, 0.36, 0.06, 0.02)
+        .Gong => shell_hit(seed, 121.0, 3090.0, 2.79, 0.65, 0.23, 0.09)
+        .FingerCymbal => shell_hit(seed, 2340.0, 1390.0, 1.54, 0.64, 0.06, 0.0)
+        .ThunderImpact => impact_hit(seed, 42.0, 2650.0, 310.0, 0.68)
+        .ThunderSwell => swell_hit(seed, 42.0, 2650.0, 310.0, 0.68)
+        .BlastImpact => impact_hit(seed, 84.0, 1720.0, 1560.0, 1.3)
+        .BlastSwell => swell_hit(seed, 84.0, 1720.0, 1560.0, 1.3)
+        .AnvilImpact => impact_hit(seed, 448.0, 1130.0, 4500.0, 0.57)
+        .AnvilSwell => swell_hit(seed, 448.0, 1130.0, 4500.0, 0.57)
+        .DoorImpact => impact_hit(seed, 105.0, 690.0, 730.0, 0.85)
+        .DoorSwell => swell_hit(seed, 105.0, 690.0, 730.0, 0.85)
+        .CavernImpact => impact_hit(seed, 58.0, 3150.0, 860.0, 0.32)
+        .CavernSwell => swell_hit(seed, 58.0, 3150.0, 860.0, 0.32)
+        .ShatterImpact => impact_hit(seed, 1190.0, 1750.0, 8300.0, 1.1)
+        .ShatterSwell => swell_hit(seed, 1190.0, 1750.0, 8300.0, 1.1)
+        .DropImpact => impact_hit(seed, 36.0, 1820.0, 2390.0, 0.23)
+        .DropSwell => swell_hit(seed, 36.0, 1820.0, 2390.0, 0.23)
+        .PipesImpact => impact_hit(seed, 269.0, 2370.0, 3230.0, 0.46)
+        .PipesSwell => swell_hit(seed, 269.0, 2370.0, 3230.0, 0.46)
+        .WhackImpact => impact_hit(seed, 165.0, 380.0, 5130.0, 0.83)
+        .WhackSwell => swell_hit(seed, 165.0, 380.0, 5130.0, 0.83)
+        .CrushImpact => impact_hit(seed, 74.0, 894.0, 1320.0, 0.5)
+        .CrushSwell => swell_hit(seed, 74.0, 894.0, 1320.0, 0.5)
+        .SwitchClick => foley_hit(seed, 2730.0, 62.0, 0.3, 1)
+        .KeyClick => foley_hit(seed, 1580.0, 86.0, 0.7, 2)
+        .Latch => foley_hit(seed, 4810.0, 123.0, 0.24, 1)
+        .ClockTick => foley_hit(seed, 7610.0, 75.0, 0.2, 0)
+        .VinylPop => foley_hit(seed, 890.0, 98.0, 0.4, 0)
+        .VinylCrackle => foley_hit(seed, 3270.0, 205.0, 2.0, 7)
+        .PaperTear => foley_hit(seed, 5680.0, 320.0, 18.0, 5)
+        .FabricRustle => foley_hit(seed, 1730.0, 637.0, 51.0, 0)
+        .FootScuff => foley_hit(seed, 631.0, 373.0, 32.0, 1)
+        .RoomAir => foley_hit(seed, 8280.0, 1730.0, 145.0, 0)
+        .RoomHum => foley_hit(seed, 126.0, 2180.0, 200.0, 0)
+        .RoomVent => foley_hit(seed, 361.0, 1520.0, 130.0, 0)
+        .Breath => foley_hit(seed, 2300.0, 965.0, 113.0, 0)
+        .RainDrop => foley_hit(seed, 3910.0, 221.0, 4.0, 0)
+        .RadioStatic => foley_hit(seed, 6850.0, 781.0, 9.0, 3)
+        _ => more_shots(shot, seed)
     }
 }
 
@@ -281,6 +669,26 @@ priv fn tom(seed: u64, hz: f32, ms: f32) -> Bus {
         tone: 1.0, hz, tone_ms: ms, sweep: 0.55, sweep_ms: 38.0, ratio: 1.59, upper: 0.22
         noise: 0.16, noise_ms: 90.0, mode: .BandPass, cut: 1900.0, snap: 0.16
     })
+}
+
+priv fn live_tom(seed: u64, hz: f32, ms: f32) -> Bus {
+    let b = Bus.shot(1.0)
+    b.drum(0, Drum {
+        tone: 1.0, hz, tone_ms: ms, sweep: 0.3, sweep_ms: 24.0, ratio: 1.59, upper: 0.35
+        noise: 0.3, noise_ms: 45.0, mode: .BandPass, cut: 2600.0, snap: 0.25
+    }, 1.0, seed)
+    b.reverb(0.4, 0.5, 0.14)
+    b
+}
+
+/// A hit in a big room that is cut off after `cut` frames instead of dying away.
+priv fn gated(seed: u64, d: Drum, room: f32, cut: u64) -> Bus {
+    let b = Bus.shot(0.8)
+    b.drum(0, d, 1.0, seed)
+    b.reverb(1.8, 0.3, room)
+    let out = Bus.shot(0.6)
+    out.mix(b, 0, 1.0, 0.0, cut)
+    out
 }
 
 /// A hit from the drum rack in `audio`.

@@ -96,15 +96,15 @@ pub fn clicks_menu(mut v: ui.View<Msg>, m: Model) {
         v.col("clicks", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(10.0) }) { mut v =>
             level_row(mut v, c)
             click_caption(mut v, "sound-label", "Sound")
-            choice_row(mut v, "sound") { mut v =>
+            click_row(mut v, "sound") { mut v =>
                 for (sound, name) in [(0u32, "Click"), (1, "Wood"), (2, "Beep")] { click_choice(mut v, sound, name, 78.0, c.sound == sound, .Sound { sound }) }
             }
             click_caption(mut v, "parts-label", "Between the beats, softer")
-            choice_row(mut v, "parts") { mut v =>
+            click_row(mut v, "parts") { mut v =>
                 for (parts, name) in [(1u32, "Off"), (2, "Eighths"), (3, "Triplets"), (4, "Sixteenths")] { click_choice(mut v, parts, name, if parts == 4 { 70.0 } else { 55.0 }, c.parts == parts, .Parts { parts }) }
             }
             click_caption(mut v, "time-label", "When it is on")
-            choice_row(mut v, "time") { mut v =>
+            click_row(mut v, "time") { mut v =>
                 for (i, name, time) in [(0u32, "Always", ClickWhen.Always), (1, "Recording", ClickWhen.Recording), (2, "Count-in only", ClickWhen.CountIn)] { click_choice(mut v, i, name, if i == 2 { 88.0 } else { 74.0 }, c.time == time, .Time { time }) }
             }
         }
@@ -115,7 +115,7 @@ priv fn click_caption(mut v: ui.View<Msg>, key: str, text: str) {
     v.stack(key, ui.Box { w: .Fill, h: px(17.0) }) { mut v => write(mut v, text, 0.0, 3.0, 220.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
 }
 
-priv fn choice_row(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+priv fn click_row(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { h: px(26.0) }) { mut v => group(mut v, "box", body) }
 }
 

@@ -8,6 +8,12 @@ struct State {
     arg: f64
     /// None while the theme is light.
     repaint: Option<Repaint>
+    /// Cached plan words from a size-query call in `app_plan`, consumed by the matching fill call.
+    plan_cache: Vec<f64> = []
+    plan_cache_len: u64 = 0
+    plan_cache_rev: u64 = 0
+    plan_cache_material: f64 = 0.0
+    plan_cache_valid: bool = false
 }
 
 priv const RESIZE: u32 = 2
@@ -59,6 +65,7 @@ pub fn step_surface(
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
     if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() { h.wakeup = .Now }
+    if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }
 

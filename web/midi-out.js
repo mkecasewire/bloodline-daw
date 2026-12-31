@@ -521,6 +521,12 @@ export function createMidiOut({
       if (playing || before) tick()
     },
 
+    /** Whether a track has a hardware synth that is connected and heard. */
+    ready(id) {
+      const track = trackOf(id)
+      return !!track?.port && track.heard
+    },
+
     /** A note played by hand. False if the track has no hardware synth. */
     play(id, pitch, velocity, on) {
       const track = trackOf(id)

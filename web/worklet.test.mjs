@@ -234,7 +234,7 @@ test('a count gives the context frame where the song starts, even inside a block
 test('invalid counts return -1 without wrapping the beat count or starting playback', () => {
   const p = loaded()
   globalThis.currentFrame = BLOCK
-  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.5], [0, 2 ** 32 + 1]]) {
+  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.3], [0, 2 ** 32 + 1]]) {
     p.send({ type: 'count', at, beats, seq: 8 })
     assert.ok(p.render(1)[0].every((x) => x === 0))
     assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: -1, latency: 0 })
@@ -492,12 +492,50 @@ test('reports carry what the watched effect does, and nothing once none is watch
   p.render(40)
   const { effect } = posted.at(-1)
   assert.equal(effect.device, 9)
-  assert.equal(effect.values.length, 68)
+  assert.equal(effect.values.length, 70)
   assert.ok(Math.abs(effect.values[1] + 6.02) < 0.1, `${effect.values[1]} dB for a sound of 0.5`)
   p.send({ type: 'watch', device: 0 })
   assert.equal(posted.at(-1).effect, undefined)
   p.send({ type: 'watch', device: 'x' })
   assert.equal(posted.at(-1).effect, undefined)
+})
+
+test('reports carry what the Meters panel looks at, and nothing once it is closed', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: PLAN })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.send({ type: 'view', sources: [0, 1] })
+  p.render(100)
+  const { views } = posted.at(-1)
+  assert.deepEqual(views.map((values) => [values[0], values.length]), [[0, 645], [1, 645]])
+  assert.ok(Math.abs(views[0][8] + 6.02) < 0.1, `${views[0][8]} dB for a sound of 0.5`)
+  p.send({ type: 'view', sources: [0], anew: true })
+  assert.equal(posted.at(-1).views[0][1], 0)
+  p.send({ type: 'view', sources: [] })
+  assert.equal(posted.at(-1).views, undefined)
+})
+
+test('listening to one side changes the speakers and not what is recorded or exported', () => {
+  const p = loaded()
+  // The track panned to the left.
+  const words = PLAN.slice()
+  words[22] = -1
+  p.send({ type: 'plan', words })
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const block = () => {
+    const [out, song] = [0, 1].map(() => [new Float32Array(BLOCK), new Float32Array(BLOCK)])
+    p.made.process([[]], [out, song])
+    return [...out, ...song].map((side) => side[BLOCK - 1])
+  }
+  for (let i = 0; i < 20; i++) block()
+  const [left, right] = block()
+  assert.ok(left > 0.4 && Math.abs(right) < 1e-6, `${left} and ${right}`)
+  p.send({ type: 'ears', way: 1 })
+  assert.deepEqual(block(), [left / 2 + right / 2, left / 2 + right / 2, left, right].map(Math.fround))
+  p.send({ type: 'ears', way: 0 })
+  block()
+  assert.deepEqual(block(), [left, right, left, right])
 })
 
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
