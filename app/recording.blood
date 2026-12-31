@@ -108,7 +108,7 @@ pub fn Model.press_arm(mut m: Model, id: u32, more: bool = false) {
     let before = [t.id for t in m.song.project().tracks if m.is_armed(t.id)]
     let keys = m.rec.keys
     m.notice = ""
-    if !more && chosen.view_of().any({ x => !m.is_armed(x) && m.can_arm(x) }) {
+    if !more && m.arms_more(id, chosen) {
         // Before the new ones choose, so that they can have the inputs. An input stays open for them.
         for x in before {
             if chosen.contains(x) { continue }
@@ -129,6 +129,17 @@ pub fn Model.press_arm(mut m: Model, id: u32, more: bool = false) {
 
 priv fn Model.can_arm(m: Model, id: u32) -> bool {
     m.song.track(id) is .Some(t) && t.kind == session.TRACK && m.song.frozen_tracks(id).is_empty()
+}
+
+// Whether R on this track arms another of the chosen ones. Only one takes the notes: where one of them has them, another
+// instrument counts only if it is the one pressed.
+priv fn Model.arms_more(m: Model, id: u32, chosen: Vec<u32>) -> bool {
+    let has_keys = m.rec.keys is .Some(x) && chosen.contains(x)
+    for x in chosen {
+        if m.is_armed(x) || !m.can_arm(x) { continue }
+        if !has_keys || x == id || m.song.track(x) is .Some(t) && t.instrument.is_none() { return true }
+    }
+    false
 }
 
 /// Arms a track beside the others, or disarms it. Not while something is being recorded.
@@ -154,24 +165,13 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     let chosen = m.along(id)
     if chosen.len() <= 1 { m.arm(id); return }
 
-    let keys_in_chosen = false
-    let should_arm = false
-    for tid in chosen {
-        if !m.song.frozen_tracks(tid).is_empty() { continue }
-        let .Some(t) = m.song.track(tid) else { continue }
-        if t.kind != session.TRACK { continue }
-        if t.instrument.is_some() && m.armed_at(tid).is_none() {
-            if m.rec.keys == .Some(tid) { keys_in_chosen = true } else { should_arm = true }
-        } else if m.armed_at(tid).is_none() {
-            should_arm = true
-        }
-    }
-
+    let was_armed = m.is_armed(id)
+    let should_arm = m.arms_more(id, chosen)
     let changed: u32 = 0
     let refused: Vec<str> = []
     if should_arm {
         let added_audio = false
-        let keys_taken = keys_in_chosen
+        let keys_taken = m.rec.keys is .Some(x) && chosen.contains(x)
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             let name = t.name.clone()
@@ -204,7 +204,11 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
             if m.records_input() && m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
             m.settle_sources()
         }
-    } else {
+    }
+    // An armed one lets go if there was nothing to arm, or no input left for it.
+    if !should_arm || was_armed && changed == 0 {
+        should_arm = false
+        refused = []
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK { continue }

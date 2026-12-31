@@ -270,6 +270,29 @@ test "an instrument and a voice are armed together only with Ctrl, and a frozen 
     assert armed_names(r) == "Synth" && r.m.notice.starts_with("This track is frozen")
 }
 
+test "an armed instrument lets go although a second one is selected with it" {
+    let r = ready()
+    let a = r.m.song.project().tracks[0].id
+    let synth = r.m.song.add_track("Synth") ?? 0
+    let bass = r.m.song.add_track("Bass") ?? 0
+    for id in [synth, bass] { assert r.m.song.set_instrument(id, catalog.SYNTH).is_some() }
+    r.m.press_arm(synth, true)
+    r.m.on_track = true
+    r.m.track = .Some(synth)
+    r.m.tracks_picked = [synth, bass]
+    r.m.rec.open = false
+    // The voice beside them was not meant.
+    r.m.press_arm(synth)
+    assert armed_names(r) == "A" && r.m.access.said == "Disarmed 1 track."
+    // From the button of one that is not armed, the selection is armed.
+    r.m.press_arm(bass)
+    assert armed_names(r) == "Synth" && r.m.notice.starts_with("Armed 1 track. Could not arm Bass.")
+    // A voice with it can still be armed.
+    r.m.tracks_picked = [synth, bass, a]
+    r.m.press_arm(synth)
+    assert armed_names(r) == "A Synth"
+}
+
 test "nothing that is being recorded is let go: not by R, a selection, a controller or a finished freeze" {
     let r = ready()
     let a = r.m.song.project().tracks[0].id
