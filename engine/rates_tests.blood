@@ -178,7 +178,9 @@ priv fn rate_instruments(part: u64) {
         for index in 0..std.num.max(1, catalog.preset_count(kind)) {
             if index % PRESET_STEP != 0 { continue }
             let (name, values) = if catalog.preset(kind, index) is .Some(p) { (p.name.clone(), p.values.clone()) } else { ("", Vec.new<f64>()) }
-            let (d, k) = worst_octave(rate_instrument(kind, values, 48_000, low), rate_instrument(kind, values, 96_000, high))
+            // The clocks of a synth of Synthin run on between notes, so where a wave is when its note starts is chance. Several takes even that out.
+            let takes: u64 = if catalog.is_synthin(kind) { 3 } else { 1 }
+            let (d, k) = worst_octave(rate_takes(kind, values, 48_000, low, takes), rate_takes(kind, values, 96_000, high, takes))
             if d.abs() > most { apart.push("${catalog.kind_name(kind) ?? ""}, $name: $d dB at ${40.0 * std.f64.exp2(k.to_f64())} Hz") }
         }
     }

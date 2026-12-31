@@ -25,6 +25,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `hydrogen/` | pure Blood package | reading a song or the `drumkit.xml` of a kit of Hydrogen into plain data, each combination of patterns once |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
 | `drip/` | pure Blood package | the engine and the 377 sounds of [Drip Synth](https://github.com/jondot/dripsynth), named in `catalog/drip.blood`, and, in `classic.blood` and `six.blood`, the engine of Six operators; `NOTICE` has the credits. Its licences are copied into the site |
+| `synthin/`, `synthkit/`, `junebug/` | pure Blood packages | the synths of [Synthin](https://github.com/binpas/synthin): `synthkit/` has the parts they share, each synth has a package, and `synthin/` is what `synth` calls; see [Synthin](#synthin). Its `NOTICE` has the credit and the permission, and is copied into the site |
 | `sysex/` | pure Blood package | reads the voices of six-operator keyboards from `.syx` files |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
 | `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
@@ -502,6 +503,7 @@ without new project fields or a new plan version.
 | 130 | Strummed guitar | Pattern, strum at once, strum time, strings (six, twelve, ukulele), pick, struck at, brightness, ring, release, palm mute, finger noise, body, body size, capo, swing, looseness, out of tune, width, velocity, level |
 | 131 | String section | Way of playing, players, group (0 by key), divide, bow, brightness, vibrato, its rate and delay, detune, timing, slide, one line, what chooses the way, length of short notes, ring of plucked ones, strokes a second, rosin, body, width, attack, release, velocity, level |
 | 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
+| 136 | Junebug | The 48 settings of `JUNEBUG_CONTROLS` in `catalog/junebug.blood`, in that order |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -629,6 +631,19 @@ Bloodsynth) until something else changes the song, the list is filtered in anoth
   sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
 - **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on. Behind the last
   note of the song it calls `release_all`, because an export stops there and keeps what rings.
+
+### Synthin
+
+Each synth is one kind (from 136 on) and one `synthkit.Engine<V>` with voices of its own, eight at once in one `simd<f32, 8>`. The engine keeps the keys,
+gives them to voices, and runs the effects behind them. To add a synth:
+
+- `<name>/`: its voices, which implement `synthkit.Voices`, its settings as constants, and tests like those of `junebug/`.
+- `synthin/rack.blood`: a field, and a line in each function.
+- `catalog/<name>.blood`: settings and sounds, both in an order that never changes, because songs save it. `catalog/synthin.blood` finds them by kind.
+  Limits, names, choices, explanations, groups and presets come from these lists.
+- The lists by kind in `catalog/` and the tables of this file. `is_synthin` covers the credit in the panel, the wheels and MPE.
+
+A synth without a panel of its own has the plain one with all its settings.
 
 ### Effects on notes
 

@@ -103,12 +103,13 @@ fn Instrument.place_finger(mut i: Instrument, key: u32) {
     for g in mut i.grains_inst { g.touch(key, f.bend, f.push()) }
     // It has a use of its own for each of the three. Only one of these finds the key.
     for d in mut i.drips { for live in [true, false] { let _ = d.touch(key, live, f.bend, f.brightness, f.pressure) } }
+    for s in mut i.synthins { for live in [true, false] { let _ = s.touch(key, live, f.bend, f.brightness, f.pressure) } }
 }
 
 priv fn Instrument.holds(i: Instrument, pitch: u32, live: bool) -> bool {
     i.bass_guitars.any({ b => b.holds(pitch, live) }) ||
     i.keys.any({ k => k.holds(pitch, live) }) || i.strings_inst.any({ s => s.holds(pitch, live) }) ||
-        i.struck_inst.any({ s => s.holds(pitch, live) }) || i.grains_inst.any({ g => g.holds(pitch, live) }) || i.drips.any({ d => d.holds(pitch, live) })
+        i.struck_inst.any({ s => s.holds(pitch, live) }) || i.grains_inst.any({ g => g.holds(pitch, live) }) || i.drips.any({ d => d.holds(pitch, live) }) || i.synthins.any({ s => s.holds(pitch, live) })
 }
 
 /// Moves the finger on a key that is down. `live` says whether a hand holds it or the song; the other one's notes stay as they are. False

@@ -1,0 +1,349 @@
+/// A synth as the instrument sees it: keys and settings in, sound out. It never allocates while it plays.
+/// `V` is what makes the sound; everything around it is the same for every synth.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../NOTICE. Changed for Bloodline: keys and
+/// settings come by calls and not through MIDI and shared memory, the song and the hands have wheels of their own, and it rests
+/// when nothing is heard.
+namespace synthkit
+
+/// The voices of a synth. `value` holds its settings in their units, in the order of its list in `catalog`.
+pub trait Voices {
+    /// New voices for another sample rate.
+    fn at_rate(v: Self, rate: f32) -> Self;
+    fn habits(v: Self, value: [f32]) -> Habits;
+    fn settings(v: Self, value: [f32]) -> Settings;
+    /// How loud a lane is, from 0 to 1, and whether anything of it can still be heard.
+    fn level(v: Self, lane: u64) -> f32;
+    fn alive(v: Self, lane: u64) -> bool;
+    /// Ends a lane at once. It has faded out before.
+    fn quench(mut v: Self, lane: u64);
+    /// A finger went down, whether or not it starts a new note.
+    fn pressed(mut v: Self);
+    /// Starts the envelopes of a lane.
+    fn strike(mut v: Self, lane: u64, value: [f32]);
+    /// What moves in every tick, such as an LFO.
+    fn begin(mut v: Self, value: [f32], mut keys: Keys, dt: f32);
+    /// Adds one tick of sound at twice the sample rate. Not called when nothing sounds. The loudness of lane `i` must have
+    /// `keys.key[i].fade` in it.
+    fn play(mut v: Self, value: [f32], h: Habits, mut keys: Keys, mut left: [f32; 32], mut right: [f32; 32]);
+    /// Between the voices and the effects.
+    fn after(mut v: Self, value: [f32], mut left: [f32; 16], mut right: [f32; 16]);
+}
+
+/// The largest block accepted by render.
+pub const MAX_BLOCK: u64 = 4096
+/// Below this the effects count as silent.
+const QUIET: f32 = 0.00002
+
+pub struct Engine<V> {
+    rate: f32, voices: V, keys: Keys
+    priv habits: Habits, priv effects: Effects, priv halver: Halver
+    priv params: Vec<catalog.Param>
+    /// Where the settings go and where they are, those in hertz and seconds as octaves, and then in their units.
+    priv goal: Vec<f32>, priv at: Vec<f32>, priv value: Vec<f32>, priv fresh: bool = true, priv moving: bool = true
+    priv out_l: [f32; 16], priv out_r: [f32; 16], priv ready: u64 = 0
+    /// Seconds without a sound, and whether that has been long enough. The effects ring on after the last note.
+    priv quiet: f32 = 0.0, priv asleep: bool = true
+    /// What is left while everything fades, or 1.
+    priv fade: f32 = 1.0
+}
+/// An engine for a synth with these settings and `keys` keys at once, at 8000 to 192000 Hz.
+pub fn engine<V: Voices>(rate: f32, move voices: V, params: Vec<catalog.Param>, keys: u64) -> Engine<V> {
+    let goal = [octaves(p, p.default) for p in params]
+    let value = [p.default.to_f32() for p in params]
+    let e = Engine { rate, voices: voices.at_rate(rate), keys: Keys.new(keys), habits: Habits {}, effects: Effects.new(rate), halver: Halver.new(rate), params: params.clone(), at: goal.clone(), goal, value, out_l: [0.0; 16], out_r: [0.0; 16] }
+    e.sync()
+    e
+}
+
+/// Hertz and seconds move evenly by octaves, everything else by its plain value.
+@inline fn bent(p: catalog.Param) -> bool { (p.unit == "Hz" || p.unit == "s") && p.min > 0.0 }
+fn octaves(p: catalog.Param, value: f64) -> f32 { if bent(p) { std.f64.log2(value).to_f32() } else { value.to_f32() } }
+
+/// Set a parameter. A switch counts at once, everything else takes a few milliseconds while something sounds.
+pub fn Engine.set<V: Voices>(mut e: Engine<V>, index: u32, value: f64) -> bool {
+    let i = index.to_u64()
+    if i >= e.params.len() || !e.params[i].accepts(value) { return false }
+    e.goal[i] = octaves(e.params[i], value)
+    e.moving = true
+    if e.asleep { e.fresh = true }
+    true
+}
+
+fn Engine.alive<V: Voices>(e: Engine<V>, i: u64) -> bool { e.keys.key[i].gate() || e.voices.alive(i) }
+fn Engine.plays<V: Voices>(e: Engine<V>, i: u64) -> bool { i < e.keys.count && e.fade == 1.0 && !e.keys.key[i].leaving && e.alive(i) }
+/// How many voices sound and are not on their way out.
+pub fn Engine.voices<V: Voices>(e: Engine<V>) -> u64 {
+    let n: u64 = 0
+    for i in 0..e.keys.count { if e.plays(i) { n += 1 } }
+    n
+}
+/// The quietest of those voices, and how loud it is without the effects.
+pub fn Engine.quietest<V: Voices>(e: Engine<V>) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for i in 0..e.keys.count {
+        if !e.plays(i) { continue }
+        // One that has just started counts as loud as it will be.
+        let loud = if e.keys.key[i].gate() { std.f32.max(e.voices.level(i), 0.3) } else { e.voices.level(i) }
+        if best is .Some((_, least)) { if least <= loud.to_f64() { continue } }
+        best = .Some((i, loud.to_f64()))
+    }
+    let (i, loud) = best?
+    .Some((i, loud * e.voices.settings(e.value).volume.to_f64()))
+}
+/// Fade one voice out in five milliseconds.
+pub fn Engine.fade_voice<V: Voices>(mut e: Engine<V>, voice: u64) { if voice < e.keys.count { e.keys.key[voice].leaving = true; e.keys.key[voice].down = false } }
+
+/// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
+pub fn Engine.press<V: Voices>(mut e: Engine<V>, pitch: u32, place: f64, velocity: f64, live: bool) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) || !(place >= -100.0 && place <= 200.0) { return false }
+    // In the single-note modes, letting go first would play the key below for a moment.
+    if velocity == 0.0 { e.note_off(pitch); return true }
+    // What was still fading goes now, because the note must not fade with it.
+    if e.fade < 1.0 { e.clear() }
+    e.asleep = false
+    e.quiet = 0.0
+    if e.moving { e.sync() }
+    let n = pitch.to_u64()
+    e.keys.held[n] = true
+    e.keys.live[n] = live
+    e.keys.places[n] = place.to_f32()
+    e.keys.fingers[n] = Finger {}
+    if e.habits.arpeggio > 0.0 && pitch < e.habits.arpeggio_below {
+        e.keys.chord.retain { c => c.0 != pitch }
+        if e.keys.chord.len() == 0 && e.keys.stepped is .None { e.keys.step_at = 1.0; e.keys.step = 0 }
+        if e.keys.chord.len() < 128 { e.keys.chord.push((pitch, velocity.to_f32())); e.keys.chord.sort_by { x, y => x.0.cmp(y.0) } }
+        return true
+    }
+    e.sound(pitch, pitch, velocity.to_f32())
+    true
+}
+
+/// The voice for a new note: the same note again, a silent one, a fading one, or the oldest.
+fn Engine.choose<V: Voices>(e: Engine<V>, note: u32) -> u64 {
+    for i in 0..e.keys.count { if e.keys.key[i].note == note && e.alive(i) { return i } }
+    if e.habits.assign == .Reuse { for i in 0..e.keys.count { if !e.keys.key[i].gate() { return i } } }
+    let best: u64 = 0
+    let score: f32 = 1.0e30
+    for i in 0..e.keys.count {
+        let k = e.keys.key[i]
+        let age = (e.keys.clock - k.age).to_f32()
+        let s = if !e.alive(i) { if e.habits.turns { -2.0e6 - std.f32.min(age, 9.0e5) } else { -1.0e9 } } else if !k.gate() { e.voices.level(i) - 1.0e6 } else { 0.0 - std.f32.min(age, 9.0e5) }
+        if s < score { score = s; best = i }
+    }
+    best
+}
+fn Engine.start<V: Voices>(mut e: Engine<V>, i: u64, note: u32, from: u32, velocity: f32, strike: bool) {
+    e.keys.clock += 1
+    let k = e.keys.key[i]
+    k.place = e.keys.places[from.to_u64()] + (note - from).to_f32()
+    k.pitch = if e.habits.portamento > 0.0011 { e.keys.last_pitch } else { k.place }
+    k.note = note
+    k.from = from
+    k.live = e.keys.live[from.to_u64()]
+    k.velocity = velocity
+    k.down = true
+    k.fade = 1.0
+    k.leaving = false
+    k.age = e.keys.clock
+    if strike {
+        k.touch = 0.0
+        k.onset = e.habits.onset * (0.3 + 0.7 * velocity)
+        e.voices.strike(i, e.value)
+    }
+    e.keys.key[i] = k
+}
+
+/// Plays a note on the voices that the assign mode gives it.
+fn Engine.sound<V: Voices>(mut e: Engine<V>, note: u32, from: u32, velocity: f32) {
+    e.voices.pressed()
+    match e.habits.assign {
+        .Poly | .Reuse => e.start(e.choose(note), note, from, velocity, true)
+        .Unison | .Solo => {
+            // A new key while another is down bends the note and does not strike it again.
+            let fresh = e.keys.stack.len() == 0 || e.habits.again
+            e.keys.stack.retain { n => n != from }
+            if e.keys.stack.len() < 128 { e.keys.stack.push(from) }
+            // A key over the lowest one waits for its turn.
+            if e.keys.top(e.habits) != from { return }
+            let count: u64 = if e.habits.assign == .Unison { 8 } else { 1 }
+            for i in 0..count { e.start(i, note, from, velocity, fresh) }
+            for i in count..e.keys.count { e.keys.key[i].down = false }
+        }
+    }
+    e.keys.last_pitch = e.keys.places[from.to_u64()] + (note - from).to_f32()
+}
+/// Release the held note on a key.
+pub fn Engine.note_off<V: Voices>(mut e: Engine<V>, pitch: u32) {
+    if pitch > 127 { return }
+    e.keys.held[pitch.to_u64()] = false
+    e.keys.chord.retain { c => c.0 != pitch }
+    // A key pressed in Unison or Solo can be released in any mode.
+    e.keys.stack.retain { n => n != pitch }
+    // A note of the arpeggio ends with its step, one that was held before the arpeggio ends now.
+    if e.keys.stepped is .Some(step) {
+        for i in 0..e.keys.count { if e.keys.key[i].from == pitch && e.keys.key[i].note != step { e.keys.key[i].down = false } }
+        return
+    }
+    let single = e.habits.assign == .Unison || e.habits.assign == .Solo
+    if single && e.keys.stack.len() > 0 {
+        let top = e.keys.top(e.habits)
+        for i in 0..(if e.habits.assign == .Unison { 8u64 } else { 1 }) {
+            if e.keys.key[i].note != top {
+                e.keys.last_pitch = e.keys.key[i].pitch
+                e.start(i, top, top, e.keys.key[i].velocity, false)
+            }
+        }
+        e.keys.last_pitch = e.keys.places[top.to_u64()]
+        return
+    }
+    for i in 0..e.keys.count { if e.keys.key[i].from == pitch { e.keys.key[i].down = false } }
+}
+/// Release every held key.
+pub fn Engine.release_all<V: Voices>(mut e: Engine<V>) {
+    for i in 0..e.keys.count { e.keys.key[i].down = false }
+    e.keys.stack.clear()
+    e.keys.chord.clear()
+    e.keys.stepped = .None
+    e.keys.held = [false; 128]
+}
+/// Fade everything to silence in five milliseconds, with the effects.
+pub fn Engine.silence<V: Voices>(mut e: Engine<V>) {
+    e.release_all()
+    if e.asleep { e.clear() } else if e.fade == 1.0 { e.fade = 1.0 - 200.0 / e.rate }
+}
+/// Leaves nothing of what was played.
+fn Engine.clear<V: Voices>(mut e: Engine<V>) {
+    for i in 0..e.keys.count { e.voices.quench(i); e.keys.key[i].leaving = false; e.keys.key[i].fade = 1.0; e.keys.key[i].touch = 0.0 }
+    e.rest()
+}
+fn Engine.rest<V: Voices>(mut e: Engine<V>) {
+    e.effects.clear()
+    e.halver.clear()
+    e.ready = 0
+    e.fade = 1.0
+    e.asleep = true
+    e.fresh = true
+}
+
+/// Bend by this many semitones the notes that are played by hand, or those of the song.
+pub fn Engine.tune<V: Voices>(mut e: Engine<V>, live: bool, semitones: f64) {
+    if semitones >= -48.0 && semitones <= 48.0 { e.keys.hands[if live { 1 } else { 0 }].bend = semitones.to_f32() }
+}
+/// The modulation wheel and the pressure of the keyboard, from 0 to 1, for the hands or for the song.
+pub fn Engine.express<V: Voices>(mut e: Engine<V>, live: bool, modulation: f64, pressure: f64) {
+    if !(modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0) { return }
+    let i: u64 = if live { 1 } else { 0 }
+    e.keys.hands[i].wheel = modulation.to_f32()
+    e.keys.hands[i].pressure = pressure.to_f32()
+}
+/// Transfer a shared key to its remaining holder without starting another attack.
+pub fn Engine.hold_as<V: Voices>(mut e: Engine<V>, pitch: u32, live: bool) {
+    if pitch > 127 || !e.keys.held[pitch.to_u64()] || e.keys.live[pitch.to_u64()] == live { return }
+    e.keys.live[pitch.to_u64()] = live
+    e.keys.fingers[pitch.to_u64()] = Finger {}
+    for i in 0..e.keys.count { if e.keys.key[i].from == pitch && e.keys.key[i].down { e.keys.key[i].live = live } }
+}
+/// Move one held key. Bend is in semitones, brightness is bipolar and pressure goes from 0 to 1.
+pub fn Engine.touch<V: Voices>(mut e: Engine<V>, pitch: u32, live: bool, bend: f64, brightness: f64, pressure: f64) -> bool {
+    if pitch > 127 || !(bend.abs() <= 48.0 && brightness.abs() <= 1.0 && pressure >= 0.0 && pressure <= 1.0) { return false }
+    if e.holds(pitch, live) { e.keys.fingers[pitch.to_u64()] = Finger { bend: bend.to_f32(), brightness: brightness.to_f32(), pressure: pressure.to_f32() } }
+    true
+}
+/// Whether a key is down, held by a hand or by the song.
+pub fn Engine.holds<V: Voices>(e: Engine<V>, pitch: u32, live: bool) -> bool { pitch < 128 && e.keys.held[pitch.to_u64()] && e.keys.live[pitch.to_u64()] == live }
+
+/// Moves the arpeggio by one tick: each step sounds for half of its time.
+fn Engine.arpeggiate<V: Voices>(mut e: Engine<V>, dt: f32) {
+    let h = e.habits
+    if h.arpeggio <= 0.0 && e.keys.chord.len() > 0 { e.keys.chord.clear() }
+    if e.keys.chord.len() == 0 && e.keys.stepped is .None { return }
+    e.keys.step_at += h.arpeggio * dt
+    if e.keys.stepped is .Some(n) && (e.keys.step_at >= 0.5 || e.keys.chord.len() == 0) {
+        for i in 0..e.keys.count { if e.keys.key[i].note == n { e.keys.key[i].down = false } }
+        e.keys.stack.clear()
+        e.keys.stepped = .None
+    }
+    if e.keys.step_at < 1.0 || e.keys.chord.len() == 0 { return }
+    e.keys.step_at = e.keys.step_at.fract()
+    let count = e.keys.chord.len()
+    let all = count * std.num.clamp(h.octaves, 1, 4)
+    let at = match h.climb {
+        .Up => e.keys.step % all
+        .Down => all - 1 - e.keys.step % all
+        // The ends sound once.
+        .Both => { let turn = std.num.max(all * 2, 3) - 2; let s = e.keys.step % turn; if s < all { s } else { turn - s } }
+        .Random => { e.keys.seed = random(e.keys.seed); (e.keys.seed >> 9).to_u64() % all }
+    }
+    e.keys.step += 1
+    let (from, velocity) = e.keys.chord[at % count]
+    let note = from + (at / count).to_u32() * 12
+    e.sound(note, from, velocity)
+    e.keys.stepped = .Some(note)
+}
+
+/// Moves the settings to where they go. Continuous ones take a few milliseconds, so they do not click.
+fn Engine.sync<V: Voices>(mut e: Engine<V>) {
+    let ease = pace(0.004, TICK.to_f32() / e.rate)
+    e.moving = false
+    for i in 0..e.at.len() {
+        let (goal, now) = (e.goal[i], e.at[i])
+        if goal == now && !e.fresh { continue }
+        let p: view catalog.Param = e.params[i]
+        let near = 0.0005 * (p.max - p.min).to_f32() * (if bent(p) { 0.0 } else { 1.0 }) + 0.0005
+        e.at[i] = if e.fresh || p.whole || (goal - now).abs() < near { goal } else { now + (goal - now) * ease }
+        if e.at[i] != goal { e.moving = true }
+        e.value[i] = if bent(p) { std.f32.exp2(e.at[i]) } else { e.at[i] }
+    }
+    e.fresh = false
+    e.habits = e.voices.habits(e.value)
+}
+
+fn Engine.tick<V: Voices>(mut e: Engine<V>) {
+    if e.moving || e.fresh { e.sync() }
+    let dt = TICK.to_f32() / e.rate
+    e.arpeggiate(dt)
+    e.voices.begin(e.value, mut e.keys, dt)
+    e.keys.glide(e.habits, dt)
+    let any = false
+    for i in 0..e.keys.count {
+        if e.keys.key[i].leaving && e.keys.key[i].fade == 0.0 { e.voices.quench(i); e.keys.key[i].leaving = false }
+        if e.alive(i) { any = true }
+    }
+    let left: [f32; 32] = [0.0; 32]
+    let right: [f32; 32] = [0.0; 32]
+    if any { e.voices.play(e.value, e.habits, mut e.keys, mut left, mut right) }
+    e.halver.run(left, right, mut e.out_l, mut e.out_r)
+    e.voices.after(e.value, mut e.out_l, mut e.out_r)
+    let s = e.voices.settings(e.value)
+    e.effects.run(s, mut e.out_l, mut e.out_r)
+    e.ready = TICK
+    let loud: f32 = 0.0
+    for i in 0..TICK { loud = std.f32.max(loud, std.f32.max(e.out_l[i].abs(), e.out_r[i].abs())) }
+    if any || loud > QUIET || e.keys.chord.len() > 0 { e.quiet = 0.0; return }
+    e.quiet += dt
+    // An echo or the room may be silent between two sounds.
+    if e.quiet > 0.2 + (if s.delay_mix > 0.0 { s.delay_time * 2.0 } else { 0.0 }) { e.rest() }
+}
+
+/// Whether another block needs rendering.
+pub fn Engine.active<V: Voices>(e: Engine<V>) -> bool { !e.asleep }
+
+/// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
+pub fn Engine.render<V: Voices>(mut e: Engine<V>, mut left: [f32], mut right: [f32]) -> bool {
+    if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
+    for at in 0..left.len() {
+        if e.asleep { return true }
+        // The engine always renders 16 frames, whatever the blocks are like, so that a song sounds the same with blocks of any size.
+        if e.ready == 0 { e.tick(); if e.asleep { return true } }
+        let from = TICK - e.ready
+        let fade = e.fade * e.fade * (3.0 - 2.0 * e.fade)
+        left[at] += e.out_l[from] * fade
+        right[at] += e.out_r[from] * fade
+        e.ready -= 1
+        if e.fade < 1.0 {
+            e.fade -= 200.0 / e.rate
+            if e.fade <= 0.0 { e.clear() }
+        }
+    }
+    true
+}

@@ -344,6 +344,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
                 bloodsynth_credit(mut v)
             } else if x.kind == catalog.DRIP {
                 drip_strip(mut v, m, x.to_owned())
+            } else if catalog.is_synthin(x.kind) {
+                synthin_credit(mut v, m)
             } else if x.kind == catalog.GRANULAR || x.kind == catalog.SAMPLER {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })

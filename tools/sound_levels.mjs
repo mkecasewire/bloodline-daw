@@ -35,6 +35,7 @@ export const LIMITS = { level: -18, around: 2, drums: -24.8, aroundDrums: 1.5, c
 const CHORDS = 'a chord of its many voices reaches full level long before one line is loud'
 const ONE_HIT = 'one hard hit, which reaches full level on a chord long before the whole is loud'
 const DAMPED = 'short damped notes, which reach full level on a chord long before one line is loud'
+const PLUCKED = 'the hard start of each note, which adds up on a chord to full level long before a line is loud'
 export const ACCEPTED = {
   'Transitions: Steel gate': { least: -25.5, why: ONE_HIT },
   'Transitions: Back draft': { least: -25.5, why: ONE_HIT },
@@ -44,6 +45,10 @@ export const ACCEPTED = {
   'Wavetable: Wide anthem lead': { least: -23.4, why: CHORDS },
   'Four sounds: Choir in the square': { least: -23.2, why: CHORDS },
   'Four sounds: Broken radio dance': { least: -26.8, why: 'one long note is its whole phrase, and a chord of four such notes is 7 dB louder' },
+  'Junebug: Rubber stem': { least: -23.4, why: PLUCKED },
+  'Junebug: Picked root': { least: -23.2, why: PLUCKED },
+  'Junebug: Clover clav': { least: -20.7, why: PLUCKED },
+  'Junebug: Bug zapper': { least: -21.8, why: 'a zap of a tenth of a second, already at the top of its level control' },
   'Drum machine: Tight kit': { least: -26.8, why: 'as loud as Studio kit but with shorter hits, and songs know it by its settings' },
   'Strings: Dry wood tick': { least: -26.6, why: 'a tick of a twentieth of a second, already at the top of its level control' },
   'Bass guitar: Muted pick': { least: -21.8, why: DAMPED },
