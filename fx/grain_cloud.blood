@@ -20,6 +20,7 @@ priv struct CloudGrain {
     step: f64
     age: u64 = 0
     frames: u64
+    inv_frames: f32
     left: f32
     right: f32
 }
@@ -114,6 +115,7 @@ priv fn GrainCloud.launch(mut u: GrainCloud, key: f64) {
     let pan = u.values[catalog.GRAINS_PAN] / 100.0 * catalog.chance(GRAIN_SEED + 3, number)
     u.grains.push(CloudGrain {
         pos: u.written.to_f64() - std.f64.max(least, std.f64.min(back, most)), step, frames: frames.to_u64()
+        inv_frames: 2.0 / frames.to_f32()
         left: std.f64.min(1.0, 1.0 - pan).to_f32(), right: std.f64.min(1.0, 1.0 + pan).to_f32()
     })
 }
@@ -133,21 +135,29 @@ priv fn GrainCloud.sound(mut u: GrainCloud, ease: f32) -> (f32, f32, f32) {
     let weight: f32 = 0.0
     let power: f32 = 0.0
     let keep = 0u64
-    for j in 0..u.grains.len() {
+    let n = u.grains.len()
+    for j in 0..n {
         let g = u.grains[j]
         // Out of reach only if a freeze began or ended under way.
-        let pos = std.f64.clamp(g.pos, oldest, newest)
+        let pos = if g.pos >= oldest && g.pos <= newest { g.pos } else { std.f64.clamp(g.pos, oldest, newest) }
         let at = pos.to_u64()
         let t = (pos - at.to_f64()).to_f32()
         let (a, b, c, d) = ((at - 1) & mask, at & mask, (at + 1) & mask, (at + 2) & mask)
-        let half = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * 2.0 / g.frames.to_f32()
+        let half = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * g.inv_frames
         let w = half * half * (3.0 - 2.0 * half)
         let speed = std.f64.abs(g.step)
         let (src_l, src_r) = if speed > 1.0 && pos >= oldest + 16.0 && pos <= newest - 15.0 {
             let (one, two) = fast_pair(u.left, u.right, 1, at + 1, 1.0 - t.to_f64(), speed)
             (one.to_f32(), two.to_f32())
         } else {
-            (audio.hermite4(u.left[a], u.left[b], u.left[c], u.left[d], t), audio.hermite4(u.right[a], u.right[b], u.right[c], u.right[d], t))
+            // The cubic Hermite weights of `audio.hermite4`, once for both channels.
+            let t2 = t * t
+            let t3 = t2 * t
+            let h0 = -0.5 * t + t2 - 0.5 * t3
+            let h1 = 1.0 - 2.5 * t2 + 1.5 * t3
+            let h2 = 0.5 * t + 2.0 * t2 - 1.5 * t3
+            let h3 = -0.5 * t2 + 0.5 * t3
+            (h0 * u.left[a] + h1 * u.left[b] + h2 * u.left[c] + h3 * u.left[d], h0 * u.right[a] + h1 * u.right[b] + h2 * u.right[c] + h3 * u.right[d])
         }
         let x = g.left * src_l
         let y = g.right * src_r
@@ -155,14 +165,19 @@ priv fn GrainCloud.sound(mut u: GrainCloud, ease: f32) -> (f32, f32, f32) {
         l += w * x
         r += w * y
         power += w * (x * x + y * y)
-        g.pos += g.step
-        g.age += 1
-        if g.age < g.frames {
-            u.grains[keep] = g
+        let next_pos = g.pos + g.step
+        let next_age = g.age + 1
+        if next_age < g.frames {
+            if keep != j {
+                u.grains[keep] = CloudGrain { pos: next_pos, age: next_age, ..g }
+            } else {
+                u.grains[j].pos = next_pos
+                u.grains[j].age = next_age
+            }
             keep += 1
         }
     }
-    u.grains.truncate(keep)
+    if keep < n { u.grains.truncate(keep) }
     let scale = 1.0f32 / std.num.max(1.0f32, weight)
     l *= scale
     r *= scale

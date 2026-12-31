@@ -817,7 +817,7 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
     const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
-    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined, omissions: undefined, include_marked: undefined, finish_marked: undefined }))
     return true
   } catch {
     return false
