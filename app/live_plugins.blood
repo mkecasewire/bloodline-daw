@@ -36,7 +36,8 @@ pub fn Vst.replacement(v: Vst, id: str, name: str, vendor: str, instrument: bool
     let by_name = ""
     let (ids, names) = (0u64, 0u64)
     for k in v.known {
-        if k.id.len() != 32 || k.instrument != instrument { continue }
+        // A CLAP plugin does not know the settings of VST2.
+        if k.id.len() != 32 || k.instrument != instrument || plugin_format(k.id) == "CLAP" { continue }
         if id.len() == 8 && std.text.lower(k.id).starts_with(std.text.lower("565354$id")) {
             if by_id != k.id { by_id = k.id.clone(); ids += 1 }
         }
