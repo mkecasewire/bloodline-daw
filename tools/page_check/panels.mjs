@@ -58,6 +58,7 @@ export const PANELS = [
   panel('automation of lost settings', 'Automation of settings that are gone…'),
   toggled('mixer', 'Mixer or arrangement'),
   { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
+  { name: 'linked fader', open: [audio, 'Link to a fader…', { press: 'Enter' }, { click: 'Link 1, linked fader, menu' }], after: [undo, undo, 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
@@ -180,6 +181,7 @@ export const PANELS = [
   panel('draw pitch', notes, 'Edit notes', 'Draw the pitch of single notes, on or off'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
+  panel('programs of a hardware synth', notes, 'Use instrument: Hardware synth', 'Programs of the hardware synth…'),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Acoustic drums', 'Bloodsynth', 'Hardware synth'].map(instrument),
   { name: 'instrument Bloodsynth, sounds', open: [...instrument('Bloodsynth').open, { click: 'Sound' }] },
   { name: 'instrument Drum machine, layers', open: [...instrument('Drum machine').open, { maybe: 'Layers' }] },

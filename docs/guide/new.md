@@ -10,8 +10,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine with their choke groups,
   and key groups become an instrument in the Sampler. Read more in [MPC programs](soundfonts.md).
+- **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
+  [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
+- **Move several tracks with one fader.** Select tracks anywhere in the song and choose [Link to a fader…](app). Their own faders
+  stay where they are. Read more in [Mixing](mixing.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
   [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
