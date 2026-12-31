@@ -1207,6 +1207,7 @@ app_zones_done(h, id, rows: [f64]) -> bool       its results, see `Model.zones_d
 app_zones_sfz(h, mut out: [u8]) -> u32           the open instrument as JSON: name, SFZ text, and a path for each recording
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
+app_reaper_backwards(h, mut out: [u8]) -> u32    1 for each path that is played backwards, of which the host stages a turned copy
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
@@ -1242,6 +1243,7 @@ app_export_picture(h, name: [u8])                name of the picture chosen for 
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
 app_follow_tempo(h, bpm: f64) -> bool            sets song tempo from an outside clock without adding an undo step
+app_tours(h, set: u32) -> u32                    the first steps done, a bit each, and 16 when their button is hidden; up to 31 sets them, others only ask
 app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 6
 ```
 
@@ -1278,8 +1280,10 @@ REAPER import uses `151` to pick a project, `152` to add recordings (0 for files
 −1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
 files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
 filesystem or network access. `app/reaper.blood` checks the folder layout and track limits before
-resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
-a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
+resetting the session. `app/reaper_song.blood` and `app/reaper_devices.blood` turn the project into an `ableton.Set` with devices that
+are ready, and `song_of` in `app/live_song.blood` makes the song from it, as for a Live set. So both imports share tracks, returns, plug-ins,
+automation, limits and the report. A folder with items gets a separate child for them. Like Live import, replacement clears the
+previous project's undo history. A path that is played both ways is asked for twice; the page reverses the samples of the second.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
@@ -1496,6 +1500,9 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
   list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
   `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+- `app/note_check.blood` is "Check the notes…". `notes.find_flaws` finds, `notes.repair_flaws` repairs, and `Roll.go_to` shows a
+  note. It looks only at notes inside the window of a clip. The session cuts overlaps on a key as it stores a list, so
+  a double there is a very short note right before a whole one.
 - `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
 - `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
 - `Roll.sounding` is the note that is held: a piano key, or a note being drawn or dragged. `sound_written` asks the host for
@@ -1781,6 +1788,14 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 `app/templates.blood` holds the four templates. Each is a function that fills an empty song through `session`, in one undo step
 after a reset, so the host treats it as a new project (effect 7) and needs no part of its own. They hold no audio. Levels are
 set so that the mix stays below full scale, which `tools/templates.test.mjs` checks with the built engine.
+
+### First steps
+
+`app/first_steps.blood` holds the four tours, with every text in `tour_words`. `Model.check_tour` runs after each message and before each
+frame. It reads from the song which steps are done, so an undone step comes back; only steps such as playing are remembered. Values
+are compared with those that the tour first saw for the same id. After a frame, `Model.point_tour` looks for the next thing to use
+among the controls by its name, so renaming a control needs its name changed in `Model.tour_step` too. A step can name several controls:
+the first one on the screen gets the frame, and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
 
 ### Key, chords and parts
 
@@ -2563,6 +2578,8 @@ same stale material triggers just one whole plan. A rejected whole plan is repor
 times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
+Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
 `web/store.js` always writes raw 32-bit float audio immediately so saving
