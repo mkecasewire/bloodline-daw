@@ -21,6 +21,9 @@ export function beatSeconds(beat, bpm) {
   return seconds
 }
 
+/** The second a saved clip ends on. As in Clip.beat_at: notes and recordings that follow the tempo keep their length in beats. */
+export const clipEnd = ({ start, dur, tempo }, bpm) => tempo ? beatSeconds(start + dur * tempo / 60, bpm) : beatSeconds(start, bpm) + dur
+
 /** The beat that comes on a second of the song. The reverse of `beatSeconds`. */
 export function secondsBeat(seconds, bpm) {
   if (!Array.isArray(bpm)) return seconds * bpm / 60

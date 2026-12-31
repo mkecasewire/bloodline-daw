@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 131, 132, 134, 135]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135]
     assert DRIP == 125 && kind_name(DRIP) == .Some("Drip Synth") && sample_count(DRIP) == 0
     assert param_count(DRIP) == 22 && preset_count(DRIP) == 377
     assert EKEYS == 134 && kind_name(EKEYS) == .Some("Electric keys") && param_count(EKEYS) == 16 && preset_count(EKEYS) == 16
@@ -22,7 +22,11 @@ test "instrument names and recording slots follow the saved codes" {
     assert param_count(BASSGUITAR) == 12 && preset_count(BASSGUITAR) == 16
     assert PIPES == 135 && kind_name(PIPES) == .Some("Pipe organ") && sample_count(PIPES) == 0
     assert param_count(PIPES) == 23 && preset_count(PIPES) == 16
+    assert PATCHWORK == 133 && kind_name(PATCHWORK) == .Some("Patchwork") && sample_count(PATCHWORK) == 0
+    assert param_count(PATCHWORK) == 213 && preset_count(PATCHWORK) == 20
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
+    assert STRUMMED == 130 && kind_name(STRUMMED) == .Some("Strummed guitar") && sample_count(STRUMMED) == 0
+    assert param_count(STRUMMED) == 20 && preset_count(STRUMMED) == 20 && strum_step_at(0, 0).is_none() && strum_step_at(8, 7).is_some()
     assert param_count(VECTOR) == 54 && preset_count(VECTOR) == 32
     assert BLOODSYNTH == 124 && kind_name(BLOODSYNTH) == .Some("Bloodsynth") && sample_count(BLOODSYNTH) == 0
     assert param_count(BLOODSYNTH) == 10 && preset_count(BLOODSYNTH) == 90

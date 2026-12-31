@@ -1,4 +1,4 @@
-// Breaks the audio engine of the built app at five moments, and looks whether the song is whole and Play works again.
+// Breaks the audio engine of the built app at six moments, and looks whether the song is whole and Play works again.
 // node tools/engine_crash.mjs [folder] [--only word]     needs Chrome or Chromium, as tools/page_check.mjs does.
 // The engine fails by a plan that is none: its worklet then gives up as it does after a trap.
 import assert from 'node:assert/strict'
@@ -29,6 +29,13 @@ function prepare(plugin) {
   globalThis.crash = () => engines.at(-1).port.postMessage({ type: 'plan', words: null })
   // The next plugin waits for `openPlugin()`.
   const opened = new Promise((done) => { globalThis.openPlugin = done })
+  // Audio comes back without its notes and moves, and a little higher, by which one hears that it went through the plugin.
+  const played = (data) => {
+    const frames = new DataView(data).getUint32(12, true)
+    const back = data.slice(0, 48 + frames * 8)
+    new Float32Array(back, 48).forEach((x, i, all) => { all[i] = x + 0.05 })
+    return back
+  }
   const Real = Worker
   globalThis.Worker = class {
     constructor(url, options) {
@@ -37,12 +44,13 @@ function prepare(plugin) {
     async postMessage({ id, url, send, port }) {
       const say = (type, data) => setTimeout(() => this.onmessage({ data: { id, type, data } }))
       if (url) return say('open')
-      if (port || !send) return
-      if (typeof send !== 'string') {
-        // Audio comes back as it is, without its notes and moves.
-        const frames = new DataView(send).getUint32(12, true)
-        return say('message', send.slice(0, 48 + frames * 8))
+      if (port) {
+        // In a worker, as in the real one: the page may be too busy to answer in time.
+        const answer = `const played = ${played}; onmessage = ({ data: port }) => { port.onmessage = ({ data: { serial, data } }) => port.postMessage({ serial, data: played(data) }) }`
+        return new Real(URL.createObjectURL(new Blob([answer]))).postMessage(port, [port])
       }
+      if (!send) return
+      if (typeof send !== 'string') return say('message', played(send))
       const [re, word] = send.split(' ')
       const answer = (more = {}) => say('message', JSON.stringify({ re: Number(re), ...more }))
       if (word === 'hello') return answer({ version: 1, paired: true, notes: true, settings: true })
@@ -108,17 +116,21 @@ async function check(name, act) {
     await until('the notice that the engine stopped', () => page.run(`document.body.textContent.includes('The audio engine stopped')`))
     await click('Continue')
   }
+  const throughPlugin = () => until('sound from the plugin', () => page.run('middle() > 0.02'))
   /** Plays, and hears the engine of now. */
-  const playsAgain = async () => {
+  const playsAgain = async (plugin = false) => {
     const engines = await page.run('engines.length')
     await click('Play (Space)')
     await until('a new engine', () => page.run(`engines.length > ${engines - 1}`))
     await page.run(`(() => {
       const tap = new AnalyserNode(engines.at(-1).context)
       engines.at(-1).connect(tap)
+      tap.fftSize = 32768
+      globalThis.middle = () => { const x = new Float32Array(32768); tap.getFloatTimeDomainData(x); return x.reduce((a, b) => a + b) / x.length }
       globalThis.level = () => { const x = new Float32Array(2048); tap.getFloatTimeDomainData(x); return Math.max(...x.map(Math.abs)) }
     })()`)
     await until('sound after Play', () => page.run('level() > 0.001'))
+    if (plugin) await throughPlugin()
     await click('Pause (Space)')
     // One engine for one crash: it must not start again and again.
     await delay(500)
@@ -126,13 +138,15 @@ async function check(name, act) {
   }
   try {
     await page.allowDownloads(page.profile)
+    // For the worker of the stand-in.
+    await page.send('Page.setBypassCSP', { enabled: true })
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.protocol !== 'about:') (${prepare})(${JSON.stringify(PLUGIN)})` })
     await page.send('Page.navigate', { url })
     await click('Load the demo song')
     await stored('the demo song', (p) => p.name === 'Demo song')
     await box('Mixer')
     await delay(3000)
-    await act({ page, until, box, click, song, stored, outline, crash, playsAgain })
+    await act({ page, until, box, click, song, stored, outline, crash, playsAgain, throughPlugin })
     assert.deepEqual(page.errors, [], 'errors of the page')
     console.log('✓ ' + name)
   } catch (error) {
@@ -199,7 +213,7 @@ try {
       await until('the plugin on its way', () => page.run('globalThis.pluginAsked'))
       await crash()
       await page.run('openPlugin()')
-      await playsAgain()
+      await playsAgain(true)
       assert(has(await song()))
     }),
     check('the launcher running', async ({ page, until, click, song, stored, outline, crash, playsAgain }) => {
@@ -221,6 +235,33 @@ try {
       await page.press('g')
       await playsAgain()
       assert.equal(outline(await song()), before)
+    }),
+    check('a plugin on Main in live play', async ({ page, until, click, stored, crash, playsAgain, throughPlugin }) => {
+      await click('Effects of Main')
+      await click('+ Add')
+      await click('Plugin…')
+      await page.click(610, 371)
+      await page.run('openPlugin()')
+      await stored('the plugin in the song', (p) => p.main_effects?.some((e) => e.plugin))
+      await page.click(400, 171)
+      await page.press('F10', SHIFT)
+      await delay(300)
+      await click('Edit')
+      await click('Copy to launcher')
+      await stored('a row of the launcher', (p) => p.rows?.length)
+      await page.press('g')
+      await delay(300)
+      const launch = async () => {
+        await page.run('globalThis.launched = false')
+        await page.click(330, 136)
+        await until('the launcher to play', () => page.run('globalThis.launched'))
+      }
+      await launch()
+      await delay(1500)
+      await crash()
+      await playsAgain()
+      await launch()
+      await throughPlugin()
     }),
   ])
 } finally {
