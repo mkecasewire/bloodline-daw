@@ -535,7 +535,9 @@ async function changeSet() {
   // Another hit in the fill, in bar 10.
   await click('Close')
   const kit = await box('Instrument of Kit')
-  await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, 2)
+  // A long paint between presses can use up the double-click interval.
+  await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, slow ? 1 : 2)
+  if (slow) await key('Enter')
   const notes = await grid()
   let before
   await stored('the notes', (p, notes) => (before = notes))
@@ -573,16 +575,17 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  if (slow) await slow.prepare(page, url, () => box('Project menu'))
   const steps = {
     first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
     second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
     third: [importSet, launchSet, changeSet, recordOver, sameSet],
   }
+  if (slow) await slow.prepare(page, url, () => box('Project menu'), steps[song])
   for (step of song ? steps[song] : SONGS.flatMap((name) => steps[name])) {
     if (slow) await slow.measure(page, step)
     else await step()
     console.log('Passed:', step.name)
+    if (slow?.only === step.name) break
   }
 } catch (error) {
   await mkdir(output, { recursive: true })

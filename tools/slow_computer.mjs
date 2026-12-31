@@ -1,5 +1,6 @@
-// node tools/slow_computer.mjs [dist] [--song third] [--compare ../main/dist]
+// node tools/slow_computer.mjs [dist] [--song third] [--compare ../main/dist] [--step changeSet]
 // One pass through song_check's largest song, or three pairs, main first.
+// --step runs setup at ordinary speed, then throttles and profiles only that step.
 // Use a quiet Linux host. taskset confines Chrome and its workers to two CPUs.
 // Low-end mode and a small JS heap approximate memory pressure. For a hard
 // 4 GiB limit run this command inside a 4 GiB cgroup. The 6x throttle is CDP's
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 export const switches = ['--enable-low-end-device-mode', '--js-flags=--max-old-space-size=512']
+export const only = process.env.BLOODLINE_SLOW_STEP
 
 // Run before the page scripts, including on reload. Read the audio device's
 // own underrun counter: a late meter update need not mean a gap in the sound.
@@ -47,8 +49,8 @@ function observe() {
   addEventListener('pagehide', () => sessionStorage.setItem('slow-step', JSON.stringify(window.readSlowStep())))
 }
 
-export async function prepare(page, url, ready) {
-  await page.send('Emulation.setCPUThrottlingRate', { rate: 6 })
+export async function prepare(page, url, ready, steps) {
+  if (only && !steps.some(step => step.name === only)) throw Error('Unknown song step: ' + only)
   await page.send('Emulation.setHardwareConcurrencyOverride', { hardwareConcurrency: 2 })
   await page.send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')()' })
   await page.send('Performance.enable')
@@ -102,6 +104,9 @@ function explain(profile, pauses) {
 }
 
 export async function measure(page, step) {
+  if (only && step.name !== only) return step()
+  if (only) await page.run('readSlowStep()')
+  if (only || step.name === 'openPage') await page.send('Emulation.setCPUThrottlingRate', { rate: 6 })
   await page.send('Profiler.start')
   excluded = 0
   const start = performance.now()
@@ -129,12 +134,12 @@ async function cores() {
   return first + ',' + second
 }
 
-async function run(site, song, name, mask) {
-  const folder = resolve('out/slow-computer', song, name)
+async function run(site, song, name, mask, step) {
+  const folder = resolve('out/slow-computer', song, step ? name + '-' + step : name)
   await mkdir(folder, { recursive: true })
   console.log(name, site)
   const child = spawn('taskset', ['-c', mask, process.execPath, fileURLToPath(new URL('song_check.mjs', import.meta.url)), site, '--song', song], {
-    stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: { ...process.env, BLOODLINE_SLOW: folder },
+    stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: { ...process.env, BLOODLINE_SLOW: folder, BLOODLINE_SLOW_STEP: step },
   })
   const rows = []
   child.on('message', row => rows.push(row))
@@ -149,17 +154,19 @@ async function run(site, song, name, mask) {
 }
 
 async function main() {
-  const { values: { song, compare }, positionals: [site = 'dist'] } = parseArgs({
-    allowPositionals: true, options: { song: { type: 'string', default: 'third' }, compare: { type: 'string' } },
+  const { values: { song, compare, step }, positionals: [site = 'dist'] } = parseArgs({
+    allowPositionals: true, options: { song: { type: 'string', default: 'third' }, compare: { type: 'string' }, step: { type: 'string' } },
   })
+  if (!['first', 'second', 'third'].includes(song)) throw Error('Expected --song first, second or third')
+  if (step && !/^[a-zA-Z]+$/.test(step)) throw Error('Expected a song step name')
   const mask = await cores()
   console.log(cpus()[0].model, 'CPUs', mask, '6x slower page, low-end mode, 512 MiB JS old space')
   console.log('Wait and longest main-thread task in ms. Gaps are audio underruns (n/a if unavailable).')
-  if (!compare) return run(site, song, 'single', mask)
+  if (!compare) return run(site, song, 'single', mask, step)
   const before = [], after = []
   for (let n = 1; n <= 3; n++) {
-    before.push(await run(compare, song, 'before-' + n, mask))
-    after.push(await run(site, song, 'after-' + n, mask))
+    before.push(await run(compare, song, 'before-' + n, mask, step))
+    after.push(await run(site, song, 'after-' + n, mask, step))
   }
   const median = (runs, i, key) => {
     const values = runs.map(rows => rows[i][key])
