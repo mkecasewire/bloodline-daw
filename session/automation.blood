@@ -279,11 +279,11 @@ pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
     if s.held.find_index({ h => h.0 == id }) is .Some(i) {
         if s.held[i].1 == v { return .Some(v) }
         s.held[i] = (id, v)
-        if on_notes(s.p, id) { new_material(mut s) }
+        if on_notes(s.p, id) || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     } else {
         s.held.push((id, v))
         // The engine hears the hand only without the lane.
-        if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+        if s.lane(id).is_some() || on_notes(s.p, id) || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     }
     s.rev += 1
     .Some(v)
@@ -298,7 +298,7 @@ priv fn on_notes(p: Project, id: Control) -> bool {
 pub fn Session.let_go(mut s: Session, id: Control) {
     if !s.held.view_of().any({ h => h.0 == id }) { return }
     s.held.retain { h => h.0 != id }
-    if s.lane(id).is_some() || on_notes(s.p, id) { new_material(mut s) }
+    if s.lane(id).is_some() || on_notes(s.p, id) || (id.is_macro() && s.motion(id).is_some()) { new_material(mut s) }
     s.rev += 1
 }
 

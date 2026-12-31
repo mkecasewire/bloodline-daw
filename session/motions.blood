@@ -64,7 +64,7 @@ priv fn motion_in(all: Vec<Motion>, param: u32) -> Option<view Motion> {
 /// False for an unknown control or shape, a number that is not finite, no steps for that shape or more than 32, points
 /// that are not in order or more than 32, a track that is not among `follow_choices`, beyond `MAX_MOTIONS`, and for a device on a frozen track.
 pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
-    if id.is_macro() || limits_of(s.p, id).is_none() || !s.can_swing(id) || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
+    if limits_of(s.p, id).is_none() || !s.can_swing(id) || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
     if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
     if motion.notes && !with_notes(s.p, id) { return false }
@@ -151,7 +151,9 @@ priv fn check_motions(p: Project) fails { LoadError } {
     each_motions(p) { of, all =>
         for i in 0..all.len() {
             let x: view Motion = all[i]
-            if slider_of(p, Control { param: x.param, ..of }).is_none() || on_notes(p, of) || on_hardware(p, of) || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
+            let id = Control { param: x.param, ..of }
+            let invalid = if id.is_macro() { find_macro(p, id).is_none() || x.shape == catalog.FOLLOW } else { slider_of(p, id).is_none() }
+            if invalid || on_notes(p, of) || on_hardware(p, of) || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
             if i > 0 && x.param <= all[i - 1].param { single = false }
         }
     }
@@ -189,6 +191,8 @@ priv fn motion_words(p: Project, chains: [Vec<Device>], rows_of: TrackRows) -> V
 
 priv fn put_motions(mut words: Vec<f64>, p: Project, rows_of: TrackRows, what: f64, index: u64, own: u32, all: Vec<Motion>) {
     for x in all {
+        // Macro motion was expanded into its targets' lanes. Its parameter is not a mixer control.
+        if what == 0.0 && x.param >= MACRO { continue }
         let values = x.values()
         let seed = x.seed.to_f64()
         if x.track != 0 {
@@ -200,4 +204,43 @@ priv fn put_motions(mut words: Vec<f64>, p: Project, rows_of: TrackRows, what: f
         words.append_copy([way, index.to_f64(), x.param.to_f64(), x.shape.to_f64(), x.beats, x.depth, seed, values.len().to_f64()])
         for y in values { words.push(y) }
     }
+}
+
+// A macro travels before its targets' ranges and curves are applied. Send the resulting lanes through
+// the same path as hand-drawn automation, including for a freeze or a plugin render.
+priv fn has_macro_motion(p: Project) -> bool {
+    p.main_motions.view_of().any({ x => x.param >= MACRO }) || p.tracks.view_of().any({ t => t.motions.view_of().any({ x => x.param >= MACRO }) })
+}
+
+priv fn macro_end(p: Project) -> f64 {
+    if !has_macro_motion(p) { return 0.0 }
+    std.f64.max(p.length(), p.loop_end) + 32.0
+}
+
+priv fn macro_motion(m: Macro, motion: Motion, lanes: Vec<Lane>, own: Option<u64>, end: f64) -> Vec<Point> {
+    let points: Vec<Point> = if own is .Some(i) { lanes[i].points.clone() } else { [] }
+    let last = if points.is_empty() { 0.0 } else { points[points.len() - 1].beat }
+    let until = std.f64.min(MAX_BEATS, std.f64.max(128.0, std.f64.max(last, end)))
+    let values = motion.values()
+    // Keep the sampling aligned with steps, and bound expansion before checking the plan's point limit.
+    let per = if motion.shape == catalog.STEPS { values.len().to_f64() * 2.0 } else { 32.0 }
+    let n = std.f64.min(std.f64.ceil(until / motion.beats * per), 16384.0).to_u64()
+    let step = std.f64.max(motion.beats / per, until / n.to_f64())
+    let out: Vec<Point> = []
+    // Merge in the lane's own points, including the two sides of a jump.
+    let k = 0u64
+    for i in 0..n + 1 {
+        let beat = std.f64.min(i.to_f64() * step, until)
+        while k < points.len() && points[k].beat <= beat + TOUCH {
+            let p = points[k]
+            let by = motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, p.beat, 0.0)
+            out.push(Point { beat: p.beat, value: std.f64.clamp(p.value + by, 0.0, 1.0) })
+            k += 1
+        }
+        if !out.is_empty() && beat - out[out.len() - 1].beat < TOUCH { continue }
+        let base = if points.is_empty() { m.value } else { leaving(points, beat) }
+        let by = motion.depth * catalog.swing(motion.shape, motion.beats, motion.seed, values, beat, 0.0)
+        out.push(Point { beat, value: std.f64.clamp(base + by, 0.0, 1.0) })
+    }
+    out
 }

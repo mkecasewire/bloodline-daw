@@ -489,7 +489,7 @@ priv fn changed(mut s: Session, other: Project) {
         && same_macro_lanes(p.main_lanes, p.main_macros, other.main_macros, p.main_effects)
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
+    if !same_tracks || ((has_macro_motion(p) || has_macro_motion(other)) && p != other) || !same_bars || p.bpm != other.bpm || p.tuning != other.tuning || p.throws != other.throws || p.clips != other.clips || p.cells != other.cells || !same_rows(p.rows, other.rows) { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -786,7 +786,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         }
     }
     // Copied only if there are macros or bends.
-    let has_lanes = whole && (!p.main_lanes.is_empty() || p.tracks.view_of().any({ t => !t.lanes.is_empty() }))
+    let has_lanes = whole && (has_macro_motion(p) || !p.main_lanes.is_empty() || p.tracks.view_of().any({ t => !t.lanes.is_empty() }))
     let led = has_lanes && needs_heard_lanes(p)
     let copy = if led { without_macros(p) } else { empty_project() }
     let plain: view Project = if led { copy } else { p }

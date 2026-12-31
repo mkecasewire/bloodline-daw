@@ -139,3 +139,36 @@ test "a choice that a macro with a lane moves jumps from value to value" {
         assert lanes[k].value_at(beat) == std.f64.round(range.min + place * (range.max - range.min))
     }
 }
+
+test "macro curves keep both ends, bend the middle and survive a reversed range" {
+    let r = turned_rack()
+    let pan = Control { track: r.track, target: 0, param: PAN }
+    assert !r.s.set_macro_curve(pan, 3)
+    for (curve, middle) in [(0u32, 0.0f64), (1, 0.5), (2, -0.5)] {
+        if curve != 0 { assert r.s.set_macro_curve(pan, curve) }
+        for (v, expected) in [(0.0f64, 1.0f64), (0.5, middle), (1.0, -1.0)] {
+            assert r.s.moved_to(pan, v) == .Some(expected)
+        }
+    }
+}
+
+test "macro motion swings around its lane before the target curve, through save and undo" {
+    let r = turned_rack()
+    let pan = Control { track: r.track, target: 0, param: PAN }
+    assert r.s.set_macro_curve(pan, 1)
+    assert r.s.set_lane_points(r.of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    assert r.s.set_motion(r.of, Motion { param: 0, shape: 1, beats: 4.0, depth: 0.25 })
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(r.s.save())) catch { LoadError { .. } => assert false }
+    assert copy.project() == r.s.project()
+    let lanes = track_heard_lanes(copy.project().tracks[0])
+    let .Some(i) = lanes.find_index({ l => l.target == 0 && l.param == PAN }) else { assert false; return }
+    // At beat one the lane is at 25% and the swing adds another 25%.
+    assert lanes[i].value_at(1.0) == 0.5 && lanes[i].value_at(4.0) == -1.0
+    let none: [f64; 0] = []
+    let plan = Vec.filled<f64>(copy.plan(0.0, mut none), 0.0)
+    let _ = copy.plan(0.0, mut plan)
+    assert plan[17] == 3.0
+    assert copy.delete_macro(r.of) && copy.motion(r.of).is_none()
+    assert copy.undo() && copy.motion(r.of).is_some()
+}

@@ -22,6 +22,9 @@ pub struct Moved {
     pub param: u32
     pub low: f64
     pub high: f64
+    /// 0 straight, 1 slow at first, 2 quick at first. Applied before the range, even if it is reversed.
+    @std.Json(omit_empty)
+    pub curve: u32 = 0
     /// What a plugin calls the setting, as in `Lane`.
     @std.Json(omit_empty)
     pub name: str = ""
@@ -101,7 +104,18 @@ priv fn slider_in(devices: [Device], target: u32, param: u32) -> catalog.Slider 
     catalog.LEVEL_SLIDER
 }
 
-priv fn Moved.place(x: Moved, place: f64) -> f64 { std.f64.clamp(x.low + (x.high - x.low) * place, 0.0, 1.0) }
+priv fn Moved.place(x: Moved, place: f64) -> f64 {
+    let p = match x.curve { 1 => place * place, 2 => place * (2.0 - place), _ => place }
+    std.f64.clamp(x.low + (x.high - x.low) * p, 0.0, 1.0)
+}
+
+// Where a whole-valued slider crosses the threshold between two choices.
+priv fn Moved.crossing(x: Moved, threshold: f64, a: f64, b: f64) -> f64 {
+    if a == b || x.low == x.high { return 1.0 }
+    let y = std.f64.clamp((threshold - x.low) / (x.high - x.low), 0.0, 1.0)
+    let at = match x.curve { 1 => std.f64.sqrt(y), 2 => 1.0 - std.f64.sqrt(1.0 - y), _ => y }
+    std.f64.clamp((at - a) / (b - a), 0.0, 1.0)
+}
 
 // Edits
 
@@ -168,6 +182,14 @@ pub fn Session.set_way(mut s: Session, id: Control, low: f64, high: f64) -> bool
     }
 }
 
+/// Changes only this setting's response to its macro, preserving both ends.
+pub fn Session.set_macro_curve(mut s: Session, id: Control, curve: u32) -> bool {
+    if curve > 2 { return false }
+    edit_macro(mut s, s.mover(id) ?? return false) { mut m =>
+        for x in mut m.moves { if x.target == id.target && x.param == id.param { x.curve = curve } }
+    }
+}
+
 /// Gives a track macros made elsewhere, in its free places. What does not fit or is not there is left out.
 pub fn Session.add_macros(mut s: Session, track: u32, macros: Vec<Macro>) -> bool {
     let before = s.p.clone()
@@ -199,9 +221,13 @@ priv fn prune_macros(mut p: Project) {
     for i in 0..p.tracks.len() {
         if p.tracks[i].macros.is_empty() { continue }
         let made = known_macros(p, p.tracks[i].id, p.tracks[i].macros)
+        let keep = [MACRO + x.slot for x in made]
+        p.tracks[i].motions.retain { x => x.param < MACRO || keep.contains(x.param) }
         p.tracks[i].macros = made
     }
     if !p.main_macros.is_empty() { p.main_macros = known_macros(p, 0, p.main_macros) }
+    let keep = [MACRO + x.slot for x in p.main_macros]
+    p.main_motions.retain { x => x.param < MACRO || keep.contains(x.param) }
 }
 
 priv fn known_macros(p: Project, track: u32, macros: Vec<Macro>) -> Vec<Macro> {
@@ -221,7 +247,7 @@ priv fn fitted_macros(p: Project, track: u32, macros: Vec<Macro>) -> Vec<Macro> 
         if m.slot >= MAX_MACROS || made.view_of().any({ x => x.slot == m.slot }) { continue }
         let moves: Vec<Moved> = []
         for x in m.moves {
-            if moves.len() == MAX_MOVED || seen.view_of().any({ y => y == (x.target, x.param) }) { continue }
+            if x.curve > 2 || moves.len() == MAX_MOVED || seen.view_of().any({ y => y == (x.target, x.param) }) { continue }
             seen.push((x.target, x.param))
             moves.push(Moved { low: finite(x.low, 0.0, 1.0), high: finite(x.high, 0.0, 1.0), ..x.clone() })
         }
@@ -259,14 +285,17 @@ priv fn is_plugin(devices: [Device], id: u32) -> bool { devices.any({ d => d.id 
 
 // The lanes that are heard: those of the track, and in place of those of macros one for each control that has none of its own.
 // A setting of a plugin has one even while its macro stands still. No line of them bends.
-priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>) -> Vec<Lane> {
+priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>, motions: Vec<Motion>, end: f64) -> Vec<Lane> {
     let out = [Lane { target: l.target, param: l.param, points: straightened(l.points), name: l.name.clone() } for l in lanes if !(l.target == 0 && l.param >= MACRO)]
     for m in macros {
         let own = lanes.find_index({ l => l.target == 0 && l.param == MACRO + m.slot })
+        let moving = motion_in(motions, MACRO + m.slot)
+        let xs = if moving is .Some(motion) { macro_motion(m, motion, lanes, own, end) }
+            else if own is .Some(i) { straightened(lanes[i].points) } else { [] }
         for x in m.moves {
             if lanes.view_of().any({ l => l.target == x.target && l.param == x.param }) { continue }
             let slider = slider_in(devices, x.target, x.param)
-            if own is .Some(i) { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, straightened(lanes[i].points)) }) }
+            if !xs.is_empty() { out.push(Lane { target: x.target, param: x.param, points: ramp(slider, x, xs, moving.is_some()) }) }
             else if is_plugin(devices, x.target) { out.push(Lane { target: x.target, param: x.param, points: [Point { beat: 0.0, value: x.place(m.value) }] }) }
         }
     }
@@ -274,15 +303,23 @@ priv fn heard_lanes(lanes: Vec<Lane>, macros: Vec<Macro>, devices: Vec<Device>) 
 }
 
 priv fn track_heard_lanes(t: Track) -> Vec<Lane> {
-    heard_lanes(t.lanes, t.macros, track_devices(t))
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, 0.0)
 }
 
-priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
+priv fn track_lanes_until(t: Track, end: f64) -> Vec<Lane> {
+    heard_lanes(t.lanes, t.macros, track_devices(t), t.motions, end)
+}
+
+priv fn main_heard_lanes(p: Project) -> Vec<Lane> {
+    heard_lanes(p.main_lanes, p.main_macros, p.main_effects, p.main_motions, macro_end(p))
+}
+
+priv fn ramp(s: catalog.Slider, x: Moved, xs: [Point], sampled: bool) -> Vec<Point> {
     if s.whole { return stairs(s, x, xs) }
     let out = [Point { beat: xs[0].beat, value: s.at(x.place(xs[0].value)) }]
     for i in 1..xs.len() {
         let (a, b) = (xs[i - 1], xs[i])
-        let n: f64 = if a.beat == b.beat || !(s.log || s.root) { 1.0 } else {
+        let n: f64 = if sampled || a.beat == b.beat || !(s.log || s.root || x.curve != 0) { 1.0 } else {
             std.f64.clamp(std.f64.ceil(std.f64.abs((x.high - x.low) * (b.value - a.value)) * RAMP_PIECES), 1.0, RAMP_PIECES)
         }
         for k in 1..n.to_u64() + 1 {
@@ -301,11 +338,10 @@ priv fn stairs(s: catalog.Slider, x: Moved, xs: [Point]) -> Vec<Point> {
     let whole = s.max - s.min
     for i in 1..xs.len() {
         let (a, b) = (xs[i - 1], xs[i])
-        let (from, to) = (s.min + x.place(a.value) * whole, s.min + x.place(b.value) * whole)
         let next = s.at(x.place(b.value))
         while now != next {
             let new = if next > now { now + 1.0 } else { now - 1.0 }
-            let part = if to == from { 1.0 } else { std.f64.clamp(((now + new) / 2.0 - from) / (to - from), 0.0, 1.0) }
+            let part = x.crossing(((now + new) / 2.0 - s.min) / whole, a.value, b.value)
             let beat = a.beat + (b.beat - a.beat) * part
             // Of several steps on one beat only the first and the last count.
             let n = out.len()
@@ -326,12 +362,13 @@ priv fn has_macros(p: Project) -> bool { !p.main_macros.is_empty() || p.tracks.v
 // The project as the engine has to know it.
 priv fn without_macros(p: Project) -> Project {
     let out = p.clone()
+    let end = macro_end(p)
     for t in mut out.tracks {
-        let lanes = track_heard_lanes(t)
+        let lanes = track_lanes_until(t, end)
         t.lanes = lanes
         t.macros = []
     }
-    out.main_lanes = heard_lanes(p.main_lanes, p.main_macros, p.main_effects)
+    out.main_lanes = main_heard_lanes(p)
     out.main_macros = []
     out
 }
@@ -352,7 +389,7 @@ priv fn macros_fit(p: Project) -> bool {
 priv fn same_macro_lanes(lanes: Vec<Lane>, a: Vec<Macro>, b: Vec<Macro>, devices: Vec<Device>) -> bool {
     if a == b { return true }
     let led = lanes.view_of().any({ l => l.target == 0 && l.param >= MACRO }) || devices.view_of().any({ d => d.kind == PLUGIN })
-    !led || heard_lanes(lanes, a, devices) == heard_lanes(lanes, b, devices)
+    !led || heard_lanes(lanes, a, devices, [], 0.0) == heard_lanes(lanes, b, devices, [], 0.0)
 }
 
 priv fn check_macros(p: Project) fails { LoadError } {
@@ -369,7 +406,7 @@ priv fn check_macros_of(p: Project, track: u32, macros: Vec<Macro>) fails { Load
         check(!m.moves.is_empty() && m.moves.len() <= MAX_MOVED, "invalid macro")?
         for x in m.moves {
             let known = slider_of(p, Control { track, target: x.target, param: x.param }).is_some()
-            check(known && within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0) && x.name.len() <= MAX_NAME, "invalid macro")?
+            check(known && x.curve <= 2 && within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0) && x.name.len() <= MAX_NAME, "invalid macro")?
             check(!seen.view_of().any({ y => y == (x.target, x.param) }), "two macros move one setting")?
             seen.push((x.target, x.param))
         }

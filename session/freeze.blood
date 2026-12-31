@@ -139,7 +139,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
+        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_lanes_until(t, macro_end(p)) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -424,7 +424,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
-        t.lanes = track_heard_lanes(t)
+        t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
         t.effects.retain { d => d.on }
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
