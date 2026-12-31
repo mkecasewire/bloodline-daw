@@ -207,15 +207,22 @@ test "a long clip is shown in parts, and the keys go through all of them" {
     let track = r.m.song.add_track("Kick mic") ?? 0
     let id = r.m.song.add_clip(track, long, 0.0) ?? 0
     on_support(mut r.m, .Open { track })
-    assert take_support_hits(mut r.m, id, [1.0, 0.0, 0.5, 13.0, 0.0, 0.5])
+    assert take_support_hits(mut r.m, id, [5.98, 0.0, 0.5, 12.0, 0.0, 0.5])
     r.redraw()
     assert support_shown(r.m.supporting) == (0, 0.0, 6.0)
     r.press_button("Later hits")
     assert support_shown(r.m.supporting).1 == 6.0
+    // Both hits are within a click's reach of an edge, but neither is on this page.
+    for x in [2.0, SUPPORT_PIC_W - 2.0] {
+        on_support(mut r.m, .Touch { x: x / SUPPORT_PIC_W, y: 0.9 })
+    }
+    assert support_places(r.m.supporting).0 == [0, 1] && r.m.supporting.at.is_none()
     for _ in 0..5 { on_support(mut r.m, .Part { on: true }) }
     assert support_shown(r.m.supporting) == (0, 18.0, 2.0)
     for _ in 0..2 { on_support(mut r.m, .Go { on: true }) }
     assert support_shown(r.m.supporting).1 == 12.0
+    on_support(mut r.m, .Touch { x: 2.0 / SUPPORT_PIC_W, y: 0.9 })
+    assert support_places(r.m.supporting).0 == [0]
 }
 
 test "the recording on a pad of a drum machine can be the sound" {
