@@ -183,12 +183,16 @@ export function collectSite(folder) {
     }
   }
 
-  // The licences go wherever the sounds go. `.txt` has browsers show them.
-  for (const file of ['bloodsynth/LICENSE', 'drip/LICENSE', 'drip/NOTICE', 'drip/LICENSE-Apache-2.0.txt']) {
-    if (!existsSync(join(folder, file))) continue
-    const to = file.replace(/(\.txt)?$/, '.txt')
-    cpSync(join(folder, file), join(dist, to))
-    paths.push(to)
+  // The licence goes wherever the sounds go. `.txt` has browsers show it.
+  if (existsSync(join(folder, 'bloodsynth'))) {
+    cpSync(join(folder, 'bloodsynth', 'LICENSE'), join(dist, 'bloodsynth', 'LICENSE.txt'))
+    paths.push('bloodsynth/LICENSE.txt')
+  }
+  if (existsSync(join(folder, 'drip'))) {
+    for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'drip', from), join(dist, 'drip', to))
+      paths.push('drip/' + to)
+    }
   }
 
   // A clean, single-package build cannot be installed as a complete app.

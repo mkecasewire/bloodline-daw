@@ -98,6 +98,7 @@ priv fn pure(kind: u32) -> Instrument {
         return i
     }
     if kind == CHOIR { return one_singer(48_000.0) }
+    if kind == SIX { return make(SIX, 48_000.0) }
     if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == REEDBOX {
         let i = make(REEDBOX, 48_000.0)
@@ -128,6 +129,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
     if kind == DRONE { return catalog.DRONE_LEVEL }
+    if kind == SIX { return catalog.SIX_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
@@ -648,7 +650,7 @@ test "project keyboard presets play the original registrations in stereo" {
     for kind in [ORGAN, PIANO] {
         let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
         for index in 0..catalog.preset_count(kind) {
-            let .Some(patch) = catalog.preset(kind, index) else { assert false; return }
+            let .Some(patch) = catalog.first_preset(kind, index) else { assert false; return }
             let i = make(kind, 48_000.0)
             for k in 0..patch.values.len() { assert i.set(k.to_u32(), patch.values[k]) }
             let .Some(original) = organ.Instrument.new(keyboard, 48_000.0) else { assert false; return }

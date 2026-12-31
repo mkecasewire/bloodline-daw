@@ -1,0 +1,13 @@
+/// Takes one recorded note apart into its multiples, and says how an instrument plays them.
+Package {
+    name: "resynth"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "transcribe", caps: [.Fs] },
+    ]
+    // The tests play the notes that come out.
+    test_deps: [Dep { name: "synth", caps: [.Fs] }]
+}

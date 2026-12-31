@@ -147,7 +147,7 @@ test "a roll in 1/64 stays even, with one voice for the pad" {
 
 test "every kit is as loud as the sounds of the synth, stays below full level and ends" {
     for index in 0..catalog.preset_count(DRUM_SYNTH) {
-        let .Some(kit) = catalog.preset(DRUM_SYNTH, index) else { assert false; return }
+        let .Some(kit) = catalog.first_preset(DRUM_SYNTH, index) else { assert false; return }
         let i = make(DRUM_SYNTH, 48_000.0)
         for k in 0..kit.values.len() { assert i.set(k.to_u32(), kit.values[k]) }
         let both: Vec<f32> = []
@@ -173,4 +173,9 @@ test "every kit is as loud as the sounds of the synth, stays below full level an
             assert std.f32.max(peak(l), peak(r)) > 0.05
         }
     }
+}
+
+test "a snare without noise leaves no numbers behind that make the processor slow" {
+    let i = one_pad(48_000.0, [3.0, 0.0, 0.3, 2.0, 0.5, 0.0, 0.4, 0.0, 0.3])
+    for x in hit(mut i, 160_000) { assert x == 0.0 || x.abs() > 1.0e-30 }
 }

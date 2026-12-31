@@ -169,7 +169,8 @@ For one audio clip, the menu has more:
 | --- | --- |
 | **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
-| **Time** | **Tempo and pitch…**, **Fit to the song** (under **Stretch**), and **Beats…** to make a live recording keep time |
+| **Time** | **Beats…** to make a live recording keep time, and **Cut out pauses…** |
+| **Stretch** | **Tempo and pitch…** and **Fit to the song** |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 
 To add a track, use **Audio track**, **Instrument track** or **Return** below the tracks on the right. The small arrow beside a track name opens its menu, with its
@@ -239,6 +240,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Transitions** | Risers, falls, impacts and snare rolls that end on the beat |
 | **Bloodsynth** | 90 calculated pianos, mallets, drums, strings, winds, basses, leads and pads in one instrument |
 | **Drip Synth** | 377 small synth, bass, FM, keyboard and drum sounds with knobs, chords and an arpeggiator |
+| **Six operators** | Electric pianos, bells and basses from six sine waves, with voices from `.syx` files |
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` or `.sf3` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
@@ -327,7 +329,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | **Colour** | Saturator, Bitcrusher, Glitch, Amp, Filter, Shifter, Resonators, Worn tape and vinyl, Bass and air, Distortion, Vowels, Wooden body |
 | **Movement** | Chorus, Flanger, Phaser, Tremolo and pan, Step effect, Rotating speaker, Doubler, Volume shape, Duck to the beat |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder, Echo, Space, Pitch and harmony, Grain cloud, Live tuning, Freeze and blur, Noise remover, Width |
-| **More** | Channel strip, Around the head |
+| **More** | Channel strip, Around the head, Drawn echoes |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Step pattern, Human touch, Which notes, Rhythm, Follow the chords, Canon, Hold. **Single notes** has Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
 
 - **On** switches an effect off for a moment, so you can compare. **A** and **B** hold two versions of its settings.
@@ -512,3 +514,7 @@ Sounds from [Bloodsynth](https://github.com/LordEmonad/bloodsynth) by The Emonad
 
 Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE), with a part under the
 [Apache licence 2.0](drip/LICENSE-Apache-2.0.txt). The [notice](drip/NOTICE) says which.
+
+The sound engine of Six operators comes from Music Synthesizer for Android and [Dexed](https://github.com/asb2m10/dexed), under the
+[Apache License 2.0](drip/LICENSE-Apache-2.0.txt), by way of [Drip Synth](https://github.com/jondot/dripsynth), under the [MIT licence](drip/LICENSE). See
+[the notice](drip/NOTICE).

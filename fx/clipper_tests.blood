@@ -369,3 +369,47 @@ test "clipper handles 10 seconds of full-level noise at extreme settings across 
         }
     }
 }
+
+test "clipper keeps peaks between samples below the ceiling in each channel when they are apart" {
+    // A quarter of the rate, an eighth of a turn off: the wave peaks 3 dB above its samples.
+    let (l, r): (Vec<f32>, Vec<f32>) = ([], [])
+    for i in 0..4800u64 {
+        l.push((0.6 * std.f64.sin(TAU_F64 * (i.to_f64() / 4.0 + 0.125))).to_f32())
+        r.push(0.1 * l[i])
+    }
+    let input = r.clone()
+    let d = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0), (catalog.CLIP_KNEE.to_u64(), 0.0), (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0), (catalog.CLIP_LINK.to_u64(), 0.0), (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    play(mut d, mut l, mut r, 512)
+    assert clip_test_true_peak(l[200..]) <= std.f64.pow(10.0, -6.0 / 20.0) + 1.0e-3
+    for i in 200..4800u64 { assert (r[i] - input[i - 27]).abs() < 1.0e-3 }
+}
+
+test "clipper forgets the peaks of a channel while true peak is off" {
+    let d = device(CLIPPER, RATE, [
+        (catalog.CLIP_CEILING.to_u64(), -6.0), (catalog.CLIP_KNEE.to_u64(), 0.0), (catalog.CLIP_DRIVE.to_u64(), 0.0),
+        (catalog.CLIP_TRUE_PEAK.to_u64(), 1.0), (catalog.CLIP_LINK.to_u64(), 0.0), (catalog.CLIP_MIX.to_u64(), 100.0),
+    ])
+    let loud = [(0.6 * std.f64.sin(TAU_F64 * (i.to_f64() / 4.0 + 0.125))).to_f32() for i in 0..4800u64]
+    let quiet = [0.1 * x for x in loud]
+    let (l, r) = (loud.clone(), quiet.clone())
+    play(mut d, mut l, mut r, 512)
+    assert d.set(catalog.CLIP_TRUE_PEAK, 0.0)
+    let (a, b) = (Vec.filled(4800, 0.0f32), Vec.filled(4800, 0.0f32))
+    play(mut d, mut a, mut b, 512)
+    assert d.set(catalog.CLIP_TRUE_PEAK, 1.0)
+    // Now only the right side peaks, and the left one keeps its level from its first frame on.
+    let (l2, r2) = (quiet.clone(), loud.clone())
+    play(mut d, mut l2, mut r2, 512)
+    assert r2[2000..].any({ x => x.abs() > 0.1 })
+    for i in 60..4800u64 { assert (l2[i] - quiet[i - 27]).abs() < 1.0e-3 }
+}
+
+test "another oversampling comes in without a click" {
+    for from in [0.0f64, 1.0] {
+        let d = device(CLIPPER, RATE, [(catalog.CLIP_CEILING.to_u64(), 0.0), (catalog.CLIP_OVERSAMPLE.to_u64(), from)])
+        assert corner_after(mut d, catalog.CLIP_OVERSAMPLE, 1.0 - from) < 0.002
+    }
+}
