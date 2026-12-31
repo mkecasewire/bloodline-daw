@@ -168,7 +168,7 @@ For one audio clip, the menu has more:
 | Menu | What it offers |
 | --- | --- |
 | **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
-| **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right |
+| **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right, and **Find its parts…** to name the verse and chorus of a finished song |
 | **Time** | **Tempo and pitch…**, **Fit to the song** (under **Stretch**), and **Beats…** to make a live recording keep time |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
 

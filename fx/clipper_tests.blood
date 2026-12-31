@@ -369,3 +369,10 @@ test "clipper handles 10 seconds of full-level noise at extreme settings across 
         }
     }
 }
+
+test "another oversampling comes in without a click" {
+    for from in [0.0f64, 1.0] {
+        let d = device(CLIPPER, RATE, [(catalog.CLIP_CEILING.to_u64(), 0.0), (catalog.CLIP_OVERSAMPLE.to_u64(), from)])
+        assert corner_after(mut d, catalog.CLIP_OVERSAMPLE, 1.0 - from) < 0.002
+    }
+}
