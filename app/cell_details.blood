@@ -169,7 +169,7 @@ priv fn length_to(beat: f64, from: f64, least: f64, free: bool, total: f64) -> f
 pub fn Model.cell_text(m: Model, x: session.CellClip, field: ClipField) -> str {
     let (offset, dur) = m.cell_part(x)
     match field {
-        .Start => session.position_text(offset, m.bars())
+        .Start => session.position_text(offset, m.bars().from_start())
         .Length => session.length_text(dur, m.bars().change(0.0))
         _ => clip_sound_text(field, x.tempo, x.pitch)
     }
@@ -179,7 +179,7 @@ pub fn Model.cell_text(m: Model, x: session.CellClip, field: ClipField) -> str {
 pub fn Model.set_window_text(mut m: Model, x: session.CellClip, field: ClipField, text: str) -> bool {
     let (offset, dur) = m.cell_part(x)
     if field is .Start {
-        if session.parse_position(text, m.bars()) is .Some(at) { m.set_part(x, at, dur) } else { false }
+        if session.parse_position(text, m.bars().from_start()) is .Some(at) { m.set_part(x, at, dur) } else { false }
     } else if session.parse_length(text, m.bars().change(0.0)) is .Some(long) { m.set_part(x, offset, long) } else { false }
 }
 
@@ -292,7 +292,7 @@ priv fn draw_window(mut v: ui.View<Msg>, m: Model, x: session.CellClip, p: Place
         if lined { draw_cell_line(mut v, m, x, left, zoom, from, to) }
         let clear = invisible(mut v)
         v.button_box("press", "Part that plays", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        describe_drawn(mut v, 0, "From ${session.position_text(offset, m.bars())}, ${short_number(dur, 2)} beats")
+        describe_drawn(mut v, 0, "From ${session.position_text(offset, m.bars().from_start())}, ${short_number(dur, 2)} beats")
         for end in [false, true] { for (key, later) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: end }, part_msg(.Step { later, end }))
         } }
