@@ -33,6 +33,49 @@ test "Drip Synth is made only for a song that has it" {
     assert e.set_plan(plan([1.0], [])) == PLAN_OK && e.set_plan(plan([1.0], [])) == PLAN_OK && e.players.is_empty()
 }
 
+// How often the sound of a held chord begins again in two seconds, by the voices that it has.
+priv fn drip_steps(bpm: f64, playing: bool) -> u64 {
+    let settings: [(u32, f64)] = [(catalog.DRIP_ARPEGGIO, 2.0), (catalog.DRIP_EFFECTS, 0.0), (catalog.DRIP_RELEASE, -1.0)]
+    let words = drip_words(settings, [])
+    words[1] = bpm
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK
+    if playing { assert e.play(0.0) }
+    for key in [48u32, 60, 72] { press(mut e, key) }
+    let (count, last) = (0u64, 0u64)
+    for _ in 0..1000 {
+        let _ = render(mut e, 16, 16)
+        let now = e.voices()
+        if now > last { count += 1 }
+        last = now
+    }
+    count
+}
+
+test "an arpeggio of Drip Synth follows the tempo of the song, also while it stands still" {
+    for playing in [true, false] {
+        let (slow, fast) = (drip_steps(60.0, playing), drip_steps(120.0, playing))
+        assert slow >= 3 && fast + 2 >= 2 * slow && fast <= 2 * slow + 2
+    }
+}
+
+test "automation of the sound of Drip Synth skips the numbers without one" {
+    let words = drip_words([], [note(0, 7000, 60)])
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.DRIP_SOUND.to_f64(), 2.0, 0.0, 0.0, 8000.0 / RATE, 753.0])
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let seen: Vec<f64> = []
+    for _ in 0..124 {
+        let _ = render(mut e, 64, 64)
+        let now = e.current.plan.params[catalog.DRIP_SOUND.to_u64()]
+        assert catalog.DRIP_SOUNDS.any({ s => s.number.to_f64() == now })
+        if !seen.contains(now) { seen.push(now) }
+    }
+    assert seen.contains(15.0) && seen.contains(272.0) && seen.contains(479.0) && seen.contains(601.0)
+}
+
 test "Stop ends a long echo and an arpeggio of Drip Synth" {
     let settings: [(u32, f64)] = [(catalog.DRIP_ECHO, 1.0), (catalog.DRIP_SPACE, 1.0), (catalog.DRIP_ARPEGGIO, 2.0)]
     let e = drip_player(settings, [note(0, 2000, 60), note(0, 9000, 64)])

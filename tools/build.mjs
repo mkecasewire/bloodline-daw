@@ -150,6 +150,13 @@ function attempt(work) {
   }
 }
 
+/** Lets the scripts written in the page itself run, and no others. Browsers hash them with plain line ends. */
+export function allowInlineScripts(html) {
+  const hashes = [...html.replaceAll('\r\n', '\n').matchAll(/<script>(.*?)<\/script>/gs)]
+    .map(([, code]) => `'sha256-${hash(code).digest('base64')}'`)
+  return html.replace("'inline-scripts'", () => hashes.join(' '))
+}
+
 /** List only this build's files. dist/ can also contain leftovers from earlier builds. */
 export function collectSite(folder) {
   const web = join(folder, 'web')
@@ -161,7 +168,7 @@ export function collectSite(folder) {
     if (!statSync(join(web, path)).isFile()) continue
     if (file === 'index.html') {
       const html = readFileSync(join(web, path), 'utf8')
-      writeFileSync(join(dist, path), html.replace('<!-- guide-pages -->', () => {
+      writeFileSync(join(dist, path), allowInlineScripts(html).replace('<!-- guide-pages -->', () => {
         paths.push('guide.html')
         return guidePages(join(folder, 'docs', 'guide'), dist)
       }))

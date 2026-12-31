@@ -1,5 +1,62 @@
 /// The levels and home keys of the mono sounds.
 namespace drip
 
+// Decibels to add so that the home key, struck at 0.8, peaks at -12 dBFS with the Level as it comes, and that key.
+const MONO_LEVELS: [(f32, u32); 53] = [
+    (1.6, 48), // 601 round one
+    (1.7, 60), // 602 velvet thunder
+    (3.4, 48), // 603 rubber sole
+    (4.8, 60), // 604 sub marine
+    (-0.5, 48), // 605 acid rain boots
+    (1.0, 48), // 606 fifth floor
+    (4.8, 60), // 607 growler
+    (-0.7, 48), // 608 funk plug
+    (2.4, 60), // 609 tape bass
+    (1.7, 48), // 610 night drive
+    (1.9, 60), // 611 wobble board
+    (-0.5, 48), // 612 picked bass
+    (3.4, 60), // 613 big foot
+    (1.4, 48), // 614 hollow log
+    (2.9, 48), // 615 sync or swim
+    (3.5, 60), // 616 bass pedals
+    (5.8, 60), // 617 sunday solo
+    (3.6, 60), // 618 silver tongue
+    (6.7, 60), // 619 square dance
+    (7.6, 60), // 620 whistle blower
+    (4.3, 60), // 621 bent sky
+    (3.9, 60), // 622 fifth wheel
+    (6.3, 60), // 623 sync kitten
+    (6.8, 60), // 624 fuzzy logic
+    (3.1, 60), // 625 nose flute
+    (3.6, 60), // 626 wide load
+    (5.1, 60), // 627 glass elevator
+    (5.1, 60), // 628 talk box office
+    (6.7, 60), // 629 tin soldiers
+    (5.9, 48), // 630 low brass club
+    (5.6, 60), // 631 parade float
+    (0.1, 60), // 632 pocket harp
+    (0.2, 60), // 633 knock knock
+    (0.7, 60), // 634 rain dance
+    (0.3, 60), // 635 bubble wrap
+    (0.0, 60), // 636 toy koto
+    (9.6, 60), // 637 round table
+    (2.1, 60), // 638 dusty upright
+    (-0.0, 60), // 639 clav-ish
+    (8.8, 60), // 640 soft shoes
+    (5.1, 60), // 641 pipe dream
+    (7.8, 60), // 642 warm blanket
+    (6.4, 60), // 643 slow tide
+    (4.4, 60), // 644 fog lamp
+    (6.8, 60), // 645 choir loft
+    (4.7, 60), // 646 paper violins
+    (3.5, 60), // 647 tiny ufo
+    (3.6, 60), // 648 submarine ping
+    (2.5, 60), // 649 storm window
+    (0.0, 60), // 650 robot sneeze
+    (0.3, 60), // 651 analog kick
+    (2.3, 60), // 652 zap tom
+    (0.3, 60), // 653 hiss hat
+]
+
 // Decibels to add to a sound, and its home key.
-fn mono_level(_number: u32) -> (f32, u32) { (0.0, 60) }
+fn mono_level(number: u32) -> (f32, u32) { if number >= 601 && number < 654 { MONO_LEVELS[(number - 601).to_u64()] } else { (0.0, 60) } }

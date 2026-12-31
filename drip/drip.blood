@@ -18,6 +18,8 @@ pub struct Instrument {
     priv values: [f64; 22]
     // The settings of the chosen sound, before those of the instrument change them.
     priv sound: [f32; 74]
+    // What a mono sound has besides, or nothing.
+    priv mono: Mono = Mono {}
     priv shift: i32 = 0
     // Which note every key has started, or -1.
     priv keys: [i32; 128] = [-1; 128]
@@ -66,6 +68,8 @@ priv fn Instrument.value(i: Instrument, index: u32) -> f64 { i.values[index.to_u
 // Loads a sound of the library.
 priv fn Instrument.choose(mut i: Instrument, number: i32) {
     let _ = preset(number, mut i.sound)
+    i.mono = Mono {}
+    let _ = sound_mono(number, mut i.mono)
     let deeps = [0.0f32; 384]
     sound_deeps(number, mut deeps)
     for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
@@ -116,9 +120,15 @@ priv fn Instrument.shape(mut i: Instrument) {
     if i.value(catalog.DRIP_EFFECTS) == 0.0 {
         for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
     }
+    if i.mono.on == 1 { i.shape_mono(mut to) }
+    i.e.gesture = if small_gesture(i.value(catalog.DRIP_SOUND).to_u32()) { 1.0 + std.f32.min(i.value(catalog.DRIP_RELEASE).to_f32(), 0.0) } else { 0.0 }
+    i.e.tone = i.value(catalog.DRIP_TONE).to_f32()
+    i.e.attack = i.value(catalog.DRIP_ATTACK).to_f32()
     // The voice comes first, because it decides which operators the others set.
     i.e.set(P_VOICE.to_i32(), to[P_VOICE])
     for at in 0..P_COUNT { i.e.set(at.to_i32(), to[at]) }
+    // Nothing moves the knobs while it rests, so the next note would begin with those of the sound before.
+    if !i.active() { i.e.now = i.e.target }
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
