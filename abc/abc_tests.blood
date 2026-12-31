@@ -73,7 +73,7 @@ test "voices, their names, and words that follow the repeats" {
 test "many tunes in one text, and what a tune leaves out" {
     let b = open(std.bytes.of_str("%abc-2.1\nA letter: free words\n\nX:1\nT:One\nK:C\n{d}C ~D !trill!E|\n\nWords between.\n\nX:7\nT:Two\nK:D\nF|\n"))?
     assert [x.title.clone() for x in b.tunes] == ["One", "Two"] && pitches(b.read(1)?) == [66]
-    assert b.read(0)?.left_out == ["1 group of grace notes", "2 ornaments and other signs"]
+    assert b.read(0)?.left_out.is_empty() && b.read_plain(0)?.left_out == ["1 group of grace notes", "2 ornaments and other signs"]
 }
 
 test "text that is not ABC, or has no notes, is refused" {

@@ -8,7 +8,7 @@ Right-click the clip and look under **Sound**, **Edit audio**, **Takes**, **Time
 
 | Command | What it does |
 | --- | --- |
-| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. |
+| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, makes pauses silent with **Silence**, or rebuilds clipped **Peaks**. Choose **Less room** to soften reflections after words. Start at 70% strength, compare before and after, then use **Hear what was removed**. If you hear the ends of words, lower **Strength**. At 0% the sound is unchanged. For noise you can drag over a place that holds nothing else. The panel stays open after **Apply**, so you can go on with the next fault. |
 | **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Draw the wave…** | Repairs one click by hand, sample by sample. See **Repair a click by drawing** below. |
 | **Tidy a voice…** | Turns down pops, breaths and mouth clicks. See **Tidy a voice** below. |
@@ -197,10 +197,11 @@ A verse from today and a chorus from last week rarely match: the singer stood cl
 1. Select the clips to change. They must lie on one track.
 2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
-4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+4. With several clips, the list shows how much the level of each changes. **Leave out** keeps one as it is and compares the others again.
+5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
 It compares only what is sung or spoken, not the pauses or the noise in them. The clips move to a new track with the effects, sends
-and fader of the good one's track, behind an **Equaliser 8** with six broad bands. The clips' own gain takes care of the level. You can
+and fader of the good one's track, behind an **Equaliser 8** with six broad bands. Each clip gets the level that it needs by itself, with its gain. You can
 change all of it afterwards. Neither the tone nor the level moves by more than 9 dB.
 
 If the good clip has more room, **Add a small room** puts the effect **Room** at a low level after the equaliser. If it has less,
@@ -212,9 +213,9 @@ the next of the clips the good one.
 ## Match the timing of doubled voices
 
 Doubles and backing voices sound loose when words start and end a little apart. Click the clip of the lead, then Shift-click the
-clips that sing along, up to eight. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
+clips that sing along on other tracks, up to eight. If the lead is cut into several clips, select them all. Right-click one of them and choose **Takes › Match the timing…**. [Match the timing…](app)
 
-1. Check **Lead**. **−** and **+** beside it let another of the chosen clips lead. With several doubles, choose the one in the picture below it.
+1. Check **Lead**. **−** and **+** beside it let the clips on another track lead. With several doubles, choose the one in the picture below it.
 2. The picture shows the lead, and the double as it was and as it becomes. A red place holds something else than the lead sings:
    it stays as it is.
 3. **How close** goes from loose to **Exact**. At 80% a little of the looseness stays, which often sounds more natural.
@@ -223,10 +224,10 @@ clips that sing along, up to eight. Right-click one of them and choose **Takes �
 6. Press **Apply**. Each double gets a new recording in its clip, and one **Undo** brings the old ones back. Your recordings stay in the
    project.
 
-The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
+The points of a level line move with their words. The pitch stays, and pauses are not stretched: a longer one gets silence in the middle, a shorter one loses some of it. A clip may begin
 or end a little earlier or later if there is room on its track.
 
-It compares how the sound of the two develops, so it works best when both sing the same words. A part an octave away, much
+It compares how the sound of the two develops, so it works best when both sing the same words. For a part an octave or two higher it goes by the melody. A part an octave lower, much
 echo or other instruments in the recording can be left alone. If a double lies more than half a second off, use
 **Time › Line up** first or drag it.
 

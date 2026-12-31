@@ -139,6 +139,23 @@ test "a narrow strip keeps its controls, and its button makes it wide again" {
     assert r.controls("Arm A for recording").len() == 1
 }
 
+test "on a low screen every strip can still add an effect, at its smallest width too" {
+    for narrow in [false, true] {
+        let (r, a) = strips()
+        r.m.h = 600.0
+        r.m.w = 1024.0
+        r.s = ui.web.Surface.open<Msg>(1024.0, 600.0, false)
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        if narrow { r.m.on_strips(.Narrow, mut cmds) }
+        r.redraw()
+        assert r.m.is_low() && r.controls("Add an effect to Main").len() == 1
+        let (x, _, w, _) = r.controls("Add an effect to A")[0]
+        assert w >= 15.0 && x >= r.m.strip_x(0) && x + w <= r.m.strip_x(0) + r.m.strip_w(0)
+        push(mut r, "Add an effect to A")
+        assert r.m.menu is .AddEffect && r.m.dock is .Some(d) && d.track == a
+    }
+}
+
 test "a folded group hides the strips of its tracks" {
     let (r, a) = strips()
     r.m.track = .Some(a)
