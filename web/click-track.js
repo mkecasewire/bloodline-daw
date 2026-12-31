@@ -27,7 +27,7 @@ export function findClicks(read) {
 
 /** What an export says about the clicks; empty if there are none. */
 export function clicksNote({ tracks, sounds, baked }) {
-  if (baked.length) return 'The click for the band is in it: its track is frozen or has a plugin, with other clips beside the click. Move the click to a track of its own.'
+  if (baked.length) return 'The click for the band is in it, because its track is frozen or has a plugin.'
   return tracks.length || sounds.length ? 'Without the click for the band.' : ''
 }
 
