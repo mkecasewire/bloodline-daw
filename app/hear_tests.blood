@@ -77,3 +77,34 @@ test "the delay says whether it was measured and what effects add, and bad value
     let r = ready()
     for bad in [-1.0f64, 11.0, std.f64.NAN, std.f64.INFINITY] { assert !r.m.input_delay(bad, 0.0, true) && !r.m.input_delay(0.0, bad, true) }
 }
+
+test "the late effects are found once for a song, and again after every change of them" {
+    let r = ready()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_effect(track, catalog.PITCHER, 0).is_some()
+    r.redraw()
+    assert late_effects(r.m) == ["Pitch and harmony on A"]
+    // What was kept is what the panel shows, until the song changes.
+    r.m.late_names.names = ["Kept"]
+    r.redraw()
+    assert late_effects(r.m) == ["Kept"]
+    // Frozen, the track needs no effect. At another tempo its audio no longer fits, so the effect is back.
+    let sound = sample(mut r.m, "frozen", 6.0)
+    assert r.m.song.freeze([(track, sound)])
+    r.redraw()
+    assert late_effects(r.m).is_empty()
+    assert r.m.song.set_bpm(90.0)
+    r.redraw()
+    assert late_effects(r.m) == ["Pitch and harmony on A"]
+    assert r.m.song.undo()
+    r.redraw()
+    assert late_effects(r.m).is_empty()
+    assert r.m.song.undo()
+    r.redraw()
+    assert late_effects(r.m) == ["Pitch and harmony on A"]
+    let other = Rig.new()
+    assert other.m.song.add_effect(0, catalog.LIVE_CLEAN, 0).is_some() && r.m.load(other.m.saved())
+    assert late_effects(r.m) == ["Noise remover on Main"]
+    r.m.host.rate = 96000.0
+    assert !r.m.late_names.fits(r.m)
+}

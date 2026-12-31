@@ -36,6 +36,11 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// The dialog that records a hardware synth for export, with an input that this computer lacks.
+const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => void chooseReturn([{ name: 'Lead', start: 0, end: 8 }], {
+  recorder: { opened: () => true, recording: () => false, inputChannels: () => 2 },
+  context: {}, delay: 0.02, settings: { delays: {} }, inputName: 'Box', remember() {},
+}).catch(() => {}))`
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
@@ -143,6 +148,7 @@ export const PANELS = [
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
+  panel('AAF export', 'Save as AAF session…'),
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('undo steps', 'Undo steps…'),
   panel('tidy up', 'Tidy up…'),
@@ -152,9 +158,12 @@ export const PANELS = [
   panel('change the key', 'Change the key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('my sounds', 'My sounds…'),
+  panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  { name: 'record the synth', open: [{ run: synthReturn }], after: [] },
   panel('practice', 'Practise…'),
+  { name: 'practice with many tracks', open: [...Array(3).fill('Add audio track'), 'Practise…', { click: 'Later tracks' }, { click: 'Quiet' }], after: Array(3).fill(undo) },
   panel('ears', 'Train your ears…'),
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
@@ -174,6 +183,7 @@ export const PANELS = [
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
+  panel('second output', 'Second output…'),
   panel('keys of another program', 'Preferences: Keyboard', { click: 'Start from the keys of…' }),
   { name: 'preferences Sync with devices', open: [{ run: midiPorts }, 'Preferences: Sync', { click: 'Turn on' }], after: ['Preferences: Sync', { click: 'Turn off' }, unplugged] },
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
@@ -222,6 +232,7 @@ export const PANELS = [
   panel('turn into drums', audio, 'Turn into drums…'),
   { name: 'support with a sound', open: [audio, 'Support with a sound…', { click: 'Punch Kick' }] },
   panel('drum pad', audio, 'Put on a drum pad…'),
+  panel('similar sounds', audio, 'Find sounds like the clip…'),
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
   { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
@@ -248,6 +259,7 @@ export const PANELS = [
   { name: 'instrument Drum machine, all pads', open: [...instrument('Drum machine').open, { click: 'All pads' }] },
   { name: 'instrument Drum machine, menu of a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }] },
   { name: 'instrument Drum machine, copy a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Copy to another pad…' }] },
+  { name: 'similar sounds, on a pad', open: [...instrument('Drum machine').open, { click: 'Edit…' }, { click: 'Find similar…' }] },
   ...['Strings', 'Organ', 'Voices', 'Winds and brass', 'Acoustic drums'].map((name) => morePages(name)),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
@@ -294,6 +306,8 @@ export const PANELS = [
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes'].map((name) => effect(name)),
   { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
+  { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
+  { name: 'effect Resonators, played by the chords', open: [audio, 'Add effect: Resonators', { click: 'Notes from' }, { click: 'Chords of the song' }], after: [undo, undo] },
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'On', about: 'Follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
@@ -308,6 +322,8 @@ export const LEFT_OUT = {
   'What changed in a song file…': 'the file dialog of the browser, and then the panel of the comparison with a version',
   'Pitch of the kick…': 'the panel of "Tune the drums to the song…"',
   'Support the track with a sound…': 'the panel of "Support with a sound…"',
+  'Find sounds like the pad…': 'the panel "similar sounds, on a pad"',
+  'Find sounds like the chosen one…': 'the panel of "Find sounds like the clip…"',
   'Send tracks as a file…': 'saves a file at once',
   'Import a folder…': 'the file dialog of the browser',
   'Import from Ableton…': 'the file dialog of the browser',
@@ -355,7 +371,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
-  [/^practice: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
+  [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^instrument of its tones: Cut off: "Hum"$/, 'the name of a short clip ends where the clip does'],
   [/^sound like this one: Cut off: "Drums, matched"$/, 'the name of the new track ends where its header does'],
