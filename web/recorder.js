@@ -474,11 +474,12 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     if (from !== input) return
     if (recording() && !measuring) interrupt(text)
     else onProblem(text, false)
-    close()
+    // A node for the song alone that fails would be made and fail again without end.
+    close(!!from.track)
     onLost()
   }
 
-  function close() {
+  function close(songGoesOn = true) {
     request = null
     if (!input) return
     const { track, node, nodes } = input
@@ -488,7 +489,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
     if (track) onLevel(new Float32Array(0))
-    if (songs) openSong().catch((error) => onProblem(error.message, false))
+    if (songs && songGoesOn) openSong().catch((error) => onProblem(error.message, false))
   }
 
   function receive(from, message) {
@@ -737,7 +738,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
     },
 
     /** Lets go of the input. A recording in progress ends, and `stop` still returns it. */
-    close,
+    close: () => close(),
 
     /**
      * Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. Every few seconds
