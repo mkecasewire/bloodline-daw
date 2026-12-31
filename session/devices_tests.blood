@@ -572,7 +572,7 @@ test "steady level keeps its settings, its automation and the track it stays abo
 
 test "phase fit, the track it follows and its automation reach the export after reopening a song" {
     let s = short_song()
-    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(1, 2, 0.0).is_some()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(2, 1, 0.0).is_some()
     let id = s.add_effect(1, catalog.PHASEFIT, 99) ?? 0
     let lane = Control { track: 1, target: id, param: catalog.FIT_DELAY.to_u32() }
     assert s.set_device_param(id, catalog.FIT_TURN.to_u32(), catalog.FIT_FULL) && s.set_device_key(id, 2, true)
