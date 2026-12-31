@@ -1,0 +1,121 @@
+/// Draws echoes with real events.
+namespace app;
+
+priv fn taps_rig() -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, "Drawn echoes")
+    let id = edited(r)
+    (r, id)
+}
+
+priv fn taps_params(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(d) { d.params.clone() } else { [] } }
+
+priv fn echo_of(r: Rig, id: u32, echo: u64) -> [f64; 4] {
+    let x = taps_params(r, id)
+    [x[4 + echo], x[20 + echo], x[36 + echo], x[52 + echo]]
+}
+
+test "drawn echoes: a press beside the bars adds an echo on the grid, a drag moves it, and a double click removes it" {
+    let (r, id) = taps_rig()
+    let before = taps_params(r, id)
+    // The first echo lies at 0.75 beats and has all the room before it.
+    let (x, y, w, h) = r.control("Echo 1 level")
+    let (last, _, wide, _) = r.control("Echo 5 level")
+    let lane = last + wide - x
+    r.press(0, (x + 6.0 + (lane - 12.0) * 0.27 / 4.0), y + h / 2.0)
+    assert echo_of(r, id, 5) == [6.25, 50.0, 0.0, 100.0]
+    r.move_to(0, (x + 6.0 + (lane - 12.0) * 1.03 / 4.0), y + h / 4.0)
+    r.lift(0, (x + 6.0 + (lane - 12.0) * 1.03 / 4.0), y + h / 4.0)
+    assert echo_of(r, id, 5) == [25.0, 75.0, 0.0, 100.0]
+    // One press was one step of undo.
+    r.key(CTRL, 122.0)
+    assert taps_params(r, id) == before
+    // A bar keeps its time while only its level changes.
+    r.press(0, (x + 6.0 + (lane - 12.0) * 0.75 / 4.0), y + h / 2.0)
+    // Soon enough for a double click.
+    r.send(5, 0, (x + 6.0 + (lane - 12.0) * 0.75 / 4.0), y + h / 2.0)
+    assert echo_of(r, id, 0) == [18.75, 50.0, -40.0, 100.0]
+    r.press(0, (x + 6.0 + (lane - 12.0) * 0.75 / 4.0), y + h / 2.0)
+    r.lift(0, (x + 6.0 + (lane - 12.0) * 0.75 / 4.0), y + h / 2.0)
+    assert echo_of(r, id, 0)[1] == 0.0 && r.controls("Echo 1 level").is_empty()
+}
+
+test "drawn echoes: the lanes below set the place and the brightness of the nearest echo" {
+    let (r, id) = taps_rig()
+    let (x, y, w, h) = r.control("Echo 2 place")
+    r.click(0, x + w / 2.0, y + h - 0.5)
+    assert echo_of(r, id, 1)[2] < -95.0
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert echo_of(r, id, 1)[2] == 0.0
+    let (bx, by, bw, bh) = r.control("Echo 2 brightness")
+    r.click(0, bx + bw / 2.0, by + bh / 2.0)
+    assert echo_of(r, id, 1)[3] == 50.0
+}
+
+test "drawn echoes: the four shapes, adding with a button and the keyboard" {
+    let (r, id) = taps_rig()
+    for (shape, name) in [(1u32, "Growing"), (2, "Falling"), (3, "Scattered"), (0, "Dotted")] {
+        let was = taps_params(r, id)
+        press_on(mut r, name, 0)
+        let now = taps_params(r, id)
+        assert now[4..] == catalog.taps_shape(shape, 4.0)[0..] && now[1] == catalog.taps_shape_grid(shape).to_f64()
+        r.key(CTRL, 122.0)
+        assert taps_params(r, id) == was
+        press_on(mut r, name, 0)
+    }
+    press_on(mut r, "Add an echo", 0)
+    // Between two dotted echoes or before the first, on a sixteenth.
+    let added = echo_of(r, id, 5)
+    assert added[1] == 60.0 && added[0] > 0.0 && added[0] < 100.0
+    r.tab_to("Echo 1 level")
+    r.key(0, UP)
+    assert echo_of(r, id, 0)[1] == 90.0
+    r.key(0, 63235.0)
+    assert echo_of(r, id, 0)[0] == 25.0
+    r.key(0, LEFT)
+    assert echo_of(r, id, 0)[0] == 18.75
+    // Without any echo one can still be drawn.
+    for i in 0..16u32 { let _ = r.m.song.set_device_param(id, catalog.TAPS_LEVELS + i, 0.0) }
+    r.redraw()
+    let (x, y, w, h) = r.control("Draw an echo")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert echo_of(r, id, 0) == [50.0, 50.0, 0.0, 100.0]
+}
+
+test "drawn echoes: a bar takes a typed value and has the menu for automation" {
+    let (r, id) = taps_rig()
+    let (x, y, w, h) = r.control("Echo 3 level")
+    r.tab_to("Echo 3 level")
+    r.key(0, 13.0)
+    assert r.m.edit is .Some(e) && e.focused && e.what == .Setting { id, index: catalog.TAPS_LEVELS + 2 }
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    r.press_button("Show automation lane")
+    assert r.m.autos.open.view_of().any({ o => o.of.target == id && o.of.param == catalog.TAPS_LEVELS + 2 })
+}
+
+test "drawn echoes: the pattern fits a window of 1,024 pixels, also a low one" {
+    for height in [640.0f64, 900.0] {
+        let r = effects_rig()
+        r.m.w = 1024.0
+        r.m.h = height
+        r.s = ui.web.Surface.open<Msg>(1024.0, height.to_f32(), false)
+        r.redraw()
+        add_named(mut r, "Drawn echoes")
+        for name in ["Echo 5 level", "Echo 5 place", "Echo 5 brightness", "Add an echo"] {
+            let (x, y, w, h) = r.control(name)
+            assert x + w <= 1024.0 && y + h <= height - STATUS_H - 13.0
+        }
+    }
+}
+
+test "drawn echoes: a song keeps the pattern when it is saved and opened" {
+    let (r, id) = taps_rig()
+    for (index, value) in [(catalog.TAPS_SPAN, 4.0f64), (catalog.TAPS_TIMES + 15, 33.33), (catalog.TAPS_LEVELS + 15, 41.0), (catalog.TAPS_PLACES + 15, -70.0), (catalog.TAPS_BRIGHTS + 15, 12.0)] {
+        assert r.m.song.set_device_param(id, index, value)
+    }
+    let want = taps_params(r, id)
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(r.m.song.save()))?
+    assert want.len() == catalog.TAPS_PARAMS.to_u64() && copy.device(id) is .Some(d) && d.params == want
+}
