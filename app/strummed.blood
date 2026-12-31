@@ -1,0 +1,54 @@
+/// The panel of the strummed guitar: how it strums first, then the strings, the hand on them and the body.
+namespace app
+
+priv fn strummed_sections() -> Vec<(str, f64)> {
+    let three = section_w(3.0 * NEWER_KNOB_W)
+    let two = section_w(2.0 * NEWER_KNOB_W)
+    [("Strum", three), ("Strings", three), ("Touch", two), ("Body and output", three)]
+}
+
+priv fn strummed_section(mut v: ui.View<Msg>, m: Model, x: session.Device, i: u64) {
+    let w = NEWER_KNOB_W
+    match i {
+        0 => {
+            v.row("strum", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.STRUM_PATTERN, "Pattern", i, 0.0, 2.0 * w)
+                newer_named_list(mut v, m, x, catalog.STRUM_AT_ONCE, "At once", i, 2.0 * w, w)
+            }
+            knob_row(mut v, m, x, [(catalog.STRUM_TIME, "Time"), (catalog.STRUM_SWING, "Swing"), (catalog.STRUM_LOOSE, "Looseness")], w)
+        }
+        1 => {
+            v.row("strings", ui.Box { h: px(KNOB_H) }) { mut v =>
+                newer_named_list(mut v, m, x, catalog.STRUM_NECK, "Strings", i, 0.0, w)
+                newer_named_list(mut v, m, x, catalog.STRUM_CAPO, "Capo", i, w, w)
+                knob(mut v, m, x, catalog.STRUM_DETUNE, "Out of tune", w)
+            }
+            knob_row(mut v, m, x, [(catalog.STRUM_RING, "Ring"), (catalog.STRUM_RELEASE, "Release"), (catalog.STRUM_PALM, "Palm mute")], w)
+        }
+        2 => {
+            knob_row(mut v, m, x, [(catalog.STRUM_PICK, "Pick"), (catalog.STRUM_PLACE, "Struck at")], w)
+            knob_row(mut v, m, x, [(catalog.STRUM_BRIGHT, "Brightness"), (catalog.STRUM_FINGERS, "Finger noise")], w)
+        }
+        _ => {
+            knob_row(mut v, m, x, [(catalog.STRUM_BODY, "Body"), (catalog.STRUM_SIZE, "Body size"), (catalog.STRUM_WIDTH, "Width")], w)
+            knob_row(mut v, m, x, [(catalog.STRUM_VELOCITY, "Velocity"), (catalog.STRUM_LEVEL, "Level")], w)
+        }
+    }
+}
+
+/// Whether a setting changes nothing now.
+priv fn strummed_idle(index: u32, p: [f64]) -> bool {
+    let by_itself = p[catalog.STRUM_PATTERN.to_u64()] != 0.0
+    if by_itself { index == catalog.STRUM_AT_ONCE } else { index == catalog.STRUM_SWING }
+}
+
+/// The names of the keys of an instrument, and for the strummed guitar those of its strokes where somebody gave no other.
+fn with_strokes(x: session.Device) -> Vec<session.KeyName> {
+    let named = x.key_names.clone()
+    if x.kind != catalog.STRUMMED { return named }
+    for i in 0..catalog.STRUM_KEY_NAMES.len() {
+        let key = catalog.STRUM_KEYS + i.to_u32()
+        if !named.view_of().any({ k => k.key == key }) { named.push(session.KeyName { key, name: catalog.STRUM_KEY_NAMES[i].clone() }) }
+    }
+    named
+}

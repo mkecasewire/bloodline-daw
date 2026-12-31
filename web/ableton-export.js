@@ -23,6 +23,23 @@ function signatures(meter) {
   })
 }
 
+// Live counts from the start, so a locator says where bar 1 is, together with the part that begins there.
+function locatorsOf(p) {
+  const markers = p.markers ?? [], one = p.beats_per_bar?.[0]?.one
+  if (!one) return markers
+  const last = p.beats_per_bar.findLast((s) => s.bar <= one)
+  const beat = signatures(p.beats_per_bar)[p.beats_per_bar.indexOf(last)].beat + (one - last.bar) * last.beats * 4 / (last.value ?? 4)
+  const here = (m) => Math.abs(m.beat - beat) < 1e-6
+  if (markers.some(here)) return markers.map((m) => here(m) ? { ...m, name: `Bar 1: ${m.name}` } : m)
+  return [...markers, { beat, name: 'Bar 1' }].sort((a, b) => a.beat - b.beat)
+}
+
+/** What to say after an export if Live numbers the bars otherwise, or nothing. */
+export function liveCounts({ project: { beats_per_bar: meter } }) {
+  const one = meter?.[0]?.one
+  return one ? ` Live counts from the start of the song: bar 1 is bar ${one + 1} there, with a locator named Bar 1.` : ''
+}
+
 function tempos(bpm) {
   if (!Array.isArray(bpm)) return [{ beat: 0, value: bpm }]
   const points = []
@@ -249,7 +266,7 @@ export function liveXml(saved, files, sounds = new Map()) {
     return row
   })
   const main = strip({ name: 'Main', gain: p.master_gain, lanes: p.main_lanes }, 'MainTrack', id())
-  const locators = all(p.markers ?? [], (m) => `<Locator Id="${id()}">${v('Time', m.beat)}${v('Name', m.name)}</Locator>`)
+  const locators = all(locatorsOf(p), (m) => `<Locator Id="${id()}">${v('Time', m.beat)}${v('Name', m.name)}</Locator>`)
   const transport = v('LoopOn', p.loop_on) + v('LoopStart', p.loop_start) + v('LoopLength', p.loop_end - p.loop_start)
   const before = all(returns, (r) => `<SendPreBool Id="${id()}" Value="${p.tracks.some((t) => t.sends?.some((s) => s.to === r.id && s.before))}" />`)
   return '<?xml version="1.0" encoding="UTF-8"?>\n<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Bloodline"><LiveSet>'
@@ -295,5 +312,5 @@ export async function abletonArchive({ saved, sample, render, signal, progress =
   const xml = liveXml(saved, files, sounds)
   const stream = new Blob([xml]).stream().pipeThrough(new CompressionStream('gzip'))
   entries.unshift({ name: name + '.als', blob: await new Response(stream).blob() })
-  return { name: name + ' Live.zip', blob: await zipFiles(entries, (f) => progress(0.8 + 0.2 * f), signal) }
+  return { name: name + ' Live.zip', note: liveCounts(saved), blob: await zipFiles(entries, (f) => progress(0.8 + 0.2 * f), signal) }
 }

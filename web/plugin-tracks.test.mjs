@@ -626,6 +626,27 @@ test('an instrument plays the notes and the clips of its track, in time and afte
   assert.deepEqual(log.reports, [])
 })
 
+test('the key switch of a playing style goes to the plugin before its note, and again from the middle', async () => {
+  const words = song([[0.1, 0.12, 24, 2], [0.11, 0.3, 60, 0.5], [0.4, 0.42, 26, 2], [0.41, 1.9, 64, 0.5]])
+  const playhead = { position: 0, playing: false }
+  const { tracks } = rig({ rows: [{ device: 5, instrument: true, words }], playhead })
+  const companion = fakeKeys()
+  const got = []
+  const { process } = companion
+  companion.process = (n, block) => {
+    got.push(...block.notes.filter(({ velocity }) => velocity).map(({ at, key, velocity }) => [block.at + at, key, velocity]))
+    return process(n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(got.splice(0), [[800, 24, 1], [880, 60, 0.5], [3200, 26, 1], [3280, 64, 0.5]])
+  Object.assign(playhead, { position: 1.5, playing: true })
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await tracks.settled()
+  assert.deepEqual(got.slice(0, 2).map(([, key]) => key), [26, 64])
+})
+
 test('a companion from before instruments says that it is too old', async () => {
   const { tracks, log } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 1, 60, 1]]) }] })
   tracks.use(fakeCompanion(), list)
@@ -1377,6 +1398,26 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   assert.match(log.reports[1], /need the Bloodline Companion/)
   tracks.playCells([70])
   assert.equal(log.reports.length, 2)
+})
+
+test('a new engine gets the plugins of the main track again, also when the old one stopped while a cell played', async () => {
+  const { tracks, log } = rig({ rows: mastered })
+  tracks.sync()
+  tracks.use({ ...fakeCompanion(), stream: () => 'port' }, list)
+  await tracks.settled()
+  tracks.launcher(true)
+  const play = async () => {
+    tracks.mix(true)
+    tracks.playCells([70])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return log.buses.splice(0).map(([what]) => what)
+  }
+  assert.equal((await play()).at(-1), 'open')
+  // As the page hears of an engine that stopped.
+  tracks.mix(undefined)
+  tracks.playCells([])
+  assert.deepEqual(log.buses.splice(0), [['close', 9]])
+  assert.deepEqual(await play(), ['open'])
 })
 
 test('an export waits until the plugins of what plays live have caught up', async () => {

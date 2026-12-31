@@ -31,6 +31,8 @@ pub enum DecentEffectKind {
     BitCrusher { bits: f64, factor: f64, mix: f64 }
     Compressor { threshold_db: f64, ratio: f64, attack_ms: f64, release_ms: f64, makeup_db: f64 }
     Gain { db: f64 }
+    /// A room. Its recording is one of the instrument's that no zone plays, once `read_decent` is done.
+    Room { path: str, recording: u64, wet: f64, dry: f64 }
 }
 
 /// One instrument-level effect in file order, with its `enabled` switch.
@@ -40,12 +42,20 @@ pub struct DecentEffect {
     pub kind: DecentEffectKind
 }
 
+/// A knob that moves effects of the instrument. `start`, from 0 to 1, is where the file has it.
+@derive(Eq)
+pub struct DecentKnob { pub name: str, pub start: f64, pub moves: Vec<DecentMove> }
+
+/// An effect, by its place in `DecentSettings.effects`, with the knob all the way down, in the middle and all the way up.
+@derive(Eq)
+pub struct DecentMove { pub effect: u64, pub low: DecentEffectKind, pub middle: DecentEffectKind, pub high: DecentEffectKind }
+
 priv fn ds_clamp(tag: DsTag, name: str, def: f64, low: f64, high: f64) -> f64 {
     let raw = number(tag.attrs.lookup(name) ?? "") ?? def
     std.f64.clamp(raw, low, high)
 }
 
-priv fn ds_enabled(tag: DsTag) -> bool {
+fn ds_enabled(tag: DsTag) -> bool {
     let text = std.text.lower((tag.attrs.lookup("enabled") ?? "").trim())
     !(text == "false" || text == "0" || text == "no")
 }
@@ -85,7 +95,7 @@ priv fn ds_effect_gain_db(tag: DsTag) -> f64 {
 }
 
 /// Reads an `<effect>` element inside `<DecentSampler><effects>`.
-/// Leaves `convolution` and unknown types in `lost` once each by file name.
+/// Leaves unknown types, and a convolution without a file, in `lost`.
 pub fn ds_effect(tag: DsTag, mut lost: Tally) -> Option<DecentEffect> {
     let raw_type = (tag.attrs.lookup("type") ?? "").trim()
     let kind = std.text.lower(raw_type)
@@ -202,8 +212,10 @@ pub fn ds_effect(tag: DsTag, mut lost: Tally) -> Option<DecentEffect> {
         }
         "gain" => .Gain { db: ds_effect_gain_db(tag) }
         "convolution" => {
-            lost.add("convolution")
-            return .None
+            let path = tag.attrs.lookup("irFile") ?? ""
+            if path.trim().is_empty() { lost.add("convolution"); return .None }
+            let mix = ds_clamp(tag, "mix", 0.5, 0.0, 1.0)
+            .Room { path, recording: 0, wet: mix, dry: 1.0 - mix }
         }
         _ => {
             let label = if raw_type.is_empty() { tag.attrs.lookup("label") ?? "effect" } else { raw_type }
@@ -214,31 +226,56 @@ pub fn ds_effect(tag: DsTag, mut lost: Tally) -> Option<DecentEffect> {
     .Some(DecentEffect { enabled, kind: out })
 }
 
-/// Converts a filter `<effect>` inside a `<group>` into a zone `Filter`, or `.None` if it is not a filter.
-pub fn ds_group_filter(tag: DsTag, mut lost: Tally) -> Option<Filter> {
-    let raw_type = (tag.attrs.lookup("type") ?? "").trim()
-    let kind = std.text.lower(raw_type)
-    if !ds_enabled(tag) { return .None }
-    match kind {
-        "lowpass" | "lowpass_4pl" | "lowpass_2pl" | "lowpass_1pl" => .Some(Filter {
-            kind: .Low2
-            cutoff: ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
-            resonance: std.f64.max(0.0, 20.0 * std.f64.log10(std.f64.max(0.707, ds_clamp(tag, "resonance", 0.7, 0.01, 5.0))))
-        })
-        "highpass" => .Some(Filter {
-            kind: .High2
-            cutoff: ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
-            resonance: std.f64.max(0.0, 20.0 * std.f64.log10(std.f64.max(0.707, ds_clamp(tag, "resonance", 0.7, 0.01, 5.0))))
-        })
-        "bandpass" => .Some(Filter {
-            kind: .Band2
-            cutoff: ds_clamp(tag, "frequency", 22000.0, 20.0, 22000.0)
-            resonance: std.f64.max(0.0, 20.0 * std.f64.log10(std.f64.max(0.707, ds_clamp(tag, "resonance", 0.7, 0.01, 5.0))))
-        })
-        _ => {
-            let label = if raw_type.is_empty() { "group effect" } else { "group $raw_type" }
-            lost.add(label)
-            .None
-        }
+/// The setting of an `<effect>` that a binding moves. `.None` if we have nothing for it.
+fn ds_effect_setting(tag: DsTag, parameter: str) -> Option<str> {
+    let kind = std.text.lower((tag.attrs.lookup("type") ?? "").trim())
+    let name = match parameter {
+        "FX_MIX" => if kind is "reverb" | "delay" { "wetLevel" } else { "mix" }
+        "FX_WET_LEVEL" | "FX_REVERB_WET_LEVEL" => "wetLevel"
+        "FX_ROOM_SIZE" | "FX_REVERB_ROOM_SIZE" => "roomSize"
+        "FX_DAMPING" | "FX_REVERB_DAMPING" => "damping"
+        "FX_DELAY_TIME" => "delayTime"
+        "FX_FEEDBACK" => "feedback"
+        "FX_STEREO_OFFSET" => "stereoOffset"
+        "FX_MOD_DEPTH" => "modDepth"
+        "FX_MOD_RATE" => "modRate"
+        "FX_CENTER_FREQUENCY" => "centerFrequency"
+        "FX_FILTER_FREQUENCY" | "FX_CUTOFF" => "frequency"
+        "FX_FILTER_RESONANCE" | "FX_FILTER_Q" => if kind is "notch" | "peak" | "low_shelf" | "high_shelf" { "q" } else { "resonance" }
+        "FX_FILTER_GAIN" => "gain"
+        "FX_PITCH_SHIFT" => "pitchShift"
+        "FX_DRIVE" => "drive"
+        "FX_THRESHOLD" => "threshold"
+        "FX_OUTPUT_LEVEL" => "outputLevel"
+        "FX_BIT_DEPTH" => "bitDepth"
+        "FX_SAMPLE_RATE_REDUCTION" => "sampleRateReduction"
+        "LEVEL" | "FX_LEVEL" => "level"
+        _ => return .None
     }
+    .Some(name)
+}
+
+/// The effect with one of its settings at `x`.
+fn ds_effect_at(tag: DsTag, setting: str, x: f64) -> Option<DecentEffectKind> {
+    let other = tag.clone()
+    // No number here needs an exponent.
+    let near = std.f64.round(x * 1.0e6) / 1.0e6
+    other.attrs.insert(setting.clone(), "$near")
+    let unused = Tally {}
+    let .Some(fx) = ds_effect(other, mut unused) else { return .None }
+    .Some(fx.kind)
+}
+
+/// The filter that an `<effect>` is. `.None` if it is off or something else.
+fn ds_filter(tag: DsTag) -> Option<Filter> {
+    let .Some(kind) = ds_filter_kind(tag.word("type")) else { return .None }
+    if !ds_enabled(tag) { return .None }
+    let q = tag.number(["resonance", "Q", "q"]) ?? 0.7071
+    .Some(Filter { kind, cutoff: ds_clamp(tag, "frequency", DS_HIGHEST, DS_LOWEST, DS_HIGHEST), resonance: ds_peak(q) })
+}
+
+/// The peak in dB of a filter with this Q, against one that is flat.
+fn ds_peak(q: f64) -> f64 {
+    let peak = 20.0 * std.f64.log10(limit(q, 0.05, 100.0) * 1.4142135623730951)
+    if peak < 0.01 { 0.0 } else { peak }
 }

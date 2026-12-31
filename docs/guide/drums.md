@@ -54,6 +54,12 @@ Normally harder hits choose higher layers. At first all share the strengths even
 the hardest, 127: drag a border in it to say from which strength the next layer plays. **From loudness** measures the
 recordings instead, puts them in order from quiet to loud and sets the borders to fit. With **Soft blend** on, two layers sound together
 near their border, so that a roll that grows louder does not jump from one to the other. **Evenly**, or a double-click on a border, brings the even shares back.
+
+**Levels…** above the strip opens the level, pan and tune of each layer. They add to those of the pad. Plus and minus move them, with
+**Shift** by a tenth, and a click on a number takes it back to 0. **Even out** listens to the recordings and sets their levels, so that they
+rise in even steps from the quietest to the loudest. With **Round robin** on, it makes all of them equally loud. While **Soft blend** is on,
+**Blend across whole layers** lets it reach further than ten steps to each side of a border: as wide as the narrower of the two layers.
+
 Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
 through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
@@ -219,17 +225,23 @@ A recorded kick that is too thin often gets a better one under it. **Support wit
 
 1. Select the clips of the drum and choose **Stretch › Support with a sound…** in the right-click menu. For all clips of a
    track use the same entry under **Sound and layers** in the track menu.
-2. Choose **Kick**, **Snare** or **All hits**. Bright lines over the clips show which hits get the sound, as high as they are loud.
-   Raise **Sensitivity** for quiet ghost notes. Lower it if other drums that can be heard in the recording are taken for hits.
-3. Click a sound to hear it and choose it. **Your own** has the short files of the project and of your sound folders.
-4. **Follow the loudness** says how much the loudness of each hit matters. At 0% every hit is equally loud.
-5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
+2. Choose **Kick**, **Snare**, **Tom** or **All hits**. Bloodline compares the tone of the hits, so a snare that leaks into the
+   microphone of the kick is left out even where it is louder than a soft kick.
+3. The picture shows the hits, higher where they are louder. Drag the line across it to say how loud a hit must be, or use
+   **Sensitivity**. Click a wrong hit to leave it out, and again to take it back. The arrows below the picture show the rest of a long clip.
+   With the keyboard, the left and right arrow keys choose a hit and **Enter** leaves it out.
+4. Click a sound to hear it and choose it. **Pads** has the recordings on the pads of your drum machines, without the settings of
+   the pad. **Your own** has the short files of the project and of your sound folders.
+5. **Follow the loudness** says how much the loudness of each hit matters. At 0% every hit is equally loud.
+6. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 
-You get a track with a drum machine under the original, with a note for every hit. Move, delete or add notes as usual, and use the
-[fader](words.md#fader) for the balance.
+You get a track with a drum machine under the original, with a note for every hit. The clip has the name of the recording, but
+the two are not linked. Move, delete or add notes as usual, and use the [fader](words.md#fader) for the balance.
 
-If the start of the sound and that of the original cancel each other, the kick would get thinner instead of fuller. The panel says so and
-turns the sound over with a **Stereo tool** on the new track. **Add under it** keeps the original. **Replace it** [mutes](words.md#mute) the original track.
+If the start of the sound and that of the original cancel each other, the kick gets thinner instead of fuller. So each note is moved by up
+to 2 milliseconds to where the sound adds most to its hit. If the sound adds more upside down, the panel says so, and a **Stereo tool** on
+the new track turns it over. Hits that need it the other way up than the rest get a second track. If you set the notes to the grid later,
+this fit is lost. **Add under it** keeps the original. **Replace it** [mutes](words.md#mute) the original track.
 If you selected only some of its clips, those are turned down to silence instead.
 
-Low toms can be taken for kicks, and a hi-hat that is louder than a ghost note of the snare can hide it. Check quiet hits by eye.
+Low toms can be taken for kicks, a snare that leaks in very dull can be taken for a tom, and a hi-hat that is louder than a ghost note of the snare can hide it. Check quiet hits by eye.

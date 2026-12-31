@@ -37,7 +37,8 @@ test "decent group filters apply to zones while non-filter group, convolution, a
     </group>
   </groups>
   <effects>
-    <effect type="convolution" irFile="hall.wav"/>
+    <effect type="convolution" mix="0.2" irFile="hall.wav"/>
+    <effect type="convolution"/>
     <effect type="mystery_box"/>
   </effects>
 </DecentSampler>
@@ -46,7 +47,7 @@ test "decent group filters apply to zones while non-filter group, convolution, a
     assert d.instrument.zones.len() == 2
     assert d.instrument.zones[0].filter is .Some(f) && (f.cutoff - 950.0).abs() < 0.01
     assert d.instrument.zones[1].filter.is_none()
-    assert d.decent.effects.is_empty()
+    assert d.decent.effects == [DecentEffect { kind: .Room { path: "Keys/hall.wav", recording: 2, wet: 0.2, dry: 0.8 } }] && d.instrument.recordings[2].name == "hall.wav"
     let names = [item.name.clone() for item in d.left_out]
     assert names.any({ n => n == "group chorus" })
     assert names.any({ n => n == "convolution" })
