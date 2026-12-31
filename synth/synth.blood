@@ -55,10 +55,12 @@ pub const DRIP: u32 = catalog.DRIP
 pub const SIX: u32 = catalog.SIX
 /// Four waves mixed by a point in a square, 16 voices.
 pub const VECTOR: u32 = catalog.VECTOR
+/// Tines, reeds and plucked strings with a pickup, 24 voices.
+pub const EKEYS: u32 = catalog.EKEYS
 /// A piano with pedals, a lid and a soundboard, 24 voices.
 pub const PIANOFORTE: u32 = catalog.PIANOFORTE
 /// Every kind of instrument.
-pub const KINDS: [u32; 28] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 29] = catalog.INSTRUMENTS
 
 /// Those that work out tables when they are made, which takes longer than a block of sound.
 pub const SLOW_KINDS: [u32; 5] = [SAMPLER, GRANULAR, SAMPLED, ADDITIVE, PHASEBEND]
@@ -106,6 +108,7 @@ pub struct Instrument {
     priv winds: Vec<Winds>
     priv reedboxes: Vec<Reedbox>
     priv vectors: Vec<Vector>
+    priv electrics: Vec<ElectricKeys>
     priv pianofortes: Vec<Pianoforte>
     priv basses: Vec<BassLine>
     priv chips: Vec<Chip>
@@ -156,6 +159,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let winds: Vec<Winds> = []
     let reedboxes: Vec<Reedbox> = []
     let vectors: Vec<Vector> = []
+    let electrics: Vec<ElectricKeys> = []
     let pianofortes: Vec<Pianoforte> = []
     let basses: Vec<BassLine> = []
     let chips: Vec<Chip> = []
@@ -224,6 +228,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         values.all[catalog.VECTOR_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         vectors.push(new_vector(hz, values))
         voices = VECTOR_VOICES
+    } else if kind == EKEYS {
+        electrics.push(ElectricKeys.new(hz))
+        voices = EK_VOICES
     } else if kind == PIANOFORTE {
         pianofortes.push(Pianoforte.new(hz, values))
         voices = PF_VOICES
@@ -280,6 +287,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         winds: move winds
         reedboxes: move reedboxes
         vectors: move vectors
+        electrics: move electrics
         pianofortes: move pianofortes
         basses: move basses
         chips: move chips
@@ -377,6 +385,7 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
     i.pressed_pedal = value
     for s in mut i.sampled { s.step_on(value, i.values.ticks) }
     if !i.pianofortes.is_empty() && !i.active() { i.settle() }
+    for e in mut i.electrics { e.foot = value }
     for p in mut i.pianofortes { p.step_on(value, i.notes.active(), i.values) }
     i.turned()
     true
@@ -386,6 +395,7 @@ pub fn Instrument.pedal(mut i: Instrument, value: f64) -> bool {
 pub fn Instrument.lift_pedal(mut i: Instrument) {
     i.pressed_pedal = 0.0
     for s in mut i.sampled { s.step_on(0.0, i.values.ticks); s.listen(mut i.values, false) }
+    for e in mut i.electrics { e.foot = 0.0 }
     for p in mut i.pianofortes { p.foot = 0.0 }
 }
 
@@ -486,6 +496,7 @@ fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: boo
     for w in mut i.winds { w.start(slot, n, i.values) }
     for r in mut i.reedboxes { r.start(slot, n, i.values) }
     for q in mut i.vectors { q.start(slot, n, i.values) }
+    for e in mut i.electrics { e.start(slot, n, i.values) }
     for p in mut i.pianofortes { p.start(slot, i.notes, i.values) }
     for b in mut i.basses { b.start(slot, n, i.values) }
     for c in mut i.chips { c.start(slot, n, i.values) }
@@ -623,6 +634,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     for a in mut i.analogs { a.settle(i.values) }
     for b in mut i.basses { b.settle(i.values) }
     for q in mut i.vectors { q.settle(i.values) }
+    for e in mut i.electrics { e.turn = 0.0; e.low = 0.0; e.high = 0.0 }
     for p in mut i.pianofortes { p.settle(i.values) }
     for a in mut i.acoustic { kit_settle(mut a) }
     for d in mut i.additives { d.crowd.reset() }
@@ -641,6 +653,7 @@ priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
     if kind == PHASEBEND { return (values.now(catalog.PHASE_VELOCITY), values.now(catalog.PHASE_LEVEL)) }
     if kind == REEDBOX { return (values.now(catalog.REEDBOX_VELOCITY), values.now(catalog.REEDBOX_LEVEL)) }
+    if kind == EKEYS { return (values.now(catalog.EK_VELOCITY), values.now(catalog.EK_LEVEL)) }
     if kind == PIANOFORTE { return (values.now(catalog.PF_VELOCITY), values.now(catalog.PF_LEVEL)) }
     if kind == VECTOR { return (values.now(catalog.VECTOR_VELOCITY), values.now(catalog.VECTOR_LEVEL)) }
     if kind == TRANSITIONS { return (0.7, values.now(catalog.TRANSITION_LEVEL)) }
@@ -803,6 +816,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         for k in mut i.kicks { k.render(mut i.notes, i.values, i.at, mut left[done..to], mut right[done..to]) }
         for c in mut i.choirs { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for q in mut i.vectors { q.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for e in mut i.electrics { e.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for p in mut i.pianofortes { p.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for r in mut i.reedboxes { r.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.winds { w.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
@@ -832,6 +846,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     if i.kind == KICK { aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64()) }
     for c in mut i.choirs { c.tick(i.notes, i.values) }
     for r in mut i.reedboxes { r.tick(mut i.notes, mut i.values) }
+    for e in mut i.electrics { e.tick(mut i.notes, mut i.values) }
     for p in mut i.pianofortes { p.tick(mut i.notes, mut i.values) }
     for q in mut i.vectors { q.tick(mut i.notes, mut i.values) }
     for w in mut i.winds { w.tick(mut i.notes, mut i.values) }

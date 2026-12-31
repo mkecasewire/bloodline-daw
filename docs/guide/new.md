@@ -11,6 +11,12 @@ takes the marks away.
 
 All of this came between 29 and 31 December 2026. It is sorted by what you may want to do, with the newest or most useful first.
 
+## Windows for your instruments
+
+- **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
+  window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
+  instrument](app).
+
 ## Ten good ones to start with
 
 - **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
@@ -267,6 +273,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Find and make sounds
 
+- **Play Electric keys.** Choose from sixteen sounds made with tines, reeds and plucked strings.
+  Drag the pickup closer, then play harder to hear the note bark. See [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).

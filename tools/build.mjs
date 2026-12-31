@@ -224,6 +224,13 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'multisample', 'NOTICE'))) {
+    for (const [from, to] of [['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
+      cpSync(join(folder, 'multisample', from), join(dist, 'multisample', to))
+      paths.push('multisample/' + to)
+    }
+  }
+
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
   // The page tells how much of the app has come.

@@ -1,9 +1,19 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 134]
     assert DRIP == 125 && kind_name(DRIP) == .Some("Drip Synth") && sample_count(DRIP) == 0
     assert param_count(DRIP) == 22 && preset_count(DRIP) == 377
+    assert EKEYS == 134 && kind_name(EKEYS) == .Some("Electric keys") && param_count(EKEYS) == 16 && preset_count(EKEYS) == 16
+    for index in 0..16u32 {
+        assert explain(EKEYS, index).is_some() && sound_group(EKEYS, index) == "Keys"
+        let .Some(sound) = preset(EKEYS, index) else { assert false; return }
+        assert sound.values.len() == 16
+        for j in 0..16u64 {
+            let spec = EKEYS_PARAMS[j]
+            assert sound.values[j] >= spec.min && sound.values[j] <= spec.max
+        }
+    }
     assert PIANOFORTE == 129 && kind_name(PIANOFORTE) == .Some("Piano") && sample_count(PIANOFORTE) == 0
     assert param_count(PIANOFORTE) == 18 && preset_count(PIANOFORTE) == 18
     assert VECTOR == 128 && kind_name(VECTOR) == .Some("Four sounds") && sample_count(VECTOR) == 0
