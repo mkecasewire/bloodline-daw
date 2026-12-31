@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
+  Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
+  [Mixing](mixing.md).
 - **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
   too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Make a clean version for the radio.** Drag over a word and put silence, a tone, the word backwards, a dull version or the music alone

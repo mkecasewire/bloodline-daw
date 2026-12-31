@@ -77,7 +77,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
-import { roomBands, roomState } from './room.js'
+import { createRooms } from './rooms.js'
 import { openSettings } from './settings.js'
 import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
@@ -1529,6 +1529,7 @@ const cellTake = createCellTake({
   store: keepRecordings,
   report: show,
 })
+const rooms = createRooms({ settings, say: (text) => trouble('room', text, true), onChange: useRoom })
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -1537,6 +1538,7 @@ const output = createOutput({
     sendOutputs(outputs)
     settle(secondOutput.refresh())
   },
+  onOutput: rooms.follow,
   report: show,
   missing: (text) => trouble('output', text),
   leaving: () => secondOutput.leave(),
@@ -1683,7 +1685,7 @@ try {
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
-  useRoom(settings.get('room'), opened)
+  opened.exports.app_room(opened.handle, rooms.state())
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const clicks = settings.get('clicks')
@@ -2187,8 +2189,8 @@ function perform(effect, argument) {
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.micCheck: return settle(import('./mic-check.js').then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
-    case EFFECT.room: return argument ? useRoom({ ...settings.get('room'), on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
-      openRoomCheck({ context: audio.context(), room: settings.get('room'), inputId: inputSettings().id, onChange: useRoom })))
+    case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(import('./room-check.js').then(({ openRoomCheck }) =>
+      openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
     case EFFECT.tuner: return settle(import('./tuner-panel.js').then(({ openTuner }) => openTuner(audio.context(), settings)))
     case EFFECT.album: return openAlbum({ store, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
@@ -3234,12 +3236,12 @@ async function openInput(wanted) {
   inputState(state, channels)
 }
 
-/** Keeps what was measured of the room on this computer, and evens it out for the ears if that is on. */
-function useRoom(room, app = ui) {
-  if (room !== settings.get('room')) settings.set('room', room)
-  audio.evenOut(roomBands(room))
-  app.exports.app_room(app.handle, roomState(room))
-  app.wake()
+/** Evens out the room for the ears with the bands of `web/rooms.js`, or not for null, and tells the app. */
+function useRoom(state, bands) {
+  audio.evenOut(bands)
+  if (!ui || appFailed) return
+  ui.exports.app_room(ui.handle, state)
+  ui.wake()
 }
 
 /** Hands the choices for the metronome to the engine and keeps them. */

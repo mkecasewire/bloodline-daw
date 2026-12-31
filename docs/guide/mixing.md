@@ -1037,14 +1037,23 @@ else. A microphone can find the notes that boom.
 4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 dB too loud here".
 
 Tick **Even it out while listening** to turn those peaks down. From then on a button at the bottom says **Room evened out**. Click it to
-hear the room as it is. Turn it off when you put on headphones, and measure again when you move the speakers or your chair.
+hear the room as it is. Measure again when you move the speakers or your chair.
+
+A room belongs to the sound output it was measured with. Choose another output or plug in headphones, and it is off: a line says so
+once, and the button says **Other output**. Back at the speakers it is on again. If the browser does not recognise your speakers, click
+that button and then **These are its speakers: use it here**. In the same panel you can name a room, measure another one and choose
+between them.
+
+- Some browsers do not name your outputs. Then switch it off yourself for headphones. **Show my devices** in
+  [Preferences: Audio](app) can change that.
+- Some computers report one output for the speakers and the headphone socket. Then also switch it off yourself.
 
 - Only what you hear changes. Exports, recordings, frozen tracks and meters stay as they are, and nothing leaves your computer.
 - Up to six bands for each speaker turn peaks down. Notes that vanish stay as they are, because turning them up helps little: move your
   chair or the speakers instead. Above 500 Hz nothing changes.
 - A cheap microphone is good enough below 500 Hz. Bluetooth headsets and microphones that remove noise are not.
 - This does not replace a treated room. It helps most at the place where you measured.
-- It works on the song. Previews of files and sounds, the album and the set list play without it.
+- It works on all that you hear: the song, previews of files and sounds, the album and the set list.
 
 ## Find clashes
 
