@@ -13,6 +13,10 @@ test "smooth chords under a hand end with Stop and begin afresh with the song" {
     assert e.give_key(72, 0.5, true) && taken(mut e) == [60.0, 0.5] && e.give_key(72, 0.0, false) && taken(mut e) == [60.0, 0.0]
     e.play(0.0)
     assert e.give_key(72, 0.5, true) && taken(mut e) == [72.0, 0.5]
+    let _ = render(mut e, 128, 128)
+    assert taken(mut e).is_empty()
     e.stop()
-    assert taken(mut e) == [72.0, 0.0]
+    let ended: Vec<f64> = []
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); for x in taken(mut e) { ended.push(x) } }
+    assert ended == [72.0, 0.0]
 }
