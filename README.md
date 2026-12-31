@@ -397,7 +397,7 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 ## VST3 plugins
 
 A web page cannot run plugins, so a small program, the **Bloodline Companion**, does it. You need it only for VST3 plugins. There is a download for
-Windows. On a Mac or Linux you have to [build it yourself](companion/README.md).
+Windows, Mac and Linux.
 
 On Windows 10 or 11:
 
@@ -408,6 +408,12 @@ On Windows 10 or 11:
    the page may access other apps and services on this device, choose **Allow**.
 3. Type the six digits from the companion's window and click **Pair**. The browser remembers this.
 4. Wait for the scan. After you install another plugin, click **Look for new plugins**.
+
+On a Mac, get the file that ends in `mac.zip` from the same page, open it, and drag **Bloodline Companion** into your **Applications** folder. The first time,
+macOS blocks it, because Apple has not checked it: [how to allow it](docs/guide/plugins.md#on-a-mac). Then go on with step 2.
+
+On Linux, get the file that ends in `linux.tar.gz` from the same page, unpack it, put the folder where it can stay and open **BloodlineCompanion** in it.
+Then go on with step 2. It needs GTK 3 and plugins made for Linux: [where they must lie](docs/guide/plugins.md#on-linux).
 
 Then use your plugins:
 
@@ -480,7 +486,7 @@ browser you use, what you did and what happened.
 ## What does not work yet
 
 - Your songs live in one browser on one computer. Nothing copies them elsewhere, so [keep backups](#save-your-work).
-- VST3 plugins need the companion. It can be downloaded for Windows only, and on a Mac or Linux you have to build it yourself. VST2 plugins do not run.
+- VST3 plugins need the companion on your computer. VST2 plugins do not run.
 - Bloodline opens MP3 files only where the browser can. It exports them in every browser.
 - An import from Ableton Live or another program leaves some things out. The list after it says what.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
