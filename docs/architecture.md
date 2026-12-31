@@ -3282,6 +3282,31 @@ The host checks song playback, file preview, recording and pending or failed sav
 and when the new controller takes over. If the app becomes busy during activation, the page stays put
 until another click. A take blocks the switch until its audio is stored.
 
+### What the page may do
+
+Bloodline opens files from strangers. Texts from them are set as text, never as HTML; `web/sheet-view.js`, which writes the notes as
+SVG, escapes them. If a script got into the page all the same, the content security policy in `web/index.html` stops it:
+
+| For | Allowed |
+|---|---|
+| scripts, WebAssembly, workers | the files of the app, and the script written in the page, whose hash `tools/build.mjs` puts in |
+| connections | the files of the app and the companion on this computer (`COMPANION_URL`) |
+| styles | the files of the app and those written in the page, which every panel has |
+| pictures, video | also `data:` and `blob:` addresses, as in the guide and for a video from disk |
+| frames | only the address that starts the companion |
+
+Something new that the page loads from elsewhere needs a word in that policy. `node tools/offline_visit.mjs` fails if anything was
+refused. `player/index.html` and the page that `web/listening-page.js` saves have stricter policies of their own.
+
+GitHub Pages sends no headers of ours, so the policy is an element of the page. It cannot cover:
+
+- **Workers.** They follow the headers of their own file, so one may connect anywhere. They run only code of the app and the
+  WebAssembly effects, which are checked against the collection and get no imports but mathematics.
+- **Other pages that show Bloodline in a frame.** `frame-ancestors` works only as a header.
+- **Leaving the page.** A script that did run could take data along in the address of another page.
+- **Other sites at the same address**, such as another project under the same `github.io` name. They share the storage and count as
+  files of the app.
+
 ## Listening without the editor
 
 Serve `dist/` over HTTPS or localhost. Open `/player/` and drop or select a file, or put a project on
