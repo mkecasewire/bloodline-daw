@@ -529,7 +529,6 @@ fn Pianoforte.render(mut p: Pianoforte, mut notes: Notes, at: u64, mut left: [f3
     }
     let drive = p.board.from != 0.0 || p.board.step != 0.0
     let mask = PF_ECHO_SIZE - 1
-    let half = std.simd.f32x4.splat(0.5)
     for k in 0..frames {
         let (l, r) = (bus_l[k], bus_r[k])
         // The foot on the pedal, and the dampers that leave all strings at once.
