@@ -24,6 +24,11 @@ pub struct Engine {
     bend: f32 = 0.0,
     hand_bend: f32 = 0.0,
     song_bend: f32 = 0.0,
+    /// How much of itself a sound plays from a short note: 1 for all of it, 0 to end with the key.
+    gesture: f32 = 0.0,
+    /// The Tone and Attack settings, for operators that have no filter and no attack to shorten.
+    tone: f32 = 0.0,
+    attack: f32 = 0.0,
     /// The modulation wheel, pressure and expression: where they are, and where they go.
     play: [f32; 3] = [0.0; 3],
     play_to: [f32; 3] = [0.0; 3],
@@ -225,7 +230,9 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
 
 fn Engine.stop(mut e: Engine, id: u64) {
     for v in mut e.voices {
-        if v.active == 1 && v.held == 1 && v.key.id == id { release_voice(mut v) }
+        if v.active == 1 && v.held == 1 && v.key.id == id {
+            if e.gesture > 0.0 { v.held = 0 } else { release_voice(mut v) }
+        }
     }
 }
 
@@ -466,6 +473,9 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         gated: amp_mode == 1 || amp_mode == 3,
         flip: if amp_mode >= 2 { -1.0 } else { 1.0 },
         sixteenth: 15.0 / e.bpm(),
+        lean: if e.tone < 0.0 { e.tone * 2.0 } else { e.tone * 0.7 },
+        quick: std.f32.exp2(std.f32.min(e.attack, 0.0) * 5.0),
+        whole: e.gesture * gesture_time(p),
         fourth: p[P_NOISE],
     }
 }

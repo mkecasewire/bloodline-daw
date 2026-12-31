@@ -16,10 +16,27 @@ Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" wi
 2. Click **Change** and press the new keys. **Keep** or **Esc** changes nothing, and **Remove** leaves the command without keys.
 3. If another command has those keys, the page names it. Click **Use … here instead** to move them, or **Leave it** to cancel.
 
-**Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
+**Reset** gives a command the keys of your set back, or Bloodline's own. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
 **Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
 points work only in an automation lane or level line, so they may do something else elsewhere. Keys inside the note editor and the
 clip launcher stay as they are.
+
+## Start from the keys of another program
+
+Click **Start from the keys of…** and choose Ableton Live, FL Studio, Logic, Cubase or REAPER. The list shows
+the keys each command has now and would have then. A key that the browser or the computer keeps for itself stands in the last
+column, and **Then** shows what to press instead. Click **Use these keys** to take the set, or **Leave it**.
+
+- Keys you changed by hand stay. Click **Keys changed by hand stay** to replace them too.
+- A command loses its keys when the set gives them to another one. You can still find it with **Ctrl+K**, or give it new keys.
+- A set has only the commands that Bloodline has too. Some keys inside panels, such as those
+  for writing notes, stay as they are.
+- Logic is made for a Mac. On another computer, press Ctrl for its Command and Alt for its Option.
+- Record and Loop of Cubase are the star and the slash of the number pad, as they are there.
+
+**Back to Bloodline's keys** takes back the set and all your changes.
+
+**Save…** keeps your keys as a small file. **Open…** reads one on another computer and shows what it changes first.
 
 ## Project and playback
 
@@ -45,6 +62,8 @@ clip launcher stay as they are.
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
+| Alt+1 to Alt+8 | Show a [kept view](arrangement.md) of the tracks. |
+| Alt+`,` or Alt+`.` | Go one picture back or forward in the [video](files.md). |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
 ## Edit the arrangement
@@ -105,7 +124,7 @@ again. This browser remembers your view when you reload the page.
 
 | Shortcut | What happens |
 | --- | --- |
-| Shift+click or Ctrl+click a clip's name strip | Add it to the selection or remove it. |
+| Shift+click or Ctrl+click a clip's name strip | Add all clips up to that one, on its track and those between, or only that one. Again removes it. |
 | Ctrl+drag a name strip | Copy the selected clips. |
 | Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |

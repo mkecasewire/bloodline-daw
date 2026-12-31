@@ -132,6 +132,11 @@ pub struct Block {
     flip: f32 = 0.0,
     /// Seconds of a sixteenth note.
     sixteenth: f32 = 0.0,
+    /// How much louder operators get above the first where none bends another, and what is left of their attack.
+    lean: f32 = 0.0,
+    quick: f32 = 1.0,
+    /// Seconds that a note lasts at least, however soon its key is up.
+    whole: f32 = 0.0,
     /// How loud the fourth layer of a wave voice is.
     fourth: f32 = 0.0,
 }
@@ -182,6 +187,24 @@ fn corner(phase: f32, inc: f32) -> f32 {
     }
 }
 
+/// The same over two samples on each side. Up to 16 kHz it keeps the tone of `corner`, and it leaves far less of what
+/// a sample rate cannot hold.
+@inline(always)
+fn wide_corner(phase: f32, inc: f32) -> f32 {
+    let sum = 0.0f32
+    if phase < inc * 2.0 { sum -= past_corner(phase / inc) }
+    if phase > 1.0 - inc * 2.0 { sum += past_corner((1.0 - phase) / inc) }
+    sum
+}
+
+// How much of a smooth step from 1 to -1 is still to come, `x` samples after its middle.
+@inline(always)
+fn past_corner(x: f32) -> f32 {
+    if x < 1.0 { return 1.0 + x * (-1.5250667 + x * x * (0.72 + x * -0.2335)) }
+    let u = 2.0 - x
+    u * u * (-0.46 + u * (0.4666667 + u * -0.0452333))
+}
+
 /// The first oscillator: 0 saw, 1 triangle, 2 a game console's triangle in steps, 3 sine.
 @inline(always)
 fn wave(shape: i32, p: f32, inc: f32) -> f32 {
@@ -191,6 +214,9 @@ fn wave(shape: i32, p: f32, inc: f32) -> f32 {
     if shape == 2 { return std.f32.floor((t * 0.5 + 0.5) * 15.99) / 7.5 - 1.0 }
     t * 1.2
 }
+
+@inline(always)
+fn smooth_wave(shape: i32, p: f32, inc: f32) -> f32 { if shape == 0 { p + p - 1.0 - wide_corner(p, inc) } else { wave(shape, p, inc) } }
 
 /// White noise from -1 to 1.
 @inline(always)
@@ -288,7 +314,7 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
     let lv = v.level[i]
     let st = v.stage[i]
     if st == 0 {
-        let up = lv + b.dt / (op.a + b.attack)
+        let up = lv + b.dt / (op.a * b.quick + b.attack)
         if up >= 1.0 {
             v.level[i] = 1.0
             v.stage[i] = 1
@@ -358,6 +384,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         semis += TRILLS[b.trill.to_u64()][at.to_u64()]
     }
     v.time = std.f32.min(v.time + b.dt, 600.0)
+    if v.held == 0 && v.env_stage < 3 && v.time >= b.whole { release_voice(mut v) }
     v.slide = v.slide * std.f32.exp2(FALL * b.dt / b.fall)
     let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
     let loudest = 0.0
@@ -379,6 +406,8 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
         let heard: [f32; 6] = [0.0; 6]
         let mods: [f32; 36] = [0.0; 36]
         let voices = 0.0f32
+        // six operators that you all hear
+        let plain = (b.algo >> 36) & 63 == 63
         let over = std.f32.max(base - 48.0, 0.0) / 12.0
         for i in 0..6 {
             let op = b.patch.ops[i]
@@ -392,6 +421,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
                 to = v.level[i] * lv
                 if hears {
                     heard[i] = 1.0
+                    if plain && b.lean != 0.0 { to *= std.f32.exp2(b.lean * std.f32.log2(std.f32.max(op.ratio / b.patch.ops[0].ratio, 1.0))) }
                     voices += 1.0
                     loudest = std.f32.max(loudest, to)
                 } else {
@@ -508,29 +538,29 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, shared: Block, poly: Poly,
                 }
                 saw = if (v.bits & 1u32) == 0u32 { 0.8 } else { -0.8 }
             } else {
-                saw = wave(b.shape, p, inc)
+                saw = smooth_wave(b.shape, p, inc)
             }
             let p2 = p + 1.0 - b.width
             if p2 >= 1.0 { p2 -= 1.0 }
-            let pulse = (if p < b.width { 1.0 } else { -1.0 }) + corner(p, inc) - corner(p2, inc) - (b.width + b.width - 1.0)
+            let pulse = (if p < b.width { 1.0 } else { -1.0 }) + wide_corner(p, inc) - wide_corner(p2, inc) - (b.width + b.width - 1.0)
             if many {
                 for j in 0..4 {
                     let step = inc * (1.0 + LEAN[j] * spread)
                     let e = v.extra[j] + step
                     if e >= 1.0 { e -= 1.0 }
                     v.extra[j] = e
-                    if !chip { saw += wave(b.shape, e, step) }
+                    if !chip { saw += smooth_wave(b.shape, e, step) }
                     if b.pulse > 0.001 {
                         let e2 = e + 1.0 - b.width
                         if e2 >= 1.0 { e2 -= 1.0 }
-                        pulse += (if e < b.width { 1.0 } else { -1.0 }) + corner(e, step) - corner(e2, step) - (b.width + b.width - 1.0)
+                        pulse += (if e < b.width { 1.0 } else { -1.0 }) + wide_corner(e, step) - wide_corner(e2, step) - (b.width + b.width - 1.0)
                     }
                 }
                 if !chip { saw *= share }
                 pulse *= share
             }
             let q2 = if q >= 0.5 { q - 0.5 } else { q + 0.5 }
-            let sub = (if q < 0.5 { 1.0 } else { -1.0 }) + corner(q, inc * 0.5) - corner(q2, inc * 0.5)
+            let sub = (if q < 0.5 { 1.0 } else { -1.0 }) + wide_corner(q, inc * 0.5) - wide_corner(q2, inc * 0.5)
             let x = saw * b.saw + pulse * b.pulse + sub * b.sub + noise(mut v.seed) * b.noise
             x = x * 0.42 * b.velvet + glass[i] * b.blend * 1.6
             v.hp += hp * (x - v.hp)

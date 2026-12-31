@@ -1,0 +1,90 @@
+/// Settings of the channel strip and sounds to start from. The first ten settings are the ones to turn; the rest are the
+/// switches of the parts, the order of two of them and the finer choices.
+namespace catalog
+
+/// Takes away what is below this. `LOW_CUT_OFF` leaves all.
+pub const STRIP_CUT: u64 = 0
+/// What is quieter than this is turned down. `STRIP_GATE_OFF` leaves all.
+pub const STRIP_GATE: u64 = 1
+/// How much the compressor works, from not at all.
+pub const STRIP_SQUEEZE: u64 = 2
+/// The gain of the first of the four bands of tone; the others follow.
+pub const STRIP_GAINS: u64 = 3
+/// Overtones for the lows and the middle.
+pub const STRIP_WARMTH: u64 = 7
+/// Gain at the end.
+pub const STRIP_LEVEL: u64 = 8
+/// How much of the sound is changed.
+pub const STRIP_MIX: u64 = 9
+/// The switches of the parts, in the order of the settings above.
+pub const STRIP_CUT_ON: u64 = 10
+/// Switch of the gate.
+pub const STRIP_GATE_ON: u64 = 11
+/// Switch of the compressor.
+pub const STRIP_SQUEEZE_ON: u64 = 12
+/// Switch of the four bands.
+pub const STRIP_TONE_ON: u64 = 13
+/// Switch of the warmth.
+pub const STRIP_WARMTH_ON: u64 = 14
+/// Switch of the level.
+pub const STRIP_LEVEL_ON: u64 = 15
+/// On for the tone before the compressor.
+pub const STRIP_TONE_FIRST: u64 = 16
+/// How fast the compressor is, a place in `STRIP_SPEEDS`.
+pub const STRIP_SPEED: u64 = 17
+/// The frequency of the first band; the others follow.
+pub const STRIP_FREQS: u64 = 18
+/// Number of parameters.
+pub const STRIP_PARAMS: u64 = 22
+
+/// The threshold that switches the gate off.
+pub const STRIP_GATE_OFF: f64 = -80.0
+/// The choices of `STRIP_SPEED`.
+pub const STRIP_SPEEDS: [str; 3] = ["Slow", "Medium", "Fast"]
+
+priv fn channel_strip_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        STRIP_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 500.0, LOW_CUT_OFF))
+        STRIP_GATE => .Some(knob("Gate below", "dB", STRIP_GATE_OFF, -10.0, STRIP_GATE_OFF))
+        STRIP_SQUEEZE => .Some(knob("Compress", "%", 0.0, 100.0, 0.0))
+        3 => .Some(knob("Low", "dB", -12.0, 12.0, 0.0))
+        4 => .Some(knob("Low mid", "dB", -12.0, 12.0, 0.0))
+        5 => .Some(knob("High mid", "dB", -12.0, 12.0, 0.0))
+        6 => .Some(knob("High", "dB", -12.0, 12.0, 0.0))
+        STRIP_WARMTH => .Some(knob("Warmth", "%", 0.0, 100.0, 0.0))
+        STRIP_LEVEL => .Some(knob("Level", "dB", -24.0, 18.0, 0.0))
+        STRIP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        STRIP_CUT_ON => .Some(choice("Cut on", 1.0, 1.0))
+        STRIP_GATE_ON => .Some(choice("Gate on", 1.0, 1.0))
+        STRIP_SQUEEZE_ON => .Some(choice("Comp on", 1.0, 1.0))
+        STRIP_TONE_ON => .Some(choice("Tone on", 1.0, 1.0))
+        STRIP_WARMTH_ON => .Some(choice("Warm on", 1.0, 1.0))
+        STRIP_LEVEL_ON => .Some(choice("Level on", 1.0, 1.0))
+        STRIP_TONE_FIRST => .Some(choice("Tone first", 1.0, 0.0))
+        STRIP_SPEED => .Some(choice("Speed", 2.0, 1.0))
+        18 => .Some(knob("Low at", "Hz", 40.0, 400.0, 100.0))
+        19 => .Some(knob("Low mid at", "Hz", 150.0, 2000.0, 400.0))
+        20 => .Some(knob("High mid at", "Hz", 800.0, 8000.0, 2500.0))
+        21 => .Some(knob("High at", "Hz", 3000.0, 16_000.0, 9000.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct ChannelStripSound {
+    pub name: str
+    pub values: [f64; 22]
+}
+
+/// Starting points for eight kinds of tracks.
+pub const CHANNEL_STRIP_SOUNDS: [ChannelStripSound; 8] = [
+    // low cut, gate, compress, low, low mid, high mid, high, warmth, level, mix, six switches, tone first, speed, four frequencies
+    ChannelStripSound { name: "Clear voice", values: [90.0, -52.0, 45.0, 0.0, -2.5, 2.0, 3.0, 20.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 120.0, 300.0, 3500.0, 10_000.0] }
+    ChannelStripSound { name: "Guitar in its place", values: [100.0, -80.0, 30.0, -2.0, -2.0, 2.5, 1.0, 30.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 150.0, 350.0, 2800.0, 8000.0] }
+    ChannelStripSound { name: "Even bass", values: [35.0, -80.0, 55.0, 2.0, -3.0, 2.0, 0.0, 45.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 80.0, 300.0, 1000.0, 6000.0] }
+    ChannelStripSound { name: "Tight kick", values: [30.0, -34.0, 35.0, 4.0, -5.0, 3.5, 0.0, 25.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 70.0, 350.0, 3500.0, 9000.0] }
+    ChannelStripSound { name: "Full snare", values: [80.0, -36.0, 40.0, 2.5, -2.0, 2.5, 2.0, 30.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 200.0, 500.0, 4000.0, 9000.0] }
+    ChannelStripSound { name: "Smooth overheads", values: [180.0, -80.0, 25.0, 0.0, -2.5, -1.0, 2.0, 10.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 2.0, 200.0, 450.0, 3200.0, 11_000.0] }
+    ChannelStripSound { name: "Piano beside a voice", values: [60.0, -80.0, 25.0, -1.5, -2.0, -1.5, 1.5, 15.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 150.0, 300.0, 2500.0, 9000.0] }
+    ChannelStripSound { name: "Soft strings", values: [70.0, -80.0, 15.0, 1.0, -1.5, -2.0, 1.5, 25.0, 0.0, 100.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 150.0, 400.0, 3000.0, 10_000.0] }
+]

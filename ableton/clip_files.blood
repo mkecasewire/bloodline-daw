@@ -1,0 +1,73 @@
+/// A Live clip (`.alc`), and tracks saved as a set of their own: small sets that go into a song.
+///
+/// A guess, because the format is not documented: the clip lies in a slot of the Session View. One in the arrangement is taken too.
+namespace ableton
+
+/// Whether the set is one track without a group around it, as in the file of a single clip.
+pub fn Set.is_one_track(s: Set) -> bool { s.tracks.len() == 1 && s.groups.is_empty() }
+
+/// Whether any track has a clip, in the arrangement or in the Session View.
+pub fn Set.has_clips(s: Set) -> bool { s.has_placed() || s.tracks.view_of().any({ t => !t.slots.view_of().all({ x => x.held is .Nothing }) }) }
+
+priv fn Set.has_placed(s: Set) -> bool { s.tracks.view_of().any({ t => !t.clips.is_empty() || !t.note_clips.is_empty() }) }
+
+/// Keeps the clips alone, without devices, mixer moves and Main.
+pub fn Set.only_clips(mut s: Set) {
+    for t in mut s.tracks { t.strip = bare(t.strip) }
+    s.returns = []
+    s.sends_before = []
+    s.main = bare(s.main)
+}
+
+priv fn bare(x: Strip) -> Strip { Strip { id: x.id.clone(), place: x.place, name: x.name.clone(), colour: x.colour } }
+
+/// Forgets what belongs to a whole song, since the tracks go into another one.
+pub fn Set.for_other_song(mut s: Set) {
+    if !s.main.devices.is_empty() { s.left_out.push("The effects on Main.") }
+    s.main = bare(s.main)
+    s.locators = []
+    s.tempos = []
+    s.signatures = []
+}
+
+/// Puts the clips of the Session View on the timeline from `start` on, scene after scene, once each. If the arrangement has clips,
+/// those stay as they are and the others are left out.
+pub fn Set.on_timeline(mut s: Set, start: f64) {
+    let placed = s.has_placed()
+    let rows: u64 = 0
+    let held: u64 = 0
+    for t in s.tracks {
+        rows = std.num.max(rows, t.slots.len())
+        for x in t.slots { if !(x.held is .Nothing) { held += 1 } }
+    }
+    if placed && held > 0 { s.left_out.push("${count(held, "clip")} of the Session View, beside those of the arrangement.") }
+    if !placed && held > 1 { s.changed.push("The clips of the Session View: now one scene after the other on the tracks.") }
+    let at = start
+    for k in 0..if placed { 0u64 } else { rows } {
+        let longest: f64 = 0.0
+        for t in mut s.tracks {
+            if k >= t.slots.len() { continue }
+            match t.slots[k].held {
+                .Nothing => ()
+                .Audio { clip, moves, .. } => {
+                    let beats = clip.dur * (if clip.tempo > 0.0 { clip.tempo } else { s.bpm }) / 60.0
+                    let rate = beats / clip.dur
+                    let from = clip.offset * rate
+                    t.clips.push(Clip { start: at, ..clip.clone() })
+                    if !moves.is_empty() {
+                        let place = Place { start: at, length: beats, offset: from, loop_on: false, loop_start: from, loop_end: from + beats }
+                        t.clip_moves.push(ClipMoves { name: clip.name.clone(), place, envelopes: moves.clone() })
+                    }
+                    longest = std.f64.max(longest, beats)
+                }
+                .Notes { clip, .. } => {
+                    t.note_clips.push(NoteClip { place: Place { start: at, ..clip.place }, ..clip.clone() })
+                    longest = std.f64.max(longest, clip.place.length)
+                }
+            }
+        }
+        at += longest
+    }
+    for t in mut s.tracks { t.slots = [] }
+    s.scenes = []
+}
