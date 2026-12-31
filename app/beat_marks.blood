@@ -37,8 +37,8 @@ pub fn Model.edit_mark(mut m: Model, clip: u32, x: f64) -> bool {
         for hit in m.song.clear_hits(c) {
             if (hit - beat).abs() < gap { at = hit; gap = (hit - beat).abs() }
         }
-        if m.song.split(c.id, at).is_some() { m.notice = "Drag the mark to move the hit. Double-click it to remove it." }
-        else { m.say("The mark needs room on both sides.") }
+        if m.song.put_beat_marks(c.id, [at], [at]) { m.notice = "Drag the mark to move the hit. Double-click it to remove it." }
+        else { m.notice = "Place the mark outside fades and away from the ends." }
         break
     }
     true
@@ -66,18 +66,8 @@ pub fn Model.mark_hits(mut m: Model, amount: u32) {
     if hits.is_empty() { m.say("No clear hits in this piece."); return }
     if hits.len() > 256 { m.say("Split the clip first to move at most 256 hits at once."); return }
     let grid = m.lines()
-    let joins: Vec<(u32, u32, f64)> = []
-    m.song.begin()
-    let left = id
-    for hit in hits {
-        let .Some(right) = m.song.split(left, hit) else { m.song.cancel(); m.say("The hits are too close together."); return }
-        joins.push((left, right, hit + (grid.near(hit) - hit) * amount.to_f64() / 100.0))
-        left = right
-    }
-    for (a, b, at) in joins {
-        if !m.song.beat_mark(a, b, .Some(at)) { m.song.cancel(); m.notice = MARK_LIMIT; return }
-    }
-    m.song.commit()
+    let targets = [hit + (grid.near(hit) - hit) * amount.to_f64() / 100.0 for hit in hits]
+    if !m.song.put_beat_marks(id, hits.view_of(), targets.view_of()) { m.notice = MARK_LIMIT; return }
     m.beat_marks = true
     m.say("Moved the hits ${amount}% towards the grid.")
 }

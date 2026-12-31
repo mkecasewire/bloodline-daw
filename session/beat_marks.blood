@@ -31,6 +31,41 @@ priv fn fit_mark(mut c: Clip, from: f64, to: f64, bpm: Tempo) -> bool {
     follows(c, bpm)
 }
 
+/// Cut at the original hits, then validate each piece against both of its final endpoints.
+/// Nothing changes if a cut would shorten a fade, or if any resulting speed is outside the range.
+pub fn Session.put_beat_marks(mut s: Session, id: u32, hits: [f64], targets: [f64]) -> bool {
+    if hits.is_empty() || hits.len() != targets.len() || hits.len() > 256 || s.p.clips.len() + hits.len() > MAX_CLIPS { return false }
+    let .Some(index) = clip_index(s.p, id) else { return false }
+    let rest = s.p.clips[index].clone()
+    if is_notes(s, rest) || rest.takes.is_some() || rest.link.is_some() { return false }
+    let end = rest.end(s.p.bpm)
+    let from = rest.start
+    let speed = rest.speed(s.p.bpm)
+    let lo = std.f64.max(rest.fade_in, rest.cross_in * speed)
+    let hi = rest.dur - std.f64.max(rest.fade_out, rest.cross_out * speed)
+    let pieces: Vec<Clip> = []
+    for i in 0..hits.len() {
+        if !can_split(rest, hits[i], s.p.bpm) || !within(targets[i], from, end) { return false }
+        let at = s.p.clips[index].inside(hits[i], s.p.bpm)
+        if !within(at, lo, hi) { return false }
+        let part = rest.clone()
+        keep_head(mut part, hits[i], s.p.bpm)
+        keep_tail(mut rest, hits[i], s.p.bpm)
+        if (part.start != from || hits[i] != targets[i]) && !fit_mark(mut part, from, targets[i], s.p.bpm) { return false }
+        pieces.push(move part)
+        from = targets[i]
+    }
+    if rest.start != from && !fit_mark(mut rest, from, end, s.p.bpm) { return false }
+    pieces.push(move rest)
+    let before = s.p.clone()
+    s.p.clips[index] = pieces[0].clone()
+    for k in 1..pieces.len() {
+        pieces[k].id = new_id(mut s.p)
+        s.p.clips.push(pieces[k].clone())
+    }
+    finish(mut s, move before)
+}
+
 /// Move or remove a join, keeping the outer edges and both original sample positions fixed.
 pub fn Session.beat_mark(mut s: Session, left: u32, right: u32, to: Option<f64>) -> bool {
     let .Some(i) = clip_index(s.p, left) else { return false }
@@ -90,4 +125,15 @@ test "beat marks keep the source sample and outer beats through a move, removal 
     assert xs[0].offset + xs[0].dur == 3.0 && xs[1].offset == 3.0
     assert s.beat_mark(4, id, .None) && s.beat_strip(4).len() == 1
     assert s.undo() && s.beat_strip(id)[1].start == 5.0
+}
+
+test "beat mark batch keeps fades and moves close neighbours together" {
+    let s = following()
+    assert s.set_fade_in(4, 1.0)
+    assert !s.put_beat_marks(4, [2.25], [2.25])
+    assert s.beat_strip(4).len() == 1 && s.beat_strip(4)[0].fade_in == 1.0
+    assert s.put_beat_marks(4, [3.7, 3.8], [3.85, 3.9])
+    let xs = s.beat_strip(4)
+    assert xs.len() == 3 && xs[1].start == 3.85 && xs[2].start == 3.9
+    assert xs[0].fade_in == 1.0 && s.undo() && s.beat_strip(4).len() == 1
 }
