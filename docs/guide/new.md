@@ -221,8 +221,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
-- **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
-  [Sing along…](app) See [Practise along with a song](practice.md).
 - **Say when each word is sung.** Press **T** as each word begins, or drag the words over the waveform of the voice. Bloodline can also
   guess first times from the notes that begin there. The large view, videos and the page to listen then colour each word, and LRC and
   the new VTT subtitles keep the times. [Lyrics: Times of the words…](app) See [Lyrics](lyrics.md).
