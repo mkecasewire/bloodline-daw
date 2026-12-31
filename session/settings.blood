@@ -124,6 +124,7 @@ priv fn store_text(mut s: Session, mut plugin: Option<Plugin>) {
 priv fn with_texts(s: Session, p: Project) -> Project {
     let whole = p.clone()
     whole.others.clear()
+    used_books(mut whole)
     if s.texts.is_empty() { return whole }
     for t in mut whole.tracks {
         for d in mut t.effects { fill_texts(s.texts, mut d) }

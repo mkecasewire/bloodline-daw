@@ -118,7 +118,19 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     }
     if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
+    if a.take_books != b.take_books { return step(compare_books(a.take_books, b.take_books)) }
     step("Change the song")
+}
+
+priv fn compare_books(a: [TakeBook], b: [TakeBook]) -> str {
+    for x in b {
+        let none = TakeBook { sample: x.sample }
+        let old = if a.find_index({ y => y.sample == x.sample }) is .Some(i) { a[i].clone() } else { none }
+        if old.marks != x.marks { return "Mark a take" }
+        if old.names != x.names { return "Name a take" }
+        if old.shown != x.shown { return "Sort or hide takes" }
+    }
+    "Change the takes"
 }
 
 priv fn compare_mixes(a: [Mix], b: [Mix]) -> str {
@@ -275,6 +287,8 @@ priv fn is_moved(x: Clip, y: Clip) -> bool { (x.start != y.start || x.track != y
 
 // What changed in one clip that is still in its place.
 priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
+    if a.takes is .Some(x) && a.sample != b.sample && x.count > (if b.takes is .Some(y) { y.count } else { 1 }) { return "Delete takes" }
+    if a.only != b.only { return "Keep only what plays" }
     if a.sample != b.sample { return list_change(lists, a.sample, b.sample) }
     if a.takes != b.takes { return "Choose a take" }
     if a.tempo != b.tempo { return "Change how a clip follows the tempo" }

@@ -58,6 +58,7 @@ export const PANELS = [
     ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
   toggled('loudness', 'Loudness'),
   toggled('mixes', 'Mixes of the song'),
+  panel('takes', 'Names, order and cuts of takes'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),

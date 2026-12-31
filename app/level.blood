@@ -90,6 +90,7 @@ pub fn paint_level(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, mut l
 
 /// Puts the result of a clip tool into its clip, as one undo step. Reverse turns the level line with the sound.
 pub fn take_result(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
+    if m.finish_delete(clip, sample) is .Some(done) { return done }
     m.song.begin()
     if !m.song.replace_audio(clip, sample, offset, dur) { m.song.cancel(); return false }
     if m.tool.request.contains("\"edit\":\"Reverse\"") { let _ = m.song.turn_line(clip) }

@@ -115,7 +115,8 @@ priv fn place_notes(mut s: Session, track: u32, name: str, start: f64, dur: f64,
     let sample = add_list(mut s, move clean, Wheels {})
     let called = clean_name(name) ?? "Notes"
     let c = Clip {
-        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO, takes
+        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO
+        takes: if takes is .Some(x) { .Some(Takes { first: .Some(0.0), ..x }) } else { .None }
     }
     c.offset = before_take(c)
     if !takes_fit(c, MAX_BEATS) { s.p = before; sweep(mut s); return .None }

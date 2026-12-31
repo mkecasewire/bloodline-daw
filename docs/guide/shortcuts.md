@@ -62,6 +62,7 @@ For a whole track, click its name on the right.
 | Up or Down | Go to the nearest clip on the track above or below, or to the track itself if it is empty. Hold Shift to select it too. |
 | Ctrl+Left or Ctrl+Right | Move selected clips by one grid step, or a sixteenth with the grid off. Add Shift for a tenth of that distance. |
 | Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
+| Y or N | Mark the bar that plays, or the selected part, of a take as good or bad. |
 | Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
 | Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
 | A | Go to the automation of the selected track. |

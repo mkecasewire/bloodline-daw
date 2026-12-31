@@ -124,6 +124,9 @@ pub struct Clip {
     /// Set if its source holds several takes.
     @std.Json(omit_empty)
     pub takes: Option<Takes> = .None
+    /// The part of its source that it can show, if that is not all; see `keep_takes`.
+    @std.Json(omit_empty)
+    pub only: Option<SourcePart> = .None
     /// One of the track colours, if it has its own.
     @std.Json(omit_empty)
     pub colour: Option<u32> = .None
@@ -192,6 +195,9 @@ pub struct Project {
     priv mix_devices: Vec<Device> = []
     @std.Json(omit_empty)
     priv last_mix: Option<LastMix> = .None
+    // See `take_marks.blood`.
+    @std.Json(omit_empty)
+    priv take_books: Vec<TakeBook> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -524,6 +530,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     share_edits(mut s, before)
+    carry_books(mut s.p, before)
     prune_macros(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
@@ -580,6 +587,7 @@ priv fn weight(p: Project) -> u64 {
     for d in p.main_effects { settings += d.params.len() }
     for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
     for d in p.mix_devices { settings += d.params.len() }
+    for b in p.take_books { settings += b.marks.len() }
     p.clips.len() + p.cells.len() + p.markers.len() + p.chords.len() / 4 + (settings + point_count(p)) / 8
 }
 

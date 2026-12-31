@@ -273,8 +273,7 @@ priv fn other_takes(m: Model) -> Vec<(u32, u32, str)> {
     let .Some(c) = m.song.clip(clip) else { return [] }
     let .Some(x) = c.takes else { return [] }
     let out: Vec<(u32, u32, str)> = []
-    if x.take + 1 < x.count { out.push((clip, x.take + 1, "Play take ${x.take + 2} of ${x.count}")) }
-    if x.take > 0 { out.push((clip, x.take - 1, "Play take ${x.take} of ${x.count}")) }
+    for later in [true, false] { if m.near_take(c, later) is .Some(take) { out.push((clip, take, "Play take ${take + 1} of ${x.count}")) } }
     out
 }
 

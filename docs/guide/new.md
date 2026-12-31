@@ -25,6 +25,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Tidy up a messy song.** One window lists empty tracks, clips that are never heard, effects that do nothing and more, and suggests names,
   colours and an order for the tracks. What you tick happens at once, and one undo brings it back. [Tidy up…](app)
   Read more in [Coming from Ableton Live](from-ableton.md).
+- **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
+  builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
+  [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
 - **Watch what every effect does.** A moving meter at the right of each built-in effect shows the sound before and after it, the last
   three seconds, and how much a limiter, compressor or gate turns down. Open an effect and press Play. Read more in [Mixing](mixing.md).
 - **Start from a ready chain of effects.** Twenty-two chains for voices, drums, bass, guitar, keys and Main put the right effects in the

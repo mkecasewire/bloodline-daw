@@ -148,6 +148,10 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Export MIDI", "Export MIDI of the selected clips")
     (.Clip, "Notes", "Export sheet music", "Export sheet music of the selected clips")
     (.Clip, "Takes", "Show takes", "Show or hide takes")
+    (.Clip, "Takes", "Mark as good", "Mark this place of the take as good")
+    (.Clip, "Takes", "Mark as bad", "Mark this place of the take as bad")
+    (.Clip, "Takes", "Use the best", "Use the best of the takes")
+    (.Clip, "Takes", "Names, order and cuts", "Names, order and cuts of takes")
     (.Clip, "Takes", "Keep only what plays", "Keep only what plays of the takes")
 
     (.Empty, "", "Paste", "Paste")
@@ -275,6 +279,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
         "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
+        "Mark as good" | "Mark as bad" | "Use the best" | "Names, order and cuts" => if m.takes_track().is_none() { e.why = "Select a clip with several takes first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
