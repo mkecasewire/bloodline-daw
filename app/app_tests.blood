@@ -3951,6 +3951,21 @@ test "Turn into notes snaps drum hits to the song grid even when the recording s
     assert r.m.song.save() == before
 }
 
+test "Turn into notes keeps the sixteenths of a beat on the adaptive grid, however far out the view is" {
+    let r = Rig.new()
+    r.m.grid = .Adaptive
+    r.m.zoom = 12.0
+    r.redraw()
+    r.m.picked = [r.m.song.project().clips[1].id]
+    hear_action(mut r.m, .Open)
+    r.redraw()
+    r.click_on(0, "On the grid")
+    r.click_on(0, "Drums")
+    // Seconds at 120 bpm: hits near beats 0, 0.75, 1 and 1.5 of a clip that starts on a line.
+    assert place_heard(mut r.m, [0.01, 0.1, 36.0, 90.0, 0.37, 0.1, 36.0, 90.0, 0.51, 0.1, 38.0, 90.0, 0.76, 0.1, 36.0, 90.0])
+    assert [n.start for n in r.m.song.clip_notes(r.m.picked[0]) ?? []] == [0.0, 0.75, 1.0, 1.5]
+}
+
 test "Turn into notes ignores late results after Stop or deletion of the recording" {
     for stop in [true, false] {
         let r = Rig.new()

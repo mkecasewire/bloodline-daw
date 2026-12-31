@@ -483,6 +483,9 @@ pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
         return false
     } }
     if in_time { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    // What came along is there to be seen at once.
+    if brings.contains("chords") { m.chords.shown = true }
+    if brings.contains("lyrics") { m.lyrics.lane = true }
     m.rows_added(ids)
     choose_track(mut m, ids[0])
     m.list_files()

@@ -103,3 +103,21 @@ test "a right click on Record opens its menu, and without an armed track nothing
     r.click_on(0, "Start waiting")
     assert !r.m.taking() && r.m.notice.contains("Press R on an audio track")
 }
+
+test "while it waits, it does not say that it records the notes of an armed keyboard" {
+    let r = Rig.empty()
+    let voice = r.m.song.add_track("Voice") ?? 0
+    let keys = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    r.m.arm(voice)
+    r.m.arm_keys(keys)
+    r.m.input_state(INPUT_OPEN, 1)
+    r.redraw()
+    let _ = on(mut r.m, Msg.WaitSound { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..n])?.contains("Notes are not recorded here.")
+    r.click_on(0, "Start waiting")
+    assert r.m.arms_notes(keys) && status_text(r.m).starts_with("Waiting for sound on Voice. ")
+}

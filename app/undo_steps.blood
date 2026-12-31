@@ -53,7 +53,7 @@ pub fn Model.on_steps(mut m: Model, msg: StepMsg) {
             // Something else may have changed the song meanwhile.
             if m.song.revision() != m.undo_steps.rev { m.list_steps(); return }
             let was = m.undo_steps.done
-            if done == was || !m.song.go_to_step(done) { return }
+            if done == was || !m.step_marked(done < was, { mut x => x.song.go_to_step(done) }) { return }
             m.undo_steps.done = done
             m.undo_steps.rev = m.song.revision()
             m.prune()
