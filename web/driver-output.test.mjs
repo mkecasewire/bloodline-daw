@@ -123,11 +123,16 @@ test('a lost driver opens a fresh browser engine and reports it once', async t =
     destination = {}
     audioWorklet = { async addModule() {} }
     addEventListener() {}
+    removeEventListener() {}
+    // Previews go through this one to the driver; see beside.js.
+    createGain() { return { connect() {}, disconnect() {} } }
     async close() { this.state = 'closed' }
   }
   globalThis.AudioWorkletNode = class {
-    port = {}
-    connect() { browser = this }
+    port = { postMessage() {} }
+    constructor(context, name) { this.name = name }
+    connect() { if (this.name === 'bloodline-engine') browser = this }
+    disconnect() {}
   }
   globalThis.document = { hidden: false }
   globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) })
