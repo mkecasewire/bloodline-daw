@@ -17,7 +17,7 @@ priv fn song_folder(mut r: Rig, names: [str]) -> Vec<SongFile> {
 }
 
 // Beats at 120, 0.25 seconds after the start, with the first bar line on the second of them.
-priv fn song_beats() -> Vec<f64> {
+priv fn heard_song_files() -> Vec<f64> {
     let b = beats.Beats { times: [], place: [], beats_per_bar: 4, stretches: [] }
     for i in 0..64 { b.times.push(0.25 + 0.5 * i.to_f64()); b.place.push(((i + 3) % 4).to_u32()) }
     b.stretches.push(beats.Stretch { from: 0, count: 64, confidence: 1.0 })
@@ -31,7 +31,7 @@ const TYPICAL: [str; 8] = ["01 Night Drive - Kick 120bpm", "02 Night Drive - Sna
 
 priv fn song_file_names(r: Rig, names: [str]) -> Vec<str> {
     let files = [SongFile { id: (i + 1000).to_u32(), name: names[i].clone() } for i in 0..names.len()]
-    [x.name for x in r.m.song_file_rows(files, true)]
+    [x.name.clone() for x in r.m.song_file_rows(files, true)]
 }
 
 priv fn track_outline(r: Rig) -> Vec<str> { ["${if t.kind == session.GROUP { "+" } else if t.group != 0 { "-" } else { "" }}${t.name}" for t in r.m.song.project().tracks] }
@@ -45,7 +45,7 @@ test "eight files with typical names become the tracks of a song in one step" {
     assert r.m.menu is .SongFiles && r.m.song.project().tracks.is_empty() && r.m.song_files_job().contains("\"make\":false,\"drums\":[{\"id\":${files[0].id},")
     // The grid is not known yet.
     r.click_on(0, "Listening…")
-    assert r.m.song.project().tracks.is_empty() && r.m.end_song_files_job([], song_beats())
+    assert r.m.song.project().tracks.is_empty() && r.m.end_song_files_job([], heard_song_files())
     r.redraw()
     assert r.controls("Tempo and bars: 120 BPM, 4/4, first bar 0.75 s into the files").len() == 1 && r.controls("Key: A natural minor").len() + r.controls("Key: A minor").len() == 1
     r.click_on(0, "Open as a song")
@@ -59,6 +59,7 @@ test "eight files with typical names become the tracks of a song in one step" {
     // A bar line of the song lies 0.75 seconds into the files, and nothing is stretched.
     assert p.bpm.start() == 120.0 && p.clips.len() == 7 && p.clips.view_of().all({ c => c.start == 2.5 && c.tempo == 0.0 && c.dur == 41.0 }) && p.clips.view_of().any({ c => c.sample == wide })
     assert r.m.song.song_key() == .Some(session.SongKey { tonic: 9, scale: 1 }) && !r.m.offers_song_files()
+    r.redraw()
     r.key(CTRL, 122.0)
     assert r.m.song.project().tracks.is_empty() && r.m.song.project().clips.is_empty() && r.m.song.song_key().is_none() && files.view_of().all({ f => r.m.song.sample(f.id).is_some() })
 }
@@ -66,6 +67,7 @@ test "eight files with typical names become the tracks of a song in one step" {
 test "names of files lose numbers and what they share, but not what they are" {
     let r = Rig.empty()
     assert song_file_names(r, ["Vox lead", "Vox double", "Vox adlib"]) == ["Vox lead", "Vox double", "Vox adlib"]
+    assert song_file_names(r, ["Bass Canyon kick", "Bass Canyon synth bass", "Bass Canyon keys", "Bass Canyon vox"]) == ["Kick", "Synth bass", "Keys", "Vox"]
     assert song_file_names(r, ["Audio 1", "Audio 2", "Audio 3"]) == ["Audio 1", "Audio 2", "Audio 3"]
     assert song_file_names(r, ["1_kick_1", "2_kick_2", "3_808", "4_bass_4"]) == ["Kick 1", "Kick 2", "808", "Bass"]
     assert song_file_names(r, ["Night Drive", "Night Drive drums", "Night Drive bass", "Night Drive keys"]) == ["Drums", "Bass", "Keys", "Night Drive"]
@@ -125,10 +127,14 @@ test "clips that the import made are taken over, and a song that has something k
     for f in mut files { assert r.m.import_end(f.id, -1.0, 0.0); f.placed = true }
     assert r.m.take_song_files(files.clone())
     r.m.on_song_files(.Open)
-    assert r.m.song_files.listening && r.m.end_song_files_job([], song_beats())
+    let words = heard_song_files()
+    words[3] = 0.89
+    assert r.m.song_files.listening && r.m.end_song_files_job([], words)
     r.redraw()
+    // Nearly as likely as another key, so it needs a tick.
+    assert r.controls("Key: perhaps A natural minor").len() + r.controls("Key: perhaps A minor").len() == 1
     r.click_on(0, "Open as a song")
-    assert track_outline(r) == ["Kick", "Bass", "Keys"] && r.m.song.project().clips.len() == 3
+    assert track_outline(r) == ["Kick", "Bass", "Keys"] && r.m.song.project().clips.len() == 3 && r.m.song.song_key().is_none()
     // Once more, beside what is there.
     r.m.marker = 9.0
     files.push(song_file(mut r, "Pad", 41.0))

@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Open a folder of single tracks as a song.** Drop the recordings of a band or a remix contest, then choose **Open as the tracks of one song**
+  at the bottom. They get names, colours, groups and a grid in one step. [Open files as the tracks of one song…](app)
+  Read more in [Files and formats](files.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

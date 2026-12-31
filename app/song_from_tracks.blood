@@ -58,6 +58,7 @@ pub struct SongFiles {
     priv key: bool = true
     priv found: Option<SongGrid> = .None
     priv tone: Option<session.SongKey> = .None
+    priv unsure: bool = false
     // Counts what the host was asked for: to listen, or to join sides.
     priv turn: u32 = 0
     priv listening: bool = false
@@ -68,7 +69,7 @@ pub struct SongFiles {
 // The offer
 
 /// Notes the audio files that came in together. Offers them as one song if they are several long ones of about the same length.
-priv fn Model.take_song_files(mut m: Model, move files: Vec<SongFile>) -> bool {
+fn Model.take_song_files(mut m: Model, move files: Vec<SongFile>) -> bool {
     m.song_files.wanted = false
     m.song_files.offered = []
     m.song_files.laid = []
@@ -197,12 +198,13 @@ priv fn drop_shared_words(mut all: Vec<Vec<str>>, last: bool) {
         let rest = [without_edge(all[i], last) for i in longer]
         let known: u64 = 0
         let bare: u64 = 0
+        let kinds: Vec<TrackKind> = []
         for w in rest {
-            if kind_of_name(words_text(w)).is_some() { known += 1 }
+            if kind_of_name(words_text(w)) is .Some(x) { known += 1; if !kinds.contains(x.0) { kinds.push(x.0) } }
             if only_numbers(w) { bare += 1 }
         }
-        // "Vox 1" and "Vox double" would lose what they are.
-        if bare * 2 > rest.len() || kind_of_name(word).is_some() && known * 2 <= rest.len() { break }
+        // "Vox lead" and "Vox double" would lose what they are, but not the tracks of a song that is called "Bass Canyon".
+        if bare * 2 > rest.len() || kind_of_name(word).is_some() && (known * 2 <= rest.len() || kinds.len() < 3) { break }
         let left: u64 = 0
         for i in longer { if only_numbers(without_edge(all[i], last)) { left += 1 } else { all[i] = without_edge(all[i], last) } }
         gone = word
@@ -230,13 +232,19 @@ priv fn side_of_words(words: Vec<str>) -> u64 {
 }
 
 priv fn starts_large(name: str) -> str {
-    let first = name.chars().next() ?? return name.clone()
-    let at = "${first}".len()
-    "${std.text.upper(name[0..at])}${name[at..]}"
+    let out = ""
+    let rest = false
+    for c in name.chars() {
+        let one = ""
+        one.push_char(c)
+        out.push(if rest { one } else { std.text.upper(one) })
+        rest = true
+    }
+    out
 }
 
 // The rows of the window: what each file is called, which two are one track, and what speaks against a file.
-priv fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFileRow> {
+fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFileRow> {
     let all: Vec<Vec<str>> = []
     for f in files {
         let words = song_file_words(f.name)
@@ -260,10 +268,9 @@ priv fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<Son
     for i in 0..files.len() {
         if used[i] { continue }
         let f = files[i].clone()
-        let other = if sides[i] == 0 { Option<u64>.None } else {
-            (0..files.len()).to_vec().find_index({ k => k > i && !used[k] && sides[k] + sides[i] == 3 && same_words(all[i], all[k]) && m.can_join(f.id, files[k].id) })
-        }
-        let double = (0..i).to_vec().find_index({ k => files[k].id == f.id })
+        let other: Option<u64> = .None
+        for k in 0..files.len() { if !used[k] && sides[k] + sides[i] == 3 && same_words(all[i], all[k]) && m.can_join(f.id, files[k].id) { other = .Some(k); break } }
+        let double = files[0..i].find_index({ x => x.id == f.id })
         let row = SongFileRow { ids: [f.id], name: "", kind: .None, note: f.name.clone(), on: true, silent: f.silent }
         let words = all[i].clone()
         if other is .Some(k) && join {
@@ -273,7 +280,7 @@ priv fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<Son
             row.note = "Left and right become one stereo track"
         } else if sides[i] != 0 {
             words.push(if sides[i] == 1 { "L" } else { "R" })
-            if other.is_some() || (0..i).to_vec().find_index({ k => sides[k] + sides[i] == 3 && same_words(all[i], all[k]) && m.can_join(f.id, files[k].id) }).is_some() { row.pan = if sides[i] == 1 { -1.0 } else { 1.0 } }
+            if other.is_some() { row.pan = if sides[i] == 1 { -1.0 } else { 1.0 } }
         }
         let mix = words.view_of().any({ w => MIX_WORDS.any({ x => x == std.text.lower(w) }) })
         if row.silent { row.note = "Silent: ${f.name}"; row.on = false }
@@ -408,7 +415,7 @@ pub fn Model.on_song_files(mut m: Model, msg: SongFilesMsg) {
             .Grid => m.song_files.grid = !m.song_files.grid
             .Key => m.song_files.key = !m.song_files.key
         }
-        .Apply => m.apply_song_files([])
+        .Apply => { let _ = m.apply_song_files([]) }
         .Open | .Dismiss => ()
     }
 }
@@ -502,8 +509,11 @@ fn Model.end_song_files_job(mut m: Model, ids: [u32], words: [f64]) -> bool {
     }
     m.song_files.listening = false
     if words.len() < 4 { return true }
-    if words[0] >= 0.0 && words[0] < 12.0 && words[0] == std.f64.floor(words[0]) && words[2] - words[3] >= CLEARER / 4.0 {
+    if words[0] >= 0.0 && words[0] < 12.0 && words[0] == std.f64.floor(words[0]) {
         m.song_files.tone = .Some(session.SongKey { tonic: words[0].to_u32(), scale: if words[1] == 1.0 { 1 } else { 0 } })
+        // A minor and C major have the same notes, so one of them is often only a guess.
+        m.song_files.unsure = !(words[2] - words[3] >= CLEARER / 4.0)
+        if m.song_files.unsure { m.song_files.key = false }
     }
     m.song_files.found = song_grid(words[4..])
     true
@@ -642,7 +652,7 @@ priv fn Model.song_files_choice(m: Model, what: SongFilesChoice) -> (str, bool) 
         .Groups => ("A group for each kind that has more than one track", x.groups)
         .Times => ("Each file begins where it says that it was recorded", x.times)
         .Grid => (if x.listening { "Tempo and bars: listening…" } else if x.found is .Some(g) { "Tempo and bars: ${grid_text(g)}" } else { "Tempo and bars: no clear beat was found, so the song keeps its own" }, x.grid && (x.listening || x.found.is_some()))
-        .Key => (if x.listening { "Key: listening…" } else if x.tone is .Some(k) { "Key: ${key_words(k)}" } else { "Key: none was clear" }, x.key && (x.listening || x.tone.is_some()))
+        .Key => (if x.listening { "Key: listening…" } else if x.tone is .Some(k) { "Key: ${if x.unsure { "perhaps " } else { "" }}${key_words(k)}" } else { "Key: none was found" }, x.key && (x.listening || x.tone.is_some()))
     }
 }
 
