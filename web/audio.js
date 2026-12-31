@@ -184,6 +184,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let streams = 0
   let lead = 0
   let failed = false
+  // Whether the engine was started before any gesture asked for sound.
+  let prepared = false
   let sender = null
   let changed = false
   let seq = 0
@@ -608,6 +610,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
+    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
+    pedal(track, value) {
+      sendLive({ type: 'pedal', track, value })
+    },
+
     /**
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held, wheels, lanes }`,
      * as in `PlayedStream`. There is one at a time.
@@ -725,7 +732,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (port) sender.update()
+      if (port) return sender.update()
+      // The engine, the plan and the samples are there before the first Play. An error is reported by the gesture that tries again.
+      if (!prepared) open().catch(() => {})
+      prepared = true
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */

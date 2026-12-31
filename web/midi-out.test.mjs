@@ -368,3 +368,15 @@ test('a muted track, a new song or a reconnected output cannot inherit a live ke
     assert.equal(s.ports[0].got.findLast(({ data }) => data[1] === 64).data[2], 0)
   }
 })
+
+test('a scheduled clip end and an earlier hand release cannot defer to each other', async () => {
+  const s = await studio([row({ notes: [0, 0.1, 60, 1] }), row({ track: 2, device: 11 })]).open()
+  s.play(0)
+  s.out.play(2, 60, 1, true)
+  s.run(50)
+  assert.deepEqual(s.notes(), [['on', 60, 1000]])
+  s.out.play(2, 60, 0, false)
+  s.run(100)
+  assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1100]])
+  assert.deepEqual(s.hanging(), [])
+})

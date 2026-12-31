@@ -160,7 +160,18 @@ export function createMidiOut({
     // Never before its start, which may have been sent already.
     const from = track.sounding.get(pitch)?.from ?? 0
     const until = Math.max(at, now(), from)
-    if (!heldElsewhere(track, pitch, until)) send(track, [NOTE_OFF | track.channel, pitch, 0], until)
+    // Only an open-ended holder can take responsibility for a later release.
+    // A written note may already have deferred its end to this hand. Honour
+    // its remaining length without asking it to release the hand in turn.
+    let end = until
+    const deferred = shares(track, (other) => {
+      const note = other.sounding.get(pitch)
+      if (!note || note.from > until) return false
+      if (note.until === Infinity) return true
+      end = Math.max(end, note.until)
+      return false
+    })
+    if (!deferred) send(track, [NOTE_OFF | track.channel, pitch, 0], end)
     track.sounding.set(pitch, { from, until })
   }
 
@@ -584,6 +595,12 @@ export function createMidiOut({
           if (!track.playing?.held.has(pitch) && !track.next?.run?.held.has(pitch)) release(track, pitch, now())
         }
       }
+    },
+
+    /** Whether a track has a hardware synth that is connected and heard. */
+    ready(id) {
+      const track = trackOf(id)
+      return !!track?.port && track.heard
     },
 
     /** A note played by hand. False if the track has no hardware synth. */

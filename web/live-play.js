@@ -8,7 +8,8 @@ const SHORTEST_MS = 150
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
- * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
+ * modulation and the pressure of the held keys (0 to 1) for the whole track. `pedal(track, value)` tells an instrument about the sustain
+ * pedal (0 to 1), which holds the notes here. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
@@ -17,7 +18,7 @@ const SHORTEST_MS = 150
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, express = () => {}, pedal = () => {}, hardwarePedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -68,11 +69,12 @@ export function createLivePlay({ context, play, wheels, pedal = () => {}, expres
   function control({ type, value, time, deviceId, channel, down }) {
     if (type === 'sustain') {
       if (!track) return
+      pedal(track, value)
       const id = `${deviceId}:${channel}`
       const was = pedals.size > 0
       if (down) pedals.add(id)
       else pedals.delete(id)
-      if (was !== (pedals.size > 0)) pedal(track, !was)
+      if (was !== (pedals.size > 0)) hardwarePedal(track, !was)
       return
     }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
