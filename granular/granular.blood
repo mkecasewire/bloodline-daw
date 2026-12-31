@@ -27,6 +27,9 @@ priv fn Part.size(r: Part) -> f64 { (r.end - r.from).to_f64() }
 priv struct Grain {
     // The part of the recording that it reads. It keeps this when the loop is moved.
     part: Part
+    // Its length in frames, and one over the frames it fades across at each end. Kept, since every frame needs them.
+    size: f64
+    ramp: f64
     pos: f64
     step: f64
     bank: u64
@@ -300,7 +303,10 @@ priv fn Voice.launch(mut v: Voice, head: f64, part: Part, target: u64, rate: f64
     let gain = (1.0 - 0.5 * (1.0 + draw(mut seed)) * p.get(LEVEL_SPREAD)).to_f32()
     let (l, r) = audio.equal_power_pan((draw(mut seed) * p.get(PAN_SPREAD)).to_f32())
     v.grains.push(Grain {
-        part, pos, step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
+        part, size, pos
+        // Over 2 ms, but no more than an eighth of a short loop.
+        ramp: 1.0 / std.num.min(0.002 * rate * speed, 0.125 * size)
+        step: if p.get(REVERSE) == 1.0 { -speed } else { speed }
         bank: band * (PHASES + 1) * TAPS
         frames: frames.to_u64(), edge: (p.get(EDGE) * frames).to_f32()
         left: l * gain, right: r * gain
@@ -342,9 +348,8 @@ priv fn Source.read(s: Source, g: Grain) -> Pair {
     let l = read_at(s.l[g.part.from..g.part.end], at, weights)
     let r = if s.r.is_empty() { l } else { read_at(s.r[g.part.from..g.part.end], at, weights) }
     // A grain may itself cross the cut at the ends of the recording.
-    let room = std.num.min(g.pos, g.part.size() - g.pos)
-    // Over 2 ms, but no more than an eighth of a short loop, with a level start and end like a grain's own.
-    let near = std.num.min(1.0, room / std.num.min(0.002 * s.rate * g.step.abs(), 0.125 * g.part.size())).to_f32()
+    let near = std.num.min(1.0, std.num.min(g.pos, g.size - g.pos) * g.ramp).to_f32()
+    // A level start and end, like a grain's own.
     let seam = near * near * (3.0 - 2.0 * near)
     Pair { l: l * g.left * seam, r: r * g.right * seam }
 }
@@ -356,13 +361,16 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
     let r: f32 = 0.0
     let power: f32 = 0.0
     let weight: f32 = 0.0
-    let keep: u64 = 0
-    for j in 0..v.grains.len() {
-        let g = v.grains[j]
-        let size = g.part.size()
-        if g.pos < 0.0 || g.pos >= size {
-            if !s.repeat { continue }
-            g.pos = wrap(g.pos, size)
+    let ended = false
+    // Changed in place: copying every grain out and back for every frame costs more than reading the recording.
+    for g in mut v.grains {
+        if g.pos < 0.0 || g.pos >= g.size {
+            if !s.repeat {
+                g.age = g.frames
+                ended = true
+                continue
+            }
+            g.pos = wrap(g.pos, g.size)
         }
         let x = s.read(g)
         let w = window(g)
@@ -372,12 +380,9 @@ priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
         power += w * (x.l * x.l + x.r * x.r)
         g.pos += g.step * ratio
         g.age += 1
-        if g.age < g.frames {
-            v.grains[keep] = g
-            keep += 1
-        }
+        ended = ended || g.age >= g.frames
     }
-    v.grains.truncate(keep)
+    if ended { v.grains.retain { g => g.age < g.frames } }
     let scale = 1.0f32 / std.num.max(1.0f32, weight)
     l *= scale
     r *= scale

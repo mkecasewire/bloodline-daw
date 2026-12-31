@@ -264,6 +264,21 @@ test "where the recording is silent, nothing stays just above nothing" {
     assert rested > 1000
 }
 
+test "a held chord fills the shared grains in the first second and keeps that number" {
+    let i = instrument(48_000.0)
+    let .Some(p) = move preset(7) else { assert false; return }
+    assert p.name == "Silver swarm"
+    for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+    let x = noise(9)
+    for key in 60u32..68 { assert i.note_on(key, 0.7) }
+    let none: [f32; 0] = []
+    for _ in 0..10 {
+        for _ in 0..4 { play(mut i, x, [], 12_000, 4000) }
+        let count = i.heads(x.len(), mut none)
+        assert count >= 56 && count <= MAX_GRAINS
+    }
+}
+
 /// The sharpest corner of a held tone in the 30 ms after a setting has changed.
 priv fn corner_after(settings: [(u32, f64)], index: u32, value: f64) -> f64 {
     let i = instrument(48_000.0)
