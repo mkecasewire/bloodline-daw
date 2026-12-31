@@ -3,7 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
 import { isClip, settling } from './settle.js' // Bloodline
-import { gestures, HOLD_MS, ZONE } from './touch.js' // Bloodline
+import { aim, gestures, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -1413,7 +1413,7 @@ export async function start(opts = {}) {
       return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
     const zoneAt = (x, y) => {
-      const zone = tell('touch', x, y)
+      const zone = tell('touch', x, y) & ~ON_HANDLE
       if (zone === ZONE.press || zone === ZONE.pad) return zone
       const controls = controlsAt({ x, y })
       const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
@@ -1421,6 +1421,15 @@ export async function start(opts = {}) {
       const [, , wide, high] = slider.rect
       // A knob with its name may be wider than high, and turns up and down all the same.
       return wide < high ? ZONE.upright : wide < 2 * high ? ZONE.hold : ZONE.sideways
+    }
+    // How far the press of the first finger lies from the finger, which a small control beside it draws to itself.
+    let shift = [0, 0]
+    const drawn = ({ x, y }) => {
+      const zone = tell('touch', x, y)
+      if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
+      const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
+      const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
+      return [to.x - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
     const turn = (x, y, dx, dy, factor) => {
@@ -1480,6 +1489,8 @@ export async function start(opts = {}) {
       const pt = at(e)
       if (!pt) return true
       const pen = e.pointerType === 'pen'
+      if (type === 'down' && e.isPrimary) shift = pen || held ? [0, 0] : drawn(pt)
+      if (!pen && e.isPrimary) { pt.x += shift[0]; pt.y += shift[1] }
       const event = { type, id: e.pointerId, ...pt, t: e.timeStamp, pen, wide: Math.max(e.width || 0, e.height || 0) }
       // Another finger or a palm beside one that holds something says nothing about the pointer in use.
       if (type === 'down' && (pen || !held)) {
