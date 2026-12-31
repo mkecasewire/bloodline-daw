@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
+import { pluginCopies } from './plugin-sounds.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
 
@@ -239,4 +240,57 @@ test('a backup is offered two weeks after the last one, only after changes and u
   assert.equal(isDue({ last: 5 * day, remind: false }, songs, 40 * day), false)
   assert.equal(isDue({ since: 1 * day }, songs, 15 * day), true)
   assert.equal(isDue({ since: 1 * day }, [], 15 * day), false)
+})
+
+test('portable plugin audio survives a backup only on the song that carries it', async () => {
+  const { rows, read, whole } = makeSongs(2)
+  const data = new Uint8Array(64)
+  data.set(new TextEncoder().encode('fLaC'))
+  const plugins = [{ key: 'a'.repeat(64), rate: 48000, frames: 48000, seconds: 1, bits: 24, scale: 'pow2', gain: 1, data }]
+  whole.get(1).plugins = plugins
+  const { files, open } = shelf()
+  await writeBackup({ songs: rows, read, settings, open })
+  const found = await readBackup(files[0])
+  assert.deepEqual((await readSong(found.songs[0])).plugins, plugins)
+  assert.equal((await readSong(found.songs[1])).plugins, undefined)
+})
+
+/** Backs up two songs. The open one has a plugin track for each of `sounds`, `[seconds, level]`, and there is room for `most` bytes. */
+async function backUpWith(sounds, most) {
+  const { rows, whole } = makeSongs(2)
+  const packed = []
+  const flac = {
+    async compress({ rate, channels: [left] }) {
+      packed.push(left.length / rate)
+      if (left[0] > 0.8) throw Error('Packing failed.')
+      const data = new Uint8Array(64)
+      data.set(new TextEncoder().encode('fLaC'))
+      return { bits: 24, scale: 'pow2', data }
+    },
+  }
+  const tracks = { portableSounds: async () => sounds.map(([seconds, level], i) => ({ key: String(i).repeat(64), sound: { rate: 8000, seconds, channels: [0, 1].map(() => new Float32Array(8000 * seconds).fill(level)) } })) }
+  const store = { song: () => 1, pluginSounds: async () => { throw Error('Cannot be read.') } }
+  const copies = pluginCopies({ store, renders: {}, flac, show() {}, most, ask: async () => true })
+  const { signal } = new AbortController()
+  const plugins = await copies.backup(tracks, rows, signal)
+  const { files, open } = shelf()
+  const result = await writeBackup({ songs: rows, read: async (id) => ({ ...whole.get(id), plugins: plugins.files.get(id) }), settings, open, signal })
+  const songs = await Promise.all((await readBackup(files[0])).songs.map(readSong))
+  assert.deepEqual([result.saved, result.failed], [2, []])
+  for (const [i, { samples }] of songs.entries()) assert.deepEqual(samples, whole.get(i + 1).samples)
+  return { packed, note: plugins.note, keys: songs[0].plugins?.map(({ key }) => key[0]) }
+}
+
+test('a backup with more plugin sound than fits holds every song, and the tracks that fit', async () => {
+  const { packed, note, keys } = await backUpWith([[2, 0.1], [5, 0.1], [1, 0.1]], 8000 * 8 * 3)
+  assert.deepEqual(keys, ['0', '2'])
+  // Nothing is packed only to be thrown away.
+  assert.deepEqual(packed, [2, 1])
+  assert.match(note, /too much.*“Song 1” \(1 of 3 tracks\)/)
+})
+
+test('plugin sound that cannot be packed or read leaves every song in the backup, and is told', async () => {
+  const { note, keys } = await backUpWith([[1, 0.9], [1, 0.1]])
+  assert.deepEqual(keys, ['1'])
+  assert.match(note, /“Song 1” \(1 of 2 tracks: Packing failed\), “Grüße — 日本 “2”” \(Cannot be read\)/)
 })

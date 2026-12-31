@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
+  choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
+  [Save your own sounds](sound.md)
 - **Give a macro a swing.** Right-click it and choose **Move by itself**. Click its name to make individual settings
   start slowly or quickly. See [Mixing](mixing.md).
 - **Keep rack changes from Live.** Import a set with an automated chain selector to hear the same switches and blends.
@@ -31,6 +34,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last saved
   settings or **Leave it off**. Read more in [VST3 plugins](plugins.md).
+- **Take plugin audio along.** Include finished VST3 sounds in a song, sent tracks or a backup
+  for a computer without the plugins. Read more in [VST3 plugins](plugins.md).
 - **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
   shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
   ring-on release. Read more in [Instruments](instruments.md).
