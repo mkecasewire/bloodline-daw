@@ -21,6 +21,17 @@ work on the song.
 If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
 This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
+## Record a hardware synth
+
+Open the input in the [recording panel](recording.md) and choose **Record the synth** on the
+[hardware instrument](instruments.md). If the delay is an estimate, **Measure delay** plays a quiet test sound.
+Make sure the input can hear it. Bloodline remembers the result for this input.
+
+Keep the page in view. If you leave it, **Continue** keeps the complete bars and records again from the
+last bar line, or from the beginning of the part if no bar is complete. **Stop** discards the whole batch.
+When you choose **Freeze its tracks** for a group, a synth without an open input or a connected MIDI
+output stays live. Bloodline names it and freezes the other tracks.
+
 ## Use the computer keyboard
 
 Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.

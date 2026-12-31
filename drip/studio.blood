@@ -1,0 +1,65 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The effects' second row: tone, compressor, ducking, their order, and quality.
+namespace drip
+
+/// Where each value lives, counted from `D_STUDIO`. The six bands from low to high: how high each
+/// sits, how far the four in the middle lift, and how narrow the two hills are.
+pub const S_FREQ: u64 = 0
+
+pub const S_GAIN: u64 = 6
+
+pub const S_Q: u64 = 10
+
+/// For each of the seven stages: its weight in the order, and 1 when it is off.
+pub const S_ORDER: u64 = 12
+
+pub const S_OFF: u64 = 19
+
+pub const S_PRESS: u64 = 26
+
+pub const S_RATIO: u64 = 27
+
+pub const S_ATTACK: u64 = 28
+
+pub const S_RELEASE: u64 = 29
+
+pub const S_MAKEUP: u64 = 30
+
+pub const S_MIX: u64 = 31
+
+pub const S_DUCK: u64 = 32
+
+pub const S_DUCK_RELEASE: u64 = 33
+
+pub const S_SHAPE: u64 = 34
+
+/// These three jump, and quality is the last of all.
+pub const S_SOURCE: u64 = 35
+
+pub const S_SCOPE: u64 = 36
+
+pub const S_QUALITY: u64 = 37
+
+const STUDIO_REST: [f32; 38] = [
+    0.0, 0.2322, 0.4322, 0.6966, 0.8644, 1.0, 0.5, 0.5, 0.5, 0.5, 0.33, 0.33,
+    0.0, 0.16666667, 0.33333334, 0.5, 0.6666667, 0.8333333, 1.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    1.0, 0.4, 0.65, 0.5, 0.0, 1.0,
+    0.0, 0.5, 0.5, 0.0, 0.0, 0.0,
+]
+
+pub fn studio_rest(id: u64) -> f32 { if id - D_STUDIO <= S_QUALITY { STUDIO_REST[id - D_STUDIO] } else { 0.0 } }
+
+/// A number with one digit after the point while it is small.
+fn short(v: f32, mut l: Label) {
+    if v.abs() >= 99.5 { return l.number((v + 0.5).to_i32()) }
+    if v < 0.0 { l.add("-") }
+    let tenths = (v.abs() * 10.0 + 0.5).to_i32()
+    l.number(tenths / 10)
+    if tenths < 1000 && tenths % 10 != 0 {
+        l.add(".")
+        l.number(tenths % 10)
+    }
+}
