@@ -89,7 +89,7 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider(mut v, travel_of(p, value), said_value(x, index, p, value))
+    describe_slider_about(mut v, travel_of(p, value), said_value(x, index, p, value), m.about(.Some(.Setting { id, index })))
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -427,9 +427,7 @@ pub fn choice_row(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
                 let style = button_style(mut v, if on { .On } else { .Plain }, true, if drawn { ui.Font.sized(0.0, 0) } else { ui.Font.aligned(11.0, 0, .Center) })
                 v.button_box("press", name, .Fill, .Fill, style, Msg.Device { msg: .Set { index, value } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
-                v.on_input(|move e| {
-                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
-                })
+                v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
                 if drawn { v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
                     wave_line(mut v, pictures[i], each, CHOICE_H - 2.0, if on { CHALK } else { TEXT })

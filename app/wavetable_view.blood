@@ -344,7 +344,7 @@ priv fn wave_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
         v.button_box("press", p.name, .Fill, .Fill, style, move msg)
         v.describe(if p.max > 1.0 { 0 } else if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if p.max > 1.0 { text } else { "" })
         v.on_input(|move e| {
-            if e.kind is .Down { button: .Right, .. } || (moved && e.kind is .Move | .Leave) { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+            if moved && e.kind is .Move | .Leave { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { heed(m, e, .Setting { id, index }) }
         })
         let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { WHITE } else { wave_ink(m, x, index) })), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
         v.text_box("text", text, .Fill, .Fill, ink)

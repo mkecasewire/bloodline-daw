@@ -308,6 +308,8 @@ pub fn tick_practice(mut m: Model) {
     if next != m.practice.current_speed {
         m.practice.current_speed = next
         apply_practice_speed(mut m)
+        // The new speed starts the song again and forgets the place, but the round goes on.
+        m.practice.last_beat = now_beat
     }
     m.stale = true
 }
