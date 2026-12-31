@@ -239,6 +239,6 @@ priv fn big(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: f64, h: f6
 pub fn app_caught(handle: u64, name: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => "" }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return s.model.caught_song("") }
     s.model.caught_song(if text.len() > MOST_TITLE { "" } else { text })
 }
