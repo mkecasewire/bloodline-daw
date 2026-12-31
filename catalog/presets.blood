@@ -220,6 +220,7 @@ pub fn preset_count(kind: u32) -> u32 {
         AROUND => AROUND_SOUNDS.len().to_u32()
         STRIP => CHANNEL_STRIP_SOUNDS.len().to_u32()
         AMPCAP => AMP_CAPTURE_SOUNDS.len().to_u32()
+        SINGBACK => SING_BACK_SOUNDS.len().to_u32()
         VOLUME_SHAPE => VSHAPE_SOUNDS.len().to_u32()
         BODY => BODY_SOUNDS.len().to_u32()
         LEVELLER => STEADY_LEVEL_SOUNDS.len().to_u32()
@@ -386,6 +387,10 @@ pub fn first_preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == STRIP {
         let p = CHANNEL_STRIP_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == SINGBACK {
+        let p = SING_BACK_SOUNDS[i]
+        return .Some(filled(SINGBACK, p.name, p.values, []))
     }
     if kind == LOOPER {
         let p = LOOPER_SOUNDS[i]

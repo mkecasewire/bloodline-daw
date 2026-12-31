@@ -120,6 +120,7 @@ Under **Split, buses and more**:
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
 | **Phase fit** | Bring two recordings of one sound together, such as a bass from its cable and from its amp, so that they do not cancel. |
+| **Sing back** | Let a guitar note hold by itself and climb to its overtone, as in front of a loud amp. |
 | **Looper** | Choose **Hear input**, press **Record**, play, and press again: it goes round. The next press adds more on top, and one more stops it, or plays on if **Then play on** is on. **Undo** takes away what you added last, and brings it back. With **Wait for the bar** it starts and ends in time with the song. A loop lasts up to 60 seconds and is gone when you close the song: **Keep as a clip** puts it on a new track. Exports do not have the loop. For a key, search **Looper** in [Shortcuts](shortcuts.md); for a MIDI pedal, put the first switch on a macro. A mute, or stopping the song, stops the loop and keeps it. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,

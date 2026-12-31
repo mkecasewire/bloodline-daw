@@ -1,0 +1,557 @@
+/// Lets a note hold by itself and grow into its overtone, as a guitar does in front of a loud amp.
+///
+/// It listens at a low rate. Eight times in each window of 0.13 seconds a Fourier transform gives the peaks of the spectrum. How
+/// far the phase of a peak has turned since the last one gives its frequency, much finer than the bins are (as in the phase
+/// vocoder, Flanagan and Golden 1966). The strongest note is the peak whose multiples weigh most together. Only a note that
+/// stays in place for a while counts, so noise and short notes start nothing.
+///
+/// Each of its first five multiples then goes round in a loop of its own: a delay of exactly one period, and a band pass whose
+/// phase is zero in its middle. So the loops can only sing at multiples of the note. A loop grows or fades by its gain being
+/// just above or below 1 (Barkhausen), and the gain follows from how far its level is from where it should be. The note climbs by
+/// moving these levels from the tone that was played to the one of an overtone.
+///
+/// What is added never goes beyond what 3 dB above the note leave free. A last limit holds for every single frame.
+namespace fx
+
+priv const SB_LOOPS: u64 = 5
+/// Rate for listening, frames of a window there, and windows that overlap.
+priv const SB_SLOW_RATE: f64 = 8000.0
+priv const SB_WINDOW: u64 = 1024
+priv const SB_OVERLAP: u64 = 8
+priv const SB_HOP: u64 = 128
+priv const SB_TOP_HZ: f64 = 3000.0
+/// Notes from the lowest string of a bass to above the last fret of a guitar.
+priv const SB_LOWEST_HZ: f64 = 38.0
+priv const SB_HIGHEST_HZ: f64 = 1400.0
+/// The multiples that count for a note, and how much less each next one does.
+priv const SB_MULTIPLES: u64 = 6
+priv const SB_LESS: f64 = 0.8
+/// The share of all power that a note needs to begin, and to count as still there.
+priv const SB_CLEAR: f64 = 0.25
+priv const SB_THERE: f64 = 0.08
+/// The softest note that is held, as an average level: 50 dB below full. Hum of the mains is softer.
+priv const SB_SOFTEST: f64 = 0.003
+/// How long a note must stay before it is held, in seconds, and how far it may move from one look to the next, in octaves.
+priv const SB_STEADY_S: f64 = 0.15
+priv const SB_STEADY: f64 = 0.03
+/// A held note follows bends up to this far between two looks, in octaves.
+priv const SB_BEND: f64 = 0.1
+/// Seconds without the string after which the note ends, and the level against the loudest at which a string counts as silent.
+priv const SB_GONE_S: f64 = 0.12
+priv const SB_GONE: f64 = 0.01
+/// Frames between two looks at the loops. In between their gains stay.
+priv const SB_STEP: u64 = 32
+/// Width of the band passes: the note divided by this.
+priv const SB_NARROW: f64 = 10.0
+/// How much of the input still goes into the loops of a held note, which keeps them in step with it.
+priv const SB_FEED: f64 = 0.05
+/// Overtones for loops that have nothing to begin with, as a string or an amp bends them.
+priv const SB_SEED: f64 = 0.03
+/// The fastest growth and fall of a loop, in e-folds for each second, and how quickly it comes near.
+priv const SB_FASTEST: f64 = 12.0
+priv const SB_NEARING: f64 = 15.0
+/// The level of a held note against the loudest frame of the played one, and the limit: 3 dB, a hair less for rounding.
+priv const SB_LEVEL: f64 = 0.8
+priv const SB_LIMIT: f64 = 1.412
+priv const SB_FREE: f64 = 1.38
+priv const SB_GROW_S: f64 = 0.3
+priv const SB_QUICK_S: f64 = 0.08
+/// A fade ends 80 dB down.
+priv const SB_SILENT: f64 = 1.0e-4
+/// Above this share of Wild the note jumps between overtones.
+priv const SB_JUMPS: f64 = 0.25
+
+@derive(Copy, Eq)
+priv enum SingStage { Waiting, Catching, Singing, Fading }
+
+priv struct SingBack {
+    rate: f64
+    // Settings.
+    hold: f64 = 1.0
+    soon: f64 = 1.5
+    overtone: u64 = 1
+    wild: f64 = 0.0
+    fade_s: f64 = 0.6
+    only_pedal: bool = false
+    pedal: bool = false
+    mix: Glide = Glide {}
+    // Listening.
+    every: u64
+    skip: u64 = 0
+    cuts: [Svf64; 2]
+    slow: Vec<f32>
+    slow_at: u64 = 0
+    window: Vec<f32>
+    fft: stretch.Fft
+    old_re: Vec<f32>
+    old_im: Vec<f32>
+    power: Vec<f64>
+    all_power: f64 = 0.0
+    /// The last window was heard, so phases can be compared.
+    known: bool = false
+    hop_sum: f64 = 0.0
+    levels: [f64; 4]
+    /// The loudest of the last levels, which falls slowly.
+    loud: f64 = 0.0
+    /// The strongest note, and for how many seconds it has been there.
+    heard_hz: f64 = 0.0
+    steady: f64 = 0.0
+    /// A string was struck since the note was caught.
+    struck: bool = false
+    gone: f64 = 0.0
+    // The note that is held.
+    stage: SingStage = .Waiting
+    goal_hz: f64 = 0.0
+    hz: f64 = 0.0
+    tuned_hz: f64 = 0.0
+    caught_loud: f64 = 0.0
+    age: f64 = 0.0
+    /// Counts frames to the next look.
+    done: u64 = 0
+    size: u64
+    /// The loops one after another, each `size` long.
+    lines: Vec<f32>
+    pos: u64 = 0
+    late: u64 = 2
+    share: f32 = 0.0
+    bands: [Svf64; 5]
+    band: [f64; 5]
+    low: [f64; 5]
+    gains: [f64; 5]
+    played: [f64; 5]
+    weights: [f64; 5]
+    /// What went round last, 1 for the level of the note.
+    bend: f64 = 0.0
+    level: f64 = 0.0
+    fall: f64 = 1.0
+    /// By chance, 1 to 3, and where Wild has jumped to, or 0.
+    chance: u64 = 1
+    jump: u64 = 0
+    next_jump: f64 = 0.0
+    random: u64 = SB_RANDOM
+    gate: f64 = 0.0
+    gate_step: f64 = 0.0
+    fade: f64 = 1.0
+    // Levels of the input: the middle, left and right. `near` falls soon, `top` stays while a note is held, `now` falls at once.
+    near: [f64; 3]
+    top: [f64; 3]
+    now: [f64; 2]
+    side: [f64; 2]
+    free: [f64; 2]
+    room: [f64; 2]
+}
+
+priv const SB_RANDOM: u64 = 20_261_231
+
+priv fn new_sing_back(rate: f64) -> SingBack {
+    let size = pow2_ring_cap(std.f64.ceil(1.1 * rate / SB_LOWEST_HZ).to_u64() + 4)
+    let cuts = [svf64_new(); 2]
+    svf64_tune(mut cuts[0], rate, std.f64.min(SB_TOP_HZ, 0.4 * rate), 0.5412)
+    svf64_tune(mut cuts[1], rate, std.f64.min(SB_TOP_HZ, 0.4 * rate), 1.3066)
+    SingBack {
+        rate
+        every: std.num.max(1, std.f64.floor(rate / SB_SLOW_RATE).to_u64())
+        cuts
+        slow: Vec.filled(SB_WINDOW, 0.0)
+        window: Vec.from_fn(SB_WINDOW) { i => (0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / SB_WINDOW.to_f64())).to_f32() }
+        fft: stretch.Fft.new(SB_WINDOW)
+        old_re: Vec.filled(SB_WINDOW / 2 + 1, 0.0)
+        old_im: Vec.filled(SB_WINDOW / 2 + 1, 0.0)
+        power: Vec.filled(SB_WINDOW / 2 + 1, 0.0)
+        levels: [0.0; 4]
+        size
+        lines: Vec.filled(size * SB_LOOPS, 0.0)
+        bands: [svf64_new(); 5]
+        band: [0.0; 5], low: [0.0; 5], gains: [0.0; 5], played: [0.0; 5], weights: [0.0; 5]
+        near: [0.0; 3], top: [0.0; 3], now: [0.0; 2], side: [0.0; 2], free: [0.0; 2], room: [0.0; 2]
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sing_back_set(mut u: SingBack, index: u32, value: f64, snap: bool) {
+    match index {
+        catalog.SING_BACK_HOLD => { u.hold = value / 100.0 }
+        catalog.SING_BACK_SOON => { u.soon = value }
+        catalog.SING_BACK_OVERTONE => { u.overtone = value.to_u64() }
+        catalog.SING_BACK_WILD => { u.wild = value / 100.0 }
+        catalog.SING_BACK_FADE => { u.fade_s = value }
+        catalog.SING_BACK_ONLY_PEDAL => { u.only_pedal = value != 0.0 }
+        catalog.SING_BACK_PEDAL => { u.pedal = value != 0.0 }
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sing_back_reset(mut u: SingBack) {
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.skip = 0
+    for f in mut u.cuts { svf64_reset(mut f) }
+    std.slice.fill(mut u.slow, 0.0)
+    u.slow_at = 0
+    u.known = false
+    u.hop_sum = 0.0
+    u.levels = [0.0; 4]
+    u.loud = 0.0
+    u.heard_hz = 0.0
+    u.steady = 0.0
+    u.struck = false
+    u.random = SB_RANDOM
+    u.near = [0.0; 3]
+    u.top = [0.0; 3]
+    u.now = [0.0; 2]
+    u.done = 0
+    sing_back_rest(mut u)
+}
+
+/// Empties the loops and waits for the next note.
+priv fn sing_back_rest(mut u: SingBack) {
+    u.stage = .Waiting
+    std.slice.fill(mut u.lines, 0.0)
+    for f in mut u.bands { svf64_reset(mut f) }
+    u.band = [0.0; 5]
+    u.low = [0.0; 5]
+    u.gains = [0.0; 5]
+    u.pos = 0
+    u.bend = 0.0
+    u.gate = 0.0
+    u.gate_step = 0.0
+    u.fade = 1.0
+    u.jump = 0
+}
+
+/// How far apart two pitches are, in octaves.
+priv fn octaves(a: f64, b: f64) -> f64 { if a > 0.0 && b > 0.0 { std.f64.abs(std.f64.log2(a / b)) } else { 100.0 } }
+
+/// Whether notes may be held now.
+priv fn sing_back_wanted(u: SingBack) -> bool { u.hold > 0.0 && (!u.only_pedal || u.pedal) }
+
+/// The strongest bin next to a place in the spectrum.
+priv fn strongest_bin(power: [f64], place: f64) -> u64 {
+    let k = std.num.clamp(std.f64.round(place).to_u64(), 1, power.len() - 2)
+    let best = k
+    if power[k - 1] > power[best] { best = k - 1 }
+    if power[k + 1] > power[best] { best = k + 1 }
+    best
+}
+
+/// The frequency of a peak in bins, from how far its phase has turned since the last window.
+priv fn fine_bin(u: SingBack, k: u64) -> f64 {
+    let (a, b) = (u.fft.re[k].to_f64(), u.fft.im[k].to_f64())
+    let (c, d) = (u.old_re[k].to_f64(), u.old_im[k].to_f64())
+    let turns = std.f64.atan2(b * c - a * d, a * c + b * d) / TAU_F64 - (k % SB_OVERLAP).to_f64() / SB_OVERLAP.to_f64()
+    let off = (turns - std.f64.round(turns)) * SB_OVERLAP.to_f64()
+    // A peak is never further from its middle than this.
+    k.to_f64() + std.num.clamp(off, -1.0, 1.0)
+}
+
+/// Looks for the multiples of a note near `place` in the spectrum, in bins. Its exact place, and its share of all power.
+priv fn sing_back_measure(u: SingBack, place: f64) -> (f64, f64) {
+    // The strongest bin may lie one further, and its skirt two more.
+    let limit = (u.power.len() - 4).to_f64()
+    let (sum, weight, power) = (0.0f64, 1.0e-30f64, 0.0f64)
+    for i in 1..=SB_MULTIPLES {
+        let h = i.to_f64()
+        if h * place > limit { break }
+        let k = strongest_bin(u.power, h * place)
+        let mine = 0.0f64
+        for j in std.num.max(k, 2) - 2..k + 3 { mine += u.power[j] }
+        power += mine
+        if i > 4 { continue }
+        let at = fine_bin(u, k)
+        // Another note may lie beside a multiple of this one.
+        if std.f64.abs(at / h - place) > 0.03 * place + 0.5 / h { continue }
+        let w = std.f64.sqrt(u.power[k])
+        sum += w * at / h
+        weight += w
+    }
+    (if sum > 0.0 { sum / weight } else { place }, power / std.f64.max(u.all_power, 1.0e-30))
+}
+
+/// The strongest note in the spectrum: its place in bins, or 0.
+priv fn strongest_note(u: SingBack, bin_hz: f64) -> f64 {
+    let limit = u.power.len() - 3
+    let most: f64 = 0.0
+    for k in 3..limit { most = std.f64.max(most, u.power[k]) }
+    let (best, best_score) = (0.0f64, 0.0f64)
+    let from = std.num.max(3, std.f64.floor(SB_LOWEST_HZ / bin_hz).to_u64())
+    let to = std.num.min(limit, std.f64.ceil(SB_HIGHEST_HZ / bin_hz).to_u64() + 1)
+    for k in from..to {
+        let p = u.power[k]
+        // A note has a first multiple, if a weak one: without it a chord would count as one low note.
+        if p < 0.0025 * most || p < u.power[k - 1] || p <= u.power[k + 1] { continue }
+        let place = fine_bin(u, k)
+        let score: f64 = 0.0
+        let weight: f64 = 1.0
+        for i in 1..=SB_MULTIPLES {
+            let at = i.to_f64() * place
+            if at > limit.to_f64() { break }
+            score += weight * std.f64.sqrt(u.power[strongest_bin(u.power, at)])
+            weight *= SB_LESS
+        }
+        if score > best_score { best_score = score; best = place }
+    }
+    best
+}
+
+/// After each hop: which note there is, and whether to catch, follow or end one.
+priv fn sing_back_listen(mut u: SingBack) {
+    let slow = u.rate / u.every.to_f64()
+    let hop_s = SB_HOP.to_f64() / slow
+    let level = std.f64.sqrt(u.hop_sum / SB_HOP.to_f64())
+    u.hop_sum = 0.0
+    u.loud = std.f64.max(level, settle_f64(u.loud * std.f64.exp(-hop_s / 0.4)))
+    // Several notes beat against each other, so a hit has to be louder than all of the last 64 ms.
+    let before = std.f64.max(std.f64.max(u.levels[0], u.levels[1]), std.f64.max(u.levels[2], u.levels[3]))
+    let hit = level > 1.5 * before && level > 0.1 * u.loud && level > 1.0e-4
+    u.levels = [u.levels[1], u.levels[2], u.levels[3], level]
+    if hit { u.struck = true; u.steady = 0.0 }
+    let (hz, share, held_share) = (0.0f64, 0.0f64, 0.0f64)
+    // Nothing below -90 dB is played.
+    if level > 3.0e-5 {
+        let first = SB_WINDOW - u.slow_at
+        for i in 0..SB_WINDOW {
+            u.fft.re[i] = u.window[i] * u.slow[if i < first { i + u.slow_at } else { i - first }]
+            u.fft.im[i] = 0.0
+        }
+        u.fft.transform()
+        u.all_power = 0.0
+        for k in 0..u.power.len() {
+            let (a, b) = (u.fft.re[k].to_f64(), u.fft.im[k].to_f64())
+            u.power[k] = a * a + b * b
+            if k > 2 { u.all_power += u.power[k] }
+        }
+        if u.known && u.all_power > 1.0e-20 {
+            let bin_hz = slow / SB_WINDOW.to_f64()
+            let place = strongest_note(u, bin_hz)
+            if place > 0.0 {
+                let (at, part) = sing_back_measure(u, place)
+                hz = at * bin_hz
+                share = part
+            }
+            if u.stage == .Singing {
+                let (at, part) = sing_back_measure(u, u.goal_hz / bin_hz)
+                held_share = part
+                if part > SB_CLEAR && level > 0.03 * u.caught_loud && octaves(at * bin_hz, u.goal_hz) < SB_BEND { u.goal_hz = sing_back_hz(at * bin_hz) }
+            }
+        }
+        for k in 0..u.old_re.len() { u.old_re[k] = u.fft.re[k]; u.old_im[k] = u.fft.im[k] }
+        u.known = true
+    } else { u.known = false }
+    // A note that falls quickly has ended, though the window still holds it.
+    if share > SB_CLEAR && level > 0.35 * u.loud && hz >= SB_LOWEST_HZ && hz <= SB_HIGHEST_HZ {
+        u.steady = if octaves(hz, u.heard_hz) < SB_STEADY { u.steady + hop_s } else { 0.0 }
+        u.heard_hz = hz
+    } else { u.steady = 0.0 }
+    let wanted = sing_back_wanted(u)
+    let steady = u.steady >= SB_STEADY_S
+    if u.stage == .Waiting && wanted && steady && level > SB_SOFTEST { sing_back_catch(mut u) }
+    else if u.stage == .Singing {
+        u.gone = if held_share < SB_THERE || level < SB_GONE * u.caught_loud { u.gone + hop_s } else { 0.0 }
+        let other = steady && octaves(u.heard_hz, u.goal_hz) > SB_BEND && share > 2.0 * held_share
+        if !wanted { sing_back_end(mut u, u.fade_s) }
+        else if other || u.struck && (steady || !u.only_pedal) { sing_back_end(mut u, SB_QUICK_S) }
+        else if !u.only_pedal && u.gone >= SB_GONE_S { sing_back_end(mut u, u.fade_s) }
+    } else if u.stage == .Fading {
+        // The next note does not wait for a slow end.
+        if steady && (u.struck || octaves(u.heard_hz, u.goal_hz) > SB_BEND) { u.fade = std.f64.min(u.fade, sing_back_fall(u, SB_QUICK_S)) }
+    } else if u.stage == .Catching && (!wanted || u.steady == 0.0) { sing_back_rest(mut u) }
+}
+
+priv fn sing_back_hz(hz: f64) -> f64 { std.num.clamp(hz, SB_LOWEST_HZ, SB_HIGHEST_HZ) }
+
+/// Begins to fade.
+priv fn sing_back_end(mut u: SingBack, seconds: f64) {
+    u.stage = .Fading
+    u.fade = sing_back_fall(u, seconds)
+}
+
+/// What is left after each frame of a sound that falls by 60 dB in this time.
+priv fn sing_back_fall(u: SingBack, seconds: f64) -> f64 { std.f64.exp(std.f64.ln(0.001) / (seconds * u.rate)) }
+
+/// Lets the band passes fill with the note.
+priv fn sing_back_catch(mut u: SingBack) {
+    u.stage = .Catching
+    u.struck = false
+    u.gone = 0.0
+    u.goal_hz = sing_back_hz(u.heard_hz)
+    u.hz = u.goal_hz
+    u.caught_loud = u.loud
+    u.age = 0.0
+    sing_back_tune(mut u, u.hz)
+}
+
+/// Fits the delays and the band passes to a pitch.
+priv fn sing_back_tune(mut u: SingBack, hz: f64) {
+    u.tuned_hz = hz
+    let period = u.rate / hz
+    u.late = std.f64.floor(period).to_u64()
+    u.share = (period - u.late.to_f64()).to_f32()
+    for i in 0..SB_LOOPS {
+        let h = (i + 1).to_f64()
+        if sing_back_fits(u, i + 1) { svf64_tune(mut u.bands[i], u.rate, h * hz, h * SB_NARROW) } else { u.bands[i] = svf64_new() }
+    }
+}
+
+/// Whether a multiple of the note lies well below half the rate.
+priv fn sing_back_fits(u: SingBack, multiple: u64) -> bool { multiple.to_f64() * u.hz < 0.42 * u.rate }
+
+/// The note has been caught: keeps its tone and lets it sing.
+priv fn sing_back_begin(mut u: SingBack) {
+    let sum: f64 = 0.0
+    for i in 0..SB_LOOPS {
+        u.played[i] = std.f64.hypot(u.band[i], u.low[i])
+        sum += u.played[i]
+    }
+    if !(sum > 1.0e-6) || !(u.near[0] > 1.0e-6) { sing_back_rest(mut u); u.steady = 0.0; return }
+    for i in 0..SB_LOOPS { u.played[i] /= sum }
+    u.weights = u.played
+    u.top = u.near
+    u.level = SB_LEVEL * u.top[0]
+    u.side = [std.num.min(4.0, u.top[1] / u.top[0]), std.num.min(4.0, u.top[2] / u.top[0])]
+    u.free = [0.0; 2]
+    u.fall = 1.0
+    u.chance = 1 + (audio.rng_u01(mut u.random).to_f64() * 3.0).to_u64() % 3
+    u.next_jump = 0.0
+    u.age = 0.0
+    u.gate_step = 1.0 / (SB_GROW_S * u.rate)
+    u.stage = .Singing
+}
+
+/// The multiple that the note climbs to.
+priv fn sing_back_goal(u: SingBack) -> u64 {
+    let h = if u.jump > 0 { u.jump } else if u.overtone == 3 { u.chance } else { u.overtone + 1 }
+    while h > 1 && !sing_back_fits(u, h) { h -= 1 }
+    h
+}
+
+/// Every `SB_STEP` frames: moves the pitch, the levels and the gains of the loops.
+priv fn sing_back_look(mut u: SingBack) {
+    let dt = SB_STEP.to_f64() / u.rate
+    u.age += dt
+    for f in mut u.bands { svf64_flush(mut f) }
+    if u.stage == .Catching {
+        if u.age * u.hz * PI_F64 > 3.0 * SB_NARROW { sing_back_begin(mut u) }
+        return
+    }
+    let wave = u.wild * doubler_wave(u.age * (0.7 + 1.5 * u.wild))
+    u.hz += (u.goal_hz - u.hz) * (1.0 - std.f64.exp(-dt / 0.04))
+    let hz = u.hz * std.f64.exp2(12.0 / 1200.0 * wave)
+    if std.f64.abs(hz - u.tuned_hz) > 1.0e-6 * hz { sing_back_tune(mut u, hz) }
+
+    let climbed = u.age > u.soon
+    if climbed && u.wild > SB_JUMPS && u.age > u.next_jump {
+        let wild = (u.wild - SB_JUMPS) / (1.0 - SB_JUMPS)
+        // The first time only sets the clock.
+        if u.next_jump > 0.0 { u.jump = if u.jump > 0 { 0 } else { 1 + (audio.rng_u01(mut u.random).to_f64() * 4.0).to_u64() % 4 } }
+        u.next_jump = u.age + (4.5 - 3.7 * wild) * (0.5 + audio.rng_u01(mut u.random).to_f64())
+    }
+    let goal = sing_back_goal(u)
+    let near = 1.0 - std.f64.exp(-dt * (1.0 + 2.0 * u.wild) / 0.35)
+    if u.hold < 1.0 { u.fall *= std.f64.exp(std.f64.ln(0.001) * dt * (1.0 - u.hold) / 3.0) }
+    // Too weak a hold begins softer, down to nothing.
+    let level = settle_f64(u.level * u.fall * std.num.min(1.0, 5.0 * u.hold))
+    // What a loop does when its gain is 1 above rest: it grows by one e-fold in this time.
+    let round = (SB_NARROW / PI_F64 + 1.0) / u.hz
+    let sum: f64 = 0.0
+    for i in 0..SB_LOOPS {
+        let fits = sing_back_fits(u, i + 1)
+        let want = if !fits { 0.0 } else if !climbed { u.played[i] }
+            else { 0.1 * u.played[i] + (if i + 1 == goal { 0.8 } else { 0.0 }) + (if i == 0 { 0.1 } else { 0.0 }) }
+        u.weights[i] += (want - u.weights[i]) * near
+        // Wild also moves the tone. No weight grows by it, so together they stay below 1.
+        let share = u.weights[i] * (1.0 - 0.35 * u.wild * (1.0 + doubler_wave(u.age * (0.9 + 0.23 * i.to_f64()) + 0.31 * i.to_f64())))
+        let a = std.f64.hypot(u.band[i], u.low[i])
+        sum += a
+        let target = level * share
+        u.gains[i] = if !fits || target < 1.0e-9 { 0.0 } else {
+            1.0 + round * std.num.clamp(SB_NEARING * std.f64.ln(target / std.f64.max(a, 1.0e-12)), -SB_FASTEST, SB_FASTEST)
+        }
+        if u.gains[i] < 0.0 { u.gains[i] = 0.0 }
+    }
+    // What the limit leaves for the held note beside the played one. A mix that is on its way up counts already.
+    let mix = std.f64.max(u.mix.now, u.mix.target)
+    for c in 0..2 {
+        let left = std.f64.max(0.0, SB_FREE * u.top[c + 1] - u.now[c])
+        let most = u.side[c] * sum * mix
+        u.room[c] = if most > left { left / most } else { 1.0 }
+    }
+}
+
+/// The next frame of all loops together.
+@inline
+priv fn sing_back_loops(mut u: SingBack, input: f64) -> f64 {
+    let mask = u.size - 1
+    // One round more keeps the place in the line above zero.
+    let at = u.pos + u.size - u.late
+    let singing = u.stage != .Catching
+    // Bent sound has overtones: its square the octave, its cube the fifth above.
+    let seed = if singing { SB_SEED * u.level * u.fall * u.bend * u.bend * (1.0 + u.bend) } else { 0.0 }
+    let feed = if u.stage == .Singing { SB_FEED * input } else if singing { 0.0 } else { input }
+    let sum: f64 = 0.0
+    let most = 4.0 * u.top[0]
+    for i in 0..SB_LOOPS {
+        let line = u.lines[i * u.size..(i + 1) * u.size]
+        let back = doubler_read(line, mask, at, u.share).to_f64()
+        let (low, band, _) = svf64_step(mut u.bands[i], u.gains[i] * back + feed + seed)
+        let y = settle_f64(if singing { std.num.clamp(band, -most, most) } else { band })
+        u.lines[i * u.size + u.pos] = y.to_f32()
+        u.band[i] = band
+        u.low[i] = low * u.bands[i].k
+        sum += y
+    }
+    u.pos = (u.pos + 1) & mask
+    u.bend = if singing && u.level > 1.0e-9 { std.num.clamp(sum / u.level, -1.0, 1.0) } else { 0.0 }
+    sum
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sing_back_process(mut u: SingBack, mut left: [f32], mut right: [f32]) {
+    let keep_near = std.f64.exp(-1.0 / (0.3 * u.rate))
+    let keep_now = std.f64.exp(-1.0 / (0.1 * u.rate))
+    let quick = 1.0 - std.f64.exp(-1.0 / (0.002 * u.rate))
+    let slow = 1.0 - std.f64.exp(-1.0 / (0.05 * u.rate))
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let mix = glide_next(mut u.mix)
+        let l = within(left[i], LOUDEST).to_f64()
+        let r = within(right[i], LOUDEST).to_f64()
+        let middle = 0.5 * (l + r)
+        let sizes = [std.f64.abs(middle), std.f64.abs(l), std.f64.abs(r)]
+        for c in 0..3 {
+            u.near[c] = std.f64.max(sizes[c], settle_f64(u.near[c] * keep_near))
+            u.top[c] = std.f64.max(sizes[c], u.top[c])
+        }
+        for c in 0..2 { u.now[c] = std.f64.max(sizes[c + 1], settle_f64(u.now[c] * keep_now)) }
+
+        let (first, _, _) = svf64_step(mut u.cuts[0], middle)
+        let (low, _, _) = svf64_step(mut u.cuts[1], first)
+        u.skip += 1
+        if u.skip == u.every {
+            u.skip = 0
+            u.slow[u.slow_at] = if std.f64.abs(low) < 1.0e-12 { 0.0 } else { low.to_f32() }
+            u.hop_sum += low * low
+            u.slow_at = (u.slow_at + 1) & (SB_WINDOW - 1)
+            if u.slow_at % SB_HOP == 0 {
+                for f in mut u.cuts { svf64_flush(mut f) }
+                sing_back_listen(mut u)
+            }
+        }
+        if u.stage == .Waiting { continue }
+
+        u.done = (u.done + 1) % SB_STEP
+        if u.done == 0 { sing_back_look(mut u) }
+        let held = sing_back_loops(mut u, middle)
+        if u.stage == .Catching { continue }
+        if u.stage == .Fading {
+            u.gate *= u.fade
+            if u.gate < SB_SILENT { sing_back_rest(mut u); continue }
+        } else { u.gate = std.f64.min(1.0, u.gate + u.gate_step) }
+        for c in 0..2 { u.free[c] += (u.room[c] - u.free[c]) * if u.room[c] < u.free[c] { quick } else { slow } }
+        if mix == 0.0 { continue }
+        let (most_l, most_r) = (std.f64.min(limit, SB_LIMIT * u.top[1]), std.f64.min(limit, SB_LIMIT * u.top[2]))
+        let wet = mix * u.gate * held
+        // Louder than any sound, so nothing is added.
+        if sizes[1] < LOUDEST.to_f64() { left[i] = std.num.clamp(l + wet * u.side[0] * u.free[0], -most_l, most_l).to_f32() }
+        if sizes[2] < LOUDEST.to_f64() { right[i] = std.num.clamp(r + wet * u.side[1] * u.free[1], -most_r, most_r).to_f32() }
+    }
+}

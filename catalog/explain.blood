@@ -61,6 +61,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         AMPCAP => pick(AMP_CAPTURE_TEXTS, i)
+        SINGBACK => pick(SING_BACK_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
@@ -211,6 +212,7 @@ pub fn search_words(kind: u32) -> str {
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         VECTOR => "vector morph joystick square corners blend pad"
+        SINGBACK => "feedback sustain sustainer infinite guitar hold howl squeal overtone"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
@@ -418,6 +420,17 @@ priv const BODY_TEXTS: [str; 8] = [
     "Cuts a narrow whistle. Choose Manual to set its pitch or Auto to find a steady loud tone.",
     "The pitch to turn down in Manual. Move it slowly until the whistle is quietest.",
     "Blends in the changed sound. At zero you hear only the original.",
+]
+
+priv const SING_BACK_TEXTS: [str; 8] = [
+    "How strongly the note goes on. At 100 % it stays as long as you let it; lower lets it fade more quickly, and 0 % does nothing.",
+    "How long the note stays as you played it before it climbs. Start at 1.5 seconds; short is like standing right in front of the amp.",
+    "What the note turns into. Octave is smooth, Fifth above it is an octave and a fifth higher and cuts through. Itself does not climb.",
+    "How restless it is. A little makes the pitch and the tone waver; above 25 % it also jumps between overtones by itself.",
+    "How long the held note takes to end after you stop the string or lift the pedal. Start at 0.6 seconds.",
+    "On, notes are held only while Pedal down is on. Off, every note that you let ring is held until you stop the string.",
+    "Your foot. Put it on a macro to work it with a MIDI pedal, or draw it as automation. It holds the note even after the string is silent.",
+    "How much of the held note joins what you play. What you play always stays; at 0 % you hear only that.",
 ]
 
 priv const TRANSIENT_TEXTS: [str; 2] = [
