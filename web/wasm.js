@@ -146,6 +146,20 @@ export function samplesSoon(plan, at, seconds) {
   return ids
 }
 
+/** Earliest old or new start when only clips moved. Any other change can affect the entire song. */
+export function firstMovedClip(old, plan) {
+  if (!old || old.length !== plan.length) return 0
+  const start = clipsAt(plan) + 2
+  const end = start + plan[15] * CLIP_WORDS
+  let first = Infinity
+  for (let i = 0; i < plan.length; i++) {
+    if (old[i] === plan[i] || i === 13) continue // the material number follows the edit
+    if (i < start || i >= end || (i - start) % CLIP_WORDS) return 0
+    first = Math.min(first, old[i], plan[i])
+  }
+  return Number.isFinite(first) ? first : 0
+}
+
 /**
  * The samples of a whole plan, each with the places where clips play it, in seconds: `{ start, offset, dur, speed }`. Those
  * of devices have null, because a note may need them at any time, and those that only cells play have no places.
@@ -174,6 +188,17 @@ const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + (wholePlan(pla
 export function planNotes(plan) {
   const from = notesAt(plan)
   return Array.from({ length: plan[16] }, (_, i) => plan.subarray(from + i * NOTE_WORDS, from + (i + 1) * NOTE_WORDS))
+}
+
+/** Whether a clip or note covers this position, in seconds. */
+export function planActiveAt(plan, position) {
+  for (let i = clipsAt(plan), end = i + plan[15] * CLIP_WORDS; i < end; i += CLIP_WORDS) {
+    if (plan[i + 2] <= position && position < plan[i + 2] + plan[i + 4]) return true
+  }
+  for (let i = notesAt(plan), end = i + plan[16] * NOTE_WORDS; i < end; i += NOTE_WORDS) {
+    if (plan[i] <= position && position < plan[i + 1]) return true
+  }
+  return false
 }
 
 /** Seconds from 0 to the end of the last clip or note. */

@@ -22,6 +22,7 @@ priv const MAX_GAIN: f64 = 4.0
 pub struct TempoChange {
     pub beat: f64
     pub bpm: f64
+    /// The tempo gets here in a straight line from the change before.
     pub ramp: bool = false
 }
 
@@ -100,6 +101,8 @@ pub struct Track {
     pub sends: Vec<Send> = []
     pub audio_clips: Vec<AudioClip> = []
     pub note_clips: Vec<NoteClip> = []
+    pub devices: Vec<Device> = []
+    pub lanes: Vec<Lane> = []
 }
 
 /// A parsed or exportable DAWproject song.
@@ -125,13 +128,20 @@ priv struct PendingSend {
     dest_id: str
     gain: f64
     pre: bool
+    // The element with its level, whose id is known only once the send has a place.
+    level: u32
 }
 
 priv struct Reader {
     doc: Doc
     project: Project
     id_map: Vec<(str, u64)> = []
+    params: Map<str, Known> = Map.new<str, Known>()
     pending_sends: Vec<PendingSend> = []
+    // Channels and the ids of where they lead.
+    routes: Vec<(u64, str)> = []
+    route_count: u64 = 0
+    lane_count: u64 = 0
     clip_count: u64 = 0
     note_count: u64 = 0
     plugin_count: u64 = 0
@@ -264,6 +274,9 @@ priv fn add_left_out_summary(mut r: Reader) {
     if r.vca_count > 0 {
         r.project.left_out.push("${r.vca_count} VCA channel(s) skipped.")
     }
+    if r.route_count > 0 {
+        r.project.left_out.push("${r.route_count} output(s) to something other than a group skipped.")
+    }
     if r.other_count > 0 {
         r.project.left_out.push("${r.other_count} unsupported element(s) skipped.")
     }
@@ -287,20 +300,19 @@ priv fn read_channel_into(mut r: Reader, ch: u32, idx: u64) fails { Refused } {
     if solo == "true" { r.project.tracks[idx].solo = true }
 
     let devices = r.doc.child(ch, "Devices")
-    if devices != 0 {
-        let d = r.doc.first(devices)
-        while d != 0 {
-            r.plugin_count += 1
-            d = r.doc.next(d)
-        }
-    }
+    if devices != 0 { read_devices(mut r, devices, idx)? }
+    let leads = r.doc.attr(ch, "destination")?
+    if !leads.is_empty() && role != "master" { r.routes.push((idx, leads)) }
+    let of = Param { track: idx, target: LANE_VOLUME, index: 0, setting: 0 }
 
     let mute = r.doc.child(ch, "Mute")
+    learn(mut r, mute, Param { target: LANE_MUTE, ..of })?
     if mute != 0 && r.doc.attr(mute, "value")? == "true" {
         r.project.tracks[idx].mute = true
     }
 
     let pan = r.doc.child(ch, "Pan")
+    learn(mut r, pan, Param { target: LANE_PAN, ..of })?
     if pan != 0 {
         let pv = r.doc.attr(pan, "value")?
         let pu = r.doc.attr(pan, "unit")?
@@ -312,6 +324,7 @@ priv fn read_channel_into(mut r: Reader, ch: u32, idx: u64) fails { Refused } {
     }
 
     let vol = r.doc.child(ch, "Volume")
+    learn(mut r, vol, of)?
     if vol != 0 {
         let vv = r.doc.attr(vol, "value")?
         let vu = r.doc.attr(vol, "unit")?
@@ -335,7 +348,7 @@ priv fn read_channel_into(mut r: Reader, ch: u32, idx: u64) fails { Refused } {
                 if parse_num(sv) is .Some(v) { sg = clamp_gain(unit_to_linear(v, su)) }
             }
             if !dest.is_empty() {
-                r.pending_sends.push(PendingSend { from: idx, dest_id: dest, gain: sg, pre: stype == "pre" })
+                r.pending_sends.push(PendingSend { from: idx, dest_id: dest, gain: sg, pre: stype == "pre", level: svol })
             }
         }
     }
@@ -588,7 +601,7 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
                 }
             }
         } else if r.doc.is(c, "Points") {
-            r.automation_count += 1
+            read_lane(mut r, c, unit)?
         } else if r.doc.is(c, "Video") {
             r.video_count += 1
         } else if r.doc.is(c, "Warps") {
@@ -615,6 +628,28 @@ priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inhe
         }
         c = r.doc.next(c)
     }
+}
+
+// Puts a track in the group that its channel leads to. A way to anything but a group or the main track is left out.
+priv fn place_routes(mut r: Reader) {
+    for (from, id) in std.mem.replace(mut r.routes, []) {
+        let .Some(to) = lookup_track(r, id) else { continue }
+        let kind = r.project.tracks[from].kind
+        if r.project.tracks[to].kind == MASTER || r.project.tracks[from].parent == .Some(to) { continue }
+        if r.project.tracks[to].kind != GROUP || kind == RETURN || kind == MASTER || leads_back(r.project, to, from) { r.route_count += 1; continue }
+        r.project.tracks[from].parent = .Some(to)
+    }
+}
+
+// Whether the groups around `at`, or `at` itself, are `track`.
+priv fn leads_back(p: Project, at: u64, track: u64) -> bool {
+    let k = at
+    for _ in 0..p.tracks.len() + 1 {
+        if k == track { return true }
+        let .Some(up) = p.tracks[k].parent else { return false }
+        k = up
+    }
+    true
 }
 
 priv fn read_markers(mut r: Reader, node: u32) fails { Refused } {
@@ -702,10 +737,13 @@ pub fn read_project(xml: [u8]) -> Project fails { Refused } {
         }
     }
 
+    place_routes(mut r)
+
     // Resolve sends after all channels/tracks are registered.
-    for ps in r.pending_sends {
+    for ps in std.mem.replace(mut r.pending_sends, []) {
         if r.project.tracks[ps.from].sends.len() >= MAX_SENDS { break }
         if lookup_track(r, ps.dest_id) is .Some(dest_idx) {
+            learn(mut r, ps.level, Param { track: ps.from, target: LANE_SEND, index: r.project.tracks[ps.from].sends.len(), setting: 0 })?
             r.project.tracks[ps.from].sends.push(Send { to: dest_idx, gain: ps.gain, pre: ps.pre })
         }
     }
@@ -716,11 +754,15 @@ pub fn read_project(xml: [u8]) -> Project fails { Refused } {
         read_markers(mut r, r.doc.child(arr, "Markers"))?
         let ta = r.doc.child(arr, "TempoAutomation")
         if ta != 0 {
+            let seconds = r.doc.attr(ta, "timeUnit")? == "seconds"
+            // The format says how a line leaves a point, and we how it arrives at the next.
+            let ramp = false
             for pt in r.doc.all(ta, "RealPoint") {
                 if r.project.tempos.len() >= MAX_CHANGES { break }
-                if parse_num(r.doc.attr(pt, "time")?) is .Some(beat) && parse_num(r.doc.attr(pt, "value")?) is .Some(bpm) {
-                    let ramp = r.doc.attr(pt, "interpolation")? == "linear"
-                    r.project.tempos.push(TempoChange { beat: std.f64.max(0.0, beat), bpm: clamp_bpm(bpm), ramp })
+                if parse_num(r.doc.attr(pt, "time")?) is .Some(t) && parse_num(r.doc.attr(pt, "value")?) is .Some(bpm) {
+                    let beat = std.f64.max(0.0, if seconds { seconds_to_beats_at(r.project.bpm, t) } else { t })
+                    r.project.tempos.push(TempoChange { beat, bpm: clamp_bpm(bpm), ramp })
+                    ramp = r.doc.attr(pt, "interpolation")? == "linear"
                 }
             }
         }
@@ -764,22 +806,24 @@ priv fn write_channel_xml(mut out: str, p: Project, idx: u64, ch_id: str, dest_i
     let solo_attr = if t.solo { " solo=\"true\"" } else { " solo=\"false\"" }
     out.push("${indent}<Channel id=\"${escape_xml(ch_id)}\" name=\"${escape_xml(t.name)}\" role=\"${role}\" audioChannels=\"2\"${dest_attr}${solo_attr}>\n")
     // Strict Project.xsd sequence: Devices, Mute, Pan, Sends, Volume.
-    out.push("${indent}  <Mute value=\"${if t.mute { "true" } else { "false" }}\"/>\n")
+    write_devices(mut out, t, idx, "${indent}  ")
+    out.push("${indent}  <Mute id=\"mute_${idx}\" value=\"${if t.mute { "true" } else { "false" }}\"/>\n")
     let pan_norm = std.f64.clamp((t.pan + 1.0) * 0.5, 0.0, 1.0)
-    out.push("${indent}  <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"${pan_norm}\"/>\n")
+    out.push("${indent}  <Pan id=\"pan_${idx}\" min=\"0\" max=\"1\" unit=\"normalized\" value=\"${pan_norm}\"/>\n")
     if !t.sends.is_empty() {
         out.push("${indent}  <Sends>\n")
-        for s in t.sends {
+        for k in 0..t.sends.len() {
+            let s = t.sends[k]
             if s.to < p.tracks.len() {
                 let stype = if s.pre { "pre" } else { "post" }
                 out.push("${indent}    <Send destination=\"ch_${s.to}\" type=\"${stype}\">\n")
-                out.push("${indent}      <Volume min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(s.gain)}\"/>\n")
+                out.push("${indent}      <Volume id=\"send_${idx}_${k}\" min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(s.gain)}\"/>\n")
                 out.push("${indent}    </Send>\n")
             }
         }
         out.push("${indent}  </Sends>\n")
     }
-    out.push("${indent}  <Volume min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(t.gain)}\"/>\n")
+    out.push("${indent}  <Volume id=\"vol_${idx}\" min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(t.gain)}\"/>\n")
     out.push("${indent}</Channel>\n")
 }
 
@@ -880,6 +924,9 @@ pub fn write_project(p: Project) -> str {
         }
         out.push("      </Clips>\n")
     }
+    for idx in 0..p.tracks.len() {
+        for l in p.tracks[idx].lanes { write_lane(mut out, p.tracks[idx], idx, l, "      ") }
+    }
     out.push("    </Lanes>\n")
 
     if !p.markers.is_empty() {
@@ -894,8 +941,9 @@ pub fn write_project(p: Project) -> str {
     if !p.tempos.is_empty() {
         out.push("    <TempoAutomation timeUnit=\"beats\" unit=\"bpm\">\n")
         out.push("      <Target parameter=\"tempo_p\"/>\n")
-        for pt in p.tempos {
-            let interp = if pt.ramp { "linear" } else { "hold" }
+        for i in 0..p.tempos.len() {
+            let pt = p.tempos[i]
+            let interp = if i + 1 < p.tempos.len() && p.tempos[i + 1].ramp { "linear" } else { "hold" }
             out.push("      <RealPoint time=\"${pt.beat}\" value=\"${clamp_bpm(pt.bpm)}\" interpolation=\"${interp}\"/>\n")
         }
         out.push("    </TempoAutomation>\n")

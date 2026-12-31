@@ -91,10 +91,14 @@ pub fn Model.written(m: Model, of: session.Control) -> Vec<Vec<session.Point>> {
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return [] }
     let h: view Held = m.moves.held[i]
     if !h.moved && m.song.lane(of).is_none() { return [] }
-    let out = h.runs.clone()
-    let now = h.thin.clone()
-    for x in if h.trim.is_some() { m.song.thin_moves(of, h.raw, h.coarse()) } else { h.raw.clone() } { now.push(x) }
-    out.push(move now)
+    let has_now = !h.thin.is_empty() || !h.raw.is_empty()
+    if h.runs.is_empty() && !has_now { return [] }
+    let out: Vec<Vec<session.Point>> = if h.runs.is_empty() { [] } else { h.runs.clone() }
+    if has_now {
+        let now: Vec<session.Point> = if h.thin.is_empty() { h.raw.clone() } else { h.thin.clone() }
+        if !h.thin.is_empty() { for x in if h.trim.is_some() { m.song.thin_moves(of, h.raw, h.coarse()) } else { h.raw.clone() } { now.push(x) } }
+        out.push(move now)
+    }
     if h.trim.is_some() { m.trimmed(h, out) } else { out }
 }
 

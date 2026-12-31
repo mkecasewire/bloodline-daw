@@ -1,0 +1,39 @@
+/// The Ideas panel keeps the original style numbers and adds a second bank.
+namespace patterns
+
+/// Number of styles in the Ideas panel.
+pub const IDEA_STYLES: u32 = STYLE_COUNT + 13
+
+/// The two banks share the drum alphabet and swing in ticks.
+pub fn idea_style(index: u32) -> Option<Style> {
+    if index < STYLE_COUNT { return style(index) }
+    match index - STYLE_COUNT {
+        // A short Brazilian samba pulse leans on the second beat.
+        0 => .Some(groove("Samba pulse", 2, 4, 3, "X--xX--o", "-oX--x-o", "XoxoXoox"))
+        // The kick and snare trade places across a two-beat shuffle.
+        1 => .Some(groove("Short shuffle", 2, 4, 20, "X--o--x-", "--o-X--+", "X--xX-ox"))
+        // One low attack leaves space for the third beat to answer.
+        2 => .Some(groove("Slow three", 3, 4, 5, "X------o--+-", "----o---X--+", "X-o-x--oX-o-"))
+        // A three-against-two bell figure rides over a steady six-eighth pulse.
+        3 => .Some(groove("Cross pulse", 3, 4, 0, "X---x---X-o-", "--o---X----o", "X-x-X-o-X-ox"))
+        // A backbeat on three divides the long spaces between kicks.
+        4 => .Some(groove("Open half-time", 4, 4, 12, "X-----o----X--o-", "-----+--X---+---", "X--oo-X-x--oo-x-"))
+        // Broken kicks skip the third beat entirely while the snare anticipates four.
+        5 => .Some(groove("Broken skip", 4, 4, 7, "X-o--X-o--x--o-x", "--+oX------X--+-", "x-Xo-ox+X-x-Xo+x"))
+        // Cuban son-inspired accents divide the bar into three, three and two eighths.
+        6 => .Some(groove("Son accents", 4, 4, 1, "X-----X---o-X---", "---x--o---X--o--", "X-ox-oX-x-o-X-ox"))
+        // Highlife-inspired offbeats interlock with the low three-note figure.
+        7 => .Some(groove("Highlife", 4, 4, 4, "X--o---X--X---o-", "----X--o-x--X---", "-xX--oXx--Xo--Xx"))
+        // A slow kick on one and four frames a swung pair of short answers.
+        8 => .Some(groove("Slow five", 5, 4, 18, "X------o----X-----o-", "----o---X------xX---", "X--ox--xX-o-X--ox--x"))
+        // A group of two meets a group of three with the snare just ahead of the join.
+        9 => .Some(groove("Split five", 5, 4, 0, "X--o--x-X--x--o---x-", "-+--X--x--o-X---X--+", "X-o-X-x-X-x-o-X-X-o-"))
+        // A West African bell-inspired line plays across two groups of three beats.
+        10 => .Some(groove("Bell in six", 6, 4, 0, "X-----x-----X-----x---o-", "----X-----o-----X----o--", "X---X---X-X---X---X---X-"))
+        // A light shuffle carries two broad half-time backbeats.
+        11 => .Some(groove("Long shuffle", 6, 4, 19, "X--o----x---X--x----o--x", "----+---X--o-----+--X---", "X--ox--xX-oxX--ox--xX--x"))
+        // Seven beats fall in groups of two, two and three with a broken ending.
+        12 => .Some(groove("Long seven", 7, 4, 8, "X--o----X--o--x-X----x---o-x", "----X--o----X--o--o-X---x---", "X-x-X-o-X-x-X-oxX-o-x-X-o-Xo"))
+        _ => .None
+    }
+}

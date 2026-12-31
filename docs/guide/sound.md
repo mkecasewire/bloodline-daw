@@ -67,6 +67,8 @@ asks for less oversampling. These changes also affect the export. **Undo** rever
 
 ## Choose where sound goes
 
+![The gear to the right of the question mark opens Preferences.](sound.png)
+
 Click the gear at the top right, or choose **Preferences** in the project menu.
 Under **Audio**, choose a device or **The computer's default output**.
 

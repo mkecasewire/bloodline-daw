@@ -1,5 +1,5 @@
 // WebCodecs supplies the compressed packets. We keep only these and a small window of stereo PCM.
-import { join, movieTags, opusTags } from './file-tags.js'
+import { join, movieChapters, movieTags, opusTags } from './file-tags.js'
 import { breathe } from './wasm.js'
 
 const utf8 = (s) => new TextEncoder().encode(s)
@@ -50,9 +50,9 @@ const described = (tags) => (typeof tags === 'object' ? tags : { title: tags })
  * RFC 7845. Each packet is 20 ms at 48 kHz. The last page trims only the last packet. `tags` is as in `file-tags.js`, or
  * only a title.
  */
-export async function ogg(packets, frames, delay, tags, signal) {
+export async function ogg(packets, frames, delay, tags, signal, channels = 2) {
   const serial = crypto.getRandomValues(new Uint32Array(1))[0]
-  const head = join(utf8('OpusHead'), bytes(1, 2, delay, delay >> 8), little(48000), bytes(0, 0, 0))
+  const head = join(utf8('OpusHead'), bytes(1, channels, delay, delay >> 8), little(48000), bytes(0, 0, 0))
   const parts = [page(serial, 0, 2, 0, [head]), ...commentPages(serial, opusTags(described(tags)))]
   const end = frames + delay
   const count = Math.ceil(end / 960)
@@ -82,18 +82,18 @@ function descriptor(tag, ...parts) {
   return join(bytes(tag), size, body)
 }
 
-function sampleEntry(rate, bitrate, config) {
+function sampleEntry(rate, bitrate, config, channels) {
   const decoder = descriptor(4, bytes(0x40, 0x15, 0, 0x20, 0), uint(bitrate), uint(bitrate), descriptor(5, config))
   const esds = full('esds', descriptor(3, word(1), bytes(0), decoder, descriptor(6, bytes(2))))
-  return box('mp4a', zeros(6), word(1), zeros(8), word(2), word(16), zeros(4), word(rate), word(0), esds)
+  return box('mp4a', zeros(6), word(1), zeros(8), word(channels), word(16), zeros(4), word(rate), word(0), esds)
 }
 
 /** The box with title, artist, picture and the like for the header of an M4A or video file. */
 export const movieDetails = (tags) =>
-  box('udta', full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', ...movieTags(tags, box))))
+  box('udta', full('meta', full('hdlr', uint(0), utf8('mdirappl'), zeros(9)), box('ilst', ...movieTags(tags, box))), ...movieChapters(tags, box))
 
 /** AAC-LC, one 1024-sample packet per sample. All time scales are the sample rate to avoid rounding edits. */
-export async function m4a(packets, frames, delay, rate, bitrate, config, tags, signal) {
+export async function m4a(packets, frames, delay, rate, bitrate, config, tags, signal, channels = 2) {
   const count = Math.ceil((frames + delay) / 1024)
   if (packets.length < count) throw Error('The AAC encoder stopped early')
   const ftyp = box('ftyp', utf8('M4A '), uint(0), utf8('M4A isommp42'))
@@ -119,7 +119,7 @@ export async function m4a(packets, frames, delay, rate, bitrate, config, tags, s
   if (count >= 32) entries.push(uint(1), uint(32), uint(1))
   if (count % 32) entries.push(uint(last), uint(count % 32), uint(1))
   const stbl = box('stbl',
-    full('stsd', uint(1), sampleEntry(rate, bitrate, config)),
+    full('stsd', uint(1), sampleEntry(rate, bitrate, config, channels)),
     full('stts', uint(1), uint(count), uint(1024)),
     full('stsc', uint(entries.length / 3), ...entries),
     full('stsz', uint(0), uint(count), new Uint8Array(sizes.buffer)),
@@ -215,8 +215,8 @@ async function compress(config, read, frames, onProgress, signal) {
       signal?.throwIfAborted()
       if (error) throw error
       const frame = new AudioData({
-        data: read(at, n, Math.min(n, frames - at)),
-        format: 'f32-planar', numberOfChannels: 2, numberOfFrames: n, sampleRate,
+        data: read(at, n, Math.min(n, frames - at)).subarray(0, n * config.numberOfChannels),
+        format: 'f32-planar', numberOfChannels: config.numberOfChannels, numberOfFrames: n, sampleRate,
         timestamp: Math.round((at * 1e6) / sampleRate),
       })
       try {
@@ -270,7 +270,7 @@ async function aacDelay(config, signal) {
     error(problem) { error = problem },
   })
   try {
-    decoder.configure({ codec: config.codec, sampleRate: config.sampleRate, numberOfChannels: 2, description })
+    decoder.configure({ codec: config.codec, sampleRate: config.sampleRate, numberOfChannels: config.numberOfChannels, description })
     for (const [i, data] of packets.entries()) {
       signal?.throwIfAborted()
       const timestamp = Math.round((i * 1024 * 1e6) / config.sampleRate)
@@ -315,7 +315,8 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '', 
   const opus = format === 'opus'
   const codec = opus ? { codec: 'opus', opus: { format: 'opus', frameDuration: 20000 } }
     : { codec: 'mp4a.40.2', aac: { format: 'aac' } }
-  const config = { ...codec, sampleRate: 48000, numberOfChannels: 2, bitrate }
+  const channels = mix.mono ? 1 : 2
+  const config = { ...codec, sampleRate: 48000, numberOfChannels: channels, bitrate }
   if (!opus && rate === 44100 && (await AudioEncoder.isConfigSupported({ ...config, sampleRate: rate })).supported) {
     config.sampleRate = rate
   }
@@ -332,8 +333,8 @@ export async function encode(mix, rate, { format, bitrate = 128000, title = '', 
     throw Error('The Opus encoder did not declare its delay')
   }
   const result = opus
-    ? await ogg(packets, frames, description[10] + 256 * description[11], tags, signal)
-    : await m4a(packets, frames, delay, sampleRate, bitrate, description, tags, signal)
+    ? await ogg(packets, frames, description[10] + 256 * description[11], tags, signal, channels)
+    : await m4a(packets, frames, delay, sampleRate, bitrate, description, tags, signal, channels)
   signal?.throwIfAborted()
   onProgress(1)
   signal?.throwIfAborted()

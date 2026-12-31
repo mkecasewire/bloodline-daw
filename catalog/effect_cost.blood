@@ -8,7 +8,9 @@ pub fn effect_cost(kind: u32) -> u32 {
         ROOM => 93
         SATURATOR => 83
         SPECTRAL => 80
+        SOFTEN => 78
         AMP => 65
+        LIVE_TUNE => 50
         VOCODER => 44
         DRUM_BUS => 29
         SURROUND_WIDTH => 28

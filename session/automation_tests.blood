@@ -226,11 +226,11 @@ test "the history counts points" {
     let s = fixture()
     let long = [Point { beat: i.to_f64() / 2.0, value: 1.0 } for i in 0..MAX_POINTS]
     assert s.set_lane_points(GAIN, long)
-    // Every step weighs an eighth of 100,000, and 200,000 are kept.
+    // Delta undo stores only the changed gain, not the 100,000 unchanged points, so all 35 steps fit.
     for i in 0..30u64 { assert s.set_track_gain(1, i.to_f64() / 100.0) }
     let steps: u64 = 0
     while s.undo() { steps += 1 }
-    assert steps == 16
+    assert steps == 35
 }
 
 test "copies have automation of their own, and it goes with its device or send" {
@@ -427,4 +427,25 @@ test "all lanes of a track move together and are cut at the ends of the timeline
     assert s.undo() && s.undo() && s.undo() && points_of(s, GAIN) == curve([(1.0, 1.0), (5.0, 0.0)])
     let before = s.save()
     assert !s.shift_lanes(1, MAX_BEATS) && !s.shift_lanes(1, 0.0 / 0.0) && !s.shift_lanes(99, 1.0) && !s.shift_lanes(0, 1.0) && s.save() == before
+}
+
+test "head, without_range, and ripple_points handle dense bent lanes and boundaries" {
+    let xs = [Point { beat: i.to_f64() * 0.5, value: if i % 2 == 0 { 0.25 } else { 0.75 }, bend: if i % 3 == 0 { 0.4 } else { -0.3 } } for i in 0..10000u64]
+    let h0 = head(xs, 0.0)
+    assert h0.is_empty()
+    let h = head(xs, 2500.25)
+    assert h.len() == 5002 && h[5000].beat == 2500.0 && h[5001].beat == 2500.25
+    assert std.f64.abs(h[5001].value - arriving(xs, 2500.25)) < 0.000001
+    let untouched = without_range(xs, 6000.0, 7000.0)
+    assert untouched.len() == xs.len()
+    let all_gone = without_range(xs, 0.0, 5000.0)
+    assert all_gone.is_empty()
+    let cut = without_range(xs, 1000.0, 2000.0)
+    assert cut.len() < xs.len() && cut[0].beat == 0.0 && cut[cut.len() - 1].beat == 4999.5
+    let ins = ripple_points(.Insert, xs, 1000.0, 1004.0)
+    assert ins[0].beat == 0.0 && ins[ins.len() - 1].beat == 5003.5
+    let rem = ripple_points(.Remove, xs, 1000.0, 1004.0)
+    assert rem[0].beat == 0.0 && rem[rem.len() - 1].beat == 4995.5
+    let rep = ripple_points(.Repeat, xs, 1000.0, 1004.0)
+    assert rep[0].beat == 0.0 && rep[rep.len() - 1].beat == 5003.5 && rep.len() > xs.len()
 }

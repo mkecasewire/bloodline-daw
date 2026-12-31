@@ -1,6 +1,7 @@
 // Matching a mix to a goal or a song file: measuring the file in pieces (never stored),
 // running the mix match in `match-worker.js`, and playing before/after at equal loudness.
 import { needsConversion } from './audio.js'
+import { createReferences } from './references.js'
 import { longest } from './master.js'
 import { chunks, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
 
@@ -160,7 +161,7 @@ function createComparison(context, { before, after, report, rate }) {
  * Connects the "Match a song" panel to the host.
  * `send(state, values, text)` calls `app_match`.
  */
-export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report }) {
+export function createMatch({ context, sample, readPlan, send, position, pickFile, decodeAudio, report, monitor, references }) {
   let job = null
   let result = null
   let comparison = null
@@ -184,19 +185,25 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
     result = null
   }
 
+  async function measure({ channels, rate }) {
+    return measureReference(instantiate(await loadReference()), rate, channels[0], channels[1])
+  }
+
+  function useReference(name, profile) {
+    referenceProfile = profile
+    referenceName = name
+    send(4, [], name)
+  }
+
+  const library = createReferences({
+    pickFile, decode: decodeAudio, measure, monitor, position, show: references, match: useReference,
+  })
+
   async function chooseReference() {
     const file = await pickFile()
     if (!file) return
     try {
-      const bytes = await file.arrayBuffer()
-      const decoded = await decodeAudio(bytes, file.name)
-      const left = decoded.channels[0]
-      const right = decoded.channels[1] ?? left
-      const refExports = instantiate(await loadReference())
-      const profile = measureReference(refExports, decoded.rate, left, right)
-      referenceProfile = profile
-      referenceName = file.name
-      send(4, [], referenceName)
+      useReference(file.name, await measure(await decodeAudio(file)))
     } catch (error) {
       referenceProfile = null
       referenceName = ''
@@ -237,6 +244,8 @@ export function createMatch({ context, sample, readPlan, send, position, pickFil
   }
 
   return {
+    references: library.perform,
+    resetReferences: library.reset,
     /** Requests 165 to 167 of the app. */
     perform(effect, argument) {
       if (effect === 165) return start(Math.floor(argument / 1000), argument % 1000)

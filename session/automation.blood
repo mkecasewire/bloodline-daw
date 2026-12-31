@@ -384,7 +384,7 @@ pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back
     // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
     let recorded = s.wrote == 0
     s.wrote = if joins || recorded { pass } else { 0 }
-    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    if joins && recorded { merge_last_undo(mut s) }
     done
 }
 
@@ -509,10 +509,23 @@ priv fn between(xs: [Point], k: u64, beat: f64) -> f64 {
     a.towards(xs[k], beat)
 }
 
+// The first point at or later than a beat.
+priv fn first_at_or_after(xs: [Point], beat: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].beat < beat { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
 // The curve up to a beat, ending with a point there. Nothing lies before beat 0.
 priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() || beat <= 0.0 { return [] }
-    let out = [x for x in xs if x.beat < beat]
+    let n = first_at_or_after(xs, beat)
+    let out = Vec.with_capacity<Point>(n + 1)
+    for x in xs[0..n] { out.push(x) }
     if !out.is_empty() { out[out.len() - 1].bend = cut_bends(xs, beat).0 }
     out.push(Point { beat, value: arriving(xs, beat) })
     out
@@ -521,8 +534,10 @@ priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
 // The curve from a beat on, beginning with a point there.
 priv fn tail(xs: [Point], beat: f64) -> Vec<Point> {
     if xs.is_empty() { return [] }
-    let out = [Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 }]
-    for x in xs[first_after(xs, beat)..] { out.push(x) }
+    let k = first_after(xs, beat)
+    let out = Vec.with_capacity<Point>(xs.len() - k + 1)
+    out.push(Point { beat, value: leaving(xs, beat), bend: cut_bends(xs, beat).1 })
+    for x in xs[k..] { out.push(x) }
     out
 }
 
@@ -533,7 +548,9 @@ priv fn later(xs: [Point], by: f64) -> Vec<Point> { [Point { beat: x.beat + by, 
 // Puts parts of a curve one after the other. A part that begins as the one before it ends adds no point for that, but its
 // bend counts.
 priv fn joined(parts: [Vec<Point>]) -> Vec<Point> {
-    let out: Vec<Point> = []
+    let total: u64 = 0
+    for part in parts { total += part.len() }
+    let out = Vec.with_capacity<Point>(total)
     for part in parts {
         for x in part {
             let n = out.len()
@@ -549,8 +566,11 @@ priv fn splice(xs: [Point], from: f64, to: f64, move inner: Vec<Point>) -> Vec<P
 }
 
 priv fn without_range(xs: [Point], from: f64, to: f64) -> Vec<Point> {
-    if !xs.any({ x => within(x.beat, from, to) }) { return xs.to_vec() }
-    if xs.all({ x => within(x.beat, from, to) }) { return [] }
+    if xs.is_empty() { return [] }
+    let lo = first_at_or_after(xs, from)
+    let hi = first_after(xs, to)
+    if lo >= hi { return xs.to_vec() }
+    if lo == 0 && hi == xs.len() { return [] }
     splice(xs, from, to, [])
 }
 

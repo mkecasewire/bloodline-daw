@@ -608,13 +608,16 @@ test('while a cell plays the main track goes through its plugins outside, and th
   }
   const asked = []
   let answers = true
+  let compared = 0
   const port = { postMessage: (message) => asked.push(message), close: () => (port.closed = true) }
   const heard = []
   const run = (blocks) => {
     for (let i = 0; i < blocks; i++) {
       heard.push(...p.render(1)[0])
-      for (const { serial, data } of asked.splice(0)) {
+      for (const { serial, data, sides } of asked.splice(0)) {
         const sound = new Float32Array(data, 48)
+        // Track 2 is silent. Before the gain plugin the bus and track 1 are identical.
+        if (compared++ > 2) assert.deepEqual(new Float32Array(sides[0]), sound)
         for (const [k, x] of sound.entries()) sound[k] = x * 2
         if (answers) port.onmessage({ data: { serial, data } })
       }
@@ -622,7 +625,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
   }
   p.send({ type: 'play', at: 0, seq: 1 })
   run(20)
-  p.send({ type: 'openBus', device: 50, lead: LEAD, port, bpm: 120, beatsPerBar: 4, moves: [[]] })
+  p.send({ type: 'openBus', device: 50, lead: LEAD, port, bpm: 120, beatsPerBar: 4, moves: [[]], sources: [{ track: 1 }] })
   run(20)
   assert.equal(posted.findLast(({ type }) => type === 'state').mixing, false)
   p.send({ type: 'launch', seq: 1, action: 0, id: 20, expected: 0, grid: 0, at: 0 })
@@ -630,6 +633,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
   assert.equal(posted.find(({ type }) => type === 'launch').code, 0)
   assert.equal(posted.findLast(({ type }) => type === 'state').mixing, true)
   for (let i = LATE; i < heard.length; i++) assert.ok(Math.abs(heard[i] - 2 * wave[i - LATE]) < 1e-3, `${i}`)
+  assert.ok(compared > 10)
   // The plugin goes away in the middle: its share of the sound fades, and the song goes on in time.
   answers = false
   run(20)
@@ -720,4 +724,51 @@ test('engine load travels with ordinary reports only while the load panel is ope
     p.render(15)
     assert.ok(!('load' in posted.at(-1)))
   })
+})
+
+test('a live side input follows launcher starts, stops and a deleted source in the same block', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: withCell() })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  let last
+  const port = {
+    postMessage({ serial, data, sides }) {
+      last = new Float32Array(sides[1])
+      this.onmessage({ data: { serial, data } })
+    },
+    close() {},
+  }
+  p.send({ type: 'played', id: 2, track: 2, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [], lanes: [[], []], sources: [null, { track: 1, before: true }] })
+  p.send({ type: 'live', track: 2, pitch: 60, velocity: 1, on: true })
+  for (const [action, id] of [[0, 20], [5, 0], [0, 20]]) {
+    p.send({ type: 'launch', seq: 1, action, id, expected: 0, grid: 0, at: 0 })
+    const [left] = p.render(10)
+    assert.deepEqual(last.slice(0, BLOCK), left)
+    assert.ok(last[100] > 0.2)
+  }
+  const changed = PLAN.slice()
+  changed[20] = 2
+  p.send({ type: 'plan', words: changed })
+  p.render(10)
+  assert.ok(last.every((sample) => sample === 0))
+})
+
+test('the reference replaces only the speakers, leaving Main and its recording bit for bit unchanged', () => {
+  const p = loaded()
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const settings = { channels: [new Float32Array(RATE).fill(-0.25)], lufs: -18, band: 0, delay: 0, hearing: true }
+  p.send({ type: 'reference', settings })
+  const stereo = () => [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+  const speakers = stereo()
+  const recorded = stereo()
+  for (let i = 0; i < 20; i++) p.made.process([[]], [speakers, recorded])
+  assert.ok(speakers.every(side => side.every(value => value === -0.25)))
+  const dry = new Float32Array(BLOCK).fill(0.5)
+  assert.deepEqual(recorded, [dry, dry])
+  assert.deepEqual([p.made.engine.left, p.made.engine.right], [dry, dry])
+  p.send({ type: 'reference', settings: null })
+  p.made.process([[]], [speakers, recorded])
+  assert.deepEqual(speakers, recorded)
 })

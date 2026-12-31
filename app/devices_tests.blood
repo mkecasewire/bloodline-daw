@@ -143,8 +143,13 @@ test "Room offers the calculated responses and a project recording in one undo s
     let r = effects_rig()
     add_named(mut r, "Room")
     let id = edited(r)
-    for (name, value) in [("Wide Slaps", 1.0f64), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
+    for (name, value) in [("Glass Atrium", 23.0f64), ("Wide Slaps", 1.0), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
         r.press_button("Response")
+        if value == 23.0 {
+            let first = r.control("Paper Baffle")
+            let last = r.control(name)
+            assert last.0 > first.0 && last.1 - first.1 <= 11.0 * ITEM_H
+        }
         r.press_button(name)
         assert r.m.song.device(id) is .Some(x) && x.params[catalog.ROOM_SOURCE.to_u64()] == value
     }

@@ -579,6 +579,19 @@ async function measure(dist, file, only, busy) {
     // Automation: first audio track in largeSong has volume & pan lanes (32 points each).
     await smooth('Dragging a clip with automation', 60, move, pick, drop(60))
 
+    if (wanted('dense')) {
+      // Open automation lanes on the selected tracks and measure scroll, zoom, and drag inside a lane.
+      await page.press('a')
+      await settle()
+      await smooth('Scrolling with automation lanes open', 60, `(i) => point('wheel', 900, 500, { deltaX: i < 30 ? 60 : -60 })`)
+      await smooth('Zooming with automation lanes open', 60, `(i) => point('wheel', 900, 500, { deltaY: i < 30 ? 60 : -60, ctrlKey: true })`)
+      await smooth('Range-selecting in an automation lane', 40,
+        `(i) => point('pointermove', 700 + i * 6, 260)`,
+        `point('pointermove', 700, 260); point('pointerdown', 700, 260, { shiftKey: true })`,
+        `point('pointerup', 940, 260, { shiftKey: true })`)
+      await page.press('a')
+    }
+
     if (wanted('undo')) {
       await settle()
       const before = await revision()
