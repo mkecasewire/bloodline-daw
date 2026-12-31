@@ -525,8 +525,9 @@ test('gaps stay silent and in place, and are reported without flooding the user'
     render(BLOCK * 10)
     render(BLOCK * gap, () => [])
   }
-  const { channels } = await recorder.stop()
+  const { channels, gaps } = await recorder.stop()
   assert.equal(channels[0].length, BLOCK * 786)
+  assert.deepEqual(gaps, [[10, 6], [26, 375], [411, 375]].map(([at, frames]) => ({ at: BLOCK * at, frames: BLOCK * frames })))
   assertSame(channels[0].subarray(BLOCK * 401, BLOCK * 411), signal(BLOCK * 401, BLOCK * 10))
   const place = 'at the start of the recording. What follows is in time.'
   assert.deepEqual(problems, [

@@ -23,3 +23,10 @@ test('damaged settings give no views', () => {
   const settings = { get: () => 'broken', set() {} }
   assert.deepEqual(openTrackViews(settings).of(1), [])
 })
+
+test('the folded tracks of a song are kept beside its views', () => {
+  const values = {}
+  const settings = { get: (key) => values[key], set: (key, value) => (values[key] = value) }
+  openTrackViews(settings, 'foldedTracks').keep(3, [2, 5])
+  assert.deepEqual([openTrackViews(settings, 'foldedTracks').of(3), openTrackViews(settings).of(3)], [[2, 5], []])
+})
