@@ -504,8 +504,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Mix
 
-- **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
-  can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
 - **Keep a room for each sound output.** What was measured of your room is off when you plug in headphones, and on again at the speakers.
   Name several rooms, and hear previews, the album and the set list evened out too. [Check your room…](app) Read more in
   [Measure, check and compare a mix](check-mix.md).
@@ -688,6 +686,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Launch loops and play on stage
 
+- **Stop a set and go on with it.** In the launcher, **Space** now keeps the cells that ran: press it again and they start together. **Capture**
+  can begin while cells play, and also writes the notes you play and the tempos of rows. Read more in [Launching loops](launcher.md).
 - **Loop yourself with one pedal.** Add **Looper** under **More**: press, play, press, and it goes round. Add more on top, take the
   last layer away, and keep the loop as a clip. See [Mixing](mixing.md).
 - **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill,
