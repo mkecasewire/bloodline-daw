@@ -82,8 +82,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
             m.song.begin()
             if m.song.add_track("Synth") is .Some(id) && m.song.set_instrument(id, catalog.SYNTH).is_some() {
                 m.song.commit()
-                // An undone track may have had the same id.
-                m.heights.remove(id)
+                m.row_added(id)
                 choose_track(mut m, id)
             } else {
                 m.song.cancel()
@@ -272,6 +271,7 @@ pub fn app_live_midi(handle: u64, names: [u8]) -> bool {
     let new_names = [n.clone() for n in text.split("\n") if !n.is_empty()]
     if new_names.len() < old_count { s.model.release_all_step_notes() }
     s.model.live_play.names = new_names
+    s.model.wake_frozen()
     s.model.stale = true
     true
 }

@@ -35,7 +35,7 @@ the mixer, or draw them in a lane. See [Automation](automation.md).
 Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
 Dragging a volume, pan, send or header moves all of them together, keeping their distances even if one hits an end.
 A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
-Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input. Choose
+Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input, and no others. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
 ## Place the tracks in a room
@@ -59,7 +59,7 @@ Each drag is one step for undo. **Space** and **Ctrl+Z** work while the room is 
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
   the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
-  A narrow strip has no **R** button.
+  A narrow strip has no **R** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
 - Click the triangle of a group to hide its tracks, here and in the arrangement.
 - **Show** chooses what the strips show: **Effects**, **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
   room to the faders, and still sounds. These choices last until you close the page.
@@ -979,6 +979,27 @@ headphones or good speakers. Click the button again to hear the mix itself.
 
 While you listen to anything but the mix, a red sign stays at the bottom until you click it. Exports and recordings always
 have the whole mix, and another song starts in stereo.
+
+## Hear past the faults of your room
+
+In most rooms some bass notes boom and others vanish. If the bass booms at your desk, you turn it down, and the song is thin everywhere
+else. A microphone can find the notes that boom.
+
+1. Stop the song, turn off **Hear yourself** and choose **Check your room…** in **Meters**, or search for it with **Ctrl+K**.
+2. Hold a microphone where your head is when you mix. Set the speakers as loud as you usually do. Click **Start** and allow the microphone.
+3. A rising tone comes from the left speaker, then from the right, at first very softly. Keep still. Then move the microphone a little to
+   the left, and to the right, as the panel says. **Stop** or **Close** ends the tone at once.
+4. The curve shows the sound below 500 Hz, and a line says what is wrong, such as "At 63 Hz it is 9 dB too loud here".
+
+Tick **Even it out while listening** to turn those peaks down. From then on a button at the bottom says **Room evened out**. Click it to
+hear the room as it is. Turn it off when you put on headphones, and measure again when you move the speakers or your chair.
+
+- Only what you hear changes. Exports, recordings, frozen tracks and meters stay as they are, and nothing leaves your computer.
+- Up to six bands for each speaker turn peaks down. Notes that vanish stay as they are, because turning them up helps little: move your
+  chair or the speakers instead. Above 500 Hz nothing changes.
+- A cheap microphone is good enough below 500 Hz. Bluetooth headsets and microphones that remove noise are not.
+- This does not replace a treated room. It helps most at the place where you measured.
+- It works on the song. Previews of files and sounds, the album and the set list play without it.
 
 ## Find clashes
 

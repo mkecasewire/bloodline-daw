@@ -333,3 +333,14 @@ test "live tuning: ten seconds of full noise at both ends of every setting stay 
         assert peak(l) < 2.0 && peak(r) < 2.0
     }
 }
+
+test "live tuning keeps nothing from a sound that ended that makes the processor slow" {
+    let u = new_live_tune(48_000.0)
+    let l = noise(16_000, 0.5, 1)
+    for i in 4800..16_000u64 { l[i] = 0.0 }
+    let r = l.clone()
+    for from in 0..16u64 {
+        live_tune_process(mut u, mut l[1000 * from..1000 * from + 1000], mut r[1000 * from..1000 * from + 1000])
+        for x in u.slow { assert x == 0.0 || x.abs() >= 1.0e-12 }
+    }
+}

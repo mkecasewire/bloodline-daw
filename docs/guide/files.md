@@ -199,7 +199,8 @@ the fewest semitones and keep their length. A major loop in a minor song goes to
 - A moved clip says so below the tracks, such as **+2, was D minor**. **Go back** gives it its own key again.
 - The button beside **Loops at … in** below the player has two switches. **Fit my files to the song** turns all this off, and **Best
   fitting files first** sorts each folder: the same key, its relative, the neighbours, then the others.
-- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key.
+- Files that you drop on the tracks or take from **Project audio** follow as well, if their name has a key. If that key
+  has a question mark, the clip stays as it is and shows the key. Click **Fit key** beside it to move the clip.
 - When you change the key of the song, **Move the loops too…** in the same window takes them along.
 
 ## Import MIDI

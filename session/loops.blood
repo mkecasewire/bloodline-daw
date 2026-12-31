@@ -155,7 +155,7 @@ pub fn Session.loop_input(s: Session, of: LoopOf, dry: bool, mut out: [f64]) -> 
             one
         }
     }
-    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, [], mut out)
 }
 
 // Has the tracks that the effects of a track follow play along unheard, for as long as the loop lasts.
