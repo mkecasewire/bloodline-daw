@@ -144,6 +144,8 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Rhythm** plays the chords you hold in a rhythm, with one of its own for the bass if you like. See
+  [Writing notes](notes.md).
 - **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
   [Writing notes](notes.md).

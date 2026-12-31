@@ -117,6 +117,8 @@ pub struct Effect {
     priv still: bool = false
     priv at: f64 = std.f64.NAN
     priv touch: Touch
+    /// The lowest key while it has a rhythm of its own, or `NO_KEY`.
+    priv low: u32 = NO_KEY
 }
 
 /// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
@@ -253,6 +255,7 @@ pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) ->
     if time.playing { e.grid = e.clock - time.beat }
     // Where the next step is depends on the settings here, not on those before the jump.
     if jumped && e.keeps_keys() { e.refresh(e.clock) }
+    if jumped && e.kind == .Rhythm { e.rhythm_again() }
     e.drop_released_keys(0)
     e.time_held()
 
@@ -308,6 +311,11 @@ priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
             next = e.pass_keys(input, next)
         } else if key_at == now {
             if e.kind == .Human { next = e.touch_keys(input, next); continue }
+            if e.kind == .Rhythm {
+                next = e.rhythm_keys(input, next)
+                step = e.first_step(now)
+                continue
+            }
             let x = input[next]
             next += 1
             if x.on {
@@ -404,7 +412,7 @@ priv fn Effect.press(mut e: Effect, x: Event) {
     let v = Voice { key: x.pitch, pitch: x.pitch, velocity: x.velocity, start }
     let pitch = x.pitch.to_i64()
     match e.kind {
-        .Arpeggiator | .Pass | .Human | .Pattern => {}
+        .Arpeggiator | .Pass | .Human | .Pattern | .Rhythm => {}
         .Chord => e.press_chord(v, x.frame)
         .Scale => {
             if e.scaled(pitch) is .Some(to) && to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
@@ -541,6 +549,7 @@ priv fn Effect.hold_key(mut e: Effect, x: Event) {
 
 priv fn Effect.forget_keys(mut e: Effect) {
     e.keys.clear()
+    e.low = NO_KEY
     for d in mut e.down { d = false }
 }
 
@@ -573,6 +582,7 @@ priv fn Effect.groove(e: Effect) -> f64 {
 
 priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
     if e.kind == .Pattern { return e.pattern_time(step) }
+    if e.kind == .Rhythm { return e.rhythm_time(step) }
     let odd = step - 2.0 * std.f64.floor(step / 2.0)
     let beat = (step + odd * e.value(ARP_SWING)) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
     let unit = e.groove()
@@ -586,6 +596,7 @@ priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
 // The first step at or after a frame.
 priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
     if e.kind == .Pattern { return e.first_pattern_step(frame) }
+    if e.kind == .Rhythm { return e.first_rhythm_step(frame) }
     if e.kind != .Arpeggiator { return 0.0 }
     let from = e.clock + frame.to_f64() * e.speed - ROUNDING
     // The groove makes a step up to a third of its note later.
@@ -596,6 +607,7 @@ priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
 
 priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
     if e.kind == .Pattern { e.play_pattern(step, frame); return }
+    if e.kind == .Rhythm { e.play_rhythm(step, frame); return }
     let start = e.step_time(step)
     e.end_all(frame)
     if !e.courses.is_empty() {
