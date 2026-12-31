@@ -49,7 +49,8 @@ priv struct Clipper {
     link: Glide
     delta: Glide
     mix: Glide
-    oversample_8x: bool = false
+    /// 0 for 4x and 1 for 8x. In between both run, so that a change does not click.
+    oversample: Glide
     true_peak: bool = false
     /// Stage 1 (1x <-> 2x) halfband polyphase rings (lanes 0 = left, 1 = right).
     up1: [simd<f64, 2>; 16]
@@ -65,8 +66,8 @@ priv struct Clipper {
     dn3_even: [simd<f64, 2>; 8]
     dn3_odd: [simd<f64, 2>; 4]
     align4: simd<f64, 2>
-    /// 2-frame alignment delay at 1x for the 4x path so both 4x and 8x have 21-frame latency.
-    pad4: [simd<f64, 2>; 2]
+    /// 2-frame alignment delay at 4x for the 4x path so both 4x and 8x have 21-frame latency.
+    pad4: [simd<f64, 2>; 8]
     /// 12-tap history ring for the 4-phase true-peak detector (oldest at `tp_pos`).
     tp_l: [f64; 12]
     tp_r: [f64; 12]
@@ -102,6 +103,7 @@ priv fn new_clipper(rate: f64) -> Clipper {
         drive: unit
         link: unit
         delta: Glide {}
+        oversample: Glide {}
         mix: unit
         up1: [zero; 16]
         dn1_even: [zero; 16]
@@ -114,7 +116,7 @@ priv fn new_clipper(rate: f64) -> Clipper {
         dn3_even: [zero; 8]
         dn3_odd: [zero; 4]
         align4: zero
-        pad4: [zero; 2]
+        pad4: [zero; 8]
         tp_l: [0.0; 12]
         tp_r: [0.0; 12]
         tp_gains: [1.0; 6]
@@ -134,7 +136,7 @@ priv fn clipper_set(mut u: Clipper, index: u64, value: f64, snap: bool) {
         0 => exp_glide_to(mut u.ceiling, db_to_gain(std.num.clamp(value, -24.0, 0.0)), n)
         1 => glide_to(mut u.knee, std.num.clamp(value, 0.0, 100.0) / 100.0, n)
         2 => exp_glide_to(mut u.drive, db_to_gain(std.num.clamp(value, 0.0, 24.0)), n)
-        3 => { u.oversample_8x = value >= 0.5 }
+        3 => glide_to(mut u.oversample, value, n)
         4 => { u.true_peak = value >= 0.5 }
         5 => glide_to(mut u.link, std.num.clamp(value, 0.0, 1.0), n)
         6 => glide_to(mut u.delta, std.num.clamp(value, 0.0, 1.0), n)
@@ -150,6 +152,7 @@ priv fn clipper_reset(mut u: Clipper) {
     glide_to(mut u.link, u.link.target, 0)
     glide_to(mut u.delta, u.delta.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.oversample, u.oversample.target, 0)
 
     let zero = std.simd.f64x2.splat(0.0)
     for i in 0..16u64 {
@@ -169,8 +172,7 @@ priv fn clipper_reset(mut u: Clipper) {
     }
     u.align2 = zero
     u.align4 = zero
-    u.pad4[0] = zero
-    u.pad4[1] = zero
+    for i in 0..8u64 { u.pad4[i] = zero }
     for i in 0..12u64 {
         u.tp_l[i] = 0.0
         u.tp_r[i] = 0.0
@@ -306,7 +308,7 @@ priv fn clip_stage2(
     k: f64,
     link_w: f64,
     drive: f64,
-    use_8x: bool,
+    fine: f64,
 ) -> simd<f64, 2> {
     u.up2[w2] = sample_2x
     let acc_up = std.simd.f64x2.splat(0.0)
@@ -319,15 +321,22 @@ priv fn clip_stage2(
 
     let v4_0 = u4_0
     let v4_1 = u4_1
-    if use_8x {
+    if fine < 1.0 {
+        // `base_w3` counts the frames at 4x, of which two frames of the song are eight.
+        v4_0 = u.pad4[base_w3]
+        v4_1 = u.pad4[base_w3 + 1]
+        u.pad4[base_w3] = clip_pair(mut u, u4_0, c, k, link_w, drive)
+        u.pad4[base_w3 + 1] = clip_pair(mut u, u4_1, c, k, link_w, drive)
+    }
+    if fine > 0.0 {
         let y4_0 = clip_stage3(mut u, u4_0, base_w3 & 7, base_w3o & 3, c, k, link_w, drive)
         let y4_1 = clip_stage3(mut u, u4_1, (base_w3 + 1) & 7, (base_w3o + 1) & 3, c, k, link_w, drive)
-        v4_0 = u.align4
-        v4_1 = y4_0
+        // The first frames of the one that comes in have not filled its filters yet, and are hardly heard.
+        let share = std.simd.f64x2.splat(fine * fine * (3.0 - 2.0 * fine))
+        let rest = std.simd.f64x2.splat(1.0) - share
+        v4_0 = if fine < 1.0 { v4_0 * rest + u.align4 * share } else { u.align4 }
+        v4_1 = if fine < 1.0 { v4_1 * rest + y4_0 * share } else { y4_0 }
         u.align4 = y4_1
-    } else {
-        v4_0 = clip_pair(mut u, u4_0, c, k, link_w, drive)
-        v4_1 = clip_pair(mut u, u4_1, c, k, link_w, drive)
     }
 
     let delayed_odd = u.dn2_odd[w2o]
@@ -365,7 +374,6 @@ priv fn clip_tp_peak(buf: [f64; 12], oldest: u64) -> f64 {
 @budget(max_heap_allocs: 0)
 priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
     let half = std.simd.f64x2.splat(0.5)
-    let use_8x = u.oversample_8x
     let use_tp = u.true_peak
 
     for i in 0..left.len() {
@@ -377,6 +385,7 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
         let knee = glide_next(mut u.knee)
         let drive = exp_glide_next(mut u.drive)
         let link_w = glide_next(mut u.link)
+        let fine = glide_next(mut u.oversample)
         let delta_w = glide_next(mut u.delta)
         let mix = glide_next(mut u.mix).to_f32()
 
@@ -413,8 +422,8 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
         let base_w2o = (u.frame & 3) * 2
         let base_w3 = (u.frame & 1) * 4
         let base_w3o = 0u64
-        let y2_0 = clip_stage2(mut u, u2_0, base_w2 & 7, base_w2o & 3, base_w3, base_w3o, ceil, knee, link_w, drive, use_8x)
-        let y2_1 = clip_stage2(mut u, u2_1, (base_w2 + 1) & 7, (base_w2o + 1) & 3, base_w3 + 2, base_w3o + 2, ceil, knee, link_w, drive, use_8x)
+        let y2_0 = clip_stage2(mut u, u2_0, base_w2 & 7, base_w2o & 3, base_w3, base_w3o, ceil, knee, link_w, drive, fine)
+        let y2_1 = clip_stage2(mut u, u2_1, (base_w2 + 1) & 7, (base_w2o + 1) & 3, base_w3 + 2, base_w3o + 2, ceil, knee, link_w, drive, fine)
 
         // 1-sample alignment delay at 2x (= 0.5 frame at 1x).
         let v2_0 = u.align2
@@ -432,16 +441,7 @@ priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
             acc_d1 = acc_d1 + tap * (u.dn1_even[(w1_idx + 16 - j) & 15] + u.dn1_even[(w1_idx + 1 + j) & 15])
         }
 
-        // Align 4x path (19 frames) to 8x path (21 frames) with a 2-frame delay.
-        let os_out = acc_d1
-        let pad_idx = u.frame & 1
-        let delayed4 = u.pad4[pad_idx]
-        u.pad4[pad_idx] = acc_d1
-        if !use_8x {
-            os_out = delayed4
-        }
-
-        let down = std.simd.f64x2.to_array(os_out)
+        let down = std.simd.f64x2.to_array(acc_d1)
         let in_l = settle_f64(down[0])
         let in_r = settle_f64(down[1])
 
