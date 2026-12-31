@@ -66,7 +66,22 @@ priv fn is_unpitched(m: Model, sample: u32, mode: u32) -> bool {
 // The recordings that stay on the ticked tracks.
 priv fn OtherKey.still(x: OtherKey) -> Vec<(u32, u32)> { [y for y in x.unpitched if !x.whole.contains(y.0)] }
 
-priv fn OtherKey.move_song(x: OtherKey, mut song: session.Session) -> bool { song.transpose_song(x.semitones, x.tracks, true, true, x.voices, x.still()) }
+// The preview is in a gesture already.
+priv fn OtherKey.move_song(x: OtherKey, mut song: session.Session) -> bool {
+    let alone = !song.in_gesture()
+    if alone { song.begin() }
+    let ok = song.transpose_song(x.semitones, x.tracks, true, true, x.voices, x.still()) && move_line_chords(mut song, x.semitones)
+    if alone { if ok { song.commit() } else { song.cancel() } }
+    ok
+}
+
+// The chords that somebody placed above the words are names, spelled as the new key has them.
+priv fn move_line_chords(mut song: session.Session, by: i32) -> bool {
+    let key = song.song_key()
+    let lines = [x.clone() for x in song.lyrics()]
+    for x in mut lines { for c in mut x.chords { c.name = chord_moved(c.name, by, key) } }
+    song.set_lyrics(lines)
+}
 
 priv fn estimate_stretch_secs(m: Model) -> f64 {
     if m.other_key.semitones == 0 { return 0.0 }
