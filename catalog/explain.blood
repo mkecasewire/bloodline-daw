@@ -53,11 +53,13 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         LIVE_TUNE => pick(LIVE_TUNE_TEXTS, if index < TUNE_NOTES { i } else { TUNE_NOTES.to_u64() })
         BUS_GLUE => pick(BUS_GLUE_TEXTS, i)
         MAKE_ROOM => pick(MAKE_ROOM_TEXTS, i)
+        PHASEFIT => pick(PHASE_FIT_TEXTS, i)
         LIVE_CLEAN => pick(LIVE_CLEAN_TEXTS, if index < CLEAN_NOISE { i } else { CLEAN_NOISE.to_u64() })
         DOUBLER => pick(DOUBLER_TEXTS, i)
         SOFTEN => pick(SOFTEN_TEXTS, i)
         AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
+        AMPCAP => pick(AMP_CAPTURE_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
@@ -162,6 +164,8 @@ pub fn search_words(kind: u32) -> str {
         AROUND => "3d headphones binaural behind surround space"
         TAPS => "delay repeats pattern rhythm echo tap"
         SPLIT => "parallel branches rack bands new york multi mid side"
+        PHASEFIT => "align polarity phase delay mic cable bass di"
+        AMPCAP => "nam model profile neural guitar bass amplifier"
         NOTE_ARPEGGIATOR => "arp broken chords pattern up down"
         NOTE_CHORD => "harmony triad one finger"
         NOTE_SCALE => "key wrong notes in tune"
@@ -1362,6 +1366,15 @@ priv const MAKE_ROOM_TEXTS: [str; 9] = [
     "How much of the carving is applied. At 0 % the sound passes untouched; start at 100 %.",
 ]
 
+priv const PHASE_FIT_TEXTS: [str; 6] = [
+    "Turns the wave upside down. Try it first when two recordings of one sound get thin together; keep what has more bass.",
+    "Makes this track a little later. Use it when the other microphone stood further away: about 2.9 ms for each metre.",
+    "Turns low and high notes by different amounts, without making any louder. Half turn suits most pairs; Full turn reaches further.",
+    "Half of the turn is reached at this frequency. Move it slowly while both tracks play and stop where the bass is fullest.",
+    "How narrow the range is in which a Full turn happens. Up changes only notes near Turn at; start at 0.7. Half turn ignores it.",
+    "How much of the fitted sound you hear. Leave it at 100 %: in between, the original and the fitted sound cancel each other.",
+]
+
 priv const LIVE_CLEAN_TEXTS: [str; 9] = [
     "On, it learns the background noise by itself while you play. Off, it takes away the noise stored in the bands below.",
     "How far down the noise is turned. Up makes pauses quieter, too high can make voices sound watery; start at 18 dB.",
@@ -1398,6 +1411,16 @@ priv const AROUND_TEXTS: [str; 10] = [
     "How long one round takes, in beats of the song. 8 beats are two bars; long rounds are easier to follow.",
     "How many rounds the sound makes in a second when it does not follow the song. 0.1 takes ten seconds for one.",
     "Only moves the sound between two speakers, with the same settings. Switch it on to check the mix without headphones.",
+    MIX_TEXT,
+]
+
+priv const AMP_CAPTURE_TEXTS: [str; 7] = [
+    "How loud the sound goes into the captured amp. Up drives it harder, down cleans it up; try steps of 6 dB.",
+    "Turns the bass after the amp up or down. Down keeps heavy chords tight; start near \u{2212}3 dB.",
+    "Turns the middle after the amp up or down. Up brings a solo forward, down makes room for a voice; start near 3 dB.",
+    "Turns the treble after the amp up or down. Down softens a harsh amp, up opens a dull one; start near 2 dB.",
+    "Closes the pauses: what comes in quieter than this is turned down, and with it the noise that the amp makes loud. At \u{2212}90 dB it does nothing.",
+    "How loud the amp is at the end. Set it so that the track is as loud as you need; it does not change the drive.",
     MIX_TEXT,
 ]
 

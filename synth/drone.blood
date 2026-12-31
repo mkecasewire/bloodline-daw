@@ -105,7 +105,7 @@ priv fn drone_aim(mut t: DroneVoice, n: Note, v: Values, rate: f64, scale: f64, 
     if wheel != 0.0 && w.depth > 0.0 {
         let pressure = 0.5 * w.pressed[0]
         let fraction = pressure / std.f64.min(1.0, pressure + w.depth)
-        pitch = 2.0 * w.bend + (w.offset - 2.0 * w.bend) * fraction
+        pitch = w.bent() + (w.offset - w.bent()) * fraction
     }
     let step = 440.0 * std.f64.exp2((n.place + pitch + n.finger.offset - 69.0) / 12.0) / rate
     let beating = 0.0022 * wander + 0.0015 * motion[0] + 0.038 * threat * threat

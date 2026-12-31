@@ -159,3 +159,21 @@ test "the search puts a kit on a track, with one step to undo" {
     r.key(CTRL, 122.0)
     assert r.m.song.project().tracks[0].instrument.is_none()
 }
+
+test "a kit that was still loading when the page closed gets the rest of its sounds, once" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    let _ = make_sounds(mut r, 3)
+    let device = machine(r).id
+    assert r.m.kits_coming() == [device]
+    let silent = silent_pads(machine(r))
+    let other = kit_rig()
+    assert other.m.load(r.m.song.save()) && other.m.kits_coming().is_empty()
+    // Numbers from a damaged note, and a track that is no drum machine.
+    assert other.m.finish_kits([0, 4294967295]) == 0
+    assert silent > 0 && other.m.finish_kits([device, device]) > 0 && other.m.finish_kits([device]) == 0
+    let steps = other.m.song.step_counts()
+    let _ = make_sounds(mut other, 99)
+    assert silent_pads(machine(other)) == 0 && other.m.kits_coming().is_empty() && other.m.song.step_counts() == steps
+    assert other.m.finish_kits([device]) == 0
+}

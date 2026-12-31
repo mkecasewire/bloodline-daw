@@ -116,10 +116,10 @@ test "every track can be reached, and recordings without a pitch stay until they
     other_key(mut r, .Open)
     other_key(mut r, .Step { by: 2 })
     r.redraw()
-    assert !r.m.other_key.tracks.contains(last) && r.controls("Unpitched stay").is_empty()
+    assert !r.m.other_key.tracks.contains(last) && r.controls("Move the unpitched sounds of Track 11").is_empty()
     other_key(mut r, .Turn { later: true })
     r.redraw()
-    assert !r.controls("Unpitched stay").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
+    assert !r.controls("Move the unpitched sounds of Track 11").is_empty() && r.m.song.clip(id) is .Some(c) && c.pitch == 0.0
     other_key(mut r, .ToggleTrack { id: last })
     assert r.m.song.clip(id) is .Some(c) && c.pitch == 2.0
 }

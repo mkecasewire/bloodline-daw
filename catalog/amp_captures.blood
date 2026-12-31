@@ -1,0 +1,49 @@
+/// Settings of the effect that plays captures of amps and pedals, and sounds to start from. All of them work with any capture.
+namespace catalog
+
+/// Level before the capture, in dB: more of it drives the amp harder.
+pub const AMPCAP_INPUT: u64 = 0
+/// The gain of the first of three bands of tone; the middle and the highs follow.
+pub const AMPCAP_LOW: u64 = 1
+/// What is quieter than this before the capture is turned down. `AMPCAP_GATE_OFF` leaves all.
+pub const AMPCAP_GATE: u64 = 4
+/// Level at the end, in dB.
+pub const AMPCAP_OUTPUT: u64 = 5
+/// How much of the sound goes through the capture.
+pub const AMPCAP_MIX: u64 = 6
+/// Number of parameters.
+pub const AMPCAP_PARAMS: u64 = 7
+/// The threshold that switches the gate off.
+pub const AMPCAP_GATE_OFF: f64 = -90.0
+
+/// How many frames late the effect is, with and without a capture and whatever the rate of that.
+pub fn amp_capture_delay(rate: f64) -> u64 { std.num.max(40, std.f64.ceil(40.0 * rate / 48_000.0).to_u64()) }
+
+priv fn amp_capture_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        AMPCAP_INPUT => .Some(knob("Input", "dB", -24.0, 24.0, 0.0))
+        1 => .Some(knob("Low", "dB", -12.0, 12.0, 0.0))
+        2 => .Some(knob("Middle", "dB", -12.0, 12.0, 0.0))
+        3 => .Some(knob("High", "dB", -12.0, 12.0, 0.0))
+        AMPCAP_GATE => .Some(knob("Gate below", "dB", AMPCAP_GATE_OFF, -20.0, AMPCAP_GATE_OFF))
+        AMPCAP_OUTPUT => .Some(knob("Output", "dB", -30.0, 20.0, 0.0))
+        AMPCAP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// Settings to begin with, in the order of the parameters.
+pub struct AmpCaptureSound {
+    pub name: str
+    pub values: [f64; 7]
+}
+
+/// Sounds to start from.
+pub const AMP_CAPTURE_SOUNDS: [AmpCaptureSound; 6] = [
+    AmpCaptureSound { name: "As captured", values: [0.0, 0.0, 0.0, 0.0, -90.0, 0.0, 100.0] }
+    AmpCaptureSound { name: "Rhythm guitar: tight and quiet between chords", values: [3.0, -4.0, 0.0, 1.5, -55.0, -2.0, 100.0] }
+    AmpCaptureSound { name: "Lead guitar: more drive and middle", values: [8.0, -2.0, 4.0, 0.0, -65.0, -3.0, 100.0] }
+    AmpCaptureSound { name: "Clean guitar: less drive, open highs", values: [-10.0, 0.0, -2.0, 3.0, -90.0, 6.0, 100.0] }
+    AmpCaptureSound { name: "Bass: amp under the direct sound", values: [2.0, 2.0, 1.0, -3.0, -70.0, -2.0, 50.0] }
+    AmpCaptureSound { name: "Voice or drums: a little dirt", values: [4.0, -3.0, 0.0, -2.0, -90.0, -4.0, 25.0] }
+]

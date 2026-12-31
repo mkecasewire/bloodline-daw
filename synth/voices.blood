@@ -244,7 +244,7 @@ priv fn ChoirVoice.wished(v: ChoirVoice, values: Values, n: Note) -> f64 {
 priv fn wheel_pitch_of(w: Wheels, to_vowel: f64) -> f64 {
     if to_vowel == 0.0 { return w.offset }
     let depth = std.f64.min(1.0, w.depth * (1.0 - std.f64.min(1.0, to_vowel.abs())) + PRESSED_VIBRATO * w.pressed[0])
-    2.0 * w.bend + 0.5 * depth * std.f64.sin(std.f64.TAU * w.phase)
+    w.bent() + 0.5 * depth * std.f64.sin(std.f64.TAU * w.phase)
 }
 
 /// Aims everything at the end of the tick that begins now.

@@ -156,7 +156,7 @@ priv fn build_abc(mut m: Model, a: AbcImport) {
     let key: Option<session.SongKey> = .None
     if t.key is .Some(k) { key = .Some(abc_key(k)) }
     let lines = [session.LyricLine { text: w.text.clone(), beat: w.beat } for w in t.words]
-    if m.place_sung(t.title, song, [], "", lines, key, a.chords, abc_losses(m, a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
+    if m.place_sung(t.title, song, [], "", lines, false, key, a.chords, abc_losses(m, a, t), a.x, a.y) && !a.chords.is_empty() { m.chords.shown = true }
 }
 
 priv fn abc_key(k: abc.Key) -> session.SongKey {
@@ -176,9 +176,9 @@ priv fn abc_losses(m: Model, a: AbcImport, t: abc.Tune) -> Vec<str> {
 }
 
 // Puts the words into the lyrics while the parts come in. Words of two songs in one list would have no order.
-priv fn place_lines(mut m: Model, lines: [session.LyricLine], at: f64, mut left_out: Vec<str>) {
+priv fn place_lines(mut m: Model, lines: [session.LyricLine], replace: bool, at: f64, mut left_out: Vec<str>) {
     if lines.is_empty() { return }
-    if !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
+    if !replace && !m.song.lyrics().is_empty() { left_out.push("the words, because the song has lyrics"); return }
     if m.song.set_lyrics([session.LyricLine { text: l.text.clone(), beat: if l.beat is .Some(b) { .Some(b + at) } else { .None } } for l in lines]) { m.lyrics.lane = true } else { left_out.push("words without room") }
 }
 
