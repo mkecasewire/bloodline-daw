@@ -79,7 +79,7 @@ priv const PADS_H: f64 = 29.0
 priv const HIT_LOUD_S: f64 = 0.05
 
 /// Whether the song holds a groove that is only being tried.
-pub fn Model.trying_groove(m: Model) -> bool { m.groove.open && m.menu is .Groove && m.song.in_gesture() }
+pub fn Model.trying_groove(m: Model) -> bool { m.groove.open && m.menu is .Groove && m.song.in_trial() }
 
 /// Whether the selection has something that a groove can move: notes, two pieces of recordings on one track, or one
 /// recording that follows the tempo.
@@ -143,7 +143,7 @@ priv fn Model.close_groove(mut m: Model) {
     m.groove.open = false
     let base = std.mem.replace(mut m.groove.base, Grooved {})
     if m.menu is .Groove { m.menu = .None }
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.groove.some { for (id, xs) in base.lists { m.choose_again(id, [x.was for x in xs if x.on], [x.now for x in xs if x.on]) } }
     m.groove.some = false
     m.groove.made = []
@@ -214,7 +214,7 @@ priv fn Model.open_groove(mut m: Model, ids: Vec<u32>) {
     m.groove.waiting = 0
     m.groove.open = true
     m.menu = .Groove
-    m.song.begin()
+    m.song.begin_trial()
     m.try_groove()
 }
 
@@ -440,7 +440,7 @@ priv fn Model.keep_groove(mut m: Model) {
         m.groove_audio(id, map)
         return
     }
-    m.song.commit()
+    m.song.keep_trial()
     let some = m.groove.counted()
     let made = std.mem.replace(mut m.groove.made, [])
     let base = std.mem.replace(mut m.groove.base, Grooved {})

@@ -72,7 +72,7 @@ priv const RING_PAGE: u64 = 10
 priv const RING_ROW: f64 = 24.0
 
 /// Whether the song holds a tuning that is only being tried.
-pub fn Model.trying_drums(m: Model) -> bool { m.tune_drums.trial && m.menu is .TuneDrums && m.song.in_gesture() }
+pub fn Model.trying_drums(m: Model) -> bool { m.tune_drums.trial && m.menu is .TuneDrums && m.song.in_trial() }
 
 /// Comes before every message, as `end_levels`. True if closing was all the message had to do.
 pub fn Model.end_drums(mut m: Model, msg: Msg) -> bool {
@@ -85,7 +85,7 @@ pub fn Model.end_drums(mut m: Model, msg: Msg) -> bool {
 pub fn Model.close_drums(mut m: Model) {
     if !m.tune_drums.trial { return }
     m.tune_drums.trial = false
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.menu is .TuneDrums { m.menu = .None }
     m.stale = true
 }
@@ -246,7 +246,7 @@ pub fn Model.ring_done(mut m: Model, problem: str) -> bool {
     m.plan_drums()
     if m.menu is .TuneDrums && m.song.song_key().is_some() {
         m.tune_drums.trial = true
-        m.song.begin()
+        m.song.begin_trial()
         m.try_drums()
     }
     true
@@ -337,7 +337,7 @@ priv fn Model.keep_drums(mut m: Model) {
     m.plan_drums()
     m.put_drums()
     let changed = m.song.revision() != before
-    m.song.commit()
+    m.song.keep_trial()
     m.tune_drums.trial = false
     m.menu = .None
     m.stale = true

@@ -49,7 +49,7 @@ priv const NO_ROOM_FOR_FILL: str = "There is too little room for a fill here. Ch
 priv const FILL_KEEPS: [str; 2] = ["Only the kick", "Only the hats"]
 
 /// Whether a fill is being tried in the song.
-pub fn Model.trying_fill(m: Model) -> bool { m.fills.heard.is_some() && m.menu is .DrumFill && m.song.in_gesture() }
+pub fn Model.trying_fill(m: Model) -> bool { m.fills.heard.is_some() && m.menu is .DrumFill && m.song.in_trial() }
 
 /// Takes a fill that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_fill(mut m: Model, msg: Msg) -> bool {
@@ -74,7 +74,7 @@ pub fn Model.end_fill_by_hand(mut m: Model, play: bool) -> bool {
 priv fn Model.quiet_fill(mut m: Model) {
     if m.fills.heard.is_none() { return }
     m.fills.heard = .None
-    if m.song.in_gesture() { m.song.cancel() }
+    if m.song.in_trial() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
 }
@@ -231,7 +231,7 @@ priv fn hear_fill(mut m: Model, c: session.Clip) {
     let places = fill_places(m, c)
     let made = filled(m, c, m.fills.idea)
     if made.is_empty() { m.notice = NO_ROOM_FOR_FILL; return }
-    m.song.begin()
+    m.song.begin_trial()
     if !m.song.set_notes_of(made) { m.song.cancel(); return }
     m.fills.heard = .Some(m.fills.idea)
     let p = places[0]
