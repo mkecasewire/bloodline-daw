@@ -122,6 +122,8 @@ fn Reader.bar_order(mut r: Reader, frames: [Frame]) -> Vec<u64> {
         if !out.is_empty() { return out }
     }
     if !play_section(frames, 0, frames.len, mut out) { r.lost.long = true }
+    // Only endings for later rounds: every bar plays once.
+    if out.is_empty() { out = [i for i in 0..frames.len] }
     out
 }
 

@@ -79,7 +79,7 @@ priv fn tempo_of(text: str, unit: u64) -> Option<f64> {
     for c in text.chars() { if c == '"' { quoted = !quoted; out.push(" ") } else if !quoted { out.push_char(c) } }
     let parts = out.split("=")
     if parts.len() > 2 { return .None }
-    let rate = std.num.parse_f64(parts[parts.len() - 1].trim()) catch { _ => return .None }
+    let rate = std.num.parse_f64(parts[parts.len() - 1].trim()) catch { std.Malformed => return .None }
     let beat = 0.0f64
     if parts.len() == 2 {
         for x in parts[0].split(" ") {
@@ -165,7 +165,7 @@ priv fn shift_of(text: str) -> Option<i32> {
     let by: Option<i32> = .None
     for (name, size) in [("transpose", 1i64), ("octave", 12)] {
         let .Some(x) = setting(text, name) else { continue }
-        let n = std.text.parse_i64(x) catch { _ => continue }
+        let n = std.text.parse_i64(x) catch { std.Malformed | std.Overflow => continue }
         if n.abs() * size <= 60 { by = .Some((by ?? 0) + (n * size).to_i32()) }
     }
     for w in text.split(" ") {

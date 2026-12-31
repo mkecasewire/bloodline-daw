@@ -113,17 +113,17 @@ fn Reader.field(mut r: Reader, line: str) fails { Refused } {
             .None => r.lost.odd += 1
         }
         'L' => match length_of(value) {
-            .Some(x) => if r.in_body { let v = r.voice()?; r.voices[v].unit = x } else { r.head.unit = x; r.head.fixed = true }
+            .Some(x) => if r.in_body { let v = r.voice(); r.voices[v].unit = x } else { r.head.unit = x; r.head.fixed = true }
             .None => r.lost.odd += 1
         }
-        'Q' => if r.in_body { let v = r.voice()?; r.set_pace(v, value) } else { r.pace_text = .Some(value) }
+        'Q' => if r.in_body { let v = r.voice(); r.set_pace(v, value) } else { r.pace_text = .Some(value) }
         'P' => if r.in_body {
-            let v = r.voice()?
+            let v = r.voice()
             let at = r.voices[v].bars.len() + if r.voices[v].is_fresh() { 0 } else { 1 }
             if r.sections.len() < 1000 && !value.is_empty() && !r.sections.any({ x => x.0 == value && x.1 == at }) { r.sections.push((short(value, 60), at)) }
         } else { r.order = short(value, 1000) }
         'V' => r.set_voice(value)?
-        'w' => if r.in_body { r.words(value)? }
+        'w' => if r.in_body { r.words(value) }
         'W' => r.add_below(value)
         's' => r.lost.symbols += 1
         'm' => r.lost.macros += 1
@@ -139,7 +139,7 @@ fn Reader.add_below(mut r: Reader, text: str) {
 }
 
 // The voice that music now goes to. It is made at the first note if the tune names none.
-fn Reader.voice(mut r: Reader) -> u64 fails { Refused } {
+fn Reader.voice(mut r: Reader) -> u64 {
     if r.voices.is_empty() { r.voices.push(Voice { id: "", ..r.head.clone() }) }
     r.now
 }
@@ -269,6 +269,7 @@ fn Voice.rest(mut v: Voice, ticks: u64) {
 }
 
 // The pitch of a note at a place, without its length. `.None` if there is none.
+@derive(Copy)
 priv struct Named { step: u64, octave: i32, sign: Option<i32>, end: u64 }
 
 priv fn note_at(line: str, from: u64) -> Option<Named> {
@@ -301,7 +302,7 @@ fn Reader.music(mut r: Reader, line: str) fails { Refused } {
     let i: u64 = 0
     // Several voices can share a line.
     while i < line.len() {
-        let v = r.voice()?
+        let v = r.voice()
         if r.voices[v].line != r.line_no { r.voices[v].line = r.line_no; r.voices[v].places.clear() }
         let c = line.byte(i)
         let next = at_byte(line, i + 1)
@@ -443,7 +444,7 @@ fn Reader.chord(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Refu
         if c == '-' && !notes.is_empty() { let last = notes.len() - 1; notes[last].2 = true; i += 1; continue }
         let .Some(n) = note_at(line, i) else { if !(c is ' ' | '.') { r.lost.unknown += 1 }; i += 1; continue }
         let (size, end) = length_at(line, n.end)
-        if notes.len() < 64 { notes.push((move n, size, false)) } else { r.lost.notes += 1 }
+        if notes.len() < 64 { notes.push((n, size, false)) } else { r.lost.notes += 1 }
         i = end
     }
     if notes.is_empty() { return std.num.min(i + 1, line.len()) }
@@ -533,8 +534,8 @@ fn Reader.ending(mut r: Reader, v: u64, line: str, from: u64) -> u64 fails { Ref
 }
 
 // A line of words under the notes of the last line of music. Lines that follow each other are verses.
-fn Reader.words(mut r: Reader, value: str) fails { Refused } {
-    let v = r.voice()?
+fn Reader.words(mut r: Reader, value: str) {
+    let v = r.voice()
     if r.voices[v].places.is_empty() { r.add_below(value); return }
     if r.texts >= MAX_NOTES { r.lost.more = true; return }
     r.texts += 1

@@ -269,7 +269,7 @@ priv fn abc_rows(m: Model, a: AbcImport, t: abc.Tune) -> Vec<(str, str)> {
 priv fn abc_summary(t: abc.Tune) -> str {
     let repeats = if t.played == t.written { "" } else { " (${t.played} with repeats)" }
     let key = if t.key is .Some(k) { ", ${key_words(abc_key(k))}" } else { "" }
-    "${counted(t.written, "bar")}$repeats, ${t.numerator}/${t.denominator}$key, ${tempo_text(t.bpm)} BPM"
+    "${counted(t.written, "bar")}$repeats, ${t.numerator}/${t.denominator}$key, ${tempo_text(t.bpm)}"
 }
 
 priv fn draw_abc(mut v: ui.View<Msg>, m: Model, a: AbcImport) {
