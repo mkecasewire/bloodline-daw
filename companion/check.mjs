@@ -288,7 +288,7 @@ if (rude) {
   await assert.rejects(say('load'), /crashed/)
   await assert.rejects(companion.state(await say('save')), /crashed/)
   // A system may hide the first of these from the companion. The second never answers, which looks the same.
-  for (const word of ['fault', 'stall']) await inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)
+  await Promise.all(['fault', 'stall'].map(async (word) => inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)))
   const window = await say('window')
   await until(() => events.some(e => e.event === 'gone' && e.plugin === window))
   const silent = await say('silent')

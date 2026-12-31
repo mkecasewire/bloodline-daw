@@ -226,7 +226,7 @@ async function use(app) {
   await until(() => told('gone', crash).length)
   await assert.rejects(companion.state(await say('save')), /crashed/)
   // A system may hide the first of these from the companion. The second never answers, which looks the same.
-  for (const word of ['fault', 'stall']) await inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)
+  await Promise.all(['fault', 'stall'].map(async (word) => inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)))
   const hang = await say('hang')
   const never = assert.rejects(play(hang), /closed/)
   await play(rude.plugin)
