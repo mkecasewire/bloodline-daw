@@ -14,8 +14,8 @@ import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTIL
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'tracker', 'renoise', 'mpc']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], renoise: ['readers'], mpc: ['readers'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'audacity', 'tracker', 'renoise', 'mpc']
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], audacity: ['readers'], renoise: ['readers'], mpc: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', audacity: 'audacity', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
@@ -202,6 +202,52 @@ function project(modules, seeds) {
       const same = before[0] === after[0] && before.slice(1).every((data, i) => Buffer.compare(Buffer.from(data.buffer), Buffer.from(after[i + 1].buffer)) === 0)
       check(same, 'app_load: a refused file changed the project')
       return false
+    },
+  }
+}
+
+/** Gives a song damaged undo steps the way the page does, and uses all that the app takes of them. */
+function steps(modules) {
+  const text = new TextEncoder()
+  const run = (app, name) => app.call('app_run', app.handle, text.encode(name))
+  const keep = (app) => {
+    const bytes = new Uint8Array(app.call('app_steps_save', app.handle, new Uint8Array(0)) >>> 0)
+    app.call('app_steps_save', app.handle, bytes)
+    return { song: app.save(), steps: new TextDecoder().decode(bytes) }
+  }
+  const app = new App(modules, () => {})
+  const ids = Uint32Array.from(['Drums', 'Bass', 'Chords', 'Lead'], (name) => app.sample(name, 9))
+  check(app.call('app_demo', app.handle, ids), 'app_demo refuses its samples')
+  const edits = ['Add group', 'Add return', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Keep this mix', 'Crossfader: To side A', 'Metronome on or off', 'Loop on or off']
+  for (const name of edits) run(app, name)
+  // The same steps to take back, half of them to repeat, and all to repeat.
+  const seeds = [keep(app)]
+  for (let i = 0; i < 4; i++) run(app, 'Undo')
+  seeds.push(keep(app))
+  for (let i = 0; i < 9; i++) run(app, 'Undo')
+  seeds.push(keep(app))
+  return {
+    extension: 'json',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
+    // The first character says which song it is for.
+    make(r) {
+      const which = r.below(seeds.length)
+      return Uint8Array.from([48 + which, ...damageJson(r, seeds[which].steps)])
+    },
+    run(bytes, beat) {
+      const { song } = seeds[bytes[0] - 48] ?? seeds[0]
+      const app = new App(modules, beat)
+      check(app.load(song.slice()), 'app_load: refuses what app_save wrote')
+      const revision = app.call('app_revision', app.handle)
+      const count = app.call('app_steps_load', app.handle, bytes.slice(1), ids.slice())
+      check(count <= 50, 'app_steps_load: too many steps')
+      check(app.call('app_revision', app.handle) === revision && Buffer.compare(song, app.save()) === 0, 'app_steps_load: changed the song')
+      const other = new App(modules, beat)
+      const sound = (name) => check(other.load(app.save()), `${name}: leads to a song that app_load refuses`)
+      for (let i = 0; i < count && run(app, 'Undo'); i++) sound('Undo')
+      for (let i = 0; i < count && run(app, 'Redo'); i++) sound('Redo')
+      if (count) useProject(modules, app, beat)
+      return count > 0
     },
   }
 }
@@ -492,6 +538,8 @@ const CALLS = {
     app_align_targets: ['h', 'out64'],
     app_align_progress: ['h', 'time'],
     app_align_apply: ['h', 'ids', 'ids', 'map', 'map', 'ids'],
+    app_alike_clips: ['h', 'out64'],
+    app_alike_found: ['h', 'map'],
     app_ride_clips: ['h', 'out64'],
     app_ride_progress: ['h', 'time'],
     app_ride_levels: ['h', 'id', 'f32'],
@@ -517,6 +565,10 @@ const CALLS = {
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
     app_start_levels: ['h', 'time', 'text'],
+    app_drum_ring_request: ['h', 'out8'],
+    app_drum_ring_input: ['h', 'channel', 'out64'],
+    app_drum_ring_heard: ['h', 'channel', 'rate', 'f32', 'same'],
+    app_drum_ring_done: ['h', 'text'],
     app_clashes: ['h', 'json'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
@@ -532,6 +584,8 @@ const CALLS = {
     app_hits: ['h', 'id', 'map'],
     app_pauses_job: ['h', 'id', 'out64'],
     app_pauses: ['h', 'id', 'map'],
+    app_parts_job: ['h', 'id', 'out64'],
+    app_parts_found: ['h', 'id', 'time', 'map'],
     app_harmony_request: ['h', 'out8'],
     app_harmony: ['h', 'id', 'time', 'ids'],
     app_swell_request: ['h', 'out8'],
@@ -546,6 +600,12 @@ const CALLS = {
     app_ear_best: ['h', 'time'],
     app_sound_marks: ['h', 'out8'],
     app_sound_marks_load: ['h', 'json'],
+    app_kit_drop: ['h', 'time', 'time', 'channel'],
+    app_kit_files: ['h', 'id', 'id', 'json'],
+    app_kit_next: ['h'],
+    app_kit_heard: ['h', 'id', 'time', 'id', 'f32', 'f32'],
+    app_kit_wants: ['h', 'out64'],
+    app_kit_place: ['h', 'id', 'ids'],
     app_samples_heard: ['h', 'id', 'time', 'time'],
     app_samples_beat: ['h', 'time'],
     app_samples_unkeyed: ['h', 'id', 'time'],
@@ -559,6 +619,8 @@ const CALLS = {
     app_save: ['h', 'out8'],
     app_save_apart: ['h', 'out8'],
     app_setting: ['h', 'text', 'out8'],
+    app_steps_save: ['h', 'out8'],
+    app_steps_load: ['h', 'json', 'ids'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
     app_reaper_open: ['h', 'text', 'text'],
@@ -1145,7 +1207,7 @@ export function open(target, files = {}) {
   if (target === 'guitarpro') return { ...reader('guitarpro', modules, 'gp5', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['gp3', 'gp4', 'gp5', 'gpif', 'gpx'])}`)))), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
-  return { ...{ project, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
+  return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
 
 /** Valid projects and their plans. The app itself makes them, so they always have the current format. */
