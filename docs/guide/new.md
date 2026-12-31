@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep the clips of a chorus together.** Put clips of several tracks into a box, and one click moves, copies, splits or deletes them
+  all. Double-click to change a single one. [Put clips into a box, or take it away](app) Read more in [The arrangement](arrangement.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few

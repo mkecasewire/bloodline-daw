@@ -73,6 +73,7 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
             c.id = new_id(mut s.p)
             c.start = to + (c.start - from)
         }
+        own_boxes(mut s.p, mut copies)
         s.p.clips.append_move(move copies)
     }
     thaw_changed(mut s.p, before)

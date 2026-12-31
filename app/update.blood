@@ -438,7 +438,9 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.notice = blend_notice(m.song.crossfade(m.picked[0], m.picked[1], length))
         }
         .Rename => {
-            if m.sole_clip() is .Some(id) {
+            if m.picked.len() > 1 && m.picked_box() is .Some(b) {
+                m.start_edit(.Box { id: b.id })
+            } else if m.sole_clip() is .Some(id) {
                 m.start_edit(.ClipName { id })
             } else if m.picked.is_empty() && m.range.is_none() && m.track is .Some(id) {
                 m.start_edit(.Track { id })
@@ -540,6 +542,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .KeepChords => m.keep_chords()
         .NameKeys { key } => m.open_key_names(key)
         .Linked { msg: asked } => m.on_linked(asked)
+        .Boxed { msg: asked } => m.on_box(asked)
         .CloseNotes => {
             m.stop_step_notes()
             m.notes = .None
@@ -894,8 +897,10 @@ priv fn split(mut m: Model) {
         if m.song.split_range(r.tracks, r.from, r.to).is_empty() { m.notice = "There are no clips to split in this range." }
         return
     }
+    let rev = m.song.revision()
     let made = m.song.split_clips(m.picked, m.marker)
-    if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
+    // A box can also be cut between its clips.
+    if made.is_empty() && m.song.revision() == rev { m.notice = "To split a clip, select it and place the start marker inside it, or drag over a part of it." }
     m.picked.append_move(move made)
 }
 
@@ -918,6 +923,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Signature { .. } => m.bars().change(m.marker).full_text()
         .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
+        .Box { id } => { let all = m.song.boxed_in(id); if all.is_empty() { return }; if m.song.box_of(all[0]) is .Some(b) { b.name.clone() } else { return } }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Link { id } => if m.link(id) is .Some(l) { l.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
@@ -965,6 +971,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !named { m.notice = "Enter a track name." }
         }
         .Link { id } => if !m.song.rename_link(id, text) { m.notice = "Enter a name for this fader." }
+        .Box { id } => if !m.song.rename_box(id, text) { m.notice = "Enter a name for this box." }
         .Part { id } => if !m.song.rename_marker(id, text) { m.notice = "Enter a name for this part." }
         .ClipName { id } => {
             let place: Option<Place> = if m.song.cell_of(id) is .Some(c) { .Some(Place { row: c.row, track: c.track }) } else { .None }

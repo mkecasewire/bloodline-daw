@@ -36,7 +36,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
         // Where clips overlap, the later one is heard and lies on top.
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
-        return grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
+        return m.box_grab(grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track)))
     }
     .Lane
 }
@@ -202,6 +202,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Lyrics => m.grab_lyrics(t.x)
     }
     if !(area is .Chords) { m.chords.picked.clear() }
+    if area is .Lanes { m.leave_box(grab) }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
         return
@@ -233,6 +234,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if grab is .Detail { clip } && m.edit_mark(clip, t.x) { return }
+        if area is .Lanes && grab.clip() is .Some(id) && m.open_box(id) { return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
@@ -766,10 +768,10 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
     if d.was_picked && (d.shift || d.copy) {
-        let out: Vec<u32> = if d.alone { [clip] } else { m.with_twins([clip]) }
+        let out: Vec<u32> = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
         m.picked.retain { x => !out.contains(x) }
     } else if d.was_picked {
-        m.picked = if d.alone { [clip] } else { m.with_twins([clip]) }
+        m.picked = if d.alone && !m.is_boxed(clip) { [clip] } else { m.with_twins([clip]) }
     }
     if !d.shift && !d.copy { start_at_clip(mut m, clip) }
 }

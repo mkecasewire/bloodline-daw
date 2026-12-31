@@ -76,7 +76,7 @@ selection are grey.
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
-- **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
+- **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
   whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
@@ -279,6 +279,19 @@ the others get a faint outline.
 - An effect or another tool that makes a new sound for the clip reaches the copies that show the same part. The
   others keep the old sound and become independent.
 - If a copy is on a frozen track, unfreeze that track before you change any of them.
+
+## Keep clips together in a box
+
+A chorus of ten clips on six tracks is easier to move as one thing. Select the clips, right-click one and choose
+**Edit › Put into a box**, then type a name. A thin frame with that name shows what belongs together.
+
+- Click any clip in the box to select them all. Move, copy, repeat, colour or delete them as usual.
+- A copy is a box of its own. **Split** at the start marker cuts the box in two.
+- Double-click a clip to open the box. Now you can change single clips. Click beside them to close it again.
+- What you record or drop inside the frame does not join the box.
+- **F2** renames a selected box. **Edit › Take the box away** leaves the clips where they are.
+
+A box only groups. It changes nothing in the sound, the automation or an export. To silence a box, mute its tracks.
 
 ## Move a section of the song
 

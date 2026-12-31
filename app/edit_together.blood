@@ -20,12 +20,19 @@ priv const MARK_ALONE: str = "This clip is edited together with others. Search f
 priv const EVEN_LEAST: f64 = 0.87
 priv const EVEN_MOST: f64 = 1.15
 
-/// Clips with those at the same place on tracks edited together, each once. The first stays the first.
+/// Clips with those at the same place on tracks edited together and those in the same box, each once. The first stays the first.
 pub fn Model.with_twins(m: Model, ids: [u32]) -> Vec<u32> {
     let out: Vec<u32> = []
+    let known: Set<u32> = Set.new()
     for id in ids {
-        if !out.contains(id) { out.push(id) }
-        for x in m.song.twins(id) { if !out.contains(x) { out.push(x) } }
+        if known.insert(id) { out.push(id) }
+        for x in m.song.twins(id) { if known.insert(x) { out.push(x) } }
+        // A box brings its clips, and they the twins of theirs.
+        for x in m.box_mates(id) {
+            if !known.insert(x) { continue }
+            out.push(x)
+            for y in m.song.twins(x) { if known.insert(y) { out.push(y) } }
+        }
     }
     out
 }
@@ -46,8 +53,9 @@ pub fn Model.whole(m: Model, id: u32) -> Vec<u32> {
 
 /// Selects the clips at the same place as a clip that was just selected, or with `alone` takes them out.
 pub fn Model.pick_twins(mut m: Model, clip: u32, alone: bool) {
-    let all = m.song.twins(clip)
-    if alone { m.picked.retain { x => !all.contains(x) }; return }
+    let all = m.with_twins([clip])
+    // A box stays whole.
+    if alone && !m.is_boxed(clip) { all.retain { x => x != clip }; m.picked.retain { x => !all.contains(x) }; return }
     for x in all { if !m.is_picked(x) { m.picked.push(x) } }
 }
 
@@ -56,7 +64,7 @@ pub fn Model.lead_clip(m: Model) -> Option<u32> {
     if m.picked.is_empty() { return .None }
     let last = m.picked[m.picked.len() - 1]
     if m.picked.len() == 1 { return .Some(last) }
-    let all = m.song.twins(last)
+    let all = m.with_twins([last])
     for x in m.picked { if x == last || all.contains(x) { return .Some(x) } }
     .None
 }

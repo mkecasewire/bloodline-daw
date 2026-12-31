@@ -53,6 +53,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
     for n in 1..=count {
         // Always measure from the original, including when the period is fractional.
         let by = step * n.to_f64()
+        let boxes: Vec<(u32, u32)> = []
         for i in 0..group.len() {
             let source = group[i].clone()
             let c = copies[i].clone()
@@ -73,6 +74,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
                 if placed[last].end(project.bpm) > c.start + TOUCH { keep_head(mut placed[last], c.start, project.bpm) }
             }
             c.id = new_id(mut project)
+            own_box(mut project, mut boxes, mut c)
             made.push(c.id)
             if s.carries() { pairs.push((source, c.clone())) }
             placed.push(move c)

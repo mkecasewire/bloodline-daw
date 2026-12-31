@@ -143,6 +143,9 @@ pub struct Clip {
     /// Clips with the same number share their contents; see `linked.blood`.
     @std.Json(omit_empty)
     pub link: Option<u32> = .None
+    /// The clips it is taken together with; see `boxes.blood`.
+    @std.Json(omit_empty)
+    pub boxed: Option<ClipBox> = .None
     /// The curve of the fade or crossfade at its start, if it is not the usual one; see `Curve`.
     @std.Json(omit_empty)
     pub curve_in: Option<Curve> = .None
@@ -597,6 +600,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_layers(mut s.p)
     prune_outputs(mut s.p)
     prune_joined(mut s.p)
+    prune_boxes(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
