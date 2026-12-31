@@ -1,5 +1,5 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
-import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
+import { BEND, MODULATION, PEDAL, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
 import { breathe, chunks, firstMovedClip, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
@@ -131,7 +131,7 @@ export function pressesOf(words, rate) {
 // `TEXTS` of app/plugin_lanes.blood.
 const TEXTS = Array.from({ length: 1001 }, (_, i) => i / 1000)
 
-const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || setting === PRESSURE
+const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || setting === PRESSURE || setting === PEDAL
 
 /**
  * `app` calls the `app_plugin_*` functions, `audio` is what `createAudio` returns, `newEngine()` resolves to an `Engine` at
@@ -532,7 +532,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if (!companion.settings) return []
     const written = [...stage.written].map(([setting, value]) => ({ setting, points: [0, value] }))
     const moves = [...stage.moves.filter((move) => !stage.written.has(move.setting)), ...written]
-    if (!companion.wheels) return moves
+    if (!companion.wheels) return moves.filter((move) => !isWheel(move))
     for (const move of stage.moves) if (isWheel(move)) stage.wheeled.add(move.setting)
     const resting = [...stage.wheeled].filter((setting) => !stage.moves.some((move) => move.setting === setting))
     return [...moves, ...resting.map((setting) => ({ setting, points: [0, setting === BEND ? 0.5 : 0] }))]

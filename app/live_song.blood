@@ -595,6 +595,8 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
                 filled.push(k)
                 b.cells += 1
                 clip.then = then_of(t.slots[k].follow)
+                let slot = t.slots[k]
+                if slot.mode != 0 || slot.timing != 0 || slot.legato { clip.launch = .Some(session.CellLaunch { mode: slot.mode, timing: slot.timing, legato: slot.legato }) }
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
                 if t.slots[k].held is .Notes { .. } { b.song.note_cells.push(move made) } else { b.song.cells.push(move made) }
             }
@@ -618,6 +620,8 @@ priv fn step_of(x: ableton.Step) -> u32 {
         .First => session.FIRST
         .Last => session.LAST
         .Other => session.OTHER
+        .Again => session.AGAIN
+        .Jump(k) => session.JUMP_ROW + k
     }
 }
 

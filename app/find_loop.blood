@@ -1,0 +1,108 @@
+/// "Find loop" of the Sampler: sets a loop whose repeat is not heard. `web/find-loop.js` listens to the recording.
+namespace app
+
+/// The loops of one recording, for pressing the button again.
+pub struct LoopHunt {
+    /// The sampler that waits for the host, or 0.
+    waiting: u32 = 0
+    device: u32 = 0
+    sample: u32 = 0
+    /// The part that was searched begins here, from 0 to 1.
+    start: f64 = 0.0
+    /// Rows of beginning and end from 0 to 1, the blend in seconds and the score from 0 to 1.
+    rows: Vec<f64> = []
+    /// The row that was set last.
+    at: u64 = 0
+}
+
+priv const FIND_LOOP: u32 = 265
+
+priv fn open_sampler(m: Model) -> Option<session.Device> {
+    let .Some(d) = m.dock else { return .None }
+    if m.song.device(d.device) is .Some(x) && x.kind == catalog.SAMPLER { .Some(x.to_owned()) } else { .None }
+}
+
+/// Listens to the recording of the open sampler, or sets the next of the loops found before.
+pub fn Model.find_loop(mut m: Model) {
+    let .Some(x) = open_sampler(m) else { m.notice = "Open a Sampler first."; return }
+    if x.samples[0] == 0 { m.notice = "Choose a recording for the Sampler first."; return }
+    if x.params[catalog.SAMPLER_REVERSE.to_u64()] == 1.0 { m.notice = "Turn Reverse off to find a loop."; return }
+    if m.drag.is_some() || m.loop_hunt.waiting != 0 { return }
+    m.stale = true
+    let h = m.loop_hunt
+    if h.device == x.id && h.sample == x.samples[0] && h.start == x.params[catalog.SAMPLER_START.to_u64()] && !h.rows.is_empty() {
+        m.loop_hunt.at = (h.at + 1) % (h.rows.len() / 4)
+        apply_loop(mut m)
+        return
+    }
+    m.loop_hunt = LoopHunt { waiting: x.id, device: x.id, sample: x.samples[0], start: x.params[catalog.SAMPLER_START.to_u64()] }
+    m.notice = "Listening for a loop…"
+    m.ask(FIND_LOOP, x.id.to_f64())
+}
+
+// One undo step. The start of the sound stays as it is.
+priv fn apply_loop(mut m: Model) {
+    let h = m.loop_hunt
+    let (id, at, count) = (h.device, h.at, h.rows.len() / 4)
+    let (from, to, blend, score) = (h.rows[4 * at], h.rows[4 * at + 1], h.rows[4 * at + 2], h.rows[4 * at + 3])
+    let seconds = if m.song.sample(h.sample) is .Some(s) { (to - from) * s.seconds() } else { return }
+    let ok = true
+    m.song.begin()
+    for (index, value) in [
+        (catalog.SAMPLER_ONE_SHOT, 0.0f64), (catalog.SAMPLER_LOOP, 1.0), (catalog.SAMPLER_END, to)
+        (catalog.SAMPLER_LOOP_START, from), (catalog.SAMPLER_CROSSFADE, blend)
+    ] { ok = ok && m.song.set_device_param(id, index, value) }
+    if ok { m.song.commit() } else { m.song.cancel(); return }
+    let fit = if score >= 0.8 { "hard to hear" } else if score >= 0.5 { "a good fit" } else { "may be heard" }
+    let more = if count > 1 { " Press Find loop again for another one." } else { "" }
+    m.notice = "Loop ${at + 1} of $count: ${clock_text(seconds, 2)}, $fit.$more"
+}
+
+/// Writes what `web/find-loop.js` searches for a sampler: the recording, and the first and last place, from 0 to 1. Returns 3,
+/// or 0 if this sampler does not wait.
+@export("app_loop_source")
+pub fn app_loop_source(handle: u64, device: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if device == 0 || s.model.loop_hunt.waiting != device { return 0 }
+    let .Some(x) = s.model.song.device(device) else { return 0 }
+    if x.kind != catalog.SAMPLER || x.samples[0] != s.model.loop_hunt.sample { return 0 }
+    if out.len() >= 3 {
+        out[0] = x.samples[0].to_f64()
+        out[1] = s.model.loop_hunt.start
+        out[2] = x.params[catalog.SAMPLER_END.to_u64()]
+    }
+    3
+}
+
+/// Takes the loops that were found, the best one first: rows of beginning and end from 0 to 1, the blend in seconds and the
+/// score. No rows if there is none, one number if the recording could not be searched. False if nothing waits or the
+/// sampler has changed.
+@export("app_loop_found")
+pub fn app_loop_found(handle: u64, device: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_loops(device, rows)
+}
+
+fn Model.take_loops(mut m: Model, device: u32, rows: [f64]) -> bool {
+    if device == 0 || m.loop_hunt.waiting != device { return false }
+    m.loop_hunt.waiting = 0
+    m.stale = true
+    m.notice = ""
+    let same = m.song.device(device) is .Some(x) && x.kind == catalog.SAMPLER && x.samples[0] == m.loop_hunt.sample
+        && x.params[catalog.SAMPLER_START.to_u64()] == m.loop_hunt.start
+    if !same || m.drag.is_some() || m.taking() { return false }
+    if rows.is_empty() {
+        m.notice = "No loop found: this sound changes or fades too fast to be held."
+        return true
+    }
+    if rows.len() % 4 != 0 { m.notice = "This recording cannot be searched for a loop now. Try again."; return true }
+    for i in 0..rows.len() / 4 {
+        let (from, to, blend, score) = (rows[4 * i], rows[4 * i + 1], rows[4 * i + 2], rows[4 * i + 3])
+        if !(from >= m.loop_hunt.start && from < to && to <= 1.0 && blend >= 0.0 && blend <= 0.5 && score >= 0.0 && score <= 1.0) { return false }
+    }
+    m.loop_hunt.rows = [x for x in rows]
+    apply_loop(mut m)
+    true
+}

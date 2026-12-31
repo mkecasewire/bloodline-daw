@@ -5,7 +5,7 @@ priv const USE_KEYS: u32 = 169
 priv const USE_MIDI: u32 = 170
 
 pub const PLAY_W: f64 = 420.0
-priv const PLAY_H: f64 = 176.0
+priv const PLAY_H: f64 = 214.0
 priv const KEY_W: f64 = 34.0
 priv const KEY_H: f64 = 72.0
 priv const PIANO_Y: f64 = 40.0
@@ -135,13 +135,14 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64, late: Vec<
     let text = m.live_words()
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     draw_piano(mut v, x)
+    draw_played_chord(mut v, m, sounds, PIANO_Y + KEY_H + 6.0, PLAY_W)
     let small = ui.Font.sized(11.0, 0)
     if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
-    write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
+    write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 44.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
     if x.midi {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
-        draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
+        draw_fingers(mut v, m, PIANO_Y + KEY_H + 64.0)
     }
     if !late.is_empty() {
         let y = h - 64.0

@@ -1,0 +1,16 @@
+namespace repair
+
+test "less room leaves silence and zero strength alone and works across block boundaries" {
+    let empty = Sample { rate: 8000, left: Vec.filled(8000, 0.0) }
+    assert repaired(empty, .Room, Edit {}).left == empty.left
+    let sound = empty.clone()
+    for i in 0..8000u64 {
+        let t = i.to_f64() / 8000.0
+        sound.left[i] = (std.f64.sin(std.f64.TAU * 500.0 * t) * std.f64.exp(-14.0 * std.f64.max(0.0, t - 0.2))).to_f32()
+    }
+    assert repaired(sound, .Room, Edit { amount: 0.0 }).left == sound.left
+    let all = repaired(sound, .Room, Edit { chunk: 8000 })
+    assert all.left == repaired(sound, .Room, Edit { chunk: 117 }).left
+    assert all.left[0..1600] == sound.left[0..1600]
+    assert all.left[3204].abs() < 0.6 * sound.left[3204].abs()
+}

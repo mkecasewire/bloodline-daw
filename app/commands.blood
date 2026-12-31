@@ -31,7 +31,7 @@ pub enum Reach { Song, Fields, Page, Line }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, AutoRange, AutoLane, Line, Groove }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Chords, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, Sidechain, AutoRange, AutoLane, Line, Groove }
 
 /// What the search finds.
 @derive(Eq)
@@ -146,6 +146,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
         Command { name: "Try a variant…", msg: .Version { action: .Variants } },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
+        Command { name: "Compare with an earlier version…", msg: .Version { action: .Open } },
         Command { name: "Songs…", msg: .Song { action: .Show } },
         Command { name: "Search songs and take tracks or clips…", msg: .Song { action: .Show } },
         Command { name: "Back up all songs…", msg: .Song { action: .BackUp } },
@@ -156,8 +157,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
+        Command { name: "Show as sheet music", msg: .ShowSheet },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Put together an album…", msg: .OpenAlbum },
         Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "First balance…", msg: .StartLevels { msg: .Open } },
@@ -170,9 +173,16 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Listen to the left side only, or to both", msg: .MixView { msg: .Listen { ears: 2 } } },
         Command { name: "Listen to the right side only, or to both", msg: .MixView { msg: .Listen { ears: 3 } } },
         Command { name: "Listen to the difference of the sides, or to both", msg: .MixView { msg: .Listen { ears: 4 } } },
+        Command { name: "Listen as on a phone, or to the mix again", msg: .MixView { msg: .Listen { ears: 5 } } },
+        Command { name: "Listen as on a laptop, or to the mix again", msg: .MixView { msg: .Listen { ears: 6 } } },
+        Command { name: "Listen as on a kitchen radio, or to the mix again", msg: .MixView { msg: .Listen { ears: 7 } } },
+        Command { name: "Listen as in a car, or to the mix again", msg: .MixView { msg: .Listen { ears: 8 } } },
+        Command { name: "Listen as in a large room, or to the mix again", msg: .MixView { msg: .Listen { ears: 9 } } },
+        Command { name: "Listen with one ear, or to the mix again", msg: .MixView { msg: .Listen { ears: 10 } } },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
+        Command { name: "Keep as a template…", msg: .OwnTemplate { msg: .Name { over: 0 } } },
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
@@ -202,6 +212,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Record into the cell", msg: .Launcher { act: .Record }, needs: .Launcher },
         Command { name: "Launcher: Groove of the cell…", msg: .Groove { msg: .OpenCell }, needs: .Launcher },
         Command { name: "Launcher: Rename the cell", msg: .Launcher { act: .Do { action: .Rename } }, needs: .Launcher },
+        Command { name: "Launcher: How the cell starts…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
@@ -240,6 +251,16 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
         Command { name: "Drummer…", msg: .Drummer { msg: .Toggle }, lanes: true },
         Command { name: "Notes", msg: .Notepad { msg: .Toggle }, lanes: true },
+        Command { name: "Lyrics", msg: .Lyrics { msg: .Toggle }, lanes: true },
+        Command { name: "Lyrics: The next line begins now", keys: "T", msg: .Lyrics { msg: .Tap } },
+        Command { name: "Lyrics: Pause until the next line", msg: .Lyrics { msg: .Pause } },
+        Command { name: "Lyrics: Large view for singing", msg: .Lyrics { msg: .Large } },
+        Command { name: "Lyrics: Show or hide the lane", msg: .Lyrics { msg: .Lane }, lanes: true },
+        Command { name: "Lyrics: Import a file…", msg: .Lyrics { msg: .Import } },
+        Command { name: "Lyrics: Save as LRC", msg: .Lyrics { msg: .Save { kind: .Lrc } } },
+        Command { name: "Lyrics: Save as SRT subtitles", msg: .Lyrics { msg: .Save { kind: .Srt } } },
+        Command { name: "Lyrics: Save as text with chords", msg: .Lyrics { msg: .Save { kind: .Text } } },
+        Command { name: "Lyrics: Delete all", msg: .Lyrics { msg: .DeleteAll } },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Leave out effects that add delay while playing by hand", msg: .LeaveLate },
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
@@ -412,6 +433,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
+        Command { name: "Keep these chords as a line of text", msg: .KeepChords, needs: .Chords, lanes: true },
         Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },
         Command { name: "Export MIDI of the selected clips", msg: .ExportMidi { scope: .Clips }, needs: .NoteClip },
@@ -427,6 +449,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Correct pitch…", msg: .Tune { edit: .Open }, needs: .Audio, lanes: true },
         Command { name: "Add backing voices…", msg: .Harmony { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Effect on the clip…", msg: .ClipEffect { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Less room…", msg: .Cleanup { msg: .LessRoom }, needs: .Audio, lanes: true },
         Command { name: "Clean up the clip…", msg: .Cleanup { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Even out…", msg: .Ride { msg: .Open { track: 0 } }, needs: .Clips, lanes: true },
         Command { name: "Remove a sound…", msg: .PaintOut { msg: .Open }, needs: .Audio, lanes: true },
@@ -518,9 +541,18 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Another pattern for the bass line", msg: .Bass { msg: .Another }, needs: .Plain, track: true },
         Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
-        Command { name: "Paste effects", msg: .Chain { msg: .Paste } },
+        Command { name: "Paste effects", msg: .Chain { msg: .Paste { bare: false } } },
         Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Cut the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: true } }, needs: .Plain, track: true },
+        Command { name: "Copy the instrument", msg: .Chain { msg: .Take { track: id, what: .Instrument, cut: false } }, needs: .Plain, track: true },
+        Command { name: "Duplicate the instrument on a new track", msg: .Chain { msg: .Twice { track: id, what: .Instrument } }, needs: .Plain, track: true },
+        Command { name: "Cut the sound of the track", msg: .Chain { msg: .Take { track: id, what: .Sound, cut: true } }, needs: .Track, track: true },
+        Command { name: "Copy the sound of the track", msg: .Chain { msg: .Take { track: id, what: .Sound, cut: false } }, needs: .Track, track: true },
+        Command { name: "Paste the sound onto the track", msg: .Chain { msg: .Put { track: id, bare: false } }, needs: .Track, track: true },
+        Command { name: "Paste only the settings onto the track", msg: .Chain { msg: .Put { track: id, bare: true } }, needs: .Track, track: true },
+        Command { name: "Duplicate the track without clips", msg: .Chain { msg: .Twice { track: id, what: .Sound } }, needs: .Plain, track: true },
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
+        Command { name: "Find a loop for the Sampler", msg: .FindLoop, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },
@@ -565,6 +597,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Clip => (m.picked.len() == 1, "Select one clip first.")
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
+        .Chords => (m.notes.is_some() || m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first."),
         .Wheels => (m.picks_wheels(), "Select a note clip with bends, modulation or pressure first.")
         .Notes => (m.notes.is_some(), "Open the notes of a clip first.")
         .Time => (m.range.is_some(), "Drag across the tracks to select time first.")

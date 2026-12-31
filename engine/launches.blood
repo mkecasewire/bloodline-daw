@@ -410,10 +410,11 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
         e.follow_tempo(event.track)
         if event.follows { e.note_switch(event) }
         let .Some(k) = e.grid.launcher.column(event.track) else { continue }
+        let begin = e.grid.launcher.began(event.track) ?? event.frame.to_f64()
         let next: Turn = match event.after {
             .Song => .Song
             .Stopped => .Nothing
-            .Cell(id) => cell_turn(mut e.grid, event.track, id, event.frame.to_f64(), e.samples, declick, e.rate)
+            .Cell(id) => cell_turn(mut e.grid, event.track, id, begin, e.samples, declick, e.rate)
         }
         if event.seq == 0 && !event.follows {
             // The end of a cycle has its own fades. Notes that still sound there are let go.
@@ -428,6 +429,7 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
             let frames = if next is .Nothing { e.jump_frames() } else { e.swap_frames() }
             let rise = next is .Song
             turn(mut e.grid.decks[k], move next, frames, rise)
+            e.grid.decks[k].at = (std.f64.max(0.0, event.frame.to_f64() - begin) + 0.5).to_u64()
         }
     }
     e.follow_tempo(0)
@@ -544,21 +546,24 @@ pub fn Engine.launch(
     if e.pending || e.jump is .Some(_) { return LAUNCH_LATER }
     let counting = e.count_left > 0
     let step: launch.Grid = if counting || grid == 0 { .Now } else if grid == 1 { .Beat } else { .Bar }
+    // On Go and Stop the otherwise unused cancellation word names the cell's timing and two flags.
+    let style = if action == 0 || action == 2 { expected } else { 0 }
+    if !counting { step = launch.cell_grid(style % 16, step) }
     if !e.playing && !counting {
         if action > 1 { return LAUNCH_AT_REST }
         if !in_range(at, 0.0, MAX_SECONDS) { return LAUNCH_ARGUMENT }
-        let code = e.command(seq, act, .Now, mut out)
+        let code = e.command(seq, act, .Now, style, mut out)
         if code != LAUNCH_OK { return code }
         // It can play, so the song starts, which clears the launcher, and it is the first thing heard.
         e.land(Jump { frame: to_frame(at, e.rate), play: true })
         step = .Now
     }
-    e.command(seq, act, step, mut out)
+    e.command(seq, act, step, style, mut out)
 }
 
-priv fn Engine.command(mut e: Engine, seq: u32, action: launch.Action, grid: launch.Grid, mut out: [f64]) -> u32 {
+priv fn Engine.command(mut e: Engine, seq: u32, action: launch.Action, grid: launch.Grid, style: u32, mut out: [f64]) -> u32 {
     let command = launch.Command {
-        generation: e.grid.launcher.generation(), material: e.grid.material, seq: seq.to_u64(), action, grid
+        generation: e.grid.launcher.generation(), material: e.grid.material, seq: seq.to_u64(), action, grid, repeat: style & 16 != 0, legato: style & 32 != 0
     }
     let target = e.grid.launcher.command(command) catch {
         launch.Refused.Unknown => return LAUNCH_UNKNOWN

@@ -19,8 +19,8 @@ function rig(t) {
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
-    wheels: (...values) => seen.wheels.push(values),
     pedal: (...values) => seen.pedal.push(values),
+    wheels: (...values) => seen.wheels.push(values),
     hardwarePedal: (...values) => seen.pedals.push(values),
     onNote: (note) => notes.push(note),
     onWheels: (move) => seen.moves.push(move),
@@ -97,6 +97,20 @@ test('a MIDI keyboard plays without the switch, with its pedal, and ends when it
   access.onstatechange({ timeStamp: 3000 })
   assert.deepEqual(take(), ['3 62 1 true', '3 62 0 false'])
   assert.deepEqual(seen.devices.at(-1), [])
+})
+
+test('the plugin gets pedal depth before the first key, and a release on blur or a change of track', async (t) => {
+  const { live, midi, seen, window } = rig(t)
+  live.setTrack(3)
+  await live.useMidi()
+  midi([0xb0, 64, 99])
+  midi([0xb1, 64, 127])
+  midi([0xb1, 64, 0])
+  window.dispatchEvent(new Event('blur'))
+  midi([0xb0, 64, 32])
+  live.setTrack(4)
+  assert.deepEqual(seen.pedal, [[3, 99 / 127], [3, 1], [3, 99 / 127], [3, 0], [3, 32 / 127], [3, 0]])
+  assert.deepEqual(seen.moves, [])
 })
 
 test('the wheels work before the first note, stay independent and reset on blur or a new track', async (t) => {
