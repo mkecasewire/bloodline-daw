@@ -75,6 +75,17 @@ export function heardSoon(clips, now) {
   return to ? [from, to] : undefined
 }
 
+/** The places with those that a playhead at `now` reaches after the end of the loop: its clips once more, a loop later. */
+function withLoop(clips, now, loop) {
+  if (!clips || !loop || loop.end <= loop.start || now >= loop.end) return clips
+  const again = []
+  for (const { start, offset, dur, speed } of clips) {
+    const from = Math.max(start, loop.start), to = Math.min(start + dur, loop.end)
+    if (from < to) again.push({ start: from + loop.end - loop.start, offset: offset + (from - start) * speed, dur: to - from, speed })
+  }
+  return [...clips, ...again]
+}
+
 /**
  * Orders piece indices to keep resident for a long recording:
  * (1) playhead + lookahead, (2) loop range, (3) clip starts.
@@ -138,7 +149,7 @@ function piecePriorities(clips, pieceFrames, rate, totalFrames, playhead, loop) 
  * `load(id, soon)` resolves to `{ rate, channels }` or undefined. For `soon`, the seconds that are heard first, it may give only a
  * part that has them, as `{ rate, frames, at, channels }`: `at` is its first frame, a multiple of `CHUNK`, and `frames` counts the
  * whole sample. The rest is then asked for without `soon`. `request(message, transfer)` to the audio thread's `{ ok }`.
- * `playhead()` is the place in the song in seconds, `makeRoom(id)` drops what nothing plays, and `readers` is how many
+ * `playhead()` is the place in the song in seconds, `loop()` its loop as `{ start, end }` or null, `makeRoom(id)` drops what nothing plays, and `readers` is how many
  * samples are read at the same time. `changed()` hears that a sample has arrived, that what is heard soon has, or that one is no
  * longer wanted. `playing()` says whether the song plays. `clock()` tells the time in milliseconds. Optional `info(id)` and `readRange(id, from, count)` stream recordings longer than `LONG_SECONDS`
  * in pieces without loading the full file into memory, and shorter ones in parts, so that nothing is read again for its rest.
@@ -176,8 +187,9 @@ export function createUploads({
   /** Works out which chunk of a sample comes next and when it is needed. */
   function place(entry, now) {
     entry.next = -1
-    if (!entry.sent) return void (entry.due = neededAt(entry.clips, 0, now))
-    entry.dues = chunksNeededAt(entry.clips, entry.frames, entry.rate, now)
+    const clips = withLoop(entry.clips, now, loop())
+    if (!entry.sent) return void (entry.due = neededAt(clips, 0, now))
+    entry.dues = chunksNeededAt(clips, entry.frames, entry.rate, now)
     pick(entry)
     // After a jump the part in memory may be the wrong one. It gives way to the one that is heard soon.
     const { sample, sent, dues } = entry
@@ -199,7 +211,7 @@ export function createUploads({
    */
   async function readPart(entry, { frames, rate }) {
     const sent = entry.sent ?? new Uint8Array(Math.ceil(frames / CHUNK))
-    const dues = chunksNeededAt(entry.clips, frames, rate, ordered)
+    const dues = chunksNeededAt(withLoop(entry.clips, ordered, loop()), frames, rate, ordered)
     let first = -1
     for (let i = 0; i < sent.length; i++) if (!sent[i] && !(first >= 0 && dues[first] <= dues[i])) first = i
     const most = dues[first] <= ordered + SOON_S ? Math.ceil((AHEAD_S * rate) / CHUNK) : sent.length
@@ -392,7 +404,7 @@ export function createUploads({
       if (!entry || (held >= MOST_WAITING && !release(entry.due))) return
       entry.reading = true
       reading++
-      const whole = () => load(entry.id, entry.sent ? undefined : heardSoon(entry.clips, ordered))
+      const whole = () => load(entry.id, entry.sent ? undefined : heardSoon(withLoop(entry.clips, ordered, loop()), ordered))
       const loadEntry = info && readRange && timeline(entry.clips)
         ? Promise.resolve(entry.meta ?? info(entry.id)).then((meta) => {
           if (!current(entry)) return
@@ -522,7 +534,7 @@ export function createUploads({
     arriving: () => [...waiting].map(({ id }) => id),
 
     /**
-     * The samples of the plan of which something is missing that is heard in the `seconds` after `at`, as `{ id, there }`, where
+     * The samples of the plan of which something is missing that is heard in the `seconds` after `at`, also past the end of the loop, as `{ id, there }`, where
      * `there` grows with what arrives. Audio that was sent counts as missing until the audio thread has it.
      */
     missing(at, seconds = SOON_S) {
@@ -530,7 +542,8 @@ export function createUploads({
       for (const entry of waiting) {
         const { id, wanted, idle, clips, sent, there, frames, rate } = entry
         if (!wanted || idle !== undefined) continue
-        const dues = sent ? chunksNeededAt(clips, frames, rate, at) : [neededAt(clips, 0, at)]
+        const places = withLoop(clips, at, loop())
+        const dues = sent ? chunksNeededAt(places, frames, rate, at) : [neededAt(places, 0, at)]
         if (dues.some((due, i) => due <= at + seconds && sent?.[i] !== THERE)) all.push({ id, there })
       }
       return all

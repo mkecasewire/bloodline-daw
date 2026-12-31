@@ -4252,6 +4252,10 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   `face_level_meter`.
 - **Pictures** lie in `web/art/`, each a strip with its pictures below each other, whose number the name ends with. A text that begins with U+0003 draws one
   (`web/blood-ui/pictures.js`), in the order of texts, so above every rectangle and line of its layer. `art/README.md` says how to render them.
+- **Drip Synth** has the front of the original. `drip/front.blood` paints it into pixels and says which places changed; `app_face_drip` moves it on
+  and `app_face_drip_pixels` copies a place, which `web/face-drip.js` puts on a canvas below the surface. The controls over it are
+  those of `app/face_drip.blood` and show nothing themselves. It runs only while something moves. The look (`app_face_drip_look`) is that of the
+  person, in `bloodline-drip-look`.
 - Host request `470` opens the window with the instrument as its argument.
 
 ## Parts of an instrument's panel
@@ -4554,9 +4558,9 @@ reads only the FLAC blocks that hold a piece. A piece of a recording at another 
 where both rates share a frame, so it is, to the bit, that part of the whole recording converted.
 An export reads such recordings in the same pieces (`web/render-pieces.js`). The page keeps them and answers the `part` questions of
 `web/export-worker.js`. Every block waits for its pieces, and the export fails if `bl_sample_missed` says that one was not there. Stems, a page to
-listen, the trial of Finer and other renders outside playback still take whole recordings. Of whole samples, the chunk that a clip plays first goes first. Of a recording that is needed soon, the first 30 seconds are read alone if that is less than half of it
-(`store.samplePart`), so that every long recording has a start before one is read whole. A file that was just opened gives them from memory.
-Nothing is compressed to FLAC meanwhile. About 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+listen, the trial of Finer and other renders outside playback still take whole recordings. Of samples sent whole, the chunk that a clip plays first goes first. Of one that is needed soon, the first 30 seconds are read alone if
+ that is less than half of it (`store.samplePart`), so that every long recording has a start before one is read whole. A file that was just
+ opened gives them from memory. Nothing is compressed to FLAC meanwhile. About 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
 a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for

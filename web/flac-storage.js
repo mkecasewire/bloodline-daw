@@ -402,8 +402,8 @@ function decodeFlacIndexed(x, record, parts) {
 }
 
 /**
- * Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`. With a
- * `part` from `flacPart` it gives only those blocks, and with `part: { at, count }` only those frames, as `{ rate, frames, at, channels }`.
+ * Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`. Its `part`
+ * can be blocks with their bytes, as `flacPart` gives them, or `{ at, count }`: only those frames, as `{ rate, frames, at, channels }`.
  */
 export function decodeFlacSample(x, record) {
   if (!record || record.format !== 'flac') throw Error('Not a stored FLAC record')
@@ -413,7 +413,7 @@ export function decodeFlacSample(x, record) {
   if (!Number.isSafeInteger(frames) || frames <= 0) throw Error('Invalid FLAC frame count')
   if (bits !== 16 && bits !== 24) throw Error('Unsupported FLAC bit depth')
   if (scale !== 'pow2' && !(scale === 'asym' && bits === 16)) throw Error('Unsupported FLAC float mapping')
-  if (record.part?.sizes) return decodeFlacPart(x, record)
+  if (record.part?.data) return decodeFlacPart(x, record)
   const parts = record.parts ?? (record.data ? [record.data] : null)
   if (!Array.isArray(parts) || !parts.length || !parts.every((p) => p instanceof Uint8Array)) {
     throw Error('Missing stored FLAC audio bytes')
@@ -731,7 +731,7 @@ export function createFlacStorage(
       const buffers = Array.isArray(record?.parts)
         ? record.parts.filter((p) => p?.buffer instanceof ArrayBuffer).map((p) => p.buffer)
         : record?.data?.buffer instanceof ArrayBuffer ? [record.data.buffer] : []
-      if (record?.part?.data) buffers.push(record.part.data.buffer)
+      if (record?.part) buffers.push(record.part.data.buffer)
       if (record?.frameSizes?.buffer instanceof ArrayBuffer) buffers.push(record.frameSizes.buffer)
       return decoders.ask({ type: 'decode', record }, buffers)
     },

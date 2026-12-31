@@ -3,6 +3,11 @@ The code in this folder comes from Drip Synth, https://github.com/jondot/dripsyn
 Changed for Bloodline: the sequencer, the drum patterns, the screen and three banks of factory
 sounds are left out, buffers are reserved when an instrument is made, and drip.blood plays it.
 
+The front of the window, in the files that begin with `front`, comes from the same project at commit
+2d87cf1afd20d7be3eb39ced5c5144fd71730fb7: from paint, letters, skins, plastic, walnut, drip, controls,
+mono_view, drum_view, mascot, bunny, octopus, whale, screen and panel. Changed for Bloodline: the case has
+our settings and no keys, the app says how they stand, and two looks and one animal are left out.
+
 `classic.blood` is a Blood version of parts of the FM engine "msfa" (Music Synthesizer for
 Android), as found in Dexed: https://github.com/asb2m10/dexed, in source/msfa.
 

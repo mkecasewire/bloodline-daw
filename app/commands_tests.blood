@@ -171,7 +171,7 @@ test "the keys of the search choose, run and close, and none of them reach the s
     r.find("")
     for code in [109.0f64, DELETE, 32.0] { r.key(0, code) }
     assert clips(r) == START && !r.m.mixer && r.m.effects.is_empty() && r.m.menu is .Find
-    r.find("grid")
+    r.find("grid:")
     let second = found(r)[1].clone()
     r.key(0, DOWN_KEY)
     r.key(0, DOWN_KEY)

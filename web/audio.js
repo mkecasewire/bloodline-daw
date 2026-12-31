@@ -6,7 +6,7 @@ import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews } from './to-ears.js'
 import { createUploads } from './uploads.js'
-import { breathe, CHUNK, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
+import { breathe, CHUNK, chunks, mixPlan, planMaterial, planPlaces, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, framesAtRate, monoFiles, partNeeded, partsAtRate, renderMix } from './wav.js'
 import { arrive, fetchPart, workerFault } from './late.js'
 

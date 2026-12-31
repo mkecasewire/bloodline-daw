@@ -1,7 +1,193 @@
-/// The face of Drip Synth in its window. See `face.blood`.
+/// The face of Drip Synth in its window: the front of the original by Dotan J. Nahum. Its picture is painted pixel by pixel in
+/// `drip/front.blood` and lies in a canvas below everything else, see `web/face-drip.js`. Here are the controls over it, which show
+/// nothing of their own, and a second page with the list of all sounds. See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const DRIP_FACE: (f64, f64) = (900.0, 560.0)
+pub const DRIP_FACE: (f64, f64) = (1080.0, 504.0)
 
-pub fn draw_drip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { draw_plain_face(mut v, m, x) }
+// The front is drawn 1200 units wide.
+priv const DRIP_UNIT: f64 = 0.9
+priv const DRIP_LOOKS: [str; 3] = ["Plastic", "Drip", "Walnut"]
+priv const DRIP_GROUND: u32 = 0xE9ECEB
+// Where the list of the sounds stands on the second page, and how many are below each other.
+priv const DRIP_LIST_AT: (f64, f64) = (24.0, 60.0)
+priv const DRIP_FACE_ROWS: u64 = 15
+
+/// Whether the front is on the window now, so that its canvas has to show.
+fn Model.drip_front(m: Model) -> bool { m.dock is .Some(d) && d.page == 0 && m.song.device(d.device) is .Some(x) && x.kind == catalog.DRIP }
+
+pub fn draw_drip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { if m.drip_front() { draw_drip_front(mut v, m, x) } else { draw_drip_list(mut v, m, x) } }
+
+priv fn draw_drip_front(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.drip_heard(x)
+    // In units: the name and the words below the wave go to the list, the arrows to the sounds beside this one.
+    drip_spot(mut v, 1, (256.0, 72.0, 262.0, 32.0), "Sound ${catalog.DRIP_SOUNDS[now].name}, show all sounds", Msg.Instrument { msg: .Page { page: 1 } })
+    drip_spot(mut v, 2, (500.0, 250.0, 96.0, 28.0), "All sounds", Msg.Instrument { msg: .Page { page: 1 } })
+    drip_spot(mut v, 3, (524.0, 72.0, 32.0, 32.0), "Sound before", Msg.Browse { msg: .Skip { down: false } })
+    drip_spot(mut v, 4, (560.0, 72.0, 32.0, 32.0), "Next sound", Msg.Browse { msg: .Skip { down: true } })
+    for i in 0..DRIP_LOOKS.len() {
+        let (a, b) = drip.SKIN_SPOTS[i]
+        at_place(mut v, 5 + i, (a.to_f64() - 18.0) * DRIP_UNIT, (b.to_f64() - 18.0) * DRIP_UNIT) { mut v => v.stack("look", ui.Box { w: px(36.0 * DRIP_UNIT), h: px(36.0 * DRIP_UNIT) }) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("press", DRIP_LOOKS[i], .Fill, .Fill, clear, Msg.Drip { msg: .Look { look: i.to_u32() } })
+            v.describe(if i == m.drip.look.to_u64() { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Look of the window")
+        } }
+    }
+    for i in 0..drip.FRONT_PARTS.len() {
+        let part: view drip.FrontPart = drip.FRONT_PARTS[i]
+        let (left, top, w, h) = (part.x.to_f64() * DRIP_UNIT, part.y.to_f64() * DRIP_UNIT, part.w.to_f64() * DRIP_UNIT, part.h.to_f64() * DRIP_UNIT)
+        let index = part.index
+        let .Some((p, _)) = m.setting(x.id, index) else { continue }
+        let value = m.value_now(x, index)
+        at_place(mut v, 10 + i, left, top) { mut v =>
+            match part.kind {
+                // With the word below it, where a click types.
+                .Knob => v.stack("part", ui.Box { w: px(w), h: px(h + 20.0) }) { mut v =>
+                    turning(mut v, m, x, p, index, h)
+                    typing_field(mut v, m, x, p, index, h, w)
+                }
+                .Slider => drip_slider(mut v, m, x, p, index, w, h, false)
+                .Morph => drip_slider(mut v, m, x, p, index, w, h, true)
+                .Switch | .Choice => v.stack("part", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                    let clear = invisible(mut v)
+                    let msg = if index == catalog.DRIP_EFFECTS { Msg.Device { msg: .Set { index, value: if value >= 0.5 { 0.0 } else { 1.0 } } } } else { Msg.Open { menu: .Choice { index, x: left, y: top + h + 2.0 } } }
+                    v.button_box("press", p.name, .Fill, .Fill, clear, move msg)
+                    v.describe(if index == catalog.DRIP_EFFECTS && value >= 0.5 { ui.SELECTABLE | ui.SELECTED } else if index == catalog.DRIP_EFFECTS { ui.SELECTABLE } else { 0 }, said_value(m.prefs.notes, x, index, p, value))
+                    v.on_input(|move e| { heed(m, e, .Setting { id: x.id, index }) })
+                }
+            }
+        }
+    }
+}
+
+// A button without a picture of its own, over a place of the front in units.
+priv fn drip_spot(mut v: ui.View<Msg>, key: u64, at: (f64, f64, f64, f64), label: str, move msg: Msg) {
+    let pad = ui.Insets { left: (at.0 * DRIP_UNIT).to_f32(), top: (at.1 * DRIP_UNIT).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at("spot", key, ui.Box { w: px((at.0 + at.2) * DRIP_UNIT), h: px((at.1 + at.3) * DRIP_UNIT), pad }) { mut v =>
+        let clear = invisible(mut v)
+        v.button_box("press", label, .Fill, .Fill, clear, move msg)
+    }
+}
+
+// As `turning`, but the handle stays under the pointer: `across` for the long one of the morph.
+priv fn drip_slider(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Param, index: u32, w: f64, h: f64, across: bool) {
+    let id = x.id
+    let value = m.value_now(x, index)
+    v.stack("part", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
+        let clear = invisible(mut v)
+        v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+        describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), m.about(.Some(.Setting { id, index })))
+        for fine in [false, true] { for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+            v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+        } }
+        v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+        v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+        v.on_input(|move e| {
+            // The way that the handle has: see `draw_part` in `drip/front_case.blood`.
+            if across { e.rect.w = (w - 68.0 * DRIP_UNIT).to_f32() } else { e.rect.h = (h - 16.0 * DRIP_UNIT).to_f32() }
+            pointer(m, e, if across { .Handle { id, across: .Some(index), up: .None } } else { .Handle { id, across: .None, up: .Some(index) } })
+        })
+        typing_field(mut v, m, x, p, index, h / 2.0 - 9.0, w)
+    }
+}
+
+// The second page: every sound, the drums on the keys, and who made it.
+priv fn draw_drip_list(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = m.drip_heard(x)
+    block(mut v, 0.0, 0.0, DRIP_FACE.0, DRIP_FACE.1, rgb(DRIP_GROUND))
+    write(mut v, "All sounds", 150.0, 24.0, 200.0, 18.0, 0x23272A, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+    write(mut v, catalog.DRIP_SOUNDS[now].name, 530.0, 22.0, 340.0, 24.0, 0x23272A, ui.Font.sized(18.0, ui.FACE_SEMIBOLD))
+    write(mut v, drip_kind(now), 530.0, 48.0, 340.0, 15.0, 0x4A5257, ui.Font.sized(12.0, 0))
+    at_place(mut v, 40, DRIP_LIST_AT.0, 20.0) { mut v => button(mut v, "back", "Back to the front", .Plain, 116.0, 26.0, false, Msg.Instrument { msg: .Page { page: 0 } }) }
+    at_place(mut v, 41, DRIP_LIST_AT.0, DRIP_LIST_AT.1) { mut v => v.stack("list", ui.Box { w: px(DRIP_LIST_W), h: px(430.0) }) { mut v => drip_sounds(mut v, m, x) } }
+    at_place(mut v, 42, 530.0, 76.0) { mut v =>
+        let star = m.browse.stars.contains(code_of(drip_of(now)))
+        button(mut v, "star", "Favourite", if star { .On } else { .Plain }, 90.0, 26.0, false, Msg.Drip { msg: .Star })
+        v.describe(if star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.DRIP_SOUNDS[now].name)
+    }
+    if catalog.is_drip_kit(m.value_now(x, catalog.DRIP_SOUND)) {
+        let w = drip_drums(m).2 + 24.0
+        at_place(mut v, 43, 530.0, 116.0) { mut v => v.stack("kit", ui.Box { w: px(w), h: px(372.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, 372.0, rgb(PANEL))
+            write(mut v, "Drums on the keys", 12.0, 8.0, 200.0, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            at_place(mut v, 0, 12.0, 28.0) { mut v => v.stack("all", ui.Box { w: px(w - 24.0), h: px(DRIP_KIT_H) }) { mut v => draw_drip_drums(mut v, m) } }
+        } }
+    }
+    at_place(mut v, 44, 860.0, 20.0) { mut v => v.stack("maker", ui.Box { w: px(FILES_W), h: px(84.0) }) { mut v =>
+        block(mut v, 0.0, 0.0, FILES_W, 84.0, rgb(PANEL))
+        at_place(mut v, 0, 8.0, 8.0) { mut v => v.col("words", ui.Box { w: px(FILES_W - 16.0), h: px(70.0), gap: 4.0 }) { mut v => drip_credit(mut v, m) } }
+    } }
+}
+
+// The picture
+
+// How the instrument stands, for the picture of its front.
+priv fn Model.drip_stands(m: Model, x: session.Device, still: bool) -> drip.FrontNow {
+    let place = m.drip_heard(x)
+    let sound: view catalog.DripSound = catalog.DRIP_SOUNDS[place]
+    let number = 1i32
+    for i in 0..place { if catalog.DRIP_SOUNDS[i].bank == sound.bank { number += 1 } }
+    let (bank, family) = (catalog.DRIP_BANKS[sound.bank.to_u64()], catalog.DRIP_FAMILIES[sound.family.to_u64()])
+    let now = drip.FrontNow {
+        skin: m.drip.look.to_i32(), name: std.text.lower(sound.name), kind: std.text.lower(drip_kind(place)), number, still
+        animal: if bank == "Drums" || family == "Drums" { 1 } else if bank == "Mono" { 3 } else if bank == "Wave" { 2 } else { 0 }
+        playing: m.clock.playing, held: m.drag.is_some(), beat: m.playhead().to_f32()
+    }
+    for i in 0..catalog.DRIP_PARAMS.len() { now.values[i] = m.travel_now(x, i.to_u32()).to_f32() }
+    for part in drip.FRONT_PARTS {
+        if part.kind is .Switch | .Choice {
+            let value = m.value_now(x, part.index)
+            let names: [str] = match part.index { catalog.DRIP_PLAYING => catalog.DRIP_PLAYINGS, catalog.DRIP_CHORD => catalog.DRIP_CHORDS, catalog.DRIP_ARPEGGIO => catalog.DRIP_ARPEGGIOS, catalog.DRIP_CHORUS => catalog.DRIP_CHORUSES, _ => ["Off", "On"] }
+            let at = std.num.min(std.f64.round(std.f64.clamp(value, 0.0, 9.0)).to_u64(), names.len() - 1)
+            now.words.push((std.text.lower(names[at]), at.to_u32(), names.len().to_u32()))
+        } else { now.words.push(("", 0, 0)) }
+    }
+    let over = if m.drag is .Some(d) { d.grab } else { m.hover }
+    if over is .Handle { id, across, up } && id == x.id && (if up.is_some() { up } else { across }) is .Some(index) && catalog.param(x.kind, index) is .Some(p) {
+        now.shown = index
+        now.told = std.text.lower(said_value(m.prefs.notes, x, index, p, m.value_now(x, index)))
+    }
+    let keys = m.sounding_keys()
+    for i in 0..128u64 { if keys[i] { now.keys += 1; now.struck = (now.struck * 131 + i + 1) % 1000000007 } }
+    if m.panel_track() is .Some(t) { now.on = m.song.project().audible(t) }
+    now
+}
+
+/// Moves the front of Drip Synth on by `dt` seconds in a canvas of `w` by `h` pixels. Every four numbers in `rects` are a place that
+/// changed: x, y, width and height. Returns how many places there are, and 256 times what comes next: 0 nothing, 1 the dance goes
+/// on, 2 something is on its way, 3 the front is not on the window. It is for the surface in front, as `step_surface` is.
+@export("app_face_drip")
+pub fn app_face_drip(handle: u64, w: u32, h: u32, dt: f32, still: bool, mut rects: [i32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.face.front || !s.model.drip_front() { return 768 }
+    let .Some(x) = s.model.open_drip() else { return 768 }
+    let .Some(f) = std.mem.replace(mut s.face, .None) else { return 768 }
+    // The wave is that of the settings of the song, so a lane that moves them does not have it played again at every frame.
+    if s.model.drag.is_none() { f.drip.listen(x.params) }
+    let places: Vec<i32> = []
+    let next = f.drip.frame(s.model.drip_stands(s.model.heard(x), still), w, h, dt, mut places)
+    s.face = .Some(f)
+    let count = std.num.min(places.len(), rects.len()) / 4
+    for i in 0..count * 4 { rects[i] = places[i] }
+    count.to_u32() + 256 * match next { .Rest => 0u32, .Dance => 1, .Move => 2 }
+}
+
+/// Copies a place of the front as it was painted last, each pixel as 0xAABBGGRR. False if it does not lie in it or `out` has another size.
+@export("app_face_drip_pixels")
+pub fn app_face_drip_pixels(handle: u64, x: u32, y: u32, w: u32, h: u32, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.face is .Some(f) && f.drip.read(x, y, w, h, mut out)
+}
+
+/// Puts on a look of the front, 0 to 2, or keeps it for any other number. Returns the one it has.
+@export("app_face_drip_look")
+pub fn app_face_drip_look(handle: u64, look: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if look < 3 { s.model.drip.look = look; s.model.stale = true }
+    s.model.drip.look
+}
