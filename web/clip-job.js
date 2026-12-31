@@ -25,7 +25,7 @@ function inside(audio) {
 }
 
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
-export function createClipJobs({ read, importSample, replace, progress, report, notes }) {
+export function createClipJobs({ read, sample, importSample, replace, progress, report, notes }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
   // Those that get the recording and give the result in pieces, in memory that goes back and forth, because copying a long one at once stops the page.
   const inPieces = new Set()
@@ -50,10 +50,19 @@ export function createClipJobs({ read, importSample, replace, progress, report, 
     if (job !== current) return
     if (!source || !validAudio(source)) throw Error('The clip audio is missing')
     job.before = { ...source, settings }
-    const { rate, channels } = source
     // A tool on several clips works on more of the recording than this one plays, up to all of it.
-    const { offset, dur } = part ? inside({ ...source, offset: part.from, dur: part.dur }) : source
-    if (!validAudio({ ...source, offset, dur })) throw Error('The clip audio is missing')
+    const range = part ? inside({ ...source, offset: part.from, dur: part.dur }) : source
+    if (!validAudio(range)) throw Error('The clip audio is missing')
+    const { rate, dur } = range
+    let { channels, offset } = range
+    // Words are covered in the original again, not in what was made of it before.
+    if (settings.original) {
+      const original = await sample(settings.original.sample)
+      if (job !== current) return
+      if (original?.rate !== rate || original.channels.length !== channels.length) throw Error('The original recording is missing')
+      channels = original.channels
+      offset = settings.original.offset
+    }
     const worker = job.worker = new Worker(url, { type: 'module' })
     const fail = (message) => {
       if (job !== current || job.after) return
@@ -214,6 +223,7 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
 
   const jobs = createClipJobs({
     report,
+    sample: (id) => store.sample(id),
     async read(clip) {
       const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(clip)
       const audio = sample && await store.sample(sample)
@@ -232,10 +242,10 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       store.putSample(id, sample)
       return true
     },
-    // What "Correct pitch", "Remove a sound" or "Tidy a voice" heard, for their panels.
+    // What "Correct pitch", "Remove a sound", "Tidy a voice" or "Cover a word" heard, for their panels.
     notes(clip, rows) {
       const { exports: x, handle } = ui()
-      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n) || x.app_paint_found(handle, clip, ptr, n) || x.app_voice_found(handle, clip, ptr, n))
+      lend(x, [rows], (ptr, n) => x.app_tune_notes(handle, clip, ptr, n) || x.app_paint_found(handle, clip, ptr, n) || x.app_voice_found(handle, clip, ptr, n) || x.app_cover_found(handle, clip, ptr, n))
     },
     progress(value) {
       const { exports: x, handle, wake } = ui()

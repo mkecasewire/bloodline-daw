@@ -12,7 +12,7 @@ const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrenc
 // `session.FIRST_RENDER`: from here on, samples are the sounds of plugin tracks.
 const FIRST_RENDER = 2 ** 30
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
-const MIXED_BY_BROWSER = [1, 2, 4, 6]
+const MIXED_BY_BROWSER = [4, 6]
 
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
@@ -45,7 +45,8 @@ export function loadEngine() {
 // enough for a gap in a song that plays, so they are kept.
 const decoders = []
 
-async function decodeWithWorker(file, rate) {
+/** `job` is a `file` to decode or a `sample` to bring to another rate. */
+async function decodeWithWorker(job, rate) {
   let worker = decoders.pop()
   const wasm = worker ? undefined : await loadEngine()
   worker ??= new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
@@ -55,7 +56,7 @@ async function decodeWithWorker(file, rate) {
       worker.onmessageerror = () => reject(Error('a background task failed'))
       worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
       worker.onmessage = ({ data }) => resolve(data)
-      worker.postMessage({ wasm, file, rate })
+      worker.postMessage({ ...job, wasm, rate })
     })
     return result
   } finally {
@@ -74,10 +75,17 @@ export function needsConversion(sample, rate) {
 /** The sample at another rate and with at most two channels. */
 export async function convert(sample, rate) {
   if (!needsConversion(sample, rate)) return sample
-  const { channels } = sample
-  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
-  const offline = new OfflineAudioContext(Math.min(2, channels.length), frames, rate)
-  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
+  const stereo = sample.channels.length > 2 ? await inStereo(sample) : sample
+  if (sample.rate === rate) return stereo
+  const result = await decodeWithWorker({ sample: { rate: sample.rate, channels: stereo.channels } }, rate)
+  if (!result.ok) throw Error(result.error)
+  return result.sample
+}
+
+/** The browser only mixes: at another rate, Chrome would draw straight lines between the samples, which dulls the sound. */
+async function inStereo({ rate, channels }) {
+  const offline = new OfflineAudioContext(2, channels[0].length, rate)
+  const buffer = offline.createBuffer(channels.length, channels[0].length, rate)
   channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
   const source = new AudioBufferSourceNode(offline, { buffer })
   if (MIXED_BY_BROWSER.includes(channels.length)) source.connect(offline.destination)
@@ -656,6 +664,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'streamLanes', ...change })
     },
 
+    /** Has the stream of `playStream` on a track play the notes of the song too, as in `PlayedStream.sing`, or no longer with null. */
+    streamNotes(track, song) {
+      sendLive({ type: 'streamNotes', track, song })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },
@@ -834,7 +847,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Decodes a WAV file at this rate, which may be its own. */
     async decodeAt(file, rate) {
-      const result = await decodeWithWorker(file, rate)
+      const result = await decodeWithWorker({ file }, rate)
       if (!result?.ok) throw Error('it could not be read')
       return result.sample
     },
@@ -846,7 +859,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const kind = await sniffFormat(file)
       if (kind && typeof Worker !== 'undefined') {
         const rate = ensureContext().sampleRate
-        const result = await decodeWithWorker(file, rate).catch(() => ({ ok: false }))
+        const result = await decodeWithWorker({ file }, rate).catch(() => ({ ok: false }))
         if (result?.ok) return result.sample
         if (kind === 'aiff') throw Error('it could not be read as AIFF')
       }

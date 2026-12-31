@@ -121,6 +121,8 @@ pub struct Part {
     pub channel: u8
     pub program: Option<u8> = .None
     pub drums: bool = false
+    /// What a kit calls the drum on each key, in place of the General MIDI name. Empty, or 128 names, some of them empty.
+    pub drum_names: Vec<str> = []
     pub transpose: Transpose = Transpose {}
     pub staves: Vec<Staff> = []
     pub dynamics: Vec<Dynamic> = []

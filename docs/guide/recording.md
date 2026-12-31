@@ -241,8 +241,9 @@ Build a beat kick first, then snare, then hats, all in one clip.
 - To take out a wrong note, hold its key and press **Delete** while you record. All notes of that key go as the song passes them. The button
   **Erase the keys I hold** does the same without the second hand.
 - If you edit the clip while you record, your edit stays and the new notes join it.
-- If the browser crashes, the notes come back into the clip, with those you had taken back or erased.
-- Notes for plugins and hardware synths are kept in the same way, but you only hear them again after you stop.
+- If the browser crashes, the notes come back into the clip, without those you had taken back or erased.
+- VST3 instruments and hardware synths play each round again too. While you record, a VST3 instrument leaves out the wheel movements
+  that are already in the clip, as you hold the wheels. You hear them after you stop.
 
 Choose **New clip** to record as before.
 
