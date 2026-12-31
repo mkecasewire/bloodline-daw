@@ -233,7 +233,7 @@ priv fn ornament_sign(d: Doc, n: u32, below: bool) -> Option<i32> {
 // Whether words slow the music down (true) or bring its tempo back. `.None` for others.
 priv fn pace_word(said: str) -> Option<bool> {
     let low = " ${said.lower().replace(".", " ").replace(",", " ").replace("(", " ").replace(")", " ").replace("\n", " ").replace("\u{a0}", " ")} "
-    let words = [w for w in low.split(" ") if !w.is_empty()]
+    let words = [w.clone() for w in low.split(" ") if !w.is_empty()]
     if words.any({ w => w == "senza" || w == "non" }) { return .None }
     if words.any({ w => w == "rit" || w == "ritard" || w == "ritardando" || w == "rall" || w == "rallentando" }) { return .Some(true) }
     for i in 1..words.len() { if words[i - 1] == "a" && words[i] == "tempo" { return .Some(false) } }
