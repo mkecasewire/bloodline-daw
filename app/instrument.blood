@@ -245,7 +245,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
                 for k in offered_instruments() { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                     item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
                 } }
-                item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
+                item(mut v, "vst", "Plugin…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
                 item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
                 item(mut v, "find", "Find a sound…", 160.0, false, Msg.Browse { msg: .Open })
                 if sfz { item(mut v, "sfz", "Save as SFZ…", 160.0, false, Msg.SaveSfz { msg: .Open }) }
@@ -361,8 +361,10 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if x.kind == session.PLUGIN {
         v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             button(mut v, "kind", device_name(x), .Field, 232.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
-            device_switch(mut v, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
+            teach_title(mut v, m, .Kind, 0, "")
+            device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
             button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+            teach_title(mut v, m, .RemoveInstrument, 0, "")
         }
         draw_plugin(mut v, m, x)
         return
@@ -376,13 +378,18 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
-        device_switch(mut v, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
+        teach_title(mut v, m, .Kind, 0, "")
+        device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, Msg.Browse { msg: .Skip { down: false } })
+        teach_title(mut v, m, .EarlierSound, 0, "")
         button(mut v, "sound", name, .Field, if m.w < WIDE_W { 92.0 } else if m.w < 1010.0 { 100.0 } else { 154.0 }, 23.0, false, Msg.Browse { msg: .Open })
+        teach_title(mut v, m, .Sound, 0, "")
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, Msg.Browse { msg: .Skip { down: true } })
+        teach_title(mut v, m, .NextSound, 0, "")
         blend_button(mut v, m, d, x)
-        original_button(mut v, x)
+        original_button(mut v, m, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        teach_title(mut v, m, .RemoveInstrument, 0, "")
         if pages > 1 { setting_pages(mut v, m, page, pages) }
     }
     if is_keys(x.kind) { draw_keyboards(mut v, m, d, m.heard(x)); return }

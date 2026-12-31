@@ -1,6 +1,7 @@
 // "Find similar": has workers describe the built-in sounds and the files of the person's folders, keeps that in this browser, and
 // tells the app which are nearest to a sound. See "Similar sounds" in docs/architecture.md.
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // A new way to describe sounds needs a new number, or the old descriptions stay.
 const DATABASE = 'bloodline-alike-2'
@@ -59,7 +60,7 @@ function talk(start) {
       worker.onerror = (event) => {
         worker.terminate()
         worker = undefined
-        reject(Error(event.message || 'a background task failed'))
+        reject(Error(workerFault(event)))
       }
       worker.postMessage(message, moved)
     }))

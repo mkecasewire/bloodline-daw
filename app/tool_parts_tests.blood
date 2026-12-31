@@ -175,3 +175,34 @@ test "clean up stays open after Apply for the next fault" {
     press_on(mut r, "Hum", 0)
     assert cleaning(r).kind == "hum" && r.m.tool.clip == clip && r.m.tool.dur == dur
 }
+
+test "a clip with nothing to repair is left out and named, and the others are done in one step" {
+    let (r, ids, _) = two_recordings()
+    open_tool(mut r, "Clean up…")
+    assert job_request(r.m).contains("\"others\":true")
+    let old = r.m.song.project().to_owned()
+    let files = r.m.song.samples().len()
+    // The host gives the same recording back if it has nothing to repair.
+    job_progress(mut r.m, 1.0)
+    tool_action(mut r.m, .Apply)
+    let one = r.m.tool.sample
+    assert take_result(mut r.m, ids[0], one, 0.0, 4.0) && next_part(mut r.m) && r.m.tool.clip == ids[1]
+    assert made_part(mut r, 4.0)
+    assert r.m.song.clip(ids[0]) is .Some(c) && c.sample == one
+    assert r.m.song.clip(ids[1]) is .Some(d) && r.m.song.sample(d.sample) is .Some(x) && x.name == "Made"
+    assert r.m.notice == "Nothing to repair, so left as before: “One” at 1.1.1. The other clips are done."
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().to_owned() == old
+
+    // Without anything to repair there is nothing to undo, and closing drops no recording of the song.
+    r.m.picked = [x for x in ids]
+    open_tool(mut r, "Clean up…")
+    for id in ids {
+        let sample = r.m.tool.sample
+        assert take_result(mut r.m, id, sample, 0.0, 4.0)
+        let _ = next_part(mut r.m)
+    }
+    close_tool(mut r.m)
+    assert r.m.song.project().to_owned() == old && r.m.song.samples().len() >= files
+    assert r.m.notice.contains("Nothing was changed")
+}
