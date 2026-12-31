@@ -83,8 +83,9 @@ function descriptor(tag, ...parts) {
   return join(bytes(tag), size, body)
 }
 
-function sampleEntry(rate, bitrate, config, channels) {
-  const decoder = descriptor(4, bytes(0x40, 0x15, 0, 0x20, 0), uint(bitrate), uint(bitrate), descriptor(5, config))
+/** How a player decodes the sound: AAC with its `config`, or MP3 without one. */
+export function sampleEntry(rate, bitrate, config, channels) {
+  const decoder = descriptor(4, bytes(config ? 0x40 : 0x6b, 0x15, 0, 0x20, 0), uint(bitrate), uint(bitrate), config ? descriptor(5, config) : [])
   const esds = full('esds', descriptor(3, word(1), bytes(0), decoder, descriptor(6, bytes(2))))
   return box('mp4a', zeros(6), word(1), zeros(8), word(channels), word(16), zeros(4), word(rate), word(0), esds)
 }

@@ -106,7 +106,7 @@ your song stay as they were, also if you click **Stop**. A track that you muted 
 If a track is on solo, every version has only what is on solo, and the panel names it.
 
 The **Sing-along video** needs [words with times](lyrics.md). It shows the line that is sung and the next one on a dark
-background, as an MP4 with **AAC**, or a MOV if you chose another format. Some browsers cannot make a video. You then get the
+background, as an MP4 with **AAC**, or with **MP3** if your browser cannot make AAC. Some browsers cannot make a video. You then get the
 other versions and a message.
 
 ## An MP3 to send
@@ -152,8 +152,8 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
 
 - The picture is copied as it is, so it loses nothing and the export is quick. The old sound of the video is left out. To keep it,
   use **Sound on a track** in the window of the video and mix it with the rest.
-- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing. Some browsers, such as
-  Firefox on some systems, cannot make AAC and offer only the second.
+- For an MP4 or MOV in H.264, H.265, AV1 or VP9, **AAC** gives an MP4, which plays almost everywhere. **Uncompressed** gives a MOV for further editing,
+  which Firefox plays without its sound. Some browsers, such as Firefox on some systems, cannot make AAC and offer **MP3** in its place, also as an MP4.
 - **Whole song** keeps the picture to its end, even if the music stops earlier. **Loop** and **Selection** start and end the
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - A WebM recording in VP8, VP9 or AV1 stays a WebM. Its new sound is **Opus**. If the browser cannot make Opus,

@@ -3795,12 +3795,13 @@ cut times in file seconds, and the end of the film as the last, through `app_vid
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
 
-With `film` ("aac" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
+With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
 of a `Blob`, so a large video never has to fit in memory. `web/film-export.js` takes the picture from the last sync sample before
 the range and writes an edit list that skips the rest. A picture that is on screen at the start gets the start as its time,
-because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the M4A or
-WAV file that the export made anyway: AAC goes into an MP4, uncompressed sound into a MOV.
+because some players would otherwise move the edit to a whole picture and leave the sound behind. The sound comes from the
+file that the export made anyway: AAC or MP3 goes into an MP4, uncompressed sound into a MOV. Firefox plays no uncompressed
+sound in a video, so a browser that cannot make AAC gets MP3.
 
 ## Play waits
 
