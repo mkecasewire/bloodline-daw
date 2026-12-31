@@ -1,6 +1,7 @@
 // "Correct pitch…" on the part of a recording that a clip plays: `tuneClip` and its worker. The recording comes and the result
 // goes in pieces, so that neither the page nor the worker ever copies all of it.
 import { alloc, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 /** Frames in a piece. */
 const PIECE = 1 << 17
@@ -77,7 +78,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.ur
   onmessage = async ({ data }) => {
     if (data.parts) return deliver(data.parts)
     try {
-      const response = await fetch(new URL('./tune.wasm', import.meta.url))
+      const response = await fetchPart(new URL('./tune.wasm', import.meta.url))
       if (!response.ok) throw Error(`tune.wasm could not be loaded (${response.status})`)
       const x = instantiate(new WebAssembly.Module(await response.arrayBuffer()))
       const { settings, rate, offset, dur } = data

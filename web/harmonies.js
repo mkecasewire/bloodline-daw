@@ -3,6 +3,7 @@
 import { Engine } from './engine.js'
 import { alloc, breathe, chunks, instantiate, lend, planSamples, pull } from './wasm.js'
 import { renderMix } from './wav.js'
+import { fetchPart, workerFault } from './late.js'
 
 const NONE = new Float32Array(0)
 
@@ -116,7 +117,7 @@ export function createHarmonies({ ui, store, importSample, engine, readPlan, loa
     const channels = audio.channels.map((data) => data.slice(from, from + Math.ceil(dur * audio.rate - 1e-6)))
     const worker = new Worker(new URL(import.meta.url), { type: 'module' })
     open = { key, worker, rate: audio.rate }
-    worker.onerror = (event) => current && fail(current, Error(event.message || 'The backing voices could not be made.'))
+    worker.onerror = (event) => current && fail(current, Error(workerFault(event)))
     worker.onmessage = async ({ data }) => {
       if (data.need) {
         const found = await load(data.need).catch(() => undefined)
@@ -176,7 +177,7 @@ export function createHarmonies({ ui, store, importSample, engine, readPlan, loa
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
   const module = async (name) => {
-    const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+    const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
     if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status}).`)
     return instantiate(new WebAssembly.Module(await response.arrayBuffer()))
   }
