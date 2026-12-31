@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createKeptExports, LIMIT, shrink } from './kept-exports.js'
+import { createKeptExports, LIMIT, shrink, tempoOf } from './kept-exports.js'
 
 function memory() {
   let rows = []
@@ -36,4 +36,15 @@ test('a large file becomes Opus, or MP3 without an encoder for Opus, and a small
   assert.equal(await shrink({ blob, format: 'wav' }, { decode, encode: async (mix, rate, { format }) => format + mix.frames }), 'opus4')
   const encode = async (mix, rate, { format }) => { if (format === 'opus') throw Error('no'); return format }
   assert.equal(await shrink({ blob, format: 'flac' }, { decode, encode }), 'mp3')
+})
+
+test('an export is kept with its tempo, and each change of it counts', async () => {
+  const kept = createKeptExports({ store: memory(), estimate: () => ({}) })
+  // An empty song, and the same with a slide to another tempo at beat 8.
+  const plain = Float64Array.from({ length: 20 }, (_, i) => ({ 0: 2, 1: 120, 2: 4, 14: 1 })[i] ?? 0)
+  const slide = (bpm) => Float64Array.from([...plain.with(14, 6), 1, 0, 8, bpm, 1])
+  await kept.keep(1, 'Song', { size: 10 }, tempoOf(slide(90)))
+  const [{ tempo }] = await kept.list(1)
+  assert.equal(tempo, tempoOf(slide(90)))
+  assert.equal(new Set([plain, plain.with(1, 121), slide(90), slide(91)].map(tempoOf)).size, 4)
 })
