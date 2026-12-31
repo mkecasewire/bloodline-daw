@@ -57,7 +57,7 @@ export function openGiveAway({ own, less, left, save }) {
     </style>
     <h2 id="give-title">Copy for somebody else</h2>
     <p>Whoever opens a copy finds all that is in it, also what you cannot hear.</p>
-    <p><label><input type="checkbox">Leave out what cannot be heard</label></p>
+    <p><label><input type="checkbox" aria-label="Leave out what cannot be heard">Leave out what cannot be heard</label></p>
     <div id="give-list"><p>These go:</p><ul></ul><p id="give-whole"></p></div>
     <p role="status"></p>
     <p>Your own song stays as it is, and so do copies that you have already sent.</p>
