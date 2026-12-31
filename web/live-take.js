@@ -13,7 +13,7 @@ const REST = { bend: 0, modulation: 0, pressure: 0 }
  * `touch(seconds, pitch, what, value)` gets what one finger does: 0 its pitch, 1 its brightness, 2 its pressure.
  * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
  * that goes up, 1 for one that goes down (pitch, velocity), both with `REPEATED` more for the pitch if a held key repeats, 2 for the wheels (bend, modulation), 3 for the pressure (pressure, 0), 4 to 6 for a finger (pitch, value), 7 for a key
- * under the pedal that goes up or down again (pitch, 1 or 0), 8 for keys that begin (1) or stop to erase, and 9 for a round that was taken back; `seconds` is how far
+ * under the pedal that goes up or down again (pitch, 1 or 0), 8 for keys that begin (1) or stop to erase, and 9 for a round that was taken back (its number from 1, or 0 for the last one); `seconds` is how far
  * the take was.
  */
 export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
@@ -46,7 +46,7 @@ export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
       return void lift(at, pitch, up)
     }
     if (type === 'back') {
-      fresh.push(on < 0 ? [9, at, 0, 0] : [8, at, on, 0])
+      fresh.push(on < 0 ? [9, at, -1 - on, 0] : [8, at, on, 0])
       // A crash must not bring back what the person has just seen go.
       return hand()
     }
@@ -112,7 +112,7 @@ export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
     /** Hears of keys that the pedal holds, as `onLift` of live-play.js gives it. */
     lift: (key) => hear({ type: 'lift', ...key }),
 
-    /** Keeps that keys begin (1) or stop (0) to erase, or that the last round was taken back (-1), which the app has done already. */
+    /** Keeps that keys begin (1) or stop (0) to erase, or that a round was taken back, which the app has done already: the last one (-1), or less than that by its number from 1. */
     back: (on) => hear({ type: 'back', on, time: now() }),
 
     /** Whether a take is under way. */
@@ -123,6 +123,45 @@ export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
       timer = 0
       fresh = []
       take = null
+    },
+  }
+}
+
+/**
+ * The same for several tracks at once, each with what it needs of its own. `tracks()` gives those that a take which begins records. The functions
+ * of `createLiveTake` get the track before all else, `keep` after it, and what is heard says of which `track` it is.
+ */
+export function createLiveTakes({ tracks, rate, now, send, turn, touch, lift, keep }) {
+  const takes = new Map()
+  let recorded = []
+
+  function of(track) {
+    if (!takes.has(track)) {
+      const mine = (run) => (...rest) => run(track, ...rest)
+      takes.set(track, createLiveTake({
+        rate, now, send: mine(send), turn: mine(turn), touch: mine(touch), lift: mine(lift), keep: (events, seconds) => keep(events, seconds, track),
+      }))
+    }
+    return takes.get(track)
+  }
+
+  return {
+    async begin(counted) {
+      for (const track of recorded) of(track).end()
+      recorded = [...tracks()]
+      await Promise.all(recorded.map((track) => of(track).begin(counted)))
+    },
+    note: (note) => of(note.track).note(note),
+    wheels: (turned) => of(turned.track).wheels(turned),
+    finger: (moved) => of(moved.track).finger(moved),
+    lift: (key) => of(key.track).lift(key),
+    /** Only the first of them erases. A round is taken back for all. */
+    back: (on) => (on < 0 ? recorded : recorded.slice(0, 1)).forEach((track) => of(track).back(on)),
+    /** Whether a take is under way, or one that records a track. */
+    active: (track) => (track === undefined ? recorded.length > 0 : recorded.includes(track)),
+    end() {
+      for (const track of recorded) of(track).end()
+      recorded = []
     },
   }
 }

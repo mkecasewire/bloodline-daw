@@ -211,6 +211,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
   [Sing along…](app) See [Practise along with a song](practice.md).
+- **Record two players at once.** Give each keyboard and game controller a track of its own. All of them record together, and one undo
+  takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).

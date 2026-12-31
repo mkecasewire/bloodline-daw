@@ -36,6 +36,11 @@ const midiBox = `(() => {
   }
   window.turnBox = (n) => { for (let v = 60; v < 66; v++) for (const port of ports) port.onmidimessage?.({ data: Uint8Array.of(0xb0, n, v) }) }
 })()`
+// Two keyboards of one name. Each access has ports of its own, as in a browser.
+const twoPlayers = `navigator.requestMIDIAccess = async () => {
+  const port = (id) => [id, { id, name: 'Big keys', state: 'connected', connection: 'open', onmidimessage: null, close: async () => {} }]
+  return { inputs: new Map([port('one'), port('two')]), outputs: new Map(), onstatechange: null }
+}`
 // The dialog that records a hardware synth for export, with an input that this computer lacks.
 const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => void chooseReturn([{ name: 'Lead', start: 0, end: 8 }], {
   recorder: { opened: () => true, recording: () => false, inputChannels: () => 2 },
@@ -279,6 +284,8 @@ export const PANELS = [
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
   { name: 'knobs that follow', open: turned, after: forgotten },
   { name: 'instrument with knobs', open: [...turned, { press: 'Escape' }, notes, 'Instrument of the track'], after: forgotten },
+  { name: 'players', open: [notes, { run: twoPlayers }, 'Who plays which track…', { maybe: 'Use a MIDI keyboard' }, { click: 'Track of Big keys' }, { click: 'Melody' }], after: [{ press: 'Escape' }, unplugged] },
+  { name: 'players, the tracks', open: [notes, { run: twoPlayers }, 'Who plays which track…', { maybe: 'Use a MIDI keyboard' }, { click: 'Track of Big keys (2)' }], after: [{ press: 'Escape' }, { press: 'Escape' }, unplugged] },
   { name: 'what comes in', open: [{ run: midiBox }, 'What comes in from MIDI…', { run: 'turnBox(21)' }], after: [unplugged] },
   { name: 'what comes in, tested', open: [{ run: midiBox }, 'What comes in from MIDI…', { click: 'Test my keyboard' }, { click: 'Skip' }, { click: 'Skip' }, { click: 'I have no pedal' }, { click: 'I have no wheels' }], after: [unplugged] },
   panel('guide', 'Guide'),

@@ -59,7 +59,8 @@ import { createCellTake } from './cell-take.js'
 import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
-import { createLiveTake, REPEATED } from './live-take.js'
+import { createLiveTakes, REPEATED } from './live-take.js'
+import { createPlayers, createSharedKeys, PADS } from './players.js'
 import { createFilm } from './film.js'
 import { TRIAL_S, trialAt } from './finer.js'
 import { videoStrip } from './video.js'
@@ -363,6 +364,7 @@ const EFFECT = {
   reload: 147,
   takeNotes: 171,
   lastPlayed: 215,
+  keepTies: 922,
   takeLoop: 172,
   takeFrom: 246,
   takeTo: 247,
@@ -1017,7 +1019,7 @@ function disableApp() {
   appFailed = true
   secondGamepad.want(false)
   gamepad.want(false)
-  secondPlay.close()
+  players.each((hand) => hand.close())
   livePlay.close()
   phrases.stop()
   ui?.close()
@@ -1317,13 +1319,13 @@ const capture = tool(show, async () => (await import('./capture-instrument.js'))
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
 const gamepadChoices = createGamepadChoices({
   settings,
-  read: () => ui.exports.app_gamepad_choices(ui.handle),
+  read: (player) => ui.exports.app_gamepad_choices(ui.handle, player),
   use: (player, choices) => ui.exports.app_gamepad_choose(ui.handle, player, choices),
 })
 /** What the first (0) and the second (1) game controller have in common. */
-const gamepadPlayer = (player, keys) => ({
-  hear: (bytes, at) => keys().hear(GAMEPAD, bytes, at),
-  gone: () => keys().unplug(GAMEPAD),
+const gamepadPlayer = (player, place) => ({
+  hear: (bytes, at) => players.play(player, bytes, at),
+  gone: () => players.release(PADS[player]),
   button(index, down) {
     if (!ui || appFailed || (down && hold.active())) return 0
     const played = ui.exports.app_gamepad_button(ui.handle, player, index, down)
@@ -1331,15 +1333,19 @@ const gamepadPlayer = (player, keys) => ({
     return played
   },
   takes: (bytes) => controls.takes(GAMEPAD, bytes),
-  found: (kind) => gamepadChoices.found(player, kind),
+  found(kind) {
+    gamepadChoices.found(player, kind)
+    players.pad(player, place(), kind)
+  },
   moved(connected, ...places) {
     if (!ui || appFailed) return
+    if (!connected) players.pad(player, null)
     ui.exports.app_gamepad_moved(ui.handle, player, connected, ...places)
     ui.wake()
   },
 })
 const gamepad = createGamepad({
-  ...gamepadPlayer(0, () => livePlay),
+  ...gamepadPlayer(0, () => gamepad.place()),
   stick: (bytes) => controls.stick(bytes),
   // Its learned buttons need it as an input.
   ready() {
@@ -1348,7 +1354,7 @@ const gamepad = createGamepad({
   },
 })
 // The settings of the open instrument belong to the stick of the first.
-const secondGamepad = createGamepad({ ...gamepadPlayer(1, () => secondPlay), stick() {}, first: gamepad })
+const secondGamepad = createGamepad({ ...gamepadPlayer(1, () => secondGamepad.place()), stick() {}, first: gamepad })
 const controls = createControls({
   navigator: gamepad.midi,
   settings,
@@ -1379,14 +1385,15 @@ let companionBy = 0
 let liveCompanion
 let livePlugins = []
 let notesKept = 0
-const liveTake = createLiveTake({
+const liveTake = createLiveTakes({
+  tracks: () => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_note_tracks(ui.handle, ptr, length)),
   rate: audio.sampleRate,
-  send: (at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on),
-  turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
-  touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
-  lift: (...key) => ui.exports.app_take_lift(ui.handle, ...key) && ui.wake(),
+  send: (track, at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on, track),
+  turn: (track, ...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels, track),
+  touch: (track, ...finger) => ui.exports.app_take_finger(ui.handle, ...finger, track),
+  lift: (track, ...key) => ui.exports.app_take_lift(ui.handle, ...key, track) && ui.wake(),
   now: () => audio.clock().currentTime,
-  keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
+  keep: (events, seconds, track) => store.rescue.notes(++notesKept, { events, seconds, track }),
 })
 const lastPlayed = createLastPlayed({
   now: () => audio.clock().currentTime,
@@ -1423,8 +1430,9 @@ const playedTrack = createPlayedTrack(settings)
 /** A note that was played by hand was heard. */
 function heard(note) {
   liveTake.note(note)
-  lastPlayed.note(note, liveTake.active())
-  playedTrack.note(tab.song, note)
+  lastPlayed.note(note, liveTake.active(note.track))
+  // Whoever has a track of their own plays it after a reload anyway.
+  if (note.by === undefined) playedTrack.note(tab.song, note)
   if (songPlaying) ui.exports.app_capture_key(ui.handle, note.track, songPosition, note.time - songSeen, note.pitch + (note.repeats ? REPEATED : 0), note.velocity ?? 0, note.type === 'on')
 }
 
@@ -1451,6 +1459,7 @@ function playNote(track, pitch, velocity, on) {
 }
 
 function releaseHardware() {
+  players.each((hand, track) => midiOut.has(track) && hand.releaseAll())
   const track = ui && !appFailed ? ui.exports.app_live_track(ui.handle) : 0
   if (midiOut.has(track)) livePlay.releaseAll()
   audio.clearMidi(midiOut.has(track) ? track : 0)
@@ -1476,7 +1485,10 @@ const grooves = tool(show, async () => (await import('./grooves.js')).createGroo
 const stageView = createStageView({ settings, go: () => runCommand('Large view for the stage: Start, or go on to the next part') })
 const midiIn = createMidiIn({
   settings,
-  release: (id) => livePlay.releaseDevice(id),
+  release(id) {
+    livePlay.releaseDevice(id)
+    players.release(id)
+  },
   devices(lines) {
     lend(ui.exports, [new TextEncoder().encode(lines.join('\n'))], (...slice) => ui.exports.app_midi_in(ui.handle, ...slice))
     ui.wake()
@@ -1486,9 +1498,12 @@ const midiIn = createMidiIn({
     ui.wake()
   },
 })
+const keysHeld = createSharedKeys()
+/** Whether a press on a keyboard is for something else than a note. */
+const takenKey = (device, data) => onStage() || stageView.takes(device, data) || controls.takes(device, data)
 const livePlay = createLivePlay({
   context: audio.clock,
-  play: playNote,
+  play: (track, pitch, ...how) => keysHeld.turn('hand', track, pitch, how[1]) && playNote(track, pitch, ...how),
   repeat: {
     step: audio.repeat,
     key(...key) {
@@ -1513,19 +1528,19 @@ const livePlay = createLivePlay({
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
     ui.wake()
   },
-  onHeard: heard,
-  onLift: liveTake.lift,
+  onHeard: (note) => (note.type === 'on' || keysHeld.ends('hand', note.track, note.pitch)) && heard(note),
+  onLift: (key, track) => liveTake.lift({ ...key, track }),
   onErase(on) {
     const used = Boolean(ui && !appFailed && ui.exports.app_erase_keys(ui.handle, on))
     if (used) ui.wake()
     return used
   },
-  onWheels(turned) {
-    liveTake.wheels(turned)
+  onWheels(turned, track) {
+    liveTake.wheels({ ...turned, track })
     lastPlayed.wheels(turned)
   },
-  onFinger(finger) {
-    liveTake.finger(finger)
+  onFinger(finger, track) {
+    liveTake.finger({ ...finger, track })
     lastPlayed.finger(finger)
   },
   chord(pad, on) {
@@ -1548,28 +1563,80 @@ const livePlay = createLivePlay({
       return pitch === undefined ? null : { pitch, place, velocity, snap: !!snap, modulation: !!modulation, x, y }
     },
   },
-  taken: (device, data) => onStage() || stageView.takes(device, data) || controls.takes(device, data),
+  taken: takenKey,
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
   },
   onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
   tame: midiIn.hear,
+  elsewhere: { hear: (id, event) => players.hear(id, event), gone: (id) => players.release(id) },
   onDevices(names, devices) {
     midiIn.connected(devices)
+    players.devices(devices)
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
   },
   report: show,
 })
-// The track of a second game controller. It is heard, but not recorded.
-const secondPlay = createLivePlay({
-  context: audio.clock,
-  play: (track, ...key) => midiOut.play(track, ...key) || pluginTracks.play(track, ...key) || audio.live(track, ...key),
-  wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
-  onNote() {}, onWheels() {}, onKeys() {}, onDevices() {},
-  taken: (device, data) => controls.takes(device, data),
-  report: show,
+let fingerMode = 'auto'
+function setFingers(mode) {
+  fingerMode = mode
+  livePlay.setFingers(mode)
+  players.each((hand) => hand.setFingers(mode))
+}
+
+/** Plays a note on a track that is not the selected one. */
+function playAside(track, ...key) {
+  if (midiOut.play(track, ...key)) audio.lead(track, ...key)
+  else pluginTracks.play(track, ...key) || audio.live(track, ...key)
+}
+
+/** Plays a track beside the selected one, for whoever has it for themselves. */
+function makePlayer(own) {
+  // A key ends the way it began, whichever track is selected by then.
+  const ways = new Map()
+  const hand = createLivePlay({
+    context: audio.clock,
+    play(track, pitch, velocity, on) {
+      const way = (!on && ways.get(pitch)) || (track === ui.exports.app_live_track(ui.handle) ? playNote : playAside)
+      if (on) ways.set(pitch, way)
+      if (keysHeld.turn(own, track, pitch, on)) way(track, pitch, velocity, on)
+    },
+    wheels: (track, ...turn) => midiOut.wheels(track, ...turn) || audio.wheels(track, ...turn),
+    pedal: audio.pedal,
+    express: audio.express,
+    hardwarePedal: (track, down) => midiOut.pedal(track, down),
+    onNote() {}, onKeys() {}, onDevices() {},
+    onHeard: (note) => (note.type === 'on' || keysHeld.ends(own, note.track, note.pitch)) && heard({ ...note, by: own }),
+    onLift: (key, track) => liveTake.lift({ ...key, track }),
+    onWheels(turned, track) {
+      liveTake.wheels({ ...turned, track })
+      lastPlayed.wheels({ ...turned, by: own })
+    },
+    onFinger(finger, track) {
+      liveTake.finger({ ...finger, track })
+      lastPlayed.finger({ ...finger, by: own })
+    },
+    taken: takenKey,
+    tame: midiIn.hear,
+    report: show,
+  })
+  hand.setFingers(fingerMode)
+  return hand
+}
+const players = createPlayers({
+  settings,
+  song: () => tab.song,
+  make: makePlayer,
+  main: () => livePlay,
+  tell(lines) {
+    if (!ui || appFailed) return
+    lend(ui.exports, [new TextEncoder().encode(lines)], (...slice) => ui.exports.app_players(ui.handle, ...slice))
+    ui.wake()
+  },
+  ties: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_player_ties(ui.handle, ptr, length))),
+  tracks: () => (ui && !appFailed ? pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_player_tracks(ui.handle, ptr, length)) : []),
 })
 // Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
 function feedCell(id, channels) {
@@ -1718,7 +1785,7 @@ watchSound({
   renew: audio.renew,
   onSlept() {
     livePlay.releaseAll()
-    secondPlay.releaseAll()
+    players.each((hand) => hand.releaseAll())
     if (!songPlaying && !take) return
     // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
     if (audio.clock().currentTime > 0) trouble('sound', SLEPT, true)
@@ -1920,7 +1987,7 @@ function aimKeys() {
   livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
   livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
   const second = onStage() ? 0 : ui.exports.app_gamepad_track(ui.handle)
-  secondPlay.setTrack(second)
+  players.aim()
   const wanted = !onStage() && !!ui.exports.app_gamepad_wanted(ui.handle)
   gamepad.want(wanted)
   secondGamepad.want(wanted && second !== 0)
@@ -2397,7 +2464,9 @@ function perform(effect, argument) {
       return argument === 1 ? settle(useMidi()) : undefined
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
-      return livePlay.setFingers(FINGER_MODES[argument])
+      return setFingers(FINGER_MODES[argument])
+    case EFFECT.keepTies:
+      return players.keep()
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
@@ -2663,7 +2732,7 @@ async function useMidi() {
 /** Uses MIDI keyboards again after a reload, if that needs no question. */
 async function resumeMidi() {
   const fingers = settings.get(FINGERS_KEY)
-  if (fingers && ui.exports.app_finger_mode(ui.handle, fingers)) livePlay.setFingers(FINGER_MODES[fingers])
+  if (fingers && ui.exports.app_finger_mode(ui.handle, fingers)) setFingers(FINGER_MODES[fingers])
   if (!settings.get(MIDI_KEY)) return
   const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
   if (answer?.state === 'granted') await livePlay.useMidi()
@@ -3673,10 +3742,11 @@ async function measureDelay() {
 /** Hands over the notes that were played last (0), or forgets those (1) or all (2). */
 function keepPlayed(what) {
   if (what) return what === 1 ? lastPlayed.forget() : lastPlayed.clear()
-  const { track, run, events } = lastPlayed.offer() ?? {}
+  const { track, run, events, others } = lastPlayed.offer() ?? {}
   if (!track) return
   const { beat, end, bpm } = run ?? { beat: 0, end: 0, bpm: 0 }
-  lend(ui.exports, [Float64Array.from(events.flat())], (...slice) => ui.exports.app_keep_played(ui.handle, track, run !== null, beat, end, bpm, ...slice))
+  const beside = others.flatMap((other) => [other.track, other.events.length, ...other.events.flat()])
+  lend(ui.exports, [Float64Array.from(events.flat()), Float64Array.from(beside)], (...slices) => ui.exports.app_keep_played(ui.handle, track, run !== null, beat, end, bpm, ...slices))
   ui.wake()
 }
 
@@ -3965,10 +4035,14 @@ async function recover(starting = false) {
       back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound${made.length > 1 ? ` from ${made.length} tracks` : ''}`)
     }
     if (notes.length) {
-      const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
-      const whole = Math.max(sounds ? (last - played) / rate : 0, notes.at(-1).seconds)
-      const placed = lend(ui.exports, [events], (ptr, length) =>
-        ui.exports[adds ? 'app_rescue_added' : 'app_rescue_notes'](ui.handle, track, at, whole, loop?.end ?? 0, ptr, length))
+      const whole = Math.max(sounds ? (last - played) / rate : 0, ...notes.map((part) => part.seconds))
+      let placed = false
+      // Several players each have their own.
+      for (const on of new Set(notes.map((part) => part.track ?? track))) {
+        const events = Float64Array.from(notes.filter((part) => (part.track ?? track) === on).flatMap((part) => part.events.flat()))
+        placed = !!lend(ui.exports, [events], (ptr, length) =>
+          ui.exports[adds ? 'app_rescue_added' : 'app_rescue_notes'](ui.handle, on, at, whole, loop?.end ?? 0, ptr, length)) || placed
+      }
       if (placed) back.push('the notes you played')
       else if (!sounds) return store.rescue.end()
     }
@@ -6371,6 +6445,7 @@ async function switchSong(enter, title = 'Opening the song…') {
     return done
   } finally {
     tab.song = store.song()
+    players.again()
     sendTrackViews()
     listenFirst.open()
     sendRecorded()
@@ -6739,7 +6814,7 @@ function settingsHost() {
     useFingers(mode) {
       if (!ui.exports.app_finger_mode(ui.handle, mode)) return false
       settings.set(FINGERS_KEY, mode)
-      livePlay.setFingers(FINGER_MODES[mode])
+      setFingers(FINGER_MODES[mode])
     },
   }
 }

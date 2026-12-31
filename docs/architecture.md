@@ -286,7 +286,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - A project holds up to 1,024 sends, one from a track, group or return to each return. `Send.before` takes one before the fader.
   `can_send` says whether one would go round in a circle through sends, groups and keys; such an edit or file is refused.
   `Track.delay` is in seconds, up to 0.2 either way. Deleting a return removes its sends.
-- `begin_takes(audio, keys, beat)` starts a take on any number of audio tracks, an instrument track or both. `end_takes` gets
+- `begin_takes(audio, keys, beat, others)` checks all armed tracks before starting a take. `keys` is the first instrument
+  track or 0, and `others` lists the remaining instrument tracks. `end_takes` gets
   a sample for each audio track, in the same order, and places everything as one undo step. In between, `session` refuses
   undo, redo, tempo and loop changes, loading, replacing the project and deleting those tracks. The plan then leaves out
   the clips of those tracks. A take of notes alone keeps the loop. `rescue_takes` puts samples on a new track each, or none.
@@ -1297,12 +1298,28 @@ picture, but only while `app_gamepad_wanted` says so and one is connected. It ma
 - The right stick sends steps of two endless knobs to a `createFollowKnobs` of its own, also parts of a step. `Model.followed` gives it at
   least two settings.
 
-A second `createGamepad` reads another controller and shares what is learned. It plays into a `createLivePlay` of its own, on the track that
-`app_gamepad_track` names. These notes are heard, but no recorder gets them. The app keeps the octave and the held buttons for each of the two.
+A second `createGamepad` reads another controller and shares what is learned. It is a player with a track of its own
+from the start, which `app_gamepad_track` names. The app keeps the octave and the held buttons for each of the two, and the panel shows the one that was
+touched last.
 
 `createGamepadChoices` keeps the switches of the panel in the setting `gamepad`, as the number of `app_gamepad_choices` for each kind of
 controller, which is the browser's name for it. The kind that was there last is used before a controller is seen, because the switch for playing
 with the panel closed decides whether one is read at all. Whether the buttons are drums is kept apart for tracks with a kit and without.
+
+### Several players
+
+A MIDI input or game controller can have a track of its own (`app/players.blood`). `web/players.js` tells the app with `app_players` what is connected
+and which tracks were chosen, reads with `app_player_tracks` what each plays, and makes a `createLivePlay` for each such track, beside the one for the
+selected track. A message of a device goes to one of them. `createSharedKeys` keeps two players on one track from ending each other's notes.
+
+- The setting `players` of the browser has `{ device, song, track, name }` for each device. In the song where it was chosen the number of
+  the track counts, elsewhere its name. Request `922` asks the host to read `app_player_ties` and remember them. Nothing of it is in the project.
+- A second device of one name gets " (2)" for as long as both are connected.
+- `Model.rec.keys` is the first armed track with notes, for whoever has no track of their own. Others can be armed beside it only if they have a player
+  (`notes_fit`), and are in `rec.more`. A take has a `Hand` for each. `app_note_tracks` names them, and the exports that take notes say for which one.
+- `end_takes` gets the notes of the others too, so all is one undo step. A piece that comes back after a crash is one step for each track.
+- Only the first track can erase. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
+- `web/last-played.js` keeps parts for each player. What sounded at the same time as the last part goes with it to `app_keep_played`.
 
 ### Playing on a surface
 
@@ -1879,11 +1896,15 @@ app_idea_track(h) -> u32    the track that an idea is being recorded on, or 0
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the notes of a take that was cut off, which went round from until_s back to at_s, 0 without a loop; four numbers an event: 0 key up, 1 key down, 2 wheels, 3 pressure, then the second of the take and pitch (128 more for a hit that a held key repeated) and velocity, bend and modulation, or pressure and 0
 app_rescue_added(h, track: u32, at_s: f64, whole_s: f64, until_s: f64, events: [f64]) -> bool    the same for a take that added its notes to the clips on the track, which keep theirs; it also knows 7 a key under the pedal went up (1) or down (0) with its pitch, 8 keys began (1) or stopped (0) to erase, 9 the last round was taken back
 app_erase_keys(h, on: bool) -> bool              Delete went down or up; while a take adds notes, the keys that are down erase theirs. False if it is not for that
-app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
-app_take_lift(h, at_s: f64, pitch: u32, up: bool) -> bool     a key went up while the pedal holds its note, or down again; false unless the take adds notes
-app_take_repeat(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     the same for a hit of a held key that repeats
-app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64) -> bool     where both wheels and the pressure are from a second of the take on
-app_take_finger(h, at_s: f64, pitch: u32, what: u32, value: f64) -> bool     the finger on one key: `what` 0 is its bend (−48 to 48 semitones), 1 its brightness (−1 to 1), 2 its pressure (0 to 1)
+app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool, track: u32 = 0) -> bool     a key played during a take, from its first beat; negative in the count-in
+app_take_lift(h, at_s: f64, pitch: u32, up: bool, track: u32 = 0) -> bool     a key went up while the pedal holds its note, or down again; false unless the take adds notes
+app_take_repeat(h, at_s: f64, pitch: u32, velocity: f64, on: bool, track: u32 = 0) -> bool     the same for a hit of a held key that repeats
+app_take_wheels(h, at_s: f64, bend: f64, modulation: f64, pressure: f64, track: u32 = 0) -> bool     where both wheels and the pressure are from a second of the take on
+app_take_finger(h, at_s: f64, pitch: u32, what: u32, value: f64, track: u32 = 0) -> bool     the finger on one key: `what` 0 is its bend (−48 to 48 semitones), 1 its brightness (−1 to 1), 2 its pressure (0 to 1)
+app_note_tracks(h, mut out: [u32]) -> u32        the tracks of a take that get notes, the first one first; `track` above is one of them, 0 for the first; words needed
+app_players(h, text: [u8]) -> bool               what is connected to play with, a line each: kind (0 MIDI, 1 and 2 game controllers), track, its name, name of the device, with tabs between; track 0 finds it by name
+app_player_ties(h, mut out: [u8]) -> u32         after request 922: the track and its name for each of those lines, with a tab between; bytes needed
+app_player_tracks(h, mut out: [u32]) -> u32      two words for each: its track (0 if it cannot sound, 4294967295 for the selected one), and whether each note bends there on its own; words needed
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
