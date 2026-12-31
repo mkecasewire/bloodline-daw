@@ -14,10 +14,10 @@ function checked(answer) {
 }
 
 /** The worker returns Drums, Bass, Voice and Rest, in that order, at the original rate and length. */
-async function separateRecording(sample, options) {
+async function separateRecording(sample, run, progress, signal) {
   const { unmix } = await import('./unmix.js')
-  options.signal.throwIfAborted()
-  return unmix(sample, options)
+  signal.throwIfAborted()
+  return unmix(sample, run, progress, signal)
 }
 
 /** start only checks availability. Call fetch only after the user agrees to the download. */
@@ -106,12 +106,9 @@ export function createUnmix({ desktop = globalThis.bloodlineDesktop, onState, se
         if (!(checked(answer) instanceof Float32Array)) throw Error('Stem Fission returned no masks.')
         return answer
       }
-      const parts = await separate(sample, {
-        run: piece, signal: own,
-        progress: value => {
-          if (active === job && Number.isFinite(value)) progress?.(Math.max(0, Math.min(1, value)))
-        },
-      })
+      const parts = await separate(sample, piece, value => {
+        if (active === job && Number.isFinite(value)) progress?.(Math.max(0, Math.min(1, value)))
+      }, own)
       own.throwIfAborted()
       const frames = sample.channels[0].length
       if (!Array.isArray(parts) || parts.length !== 4 || !parts.every(p =>

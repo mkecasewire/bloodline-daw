@@ -70,11 +70,12 @@ test('only spectral data goes to the installed program and the worker returns dr
   })
   const parts = [1, 2, 3, 4].map(value => ({ rate: sample.rate, channels: [Float32Array.of(value, value)] }))
   const progress = []
-  const bridge = createUnmix({ desktop, async separate(audio, options) {
+  const bridge = createUnmix({ desktop, async separate(audio, run, progress, signal) {
     assert.equal(audio, sample)
-    options.progress(0)
-    assert.deepEqual(await options.run(mel, spectrum), Float32Array.of(3))
-    options.progress(1)
+    signal.throwIfAborted()
+    progress(0)
+    assert.deepEqual(await run(mel, spectrum), Float32Array.of(3))
+    progress(1)
     return parts
   } })
   await bridge.start()
@@ -89,7 +90,7 @@ test('aborting an in-flight piece stops the host and ignores late progress or au
   const { desktop, requests } = installed(ready, () => masks)
   const progress = []
   const controller = new AbortController()
-  const bridge = createUnmix({ desktop, async separate(audio, { run, signal, progress }) {
+  const bridge = createUnmix({ desktop, async separate(audio, run, progress, signal) {
     try { await run(Float32Array.of(1), Float32Array.of(2)) } finally { progress(1) }
     signal.throwIfAborted()
     return [audio, audio, audio, audio]

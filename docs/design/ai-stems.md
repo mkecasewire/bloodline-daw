@@ -58,8 +58,8 @@ The panel calls `web/desktop-unmix.js`. Request 471 carries a clip ID and uses a
 Request 472 with a clip ID means the person accepted the download. Request 472 with zero removes the model.
 Request 64 still handles Stop, preview and acceptance. Only the download button sends consent.
 
-The worker entry point expected from #1109 is the named export `unmix(sample, { run, progress, signal })`
+The worker entry point in #1109 is the named export `unmix(sample, run, progress, signal)`
 in `web/unmix.js`. The input is a recording with `rate` and an array of Float32Array `channels`. The worker
 awaits `run(mel, spectrum)` per piece and calls `progress(fraction)` from 0 to 1. It observes the AbortSignal.
 It returns four recordings of the input rate and length in panel order (drums, bass, voice, rest).
-The worker must swap the last two outputs from model order. Only the two tensors go to the desktop process.
+Only the two tensors go to the desktop process.
