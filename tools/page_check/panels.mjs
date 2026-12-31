@@ -87,6 +87,20 @@ const voices = `(() => {
   }
 })()`
 
+// One export of the open song, as `web/kept-exports.js` keeps it: a second of silence as a WAV file.
+const earlierExport = `new Promise((done) => {
+  const wav = new DataView(new ArrayBuffer(16044))
+  const head = [0x46464952, 16036, 0x45564157, 0x20746d66, 16, 0x10001, 8000, 16000, 0x100002, 0x61746164, 16000]
+  head.forEach((word, i) => wav.setUint32(i * 4, word, true))
+  const request = indexedDB.open('bloodline-exports', 1)
+  request.onupgradeneeded = () => request.result.createObjectStore('files', { keyPath: 'id' })
+  request.onsuccess = () => {
+    const tx = request.result.transaction('files', 'readwrite')
+    tx.objectStore('files').put({ id: 'one', song: 1, name: 'Song of yesterday', date: 1.8e12, file: new Blob([wav]) })
+    tx.oncomplete = () => { request.result.close(); done() }
+  }
+})`
+
 export const PANELS = [
   panel('arrangement'),
   panel('audio clip', audio, 'Show the selected clip below the tracks'),
@@ -190,6 +204,10 @@ export const PANELS = [
   panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('reference songs', 'Reference songs…'),
+  { name: 'earlier exports', open: [{ run: earlierExport }, 'Reference songs…'], after: [] },
+  { name: 'blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }], after: ['Reference songs…', { click: 'End test' }, { press: 'Escape' }] },
+  { name: 'end of the blind test', open: [{ run: earlierExport }, 'Reference songs…', { click: 'Blind test…' }, ...Array(5).fill({ click: 'A is better' })],
+    after: ['Reference songs…', { click: 'Back to the list' }, { press: 'Escape' }, { run: "new Promise((done) => { indexedDB.deleteDatabase('bloodline-exports').onsuccess = done })" }] },
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),

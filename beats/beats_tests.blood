@@ -309,3 +309,14 @@ test "describes beats with few tempo points" {
     assert tempo_curve([1.0, 1.0], 0.01).len() == 0
     assert tempo_curve([1.0, 2.0], 0.0).len() == 0
 }
+
+test "drums that play the same on every beat are counted in fours" {
+    let out: Vec<f32> = Vec.filled((16.0 * RATE).to_u64(), 0.0f32)
+    let seed: u64 = 88172645463325252
+    for i in 0..32u64 {
+        drum(mut out, i.to_f64() * 0.5, 60.0, 0.7, 0.05, 0.08, mut seed)
+        drum(mut out, i.to_f64() * 0.5 + 0.25, 0.0, 0.0, 0.06, 0.02, mut seed)
+    }
+    let b = listen(out, Hints {})
+    assert b.times.len() > 28 && b.beats_per_bar == 4
+}
