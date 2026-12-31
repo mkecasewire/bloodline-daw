@@ -311,6 +311,7 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
         SYNTH => .Some(SYNTH_PRESSURE)
         FM => .Some(FM_PRESSURE)
         WAVETABLE => .Some(WT_PRESSURE)
+        PHASEBEND => .Some(PHASE_PRESSURE)
         ACID => .Some(ACID_PRESSURE)
         _ => .None
     }

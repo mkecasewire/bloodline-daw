@@ -1,4 +1,5 @@
-/// The key of the whole song. It is where the places that ask for a key begin; no note depends on it.
+/// The key of the whole song. It is where the places that ask for a key begin; of the notes, only those behind the
+/// effect Follow the chords depend on it.
 namespace session
 
 /// The scales a song can have. Their place here is the number in saved files, so new ones go at the end.

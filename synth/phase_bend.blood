@@ -1,0 +1,238 @@
+/// Two lines played by changing the speed within each cycle of a sine.
+namespace synth
+
+priv const PHASE_VOICES: u64 = 16
+priv const PHASE_SIZE: u64 = 256
+priv const PHASE_DEPTHS: u64 = 5
+priv const PHASE_BANDS: u64 = 5
+
+// The first half of the cycle takes a fraction split of the time.
+priv fn phase_split(p: f64, split: f64) -> f64 {
+    if p < split { 0.5 * p / split } else { 0.5 + 0.5 * (p - split) / (1.0 - split) }
+}
+
+// The three whistles send several cycles through a window. Both ends meet at the wrap.
+priv fn phase_wave(shape: u64, bend: f64, p: f64) -> f64 {
+    let phase = p
+    let window = 1.0f64
+    match shape {
+        0 => phase = phase_split(p, 0.5 - 0.465 * bend)
+        1 | 2 => {
+            let t = if shape == 1 { p } else { phase_split(p, 0.5 - 0.34 * bend) }
+            let width = 0.25 - 0.22 * bend
+            let a = if t < 0.5 { t } else { 1.0 - t }
+            phase = 0.5 * std.f64.clamp((a - 0.25 + width) / (2.0 * width), 0.0, 1.0)
+        }
+        // At full bend the second cycle runs backwards, meeting the first at the top.
+        3 => phase = p + bend * (if p < 0.5 { p } else { 2.0 - 3.0 * p })
+        _ => {
+            phase = p * (1.0 + bend * (shape - 1).to_f64())
+            let slope = if shape == 4 { 1.0 - p } else if shape == 5 { 1.0 - (2.0 * p - 1.0).abs() } else { p }
+            let edge = std.num.min(1.0, 24.0 * std.num.min(p, 1.0 - p))
+            window += bend * (1.5 * slope * edge - 1.0)
+        }
+    }
+    -std.f64.cos(std.f64.TAU * phase) * window
+}
+
+// Prepare each bend with 1, 2, 4, 8 and 16 harmonics. The last sample repeats the first for interpolation.
+priv fn phase_table() -> Vec<f32> {
+    let size = PHASE_SIZE
+    let table: Vec<f32> = Vec.with_capacity(catalog.PHASE_WAVES.len() * PHASE_DEPTHS * PHASE_BANDS * (size + 1))
+    for shape in 0..catalog.PHASE_WAVES.len() {
+        for depth in 0..PHASE_DEPTHS {
+            let bend = depth.to_f64() / (PHASE_DEPTHS - 1).to_f64()
+            let re = [phase_wave(shape, bend, k.to_f64() / size.to_f64()).to_f32() for k in 0..size]
+            let im = Vec.filled(size, 0.0f32)
+            audio.fft_radix2_inplace(mut re, mut im, size)
+            for band in 0..PHASE_BANDS {
+                let limit = 1u64 << band
+                let a = Vec.filled(size, 0.0f32)
+                let b = Vec.filled(size, 0.0f32)
+                // Keep a sine at the very top even when the shape has no fundamental.
+                if band == 0 {
+                    a[1] = -0.5 * size.to_f32()
+                    a[size - 1] = a[1]
+                } else {
+                    for k in 1..=limit {
+                        a[k] = re[k]
+                        a[size - k] = re[k]
+                        b[k] = im[k]
+                        b[size - k] = -im[k]
+                    }
+                }
+                audio.ifft_radix2_inplace(mut a, mut b, size)
+                for x in a { table.push(x) }
+                table.push(a[0])
+            }
+        }
+    }
+    table
+}
+
+// Steps 1 to 5 run once, then hold. Letting go starts step 6 immediately from the present level.
+@derive(Copy)
+priv struct PhaseContour {
+    point: u32 = 0
+    left: u64 = 0
+    level: f64 = 0.0
+    change: f64 = 0.0
+}
+
+priv fn PhaseContour.advance(mut e: PhaseContour, v: Values, base: u32, ticks: f64, held: bool) {
+    if !held && e.point < 6 { e.point = 5; e.left = 0 }
+    if e.left == 0 {
+        if e.point >= 6 || (held && e.point == 5) { return }
+        let index = base + 2 * e.point
+        e.left = std.num.max(1, std.f64.round(v.target(index) * ticks).to_u64())
+        let target = if base == catalog.PHASE_VOLUME_ENV && e.point == 5 { 0.0 } else { v.target(index + 1) }
+        e.change = (target - e.level) / e.left.to_f64()
+        e.point += 1
+    }
+    e.level += e.change
+    e.left -= 1
+}
+
+@derive(Copy)
+priv struct PhaseLine {
+    wave: u64 = 0
+    phase: f64 = 0.0
+    speed: f64 = 0.0
+    from: u64 = 0
+    depth: f32 = 0.0
+    band: f32 = 0.0
+}
+
+priv fn PhaseLine.aim(mut o: PhaseLine, speed: f64, bend: f64) {
+    o.speed = std.f64.clamp(speed, 0.000001, 0.47)
+    let at = std.f64.clamp(bend, 0.0, 1.0) * (PHASE_DEPTHS - 1).to_f64()
+    let depth = std.num.min(at.to_u64(), PHASE_DEPTHS - 2)
+    o.depth = (at - depth.to_f64()).to_f32()
+    // Allow half the available band to each line so their product also fits. Fade in
+    // each new group only once its highest partial is safe.
+    let room = 0.235 / o.speed
+    let band = 0u64
+    let upper = 2.0f64
+    while band < PHASE_BANDS - 2 && room >= upper * 2.0 { band += 1; upper *= 2.0 }
+    o.band = std.f64.clamp(room / upper - 1.0, 0.0, 1.0).to_f32()
+    o.from = ((o.wave * PHASE_DEPTHS + depth) * PHASE_BANDS + band) * (PHASE_SIZE + 1)
+}
+
+@inline
+priv fn phase_pair(table: [f32], i: u64, part: f32, band: f32) -> f32 {
+    let j = i + PHASE_SIZE + 1
+    let a = table[i] + part * (table[i + 1] - table[i])
+    let b = table[j] + part * (table[j + 1] - table[j])
+    a + band * (b - a)
+}
+
+@inline
+priv fn PhaseLine.sample(mut o: PhaseLine, table: [f32]) -> f32 {
+    let pos = o.phase * PHASE_SIZE.to_f64()
+    o.phase += o.speed
+    if o.phase >= 1.0 { o.phase -= 1.0 }
+    let i = o.from + pos.to_u64()
+    let fraction = (pos - pos.to_u64().to_f64()).to_f32()
+    let a = phase_pair(table, i, fraction, o.band)
+    let b = phase_pair(table, i + PHASE_BANDS * (PHASE_SIZE + 1), fraction, o.band)
+    a + o.depth * (b - a)
+}
+
+@derive(Copy)
+priv struct PhaseVoice {
+    a: PhaseLine
+    b: PhaseLine
+    random: u64
+    volume: PhaseContour = PhaseContour {}
+    bend: PhaseContour = PhaseContour {}
+    pitch: PhaseContour = PhaseContour {}
+    vibrato: f64 = 0.0
+    gain: Line = Line {}
+    mix: f32 = 0.0
+    ring: f32 = 0.0
+    noise: f32 = 0.0
+    mean: f32 = 0.0
+}
+
+struct PhaseBend {
+    voices: Vec<PhaseVoice>
+    table: Vec<f32>
+    rate: f64
+    dc: f32
+}
+
+fn PhaseBend.new(rate: f64) -> PhaseBend {
+    let still = PhaseVoice { a: PhaseLine {}, b: PhaseLine {}, random: 0 }
+    PhaseBend { voices: Vec.filled(2 * PHASE_VOICES, still), table: phase_table(), rate, dc: (std.f64.TAU * 8.0 / rate).to_f32() }
+}
+
+fn PhaseBend.start(mut p: PhaseBend, slot: u64, n: Note, v: Values) {
+    p.voices[slot] = PhaseVoice {
+        a: PhaseLine { wave: v.target(catalog.PHASE_WAVE_A).to_u64() }
+        b: PhaseLine { wave: v.target(catalog.PHASE_WAVE_B).to_u64() }
+        random: audio.hash_event_seed(NOISE_SEED, 0, n.pitch)
+    }
+    p.voices[slot].aim(v, n, p.rate)
+}
+
+priv fn PhaseVoice.aim(mut t: PhaseVoice, v: Values, n: Note, rate: f64) {
+    let ticks = rate / TICK.to_f64()
+    t.pitch.advance(v, catalog.PHASE_PITCH_ENV, ticks, n.held || n.fading)
+    t.bend.advance(v, catalog.PHASE_BEND_ENV, ticks, n.held || n.fading)
+    t.volume.advance(v, catalog.PHASE_VOLUME_ENV, ticks, n.held || n.fading)
+    let shift = v.now(catalog.PHASE_VIBRATO) / 100.0 * audio.fast_sin01(t.vibrato.to_f32()).to_f64()
+    t.vibrato = std.f64.fract(t.vibrato + v.now(catalog.PHASE_RATE) / ticks)
+    let speed = 440.0 / rate * std.f64.exp2((n.place + n.bend(v) + t.pitch.level + shift - 69.0) / 12.0)
+    let depth = t.bend.level * std.f64.exp2(n.brighter(v))
+    t.a.aim(speed, depth * v.now(catalog.PHASE_BEND_A))
+    t.b.aim(speed * std.f64.exp2(v.now(catalog.PHASE_DETUNE) / 1200.0), depth * v.now(catalog.PHASE_BEND_B))
+    t.mix = v.now(catalog.PHASE_MIX).to_f32()
+    t.noise = v.now(catalog.PHASE_NOISE).to_f32()
+    // Above a quarter of the sample rate there is room for one sine but not its product.
+    let safe = std.f64.clamp((0.25 - std.num.max(t.a.speed, t.b.speed)) * 20.0, 0.0, 1.0)
+    t.ring = (safe * v.now(catalog.PHASE_RING)).to_f32()
+    let gain = n.target_gain(v.now(catalog.PHASE_VELOCITY), v.now(catalog.PHASE_LEVEL)) * n.louder(v)
+    t.gain.aim((t.volume.level * gain).to_f32(), TICK.to_f32(), false)
+}
+
+fn PhaseBend.tick(mut p: PhaseBend, mut notes: Notes, mut v: Values) {
+    for i in 0..notes.slots.len() {
+        let n = notes.slots[i]
+        if !n.used { continue }
+        let t = p.voices[i]
+        if t.volume.point == 6 && t.volume.left == 0 { notes.slots[i].used = false; continue }
+        v.enter(PHASEBEND, n.pitch, notes.ages[i])
+        t.aim(v, n, p.rate)
+        notes.slots[i].gain = n.target_gain(v.now(catalog.PHASE_VELOCITY), v.now(catalog.PHASE_LEVEL)) * n.louder(v)
+        if n.held && t.volume.point > 1 { notes.slots[i].envelope.stage = .Decay }
+        p.voices[i] = t
+        v.leave()
+    }
+}
+
+fn PhaseBend.render(mut p: PhaseBend, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    for slot in 0..notes.slots.len() {
+        let n = notes.slots[slot]
+        if !n.used { continue }
+        let t = p.voices[slot]
+        for k in 0..left.len() {
+            let a = t.a.sample(p.table)
+            let b = t.b.sample(p.table)
+            if t.noise > 0.0 { b += (audio.rng_bipolar(mut t.random) - b) * t.noise }
+            let mix = a + (b - a) * t.mix
+            let product = a * b
+            t.mean += (product - t.mean) * p.dc
+            let x = mix + (product - t.mean - mix) * t.ring
+            if n.fading {
+                n.fade -= notes.fade_step
+                if n.fade <= 0.0 { n.used = false; break }
+            }
+            let y = x * t.gain.at(at + k) * n.fade.to_f32()
+            left[k] += y
+            right[k] += y
+        }
+        n.envelope.level = t.volume.level
+        notes.slots[slot] = n
+        p.voices[slot] = t
+    }
+}
