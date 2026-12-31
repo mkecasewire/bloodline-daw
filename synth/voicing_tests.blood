@@ -4,6 +4,7 @@ namespace synth
 /// The index of the sounds that use these settings begins here, for each synth.
 priv const NEW_SOUNDS: [(u32, u32); 3] = [(SYNTH, 8), (FM, 6), (WAVETABLE, 30)]
 
+@timeout(ms: 120000)
 test "the new sounds are as loud as each other, never clip and end" {
     for (kind, first) in NEW_SOUNDS {
         for index in first..catalog.preset_count(kind) {

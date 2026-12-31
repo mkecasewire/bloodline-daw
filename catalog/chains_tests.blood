@@ -1,0 +1,21 @@
+namespace catalog
+
+test "every ready chain has two to six effects with settings in range" {
+    let seen: Vec<str> = []
+    let place = 0u64
+    for i in 0..CHAIN_COUNT {
+        let .Some(c) = chain(i) else { assert false; return }
+        assert c.effects.len() >= 2 && c.effects.len() <= 6 && !c.about.is_empty() && !seen.contains(c.name)
+        seen.push(c.name.clone())
+        // The groups come in their order, each in one piece.
+        while CHAIN_GROUPS[place] != c.group { place += 1 }
+        for e in c.effects {
+            let all = params(e.kind)
+            // Nothing that needs a recording or another track.
+            assert is_effect(e.kind) && sample_count(e.kind) == 0 && e.kind != VOCODER && e.values.len() == all.len()
+            for k in 0..all.len() { assert all[k].accepts(e.values[k]) }
+        }
+        if c.group == "Main" { assert c.effects[c.effects.len() - 1].kind == LIMITER && c.effects[c.effects.len() - 1].values[LIMIT_CEILING] <= -1.0 }
+    }
+    assert place + 1 == CHAIN_GROUPS.len() && chain(CHAIN_COUNT).is_none()
+}

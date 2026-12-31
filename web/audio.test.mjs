@@ -61,6 +61,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
   }
   const calls = []
   const cellUpdates = []
+  const loading = []
   const requested = []
   const wasmBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
 
@@ -116,6 +117,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
       report: (text) => { throw Error(text) },
       onEngineError: (err) => { throw err },
       onCells: (any) => cellUpdates.push(any),
+      onLoading: () => loading.push(audio.loading(0).map(({ key }) => key).join()),
     })
 
     audio.gesture()
@@ -127,6 +129,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
     assert.equal(planCalls[0].transferLength, 1, 'owned plan buffer should be transferred')
     assert.deepEqual(cellUpdates, [true], 'onCells should still fire after transfer')
     assert.deepEqual(requested, [42], 'planSamples should still be read before transfer')
+    assert.deepEqual([loading[0], loading.includes('sample 42'), loading.at(-1)], ['engine', true, ''], 'the engine and the sample load until they are there')
 
     // Subarray view must NOT transfer its backing buffer.
     const backing = new Float64Array(40)

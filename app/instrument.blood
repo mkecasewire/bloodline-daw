@@ -168,7 +168,7 @@ priv fn unnamed(name: str) -> bool {
 }
 
 priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
-    let .Some(p) = sound(kind, index) else { return }
+    let .Some(p) = m.start_of(kind, index) else { return }
     let same = m.song.device(d.device) is .Some(x) && x.kind == kind
     m.song.begin()
     let old = if !same && m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
