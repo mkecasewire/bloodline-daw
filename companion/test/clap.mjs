@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { connectCompanion } from '../../web/companion.js'
 import { clockIn, clockOf } from '../../web/plugin-clock.js'
+import { pluginFolder } from './clap-folder.mjs'
 import { codesOf, inTime } from './waiting.mjs'
 
 const [exe, file, picture] = process.argv.slice(2)
@@ -44,23 +45,20 @@ function install(folder, more) {
   writeFileSync(join(folder, 'Broken.clap'), 'not a plugin')
 }
 
-/** Nothing is put into the real folders of a user: a Mac gets a made-up home folder, and Windows, which cannot, only a folder that CLAP_PATH names.
- *  Wine and GitHub's machines belong to nobody, so there the folder for one user is tried too. */
 async function checkElsewhere() {
   const system = await import(`./${kind}.mjs`)
   const more = mkdtempSync(join(tmpdir(), 'bloodline-clap-'))
-  const ours = kind === 'mac' || WINE || process.env.CI
-  const claps = ours ? join(system.data, kind === 'windows' ? '../Programs/Common/CLAP' : '../../Audio/Plug-Ins/CLAP') : more
-  const folder = join(claps, 'bloodline-check')
   process.env.CLAP_PATH = kind === 'windows' ? `C:\\nowhere;${WINE ? `Z:${more.replaceAll('/', '\\')}` : more}` : `/nowhere:${more}`
   // On a Mac this makes the home folder of the check anew, so the plugins come after it.
   const app = system.start(exe)
+  let folder
   try {
+    folder = pluginFolder(kind, system.data, more, process.env)
     install(folder, more)
     await use(app)
   } finally {
     await system.quit(exe)
-    rmSync(folder, { recursive: true, force: true })
+    if (folder) rmSync(folder, { recursive: true, force: true })
     rmSync(more, { recursive: true, force: true })
   }
 }
