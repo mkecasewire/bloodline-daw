@@ -115,7 +115,8 @@ async function fill(user, count, seconds, packSecond = false) {
       for (const { channels } of samples.values()) for (const channel of channels) {
         for (let at = i; at < channel.length; at += 100) channel[at] = i / 1000
         // Only exact integer PCM can be packed. Later songs keep their fractional edits.
-        if (packSecond && i === 2) for (let at = 0; at < channel.length; at++) channel[at] = Math.round(channel[at] * 32768) / 32768
+        // Without `|| 0`, rounding makes a −0, which the packed format refuses on purpose.
+        if (packSecond && i === 2) for (let at = 0; at < channel.length; at++) channel[at] = (Math.round(channel[at] * 32768) || 0) / 32768
       }
       if (!(await store.openProject(new TextEncoder().encode(JSON.stringify({ ...project, project: { ...project.project, name: `Song ${i}` } })), samples))) throw Error('not stored')
       if (packSecond && i === 2) await store.settled()
