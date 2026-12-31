@@ -16,6 +16,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open an instrument in a window of its own.** It floats over the song, with larger pictures and knobs, and can be a real
   window on a second screen. Click **Window** in the title of the instrument, or use [Open the window of the
   instrument](app).
+- **Look into the Piano.** Its window shows the grand from above. The strings that sound move, the keys go down, and the
+  lid opens. See [Each instrument](each-instrument.md).
 
 ## Ten good ones to start with
 
@@ -569,6 +571,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair a click by drawing the wave.** See single [samples](words.md#sample) as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
+- **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
+  drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct

@@ -84,6 +84,14 @@ fn Model.open_drums(m: Model) -> Option<(Dock, session.Device)> {
     if d.instrument && x.kind == catalog.DRUMS { .Some((d, x.to_owned())) } else { .None }
 }
 
+// The open drum synth, whose pads can only be played.
+fn Model.open_synth_pads(m: Model, msg: DrumMsg) -> Option<(Dock, session.Device)> {
+    if !(msg is .Hit { .. } | .Lift | .Tap { .. }) { return .None }
+    let .Some(d) = m.dock else { return .None }
+    let .Some(x) = m.song.device(d.device) else { return .None }
+    if d.instrument && x.kind == catalog.DRUM_SYNTH { .Some((d, x.to_owned())) } else { .None }
+}
+
 /// The width of what stands left of an instrument's settings: the pads of a drum machine, or the usual column.
 pub fn Model.column_w(m: Model) -> f64 {
     let drums = m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.DRUMS
@@ -200,7 +208,7 @@ pub fn Model.import_on_pad(mut m: Model, sample: u32, x: f64, y: f64) -> Option<
 
 /// Handles what a pad asks for.
 pub fn Model.on_drum(mut m: Model, msg: DrumMsg) {
-    let .Some((d, x)) = m.open_drums() else { return }
+    let .Some((d, x)) = (if m.open_drums() is .Some(open) { Option.Some(open) } else { m.open_synth_pads(msg) }) else { return }
     let done = match msg {
         .Hit { pad, velocity } => { m.strike(pad, velocity); m.drums.down = .Some(pad); true }
         .Lift => { if m.drums.down.is_some() { m.ask(SOUND_NOTE, -1.0) }; m.drums.down = .None; true }
@@ -315,7 +323,7 @@ pub fn Model.lit_keys(m: Model, track: u32) -> [bool; 128] {
 }
 
 // Lights what a track plays by itself or takes from another one.
-priv fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
+fn Model.light_from(m: Model, by: session.Layer, mut lit: [bool; 128]) {
     if m.live_track() == by.of {
         for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut lit, key.to_i32() + by.transpose) } }
     }
@@ -350,8 +358,9 @@ priv fn light_key(mut lit: [bool; 128], key: i32) {
 
 // The pads
 
-/// Where the field for the name of a pad is.
-priv fn pad_home(pad: u32) -> ui.Id {
+/// Where the field for the name of a pad is: on the panel, or on the face in the window.
+priv fn pad_home(m: Model, pad: u32) -> ui.Id {
+    if m.face.front { return ui.Id.root().child("root").child("place").index(HIT_PAD_PLACE + pad.to_u64()).child("pad").child("name") }
     ui.Id.root().child("root").child("page").child("effects").child("parts").child("chain").child("pads").child("row").index((pad / 4).to_u64()).child("pad$pad").child("name")
 }
 
@@ -448,7 +457,7 @@ priv fn drum_menu(mut v: ui.View<Msg>, m: Model, menu: DrumMenu) {
     let names = m.pad_names(x)
     match menu {
         .Pad { pad, x: left, y: top } => panel(mut v, m, left, top, DRUM_PAD_MENU_W, (9 + folder_kit_count(m, x.id)).to_f64() * ITEM_H) { mut v =>
-            item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } })
+            item(mut v, "rename", "Rename pad", DRUM_PAD_MENU_W, false, Msg.Edit { what: .Pad { id: x.id, pad, home: pad_home(m, pad) } })
             item(mut v, "similar", "Find similar…", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: false } })
             item(mut v, "next", "Try the next one", DRUM_PAD_MENU_W, false, Msg.Similar { msg: .Pad { pad, next: true } })
             item(mut v, "copy", "Copy to another pad…", DRUM_PAD_MENU_W, false, Msg.Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } })
@@ -484,7 +493,7 @@ pub fn pad_commands(m: Model) -> Vec<Command> {
     let .Some((d, x)) = m.open_drums() else { return [] }
     let .Pad { pad, x: left, y: top } = pad_menu_at(m, d.pad) else { return [] }
     [
-        Command { name: "Rename pad", msg: .Edit { what: .Pad { id: x.id, pad, home: pad_home(pad) } } },
+        Command { name: "Rename pad", msg: .Edit { what: .Pad { id: x.id, pad, home: pad_home(m, pad) } } },
         Command { name: "Find sounds like the pad…", msg: .Similar { msg: .Pad { pad, next: false } } },
         Command { name: "Try the next sound on the pad", msg: .Similar { msg: .Pad { pad, next: true } } },
         Command { name: "Copy to another pad…", msg: .Open { menu: .Drum { menu: .Copy { pad, x: left, y: top } } } },

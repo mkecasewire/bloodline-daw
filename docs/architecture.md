@@ -48,6 +48,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `loops/` | Blood package, used by `listen/` | parts of a recording that can repeat unheard, where its sound begins and its pitch |
 | `resynth/` | Blood package, used by `listen/` and `app/` | one note taken apart into its multiples over time, and the settings with which the Wavetable and Harmonics play them |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
+| `unmix/` | Blood package, builds `unmix.wasm` | the sound around the trained model that splits songs, for `web/unmix.js`; see [the design](design/ai-stems.md) |
 | `beatbox/` | Blood package, used by `listen/` | the hits of beatboxing or taps, sorted into sounds, and their tempo |
 | `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -3195,6 +3196,11 @@ closes a failed job. Below 1 the panel shows progress. At 1, data holds the harm
 offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
 The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
 Failed and stopped jobs discard their imports. Only successful placements reach storage.
+
+The desktop-only option is available after `app_unmix_state(h, ready, bytes, have, room)` reports the model state.
+Requests 471 and 472 in [the desktop split protocol](design/ai-stems.md) run separately from the import queue.
+Progress below 0.9 may carry two numbers, estimated seconds left and zero. The status bar offers a preview
+when all four parts are ready. Each clip is checked against its snapshot before a result can enter the song.
 
 ## Finding the parts of a recording
 
