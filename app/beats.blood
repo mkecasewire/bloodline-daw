@@ -642,8 +642,7 @@ priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
             let places = d.places()
             if m.beating.till.is_some() {
                 let (a, b) = m.beat_stretch()
-                let left = std.f64.clamp((d.marks[a].time - from) * zoom, 0.0, w)
-                block(mut v, left, 0.0, std.f64.clamp((d.marks[b].time - from) * zoom, 0.0, w) - left, BEATS_WAVE_H, rgb(ON).with_alpha(0.15))
+                picked_span(mut v, (d.marks[a].time - from) * zoom, (d.marks[b].time - from) * zoom, 0.0, w, 0.0, BEATS_WAVE_H, rgb(ON).with_alpha(0.15))
             }
             for i in 0..d.marks.len() {
                 let x = std.f64.floor((d.marks[i].time - from) * zoom)
@@ -651,7 +650,7 @@ priv fn draw_beat_wave(mut v: ui.View<Msg>, m: Model) {
                 let first = places[i].0 == 0
                 let ink = rgb(if first { SIGNAL } else { LINK })
                 let edge = if first { 0.0 } else { 14.0 }
-                if m.beating.picked == Option.Some(i) { block(mut v, x - 4.0, 0.0, 9.0, BEATS_WAVE_H, rgb(ON).with_alpha(0.3)) }
+                if m.beating.picked == Option.Some(i) { picked_span(mut v, x - 4.0, x + 5.0, 0.0, w, 0.0, BEATS_WAVE_H, rgb(ON).with_alpha(0.3)) }
                 block(mut v, x, edge, if first { 2.0 } else { 1.0 }, BEATS_WAVE_H - 2.0 * edge, ink)
                 // A beat that a person set has a head.
                 if d.marks[i].set { block(mut v, x - 2.0, edge, if first { 6.0 } else { 5.0 }, 5.0, ink) }

@@ -73,6 +73,13 @@ pub fn Fade.level(f: Fade, at: f64) -> f64 {
     std.f64.clamp(up, 0.0, 1.0) * std.f64.clamp(down, 0.0, 1.0)
 }
 
+// Two fades as one: at each end the one that is full last.
+priv fn Fade.within(a: Fade, b: Fade) -> Fade {
+    let up = if b.full_low > a.full_low || b.full_low == a.full_low && b.low > a.low { b } else { a }
+    let down = if b.full_high < a.full_high || b.full_high == a.full_high && b.high < a.high { b } else { a }
+    Fade { low: up.low, full_low: up.full_low, full_high: down.full_high, high: down.high }
+}
+
 /// An envelope that moves something by so many semitones at its peak, with times in seconds. It begins and ends at 0.
 @derive(Copy, Eq, Show)
 pub struct Sweep {
@@ -97,6 +104,8 @@ pub struct Sway {
 // The notes that reach a device, and what the racks around it do to them. The device hears a key `shift` higher.
 struct Reach {
     low: f64, high: f64, shift: f64, soft: f64, loud: f64, gain: f64, pan: f64, mute: bool, choke: u32, depth: u64
+    // Where the ranges on the way fade, seen from the track.
+    key_fade: Fade = Fade {}, velocity_fade: Fade = Fade {}
 }
 
 priv const EVERY_KEY: Reach = Reach {
@@ -162,6 +171,8 @@ pub fn Reader.narrow(r: Reader, node: u32, reach: Reach) -> Option<Reach> {
     x.high = std.f64.min(x.high, r.whole(node, "KeyRange/Max", 127.0) - x.shift)
     x.soft = std.f64.max(x.soft, r.whole(node, "VelocityRange/Min", 0.0))
     x.loud = std.f64.min(x.loud, r.whole(node, "VelocityRange/Max", 127.0))
+    x.key_fade = x.key_fade.within(r.fade(r.doc.child(node, "KeyRange"), x.shift))
+    x.velocity_fade = x.velocity_fade.within(r.fade(r.doc.child(node, "VelocityRange"), 0.0))
     if x.low <= x.high && x.soft <= x.loud { .Some(x) } else { .None }
 }
 
@@ -220,7 +231,7 @@ pub fn Reader.parts(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zon
         let volume = std.f64.clamp(r.doc.num(part, "Volume") ?? 1.0, 0.0, 100.0)
         let z = Zone {
             device, filter_move, pitch_move, sway
-            key_fade: r.fade(r.doc.child(part, "KeyRange"), x.shift), velocity_fade: r.fade(r.doc.child(part, "VelocityRange"), 0.0)
+            key_fade: x.key_fade, velocity_fade: x.velocity_fade
             file, from, to, per_key, loop_start, loop_end, loop_fade, cutoff, filter, map, one_voice, glide, lost: missed
             low_key: x.low.to_u32(), high_key: x.high.to_u32(), soft: x.soft.to_u32(), loud: x.loud.to_u32()
             semitones: std.f64.clamp(pitch + (x.low + x.shift - root) * per_key, -200.0, 200.0)
@@ -395,7 +406,7 @@ pub fn Reader.cell(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Zone
         low_key: reach.low.to_u32(), high_key: reach.high.to_u32(), soft: reach.soft.to_u32(), loud: reach.loud.to_u32()
         semitones: std.f64.clamp(tune + reach.low + reach.shift - 60.0, -200.0, 200.0)
         gain: reach.gain * level, pan: std.f64.clamp(reach.pan + (r.doc.num(device, "Pan/Manual") ?? 0.0), -1.0, 1.0)
-        mute: reach.mute, choke: reach.choke, playback: .OneShot, reversed: false
+        mute: reach.mute, choke: reach.choke, playback: .OneShot, reversed: false, key_fade: reach.key_fade, velocity_fade: reach.velocity_fade
         velocity: std.f64.clamp(r.doc.num(device, "Voice_VelocityToVolume/Manual") ?? 0.0, 0.0, 1.0)
         attack: std.f64.clamp(r.doc.num(device, "Voice_Envelope_Attack/Manual") ?? 0.0, 0.0, 60.0), decay
         sustain: if decay < 60.0 { 0.0 } else { 1.0 }, release: 0.05

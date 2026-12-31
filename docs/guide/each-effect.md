@@ -174,7 +174,7 @@ A recording stays as it came in, so you can change all of this later.
 Breath and S sounds pass unchanged. It is made for one voice at a time, from about 70 to 1,000 Hz.
 It adds no delay, so it also works with [Hear yourself](recording.md); a sung note comes at most about one wave later,
 9 ms for a low A and 2 ms for a high one. With **Formants** above 0 low notes come a little later still.
-To correct single notes of a finished recording, use **Correct pitch…** in the menu of a clip.
+To correct single notes of a finished recording, use **Stretch › Correct pitch…** in the menu of a clip.
 
 ## Pitch and harmony: add an octave, a harmony or doubles
 
@@ -248,6 +248,10 @@ end in `.nam`. Many people make them and share them. Bloodline brings none, so c
 
 Many captures hold an amp without its speaker and sound sharp and thin. Then add a **Room** after it, set **Response** to **Recording**
 and choose a recording of a guitar speaker, with **Dry** at 0% and **Wet** at 100%. **Low**, **Middle** and **High** shape the sound after the amp.
+
+Older and newer files both work. If a file holds its amp in several sizes, the largest and most exact one plays. If a file says how loud
+it is, or how strong the signal was on the way in and out, Bloodline evens that out, so that you can compare two amps at about the same
+volume. A few files use parts that Bloodline does not know. It then says which part and leaves the song as it was.
 
 The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
 mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy

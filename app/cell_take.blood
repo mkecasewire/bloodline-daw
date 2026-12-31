@@ -278,7 +278,7 @@ pub fn draw_cell_keys(mut v: ui.View<Msg>, m: Model) {
             let long = std.f64.max(3.0, ((p.to ?? now) - p.from) * t.bpm / 60.0 * z)
             if a < dur { block(mut v, x + a * z, 1.0 + (high - p.pitch).to_f64() * row, std.f64.min(long, (dur - a) * z), row - 1.0, rgb(SIGNAL)) }
         }
-        block(mut v, x + (at - std.f64.floor(at / dur) * dur) * z, 0.0, 1.0, h, rgb(RED))
+        block(mut v, x + (at - std.f64.floor(at / dur) * dur) * z, 0.0, 1.0, h, rgb(SIGNAL))
     }
 }
 

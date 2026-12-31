@@ -170,6 +170,8 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     let should_arm = m.arms_more(id, chosen)
     let changed: u32 = 0
     let refused: Vec<str> = []
+    // Those that no input is left for.
+    let without: Vec<str> = []
     if should_arm {
         let added_audio = false
         let keys_taken = m.rec.keys is .Some(x) && chosen.contains(x)
@@ -196,7 +198,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
                 added_audio = true
                 changed += 1
             } else {
-                refused.push(name)
+                without.push(name)
             }
         }
         if added_audio {
@@ -210,6 +212,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     if !should_arm || was_armed && changed == 0 {
         should_arm = false
         refused = []
+        without = []
         for tid in chosen {
             let .Some(t) = m.song.track(tid) else { continue }
             if !m.song.frozen_tracks(tid).is_empty() || t.kind != session.TRACK { continue }
@@ -225,11 +228,13 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
 
     let word = if should_arm { "Armed" } else { "Disarmed" }
     let tracks_word = if changed == 1 { "1 track" } else { "$changed tracks" }
-    if refused.is_empty() {
+    if refused.is_empty() && without.is_empty() {
         m.say("$word $tracks_word.")
     } else {
-        let names = std.text.join(refused, ", ")
-        let msg = if changed == 0 { "Could not arm $names." } else { "$word $tracks_word. Could not arm $names." }
+        let parts: Vec<str> = if changed == 0 { [] } else { ["$word $tracks_word."] }
+        if !refused.is_empty() { parts.push("Could not arm ${std.text.join(refused, ", ")}.") }
+        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: this browser offers ${m.count_inputs()} of the device, and all are in use.") }
+        let msg = std.text.join(parts, " ")
         m.notice = msg.clone()
         m.say(msg)
     }
@@ -484,6 +489,7 @@ pub fn Model.take_text(m: Model) -> str {
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {
+            if m.wait.on { return m.wait_text(name) }
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
             if m.song.adds_notes() { return m.adding_text(name) }
@@ -629,7 +635,8 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
                 let label = if m.shows_takes(track) { "Hide takes" } else { "Show ${m.take_count(track)} takes" }
                 button(mut v, "takes", label, .Plain, w - 135.0, 24.0, false, Msg.Takes { msg: .Show { track } })
             }
-            button(mut v, "close", "Close panel", .Plain, if takes.is_some() { 130.0 } else { w }, 24.0, false, Msg.CloseRecorder)
+            else { button(mut v, "wait", "Wait for sound…", .Plain, w - 135.0, 24.0, false, Msg.WaitSound { msg: .Open }) }
+            button(mut v, "close", "Close panel", .Plain, 130.0, 24.0, false, Msg.CloseRecorder)
         }
     }
 }
@@ -642,6 +649,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
             .Idle if m.launch.open => (if m.cell_taking() { "Recording into the launcher" } else { "Ready to record into the launcher" }, if m.cell_taking() { RED } else { TEXT })
             .Idle => (m.ready_text(), TEXT)
             .CountIn => ("Count-in", RED)
+            .Running if m.wait.on => (if m.wait.heard { "Recording" } else { "Waiting for sound" }, RED)
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)
         }

@@ -405,7 +405,7 @@ test('notes and sound recorded into launcher cells loop, and are there again in 
   const before = await stored(page, outline)
   await loops()
   await press(page, 'Pause (Space)')
-  await press(page, 'Close')
+  await press(page, 'Close the keyboard')
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')])
   const file = { name: 'Cells.bloodline', mimeType: 'application/zip', buffer: readFileSync(await download.path()) }
   await command(page, 'New project')

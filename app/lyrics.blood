@@ -332,11 +332,36 @@ pub fn app_lyrics_file(handle: u64, mut out: [u8]) -> u32 {
 
 // The lane
 
+// Where each line is drawn. Lines that begin on one beat share its place side by side, the longer one with more of it.
+priv fn Model.lyric_places(m: Model) -> Vec<(u64, f64, f64)> {
+    let out = m.song.lyric_spans()
+    let i: u64 = 0
+    while i < out.len() {
+        let to = i + 1
+        while to < out.len() && out[to].1 == out[i].1 { to += 1 }
+        let (from, long) = (out[i].1, out[i].2 - out[i].1)
+        let sizes = [m.song.lyrics()[x.0].text.len().to_f64() + LYRIC_EDGES for x in out[i..to]]
+        let all: f64 = 0.0
+        for size in sizes { all += size }
+        let before: f64 = 0.0
+        for k in i..to {
+            let (a, b) = (before, before + sizes[k - i])
+            out[k] = (out[k].0, from + long * a / all, from + long * b / all)
+            before = b
+        }
+        i = to
+    }
+    out
+}
+
+// What the edges of a line take, in letters.
+priv const LYRIC_EDGES: f64 = 3.0
+
 /// What is under a point of the lane.
 pub fn Model.grab_lyrics(m: Model, x: f64) -> Grab {
     let beat = m.beat_at(x)
     let found: Grab = .LyricLane
-    for (i, from, to) in m.song.lyric_spans() { if beat >= from && beat < to { found = .Lyric { at: i } } }
+    for (i, from, to) in m.lyric_places() { if beat >= from && beat < to { found = .Lyric { at: i } } }
     found
 }
 
@@ -361,10 +386,12 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
     let bg = v.style(ui.Style { bg: .Some(rgb(MAIN)), clip_children: true })
     let w = m.timeline_w()
     v.stack("lyrics", ui.Box { h: px(LYRICS_H), style: bg }) { mut v =>
-        let shown = [x for x in m.song.lyric_spans() if m.x_of(x.2) > 0.0 && m.x_of(x.1) < w]
+        let shown = [x for x in m.lyric_places() if m.x_of(x.2) > 0.0 && m.x_of(x.1) < w]
         for (i, from, to) in shown {
             let (x0, x1) = (std.f64.floor(m.x_of(from)), std.f64.floor(m.x_of(to)))
-            block(mut v, x0, 1.0, x1 - x0 - 1.0, LYRICS_H - 3.0, rgb(if m.lyrics.chosen == .Some(i) { ON } else { FIELD }))
+            let on = m.lyrics.chosen == .Some(i)
+            block(mut v, x0, 1.0, x1 - x0 - 1.0, LYRICS_H - 3.0, rgb(if on { ON_EDGE } else { FIELD }))
+            if on { block(mut v, x0 + 2.0, 2.0, x1 - x0 - 4.0, LYRICS_H - 5.0, rgb(ON)) }
             block(mut v, x0, 1.0, 2.0, LYRICS_H - 3.0, rgb(ON_EDGE))
         }
         block(mut v, 0.0, LYRICS_H - 1.0, w, 1.0, rgb(RULE))
@@ -387,7 +414,7 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
             if x1 - x0 < 4.0 { continue }
             v.col_at("at", i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x0.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.button_box("words", m.song.lyrics()[i].text, px(x1 - x0), px(LYRICS_H - 1.0), clear, ask_lyrics(.Go { at: i }))
-                v.describe(0, "Lyrics at ${spoken_beat(from, m.bars())}. Enter goes there, the arrow keys move it.")
+                v.describe(0, "Lyrics at ${spoken_beat(m.song.lyrics()[i].beat ?? from, m.bars())}. Enter goes there, the arrow keys move it.")
                 for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] { v.on_key(key, ui.Mods {}, ask_lyrics(.Step { at: i, later })) }
                 v.on_input(|move e| { pointer(m, e, .Lyrics) })
             }
@@ -439,7 +466,7 @@ pub fn draw_lyrics_head(mut v: ui.View<Msg>, m: Model) {
 pub fn paint_lyrics(mut v: ui.View<Msg>, m: Model, c: session.Clip, zoom: f64, w: f64, h: f64) {
     if !m.lyrics.lane || m.has_notes(c) { return }
     let end = c.end(m.bpm())
-    let shown = [x for x in m.song.lyric_spans() if x.2 > c.start && x.1 < end]
+    let shown = [x for x in m.lyric_places() if x.2 > c.start && x.1 < end]
     if shown.is_empty() { return }
     let y = h - 20.0
     v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -487,11 +514,11 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
             let words = [x.beat for x in all if !x.text.is_empty()].len()
             let timed = [x.beat for x in all if !x.text.is_empty() && x.beat.is_some()].len()
             if words > 0 { line(mut v, "count", "${counted(words, "line")}, $timed with a time", 11.0, 0, DIM_TEXT) }
-            button(mut v, "close", "×", .Plain, 22.0, 20.0, false, ask_lyrics(.Toggle))
+            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
         }
         let what = if m.lyrics.chosen is .Some(i) { "Words of line ${i + 1}" } else { "Paste all the words here, or type a line and press Enter" }
         line(mut v, "what", what, 11.0, 0, DIM_TEXT)
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
         v.text_field("words", what, m.lyrics.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_lyrics(.Type { change }))
         v.on_key(.Enter, ui.Mods {}, ask_lyrics(.Enter))
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
@@ -507,8 +534,8 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
                     let ink = if on { WHITE } else { TEXT }
                     let bg = rgb(if on { ON } else if sounds { ROW_PICKED } else { FIELD })
                     let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-                    let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
-                    let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
+                    let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
+                    let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
                     v.button_box("time", time, px(66.0), .Fill, left, ask_lyrics(.Go { at: i }))
                     v.describe(0, "Goes to line ${i + 1}")
                     v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { x.text }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
