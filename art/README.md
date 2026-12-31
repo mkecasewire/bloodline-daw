@@ -34,7 +34,7 @@ node art/strip.mjs ~/bloodshot knobs knob-metal 64 160 --set look=1
 Add `--whole` and a size such as `900x500` for a case or another picture that is not round.
 
 It renders `art/knobs.blood`, cuts the pictures out round, and writes `web/art/knob-metal-64.webp`. The number says how many
-pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB.
+pictures it has. Then `picture_knob(…, "knob-metal-64", …)` in a face uses it. Look at the strip before you commit it, and keep it below 200 KB. All pictures together may have 1 MiB: large ones have WebP quality 44.
 A strip is drawn at 40 to 80 pixels, so 160 is sharp on any screen.
 
 ## What is there
