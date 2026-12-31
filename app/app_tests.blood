@@ -2185,34 +2185,31 @@ test "Mac and Linux have the companion download and launch buttons" {
 }
 
 test "an unknown system hides the companion download and launch buttons" {
-    {
-        let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
-        assert r.m.set_system(0)
-        assert !r.m.set_system(4) && r.m.prefs.system == System.Unknown
-        assert r.m.set_companion(1, 0, "")
-        r.redraw()
-        assert r.controls("Launch Bloodline Companion App").is_empty()
-        assert r.controls("Companion").is_empty()
-        assert r.m.bar_w() == 1440.0
-        r.m.effects.clear()
-        let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
-        let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
-        assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
-        r.redraw()
-        assert r.controls("Look again").len() == 1
-        assert r.controls("Download…").is_empty()
-        assert r.controls("Launch companion").is_empty()
-        // A self-built companion that connects still shows in the bar.
-        assert r.m.set_companion(4, 2, "")
-        r.redraw()
-        r.key(0, 27.0)
-        assert r.controls("Companion on").len() == 1
-        assert r.m.bar_w() == 1340.0
-        // Check the wording and that every note fits inside the 376 px column.
-        assert system_name(r.m.prefs.system) == "this device"
-        assert !companion_ready(r.m.prefs.system)
-    }
     let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    assert r.m.set_system(0)
+    assert !r.m.set_system(4) && r.m.prefs.system == System.Unknown
+    assert r.m.set_companion(1, 0, "")
+    r.redraw()
+    assert r.controls("Launch Bloodline Companion App").is_empty()
+    assert r.controls("Companion").is_empty()
+    assert r.m.bar_w() == 1440.0
+    r.m.effects.clear()
+    let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
+    let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
+    assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
+    r.redraw()
+    assert r.controls("Look again").len() == 1
+    assert r.controls("Download…").is_empty()
+    assert r.controls("Launch companion").is_empty()
+    // A self-built companion that connects still shows in the bar.
+    assert r.m.set_companion(4, 2, "")
+    r.redraw()
+    r.key(0, 27.0)
+    assert r.controls("Companion on").len() == 1
+    assert r.m.bar_w() == 1340.0
+    // Check the wording and that every note fits inside the 376 px column.
+    assert system_name(r.m.prefs.system) == "this device"
+    assert !companion_ready(r.m.prefs.system)
     r.s.win.invalidate()
     let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
         let font = ui.Font.sized(11.0, 0)

@@ -69,8 +69,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
-- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you built the
-  companion yourself, build it again. Read more in [Plugins](plugins.md).
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you have
+  the companion already, download it again. Read more in [Plugins](plugins.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
 - **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
@@ -246,14 +246,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Notes](notes.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
   [What is heavy?](app) Read more in [Sound problems](sound.md).
-- **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays.
-  [Launcher: Cell automation…](app) Read more in [Launching loops](launcher.md).
-- **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
-  Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
-- **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
-  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
-- **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
-  [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 - **Give a loop its own sweep.** Draw a cell's automation or turn on **Write** and move controls while it plays. [Launcher:
   Cell automation…](app) Read more in [Launching loops](launcher.md).
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or
@@ -925,14 +917,6 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **Make a synth speak.** The **Vocoder** gives it the shape of a voice. [Effects of the track](app) Read more in
   [Mixing](mixing.md).
 - **Put an effect on just one clip.** [Effect on the clip…](app) Read more in [The arrangement](arrangement.md).
-- **Use VST3 plugins.** A small companion app on a Windows or Linux computer brings them into the song.
-  [Preferences: Plugins](app) Read more in [VST3 plugins](plugins.md).
-- **Play SF2 and SFZ instruments.** Load a file from your computer.
-  Read more in [SF2 and SFZ instruments](soundfonts.md).
-- **Check the mix.** Bloodline listens to the song and lists what could be a problem.
-  [Check the mix](app) Read more in [Mixing](mixing.md).
-- **Finish a song for release.** Choose a loudness and compare before and after.
-  [Finish for release…](app) Read more in [Finish for release](finish.md).
 - **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song. [Preferences: Plugins](app)
   Read more in [VST3 plugins](plugins.md).
 - **Play SF2 and SFZ instruments.** Load a file from your computer. Read more in [SF2 and SFZ instruments](soundfonts.md).
