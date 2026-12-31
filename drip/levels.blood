@@ -1,0 +1,12 @@
+/// How loud every sound is made and where it is at home. Each group keeps its table in a file of its own.
+namespace drip
+
+/// The key that shows a sound best. For a drum kit it is the bass drum.
+pub fn home_key(number: u32) -> u32 { correction(number).1 }
+
+// Decibels to add to a sound, and its home key.
+fn correction(number: u32) -> (f32, u32) {
+    if number < 432 { return small_level(number) }
+    if number < 480 { return drum_level(number) }
+    if number < 654 { mono_level(number) } else { wave_level(number) }
+}
