@@ -1218,6 +1218,7 @@ const liveTake = createLiveTake({
   send: (at, pitch, velocity, on, repeats) => ui.exports[repeats ? 'app_take_repeat' : 'app_take_note'](ui.handle, at, pitch, velocity, on),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
   touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
+  lift: (...key) => ui.exports.app_take_lift(ui.handle, ...key) && ui.wake(),
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
@@ -1319,6 +1320,12 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onHeard: heard,
+  onLift: liveTake.lift,
+  onErase(on) {
+    const used = Boolean(ui && !appFailed && ui.exports.app_erase_keys(ui.handle, on))
+    if (used) ui.wake()
+    return used
+  },
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
@@ -2832,7 +2839,7 @@ let inputRequest = 0
 let inputWanted = false
 let inputLost = ''
 let countIn = 4
-// What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
+// What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else, and 2 more if they join the clips that are there.
 let takeNotes = 0
 // Where the loop ends that the next take goes round, in seconds; null if it does not.
 let loopEnd = null
@@ -3006,7 +3013,8 @@ function keepPlayed(what) {
 }
 
 function record(at) {
-  const notes = takeNotes
+  const adds = takeNotes > 2
+  const notes = adds ? takeNotes - 2 : takeNotes
   const loop = loopEnd === null ? null : { start: at, end: loopEnd }
   const sound = takeSound
   const marks = takeMarks && { start: takeMarks.start - at, end: takeMarks.end - at }
@@ -3018,7 +3026,7 @@ function record(at) {
   const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
     const counted = count()
-    counted.then(({ frame }) => frame >= 0 && store.rescue.begin({ at, track, loop }), () => {})
+    counted.then(({ frame }) => frame >= 0 && store.rescue.begin({ at, track, loop, adds }), () => {})
     liveTake.begin(counted).catch((error) => {
       show(error.message)
       audio.stop()
@@ -3052,7 +3060,7 @@ function record(at) {
       marks,
       use,
       sound,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts, adds }), piece: store.rescue.piece },
     })
     take.parts = parts
     take.sound = sound
@@ -3148,7 +3156,7 @@ function tellCutOff() {
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
   if (starting) tellCutOff()
-  const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const { rate, played, loop, at, from, end, channels, parts, track, adds, notes = [] } = (await store.rescue.read()) ?? {}
   const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {
@@ -3188,7 +3196,7 @@ async function recover(starting = false) {
       const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
       const whole = Math.max(sounds ? (last - played) / rate : 0, notes.at(-1).seconds)
       const placed = lend(ui.exports, [events], (ptr, length) =>
-        ui.exports.app_rescue_notes(ui.handle, track, at, whole, loop?.end ?? 0, ptr, length))
+        ui.exports[adds ? 'app_rescue_added' : 'app_rescue_notes'](ui.handle, track, at, whole, loop?.end ?? 0, ptr, length))
       if (placed) back.push('the notes you played')
       else if (!sounds) return store.rescue.end()
     }
