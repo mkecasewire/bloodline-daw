@@ -21,7 +21,7 @@ priv struct ListedAll { sounds: Vec<ListedPlayer>, chains: Vec<ListedChain> }
 priv fn all_sounds() -> str {
     let list: Vec<ListedPlayer> = []
     for kind in catalog.INSTRUMENTS {
-        // Their sounds are not in the list yet. Those of Drip Synth have levels of their own in `drip/`, by the peak at their home keys.
+        // Their sounds are not in the list yet. Those of Drip Synth have levels of their own in `drip/`, by the loudness at their home keys.
         if kind == catalog.BLOODSYNTH || kind == catalog.DRIP { continue }
         let title = catalog.kind_name(kind) ?? ""
         for index in 0..catalog.preset_count(kind) {
