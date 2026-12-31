@@ -175,8 +175,8 @@ priv fn trim_texts(mut s: Session) {
     while !s.texts.is_empty() {
         let used = Vec.filled(s.texts.len(), false)
         mark_texts(s.texts, s.p, mut used)
-        for p in s.undos { mark_texts(s.texts, p, mut used) }
-        for p in s.redos { mark_texts(s.texts, p, mut used) }
+        for u in s.undos { mark_step_texts(s.texts, u, mut used) }
+        for u in s.redos { mark_step_texts(s.texts, u, mut used) }
         if s.base is .Some(b) { mark_texts(s.texts, b, mut used) }
         let k: u64 = 0
         s.texts.retain { _ =>
@@ -186,7 +186,7 @@ priv fn trim_texts(mut s: Session) {
         let held: u64 = 0
         for x in s.texts { held += x.text.len() }
         if held <= MAX_HISTORY_TEXT || s.undos.len() < 2 { return }
-        s.undos.drop_front(1)
+        drop_oldest_undo(mut s)
     }
 }
 

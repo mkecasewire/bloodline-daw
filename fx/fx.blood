@@ -65,8 +65,12 @@ pub const PITCHER: u32 = catalog.PITCHER
 pub const SHIFTER: u32 = catalog.SHIFTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Corrects a voice while it is sung.
+pub const LIVE_TUNE: u32 = catalog.LIVE_TUNE
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
+/// A slow and gentle compressor for groups and the whole mix.
+pub const BUS_GLUE: u32 = catalog.BUS_GLUE
 /// Compressor, drive, sharper beginnings and a tuned low ring for drums.
 pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 /// A cloud of short grains from the last seconds.
@@ -79,6 +83,8 @@ pub const VOWEL: u32 = catalog.VOWEL
 pub const CLIPPER: u32 = catalog.CLIPPER
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
+/// Turns down narrow bands that stick out, for as long as they do.
+pub const SOFTEN: u32 = catalog.SOFTEN
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
@@ -86,7 +92,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 39] = catalog.EFFECTS
+pub const KINDS: [u32; 42] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -132,7 +138,9 @@ priv enum Unit {
     Pitcher(Pitcher)
     Shifter(Shifter)
     Tremolo(Tremolo)
+    LiveTune(LiveTune)
     Rotary(Rotary)
+    BusGlue(BusGlue)
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
     Distortion(Distortion)
@@ -143,6 +151,7 @@ priv enum Unit {
     Warmth(Warmth)
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
+    Soften(Soften)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -205,7 +214,9 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPACE => .Space(new_space(hz))
         catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.LIVE_TUNE => .LiveTune(new_live_tune(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
+        catalog.BUS_GLUE => .BusGlue(new_bus_glue(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         catalog.DISTORTION => .Distortion(new_distortion(hz))
         catalog.VOWEL => .Vowel(new_vowel(hz))
@@ -215,6 +226,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.WARMTH => .Warmth(new_warmth(hz))
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
+        catalog.SOFTEN => .Soften(new_soften(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -346,6 +358,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             pitcher_set(mut u, i, value, snap)
             d.unit = .Pitcher(move u)
         }
+        .LiveTune(u) => {
+            live_tune_set(mut u, index, value, snap)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_set(mut u, i, value, snap)
             d.unit = .Rotary(move u)
@@ -369,6 +385,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_set(mut u, i, value, snap)
+            d.unit = .BusGlue(move u)
         }
         .DrumBus(u) => {
             drum_bus_set(mut u, i, value, snap)
@@ -405,6 +425,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .SurroundWidth(u) => {
             surround_width_set(mut u, i, value, snap)
             d.unit = .SurroundWidth(move u)
+        }
+        .Soften(u) => {
+            soften_set(mut u, i, value, snap)
+            d.unit = .Soften(move u)
         }
     }
     true
@@ -627,9 +651,17 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
         }
+        .LiveTune(u) => {
+            live_tune_process(mut u, mut left, mut right)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_process(mut u, mut left, mut right, .None)
+            d.unit = .BusGlue(move u)
         }
         .DrumBus(u) => {
             drum_bus_process(mut u, mut left, mut right)
@@ -667,10 +699,14 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             surround_width_process(mut u, mut left, mut right)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_process(mut u, mut left, mut right)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
-/// Like `process`, but a compressor follows the key instead of the sound it turns down, and a vocoder gives the sound
+/// Like `process`, but both compressors follow the key instead of the sound they turn down, and a vocoder gives the sound
 /// the shape of the key. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
@@ -687,6 +723,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Compressor(u) => {
             compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .Compressor(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .BusGlue(move u)
         }
         .Vocoder(u) => {
             u.process(mut left, mut right, key_left, key_right)
@@ -817,9 +857,17 @@ pub fn Device.reset(mut d: Device) {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
         }
+        .LiveTune(u) => {
+            live_tune_reset(mut u)
+            d.unit = .LiveTune(move u)
+        }
         .Rotary(u) => {
             rotary_reset(mut u)
             d.unit = .Rotary(move u)
+        }
+        .BusGlue(u) => {
+            bus_glue_reset(mut u)
+            d.unit = .BusGlue(move u)
         }
         .DrumBus(u) => {
             drum_bus_reset(mut u)
@@ -857,6 +905,10 @@ pub fn Device.reset(mut d: Device) {
             surround_width_reset(mut u)
             d.unit = .SurroundWidth(move u)
         }
+        .Soften(u) => {
+            soften_reset(mut u)
+            d.unit = .Soften(move u)
+        }
     }
 }
 
@@ -871,6 +923,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Pitcher(u) => pitcher_latency(u)
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
+        .Soften(u) => soften_latency(u)
         _ => 0
     }
 }
@@ -883,6 +936,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Limiter(u) => limiter_reduction(u)
         .Gate(u) => gate_reduction(u)
         .DeEsser(u) => de_esser_reduction(u)
+        .Soften(u) => soften_reduction(u)
         .DynamicEq(u) => u.reduction()
         .Multiband(u) => {
             // Upwards compression reports a negative reduction. Show only the largest cut.
@@ -891,6 +945,7 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .BusGlue(u) => bus_glue_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
         .Clipper(u) => clipper_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)

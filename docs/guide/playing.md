@@ -13,8 +13,13 @@ Your notes go through the selected track's instrument, effects and volume contro
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
+![The piano button between Launch and Mixer opens the keyboard for playing by hand.](playing.png)
+
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
+
+If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
 ## Use the computer keyboard
 
@@ -192,10 +197,13 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Rhythm** plays the chords you hold in a rhythm, with one of its own for the bass if you like. See
+  [Writing notes](notes.md).
 - **Which notes** lets only some notes through and can hold them. See [Writing notes](notes.md).
 - **Human touch** strums chords and adds small differences, so that nothing sounds like a machine. See
   [Writing notes](notes.md).
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+- **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
 
 ## Rhythms and melodies in steps
 

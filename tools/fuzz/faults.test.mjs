@@ -26,12 +26,23 @@ test('faults built into copies of the code are found, made smaller and repeated'
     ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        let sum', 'let x = scaled\n        let sum'],
     ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        std.simd.f32x4.store_slice(x', 'let x = scaled\n        std.simd.f32x4.store_slice(x'],
   ])
+  const encoder = join(folder, 'encoder.wasm')
+  // Forgets that a stream is finished, so its encoder is gone when the next samples come.
+  buildCopy('engine', encoder, [
+    ['engine/exports.blood', 'if f.done || f.buf.len() >= MAX_FLAC_BUF || samples.len() > MAX_FLAC_SAMPLES { return false }', 'if samples.len() > MAX_FLAC_SAMPLES { return false }'],
+    ['engine/exports.blood', '    let .Some(enc) = move held_enc else { return false }', '    let .Some(enc) = move held_enc else { return samples[samples.len()] == 0 }'],
+  ])
+  const closed = join(folder, 'closed.wasm')
+  // Says that it closed a handle that was closed before.
+  buildCopy('engine', closed, [['engine/exports.blood', '{ std.hot.try_box_drop<convert.Dither>(handle) }', '{ std.hot.try_box_drop<convert.Dither>(handle) || true }']])
   for (const [name, files, expected, most] of [
     ['midi', { readers }, /^read_midi: trap/, 100],
     ['wave', { readers }, /^read_wave: takes more than 2 seconds/, 200],
     ['engine', { engine }, /not finite/, 300],
+    ['engine', { engine: encoder }, /^bl_flac_write: trap/, 100],
+    ['engine', { engine: closed }, /^bl_dither_close: takes a handle that is not open/, 50],
   ]) {
-    const { failures } = await fuzz(name, { seed: 1, seconds: 10, files, stop: true })
+    const { failures } = await fuzz(name, { seed: 1, seconds: 60, files, stop: true })
     assert.equal(failures.length, 1, name)
     const [{ failure, file, bytes }] = failures
     assert.match(failure, expected)

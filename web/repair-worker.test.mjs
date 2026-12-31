@@ -44,11 +44,19 @@ test('each repair takes away its fault and keeps the sound, its length and its t
   const [silent] = run('pauses', { ...at, channels: [breath] }, { amount: 0.5 }).channels
   assert.equal(level(silent, 1.6, 1.9), 0)
   assert.deepEqual(silent.slice(1.1 * RATE, 1.4 * RATE), breath.slice(2.1 * RATE, 2.4 * RATE))
+
+  const clipped = make(2, (i) => Math.max(-1, Math.min(1, wave(440, 2)(i))))
+  const rebuilt = run('clipped', { offset: 0, dur: 2, channels: [clipped] })
+  assert.ok(rebuilt.info && rebuilt.info.repaired > 0)
+  assert.ok(rebuilt.info.gainDb < 0)
+  assert.match(rebuilt.message, /Repaired \d+ clipped peaks?/)
+  assert.match(rebuilt.message, /level lowered by/)
+  assert.ok(rebuilt.channels[0].every((v) => Number.isFinite(v) && Math.abs(v) <= 1))
 })
 
 test('a clip without the fault is refused with a reason, and so are bad settings', () => {
   const clip = { channels: [make(2, wave(440, 0.3))], offset: 0, dur: 2 }
-  for (const [kind, reason] of [['noise', /noise/], ['hum', /hum/], ['clicks', /clicks/], ['pauses', /quiet/]]) {
+  for (const [kind, reason] of [['noise', /noise/], ['hum', /hum/], ['clicks', /clicks/], ['pauses', /quiet/], ['clipped', /clipped/]]) {
     assert.throws(() => run(kind, clip), reason)
   }
   assert.throws(() => run('nothing', clip))

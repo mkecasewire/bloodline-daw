@@ -1,0 +1,98 @@
+/// Single parts for the Ideas panel. Each can change without moving the shared kick or chord progression.
+namespace patterns
+
+/// Drums, chords, bass, melody, second voice, broken chord and held layer in panel order.
+/// A nonzero touch changes a few accents without drawing a new part.
+pub fn idea_line(s: Settings, seed: u64, variation: u64, part: u64, touch: u64) -> Option<Vec<Note>> {
+    let .Some(g) = idea_style(s.style) else { return .None }
+    if part >= 7 { return .None }
+    let v = if variation == 0 { seed } else { variation }
+    let line: Vec<Note> = []
+    if s.style < STYLE_COUNT && part < 4 {
+        let .Some(p) = generate(s, seed) else { return .None }
+        let kinds = [Part.Drums, Part.Chords, Part.Bass, Part.Melody]
+        if variation != 0 { p = p.another(kinds[part], variation) }
+        line = match part { 0 => move p.drums, 1 => move p.chords, 2 => move p.bass, _ => move p.melody }
+    } else {
+        if s.bars == 0 || s.bars > 16 || s.tonic < 0 || s.tonic > 11 || s.density > 100 || s.complexity > 100 ||
+            s.humanise > 100 || s.melody_low < 0 || s.melody_high > 127 || s.melody_high.to_i64() - s.melody_low.to_i64() < 11 { return .None }
+        line = new_line(s, g, seed, v, part)
+    }
+    if touch != 0 {
+        let stride = std.num.min(8u64, line.len())
+        let first = draw(touch, 39, stride)
+        for i in 0..line.len() {
+            if i % stride != first { continue }
+            let by = (12 + draw(touch, i, 14)).to_f64() / 128.0
+            line[i].velocity += if line[i].velocity > 0.75 { -by } else { by }
+        }
+    }
+    .Some(move line)
+}
+
+priv fn new_line(s: Settings, g: Style, seed: u64, v: u64, part: u64) -> Vec<Note> {
+    let line: Vec<Note> = []
+    let bass: Vec<Note> = []
+    let tones = intervals(s.mode)
+    let pitches = [53i32, 60, 65]
+    let motif = make_motif(s, v)
+    let ticks = bar_steps(g) * 64
+    for bar in 0..s.bars.to_u64() {
+        let degree = progression(s, seed, bar)
+        let chord = triad(tones, s.tonic, degree)
+        pitches = voice(chord, pitches)
+        let base = ticks * bar
+        match part {
+            0 | 2 => rhythm(mut line, mut bass, s, g, seed, v, bar, chord)
+            1 => {
+                // Use the snare accents as chord stabs. Always sound the downbeat.
+                for step in 0..bar_steps(g) {
+                    let i = 600 + bar * 32 + step
+                    if step != 0 && strength(g.snare.byte(step), s, v, i) == 0 { continue }
+                    let start = swung(g, step)
+                    let stop = swung(g, step + 1)
+                    let length = (stop - start) * (5 + draw(v, i, 4)) / 9
+                    for pitch in pitches { line.push(note(pitch, base + start, length, 83, v, i, s.humanise)) }
+                }
+            }
+            3 | 4 => {
+                // Repeat the call over each chord. Invert every other reply, then resolve it by step.
+                let first = line.len()
+                play_motif(mut line, s, v, bar, g, tones, motif, degree)
+                let half = (line.len() - first) / 2
+                for i in first..line.len() {
+                    let offset = if part == 4 { -2 } else { 0 }
+                    if i >= first + half && bar % 2 == 1 {
+                        let cell = i - first - half
+                        let approach = if cell + 1 == half { 0 } else { -motif[cell] }
+                        line[i].pitch = tune(s, tones, degree, approach + offset)
+                    } else if part == 4 {
+                        let pc = (line[i].pitch + 12 - s.tonic) % 12
+                        for k in 0..7u64 {
+                            if tones[k] == pc { line[i].pitch = tune(s, tones, k.to_i32(), offset) }
+                        }
+                    }
+                    if part == 4 { line[i].velocity *= 0.7 }
+                }
+            }
+            5 => {
+                let width = if s.density > 75 { 1u64 } else if s.density > 45 { 2u64 } else { 4u64 }
+                let start = draw(v, 20 + bar, 3)
+                let direction = 1 + draw(v, 6, 2)
+                for i in 0..bar_steps(g) {
+                    if i % width != 0 { continue }
+                    let pitch = pitches[(start + direction * (i / width)) % 3]
+                    let tick = swung(g, i)
+                    let end = std.num.min(ticks, swung(g, i + width))
+                    line.push(note(pitch, base + tick, end - tick - 8, 76, v, base + i, s.humanise))
+                }
+            }
+            _ => {
+                let shift = if draw(v, 25 + bar, 2) == 0 { 0 } else { 12 }
+                for pitch in pitches { line.push(note(pitch + shift, base, ticks, 54, v, bar, s.humanise)) }
+            }
+        }
+    }
+    if part == 2 { return bass }
+    line
+}

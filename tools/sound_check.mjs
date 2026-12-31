@@ -31,6 +31,10 @@ const songs = [
     // A silent clip, so that the song is not over before the resonances are.
     clips: [{}, { start: 2, gain: 0 }],
   }] },
+  { name: 'Harshness', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
+  }] },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
   { name: 'Tempo and signature changes', live: true, project: {
@@ -67,6 +71,13 @@ const songs = [
     effects: [{ id: 900, kind: 25, on: true, params: [-7, 100, 12, 60, 0, 2, 4, 0, 0, 0, 60, 0, 0, 0, -40, 40, 0, 12, 60] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -7 }, { beat: 1, value: 5 }] }],
   }, { gain: 0.3 }] },
+  { name: 'Glue with automation', stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 39, on: true, params: [-30, 1, 3, 6, 3, 80, 12, 100, 1, 60] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -40 }, { beat: 1, value: -5 }] }],
+  }] },
+  { name: 'Glue that follows another track', project: { next_id: 100 }, tracks: [{ clips: [{ start: 0.5 }] }, {
+    effects: [{ id: 50, kind: 39, on: true, key: 100, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
+  }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
@@ -111,6 +122,23 @@ const songs = [
       0, 4, 7, 12, ...Array(12).fill(0), ...Array(16).fill(15), ...Array(16).fill(0), ...Array.from({ length: 32 }, (_, k) => k >> 1)] },
     clips: [{ sample: 900, dur: 4, tempo: 60 }],
   })).concat({ gain: 0 }) },
+  // A beat for every drum and cymbal of the acoustic kit, with its pair above and its room. All is over when the song ends.
+  { name: 'Acoustic drums', seconds: 4, notes: [
+    { id: 920, notes: [35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 59].flatMap((key, i) => [i / 8, 0.1, key, 0.8, 0]) },
+  ], project: { next_id: 1000 }, tracks: [
+    { instrument: { id: 930, kind: 118, on: true, params: [0, 0.7, 0.6, 0.5, 0.46, 1, 0, 0.15, 1, 0.3, 0.5, 0.9, 0.7, 0.6, 0.3, 0.7,
+      0, 0.5, 0.7, 0, 0.35, 0.7, 0, 0.9, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7, 0, 0.6, 0.7] }, clips: [{ sample: 920, dur: 8, tempo: 60 }] },
+    { gain: 0 },
+  ] },
+  { name: 'Live tuning with automation', live: true, stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 35, on: true, params: [0, 0, 0, 100, 0, 0, 0, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }],
+    lanes: [{ target: 50, param: 6, points: [{ beat: 0, value: -5 }, { beat: 1, value: 5 }] }],
+  }] },
+  // The last wave comes after the end of the first clip, so a silent one keeps it within the song.
+  { name: 'Live tuning in an export', tracks: [{
+    clips: [{ dur: 0.75 }, { start: 1.5, dur: 0.25, gain: 0 }],
+    effects: [{ id: 50, kind: 35, on: true, params: [2, 0, 30, 100, 0, 50, 3, 80, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }],
+  }], project: { next_id: 100 } },
 ]
 
 export const db = (value) => 20 * Math.log10(value)

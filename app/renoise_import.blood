@@ -1,0 +1,61 @@
+/// Renoise uses the archive importer's existing preview, cancellation and sample staging.
+namespace app
+
+/// Reads Song.xml into the preview. No change to the song until Import.
+pub fn Model.open_renoise(mut m: Model, name: str, data: [u8]) -> bool {
+    let song = renoise.read(data) catch { dawproject.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason"
+        return false
+    } }
+    let title = if song.project.title.trim().is_empty() { name.clone() } else { song.project.title.clone() }
+    let found = [false for _ in song.files]
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    m.dawproject = .Some(DawprojectImport {
+        name: title, project: song.project, files: song.files, found
+        parts: song.parts, instruments: song.instruments
+    })
+    m.menu = .Dawproject
+    true
+}
+
+/// Adds the sample player and mixer envelopes for one expanded pattern track.
+pub fn place_renoise(mut m: Model, x: DawprojectImport, i: u64, track: u32, ids: [u32]) {
+    if i >= x.parts.len() { return }
+    let part = x.parts[i]
+    let source = x.parts[part.source]
+    for param in [session.VOLUME, session.PAN] {
+        let points = if param == session.VOLUME { source.volume.view_of() } else { source.pan.view_of() }
+        if !points.is_empty() {
+            let lane = session.Control { track, target: 0, param }
+            let _ = m.song.set_lane_points(lane, [session.Point { beat, value } for (beat, value) in points])
+        }
+    }
+    let .Some(inst) = part.instrument else { return }
+    if inst >= x.instruments.len() { return }
+    let zones = x.instruments[inst]
+    let start = part.offset.to_f64() / 256.0
+    if zones.len() == 1 {
+        let id = ids[zones[0].file]
+        if id == 0 { return }
+        let .Some(device) = m.song.set_instrument(track, catalog.SAMPLER) else { return }
+        let _ = m.song.set_device_sample(device, 0, id)
+        let _ = m.song.set_device_param(device, catalog.SAMPLER_ROOT, zones[0].root)
+        let _ = m.song.set_device_param(device, catalog.SAMPLER_START, start)
+        return
+    }
+    let samples: Vec<u32> = []
+    let words = multisample.choice_words(multisample.Choices {})
+    for z in zones {
+        let id = ids[z.file]
+        let .Some(sample) = m.song.sample(id) else { continue }
+        let at = samples.find_index({ k => k == id }) ?? samples.len()
+        if at == samples.len() { samples.push(id) }
+        multisample.push_zone(mut words, multisample.Zone {
+            recording: at, root: z.root, key_low: z.low, key_high: z.high
+            velocity_low: z.soft, velocity_high: z.loud, start: (sample.frames.to_f64() * start).to_u64()
+        }, sample.rate, .None)
+    }
+    if !samples.is_empty() { let _ = m.song.set_sampled(track, words, samples) }
+}
