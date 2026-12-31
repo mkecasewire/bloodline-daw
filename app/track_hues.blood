@@ -6,7 +6,7 @@ namespace app;
 priv const KEEP_HUES: u32 = 1031
 priv const HUES_W: f64 = 440.0
 priv const HUES_ROW: f64 = 28.0
-priv const HUES_H: f64 = 308.0
+priv const HUES_H: f64 = 332.0
 
 /// What a track is to the eye.
 @derive(Copy, Eq, Show)
@@ -48,6 +48,8 @@ pub enum HueMsg {
     ToggleDrawings
     /// Tracks with a colour of their own get another one too.
     ToggleOwn
+    /// The second set of track colours, or the usual ones; the page keeps the choice.
+    ToggleApart
     Apply
 }
 
@@ -183,6 +185,7 @@ pub fn Model.on_hues(mut m: Model, msg: HueMsg) {
         .Next { at } => if at < 10 { m.hues.colours[at] = (m.hues.colours[at] + 1) % session.PALETTE_SIZE }
         .ToggleNew => m.hues.new_tracks = !m.hues.new_tracks
         .ToggleDrawings => m.hues.drawings = !m.hues.drawings
+        .ToggleApart => { m.ask(USE_THEME, if m.prefs.apart { 9.0 } else { 10.0 }); return }
         .ToggleOwn => { m.hues.also_own = !m.hues.also_own; return }
         .Apply => {
             let all = m.hues_to_give()
@@ -299,9 +302,10 @@ pub fn draw_hues(mut v: ui.View<Msg>, m: Model) {
                     }
                 }
             } }
-            v.col("ticks", ui.Box { h: px(72.0) }) { mut v =>
+            v.col("ticks", ui.Box { h: px(96.0) }) { mut v =>
                 v.col("new", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "New tracks get the colour of their kind", "In every song, until you choose another colour", m.hues.new_tracks, .ToggleNew) }
                 v.col("drawings", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Show a drawing of the kind beside the name of a track", "Where the name leaves room for it", m.hues.drawings, .ToggleDrawings) }
+                v.col("apart", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Easy to tell apart: neighbouring colours also differ in brightness", "Changes only what you see, not the song", m.prefs.apart, .ToggleApart) }
                 v.col("own", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Also change tracks with a colour of their own", "Only for the button below", m.hues.also_own, .ToggleOwn) }
             }
             v.space()

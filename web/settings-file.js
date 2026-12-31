@@ -1,6 +1,6 @@
 // A person's settings in one file, to take along to another computer: a tar archive like that of a backup. What is in it comes
 // from anybody. See "A file of settings" in docs/architecture.md.
-import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES } from './appearance.js'
+import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { NOTE_CHOICES } from './note-names.js'
 import { header, padded, tarEntry } from './backup.js'
 import { crcUpdate } from './bundle.js'
@@ -70,7 +70,7 @@ export function controllers(value, lost, longest = 200) {
       && isText(parameter, 100) && /^[\w.]+$/.test(parameter) && (mode === 'button' || MODES.includes(mode))
       ? { input, channel, type, number, parameter, mode } : undefined
   }, lost)
-  const surfaces = each(value?.surfaces, 1, (pair) =>
+  const surfaces = each(value?.surfaces, 2, (pair) =>
     (isName(pair?.input, longest) && isName(pair.output, longest) ? { input: pair.input, output: pair.output } : undefined), lost)
   if (!assignments || !surfaces) return undefined
   const { list, here, macros } = parseKnobs(value.knobs)
@@ -97,9 +97,10 @@ export const PARTS = [
   { id: 'keys', name: 'Shortcuts', values: { shortcuts: ['the keys', (value) => (isText(value, MAX_TEXT) ? value : undefined)] } },
   { id: 'look', name: 'Colours, size and language', values: {
     theme: ['the theme', oneOf(THEMES)], ownTheme: ['your own colours', (value) => (value === '' || isOwnTheme(value) ? value : undefined)],
+    trackColours: ['the track colours', oneOf(TRACK_SETS)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
     notes: ['the names of notes', oneOf(NOTE_CHOICES)],
-    trackColours: ['the colours of tracks', (value) => (Number.isSafeInteger(value) && value >= 0 && value < 4 * 12 ** 10 ? value : undefined)],
+    trackHues: ['the colours of kinds of tracks', (value) => (Number.isSafeInteger(value) && value >= 0 && value < 4 * 12 ** 10 ? value : undefined)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
@@ -327,11 +328,12 @@ export function collectSettings({ settings, storage, controls }) {
     shortcuts: settings.get('shortcuts') || undefined,
     theme: settings.get('theme') ?? 'light',
     ownTheme: settings.get('ownTheme') ?? '',
+    trackColours: settings.get('trackColours') ?? 'usual',
     size: settings.get('size') ?? 100,
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
     notes: settings.get('notes') ?? 1,
-    trackColours: settings.get('trackColours'),
+    trackHues: settings.get('trackHues'),
     sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
@@ -365,11 +367,12 @@ export function bringSettings(parts, host) {
       if (READY_OWN_KEYS.includes(text)) appearance.useTheme(THEMES.length + READY_OWN_KEYS.indexOf(text))
       else return appearance.setOwnTheme(text)
     },
+    trackColours: (name) => appearance.useTrackColours(TRACK_SETS.indexOf(name)),
     size: (percent) => appearance.useSize(percent),
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),
     notes: (code) => host.useNotes(code),
-    trackColours: (code) => void settings.set('trackColours', x.app_track_hues(handle, code)),
+    trackHues: (code) => void settings.set('trackHues', x.app_track_hues(handle, code)),
     notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),
