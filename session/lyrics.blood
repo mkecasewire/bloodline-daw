@@ -1,0 +1,200 @@
+/// The words of the song, line by line, each with the beat where it begins. They change no sound.
+namespace session
+
+/// Most lines in a song.
+pub const MAX_LYRICS: u64 = 2000
+/// The longest line, in bytes of UTF-8.
+pub const MAX_LYRIC: u64 = 1000
+// How long the last line shows, in seconds.
+priv const LAST_LYRIC_S: f64 = 5.0
+
+/// One line of the words. Lines that have a time are in order of it. An empty line with a time ends the line before it, and
+/// one without is a gap between verses.
+@derive(Eq, std.Json)
+pub struct LyricLine {
+    pub text: str
+    /// The beat where it begins, once somebody has set it.
+    @std.Json(omit_empty)
+    pub beat: Option<f64> = .None
+}
+
+/// Every line in order.
+pub fn Session.lyrics(s: Session) -> [LyricLine] { s.p.lyrics.view_of() }
+
+/// The words of one line as they are kept: on one line, without control characters, and cut to `MAX_LYRIC`.
+pub fn lyric_words(text: str) -> str {
+    let end = text.floor_char_boundary(std.num.min(text.len(), MAX_LYRIC))
+    let out = std.text.Builder.new()
+    for c in text[0..end].chars() {
+        if c < ' ' || c == '\u{7f}' { out.push_str(" ") } else { out.push_char(c) }
+    }
+    std.text.trim_end(out.to_str())
+}
+
+/// Text as lines, whatever ends them. Gaps are one empty line, and there is none at the beginning and the end.
+pub fn lyric_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        let line = lyric_words(part)
+        if line.trim().is_empty() {
+            if out.is_empty() || out[out.len() - 1].is_empty() { continue }
+            line = ""
+        }
+        out.push(line)
+        // More than fits, which the caller refuses.
+        if out.len() > MAX_LYRICS { return out }
+    }
+    if !out.is_empty() && out[out.len() - 1].is_empty() { out.truncate(out.len() - 1) }
+    out
+}
+
+/// Replaces all lines, in one undo step. False for too many, or times that are not in order.
+pub fn Session.set_lyrics(mut s: Session, lines: [LyricLine]) -> bool {
+    if !lyrics_fit(lines) { return false }
+    let before = s.p.clone()
+    s.p.lyrics = [LyricLine { text: lyric_words(x.text), beat: x.beat } for x in lines]
+    finish(mut s, move before)
+}
+
+/// Puts lines without a time before line `at`, or at the end. False if there is no room.
+pub fn Session.insert_lyrics(mut s: Session, at: u64, texts: [str]) -> bool {
+    if texts.is_empty() || s.p.lyrics.len() + texts.len > MAX_LYRICS { return false }
+    let place = std.num.min(at, s.p.lyrics.len())
+    let all: Vec<LyricLine> = [x.clone() for x in s.p.lyrics[0..place]]
+    for x in texts { all.push(LyricLine { text: lyric_words(x) }) }
+    for x in s.p.lyrics[place..] { all.push(x.clone()) }
+    s.set_lyrics(all)
+}
+
+/// Changes the words of a line.
+pub fn Session.set_lyric_text(mut s: Session, i: u64, text: str) -> bool {
+    if i >= s.p.lyrics.len() { return false }
+    let before = s.p.clone()
+    s.p.lyrics[i].text = lyric_words(text)
+    finish(mut s, move before)
+}
+
+/// Lets a line begin on a beat, or takes its time away. Lines around it whose times are then out of order lose theirs.
+pub fn Session.time_lyric(mut s: Session, i: u64, beat: Option<f64>) -> bool {
+    if i >= s.p.lyrics.len() { return false }
+    if beat is .Some(b) && !within(b, 0.0, MAX_BEATS) { return false }
+    let before = s.p.clone()
+    if beat is .Some(b) {
+        for k in 0..s.p.lyrics.len() {
+            if s.p.lyrics[k].beat is .Some(x) && (k < i && x > b || k > i && x < b) { s.p.lyrics[k].beat = .None }
+        }
+    }
+    s.p.lyrics[i].beat = beat
+    finish(mut s, move before)
+}
+
+/// Moves a line that has a time, but not past its neighbours.
+pub fn Session.move_lyric(mut s: Session, i: u64, beat: f64) -> bool {
+    if i >= s.p.lyrics.len() || s.p.lyrics[i].beat.is_none() || !beat.is_finite() { return false }
+    let (low, high) = (0.0f64, MAX_BEATS)
+    for k in 0..s.p.lyrics.len() {
+        let .Some(x) = s.p.lyrics[k].beat else { continue }
+        if k < i { low = x } else if k > i { high = x; break }
+    }
+    s.time_lyric(i, .Some(std.f64.clamp(beat, low, high)))
+}
+
+/// Ends the line that shows at a beat, so that nothing shows until the next one. False if none shows.
+pub fn Session.end_lyric(mut s: Session, beat: f64) -> bool {
+    let .Some(i) = s.lyric_at(beat) else { return false }
+    if !within(beat, 0.0, MAX_BEATS) || s.p.lyrics[i].text.is_empty() { return false }
+    let next = i + 1
+    // The gap between two verses takes the time.
+    if next < s.p.lyrics.len() && s.p.lyrics[next].text.is_empty() && s.p.lyrics[next].beat.is_none() { return s.time_lyric(next, .Some(beat)) }
+    let all: Vec<LyricLine> = [x.clone() for x in s.p.lyrics]
+    all.insert(next, LyricLine { text: "", beat: .Some(beat) }) catch { NotFound { .. } => return false }
+    s.set_lyrics(all)
+}
+
+/// Takes a line away.
+pub fn Session.delete_lyric(mut s: Session, i: u64) -> bool {
+    if i >= s.p.lyrics.len() { return false }
+    let before = s.p.clone()
+    let k: u64 = 0
+    s.p.lyrics.retain { _ => k += 1; k - 1 != i }
+    finish(mut s, move before)
+}
+
+/// The last line that has begun at a beat. It may be an empty one.
+pub fn Session.lyric_at(s: Session, beat: f64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..s.p.lyrics.len() {
+        if s.p.lyrics[i].beat is .Some(x) { if x > beat + TOUCH { break }; found = .Some(i) }
+    }
+    found
+}
+
+/// The next line with words after `i`, or the first one.
+pub fn Session.lyric_after(s: Session, i: Option<u64>) -> Option<u64> {
+    for k in (if i is .Some(x) { x + 1 } else { 0 })..s.p.lyrics.len() { if !s.p.lyrics[k].text.is_empty() { return .Some(k) } }
+    .None
+}
+
+/// The lines with words that have a time: the place of each, the beat where it begins and the one where it ends.
+pub fn Session.lyric_spans(s: Session) -> Vec<(u64, f64, f64)> {
+    let out: Vec<(u64, f64, f64)> = []
+    // From the back, where the end of each line is known. Lines that begin together end together.
+    let (next, end) = (std.f64.INFINITY, std.f64.INFINITY)
+    for n in 0..s.p.lyrics.len() {
+        let i = s.p.lyrics.len() - 1 - n
+        let .Some(x) = s.p.lyrics[i].beat else { continue }
+        if x < next { end = next; next = x }
+        if s.p.lyrics[i].text.is_empty() { continue }
+        out.push((i, x, if end.is_finite() { end } else { s.p.bpm.after(x, LAST_LYRIC_S) }))
+    }
+    out.reverse()
+    out
+}
+
+priv fn lyrics_fit(lines: [LyricLine]) -> bool {
+    if lines.len > MAX_LYRICS { return false }
+    let last = 0.0f64
+    for x in lines {
+        let .Some(b) = x.beat else { continue }
+        if !within(b, last, MAX_BEATS) { return false }
+        last = b
+    }
+    true
+}
+
+priv fn begins_within(x: LyricLine, from: f64, to: f64) -> bool { x.beat is .Some(b) && b >= from && b < to }
+
+// Moves the lines along with `ripple`. Removed time takes its lines with it, and repeated time brings copies. False if one
+// would leave the timeline, or for too many.
+priv fn ripple_lyrics(mut p: Project, old: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    let last = 0u64
+    for i in 0..old.lyrics.len() { if begins_within(old.lyrics[i], from, to) { last = i } }
+    let copies: Vec<LyricLine> = []
+    p.lyrics = []
+    for i in 0..old.lyrics.len() {
+        let x: view LyricLine = old.lyrics[i]
+        let inside = begins_within(x, from, to)
+        if edit != .Remove || !inside { p.lyrics.push(LyricLine { text: x.text.clone(), beat: if x.beat is .Some(b) { .Some(edit.map_beat(b, from, to)) } else { .None } }) }
+        if edit == .Repeat && inside {
+            copies.push(LyricLine { text: x.text.clone(), beat: .Some(to + ((x.beat ?? from) - from)) })
+            if i == last { p.lyrics.append_move(std.mem.replace(mut copies, [])) }
+        }
+    }
+    lyrics_fit(p.lyrics)
+}
+
+priv fn check_lyrics(p: Project) fails { LoadError } {
+    check(p.lyrics.len() <= MAX_LYRICS, "too many lines of lyrics")?
+    check(lyrics_fit(p.lyrics) && p.lyrics.view_of().all({ x => x.text.len() <= MAX_LYRIC && lyric_words(x.text) == x.text }), "invalid lyrics")?
+}
+
+priv fn compare_lyrics(a: [LyricLine], b: [LyricLine]) -> Step {
+    if b.is_empty() { return step("Delete the lyrics") }
+    if b.len > a.len { return step(if a.is_empty() { "Add lyrics" } else { "Add ${some(b.len - a.len, "a line of lyrics", "lines of lyrics")}" }) }
+    if b.len < a.len { return step("Delete ${some(a.len - b.len, "a line of lyrics", "lines of lyrics")}") }
+    for i in 0..a.len { if a[i].text != b[i].text { return step("Change the lyrics") } }
+    for i in 0..a.len {
+        if b[i].beat is .Some(x) && a[i].beat != b[i].beat { return Step { name: if a[i].beat.is_none() { "Set the time of a line" } else { "Move a line of the lyrics" }, place: .Some((x, x)) } }
+    }
+    step("Take the time from a line")
+}

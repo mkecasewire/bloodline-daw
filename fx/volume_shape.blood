@@ -1,0 +1,180 @@
+/// Draws the volume over every beat, or over the time after each hit, along the curves of `catalog.volume_shape_level`.
+///
+/// Started by the song, the level depends on the place in the song alone, so it is right after a jump and in a loop. It
+/// moves to the curve no faster than the smoothing allows. A crossover of fourth order splits the sound if only the lows
+/// or the highs should move; at amount 0 it is left out, and the sound passes unchanged.
+namespace fx
+
+/// A hit starts the curve again only after the sound has fallen 6 dB below the level for a hit.
+priv const VSHAPE_REARM: f64 = 0.5
+/// Time for the peak of a hit to fall to 37%.
+priv const VSHAPE_FALL_S: f64 = 0.03
+/// Part of a frame by which a place in the song may be off through rounding.
+priv const VSHAPE_ROUNDING: f64 = 1.0e-3
+
+priv struct VolumeShape {
+    rate: f64
+    beats: f64 = 1.0
+    curve: u32 = 0
+    amount: f64 = 1.0
+    smooth: f64 = 1.0
+    part: u32 = 0
+    hits: bool = false
+    hit: f64 = 0.1
+    count: u64 = 2
+    points: [f64; 16]
+    level: f64 = 1.0
+    /// How much of the sound goes through the crossover, and of that how much of the highs moves.
+    split: Glide
+    highs: Glide
+    border: Glide
+    /// The first stage and the two second stages, left and right.
+    first: [Svf64; 2]
+    low: [Svf64; 2]
+    high: [Svf64; 2]
+    /// The peak of the sound, whether a hit can start the curve, and the place in it, from 1 on at rest.
+    peak: f64 = 0.0
+    armed: bool = true
+    place: f64 = 1.0
+    frame: u64 = 0
+    /// The beat of the next frame, and the tempo.
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_volume_shape(rate: f64) -> VolumeShape {
+    let still = svf64_new()
+    VolumeShape { rate, points: [0.0f64; 16], split: Glide {}, highs: Glide {}, border: Glide {}, first: [still; 2], low: [still; 2], high: [still; 2] }
+}
+
+priv fn volume_shape_set(mut u: VolumeShape, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index.to_u32() {
+        catalog.VSHAPE_EVERY => { u.beats = catalog.VSHAPE_BEATS[value.to_u64()] }
+        catalog.VSHAPE_CURVE => { u.curve = value.to_u32() }
+        catalog.VSHAPE_AMOUNT => { u.amount = value / 100.0 }
+        catalog.VSHAPE_SMOOTH => { u.smooth = 1000.0 / (value * u.rate) }
+        catalog.VSHAPE_PART => {
+            u.part = value.to_u32()
+            if u.part != 0 { glide_to(mut u.highs, if u.part == 2 { 1.0 } else { 0.0 }, n) }
+        }
+        catalog.VSHAPE_SPLIT => {
+            glide_to(mut u.border, value, n)
+            u.tune()
+        }
+        catalog.VSHAPE_START => { u.hits = value != 0.0 }
+        catalog.VSHAPE_HIT => { u.hit = db_to_gain(value) }
+        catalog.VSHAPE_COUNT => { u.count = value.to_u64() }
+        _ => { u.points[index - catalog.VSHAPE_POINTS.to_u64()] = value }
+    }
+    glide_to(mut u.split, if u.part != 0 && u.amount > 0.0 { 1.0 } else { 0.0 }, n)
+}
+
+priv fn VolumeShape.tune(mut u: VolumeShape) {
+    for c in 0..2u64 {
+        svf64_tune(mut u.first[c], u.rate, u.border.now, 0.7071067811865476)
+        svf64_tune(mut u.low[c], u.rate, u.border.now, 0.7071067811865476)
+        svf64_tune(mut u.high[c], u.rate, u.border.now, 0.7071067811865476)
+    }
+}
+
+priv fn volume_shape_set_tempo(mut u: VolumeShape, bpm: f64) { u.bpm = bpm }
+
+priv fn volume_shape_place(u: VolumeShape) -> (f64, f64) { (u.next, u.bpm) }
+
+priv fn volume_shape_reset(mut u: VolumeShape) {
+    glide_to(mut u.split, u.split.target, 0)
+    glide_to(mut u.highs, u.highs.target, 0)
+    glide_to(mut u.border, u.border.target, 0)
+    u.clear_filters()
+    u.tune()
+    u.level = 1.0
+    u.peak = 0.0
+    u.armed = true
+    u.place = 1.0
+    u.frame = 0
+    u.next = 0.0
+}
+
+priv fn VolumeShape.clear_filters(mut u: VolumeShape) {
+    for c in 0..2u64 {
+        svf64_reset(mut u.first[c])
+        svf64_reset(mut u.low[c])
+        svf64_reset(mut u.high[c])
+    }
+}
+
+/// Where the curve wants the level at a place from 0 to 1.
+priv fn VolumeShape.wanted(u: VolumeShape, place: f64) -> f64 {
+    let level = if u.curve < catalog.VSHAPE_OWN {
+        catalog.volume_shape_level(catalog.VSHAPE_CURVES[u.curve.to_u64()].points, catalog.VSHAPE_CURVES[u.curve.to_u64()].count, place)
+    } else { catalog.volume_shape_level(u.points, u.count, place) }
+    1.0 - u.amount * (1.0 - level)
+}
+
+priv fn volume_shape_process(mut u: VolumeShape, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    // Counted in whole frames since the curve began, so that the size of a block changes nothing.
+    let round = u.beats * 60.0 * u.rate / bpm
+    let begun = std.f64.floor(beat / u.beats + VSHAPE_ROUNDING / round)
+    let since = std.f64.floor((beat / u.beats - begun) * round + VSHAPE_ROUNDING)
+    // The part of a frame between the beginning of the curve and the first frame in it.
+    let late = std.f64.max(0.0, (beat / u.beats - begun) * round - since)
+    if late < VSHAPE_ROUNDING { late = 0.0 }
+    let fall = std.f64.exp(-1.0 / (VSHAPE_FALL_S * u.rate))
+    for i in 0..left.len() {
+        let want = if u.hits {
+            let loud = std.f64.max(left[i].abs().to_f64(), right[i].abs().to_f64())
+            u.peak = settle_f64(std.f64.max(loud, u.peak * fall))
+            if u.armed && loud >= u.hit { u.armed = false; u.place = 0.0 }
+            if u.peak < u.hit * VSHAPE_REARM { u.armed = true }
+            let at = u.place
+            u.place = std.f64.min(1.0, at + 1.0 / round)
+            u.wanted(at)
+        } else {
+            let at = (since + late + i.to_f64()) / round + VSHAPE_ROUNDING / round
+            u.wanted(at - std.f64.floor(at))
+        }
+        u.level = if fresh && i == 0 { want } else { std.f64.clamp(want, u.level - u.smooth, u.level + u.smooth) }
+        let split = glide_next(mut u.split)
+        let highs = glide_next(mut u.highs)
+        if u.border.left > 0 {
+            let _ = glide_next(mut u.border)
+            u.tune()
+        }
+        if split == 0.0 && u.split.left == 0 {
+            let gain = u.level.to_f32()
+            left[i] *= gain
+            right[i] *= gain
+            if u.frame != 0 { u.clear_filters(); u.frame = 0 }
+            continue
+        }
+        left[i] = u.part_of(0, left[i], split, highs)
+        right[i] = u.part_of(1, right[i], split, highs)
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            for c in 0..2u64 {
+                svf64_flush(mut u.first[c])
+                svf64_flush(mut u.low[c])
+                svf64_flush(mut u.high[c])
+            }
+        }
+    }
+    u.next = beat + left.len().to_f64() * bpm / (60.0 * u.rate)
+    u.bpm = bpm
+}
+
+/// One frame of a channel with only the lows or the highs moved. Both together sound as loud as before the crossover.
+@inline
+priv fn VolumeShape.part_of(mut u: VolumeShape, c: u64, x: f32, split: f64, highs: f64) -> f32 {
+    let dry = x.to_f64()
+    let (l, _, h) = svf64_step(mut u.first[c], dry)
+    let (low, _, _) = svf64_step(mut u.low[c], l)
+    let (_, _, high) = svf64_step(mut u.high[c], h)
+    let turned = u.level - 1.0
+    let wet = low * (1.0 + turned * (1.0 - highs)) + high * (1.0 + turned * highs)
+    let most = LARGEST_F32.to_f64()
+    std.f64.clamp(dry * u.level * (1.0 - split) + wet * split, -most, most).to_f32()
+}
+
+priv fn volume_shape_reduction(u: VolumeShape) -> f32 { (-20.0 * std.f64.log10(std.f64.max(u.level, 1.0e-5))).to_f32() }

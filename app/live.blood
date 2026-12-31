@@ -5,6 +5,8 @@ namespace app;
 pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
+    // A preset goes to an existing track, or a new one for 0.
+    pub preset: Option<u32> = .None
     pub found: Vec<bool>
     /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
     pub unsure: Vec<str> = []
@@ -165,6 +167,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
 priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if x.done || ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    if x.preset is .Some(track) { return place_live_preset(mut m, mut x, track, ids) }
     let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
     for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     if !m.song.arrange(move song) { return false }
@@ -269,7 +272,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 write(mut v, name, 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
                 write(mut v, if x.by_name(i) { "by name" } else if x.by_place(i) { "by place" } else if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
-            if !m.song.project().tracks.is_empty() {
+            if x.preset is .Some(track) {
+                let action = if track == 0 { "Add this preset on a new track." } else { "Add effects or replace the instrument on the target track." }
+                write(mut v, action, 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            } else if !m.song.project().tracks.is_empty() {
                 write(mut v, "This makes a new song. The open one stays in Songs.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
             if unsure > 0 {

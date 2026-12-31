@@ -1,0 +1,36 @@
+/// A Live set takes the entire arrangement, independently of the mix export settings.
+namespace app
+
+priv const EXPORT_ABLETON: u32 = 264
+
+priv fn draw_ableton_export(mut v: ui.View<Msg>, m: Model) {
+    let e = m.export_ui
+    let running = e.is_running()
+    let h = 288.0
+    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
+        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
+        v.col("ableton-export", ui.Box { h: .Fill, gap: 8.0, pad }) { mut v =>
+            let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+            let body = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+            v.text("title", "Export for Ableton Live 12", title)
+            v.text("warning", "Not tried in Live yet", body)
+            v.text("what", "One ZIP with the arrangement, notes and recordings.", body)
+            v.text("loss", "Leaves out instruments, effects, plugins, their automation and launcher cells.", body)
+            v.text("mix-loss", "Also leaves out clip level lines, crossfades and volume or pan motions.", body)
+            v.text("timing", "With Follow tempo off, transposed clips may drift at tempo changes.", body)
+            export_toggle(mut v, "sound", "Also as sound", e.ableton_sound, running, 140.0, Msg.ExportAct { act: .ToggleAbletonSound })
+            v.text("hint", "Adds a muted recording beside each track with notes.", body)
+            v.text_box("status", e.note, .Fill, px(18.0), body)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running {
+                    button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
+                } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ExportAct { act: .Close })
+                    button(mut v, "go", "Export", .On, 96.0, 26.0, false, Msg.ExportAct { act: .Start })
+                }
+            }
+        }
+    }
+}

@@ -5,6 +5,8 @@
 This page maps the words and keys you know from Ableton Live to Bloodline, summarises what an
 import brings across, and notes what works differently.
 
+![Open Clip launcher in the project menu for the equivalent of Session View.](from-ableton.png)
+
 ## Words
 
 | In Ableton Live | In Bloodline |
@@ -68,19 +70,19 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 
 ## What an import keeps and skips
 
-To open a `.als` file, choose **Import › Import from Ableton…** in the project menu or drop the
+To open an `.als` file, choose **Import › Import from Ableton…** in the project menu, then **Open one set…**. Or drop the
 whole project folder on the page. See [From Ableton Live](ableton.md) for the full table and
 every detail.
 
 - **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
 - **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, time signatures with more than 16 notes in a bar (like 17/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
 
-After importing, **Import › What the import changed…** keeps the full report of what came in,
+After importing, **Project › What the import changed…** keeps the full report of what came in,
 what changed and what was left out.
 
 ## Tidy up an imported song
 
-**Import › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
+**Project › Tidy up…** in the project menu looks through the whole song and lists what it does not need:
 
 - empty tracks and groups, and returns that nothing is sent to;
 - clips that are behind others and never heard;
@@ -100,7 +102,7 @@ keep them unless you tick them. You can also put the tracks in that order and in
 
 ## What works differently
 
-- **Your songs live in the browser.** They are saved as you edit, and **Songs…** in the project menu lists them. Choose **Save a
+- **Your songs live in the browser.** They are saved as you edit, and **Project › Songs…** in the project menu lists them. Choose **Save a
   copy** to download one as a `.bloodline` file with its audio, or [back up all of them](storage.md) in one file.
 - **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
@@ -108,10 +110,10 @@ keep them unless you tick them. You can also put the tracks in that order and in
 - **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
   per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips and
   launcher loops that follow the tempo go along with jumps and slides.
-- **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
+- **Automation.** Drag the round handle between two points to bend a line. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or
-  macOS/Linux plugin support. Plugins can listen to one sidechain track only, and do not hear it
+- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. VST2 plugins do not run.
+  There is no [companion download](plugins.md) for macOS or Linux yet. Plugins can listen to one sidechain track only, and do not hear it
   while you play live or launch cells.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
   (each moving up to 16 settings), 200,000 notes, and 100 undo steps.

@@ -1,4 +1,4 @@
-# Ideas and drum steps
+# Ideas, drummer and drum steps
 
 [Your first song](README.md) · [Time and tempo](time.md) · [The arrangement](arrangement.md)
 
@@ -7,13 +7,15 @@
 Click the project name and choose **Play and write › Ideas**. You can try a part while the panel
 is open without putting anything in your song.
 
-1. Choose a **Style**. Watch for a time signature in the list. Choose a key and a scale, such as C and Minor.
-2. Pick **1**, **2**, **4**, **8** or **16** bars. **Calm**, **Normal** and **Busy** change how much happens in each bar.
-3. Switch **Drums**, **Chords**, **Bass** and **Melody** on or off. Keep at least one part on.
-4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
-5. Click **Another** beside a part to try a different version over the same chords. **Another idea** changes the whole pattern.
+![In the project menu, choose Play and write, then Ideas at the top of the list.](ideas-menu.png)
 
-If your song has [chords](chords.md) at the start marker, the chords, bass and melody follow them. Choose **New ones** beside
+1. Choose a **Style**. The second column includes a short samba pulse, swung and broken beats, Highlife and seven beats to a bar. Watch for the time signature beside the name. Choose a key and a scale, such as C and Minor.
+2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
+3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the chord one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
+4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
+5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. **Another idea** changes the whole pattern.
+
+If your song has [chords](chords.md) at the start marker, all parts except the drums follow them. Choose **New ones** beside
 **Chords** for an idea with chords of its own.
 
 ## Keep the parts you like
@@ -42,6 +44,27 @@ two to eight bars.
 Phrases follow the key of the song. If it has none, Bloodline asks for it when you add the first one; close the question to
 use C. You can choose another key with **Key…** below the list. All phrases are in 4/4. Once added, a phrase is a clip like
 any other, and you can change its [notes](notes.md).
+
+## Let a drummer play the whole song
+
+Choose **Play and write › Drummer…** in the project menu. The drummer plays along the [named parts](arrangement.md) of your song:
+quieter in a verse, open and loud in a chorus, with a fill before each new part and a crash where it begins. The fill before a
+chorus is longer. A song without named parts is played as one.
+
+1. Choose a **Style**, and next to **Playing** how exact or loose the drummer is.
+2. To play together with a bass, choose its track beside **Kick follows**. The kick then sits on its notes. **Dance floor** and **Disco**
+   keep their kick on every beat.
+3. Each part has a row. Click the squares for **How busy** and **How loud**, and switch the **Drums** that play in it. The names
+   Intro, Verse, Build, Chorus, Drop, Break and End give a part a fitting start.
+4. Click **Write drums**. Every part becomes a note clip on one drum track, and the panel stays open while you play the song.
+5. **Another try** plays everything differently, and **Another** at the end of a row only that part. Each try is one **Undo** step, so
+   you can go back to the one before.
+
+For some bars only, drag over them on an empty place of the lanes and choose **Selected bars**. Writing again replaces the clips
+of the drum track in the bars it writes. The next time you open the panel it uses the same track; choose another one beside **Write on**.
+
+The drummer has two hands and two feet, so everything it writes can be played by a person at the tempo of the song. It counts the
+bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
 
 ## Build a beat in steps
 

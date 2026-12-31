@@ -2197,8 +2197,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     let (bytes24, exact24) = r.m.export_expected_bytes()
     assert exact24 && bytes24 == 44 + 6 * 48000 * 6
     let (_, ey0, _, eh0) = r.control("Export")
-    let top0 = (r.m.h - 432.0) / 2.0
-    assert ey0 + eh0 <= top0 + 432.0
+    let top0 = (r.m.h - 466.0) / 2.0
+    assert ey0 + eh0 <= top0 + 466.0
 
     // Bit depth and sample rate update expected WAV size exactly.
     r.click_on(0, "16-bit")
@@ -2280,7 +2280,7 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 330.0) / 2.0
+    assert y + h <= (r.m.h + 364.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
@@ -2334,8 +2334,8 @@ test "export selection uses picked clips or a time range, and remembered choices
     let json2 = std.text.from_utf8_slice(buf2)?
     assert json2.contains("\"format\":\"wav\"")
     // Bad handles and non-finite numbers never trap.
-    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0, [])
-    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42, [0xff, 0xfe])
+    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0.0, [])
+    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42.0, [0xff, 0xfe])
     assert close_surface(h)
 }
 
@@ -2476,7 +2476,7 @@ test "the project menu asks for earlier versions and Escape returns to the song"
     assert r.m.menu is .None && clips(r) == START
 }
 
-priv fn Rig.versions(mut r: Rig, writable: bool) {
+pub fn Rig.versions(mut r: Rig, writable: bool) {
     r.press_button("Project menu")
     r.press_button("Earlier versions…")
     let rows: Vec<str> = []

@@ -60,6 +60,8 @@ pub const PITCHER: u32 = 25
 pub const SHIFTER: u32 = 26
 /// Modulates level, stereo pan or both, free or in time with the song.
 pub const TREMOLO: u32 = 28
+/// Corrects a voice while it is sung.
+pub const LIVE_TUNE: u32 = 35
 /// Rotating speaker cabinet with horn, drum and tube drive.
 pub const ROTARY: u32 = 36
 /// A slow and gentle compressor for groups and the whole mix.
@@ -70,10 +72,18 @@ pub const DRUM_BUS: u32 = 32
 pub const GRAINS: u32 = 33
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = 34
+/// Takes away steady noise and the hum of the mains.
+pub const LIVE_CLEAN: u32 = 41
 /// Shapes the sound like the vowels of a voice.
 pub const VOWEL: u32 = 43
+/// Makes one voice or guitar sound like several.
+pub const DOUBLER: u32 = 42
+/// Turns down only the frequencies that another track has at that moment.
+pub const MAKE_ROOM: u32 = 40
 /// Oversampled hard and soft peak clipper with true-peak option.
 pub const CLIPPER: u32 = 44
+/// Turns down narrow bands that stick out, for as long as they do.
+pub const SOFTEN: u32 = 45
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = 29
 /// Steps in time with the song that turn the sound down and move its filter, place, pitch or echo.
@@ -82,15 +92,17 @@ pub const STEP_FX: u32 = 30
 pub const SPECTRAL: u32 = 37
 /// Makes a sound wide and keeps what is heard in mono.
 pub const SURROUND_WIDTH: u32 = 46
+/// Draws the volume over every beat.
+pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 40] = [
+pub const EFFECTS: [u32; 46] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO,
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
-    WARMTH, DRUM_BUS, GRAINS, DISTORTION, ROTARY, SPECTRAL, BUS_GLUE,
-    VOWEL, CLIPPER, SURROUND_WIDTH,
+    WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
+    BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -119,8 +131,12 @@ pub const HARDWARE: u32 = 111
 pub const CHOIR: u32 = 113
 /// Two colours built from up to 128 harmonics.
 pub const ADDITIVE: u32 = 116
+/// Slow layers of beating tones, breath, rumble and sparks.
+pub const DRONE: u32 = 121
 /// Flutes, reeds and brass made by calculation.
 pub const WINDS: u32 = 115
+/// Kick, snare, toms and cymbals made by calculation, in a room.
+pub const ACOUSTIC_KIT: u32 = 118
 /// One voice with a steep filter, accents and slides.
 pub const ACID: u32 = 112
 /// Sixteen pads of electronic drums made from scratch.
@@ -134,10 +150,10 @@ pub const REEDBOX: u32 = 123
 /// Sweeps that fit between two notes or parts.
 pub const TRANSITIONS: u32 = 119
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 19] = [
+pub const INSTRUMENTS: [u32; 21] = [
     SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
     STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
-    ADDITIVE, CHIP, TRANSITIONS, PHASEBEND, REEDBOX,
+    ADDITIVE, CHIP, ACOUSTIC_KIT, TRANSITIONS, DRONE, PHASEBEND, REEDBOX,
 ]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -194,14 +210,20 @@ pub fn kind_name(kind: u32) -> Option<str> {
         PITCHER => .Some("Pitch and harmony")
         SHIFTER => .Some("Shifter")
         TREMOLO => .Some("Tremolo and pan")
+        LIVE_TUNE => .Some("Live tuning")
         ROTARY => .Some("Rotating speaker")
         BUS_GLUE => .Some("Glue")
         DRUM_BUS => .Some("Drum bus")
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
+        LIVE_CLEAN => .Some("Noise remover")
         VOWEL => .Some("Vowels")
+        VOLUME_SHAPE => .Some("Volume shape")
+        DOUBLER => .Some("Doubler")
+        MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
         SURROUND_WIDTH => .Some("Width")
+        SOFTEN => .Some("Harshness")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
@@ -233,9 +255,11 @@ pub fn kind_name(kind: u32) -> Option<str> {
         PHASEBEND => .Some("Phase synth")
         ADDITIVE => .Some("Harmonics")
         TRANSITIONS => .Some("Transitions")
+        DRONE => .Some("Drone")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
         REEDBOX => .Some("Accordion")
+        ACOUSTIC_KIT => .Some("Acoustic drums")
         ACID => .Some("Bass line")
         DRUM_SYNTH => .Some("Drum synth")
         CHIP => .Some("Chip")
@@ -274,14 +298,20 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         PITCHER => pitcher_param(index)
         SHIFTER => shifter_param(index)
         TREMOLO => tremolo_param(index)
+        LIVE_TUNE => live_tune_param(index)
         ROTARY => rotary_param(index)
         BUS_GLUE => bus_glue_param(index)
         DRUM_BUS => drum_bus_param(index)
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
+        LIVE_CLEAN => live_clean_param(index)
         VOWEL => vowel_param(index)
+        VOLUME_SHAPE => volume_shape_param(index)
+        DOUBLER => doubler_param(index)
+        MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
         SURROUND_WIDTH => width_param(index)
+        SOFTEN => soften_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
@@ -301,10 +331,12 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         PHASEBEND => if index.to_u64() < PHASE_PARAMS.len() { .Some(PHASE_PARAMS[index.to_u64()].clone()) } else { .None }
         ADDITIVE => if index.to_u64() < ADDITIVE_PARAMS.len() { .Some(ADDITIVE_PARAMS[index.to_u64()].clone()) } else { .None }
         TRANSITIONS => if index.to_u64() < TRANSITION_PARAMS.len() { .Some(TRANSITION_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRONE => if index.to_u64() < DRONE_PARAMS.len() { .Some(DRONE_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         REEDBOX => if index.to_u64() < REEDBOX_PARAMS.len() { .Some(REEDBOX_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUM_SYNTH => drum_synth_param(index)
+        ACOUSTIC_KIT => if index.to_u64() < ACOUSTIC_KIT_PARAMS.len() { .Some(ACOUSTIC_KIT_PARAMS[index.to_u64()].clone()) } else { .None }
         CHIP => if index.to_u64() < CHIP_PARAMS.len() { .Some(CHIP_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
@@ -330,14 +362,15 @@ pub fn is_effect(kind: u32) -> bool {
 
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
-    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE || kind == SOFTEN
+        || kind == MAKE_ROOM
 }
 
-/// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER }
+/// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

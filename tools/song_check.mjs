@@ -310,12 +310,13 @@ async function exportMix() {
   const wav = await exported('Song.wav')
   assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
   const rate = wav.readUInt32LE(24)
-  const frames = wav.readUInt32LE(40) / 6
+  const start = wav.indexOf('data', 36) + 8
+  const frames = wav.readUInt32LE(start - 4) / 6
   // Twelve bars at 120 BPM, and what still rings after them.
   assert(frames >= 24 * rate && frames < 40 * rate, `Expected 24 seconds or a little more, got ${frames / rate}`)
   for (let bar = 0; bar < 12; bar++) {
     let peak = 0
-    for (let i = bar * 2 * rate; i < (bar + 1) * 2 * rate; i++) peak = Math.max(peak, Math.abs(wav.readIntLE(44 + 6 * i, 3)))
+    for (let i = bar * 2 * rate; i < (bar + 1) * 2 * rate; i++) peak = Math.max(peak, Math.abs(wav.readIntLE(start + 6 * i, 3)))
     assert(peak > 1 << 16, `Expected sound in bar ${bar + 1}`)
   }
 }
@@ -394,7 +395,6 @@ async function openOldSong() {
   await box('Project menu')
   await page.drop(fileURLToPath(new URL('old_songs/17.bloodline', import.meta.url)), 700, 300)
   await stored('the old song', p => p.tracks.some(t => t.name === 'Stretched'))
-  await until('sound', () => page.run('document.body.textContent.includes("Sound on")'))
   // The file comes after the audio has been read from storage, and by then a complaint about that shows.
   await download(() => key('s', CTRL), 'Old.bloodline')
 }

@@ -8,6 +8,8 @@ Click the number beside **Tap**, type a tempo from 20 to 400 beats per minute
 (BPM) and press **Enter**. Or click **Tap** on each beat. Bloodline starts
 averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 
+![Tap sits between the tempo and the time signature. Click it once on each beat.](time.png)
+
 Click **4/4** to choose another time signature, such as **3/4**, **6/8** or **7/8**. For any other, click
 the last line of the list and type 1 to 16 over 2, 4, 8 or 16, such as `11/8`.
 The tempo always counts quarter notes, so a bar of 7/8 is as long as three and a half of its beats.
@@ -89,7 +91,15 @@ A recording played without a click speeds up and slows down. Right-click its cli
 - **Beats in a bar** takes 2 to 7. Click a line first to change it only from that bar on.
 - **Hear clicks** plays the recording with a click on every beat, a higher one where a bar begins.
 - **Undo** and **Redo** in the panel take back your corrections. The song stays as it is until
-  **Use this tempo** or **Apply**.
+  **Apply** or a button with **tempo** in its name.
+- Your corrections stay with the recording, also when you close the panel and in the saved song. Every clip of the
+  same recording shows them, and a piece of it shows its part. **Find again** forgets them and looks for the beats anew.
+- Beats that are very fast or slow can be set too, down to 20 a minute. The lines beside them follow in the same way.
+- **Tempo from this recording** lets the song follow the player: the recording stays as it is, and the song gets as many
+  tempo changes as it takes to keep every beat in its place. For a part of it, click its first line and then
+  hold **Shift** and click its last. Before and after, the song keeps its own tempo.
+- **Straighten with bars** also gives the song the bars of the recording when you straighten it, such as 4/4 and 3/4 in turn.
+  You can press it once you have said how the bars go. **Tempo from this recording** does that by itself.
 - **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
 - **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
   Compare **Before** and **After**, then click **Apply**. **Undo** in the bar at the top brings the old one back.

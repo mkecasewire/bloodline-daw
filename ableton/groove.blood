@@ -2,6 +2,15 @@
 namespace ableton
 
 priv const MAX_GROOVES: u64 = 200
+/// Lines of a groove in one recording. A longer one keeps its time.
+priv const MAX_LINES: f64 = 8192.0
+/// The furthest that a line of a recording moves, as a part of the base, so that two lines never meet.
+priv const FURTHEST: f64 = 0.35
+/// The furthest that chance moves a hit, as a part of the base.
+priv const BY_CHANCE: f64 = 0.25
+/// What `stretch.warp` can do with a part of a recording.
+priv const SLOWEST_PIECE: f64 = 0.25
+priv const FASTEST_PIECE: f64 = 4.0
 // Beats between the lines a groove is measured from, by the number that the set stores for its base: 1/4, 1/8, 1/8 triplets,
 /// 1/16, 1/16 triplets and 1/32. Seen in a set: 3 with a groove of sixteenths. The others follow the order of Live's menu.
 priv const BASES: [f64; 6] = [1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125]
@@ -48,7 +57,7 @@ pub fn Reader.grooves(mut r: Reader, live: u32) {
         }
         r.pool.push(SetGroove {
             id, base, steps, quantise: r.part(g, "QuantizationAmount", 0.0), timing: std.f64.min(1.0, r.part(g, "TimingAmount", 0.0) * all)
-            velocity: std.f64.clamp(r.part(g, "VelocityAmount", -1.0) * all, -1.0, 1.0), random: r.part(g, "RandomAmount", 0.0)
+            velocity: std.f64.clamp(r.part(g, "VelocityAmount", -1.0) * all, -1.0, 1.0), random: std.f64.min(1.0, r.part(g, "RandomAmount", 0.0) * all)
         })
     }
 }
@@ -62,6 +71,60 @@ priv fn Reader.groove_of(r: Reader, clip: u32) -> Option<u64> {
     r.pool.find_index({ g => g.id == id })
 }
 
+// The step of a groove at a line, counted from the start of the content.
+priv fn SetGroove.step(g: SetGroove, line: f64) -> Option<GrooveStep> {
+    let count = g.steps.len().to_f64()
+    g.steps[(line - std.f64.floor(line / count) * count).to_u64() % g.steps.len()]
+}
+
+// How many beats later chance moves what is at a place, below 0 for earlier. The same place always gives the same.
+priv fn SetGroove.chance(g: SetGroove, beat: f64, key: f64) -> f64 {
+    if g.random == 0.0 { return 0.0 }
+    let x = std.u64.wrapping_mul(std.f64.round(beat * 960.0).to_bits(), 0x9E3779B97F4A7C15) ^ std.u64.wrapping_mul((key + g.id * 128.0).to_bits(), 0xC2B2AE3D27D4EB4F)
+    // The mixing steps of SplitMix64, which has no licence.
+    x = std.u64.wrapping_mul(x ^ (x >> 30), 0xBF58476D1CE4E5B9)
+    x = std.u64.wrapping_mul(x ^ (x >> 27), 0x94D049BB133111EB)
+    x = x ^ (x >> 31)
+    (2.0 * (x >> 11).to_f64() / 9007199254740992.0 - 1.0) * g.random * BY_CHANCE * g.base
+}
+
+// The markers of a warped recording of `seconds`, moved as its groove does: what lies at a line is heard later, and between two
+// lines time runs evenly. The whole recording gets it, so that clips with the same markers and groove share their audio. The
+// same markers without a groove, or if it cannot be done.
+fn Reader.grooved(mut r: Reader, clip: u32, move markers: Vec<(f64, f64)>, seconds: f64, pitch: f64) -> Vec<(f64, f64)> {
+    let .Some(k) = r.groove_of(clip) else { return markers }
+    let g = r.pool[k]
+    if g.quantise > 0.0 || g.velocity != 0.0 { r.partly = true }
+    if g.timing == 0.0 && g.random == 0.0 { r.paced += 1; return markers }
+    let low = std.f64.floor(beat_at(markers, 0.0) / g.base) - 1.0
+    let high = std.f64.ceil(beat_at(markers, seconds) / g.base) + 1.0
+    if !(high - low <= MAX_LINES) { r.stiff += 1; return markers }
+    let shifts = [{
+        let line = low + i.to_f64()
+        let late = if g.step(line) is .Some(x) { x.late * g.timing } else { 0.0 }
+        std.f64.clamp(late + g.chance(line * g.base, 0.0), -FURTHEST * g.base, FURTHEST * g.base)
+    } for i in 0..(high - low).to_u64() + 1]
+    let made: Vec<(f64, f64)> = []
+    let next: u64 = 0
+    for i in 0..shifts.len() {
+        let beat = (low + i.to_f64()) * g.base
+        while next < markers.len() && markers[next].0 < beat + SAME_PLACE {
+            // A marker between two lines goes along with them.
+            let part = if i == 0 { 1.0 } else { 1.0 - (beat - markers[next].0) / g.base }
+            if markers[next].0 <= beat - SAME_PLACE && i > 0 { made.push((markers[next].0 + shifts[i - 1] * (1.0 - part) + shifts[i] * part, markers[next].1)) }
+            next += 1
+        }
+        made.push((beat + shifts[i], second_at(markers, beat)))
+    }
+    let pace = 60.0 / r.set.bpm * std.f64.exp2(pitch / 12.0)
+    for i in 1..made.len() {
+        let ratio = (made[i].0 - made[i - 1].0) * pace / (made[i].1 - made[i - 1].1)
+        if !(ratio >= SLOWEST_PIECE && ratio <= FASTEST_PIECE) { r.stiff += 1; return markers }
+    }
+    r.paced += 1
+    made
+}
+
 // Counts an audio clip whose groove stays behind.
 pub fn Reader.audio_groove(mut r: Reader, clip: u32) { if r.groove_of(clip).is_some() { r.stiff += 1 } }
 
@@ -69,15 +132,12 @@ pub fn Reader.audio_groove(mut r: Reader, clip: u32) { if r.groove_of(clip).is_s
 pub fn Reader.with_groove(mut r: Reader, clip: u32, place: Place, mut notes: Vec<NoteEvent>) {
     let .Some(k) = r.groove_of(clip) else { return }
     let g = r.pool[k]
-    if g.random > 0.0 { r.chancy = true }
     let edges = if place.loop_on { [place.offset, place.loop_start, place.loop_end] } else { [place.offset, place.offset, place.offset + place.length] }
     for n in mut notes {
         let was = n.start
         let line = std.f64.round(was / g.base)
-        let count = g.steps.len().to_f64()
-        let step = g.steps[(line - std.f64.floor(line / count) * count).to_u64() % g.steps.len()]
-        let to = was + (line * g.base - was) * g.quantise
-        if step is .Some(x) {
+        let to = was + (line * g.base - was) * g.quantise + g.chance(was, n.key + 1.0)
+        if g.step(line) is .Some(x) {
             to += x.late * g.timing
             n.velocity = std.f64.clamp(n.velocity + (x.velocity - n.velocity) * g.velocity, 1.0, 127.0)
         }
@@ -93,7 +153,10 @@ pub fn Reader.with_groove(mut r: Reader, clip: u32, place: Place, mut notes: Vec
 pub fn Reader.groove_report(mut r: Reader) {
     if r.swung > 0 {
         let clips = "${r.swung} ${if r.swung == 1 { "clip" } else { "clips" }}"
-        r.change("The groove of $clips of notes: worked into the notes, with the amounts of the set${if r.chancy { ", without its random part" } else { "" }}.")
+        r.change("The groove of $clips of notes: worked into the notes, with the amounts of the set.")
+    }
+    if r.paced > 0 {
+        r.change("The groove of ${r.paced} audio ${if r.paced == 1 { "clip" } else { "clips" }}: worked into the recording${if r.partly { ", without its Quantize and Velocity" } else { "" }}.")
     }
     if r.stiff > 0 { r.leave("The groove of ${r.stiff} audio ${if r.stiff == 1 { "clip" } else { "clips" }}.") }
 }

@@ -43,7 +43,7 @@ pub fn Model.on_news(mut m: Model, read: bool) {
 
 /// Whether the status bar tells the news. Playing, recording and messages come first.
 pub fn Model.shows_news(m: Model) -> bool {
-    !m.news.is_empty() && m.notice.is_empty() && !m.clock.playing && !m.taking() && m.drag.is_none()
+    !m.news.is_empty() && m.notice.is_empty() && !m.clock.playing && !m.taking() && m.drag.is_none() && m.explaining().is_none()
 }
 
 /// The buttons before the news in the status bar.

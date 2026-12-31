@@ -62,7 +62,8 @@ test "Room reset finishes a waiting change but a new request invalidates it" {
 }
 
 test "each calculated Room rings out across blocks and resets to silence" {
-    for source in 0..convolve.PRESET_COUNT {
+    for source in 0..convolve.RESPONSE_COUNT {
+        if source == catalog.ROOM_RECORDING { continue }
         let d = device(ROOM, 8000.0, [(catalog.ROOM_SOURCE.to_u64(), source.to_f64())])
         let .Some((index, settings)) = d.room_request() else { assert false; return }
         assert index == source

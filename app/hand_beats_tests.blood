@@ -1,0 +1,13 @@
+namespace app
+
+test "each hand beat uses an existing kit and inserts a cycle with one undo step" {
+    for i in 0..patterns.HAND_BEATS.len() {
+        let r = Rig.empty()
+        let before = r.m.song.save()
+        let b: view patterns.HandBeat = patterns.HAND_BEATS[i]
+        add_hand_beat(mut r.m, i)
+        assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.dur == b.length()
+        assert r.m.bars().at(0.0) * b.bars.to_f64() == b.length()
+        assert r.m.song.undo() && r.m.song.save() == before
+    }
+}

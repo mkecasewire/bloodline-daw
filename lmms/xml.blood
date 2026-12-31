@@ -1,0 +1,178 @@
+/// The XML of an LMMS project as a tree. It knows elements and attributes; text, comments and declarations are passed over.
+namespace lmms
+
+priv const MAX_NODES: u64 = 2000000
+priv const MAX_ATTRS: u64 = 12000000
+priv const MAX_DEPTH: u64 = 100
+
+/// Why a project cannot be read, without a full stop.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+// Element 0 holds the outermost ones. `attrs` to `attrs_end` are its places in `Doc.attrs`; 0 for no child or next one.
+@derive(Copy)
+priv struct Node { name: u32, name_end: u32, attrs: u32, attrs_end: u32, child: u32 = 0, next: u32 = 0 }
+
+@derive(Copy)
+priv struct Attr { name: u32, name_end: u32, value: u32, value_end: u32 }
+
+struct Doc {
+    priv data: view [u8]
+    priv nodes: Vec<Node>
+    priv attrs: Vec<Attr>
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+priv fn starts(data: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > data.len() { return false }
+    for i in 0..word.len() { if data[at + i] != word.byte(i) { return false } }
+    true
+}
+
+// The place after the next `word`.
+priv fn after(data: [u8], from: u64, word: str) -> u64 fails { Refused } {
+    let at = from
+    while at < data.len() {
+        if data[at] == word.byte(0) && starts(data, at, word) { return at + word.len() }
+        at += 1
+    }
+    fail refuse("The project ends too early")
+}
+
+// No entity that a file declares is ever used, so a document type can do no harm. One with declarations inside is refused.
+priv fn after_type(data: [u8], from: u64) -> u64 fails { Refused } {
+    let end = after(data, from, ">")?
+    for i in from..end { if data[i] == '[' { fail refuse("The project declares XML entities, which LMMS never does") } }
+    end
+}
+
+fn parse(data: [u8]) -> Doc fails { Refused } {
+    let nodes: Vec<Node> = [Node { name: 0, name_end: 0, attrs: 0, attrs_end: 0 }]
+    let attrs: Vec<Attr> = []
+    // The open elements, each with its last child.
+    let open: Vec<(u64, u64)> = [(0, 0)]
+    let at: u64 = 0
+    while at < data.len() {
+        if data[at] != '<' { at += 1; continue }
+        at += 1
+        if starts(data, at, "?") { at = after(data, at, "?>")?; continue }
+        if starts(data, at, "!--") { at = after(data, at + 3, "-->")?; continue }
+        if starts(data, at, "![CDATA[") { at = after(data, at, "]]>")?; continue }
+        if starts(data, at, "!") { at = after_type(data, at)?; continue }
+        if starts(data, at, "/") {
+            let n = nodes[open[open.len() - 1].0]
+            let long = (n.name_end - n.name).to_u64()
+            let same = open.len() > 1 && at + 1 + long < data.len()
+            if same { for i in 0..long { if data[at + 1 + i] != data[n.name.to_u64() + i] { same = false } } }
+            if !same || !(is_space(data[at + 1 + long]) || data[at + 1 + long] == '>') { fail refuse("The project is damaged: its XML is not closed in order") }
+            open.truncate(open.len() - 1)
+            at = after(data, at, ">")?
+            continue
+        }
+        let name = at
+        while at < data.len() && !is_space(data[at]) && data[at] != '>' && data[at] != '/' { at += 1 }
+        if at == name { fail refuse("The project is damaged: an element has no name") }
+        let node = Node { name: name.to_u32(), name_end: at.to_u32(), attrs: attrs.len().to_u32(), attrs_end: 0 }
+        let closed = false
+        loop {
+            while at < data.len() && is_space(data[at]) { at += 1 }
+            if at >= data.len() { fail refuse("The project ends too early") }
+            if data[at] == '>' { at += 1; break }
+            if data[at] == '/' { closed = true; at = after(data, at, ">")?; break }
+            let from = at
+            while at < data.len() && data[at] != '=' && data[at] != '>' && !is_space(data[at]) { at += 1 }
+            let to = at
+            while at < data.len() && is_space(data[at]) { at += 1 }
+            if at >= data.len() || data[at] != '=' { fail refuse("The project is damaged: a setting has no value") }
+            at += 1
+            while at < data.len() && is_space(data[at]) { at += 1 }
+            if at >= data.len() || !(data[at] == '"' || data[at] == '\'') { fail refuse("The project is damaged: a setting has no value") }
+            let quote = data[at]
+            at += 1
+            let value = at
+            while at < data.len() && data[at] != quote { at += 1 }
+            if at >= data.len() { fail refuse("The project ends too early") }
+            if attrs.len() >= MAX_ATTRS { fail refuse("The project is too large") }
+            attrs.push(Attr { name: from.to_u32(), name_end: to.to_u32(), value: value.to_u32(), value_end: at.to_u32() })
+            at += 1
+        }
+        node.attrs_end = attrs.len().to_u32()
+        if nodes.len() >= MAX_NODES { fail refuse("The project is too large") }
+        let id = nodes.len()
+        nodes.push(node)
+        let top = open.len() - 1
+        let (parent, last) = open[top]
+        if last == 0 { nodes[parent].child = id.to_u32() } else { nodes[last].next = id.to_u32() }
+        open[top] = (parent, id)
+        if !closed {
+            if open.len() >= MAX_DEPTH { fail refuse("The project is damaged: its parts lie too deep inside each other") }
+            open.push((id, 0))
+        }
+    }
+    if open.len() != 1 { fail refuse("The project ends too early") }
+    Doc { data, nodes, attrs }
+}
+
+fn Doc.is(d: Doc, n: u32, name: str) -> bool {
+    let x = d.nodes[n.to_u64()]
+    n != 0 && (x.name_end - x.name).to_u64() == name.len() && starts(d.data, x.name.to_u64(), name)
+}
+
+fn Doc.name(d: Doc, n: u32) -> str {
+    let x = d.nodes[n.to_u64()]
+    std.text.from_utf8_slice(d.data[x.name.to_u64()..x.name_end.to_u64()]) catch { std.Malformed => "" }
+}
+
+fn Doc.children(d: Doc, n: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let c = d.nodes[n.to_u64()].child
+    while c != 0 && n < c { found.push(c); c = d.nodes[c.to_u64()].next }
+    found
+}
+
+/// The first child with this name, 0 for none.
+fn Doc.child(d: Doc, n: u32, name: str) -> u32 {
+    let c = d.nodes[n.to_u64()].child
+    while c != 0 && !d.is(c, name) { c = d.nodes[c.to_u64()].next }
+    c
+}
+
+/// The names and values of all settings of an element that are numbers.
+fn Doc.numbers(d: Doc, n: u32) -> Vec<(str, f64)> {
+    let x = d.nodes[n.to_u64()]
+    let out: Vec<(str, f64)> = []
+    for a in d.attrs[x.attrs.to_u64()..x.attrs_end.to_u64()] {
+        if out.len() >= 500 || a.value_end - a.value > 40 { continue }
+        let .Some(v) = number(d.words(a.value, a.value_end)) else { continue }
+        out.push((d.words(a.name, a.name_end), v))
+    }
+    out
+}
+
+/// The text of a setting, `.None` if the element has none with this name.
+fn Doc.text(d: Doc, n: u32, name: str) -> Option<str> {
+    let x = d.nodes[n.to_u64()]
+    if n == 0 { return .None }
+    for a in d.attrs[x.attrs.to_u64()..x.attrs_end.to_u64()] {
+        if (a.name_end - a.name).to_u64() == name.len() && starts(d.data, a.name.to_u64(), name) { return .Some(d.words(a.value, a.value_end)) }
+    }
+    .None
+}
+
+// The entities of XML are written out. Anything past 4096 bytes is no name or path, and left out.
+priv fn Doc.words(d: Doc, from: u32, to: u32) -> str {
+    let end = std.num.min(to.to_u64(), from.to_u64() + 4096)
+    let raw = std.text.from_utf8_slice(d.data[from.to_u64()..end]) catch { std.Malformed => return "" }
+    if !raw.contains("&") { return raw }
+    let plain = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+    plain.replace("&#xa;", " ").replace("&#x9;", " ").replace("&amp;", "&")
+}
+
+/// A number as LMMS writes it. Some old versions wrote a comma for the point.
+fn number(text: str) -> Option<f64> {
+    let v = std.num.parse_f64(text.trim().replace(",", ".")) catch { std.Malformed => return .None }
+    if v.is_finite() { .Some(std.f64.clamp(v, -1e9, 1e9)) } else { .None }
+}

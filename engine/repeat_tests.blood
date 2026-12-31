@@ -1,0 +1,170 @@
+/// Tests for keys that strike again while they are held.
+namespace engine
+
+// Every hit over `frames`, by the frame since the beginning, as `render` would play them.
+priv fn hits(mut e: Engine, frames: u64, block: u64) -> Vec<(u64, u32, f64)> {
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    let left: Vec<f32> = Vec.filled(block, 0.0)
+    let right: Vec<f32> = Vec.filled(block, 0.0)
+    let got: Vec<(u64, u32, f64)> = []
+    let at: u64 = 0
+    while at < frames {
+        let n = std.num.min(block, frames - at)
+        for i in 0..e.take_hits(n.to_u32(), mut out).to_u64() { got.push((at + out[3 * i].to_u64(), out[3 * i + 1].to_u32(), out[3 * i + 2])) }
+        assert e.render(mut left[0..n], mut right[0..n]) == n
+        at += n
+    }
+    got
+}
+
+priv fn starts(xs: [(u64, u32, f64)], key: u32) -> Vec<u64> { [x.0 for x in xs if x.1 == key && x.2 > 0.0] }
+priv fn hold(mut e: Engine, key: u32, velocity: f64) { assert !e.repeat_key(key, velocity, true) }
+
+test "hits fall on the frames of the song's notes through changes of the tempo, at every block size" {
+    for (step, block) in [(0.25f64, 128u64), (1.0 / 6.0, 77), (0.375, 128), (0.0625, 4096), (1.0 / 24.0, 1)] {
+        let e = open()
+        assert e.set_plan(changing([])) == PLAN_OK && e.set_repeat(step) && e.play(0.0)
+        hold(mut e, 42, 0.7)
+        let rate = e.rate
+        let got = hits(mut e, (15.0 * rate).to_u64(), block)
+        let want: Vec<u64> = []
+        for k in 0..1000u64 {
+            let b = k.to_f64() * step
+            let second = if b <= 8.0 { b / 2.0 } else if b <= 16.0 { 4.0 + 8.0 * std.f64.ln(1.0 + (b - 8.0) / 8.0) } else if b <= 24.0 {
+                4.0 + 8.0 * std.f64.ln(2.0) + (b - 16.0) / 2.0
+            } else { 8.0 + 8.0 * std.f64.ln(2.0) + (b - 24.0) / 1.5 }
+            let frame = (second * rate + 0.5).to_u64()
+            if frame < (15.0 * rate).to_u64() { want.push(frame) }
+        }
+        assert starts(got, 42) == want
+        // Each ends before the next begins, but for one the test cuts off.
+        for i in 0..got.len() { assert (got[i].2 == 0.0) == (i % 2 == 1) }
+    }
+}
+
+test "a loop neither doubles nor drops a hit, also where its end is not on the grid" {
+    // Beats of 4000 frames. The second loop ends between two lines.
+    for (first, last) in [(1.0f64, 3.0f64), (1.0, 2.9)] {
+        for block in [128u64, 4096, 33] {
+            let e = open()
+            let words = plan([], [])
+            words[4] = 1.0
+            words[5] = first / 2.0
+            words[6] = last / 2.0
+            assert e.set_plan(words) == PLAN_OK && e.current.plan.loop_end == (last * 4000.0 + 0.5).to_u64()
+            assert e.set_repeat(0.5) && e.play(0.0)
+            hold(mut e, 60, 1.0)
+            let want: Vec<u64> = [0, 2000]
+            let round = (last * 4000.0 + 0.5).to_u64() - 4000
+            for k in 0..5u64 { for x in 0..4u64 { want.push(4000 + k * round + 2000 * x) } }
+            assert starts(hits(mut e, 4000 + 5 * round, block), 60) == want
+        }
+    }
+}
+
+test "another rate while keys are held keeps to the lines, without a double or a missing hit" {
+    for playing in [true, false] {
+        let e = open()
+        assert e.set_plan(plan([], [])) == PLAN_OK && e.set_repeat(0.25)
+        if playing { assert e.play(0.0) }
+        hold(mut e, 42, 1.0)
+        let got: Vec<u64> = []
+        let at: u64 = 0
+        // Each for 2048 frames, which is just behind a line.
+        for step in [0.25f64, 0.125, 0.5, 1.0 / 6.0, 0.25] {
+            assert e.set_repeat(step)
+            for x in starts(hits(mut e, 2048, 128), 42) { got.push(at + x) }
+            at += 2048
+        }
+        assert got == [0, 1000, 2000, 2500, 3000, 3500, 4000, 6000, 6667, 7333, 8000, 9000, 10000]
+    }
+}
+
+test "several pads strike together, as hard as each was struck or is pressed, and end when they are let go" {
+    let e = open()
+    assert e.set_plan(plan([], [])) == PLAN_OK && e.set_repeat(0.25)
+    hold(mut e, 36, 0.5)
+    hold(mut e, 42, 0.9)
+    // Only 0 so far, as pads tell when they are struck.
+    assert e.press_repeat(36, 0.0)
+    assert hits(mut e, 128, 128) == [(0, 36, 0.5), (0, 42, 0.9)]
+    // One that joins waits for the line.
+    hold(mut e, 50, 1.0)
+    assert e.press_repeat(42, 0.3) && !e.press_repeat(41, 0.3)
+    assert hits(mut e, 896, 128) == [(372, 36, 0.0), (372, 42, 0.0), (872, 36, 0.5), (872, 42, 0.3), (872, 50, 1.0)]
+    assert e.press_repeat(42, 0.0)
+    // This one ends now, the others go on.
+    assert e.repeat_key(36, 0.0, false) && !e.repeat_key(36, 0.0, false)
+    assert hits(mut e, 1024, 128) == [(476, 42, 0.0), (476, 50, 0.0), (976, 42, 1.0 / 127.0), (976, 50, 1.0)]
+    for key in [42u32, 50] { assert e.repeat_key(key, 0.0, false) }
+    assert hits(mut e, 4096, 128).is_empty()
+    // The next first key is heard at once again.
+    hold(mut e, 36, 0.5)
+    assert starts(hits(mut e, 1024, 128), 36) == [0, 1000]
+}
+
+test "stop ends the hits until a key is pressed again, and a start or a seek takes held keys along" {
+    let e = open()
+    assert e.set_plan(plan([], [])) == PLAN_OK && e.set_repeat(1.0)
+    hold(mut e, 42, 1.0)
+    assert starts(hits(mut e, 500, 100), 42) == [0]
+    assert e.play(0.25)
+    // From frame 2000 of the song.
+    assert starts(hits(mut e, 2100, 100), 42) == [2000]
+    assert e.seek(0.4)
+    let fade = e.jump_frames()
+    assert starts(hits(mut e, 1000, 100), 42) == [fade + 800]
+    e.stop()
+    let last = hits(mut e, 8000, 100)
+    assert last == [(0, 42, 0.0)]
+    hold(mut e, 42, 1.0)
+    assert starts(hits(mut e, 100, 100), 42) == [0]
+}
+
+test "the count-in has the lines that lead to the song" {
+    let e = open()
+    assert e.set_plan(plan([], [])) == PLAN_OK && e.set_repeat(0.75)
+    assert e.count_in(0.5, 2.0) == 8000
+    hold(mut e, 42, 1.0)
+    // Beat 1 is at frame 8000, so beats -0.75, 0 and 0.75 before it, and then 1.5.
+    assert starts(hits(mut e, 11000, 128), 42) == [1000, 4000, 7000, 10000]
+}
+
+test "a note played by hand begins on its frame inside a block, also in a silent engine" {
+    for frame in [0u32, 1, 77, 500] {
+        let e = open()
+        assert e.set_plan(organ([])) == PLAN_OK
+        assert e.play_live_at(frame, 1, 60, 0.8, true) && e.play_live_at(3000, 1, 60, 0.0, false)
+        assert !e.play_live_at(2999, 1, 60, 0.8, true) && !e.play_live_at(4096, 1, 60, 0.8, true) && !e.play_live_at(3000, 1, 60, std.f64.NAN, true)
+        let (l, _) = render(mut e, 4096, 4096)
+        let at = frame.to_u64()
+        // The first frame of a note is silent.
+        assert silent(l[0..at + 1]) && l[at + 1] != 0.0 && loudest(l[2900..3000]) > 0.01 && loudest(l[3900..4096]) < 0.001
+    }
+}
+
+test "repeating refuses bad values, fits any number of keys and allocates nothing" {
+    let e = open()
+    assert e.set_plan(organ([])) == PLAN_OK
+    assert !e.repeat_key(60, 1.0, true) && !e.press_repeat(60, 0.5)
+    for step in [-1.0f64, 0.01, 5.0, std.f64.NAN, std.f64.INFINITY] { assert !e.set_repeat(step) }
+    assert e.set_repeat(1.0 / 24.0)
+    for key in 0..128u32 { hold(mut e, key, 1.0) }
+    let _ = e.repeat_key(128, 1.0, true)
+    let _ = e.repeat_key(5, std.f64.NAN, true)
+    assert !e.press_repeat(5, std.f64.NAN) && !e.press_repeat(5, 2.0)
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.take_hits(0, mut out) == 0 && e.take_hits(4097, mut out) == 0 && e.take_hits(128, mut out[0..10]) == 0
+    let before = std.perf.heap_allocs()
+    // As a long block would have it, all that begin also end.
+    let sounding: i64 = 0
+    for _ in 0..20u64 {
+        for i in 0..e.take_hits(4096, mut out).to_u64() { sounding += if out[3 * i + 2] > 0.0 { 1 } else { -1 } }
+    }
+    for i in 0..4u32 { assert e.play_live_at(i, 1, 60 + i, 1.0, true) }
+    let _ = render_without_heap(mut e, 1)
+    assert std.perf.heap_allocs() == before
+    let left: i64 = 0
+    for key in 0..128u32 { if e.repeat_key(key, 0.0, false) { left += 1 } }
+    assert sounding == left
+}

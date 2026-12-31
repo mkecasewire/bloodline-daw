@@ -586,6 +586,29 @@ test('an instrument in the companion is heard through its track until it falls s
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('Stop releases the pedal and a key lifted between blocks even while the song plays', () => {
+  const p = loaded()
+  const blocks = []
+  const port = {
+    postMessage({ data }) {
+      const view = new DataView(data)
+      const at = 48 + view.getUint32(12, true) * 8
+      const moves = at + 16 * view.getUint32(44, true)
+      blocks.push([view.getUint32(at + 4, true), view.getFloat32(at + 8, true), view.getUint32(moves, true), view.getUint32(moves + 4, true), view.getFloat64(moves + 8, true)])
+    },
+    close() {},
+  }
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.send({ type: 'played', id: 3, track: 1, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [], wheels: [] })
+  p.send({ type: 'pedal', track: 1, value: 0.75 })
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 1, on: true })
+  p.render(1)
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0, on: false })
+  p.send({ type: 'stop', seq: 2 })
+  const pedal = 2 ** 31 + 64
+  assert.deepEqual(blocks, [[60, 1, 0, pedal, 0.75], [60, 0, 0, pedal, 0]])
+})
+
 test('while a cell plays the main track goes through its plugins outside, and the song stays in time', () => {
   const LEAD = 4
   const LATE = LEAD * BLOCK
@@ -608,13 +631,16 @@ test('while a cell plays the main track goes through its plugins outside, and th
   }
   const asked = []
   let answers = true
+  let compared = 0
   const port = { postMessage: (message) => asked.push(message), close: () => (port.closed = true) }
   const heard = []
   const run = (blocks) => {
     for (let i = 0; i < blocks; i++) {
       heard.push(...p.render(1)[0])
-      for (const { serial, data } of asked.splice(0)) {
+      for (const { serial, data, sides } of asked.splice(0)) {
         const sound = new Float32Array(data, 48)
+        // Track 2 is silent. Before the gain plugin the bus and track 1 are identical.
+        if (compared++ > 2) assert.deepEqual(new Float32Array(sides[0]), sound)
         for (const [k, x] of sound.entries()) sound[k] = x * 2
         if (answers) port.onmessage({ data: { serial, data } })
       }
@@ -622,7 +648,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
   }
   p.send({ type: 'play', at: 0, seq: 1 })
   run(20)
-  p.send({ type: 'openBus', device: 50, lead: LEAD, port, bpm: 120, beatsPerBar: 4, moves: [[]] })
+  p.send({ type: 'openBus', device: 50, lead: LEAD, port, bpm: 120, beatsPerBar: 4, moves: [[]], sources: [{ track: 1 }] })
   run(20)
   assert.equal(posted.findLast(({ type }) => type === 'state').mixing, false)
   p.send({ type: 'launch', seq: 1, action: 0, id: 20, expected: 0, grid: 0, at: 0 })
@@ -630,6 +656,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
   assert.equal(posted.find(({ type }) => type === 'launch').code, 0)
   assert.equal(posted.findLast(({ type }) => type === 'state').mixing, true)
   for (let i = LATE; i < heard.length; i++) assert.ok(Math.abs(heard[i] - 2 * wave[i - LATE]) < 1e-3, `${i}`)
+  assert.ok(compared > 10)
   // The plugin goes away in the middle: its share of the sound fades, and the song goes on in time.
   answers = false
   run(20)
@@ -705,4 +732,110 @@ test('an export has the room from its first frame', async () => {
   const [half, full] = [await mix(0.5), await mix(1)]
   assert.ok(full.some((x) => Math.abs(x) > 0.1))
   assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
+})
+
+test('a held key repeats in time with the song, tells when its hits are heard, and stops with the song', () => {
+  const p = withSynth()
+  const heard = () => posted.filter(({ type }) => type === 'hits').flatMap(({ track, hits }) => hits.map((hit) => [track, hit.pitch, hit.velocity, Math.round(hit.time * RATE)]))
+  globalThis.currentFrame = 0
+  const run = (blocks) => {
+    let last
+    for (let i = 0; i < blocks; i++) (last = p.render(1)), (globalThis.currentFrame += BLOCK)
+    return last
+  }
+  try {
+    p.send({ type: 'repeat', step: 0.25 })
+    p.send({ type: 'play', at: 0, seq: 1 })
+    run(1)
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0.8, on: true })
+    // A sixteenth is 6000 frames: the first line after the press is in block 46, at frame 112.
+    assert.ok(run(46)[0].every((x) => x === 0) === false)
+    p.send({ type: 'repeatPress', pitch: 60, pressure: 0.5 })
+    run(70)
+    assert.deepEqual(heard(), [[1, 60, 0.8, 6000], [1, 60, 0, 9000], [1, 60, 0.5, 12000]])
+    posted = []
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0, on: false })
+    assert.deepEqual(heard(), [[1, 60, 0, 117 * BLOCK]])
+    p.send({ type: 'repeatKey', track: 1, pitch: 60, velocity: 0.8, on: true })
+    run(60)
+    p.send({ type: 'stop', seq: 2 })
+    posted = []
+    run(200)
+    assert.deepEqual(heard().filter(([, , velocity]) => velocity), [])
+  } finally {
+    globalThis.currentFrame = 0
+  }
+})
+
+test('engine load travels with ordinary reports only while the load panel is open', () => {
+  withClock(() => 2, timed => {
+    const p = loaded()
+    timed(p)
+    p.send({ type: 'play', at: 0, seq: 1 })
+    assert.ok(!('load' in posted.at(-1)))
+    p.send({ type: 'showLoad', on: true })
+    p.render(RATE / BLOCK + 15)
+    assert.equal(posted.at(-1).load, 0.75)
+    p.send({ type: 'showLoad', on: false })
+    p.render(15)
+    assert.ok(!('load' in posted.at(-1)))
+  })
+})
+
+test('a live side input follows launcher starts, stops and a deleted source in the same block', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: withCell() })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  let last
+  const port = {
+    postMessage({ serial, data, sides }) {
+      last = new Float32Array(sides[1])
+      this.onmessage({ data: { serial, data } })
+    },
+    close() {},
+  }
+  p.send({ type: 'played', id: 2, track: 2, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [], lanes: [[], []], sources: [null, { track: 1, before: true }] })
+  p.send({ type: 'live', track: 2, pitch: 60, velocity: 1, on: true })
+  for (const [action, id] of [[0, 20], [5, 0], [0, 20]]) {
+    p.send({ type: 'launch', seq: 1, action, id, expected: 0, grid: 0, at: 0 })
+    const [left] = p.render(10)
+    assert.deepEqual(last.slice(0, BLOCK), left)
+    assert.ok(last[100] > 0.2)
+  }
+  const changed = PLAN.slice()
+  changed[20] = 2
+  p.send({ type: 'plan', words: changed })
+  p.render(10)
+  assert.ok(last.every((sample) => sample === 0))
+})
+
+test('the reference replaces only the speakers, leaving Main and its recording bit for bit unchanged', () => {
+  const p = loaded()
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const settings = { channels: [new Float32Array(RATE).fill(-0.25)], lufs: -18, band: 0, delay: 0, hearing: true }
+  p.send({ type: 'reference', settings })
+  const stereo = () => [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+  const speakers = stereo()
+  const recorded = stereo()
+  for (let i = 0; i < 20; i++) p.made.process([[]], [speakers, recorded])
+  assert.ok(speakers.every(side => side.every(value => value === -0.25)))
+  const dry = new Float32Array(BLOCK).fill(0.5)
+  assert.deepEqual(recorded, [dry, dry])
+  assert.deepEqual([p.made.engine.left, p.made.engine.right], [dry, dry])
+  p.send({ type: 'reference', settings: null })
+  p.made.process([[]], [speakers, recorded])
+  assert.deepEqual(speakers, recorded)
+})
+
+test('a hardware key returns to MIDI after the note effects, with its matching release', () => {
+  const p = loaded()
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
+  p.send({ type: 'noteEffects', track: 1, words: scale })
+  p.send({ type: 'live', track: 1, pitch: 61, velocity: 0.8, on: true, midi: 3 })
+  p.render(2)
+  p.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
+  const keys = posted.filter(({ type }) => type === 'midiKey')
+  assert.deepEqual(keys.map(({ midi, track, pitch, on }) => [midi, track, pitch, on]), [[3, 1, 60, true], [3, 1, 60, false]])
 })

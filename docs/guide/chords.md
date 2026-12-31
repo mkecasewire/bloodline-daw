@@ -1,12 +1,14 @@
 # Chords of the song
 
-[First song and guide index](README.md) · [Writing notes](notes.md) · [Ideas and drum steps](ideas.md)
+[First song and guide index](README.md) · [Writing notes](notes.md) · [Ideas, drummer and drum steps](ideas.md)
 
 A chord is a few notes that sound together. When bass, chords and melody agree on them, a song sounds whole. The
 **chord track** is a thin line under the ruler that says which chord belongs where. You don't need to know their names:
 Bloodline suggests some, plays them, and can find those your song already has.
 
 ## Show the line and write chords
+
+![In the project menu, open Play and write and choose Chord track, below Drum steps.](chords.png)
 
 1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type chord.
 2. Double-click in the line. A small panel opens for a chord that lasts to the end of the bar.
@@ -61,7 +63,7 @@ are there.
 
 Click the ruler where the chords begin and open **Play and write › Ideas**. With **Of the song** beside **Chords**, the chords,
 bass and melody follow your line. Choose **New ones** for ideas with chords of their own. Read more in
-[Ideas and drum steps](ideas.md).
+[Ideas, drummer and drum steps](ideas.md).
 
 ## Good to know
 

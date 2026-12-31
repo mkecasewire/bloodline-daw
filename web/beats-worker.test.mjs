@@ -110,6 +110,12 @@ test('clicks lie on the beats, louder than nothing and never above the recording
   assert.equal(quiet[0], Math.fround(0.2))
 })
 
+test('clicks go on to the end of a long recording', () => {
+  const long = withClicks({ rate: 8000, channels: [new Float32Array(8000 * 400)] }, [390, 1], 1)
+  assert.equal(long.channels[0].length, 8000 * 399)
+  assert.ok(long.channels[0].subarray(8000 * 388).some((v) => Math.abs(v) > 0.01))
+})
+
 test('one worker serves all searches of a clip, only the last answer counts, and closing ends it', async () => {
   const memory = new WebAssembly.Memory({ initial: 4 })
   let top = 1024
@@ -162,4 +168,24 @@ test('one worker serves all searches of a clip, only the last answer counts, and
   assert.deepEqual(played, [id, 'play', 'stop', 'select'])
   await beats.find(5)
   assert.equal(workers.length, 2)
+  // Known beats need no search, but the clip can be heard with them.
+  beats.adapt(-1)
+  await beats.find(-5)
+  assert.equal(workers.length, 2)
+  await beats.hear(0)
+  assert.ok(beats.playing() !== 0)
+})
+
+test('a groove moves the hits of a recording and keeps its length', () => {
+  const times = Array.from({ length: 16 }, (_, k) => 0.25 * k)
+  const map = [0, 0]
+  // Every second eighth 20 ms late.
+  for (let k = 1; k < 16; k++) map.push(times[k], times[k] + (k % 2 ? 0.02 : 0))
+  map.push(4, 4)
+  const audio = clicks(times, 4)
+  const result = straightenClip(x, engine, { settings: { map }, rate, channels: [audio], offset: 0, dur: 4 })
+  assert.equal(result.channels[0].length, audio.length)
+  const [before, after] = [starts(audio), starts(result.channels[0])]
+  assert.equal(after.length, before.length)
+  after.forEach((time, k) => assert.ok(Math.abs(time - before[k] - (k % 2 ? 0.02 : 0)) < 0.003, `hit ${k}: ${time - before[k]}`))
 })

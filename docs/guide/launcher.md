@@ -4,7 +4,9 @@
 
 The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
-press **G** to open it, and again to go back.
+press **G** to open it, and again to go back. In a narrow window choose **Clip launcher** in the project menu.
+
+![Click Launch between Export and the piano button above the tracks.](launcher.png)
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 
@@ -88,6 +90,21 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Give a cell its own start
+
+In **Details…**, open **Start / follow…**. Choose **Grid** for the setting at the top, **Now** for an immediate start,
+or a step from a sixteenth note to eight bars. The setting applies when you start the cell by itself. Launching a row
+still uses the grid.
+
+- **Press once** starts the cell each time.
+- **While held** plays until you release **Go**, the **L** key or the pad.
+- **Toggle** alternates between starting and stopping.
+- **Repeat held** restarts on the chosen step while held. With **Now**, it repeats in sixteenths.
+
+Use **Go on where it would be** to keep your place when switching loops on a track. Under the follow actions,
+**Play again** starts even a one-shot clip again. **Jump to row** and its − and + buttons choose a row by number,
+including one across a gap.
+
 ## Record a loop
 
 1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
@@ -109,7 +126,8 @@ The pedal and the wheels are not recorded into cells. Clips launched while you r
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
+piano panel open they set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 
@@ -161,7 +179,9 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Cells that play through VST3 plugins are prepared at the song's first tempo and sound higher or lower at another one.
+Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
+Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 
 If the [tempo of the song changes](time.md), loops that follow it change with the song and stay on its beats. With more than
 four tempos in a song, recorded loops sound a little higher or lower at some of them.

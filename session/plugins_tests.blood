@@ -390,7 +390,7 @@ test "a cell goes through the plugins of its track, twice in a row, and then pla
     let id = if s.cell(row, 1) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
     let plain = if s.cell(row, 2) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
     assert s.plugin_cells().contains("\"cell\":$id,") && !s.plugin_cells().contains("\"cell\":$plain,")
-    assert s.cell_waits(id) && !s.cell_waits(plain)
+    assert s.cell_waits(id) && !s.cell_waits(plain) && s.plugin_tracks() == [1]
     let eq = catalog.EQUALISER.to_f64()
     let delay = catalog.DELAY.to_f64()
     let reverb = catalog.REVERB.to_f64()
@@ -428,8 +428,17 @@ test "a cell of notes for a VST3 instrument becomes audio of the same length" {
     assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
     let wet = planned(s)
     assert wet.len() == dry.len() - 4 && wet[wet.len() - 10..wet.len() - 7] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
-    // At another tempo it no longer fits, and one that plays once is not repeated.
-    assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
+    // Keep the previous sound until a cycle at the new tempo is ready.
+    assert s.set_bpm(90.0) && planned(s).len() == wet.len() && s.cell_waits(cell)
+    assert s.set_row_tempo(row, 140.0)
+    let none: [f64; 0] = []
+    let cycle = Vec.filled<f64>(s.cycle_input(cell, id, 140.0, mut none[..]), 0.0)
+    let _ = s.cycle_input(cell, id, 140.0, mut cycle)
+    assert cycle[1] == 140.0 && std.f64.abs(cycle[cycle.len() - 4] - 5.0 * 60.0 / 140.0) < 1.0e-9
+    assert s.set_cycle(cell, id, FIRST_RENDER + 2, 240.0 / 140.0, true, 140.0)
+    assert !s.cell_waits(cell)
+    let row_plan = planned(s)
+    assert row_plan[row_plan.len() - 5..] == [140.0, FIRST_RENDER.to_f64() + 2.0, 0.0, 1.0, 0.0]
     assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
 }
 
@@ -507,6 +516,15 @@ priv fn key_input_of(s: Session, device: u32) -> Vec<f64> {
 
 priv fn rows_of(s: Session) -> Vec<PluginRow> {
     std.json.decode<Vec<PluginRow>>(s.plugin_list()) catch { std.json.Bad { .. } => [] }
+}
+
+test "opening order follows mute and solo without changing the plugin input" {
+    let (s, a, _) = plugged()
+    let original = input_of(s, a)
+    assert !rows_of(s)[0].muted
+    assert s.set_track_mute(1, true) && rows_of(s)[0].muted
+    assert s.set_track_mute(1, false) && s.set_track_solo(2, true)
+    assert rows_of(s)[0].muted && input_of(s, a) == original
 }
 
 test "a plugin listens to another track, which is worked out alone, at full level and up to where it listens" {

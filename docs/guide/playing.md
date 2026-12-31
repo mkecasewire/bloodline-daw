@@ -13,8 +13,13 @@ Your notes go through the selected track's instrument, effects and volume contro
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
 
+![The piano button between Launch and Mixer opens the keyboard for playing by hand.](playing.png)
+
 Changing tracks ends the notes you're holding. You can leave the panel open as you
 work on the song.
+
+If the panel names effects that delay your notes, choose **Leave out effects** before playing or recording.
+This skips those effects across the song while the piano panel is open or **Hear yourself** is on, and leaves exports unchanged.
 
 ## Use the computer keyboard
 
@@ -36,6 +41,54 @@ MIDI notes 36 to 51, starting at C2.
 
 While the panel is open, these keys play the instrument or change how you play.
 Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
+
+## Repeat held keys
+
+For fast hi-hats and rolls, let a key or a pad strike by itself for as long as you hold it. It works with the drum
+machine and every other instrument.
+
+1. Open the piano panel and click **Repeat**.
+2. Choose how fast, from **1/4** to **1/64**. **Triplet** puts three hits in the time of two, **Dotted** makes each
+   half as long again.
+3. Hold one or more keys. You can change the rate while you hold them.
+
+While the song plays, the hits fall on its beats, also when the tempo changes, so a key that you press between two of
+them waits for the next. When the song stands still, the first key is heard at once, and the rest follow at the song's tempo.
+**Stop** ends the hits until you press again.
+
+| Keys | What they do |
+| --- | --- |
+| 1 2 3 4 5 | Choose 1/4, 1/8, 1/16, 1/32 or 1/64, and switch Repeat on. |
+| 6 | Triplets, or straight notes again. |
+| 7 | Dotted notes, or straight notes again. |
+| 8 | Switch Repeat on or off. |
+
+- If your pads tell how hard you press them, press harder or softer while you hold one to make the hits louder or softer. Otherwise all are as
+  loud as your first strike.
+- On a keyboard that tells your fingers apart, only their pressure counts while keys repeat. The hits don't bend.
+- The sustain pedal of a MIDI keyboard keeps the hits going after you let go.
+- To switch Repeat on or off or change the rate from a controller, right-click **Play** at the top and choose
+  **Repeat held keys**, **Repeat slower** or **Repeat faster**. Then press the button or pad for it.
+- Repeat stays on when you close the panel. **Repeat held keys** in the command search switches it too.
+- When you [record](recording.md), the hits become notes exactly on the grid. To let them swing, right-click the new clip and
+  choose **Time › Groove…**.
+
+## See which chord you are playing
+
+Hold two or more keys. Below the piano, the panel shows the name of the chord and a small keyboard with every key that is
+down, also those a MIDI keyboard plays outside the letters. **Am7/C** is an A minor seventh with C as its lowest note.
+
+- If a second name fits the same keys, it stands beside the first in small letters. The likelier one in the key of the song
+  comes first: **C6** in C major, **Am7/C** in A minor.
+- Notes are spelled as the key wants them: `Bb` in F major, `A#` in B major. Choose it with **Key of the song…**. Without a key, names
+  are spelled as in C major.
+- **(no5)** marks two keys that are only a third apart. Keys side by side, drums and rare chords get no name.
+
+The note editor shows the chord of the notes you selected, or of those at the playhead if none is selected. Click
+**Keep chords as text** there, or right-click a note clip and choose **Notes › Keep chords as text**. This adds a line such as
+"Chords: bar 1 C Am7, bar 3 F" to the **Notes** of the song, where you can jump to each bar. It takes the selected notes, or
+all of the clip. Broken chords, played one key after another, are not found. To put chords on a line over the song instead, see
+[Chords of the song](chords.md).
 
 ## Use a MIDI keyboard
 

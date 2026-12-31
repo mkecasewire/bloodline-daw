@@ -153,7 +153,7 @@ test('a split kit sounds as before, and so does a frozen one', async () => {
   assert(apart(before, await listen(app)) < 1e-4)
 
   const other = song()
-  other.press(`${name} menu`, 'Layers and drums', 'Split all drums')
+  other.press(`${name} menu`, 'Sound and layers', 'Split all drums')
   assert(other.json().project.tracks.filter((track) => track.instrument?.kind === DRUM_SYNTH).length > 10)
   assert(apart(before, await listen(other)) < 1e-5)
 })

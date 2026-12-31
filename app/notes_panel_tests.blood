@@ -275,13 +275,12 @@ test "selected note clips show over each other and one is edited" {
     r.redraw()
     for beat in [13.0f64, 17.0] { r.click(SHIFT, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
     assert r.m.picked.len() == 3 && r.m.notes is .Some(n) && n.clip == first && n.roll.clips.len() == 3
-    // A note of another clip cannot be taken hold of.
+    // A click on a note of another clip goes over to that one, and changes nothing.
     r.look(13.0, view(r).1)
     let before = r.m.song.revision()
     let behind = r.spot(12.5 + 4.0, 72)
     r.click(0, behind.0, behind.1)
-    r.key(0, DELETE)
-    assert r.m.song.revision() == before
+    assert r.m.song.revision() == before && r.m.notes is .Some(n) && n.clip == c && n.roll.chosen().len() == 1
     r.pick("Other, bar 4")
     assert r.m.notes is .Some(n) && n.clip == second && r.m.picked.len() == 3 && n.roll.left == 13.0
     let p = r.spot(15.7, 65)

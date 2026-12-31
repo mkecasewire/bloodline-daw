@@ -1,0 +1,16 @@
+namespace patterns
+
+test "hand percussion cycles fill their bars and keep both sides of clave" {
+    let names: Vec<str> = []
+    for b in HAND_BEATS {
+        assert !names.contains(b.name)
+        names.push(b.name.clone())
+        assert b.strokes.len() * b.bottom.to_u64() == (b.bars * b.top * b.pulse).to_u64()
+        let xs = b.notes()
+        assert !xs.is_empty()
+        for n in xs { assert n.start + n.length <= b.length() && n.pitch >= 36 && n.pitch < 52 }
+        if b.bars == 2 { assert xs.len() == 5 && xs[4].start >= 4.0 }
+    }
+    assert HAND_BEATS[15].notes()[2].start == 3.0 && HAND_BEATS[17].notes()[2].start == 3.5
+    assert HAND_BEATS[19].notes().len() == 7 && names.len() == 20
+}

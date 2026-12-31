@@ -158,7 +158,7 @@ pub fn same_settings(kind: u32, a: [f64], b: [f64]) -> bool {
 priv fn current_sound(x: session.Device) -> Option<u32> {
     if x.kind == catalog.DRUMS && catalog.kit_of(x.params) is .Some(kit) { return .Some(PLAIN_KITS + kit) }
     for index in 0..if x.kind == catalog.DRUMS { PLAIN_KITS } else { sound_count(x.kind) } {
-        if sound(x.kind, index) is .Some(p) && same_settings(x.kind, p.values, x.params) { return .Some(index) }
+        if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
     }
     .None
 }
@@ -177,6 +177,7 @@ priv fn unnamed(name: str) -> bool {
 priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
     let .Some(p) = m.start_of(kind, index) else { return }
     let same = m.song.device(d.device) is .Some(x) && x.kind == kind
+    let values = if same && m.song.device(d.device) is .Some(x) { sound_values(kind, p.values, x.params) } else { p.values.clone() }
     m.song.begin()
     let old = if !same && m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
     let id = if same { d.device } else { m.song.set_instrument(d.track, kind) ?? 0 }
@@ -185,9 +186,9 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
         m.notice = "No room for another instrument. Remove a device first."
         return
     }
-    for i in 0..p.values.len() {
-        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] && !names_key(kind, i) {
-            m.song.set_device_param(id, i.to_u32(), p.values[i])
+    for i in 0..values.len() {
+        if m.song.device(id) is .Some(x) && x.params[i] != values[i] && !names_key(kind, i) {
+            m.song.set_device_param(id, i.to_u32(), values[i])
         }
     }
     if kind == catalog.DRUMS {
@@ -250,12 +251,12 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     }
 }
 
-priv fn instrument_columns(m: Model) -> u64 {
-    std.f64.clamp(std.f64.floor((m.w - FILES_W) / 210.0), 1.0, 6.0).to_u64()
+priv fn instrument_columns(m: Model, kind: u32) -> u64 {
+    std.f64.clamp(std.f64.floor((m.w - FILES_W - side_envelope_w(kind)) / 210.0), 1.0, 6.0).to_u64()
 }
 
 priv fn page_size(m: Model, kind: u32) -> u64 {
-    instrument_columns(m) * std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
+    instrument_columns(m, kind) * std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
 }
 
 priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
@@ -265,17 +266,17 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         let from = std.num.min(d.page.to_u64(), (all.len() - 1) / size) * size
         return all[from..std.num.min(all.len(), from + size)].to_vec()
     }
-    let drums = catalog.is_drums(x.kind)
-    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
+    let drums = catalog.has_pads(x.kind)
+    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { column_settings(x.kind).len() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
     if drums { return [d.pad * catalog.pad_params(x.kind) + i.to_u32() for i in first..last] }
-    paged_settings(x.kind)[first..last].to_vec()
+    column_settings(x.kind)[first..last].to_vec()
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.open_drums() is .Some((_, x)) { drum_strip(mut v, m, d, x); return }
-    if m.song.device(d.device) is .Some(x) && x.kind == catalog.DRUM_SYNTH {
+    if m.song.device(d.device) is .Some(x) && catalog.has_pads(x.kind) {
         draw_samples(mut v, m, d, x.to_owned())
         return
     }
@@ -328,7 +329,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let count = m.sound_total(x)
     let here = m.sound_place(x) ?? 0
     let name = m.sound_label(x)
-    let total = if catalog.is_drums(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
+    let total = if catalog.has_pads(x.kind) { catalog.pad_params(x.kind).to_u64() } else if side_envelope_w(x.kind) > 0.0 { column_settings(x.kind).len() } else { x.params.len() }
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else if x.kind == catalog.SYNTH { m.synth_page_count() } else if x.kind == catalog.WAVETABLE { m.section_count(wave_sections()) } else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) } else if x.kind == catalog.DRUMS { 1 } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
@@ -558,6 +559,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
+    if x.kind == catalog.ACOUSTIC_KIT { return [n.clone() for n in catalog.AK_KEY_NAMES] }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []
     let seen: Vec<str> = []

@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 83
+priv const VERSION: u64 = 93
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -25,6 +25,8 @@ priv struct SavedSample {
     rate: f64
     // Absent in projects saved before tempos were recognised.
     bpm: f64 = 0.0
+    @std.Json(omit_empty)
+    beats: Vec<BeatPart> = []
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -64,10 +66,10 @@ pub fn Session.save_base(s: Session) -> str { if s.base is .Some(b) { encoded(s,
 
 priv fn encoded(s: Session, p: Project) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone()
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
-    let renders = [x.clone() for x in s.stretches if x.frames > 0]
+    let renders = [x.clone() for x in s.stretches if x.frames > 0 && (!s.practising() || x.id < s.practice_from)]
     std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone(), imported: s.imported.clone() })
 }
 
@@ -242,6 +244,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
     for x in saved {
         check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
         check(x.bpm == 0.0 || within(x.bpm, MIN_BPM, MAX_BPM), "invalid sample")?
+        check(valid_beats(x.beats, x.frames.to_f64() / x.rate), "invalid beats in a recording")?
         let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
         check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
         let peaks = std.enc.base64_decode_vec(x.peaks, .Standard) catch {
@@ -254,7 +257,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, beats: x.beats.clone(), fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
@@ -328,12 +331,13 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(valid_colour(c.colour), "invalid clip colour")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
-        check(takes_fit(c, most), "invalid takes")?
+        check(takes_fit(c, most) && only_fits(c, most), "invalid takes")?
         check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
         check(within(c.cross_in, 0.0, MAX_BEATS) && within(c.cross_out, 0.0, MAX_BEATS), "invalid crossfade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }
+    check_books(p, samples, lists)?
     check(notes_fit(lists, p), "too many notes")?
     check(wheels_fit(lists, p), "too many wheel movements")?
     check_automation(p)?
@@ -341,6 +345,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_grid(p, samples, lists)?
     check_markers(p)?
     check_chords(p)?
+    check_lyrics(p)?
     check_macros(p)?
     check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?

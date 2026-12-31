@@ -1,0 +1,204 @@
+// Live 12 arrangement XML. Work from a single snapshot of the same song that Save writes.
+import { encodeSampleWavFloat32 } from './dawproject-import.js'
+import { zipFiles } from './export-zip.js'
+import { fileName } from './stems.js'
+import { beatSeconds } from './tempo.js'
+
+const escape = (s) => String(s).toWellFormed().replace(/[\u0000-\u001f\ufffe\uffff]/g, ' ')
+  .replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const v = (tag, x) => `<${tag} Value="${escape(x)}" />`
+const all = (items, fn) => items.map(fn).join('')
+// Inverse of live_colour in app/live_song.blood.
+const colour = (index) => [14, 1, 3, 4, 6, 8, 10, 0, 2, 13, 9, 12][index] ?? 14
+
+function signatures(meter) {
+  const changes = Array.isArray(meter) ? meter : [{ bar: 0, beats: meter }]
+  let beat = 0, bar = 0, length = 4
+  return changes.map((s) => {
+    beat += (s.bar - bar) * length
+    bar = s.bar
+    const unit = s.value ?? 4
+    length = s.beats * 4 / unit
+    return { beat, value: Math.log2(unit) * 99 + s.beats - 1 }
+  })
+}
+
+function tempos(bpm) {
+  if (!Array.isArray(bpm)) return [{ beat: 0, value: bpm }]
+  const points = []
+  for (const { beat, bpm: value, ramp } of bpm) {
+    if (!ramp && points.length) points.push({ beat, value: points.at(-1).value })
+    points.push({ beat, value })
+  }
+  return points
+}
+
+// An unwarped clip lasts a fixed number of seconds even through a tempo ramp.
+function after(start, seconds, bpm) {
+  if (!Array.isArray(bpm)) return start + seconds * bpm / 60
+  const target = beatSeconds(start, bpm) + seconds
+  let lo = start, hi = start + seconds * Math.max(...bpm.map((x) => x.bpm)) / 60
+  for (let i = 0; i < 40; i++) {
+    const mid = (hi + lo) / 2
+    if (beatSeconds(mid, bpm) < target) lo = mid
+    else hi = mid
+  }
+  return hi
+}
+
+function midi(list, id) {
+  const keys = new Map()
+  const odds = new Map()
+  for (let i = 0; i < list.odds?.length; i += 4) odds.set(list.odds[i], list.odds[i + 1])
+  for (let i = 0; i < list.notes.length; i += 5) {
+    const [at, length, key, velocity, muted] = list.notes.slice(i, i + 5)
+    if (!keys.has(key)) keys.set(key, [])
+    keys.get(key).push(`<MidiNoteEvent Time="${at}" Duration="${length}" Velocity="${velocity * 127}" OffVelocity="64" IsEnabled="${!muted}" Probability="${odds.get(i / 5) ?? 1}" NoteId="${id()}" />`)
+  }
+  const tracks = all([...keys], ([key, notes]) => `<KeyTrack Id="${id()}"><Notes>${notes.join('')}</Notes>${v('MidiKey', key)}</KeyTrack>`)
+  return `<Notes><KeyTracks>${tracks}</KeyTracks><PerNoteEventStore><EventLists /></PerNoteEventStore><NoteIdGenerator>${v('NextId', id())}</NoteIdGenerator></Notes>`
+}
+
+function audio(c, file, id, beat, warpTempo) {
+  const ref = v('RelativePathType', 3) + v('RelativePath', file.path) + v('Path', file.path) + v('Type', 1)
+    + v('OriginalFileSize', file.size) + v('OriginalCrc', 0)
+  const sample = `<SampleRef><FileRef>${ref}</FileRef>${v('DefaultDuration', file.frames)}${v('DefaultSampleRate', file.rate)}</SampleRef>`
+  const pitch = c.pitch ?? 0
+  const fades = v('FadeInLength', beat(c.fade_in || 0)) + v('FadeOutLength', beat(c.fade_out || 0))
+  const seconds = file.frames / file.rate
+  const marker = (s) => `<WarpMarker Id="${id()}" SecTime="${s}" BeatTime="${s * (warpTempo || 120) / 60}" />`
+  return sample + v('IsWarped', !!warpTempo) + v('WarpMode', 4) + v('SampleVolume', c.gain)
+    + v('PitchCoarse', Math.trunc(pitch)) + v('PitchFine', Math.round((pitch - Math.trunc(pitch)) * 100))
+    + `<Fades>${fades}</Fades><WarpMarkers>${marker(0)}${marker(seconds)}</WarpMarkers>`
+}
+
+/** Write the arrangement, with one id allocator for tracks, automation targets and events. */
+export function liveXml(saved, files, sounds = new Map()) {
+  const p = saved.project
+  let next = 1
+  const id = () => next++
+  const tracks = new Map(p.tracks.map((t) => [t.id, id()]))
+  const notes = new Map(saved.notes.map((list) => [list.id, list]))
+  const returns = p.tracks.filter((t) => t.kind === 2)
+  const clips = new Map(p.tracks.map((t) => [t.id, []]))
+  for (const c of p.clips) clips.get(c.track).push(c)
+
+  function clip(c, file) {
+    const list = file ? null : notes.get(c.sample)
+    const kind = list ? 'MidiClip' : 'AudioClip'
+    const beat = (x) => c.tempo ? x * c.tempo / 60 : after(c.start, x, p.bpm) - c.start
+    const length = beat(c.dur)
+    const end = c.start + length
+    // Live changes speed with pitch unless Warp is on. Fit the recording to its
+    // beat span so the offset and end stay put even if the tempo varies inside.
+    const warpTempo = c.tempo || (!list && c.pitch && c.dur > 0 ? 60 * length / c.dur : 0)
+    const from = warpTempo ? c.offset * warpTempo / 60 : c.offset
+    const to = from + (warpTempo ? length : c.dur)
+    const loop = v('LoopStart', from) + v('LoopEnd', to) + v('StartRelative', 0) + v('LoopOn', false)
+      + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
+    const data = list ? midi(list, id) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
+    return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
+      + v('Name', c.name) + v('Color', colour(c.colour)) + v('Disabled', false) + data + `</${kind}>`
+  }
+
+  function strip(t, kind, number, content = '') {
+    const curves = []
+    function setting(tag, value, points, type = 'FloatEvent') {
+      const target = id()
+      if (points?.length) {
+        const events = all([{ beat: -63072000, value: points[0].value }, ...points],
+          (pt) => `<${type} Id="${id()}" Time="${pt.beat}" Value="${pt.value}" />`)
+        curves.push(`<AutomationEnvelope Id="${id()}"><EnvelopeTarget>${v('PointeeId', target)}</EnvelopeTarget><Automation><Events>${events}</Events></Automation></AutomationEnvelope>`)
+      }
+      return `<${tag}>${v('Manual', value)}<AutomationTarget Id="${target}">${v('LockEnvelope', 0)}</AutomationTarget><ModulationTarget Id="${id()}" /></${tag}>`
+    }
+    const lane = (target, param) => t.lanes?.find((l) => l.target === target && l.param === param)?.points
+    const main = kind === 'MainTrack'
+    const sends = main ? '' : all(returns, (r) => {
+      const send = t.sends?.find((s) => s.to === r.id)
+      return `<TrackSendHolder Id="${id()}">${setting('Send', send?.gain ?? 0, send && lane(send.id, 0))}${v('EnabledByUser', !!send)}</TrackSendHolder>`
+    })
+    let mixer = setting('Volume', t.gain, lane(0, 0)) + setting('Pan', t.pan ?? 0, lane(0, 1))
+      + setting('Speaker', !t.mute) + v('SoloSink', !!t.solo) + `<Sends>${sends}</Sends>`
+    if (main) {
+      const tempo = tempos(p.bpm), meter = signatures(p.beats_per_bar)
+      mixer += setting('Tempo', tempo[0].value, tempo.length > 1 && tempo)
+        + setting('TimeSignature', meter[0].value, meter.length > 1 && meter, 'EnumEvent')
+    }
+    const container = kind === 'MidiTrack' ? 'ClipTimeable' : kind === 'AudioTrack' ? 'Sample' : ''
+    const seq = container ? `<MainSequencer><ClipSlotList /><${container}><ArrangerAutomation><Events>${content}</Events></ArrangerAutomation></${container}></MainSequencer>` : ''
+    const group = tracks.get(t.group) ?? -1
+    const name = v('EffectiveName', t.name) + v('UserName', t.name)
+    const route = v('Target', main ? 'AudioOut/External/S0' : group < 0 ? 'AudioOut/Main' : 'AudioOut/GroupTrack')
+    return `<${kind} Id="${number}"><Name>${name}</Name>${v('Color', colour(t.colour))}${v('TrackGroupId', group)}`
+      + `<TrackDelay>${v('Value', (t.delay || 0) * 1000)}${v('IsValueSampleBased', false)}</TrackDelay>`
+      + `<AutomationEnvelopes><Envelopes>${curves.join('')}</Envelopes></AutomationEnvelopes>`
+      + `<DeviceChain><AudioOutputRouting>${route}</AudioOutputRouting><Mixer>${mixer}</Mixer>${seq}<DeviceChain><Devices /></DeviceChain></DeviceChain></${kind}>`
+  }
+
+  const rows = all([...p.tracks.filter((t) => t.kind !== 2), ...returns], (t) => {
+    const number = tracks.get(t.id)
+    if (t.kind) return strip(t, t.kind === 1 ? 'GroupTrack' : 'ReturnTrack', number)
+    const own = clips.get(t.id)
+    const keys = own.filter((c) => notes.has(c.sample))
+    const recordings = own.filter((c) => !notes.has(c.sample))
+    const useMidi = keys.length || (!recordings.length && t.instrument)
+    let row = useMidi ? strip(t, 'MidiTrack', number, all(keys, (c) => clip(c))) : ''
+    if (!useMidi || recordings.length) row += strip(t, 'AudioTrack', useMidi ? id() : number, all(recordings, (c) => clip(c)))
+    const sound = sounds.get(t.id)
+    if (sound) {
+      const name = t.name + ' (sound)'
+      row += strip({ name, gain: 1, mute: true, colour: t.colour }, 'AudioTrack', id(),
+        clip({ name, start: 0, offset: 0, dur: sound.frames / sound.rate, gain: 1, colour: t.colour }, sound))
+    }
+    return row
+  })
+  const main = strip({ name: 'Main', gain: p.master_gain, lanes: p.main_lanes }, 'MainTrack', id())
+  const locators = all(p.markers ?? [], (m) => `<Locator Id="${id()}">${v('Time', m.beat)}${v('Name', m.name)}</Locator>`)
+  const transport = v('LoopOn', p.loop_on) + v('LoopStart', p.loop_start) + v('LoopLength', p.loop_end - p.loop_start)
+  const before = all(returns, (r) => `<SendPreBool Id="${id()}" Value="${p.tracks.some((t) => t.sends?.some((s) => s.to === r.id && s.before))}" />`)
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Bloodline"><LiveSet>'
+    + v('NextPointeeId', next) + `<Tracks>${rows}</Tracks>${main}<SendsPre>${before}</SendsPre><Transport>${transport}</Transport>`
+    + `<Locators><Locators>${locators}</Locators></Locators><Scenes /></LiveSet></Ableton>`
+}
+
+/** Package each recording once. A missing file must never silently turn into an empty track. */
+export async function abletonArchive({ saved, sample, render, signal, progress = () => {} }) {
+  const name = fileName(saved.project.name)
+  const entries = [], files = new Map(), sounds = new Map()
+  const notes = new Set(saved.notes.map((l) => l.id))
+  const known = new Map(saved.samples.map((s) => [s.id, s]))
+  const sources = new Set(), instruments = new Set()
+  for (const c of saved.project.clips) {
+    if (notes.has(c.sample)) instruments.add(c.track)
+    else sources.add(c.sample)
+  }
+  const count = sources.size + (render ? instruments.size : 0)
+  let used = 0
+  function add(title, blob, frames, rate) {
+    const path = `Samples/Imported/${entries.length + 1} ${fileName(title).replace(/\.wav$/i, '')}.wav`
+    used += blob.size
+    if (used >= 0xffffffff) throw Error('The recordings are too large for a 4 GB ZIP.')
+    entries.push({ name: path, blob })
+    progress(0.8 * entries.length / count)
+    return { path, size: blob.size, frames, rate }
+  }
+  for (const id of sources) {
+    signal?.throwIfAborted()
+    const item = known.get(id)
+    const found = await sample(id)
+    if (!found?.channels?.[0]?.length) throw Error(`Recording missing: ${item?.name || id}`)
+    files.set(id, add(item?.name || String(id), new Blob([encodeSampleWavFloat32(found)]), found.channels[0].length, found.rate))
+  }
+  if (render) for (const t of saved.project.tracks) {
+    if (!instruments.has(t.id)) continue
+    signal?.throwIfAborted()
+    const { blob, frames, rate } = await render(t.id)
+    sounds.set(t.id, add(t.name + ' (sound)', blob, frames, rate))
+  }
+  signal?.throwIfAborted()
+  const xml = liveXml(saved, files, sounds)
+  const stream = new Blob([xml]).stream().pipeThrough(new CompressionStream('gzip'))
+  entries.unshift({ name: name + '.als', blob: await new Response(stream).blob() })
+  return { name: name + ' Live.zip', blob: await zipFiles(entries, (f) => progress(0.8 + 0.2 * f), signal) }
+}

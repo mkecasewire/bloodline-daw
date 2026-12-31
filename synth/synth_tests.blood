@@ -54,6 +54,12 @@ priv fn pure(kind: u32) -> Instrument {
         }
         return i
     }
+    if kind == ACOUSTIC_KIT {
+        // Under soft mallets in the middle, without noise or a room that goes on.
+        let i = make(ACOUSTIC_KIT, 48_000.0)
+        set_all(mut i, [(catalog.AK_TOOL, 2.0), (catalog.AK_WIDTH, 0.0), (catalog.AK_ROOM, 0.0), (catalog.AK_WIRES, 0.0), (catalog.AK_BUZZ, 0.0)])
+        return i
+    }
     if kind == STRINGS {
         let i = make(STRINGS, 48_000.0)
         set_all(mut i, [(1, 0.0), (2, 0.0), (4, 0.0), (9, 0.0)])
@@ -68,6 +74,13 @@ priv fn pure(kind: u32) -> Instrument {
         let i = make(ADDITIVE, 48_000.0)
         set_all(mut i, [(catalog.ADDITIVE_BRIGHT_A, 0.0), (catalog.ADDITIVE_NOISE_A, 0.0),
             (catalog.ADDITIVE_MIX, 0.0), (catalog.ADDITIVE_MOTION, 0.0), (catalog.ADDITIVE_ATTACK, 0.001)])
+        return i
+    }
+    if kind == DRONE {
+        let i = make(DRONE, 48_000.0)
+        for p in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
+            assert i.set(p, 0.0)
+        }
         return i
     }
     if kind == ACID {
@@ -104,7 +117,7 @@ priv fn pure(kind: u32) -> Instrument {
     i
 }
 
-priv fn voices_of(kind: u32) -> u32 { if kind == SAMPLER || kind == DRUMS { 32 } else { 16 } }
+priv fn voices_of(kind: u32) -> u32 { if kind == SAMPLER || kind == DRUMS { 32 } else if kind == ACOUSTIC_KIT { 24 } else { 16 } }
 priv fn release_of(kind: u32) -> u32 {
     if kind == WAVETABLE { return catalog.WT_RELEASE }
     if kind == FM { FM_RELEASE } else if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE }
@@ -114,6 +127,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == SAMPLED { return SAMPLED_LEVEL }
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
+    if kind == DRONE { return catalog.DRONE_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == ADDITIVE { return catalog.ADDITIVE_LEVEL }
     if kind == GRANULAR { return 21 }
@@ -124,6 +138,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == REEDBOX { return catalog.REEDBOX_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
+    if kind == ACOUSTIC_KIT { return catalog.AK_LEVEL }
     if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
@@ -381,8 +396,8 @@ test "silence ends in 10 ms without a click" {
                 assert peak(after) == 0.0
             } else {
                 // Two sines of 110 Hz and below move by 0.03 per frame, the fade by 0.01.
-                // A physical-modelled pluck starts with a broader-band burst.
-                let limit: f32 = if kind == STRINGS { 0.12 } else { 0.05 }
+                // A physical-modelled pluck or drum starts with a broader-band burst.
+                let limit: f32 = if kind == STRINGS || kind == ACOUSTIC_KIT { 0.12 } else { 0.05 }
                 assert largest_step(after) < limit
                 assert (after[0] - before[wait - 1]).abs() < limit
             }

@@ -3,10 +3,12 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your computer, run **Bloodline Companion** on it. The companion is currently
-built for Windows only.
+plugins installed on your computer, run **Bloodline Companion** on it. The download is currently
+for Windows only.
 
 ## Connect the companion
+
+![Open Preferences and choose Plugins between Files and Controllers.](plugins.png)
 
 1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
@@ -48,6 +50,8 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
 When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
 
 - Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
+  jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
 - **Stop** or **Escape** ends the waiting.
 - A plugin that does not open within half a minute is named, and the song starts without it. It may be asking you something in a window of its own.
@@ -79,6 +83,12 @@ The list leaves out tracks that would send sound round in a circle. Choose **No 
 [Ableton set](ableton.md) brings its choice along. If the field is missing, open the plugin with the companion running. An older companion has
 no second input for plugins, and Bloodline then says so once.
 
+The same choice works when you play keys and while launcher cells play. A plugin on a group,
+return or Main hears the live mix of its chosen track, as does an instrument you play by hand.
+An individual cell on a plugin track is prepared ahead. Its sidechain repeats with the cell,
+using the chosen track from the beginning of the song. For a kick that changes while you play,
+put the compressor on a group around the bass.
+
 Plugins also follow the tempo and time signature at every change in the song.
 
 ## Play notes with a VST3 instrument
@@ -92,8 +102,21 @@ You can also [play it by hand](playing.md), and it plays notes in the
 [clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
 
+Play with the sustain pedal on a MIDI keyboard to hear the instrument’s own pedal sound. Pitch bend,
+modulation and key pressure also reach the instrument. Each plugin decides which controls it uses.
+Note clips keep the wheels and pressure. They keep the pedal’s effect as longer notes, so a separate
+pedal noise you hear while playing is missing from the recording, freeze and export.
+
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
+
+## Keep and share plugin sounds
+
+1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
+2. Type part of a name in **Find a sound**. Open the list or use **Previous** and **Next**. The up and down arrows step through matches while you are in the search box. Try sounds while the song plays. **Undo** brings back the previous settings.
+3. In **My sounds…**, tick the sounds you want to share and save them to a file. On the other computer, choose **Add from a file…**. Backups include these sounds too.
+
+Only sounds for the same VST3 class appear on a plugin. Two versions with the same name can have different classes. The file contains the settings. The other computer needs the matching plugin and its own copies of any recordings the plugin uses.
 
 ## Replace plugins that you do not have
 
@@ -125,9 +148,8 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 ## What does not work yet
 
-- While you play by hand or a launcher cell plays, a plugin does not hear the track it listens to.
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
-- The companion is currently built for Windows only. On macOS and Linux, songs still play stored
+- There is no download for macOS or Linux yet. On macOS and Linux, songs still play stored
   plugin audio, and **Look again** finds a companion you built yourself.

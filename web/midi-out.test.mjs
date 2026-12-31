@@ -318,3 +318,73 @@ test('without a hardware synth the timing of the sound is never asked for, as Fi
   out.update({ position: 1, time: 1, playing: true })
   assert.equal(asked, 0)
 })
+
+test('a hit of a repeating key goes out when it is heard', async () => {
+  const s = await studio([row()]).open()
+  assert.ok(s.out.play(1, 42, 1, true, (s.time + 30) / 1000))
+  assert.ok(s.out.play(1, 42, 0, false, (s.time + 60) / 1000))
+  assert.deepEqual(s.notes(), [['on', 42, s.time + 30], ['off', 42, s.time + 60]])
+  assert.ok(!s.out.play(2, 42, 1, true, 2))
+})
+
+test('two tracks on one channel share a key and pedal until the last release', async () => {
+  const s = await studio([row(), row({ track: 2, device: 11 })]).open()
+  const sent = s.ports[0].got
+  sent.length = 0
+  s.out.pedal(1, true)
+  s.out.play(1, 60, 1, true)
+  s.out.pedal(2, true)
+  s.out.play(2, 60, 1, true)
+  s.out.play(1, 60, 0, false)
+  s.out.pedal(1, false)
+  assert.deepEqual(sent.map((e) => e.data), [[0xb0, 64, 127], [0x90, 60, 127]])
+  s.out.releaseHands()
+  assert.deepEqual(sent.slice(2).map((e) => e.data), [[0xb0, 64, 0], [0x80, 60, 0]])
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('a pedal lane goes out with the notes and lifts after Stop', async () => {
+  const s = await studio([row({ settings: SETTINGS.with(13, 64), moves: [{ what: 2, points: [0, 0, 0.1, 0, 0.1, 127] }], notes: [0, 3, 60, 1] })]).open()
+  s.play(0)
+  s.run(220)
+  s.stop()
+  const changes = s.ports[0].got.filter(({ data }) => data[0] === 0xb0 && data[1] === 64)
+  assert.deepEqual(changes.map(({ data }) => data[2]), [127, 0])
+  assert.ok(Math.abs(changes[0].at - 1100) < 11)
+  assert.equal(changes[1].at, s.time)
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('a muted track, a new song or a reconnected output cannot inherit a live key', async () => {
+  for (const action of ['mute', 'song', 'reconnect']) {
+    const s = await studio([row()]).open()
+    s.out.play(1, 48, 1, true)
+    s.out.pedal(1, true)
+    if (action === 'song') s.out.close()
+    if (action === 'mute') {
+      s.song.tracks[0].heard = false
+      s.out.changed()
+      s.run(30)
+    }
+    if (action === 'reconnect') {
+      s.midi.outputs.clear()
+      s.midi.dispatchEvent(new Event('statechange'))
+      s.midi.outputs.set('0', s.ports[0])
+      s.midi.dispatchEvent(new Event('statechange'))
+    }
+    assert.deepEqual(s.hanging(), [], action)
+    assert.equal(s.ports[0].got.findLast(({ data }) => data[1] === 64).data[2], 0)
+  }
+})
+
+test('a scheduled clip end and an earlier hand release cannot defer to each other', async () => {
+  const s = await studio([row({ notes: [0, 0.1, 60, 1] }), row({ track: 2, device: 11 })]).open()
+  s.play(0)
+  s.out.play(2, 60, 1, true)
+  s.run(50)
+  assert.deepEqual(s.notes(), [['on', 60, 1000]])
+  s.out.play(2, 60, 0, false)
+  s.run(100)
+  assert.deepEqual(s.notes(), [['on', 60, 1000], ['off', 60, 1100]])
+  assert.deepEqual(s.hanging(), [])
+})

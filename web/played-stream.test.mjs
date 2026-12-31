@@ -140,6 +140,7 @@ test('the wheels move in straight lines, start where the hand has them and rest 
   // An older companion refuses them.
   const plain = start(undefined)
   plain.turn(1, 1, 1)
+  plain.pedal(1)
   plain.pull(...sides)
   assert.deepEqual(movesOf(), [])
 })
@@ -301,4 +302,24 @@ test('while the song plays, an instrument and the plugins after it follow their 
   const at = 10000 + 2 * BLOCK
   assert.deepEqual(pull(10000), [[[0, 7, at], [127, 7, at + 127]], [], [[0, 8, at], [127, 8, at + 127]]])
   assert.deepEqual(pull(undefined), [[], [], []])
+})
+
+test('a hit inside a block tells its frame, and one that had to wait for an answer comes at once', () => {
+  const r = rig()
+  const frames = ({ data }) => {
+    const view = new DataView(data)
+    return Array.from({ length: view.getUint32(44, true) }, (_, i) => view.getUint32(48 + BLOCK * 8 + i * 16, true))
+  }
+  r.stream.note(60, 1, true)
+  r.stream.note(60, 0, false, 77)
+  r.pull()
+  assert.deepEqual(frames(r.asked[0]), [0, 77])
+  while (r.asked.length < 24) r.pull()
+  r.stream.note(60, 1, true, 50)
+  r.pull()
+  r.answer()
+  r.pull()
+  r.stream.note(60, 0, false, 10)
+  r.pull()
+  assert.deepEqual(frames(r.asked[0]), [0, 10])
 })

@@ -59,7 +59,7 @@ pub fn Model.files_w(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.folds_f
 pub fn Model.heads_w(m: Model) -> f64 { if m.reduced() { 152.0 } else if m.w < WIDE_W { 190.0 } else { HEADS_W } }
 
 /// The height of the status bar.
-pub fn Model.status_h(m: Model) -> f64 { if m.shows_finger_keys() { TOUCH_STATUS_H } else { STATUS_H } }
+pub fn Model.status_h(m: Model) -> f64 { std.f64.max(if m.shows_finger_keys() { TOUCH_STATUS_H } else { STATUS_H }, m.explain_h()) }
 
 priv fn Model.shows_finger_keys(m: Model) -> bool { m.fingers.on && !m.reduced() }
 
@@ -101,11 +101,11 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         // Without clips these name or move the chosen track.
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
-        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
         .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
-        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .LoopSong { .. } => true
+        .Linked { msg: .Duplicate } | .Linked { msg: .Free } | .PaintOut { .. } | .Harmony { .. } | .PartOrder { .. } | .LoopSong { .. } => true
         // These take the clips of the track along.
         .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
         _ => false

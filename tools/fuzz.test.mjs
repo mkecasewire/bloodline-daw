@@ -5,7 +5,7 @@ import { fuzz } from './fuzz.mjs'
 import { damageBytes, damageJson, damageLines, damageXml, Random, randomFlac, randomMidi, randomWave } from './fuzz/damage.mjs'
 import { TARGETS } from './fuzz/targets.mjs'
 
-const CASES = { project: 150, plan: 25, app: 15, engine: 15, sampled: 300, flac: 1000, midi: 2000, wave: 2000, ableton: 60, reaper: 1000, reaper_song: 60, dawproject: 500, score: 1000 }
+const CASES = { project: 150, plan: 25, app: 15, engine: 15, sampled: 300, flac: 1000, midi: 2000, wave: 2000, ableton: 60, reaper: 1000, reaper_song: 60, dawproject: 500, lmms: 1000, score: 1000, tracker: 1000, guitarpro: 500, audacity: 1000 }
 
 test('the readers and exports survive a short attack', async () => {
   for (const name of TARGETS) {
@@ -21,4 +21,9 @@ test('a seed always makes the same cases', () => {
   for (const make of [randomFlac, randomMidi, randomWave, (r) => damageBytes(r, bytes), (r) => damageJson(r, '{"a":[1,2,{"b":"c"}]}'), (r) => damageXml(r, '<a><b Value="1" /></a>'), (r) => damageLines(r, '<A\nB 1 2\n>')]) {
     for (let seed = 0; seed < 50; seed++) assert.deepEqual(make(new Random(seed)), make(new Random(seed)))
   }
+})
+
+test('damage that cuts the mark of an earlier one still gives a case', () => {
+  const text = '{"a":[1,2,{"b":"c","d":"e"}],"f":"g","h":["i","j"]}'
+  for (const seed of [22347, 41061]) assert.ok(damageJson(new Random(seed), text).length > 0)
 })
