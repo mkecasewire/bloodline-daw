@@ -72,6 +72,24 @@ output stays live. Bloodline names it and freezes the other tracks.
 Bloodline can send the beat to drum machines and other programs as MIDI clock, or follow theirs.
 
 1. Open [Preferences: Sync](app) and click **Turn on**. Allow MIDI if the browser asks.
-2. To send the beat, click each output that should get it. If a device sounds early, raise the number beside it
+2. Choose **MIDI clock**. To send the beat, click each output that should get it. If a device sounds early, raise the number beside it
    with **+**. If it sounds late, lower it with **-**. The number is in milliseconds.
 3. To follow another device, choose it under **Follow input**. **None** stops that.
+
+## Run with other machines
+
+**MIDI timecode** shares the time with film recorders, light desks and multitrack machines. Open [Preferences: Sync](app) and
+click **Turn on**. Only one of the two, clock or timecode, leads at a time.
+
+1. Click **MIDI timecode** and choose the same frames a second as on the other machine. The browser may ask again for permission.
+2. In **Song starts at**, write the time that belongs to the beginning of the song, such as `01:00:00:00`.
+3. Choose the outputs that get the time, or the input to follow.
+
+- **Sending:** machines get the time while the song plays, and the new place when you stop or jump. If you allow only some MIDI
+  messages, they get it only while the song plays.
+- **Following:** the song starts at the right place shortly after the time runs, and waits if the start time has not come yet. The rate
+  comes from the other machine. If the song drifts by more than half a frame, it is put right, which you may hear as a tiny skip.
+- If frames are missing for a second, the song goes on. After that it stops, and a line says why. Turn the loop off while you follow.
+- With **Ruler: Time** in the command search (**Ctrl+K**), the ruler shows timecode instead of minutes and seconds.
+
+The time counts seconds, so changes of tempo do not matter to it. Try it with your machine before you rely on it.

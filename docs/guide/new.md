@@ -184,6 +184,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Sing and record
 
+- **Get to your takes sooner.** After a recording round the loop, **Show takes** is in the Recording panel, and the
+  next part can begin right where the last one ends. See [Recording](recording.md).
 - **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden**
   in the panel for takes work on all of them, as one step to undo. See [Recording](recording.md).
 - **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no
@@ -399,6 +401,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Set the tempo and work with video
 
+- **Run with film recorders, light desks and multitrack machines.** Send MIDI timecode or follow it, at 24, 25, 29.97
+  or 30 frames, with your own start time. [Preferences: Sync](app) See [Synths and drum machines on your
+  desk](hardware.md).
 - **Meet one cut after another.** Go from cut to cut in a video with **Alt+Shift+.** and press **Fit tempo** for each
   stretch. See [Files and formats](files.md).
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums,
@@ -429,6 +434,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Clean up and correct recordings
 
+- **Put the hits of a whole kit on the grid from its menu.** Open the menu of the group or of one of its tracks and
+  choose **Tracks together › Put hits on the grid**. See [The arrangement](arrangement.md).
 - **Edit a conversation without losing step.** **Cut out pauses…** takes several voices at once, and **Shift+Delete**
   takes an answer out of every track. See [Change and repair recordings](repair.md).
 - **Repair a click by drawing the wave.** See single samples as dots, draw them anew with the **Pencil**, or select up
@@ -778,6 +785,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Send single tracks as MP3 or FLAC.** Every track on its own now comes in all formats of the whole mix. [Export
+  song or tracks as WAV…](app) See [Export](export.md).
 - **Keep who wrote, played and sang.** Fill in names, shares, codes and samples, and copy, print or save a credit
   sheet. Names stay out of shared copies and pages unless you tick them. [Credits: who wrote, played and sang…](app)
   See [Export](export.md).

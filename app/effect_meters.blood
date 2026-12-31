@@ -167,7 +167,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
             if bar {
                 block(mut v, 66.0, 10.0, 64.0, 12.0, rgb(RULE))
                 block(mut v, 67.0, 11.0, 62.0, 10.0, rgb(TROUGH))
-                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
+                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(LINK))
                 if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
             if needle > 0.0 {
