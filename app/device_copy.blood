@@ -1,12 +1,20 @@
-/// Effects on their way to another place: selected together, copied, pasted, dragged onto a track. And A and B of a device.
+/// Effects, instruments and the whole sound of a track on their way to another place: copied, pasted, dragged onto a track or
+/// into another song. And A and B of a device.
 namespace app;
 
 /// What this file keeps between two clicks.
 pub struct EffectDesk {
     /// Effects chosen together, with the open one among them; read them through `chosen_effects`.
     pub picked: Vec<u32> = []
-    /// The copied effects. Either these or `Model.clipboard`, so that there is one thing to paste.
+    /// The copied devices. Either these or `Model.clipboard`, so that there is one thing to paste.
     pub held: Vec<session.EffectCopy> = []
+    /// They are the whole sound of a track, which takes the place of another one.
+    pub whole: bool = false
+    /// Their recordings, and whether those belong to a song that was open before.
+    pub audio: Vec<SoundAudio> = []
+    pub abroad: bool = false
+    /// Where they go once the host has brought their recordings into this song.
+    pub goal: Option<DeskGoal> = .None
     /// The track that a dragged effect would go to, 0 for the main track, and whether as a copy.
     pub over: Option<u32> = .None
     /// The place in the list of a strip that it would take, and how far that lies below the top of the list.
@@ -14,12 +22,24 @@ pub struct EffectDesk {
     pub copying: bool = false
 }
 
+/// The tracks to paste onto, and whether only the settings.
+pub struct DeskGoal { pub tracks: Vec<u32>, pub bare: bool }
+
+/// What is taken from a track.
+@derive(Copy, Eq)
+pub enum Taken { Instrument, Sound }
+
 /// What keys, menus and buttons ask for.
 @derive(Copy, Eq)
 pub enum ChainMsg {
     Copy { cut: bool }
-    Paste
+    Paste { bare: bool }
     Duplicate
+    /// Copies the instrument or the whole sound of a track, or makes a new track with it.
+    Take { track: u32, what: Taken, cut: bool }
+    Twice { track: u32, what: Taken }
+    /// Pastes onto a track and those selected with it.
+    Put { track: u32, bare: bool }
     /// Opens the menu of the selected row.
     Menu
     /// Lets A or B be heard.
@@ -59,26 +79,143 @@ priv fn copied(n: u64) -> str { if n == 1 { "1 effect" } else { "$n effects" } }
 priv fn show_placed(mut m: Model, placed: session.Placed) {
     m.pick_device(placed.ids[0])
     m.desk.picked = placed.ids.clone()
-    if placed.cut_off > 0 {
-        m.notice = "${copied(placed.cut_off)} no longer ${if placed.cut_off == 1 { "follows" } else { "follow" }} another track here, because its sound would go round in a circle."
-    }
+    if placed.cut_off > 0 { m.notice = lets_go_text(placed.cut_off) }
 }
 
-// Why effects cannot go to a track. A frozen track says so itself.
-priv fn no_place(m: Model, track: u32, notes: bool) -> str {
-    if notes && !(m.song.track(track) is .Some(t) && t.kind == session.TRACK) { return "Effects on notes work only on audio and instrument tracks." }
+priv fn lets_go_text(n: u64) -> str { "${if n == 1 { "1 device" } else { "$n devices" }} no longer ${if n == 1 { "follows" } else { "follow" }} another track here, because its sound would go round in a circle." }
+
+// What the copied devices are called.
+priv fn held_text(m: Model) -> str {
+    if m.desk.whole { "the sound of a track" } else if m.desk.held.view_of().any({ x => x.is_instrument() }) { "the instrument" } else { copied(m.desk.held.len()) }
+}
+
+// Why devices cannot go to a track. A frozen track says so itself.
+priv fn no_place(m: Model, track: u32, all: [session.EffectCopy]) -> str {
+    let ordinary = m.song.track(track) is .Some(t) && t.kind == session.TRACK
+    if !ordinary && all.any({ x => x.is_instrument() }) { return "Only audio and instrument tracks can play an instrument." }
+    if all.any({ x => x.is_on_notes() }) && !(m.song.track(track) is .Some(t) && t.kind == session.TRACK) { return "Effects on notes work only on audio and instrument tracks." }
     "No room here. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}."
 }
 
-/// Pastes the copied effects after the selected one of the open chain.
-priv fn Model.paste_chain(mut m: Model) {
+// The copied devices take the place of whatever was copied before.
+priv fn Model.hold_devices(mut m: Model, move held: Vec<session.EffectCopy>, whole: bool) {
+    m.desk.audio = []
+    for x in held { for id in x.recordings() {
+        if m.desk.audio.find_index({ a => a.id == id }).is_some() { continue }
+        if m.song.sample(id) is .Some(s) { m.desk.audio.push(SoundAudio { id, name: s.name.clone(), channels: s.channels, frames: s.frames, rate: s.rate, bpm: s.bpm }) }
+    } }
+    m.desk.held = move held
+    m.desk.whole = whole
+    m.desk.abroad = false
+    m.desk.goal = .None
+    m.clipboard = .None
+    m.launch.copied = .Nothing
+}
+
+/// The desk once another song is open: the copies stay, and wait for their recordings.
+pub fn EffectDesk.in_other_song(x: EffectDesk) -> EffectDesk {
+    EffectDesk { held: [y.for_other_song() for y in x.held], whole: x.whole, audio: x.audio.clone(), abroad: !x.held.is_empty() }
+}
+
+/// Copies the sound of the selected track, or the open instrument. False if there is neither.
+pub fn Model.copy_track_sound(mut m: Model) -> bool {
+    let chosen = m.chosen_tracks()
+    if m.track is .Some(id) && !chosen.is_empty() { m.take_from(id, .Sound, false); return true }
+    if m.dock is .Some(d) && d.instrument { m.take_from(d.track, .Instrument, false); return true }
+    false
+}
+
+priv fn Model.taken(m: Model, track: u32, what: Taken) -> Vec<session.EffectCopy> {
+    if what is .Sound { m.song.copy_sound(track) } else { m.song.copy_instrument(track) }
+}
+
+priv fn nothing_taken(what: Taken) -> str { if what is .Sound { "This track has no instrument and no effects." } else { "This track has no instrument." } }
+
+priv fn Model.take_from(mut m: Model, track: u32, what: Taken, cut: bool) {
+    let held = m.taken(track, what)
+    if held.is_empty() { m.notice = nothing_taken(what); return }
+    if cut {
+        let ids: Vec<u32> = if what is .Sound { [x.id for x in m.chain(track)] } else { [] }
+        if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { ids.push(d.id) }
+        if !m.remove_effects(ids) { return }
+    }
+    m.hold_devices(move held, what is .Sound)
+    let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "Main" }
+    m.notice = "${if cut { "Cut" } else { "Copied" }} the ${if what is .Sound { "sound" } else { "instrument" }} of $name."
+}
+
+// Makes a track with the same instrument or sound below the first one.
+priv fn Model.take_twice(mut m: Model, track: u32, what: Taken) {
+    let all = m.taken(track, what)
+    if all.is_empty() { m.notice = nothing_taken(what); return }
+    let .Some(made) = m.song.add_track_like(track, all) else { m.notice = "No room for another track like this one."; return }
+    choose_track(mut m, made)
+    if m.dock is .Some(d) { m.dock = .Some(Dock { track: made, instrument: d.instrument }) }
+}
+
+// Pastes the copied devices onto tracks as one undo step, or onto none. In the open chain they go after the selected effect.
+// False if nothing was pasted, or not yet.
+priv fn Model.paste_onto(mut m: Model, tracks: Vec<u32>, bare: bool) -> bool {
+    if m.desk.abroad && !m.desk.audio.is_empty() {
+        m.desk.goal = .Some(DeskGoal { tracks: tracks.clone(), bare })
+        m.ask(STORE_SOUNDS, -1.0)
+        return false
+    }
+    let all = if bare { [x.bare() for x in m.desk.held] } else { m.desk.held.clone() }
+    let shown = Option<session.Placed>.None
+    let (cut_off, left_out): (u64, u64) = (0, 0)
+    m.song.begin()
+    for track in tracks {
+        let at = if m.dock is .Some(d) && d.track == track && !d.instrument { after_chosen(m, track) } else { session.MAX_EFFECTS }
+        let placed = if m.desk.whole { m.song.paste_sound(all, track) } else { m.song.paste_effects(all, track, at) }
+        if placed.ids.is_empty() {
+            m.song.cancel()
+            m.notice = no_place(m, track, all)
+            return false
+        }
+        if m.song.track(track) is .Some(t) && t.instrument is .Some(d) && placed.ids.contains(d.id) && unnamed(t.name) { name_after(mut m, track, device_name(d)) }
+        cut_off += placed.cut_off
+        left_out += placed.left_out
+        if m.dock is .Some(d) && d.track == track { shown = .Some(move placed) }
+    }
+    m.song.commit()
+    let name = if m.song.track(tracks[0]) is .Some(t) { t.name.clone() } else { "Main" }
+    if tracks.len() > 1 { m.notice = "Pasted ${held_text(m)} onto ${tracks.len()} tracks." } else if shown.is_none() { m.notice = "Pasted ${held_text(m)} onto $name." }
+    if shown is .Some(placed) && m.dock is .Some(d) {
+        // The tab for what came, and the open one if both came.
+        let plays = all.view_of().any({ x => x.is_instrument() })
+        let first = all.find_index({ x => !x.is_instrument() })
+        if plays && (d.instrument || first.is_none()) {
+            m.dock = .Some(Dock { track: d.track, instrument: true })
+            m.check_dock()
+        } else if first is .Some(i) {
+            if d.instrument { m.target_effects(d.track) }
+            m.pick_device(placed.ids[i])
+            m.desk.picked = placed.ids.clone()
+        }
+    }
+    if cut_off > 0 { m.notice = lets_go_text(cut_off) }
+    if left_out > 0 { m.notice = "${if left_out == 1 { "A macro" } else { "$left_out macros" }} stayed behind. A track holds up to ${session.MAX_MACROS}." }
+    true
+}
+
+priv fn Model.paste_devices(mut m: Model, tracks: Vec<u32>, bare: bool) {
     if m.desk.held.is_empty() { m.notice = "Copy or cut an effect first."; return }
-    let .Some(d) = m.dock else { m.notice = "Open the effects of a track to paste ${copied(m.desk.held.len())}."; return }
-    if d.instrument { m.target_effects(d.track) }
-    let at = after_chosen(m, d.track)
-    let placed = m.song.paste_effects(m.desk.held, d.track, at)
-    if placed.ids.is_empty() { m.notice = no_place(m, d.track, m.desk.held.view_of().any({ x => x.is_on_notes() })); return }
-    show_placed(mut m, placed)
+    if tracks.is_empty() { m.notice = "Open the effects of a track to paste ${held_text(m)}."; return }
+    let _ = m.paste_onto(tracks, bare)
+}
+
+/// Pastes the copied devices onto a track of the launcher. False if clips or a cell were copied last.
+pub fn Model.paste_on_track(mut m: Model, track: u32) -> bool {
+    if m.desk.held.is_empty() || track == 0 { return false }
+    let _ = m.paste_onto([track], false)
+    true
+}
+
+// The open chain, with the tracks selected along with it. Without one the selected tracks.
+priv fn Model.paste_goals(m: Model) -> Vec<u32> {
+    let chosen = m.chosen_tracks()
+    if m.dock is .Some(d) && !chosen.contains(d.track) { [d.track] } else { chosen }
 }
 
 priv fn after_chosen(m: Model, track: u32) -> u64 {
@@ -93,24 +230,39 @@ priv fn after_chosen(m: Model, track: u32) -> u64 {
 pub fn Model.on_chain(mut m: Model, msg: ChainMsg, mut cmds: ui.Cmds<Msg>) {
     let ids = m.chosen_effects()
     let id = if m.dock is .Some(d) { d.device } else { 0 }
+    // In the instrument tab they are about the instrument.
+    if m.dock is .Some(d) && d.instrument {
+        match msg {
+            .Copy { cut } => {
+                m.take_from(d.track, .Instrument, cut)
+                focus_devices(m, mut cmds)
+                return
+            }
+            .Duplicate => { m.take_twice(d.track, .Instrument); return }
+            .Menu => { m.menu = .Effect { x: 60.0, y: m.dock_top() + 1.0 + TABS_H }; return }
+            _ => ()
+        }
+    }
     match msg {
+        .Take { track, what, cut } => m.take_from(track, what, cut)
+        .Twice { track, what } => m.take_twice(track, what)
+        .Put { track, bare } => m.paste_devices(m.along(track), bare)
         .Copy { cut } => {
             if ids.is_empty() { m.notice = "Select an effect first."; return }
             let held = m.song.copy_effects(ids)
             if cut && !m.remove_effects(ids) { return }
-            m.desk.held = move held
-            m.clipboard = .None
+            m.hold_devices(move held, false)
             if cut { focus_row(m, mut cmds) } else { m.notice = "Copied ${copied(ids.len())}." }
         }
-        .Paste => {
-            m.paste_chain()
-            focus_row(m, mut cmds)
+        .Paste { bare } => {
+            m.paste_devices(m.paste_goals(), bare)
+            focus_devices(m, mut cmds)
         }
         .Duplicate => {
             let .Some(d) = m.dock else { return }
             if ids.is_empty() { return }
             let placed = m.song.paste_effects(m.song.copy_effects(ids), d.track, after_chosen(m, d.track))
-            if placed.ids.is_empty() { m.notice = no_place(m, d.track, false) } else { show_placed(mut m, placed) }
+            if placed.ids.is_empty() { m.notice = no_place(m, d.track, []) } else { show_placed(mut m, placed) }
             focus_row(m, mut cmds)
         }
         .Menu => if m.dock is .Some(d) && d.device != 0 {
@@ -154,11 +306,21 @@ priv fn Model.reset_device(mut m: Model, id: u32) {
     m.song.commit()
 }
 
+priv fn handle_id() -> ui.Id { ui.Id.root().child("root").child("page").child("effects").child("parts").child("chain").child("name").child("press") }
+
+// Keeps the keyboard's focus on what was cut or pasted.
+priv fn focus_devices(m: Model, mut cmds: ui.Cmds<Msg>) {
+    if m.dock is .Some(d) && d.instrument {
+        cmds.focus(handle_id())
+    } else { focus_row(m, mut cmds) }
+}
+
 // Dragging
 
 // The track under the pointer, 0 for the main track. Not inside the effects panel.
 priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
-    if m.launch.open || y >= m.dock_top() { return .None }
+    if y >= m.dock_top() { return .None }
+    if m.launch.open { return m.grid_track_at(x, y) }
     if m.mixer {
         if y < RULER_Y { return .None }
         return m.strip_at(x)
@@ -181,6 +343,10 @@ pub fn Model.drag_to_track(mut m: Model, t: Touch) -> bool {
 pub fn Model.drop_effects(mut m: Model, id: u32, copy: bool) {
     let .Some(d) = m.dock else { return }
     let over = std.mem.replace(mut m.desk.over, .None)
+    if d.instrument {
+        if over is .Some(track) && track != d.track { m.drop_instrument(d, track, copy) }
+        return
+    }
     let ids = m.chosen_effects()
     if !ids.contains(id) { ids = [id] }
     m.dock = .Some(Dock { gap: .None, ..d })
@@ -202,12 +368,23 @@ pub fn Model.drop_strip_effect(mut m: Model, from: u32, id: u32, copy: bool) {
 
 /// Moves or copies effects to a place of a chain as one undo step, and gives their ids there. An open panel goes along.
 pub fn Model.put_effects(mut m: Model, ids: [u32], from: u32, track: u32, at: u64, copy: bool) -> Vec<u32> {
-    let notes = m.song.copy_effects(ids).view_of().any({ x => x.is_on_notes() })
-    let placed = if copy { m.song.paste_effects(m.song.copy_effects(ids), track, at) } else { m.song.move_effects(ids, track, at) }
-    if placed.ids.is_empty() { m.notice = no_place(m, track, notes); return [] }
+    let held = m.song.copy_effects(ids)
+    let placed = if copy { m.song.paste_effects(held, track, at) } else { m.song.move_effects(ids, track, at) }
+    if placed.ids.is_empty() { m.notice = no_place(m, track, held); return [] }
     if m.dock is .Some(d) && d.track != track && (d.track == from || copy) { m.target_effects(track) }
     show_placed(mut m, placed)
     placed.ids
+}
+
+// Moves the open instrument to another track, or copies it. Call it within a gesture.
+priv fn Model.drop_instrument(mut m: Model, d: Dock, track: u32, copy: bool) {
+    let held = m.song.copy_instrument(d.track)
+    let placed = m.song.paste_effects(held, track, 0)
+    if placed.ids.is_empty() { m.notice = no_place(m, track, held); return }
+    if !copy && !m.song.remove_device(d.device) { m.song.restart(); return }
+    m.dock = .Some(Dock { track, instrument: true })
+    m.check_dock()
+    if placed.cut_off > 0 { m.notice = lets_go_text(placed.cut_off) }
 }
 
 /// Marks the track that a dragged effect would go to.
@@ -216,7 +393,10 @@ pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
     let .Some(track) = m.desk.over else { return }
     let row = m.song.project().tracks.find_index({ t => t.id == track }) ?? 0
     let end = m.lanes_y() + m.lanes_h()
-    let (x, y, w, bottom) = if m.mixer {
+    let (x, y, w, bottom) = if m.launch.open {
+        let .Some(left) = m.grid_track_x(track) else { return }
+        (left, BAR_H, GRID_TRACK, BAR_H + m.launcher_h())
+    } else if m.mixer {
         if track == 0 { (m.w - MAIN_W, RULER_Y, MAIN_W, m.desk_end()) } else { (m.strip_x(row), RULER_Y, m.strip_w(row), m.desk_end()) }
     } else if track == 0 { (m.timeline_x(), end, m.w - m.timeline_x(), end + MAIN_H) } else {
         let top = m.lanes_y() + m.row_y(row)
@@ -226,8 +406,9 @@ pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
     block(mut v, x, y, w, bottom - y, rgb(ON).with_alpha(0.25))
     block(mut v, x, y, w, 2.0, rgb(SIGNAL))
     if m.desk.place is .Some(p) { block(mut v, x + 4.0, m.list_top() + p.1 - 1.0, w - 9.0, 2.0, rgb(SIGNAL)) }
-    let text = if m.desk.copying { "Copy the effect here" } else { "Move the effect here" }
-    write(mut v, if w < 100.0 { text.replace(" the effect here", "") } else { text }, x + 6.0, y + 4.0, w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    let what = if m.drag is .Some(d) && d.grab is .Device { .. } && m.dock is .Some(k) && k.instrument { "instrument" } else { "effect" }
+    let verb = if m.desk.copying { "Copy" } else { "Move" }
+    write(mut v, if w < 100.0 { verb } else { "$verb the $what here" }, x + 6.0, y + 4.0, w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
 }
 
 // Drawing
@@ -237,20 +418,33 @@ pub fn effect_keys(mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
     v.on_key(.Char { ch: 'c' }, ctrl, Msg.Chain { msg: .Copy { cut: false } })
     v.on_key(.Char { ch: 'x' }, ctrl, Msg.Chain { msg: .Copy { cut: true } })
-    v.on_key(.Char { ch: 'v' }, ctrl, Msg.Chain { msg: .Paste })
+    v.on_key(.Char { ch: 'v' }, ctrl, Msg.Chain { msg: .Paste { bare: false } })
     v.on_key(.Char { ch: 'd' }, ctrl, Msg.Chain { msg: .Duplicate })
     v.on_key(.F { n: 10 }, ui.Mods { shift: true }, Msg.Chain { msg: .Menu })
     v.on_key(.Char { ch: 63285 }, ui.Mods {}, Msg.Chain { msg: .Menu })
 }
 
-/// The menu of a row of the chain.
+/// Makes the name of the track in the instrument tab a handle: for the keys and the menu, and to drag the instrument to a track.
+pub fn instrument_handle(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let clear = invisible(mut v)
+    v.button_box("press", "Copy, paste or move the instrument", .Fill, .Fill, clear, Msg.Chain { msg: .Menu })
+    effect_keys(mut v)
+    if id != 0 { v.on_input(|move e| { pointer(m, e, .Device { id }) }) }
+}
+
+/// The menu of a row of the chain, or of the instrument.
 pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let w: f64 = 170.0
     let held = !m.desk.held.is_empty()
-    panel(mut v, m, x, y, w, if held { 6.0 } else { 5.0 } * ITEM_H) { mut v =>
+    let .Some(d) = m.dock else { return }
+    panel(mut v, m, x, y, w, if held { 8.0 } else { 6.0 } * ITEM_H) { mut v =>
         shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Chain { msg: .Copy { cut: true } })
         shortcut_item(mut v, "Copy", "Ctrl+C", w, Msg.Chain { msg: .Copy { cut: false } })
-        if held { shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Chain { msg: .Paste }) }
+        if held {
+            shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Chain { msg: .Paste { bare: false } })
+            item(mut v, "bare", "Paste settings only", w, false, Msg.Chain { msg: .Paste { bare: true } })
+        }
+        item(mut v, "sound", "Copy all of the track", w, false, Msg.Chain { msg: .Take { track: d.track, what: .Sound, cut: false } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Chain { msg: .Duplicate })
         item(mut v, "reset", "Reset settings", w, false, Msg.Chain { msg: .Reset })
         shortcut_item(mut v, "Remove", "Delete", w, Msg.Device { msg: .Remove })
@@ -272,4 +466,53 @@ pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
         if has_b { button(mut v, "match", if b { "Copy B to A" } else { "Copy A to B" }, .Plain, 82.0, 21.0, false, Msg.Chain { msg: .Match }) }
         button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset })
     }
+}
+
+// The host's side
+
+@derive(std.Json)
+priv struct CopiedAudio { abroad: bool, samples: Vec<SoundAudio> }
+
+/// Writes the recordings of the copied devices as JSON if `out` is long enough, and whether they belong to a song that was open
+/// before; returns the bytes it needs.
+@export("app_copied")
+pub fn app_copied(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(std.json.encode(CopiedAudio { abroad: s.model.desk.abroad, samples: s.model.desk.audio.clone() }), mut out[0..len])
+}
+
+/// Pastes what waits for its recordings, now that they are in the song. `pairs` are ids of a recording as `app_copied` has it
+/// and in the song. False if that is no longer wanted or does not fit.
+@export("app_copied_place")
+pub fn app_copied_place(handle: u64, pairs: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() { return false }
+    let done = s.model.place_copied([(pairs[i * 2], pairs[i * 2 + 1]) for i in 0..pairs.len() / 2])
+    s.model.stale = true
+    done
+}
+
+pub fn Model.place_copied(mut m: Model, pairs: [(u32, u32)]) -> bool {
+    let .Some(goal) = std.mem.replace(mut m.desk.goal, .None) else { return false }
+    let known = [p for p in pairs if m.song.sample(p.1) is .Some(s) && s.complete()]
+    let lost = m.desk.audio.len() > known.len()
+    let (held, audio) = (m.desk.held.clone(), m.desk.audio.clone())
+    m.desk.held = [x.with_recordings(known) for x in m.desk.held]
+    m.desk.audio = [SoundAudio { id: known[known.find_index({ p => p.0 == a.id }) ?? 0].1, ..a.clone() } for a in m.desk.audio if known.view_of().any({ p => p.0 == a.id })]
+    m.desk.abroad = false
+    m.notice = ""
+    if !m.paste_onto(goal.tracks, goal.bare) {
+        // The host takes the recordings out again.
+        m.desk.held = held
+        m.desk.audio = audio
+        m.desk.abroad = true
+        return false
+    }
+    if lost { m.notice = "A recording is missing, so a part of the sound is silent." }
+    m.prune()
+    m.list_files()
+    true
 }

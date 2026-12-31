@@ -7,6 +7,7 @@ const HEAD = 48
 const NOTE = 16
 const MOVE = 16
 /** The numbers of the wheels among the settings of a plugin. See docs/design/companion.md. */
+export const PEDAL = 2 ** 31 + 64
 export const MODULATION = 2 ** 31 + 1
 export const BEND = 2 ** 31 + 129
 export const PRESSURE = 2 ** 31 + 128
@@ -87,8 +88,8 @@ export class PlayedStream {
     this.notes = held.map((key) => ({ at: 0, key, velocity: 0 }))
     this.held = new Set()
     // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
-    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
-    this.known = new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
+    this.known = new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0], [PEDAL, 0]])
+    this.wheels = wheels && new Map(this.known)
     for (const setting of wheels ?? []) this.known.delete(setting)
     this.answers = new Map()
     this.resting = this.tail = this.stalled = 0
@@ -117,14 +118,20 @@ export class PlayedStream {
     this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation))).set(PRESSURE, Math.min(1, Math.max(0, pressure)))
   }
 
+  /** The pedal changes on the same frame as the keys, without a ramp. */
+  pedal(value) {
+    this.wheels?.set(PEDAL, Math.max(0, Math.min(1, value)))
+  }
+
   /** The wheels that have moved, each in a straight line through the block. */
   moves(frames) {
     const list = []
     for (const [setting, value] of this.wheels ?? []) {
       const old = this.known.get(setting)
       if (old === value) continue
-      if (old !== undefined && frames > 1) list.push({ at: 0, setting, value: old })
-      list.push({ at: old === undefined ? 0 : frames - 1, setting, value })
+      const ramp = setting !== PEDAL && old !== undefined && frames > 1
+      if (ramp) list.push({ at: 0, setting, value: old })
+      list.push({ at: ramp ? frames - 1 : 0, setting, value })
       this.known.set(setting, value)
     }
     return list
@@ -234,8 +241,11 @@ export class PlayedStream {
 
   /** Lets go of what is still down, wheels too. */
   end() {
+    // A key let go since the last block still needs its queued release.
+    for (const { key } of this.notes) this.held.add(key)
     this.notes = [...this.held].map((key) => ({ at: 0, key, velocity: 0 }))
     this.turn(0, 0, 0)
+    this.pedal(0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
     this.sides?.close()
     this.port.close()

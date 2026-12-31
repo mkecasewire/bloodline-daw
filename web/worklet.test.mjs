@@ -586,6 +586,29 @@ test('an instrument in the companion is heard through its track until it falls s
   assert.equal(p.render(1)[0][0], 0)
 })
 
+test('Stop releases the pedal and a key lifted between blocks even while the song plays', () => {
+  const p = loaded()
+  const blocks = []
+  const port = {
+    postMessage({ data }) {
+      const view = new DataView(data)
+      const at = 48 + view.getUint32(12, true) * 8
+      const moves = at + 16 * view.getUint32(44, true)
+      blocks.push([view.getUint32(at + 4, true), view.getFloat32(at + 8, true), view.getUint32(moves, true), view.getUint32(moves + 4, true), view.getFloat64(moves + 8, true)])
+    },
+    close() {},
+  }
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.send({ type: 'played', id: 3, track: 1, port, lead: 2, bpm: 120, beatsPerBar: 4, held: [], wheels: [] })
+  p.send({ type: 'pedal', track: 1, value: 0.75 })
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 1, on: true })
+  p.render(1)
+  p.send({ type: 'live', track: 1, pitch: 60, velocity: 0, on: false })
+  p.send({ type: 'stop', seq: 2 })
+  const pedal = 2 ** 31 + 64
+  assert.deepEqual(blocks, [[60, 1, 0, pedal, 0.75], [60, 0, 0, pedal, 0]])
+})
+
 test('while a cell plays the main track goes through its plugins outside, and the song stays in time', () => {
   const LEAD = 4
   const LATE = LEAD * BLOCK

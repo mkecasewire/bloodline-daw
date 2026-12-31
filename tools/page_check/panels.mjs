@@ -57,6 +57,7 @@ export const PANELS = [
   { name: 'launcher cell', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Start and length of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell groove', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Groove of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
+  { name: 'launcher cell start', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: How the cell starts…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   ...[['mixer', 'Mixer or arrangement'], ['launcher', 'Clip launcher or arrangement']].map(([place, command]) =>
     ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
@@ -85,6 +86,7 @@ export const PANELS = [
   panel('earlier versions', 'Earlier versions…'),
   panel('variants', 'Try a variant…'),
   panel('listening page', 'A page to listen…'),
+  panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'Compare' }),
   panel('export', 'Export song or tracks as WAV…'),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('REAPER project', 'Save as REAPER project…'),
@@ -102,9 +104,13 @@ export const PANELS = [
   panel('reference songs', 'Reference songs…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('album', 'Put together an album…'),
   panel('first steps', 'First steps…'),
   ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),
+  panel('keep as a template', 'Keep as a template…'),
+  { name: 'own templates', open: ['Keep as a template…', { click: 'Keep' }, 'New from template…', { click: 'Change Demo song' }], after: [] },
   panel('new instrument', 'New instrument from recordings…'),
+  { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   { name: 'knobs being turned', open: [...turned.slice(0, 2), { run: 'turnBox(20)' }], after: ['Preferences: Controllers', { click: 'Disconnect' }, unplugged] },
@@ -223,6 +229,7 @@ export const LEFT_OUT = {
   'Split notes…': 'the panel of "Stretch notes…" with other settings',
   'Make the ends of notes meet…': 'the panel of "Stretch notes…" with other settings',
   'Join notes of one pitch…': 'the panel of "Stretch notes…" with other settings',
+  'Less room…': 'the panel of "Clean up the clip…"',
   'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 

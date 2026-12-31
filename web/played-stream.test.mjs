@@ -140,6 +140,7 @@ test('the wheels move in straight lines, start where the hand has them and rest 
   // An older companion refuses them.
   const plain = start(undefined)
   plain.turn(1, 1, 1)
+  plain.pedal(1)
   plain.pull(...sides)
   assert.deepEqual(movesOf(), [])
 })

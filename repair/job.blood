@@ -10,6 +10,7 @@ pub enum Kind {
     Clicks
     /// Makes everything outside the sound silent, without moving it. `amount` moves the threshold from -80 to -30 dBFS.
     Pauses
+    Room
     /// Rebuilds clipped peaks and lowers the level if needed.
     Clipped
 }
@@ -19,6 +20,7 @@ priv enum Work {
     Hum(Dehummer)
     Clicks(u64)
     Pauses(Vec<Span>)
+    Room(Room)
     Clipped(Declipper)
     /// There is nothing to repair.
     Nothing
@@ -48,6 +50,7 @@ pub fn Sample.repair(s: Sample, kind: Kind, amount: f32) -> Job {
             .None => .Nothing
         }
         .Clicks => .Clicks(2)
+        .Room => .Room(room_filter(s.rate))
         .Pauses => {
             let threshold = std.f64.pow(10.0, (-80.0 + 50.0 * mix.to_f64()) / 20.0).to_f32()
             .Pauses(s.sound(threshold: threshold, gap: s.rate / 5, padding: s.rate / 20))
@@ -83,6 +86,10 @@ pub fn Job.step(mut j: Job, s: Sample, frames: u64) -> bool {
             j.work = .Hum(move d)
         }
         .Clicks(from) => j.work = .Clicks(run_clicks(mut j.out, from, stop, j.mix))
+        .Room(r) => {
+            run_room(mut r, mut j.out, stop, j.mix)
+            j.work = .Room(move r)
+        }
         .Pauses(sound) => {
             silence(mut j.out.left, j.at, stop, sound, s.rate / 100)
             if !s.right.is_empty() { silence(mut j.out.right, j.at, stop, sound, s.rate / 100) }

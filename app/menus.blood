@@ -178,6 +178,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
+        .OwnTemplate { view } => draw_own_view(mut v, m, view)
         .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }

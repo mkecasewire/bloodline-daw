@@ -143,7 +143,7 @@ Choose **Export MIDI** in the group for what you want to keep.
 
 | Open this menu | What you get |
 | --- | --- |
-| Project name › **Finish and share** | **Bloodline song.mid** with the song's note parts |
+| Project name › **Save and send** | **Bloodline song.mid** with the song's note parts |
 | Arrow by a track with notes › **Export** | **Bloodline track.mid** with one track at its place in the song |
 | Right-click selected note clips › **Notes** | **Bloodline clips.mid** with the selection starting at the beginning of the file |
 
@@ -165,7 +165,7 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 ## Save as a REAPER project
 
-1. Open the project menu and choose **Finish and share › REAPER project…**, or search the commands for **Save as REAPER project…**.
+1. Open the project menu and choose **Save and send › REAPER project…**, or search the commands for **Save as REAPER project…**.
 2. Choose what to save as audio too, then click **Save**.
 3. Unpack the ZIP and open the `.rpp` file. Keep the folder `Media` beside it: the recordings are in there.
 

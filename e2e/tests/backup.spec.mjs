@@ -70,6 +70,44 @@ async function visitor(browser, profile) {
       await press('Back up all songs…')
       await page.locator('#backup').waitFor()
     },
+    async songList() {
+      await press('Project menu')
+      await press('Project')
+      await page.waitForTimeout(150)
+      await press('Songs…')
+      await page.locator('button[aria-label="New project"]').first().waitFor({ state: 'attached' })
+    },
+    async versionList() {
+      await press('Project menu')
+      await press('Project')
+      await page.waitForTimeout(150)
+      await press('Earlier versions…')
+      await page.locator('button[aria-label="Compare"]').first().waitFor({ state: 'attached' })
+    },
+    /** Every version of every song that has a name or is older than an hour: its name, time, tempo and audio as checksums. */
+    async versions() {
+      await page.goto(`${address}/blank`)
+      return page.evaluate(async () => {
+        const { openStore } = await import('/store.js')
+        const { createFlacStorage } = await import('/flac-storage.js')
+        const { loadEngine } = await import('/audio.js')
+        const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
+        const all = {}
+        for (const { id, name } of await store.songs()) {
+          for (const { name: called, time, json, links } of await store.versionsOf(id)) {
+            if (!called && Date.now() - time < 3600_000) continue
+            const samples = await store.audio(links.values())
+            const audio = []
+            for (const [sample, key] of links) {
+              const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', samples.get(key).channels[0]))
+              audio.push([sample, sum.slice(0, 8).join('.')])
+            }
+            ;(all[name] ??= []).push({ called, time, bpm: JSON.parse(new TextDecoder().decode(json)).project.bpm, audio })
+          }
+        }
+        return all
+      })
+    },
     /** Every song: its name, project and audio as checksums. */
     async songs() {
       await page.goto(`${address}/blank`)
@@ -184,6 +222,160 @@ test('20 songs come back in an empty browser, equal by checksum', async ({ brows
   await expect(to.page.locator('#backup [data-status]')).toContainText('Brought back 1 of 1 songs')
   expect((await to.songs()).filter(({ audio }) => audio.length)).toEqual(before)
   await Promise.all([from.context.close(), to.context.close()])
+})
+
+/** Gives the open song two versions of 40 days ago with other tempos, one of them with other audio under the same id. */
+async function addVersions(user) {
+  await user.page.goto(`${address}/blank`)
+  await user.page.evaluate(async () => {
+    const { openStore } = await import('/store.js')
+    const { createFlacStorage } = await import('/flac-storage.js')
+    const { loadEngine } = await import('/audio.js')
+    const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
+    const { json, samples } = await store.wholeSong(store.song())
+    const at = (bpm) => {
+      const saved = JSON.parse(new TextDecoder().decode(json))
+      saved.project.bpm = bpm
+      return new TextEncoder().encode(JSON.stringify(saved))
+    }
+    const [id] = samples.keys()
+    const time = Date.now() - 40 * 86_400_000
+    await store.addVersion({ time, name: '', json: at(90), samples: new Map(), shared: [[id, 0, id]] })
+    for (const { channels } of samples.values()) for (const channel of channels) for (let i = 0; i < channel.length; i += 50) channel[i] = 0.25
+    await store.addVersion({ time: time - 1000, name: '', json: at(70), samples, shared: [] })
+  })
+}
+
+test('versions are named, compared, copied, backed up and brought back, with their sound', async ({ browser }) => {
+  const from = await visitor(browser)
+  await fill(from, 1, 2)
+  await addVersions(from)
+  await from.app()
+  await from.versionList()
+  // The oldest is the last in the list.
+  await from.page.locator('button[aria-label="Name…"]').last().click({ force: true })
+  await from.page.getByRole('textbox', { name: 'Name of the version' }).fill('Slow one')
+  await from.press('Save name')
+  await expect(from.page.locator('button[aria-label="Rename…"]')).toHaveCount(1)
+  await from.page.screenshot({ path: test.info().outputPath('versions.png') })
+  await from.page.locator('button[aria-label="Compare"]').last().click({ force: true })
+  await from.page.locator('button[aria-label="Back to the list"]').waitFor({ state: 'attached' })
+  await from.page.screenshot({ path: test.info().outputPath('compared.png') })
+  await from.press('Close')
+  await from.songList()
+  await from.press('Copy')
+  await expect(from.page.locator('button[aria-label="Open"]')).toHaveCount(1)
+  await from.page.screenshot({ path: test.info().outputPath('songs.png') })
+  const before = await from.versions()
+  const [first, second] = Object.keys(before).sort()
+  expect(second).toBe(`${first} copy`)
+  expect(before[first].map(({ called, bpm }) => [called, bpm])).toEqual([['', 90], ['Slow one', 70]])
+  expect(before[first][0].audio).not.toEqual(before[first][1].audio)
+  expect(before[second]).toEqual(before[first])
+
+  await from.app()
+  await from.panel()
+  const tick = from.page.getByRole('checkbox', { name: 'Earlier versions of the songs' })
+  await expect(from.page.locator('#backup')).toContainText('versions, which add')
+  // They have audio of their own here, which is more than a tenth.
+  await expect(tick).not.toBeChecked()
+  await tick.check()
+  await from.page.screenshot({ path: test.info().outputPath('panel.png') })
+  const waiting = from.page.waitForEvent('download')
+  await from.page.getByRole('button', { name: 'Back up', exact: true }).click()
+  const path = test.info().outputPath('all.bloodbackup')
+  await (await waiting).saveAs(path)
+  await expect(from.page.locator('#backup [data-status]')).toContainText('earlier versions are in it')
+
+  const to = await visitor(browser)
+  await to.app()
+  await to.panel()
+  const chooser = to.page.waitForEvent('filechooser')
+  await to.page.getByRole('button', { name: 'Bring songs back…' }).click()
+  await (await chooser).setFiles(path)
+  await expect(to.page.locator('#backup li').first()).toContainText('earlier versions')
+  await to.page.screenshot({ path: test.info().outputPath('choose.png') })
+  await to.page.getByRole('button', { name: 'Bring back', exact: true }).click()
+  await expect(to.page.locator('#backup [data-status]')).toHaveText('Brought back 2 of 2 songs. Find them under Songs… in the project menu.')
+  expect(await to.versions()).toEqual(before)
+
+  // Opened, one of them plays with the audio it had, also after the song that it was copied from is gone.
+  await to.app()
+  await to.songList()
+  await to.page.locator('button[aria-label="Open"]').first().click({ force: true })
+  await expect(to.page.locator('button[aria-label="New project"]')).toHaveCount(0)
+  await to.songList()
+  for (let left = await to.page.locator('button[aria-label="Delete…"]').count(); left; left--) {
+    await to.press('Delete…')
+    await to.press('Delete song')
+    await expect(to.page.locator('button[aria-label="Delete…"]')).toHaveCount(left - 1)
+  }
+  await to.press('Close')
+  await to.versionList()
+  await to.page.locator('button[aria-label="Restore"]').last().click({ force: true })
+  await expect(to.page.locator('button[aria-label="Restore"]')).toHaveCount(0)
+  await to.press('Play (Space)')
+  await expect(to.page.locator('button[aria-label^="Stop"], button[aria-label^="Pause"]').first()).toBeAttached()
+  await to.page.waitForTimeout(500)
+  await to.page.screenshot({ path: test.info().outputPath('restored.png') })
+  const [song] = await to.songs()
+  expect(song.project.project.bpm).toBe(70)
+  expect(song.missing).toBe(0)
+  const [[id, , , sum]] = song.audio
+  const [[sample, short]] = before[first][1].audio
+  expect(id).toBe(sample)
+  expect(sum.slice(0, 16).match(/../g).map((x) => parseInt(x, 16)).join('.')).toBe(short)
+  expect([...from.errors, ...to.errors]).toEqual([])
+  await Promise.all([from.context.close(), to.context.close()])
+})
+
+test('a disk that fills up between the versions keeps the song that was to be replaced', async ({ browser }) => {
+  const user = await visitor(browser)
+  await fill(user, 1, 2)
+  await addVersions(user)
+  await user.app()
+  await user.panel()
+  await expect(user.page.locator('#backup')).toContainText('versions, which add')
+  await user.page.getByRole('checkbox', { name: 'Earlier versions of the songs' }).check()
+  const waiting = user.page.waitForEvent('download')
+  await user.page.getByRole('button', { name: 'Back up', exact: true }).click()
+  const path = test.info().outputPath('all.bloodbackup')
+  await (await waiting).saveAs(path)
+  await expect(user.page.locator('#backup [data-status]')).toContainText('Backed up 1 of 1 songs')
+  const chooser = user.page.waitForEvent('filechooser')
+  await user.page.getByRole('button', { name: 'Bring songs back…' }).click()
+  await (await chooser).setFiles(path)
+  const row = user.page.locator('#backup li')
+  const count = Number((await row.textContent()).match(/(\d+) earlier versions/)[1])
+  await row.getByRole('checkbox').check()
+  await row.getByRole('combobox').selectOption('Replace the one here')
+  // The refusal is simulated, so that it always comes at the last version, after its audio; the rest is real.
+  await user.page.evaluate((at) => {
+    const { put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args)
+      if (this.name === 'versions' && --at === 0) {
+        Object.defineProperty(this.transaction, 'error', { value: new DOMException('full', 'QuotaExceededError') })
+        request.onsuccess = () => this.transaction.abort()
+      }
+      return request
+    }
+  }, count)
+  await user.page.getByRole('button', { name: 'Bring back', exact: true }).click()
+  await user.page.getByRole('button', { name: 'Yes, replace 1 song' }).click()
+  const said = user.page.locator('#backup [data-status]')
+  await expect(said).toContainText('earlier versions: the browser has no storage space left for this site.')
+  await expect(said).toContainText(`only ${count - 1} of its ${count}`)
+  await expect(said).toContainText('is still there')
+  await user.page.screenshot({ path: test.info().outputPath('full.png') })
+  const all = await user.songs()
+  expect(all.length).toBe(2)
+  expect(all[0].audio).toEqual(all[1].audio)
+  expect(all.map(({ missing }) => missing)).toEqual([0, 0])
+  // Both old ones of the song that stays, and of the one that came the newer.
+  expect(Object.values(await user.versions()).flat().map(({ bpm }) => bpm).sort()).toEqual([70, 90, 90])
+  expect(user.errors).toEqual([])
+  await user.context.close()
 })
 
 test('with a save dialog the backup goes straight into the chosen file, and Cancel leaves the old one', async ({ browser, browserName }) => {
