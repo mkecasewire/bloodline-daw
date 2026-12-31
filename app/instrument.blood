@@ -251,6 +251,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
         .Sounds { first } => {
             let .Some(x) = m.song.device(d.device) else { return }
             let dev = x.to_owned()
+            if dev.kind == catalog.NOTE_PATTERN { draw_pattern_starts(mut v, m, dev, y, first); return }
             let selected = m.sound_place(dev)
             let count = m.sound_total(dev)
             let end = std.num.min(first + 10, count)

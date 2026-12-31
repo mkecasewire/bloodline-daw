@@ -300,6 +300,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_mix_view()
     m.hush_finish()
     m.check_template()
+    m.check_starts()
     m.hush_match()
     m.check_tracks()
     m.list_files()
