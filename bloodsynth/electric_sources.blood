@@ -1,0 +1,297 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_electric_sources.blood).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+// The two detuned phases never replace the center. Each source returns mid
+// and side so bass fundamentals can stay fixed even as upper voices separate.
+struct ElectricOsc {
+    // Twice as exact as the rest, so that a long note stays in tune.
+    phase: f64 = 0.0
+    left: f64 = 0.07
+    right: f64 = 0.93
+    half: f64 = 0.0
+    partial: f64 = 0.0
+    ratio: f32 = 1.0
+    random: u64 = 0
+    first: audio.CytomicSvf = audio.CytomicSvf {}
+    second: audio.CytomicSvf = audio.CytomicSvf {}
+}
+
+@derive(Copy)
+struct ElectricMotion {
+    /// Turns in each step, and the pitch in Hz as it would be at 48 kHz, for the limits of the harmonics.
+    d: f32
+    hz: f32
+    // Keeps noise as loud at every rate.
+    hiss: f32
+    drift: f32
+    edge: f32
+    strike: f32
+    color: f32
+    slow: f32
+    fast: f32
+    wave: f32
+    emphasis: f32
+}
+
+@inline
+priv fn electric_saw(p: f32, d: f32) -> f32 {
+    // Positive first sine harmonic, aligned with the round layer.
+    let whole = electric_room(4.0 * d)
+    let steep = if whole > 0.0 { 1.0 - 2.0 * p + audio.poly_blep(p, d) } else { 0.0 }
+    if whole == 1.0 { return steep }
+    // So high that few harmonics fit: add up those, because the ramp would fold back.
+    let few = 0.63662 * (electric_sine(p) + 0.5 * electric_room(2.0 * d) * electric_sine(2.0 * p)
+        + 0.33333 * electric_room(3.0 * d) * electric_sine(3.0 * p))
+    whole * steep + (1.0 - whole) * few
+}
+
+@inline
+priv fn electric_pulse(p: f32, d: f32, width: f32) -> f32 {
+    // Difference of two ramps also removes PWM's variable DC offset.
+    electric_saw(p, d) - electric_saw(audio.wrap01(p - width), d)
+}
+
+@inline
+fn electric_sine(p: f32) -> f32 { audio.fast_sin01(p) }
+
+// 1 for a harmonic with room below half the output rate, falling to 0. `d` is in turns per step.
+@inline
+priv fn electric_room(d: f32) -> f32 { audio.clamp_f32((0.2083 - d) * 16.0, 0.0, 1.0) }
+
+// Approach zero between 14 and 20 kHz. FM index fades earlier, reserving
+// bandwidth for sidebands from the modulation and drive stages.
+@inline
+priv fn electric_band(hz: f32) -> f32 {
+    audio.clamp_f32((20000.0 - hz) / 6000.0, 0.0, 1.0)
+}
+
+// Moves the two resonances of the sounds that have them.
+fn ElectricOsc.shape(mut o: ElectricOsc, kind: ElectricSource, m: ElectricMotion, rate: f32) {
+    let (a, b) = match kind {
+        .Growl => (469.0f32 + 247.0 * m.wave, 1310.0f32 - 386.0 * m.wave)
+        .Vowel => {
+            let shape = 0.83 * m.edge + 0.15 * m.wave
+            (806.0 - 402.0 * shape, 1200.0 + 973.0 * shape)
+        }
+        .Choir => (570.0 + 145.0 * m.wave, 1180.0 + 377.0 * m.slow)
+        .Sea => (730.0 + 345.0 * m.slow, 3500.0 + 900.0 * m.wave)
+        _ => return
+    }
+    o.first.set_params_at_sr(a, 4.3, rate)
+    o.second.set_params_at_sr(b, 6.1, rate)
+}
+
+priv fn ElectricOsc.formants(mut o: ElectricOsc, x: f32) -> f32 {
+    0.53 * o.first.step(.BandPass, x) + 0.31 * o.second.step(.BandPass, x)
+}
+
+@inline
+priv fn electric_turn(p: f64, d: f32) -> f64 {
+    let q = p + d.to_f64()
+    if q >= 1.0 { q - 1.0 } else { q }
+}
+
+fn electric_excite(mut o: ElectricOsc, kind: ElectricSource, m: ElectricMotion) -> (f32, f32) {
+    let p = o.phase.to_f32()
+    let l = o.left.to_f32()
+    let r = o.right.to_f32()
+    let h = o.half.to_f32()
+    let aux = o.partial.to_f32()
+    let d = m.d
+    let dl = d * (1.0 - m.drift * (0.89 + 0.18 * m.slow))
+    let dr = d * (1.0 + m.drift * (1.09 + 0.17 * m.wave))
+    o.phase = electric_turn(o.phase, d)
+    o.left = electric_turn(o.left, dl)
+    o.right = electric_turn(o.right, dr)
+    o.half = electric_turn(o.half, d * 0.5)
+    o.partial = o.partial + (d * o.ratio).to_f64()
+    o.partial -= std.f64.floor(o.partial)
+
+    let root = electric_sine(p)
+    let bright = m.color
+    let bite = m.edge * bright
+    let even = electric_band(m.hz * 2.0)
+    let odd = electric_band(m.hz * 3.0)
+    let fm = electric_band(m.hz * 9.0)
+    let spread = electric_sine(l) - electric_sine(r)
+    let (mid, side) = match kind {
+        .Dune => {
+            let core = 0.77 * root + (0.19 + 0.32 * bite) * even * electric_sine(p * 2.0)
+            let rim = electric_saw(audio.wrap01(l * 2.0), dl * 2.0)
+            (core + 0.16 * rim * even, 0.07 * even * (electric_sine(l * 2.0) - electric_sine(r * 2.0)))
+        }
+        .Acid => {
+            let saw = electric_saw(p, d)
+            (saw * (0.71 + 0.13 * bite) + root * 0.18, 0.024 * (electric_saw(l, dl) - electric_saw(r, dr)))
+        }
+        .Rubber => {
+            // A short envelope on the modulator produces a descending bark.
+            let modulator = electric_sine(2.0 * p + 0.112 * m.strike * electric_sine(3.0 * p))
+            let depth = fm * (0.077 * bright + 0.42 * bite)
+            (0.67 * electric_sine(p + depth * modulator) + 0.38 * root, 0.057 * spread)
+        }
+        .Iron => {
+            let a = electric_saw(audio.wrap01(l * 2.0), dl * 2.0)
+            let b = electric_saw(audio.wrap01(r * 2.0), dr * 2.0)
+            let layer = (0.34 + 0.21 * bright) * even
+            (root * 0.66 + layer * (a + b) + 0.2 * electric_saw(p, d), 0.42 * layer * (a - b))
+        }
+        .Fretless => {
+            let bloom = (1.0 - m.strike) * m.edge * bright
+            let pluck = 0.27 * m.strike * fm * electric_sine(aux)
+            (0.78 * root + even * (0.12 + 0.37 * bloom) * electric_sine(2.0 * p + 0.1 * m.edge)
+                + odd * (0.08 + 0.26 * bloom) * electric_sine(3.0 * p) + pluck, 0.042 * spread)
+        }
+        .Dub => {
+            let hollow = electric_pulse(p, d, 0.5)
+            let lip = odd * electric_sine(p * 3.0) * (0.12 + 0.1 * m.slow)
+            (root * 0.41 + hollow * 0.51 + lip, 0.096 * odd * (electric_sine(l * 3.0) - electric_sine(r * 3.0)))
+        }
+        .Snap => {
+            let wire = 0.29 * electric_band(m.hz * o.ratio) * m.strike * bright * electric_sine(aux)
+            let body = electric_sine(p + 0.17 * fm * bite * electric_sine(3.0 * p))
+            let slap = 0.21 * audio.rng_bipolar(mut o.random) * m.hiss * m.strike * m.strike * bright
+            (body * 0.74 + wire + slap + 0.28 * even * electric_sine(2.0 * p), wire * 0.33 + 0.037 * spread)
+        }
+        .Growl => {
+            let source = electric_saw(l, dl) + electric_saw(r, dr) + electric_saw(p, d)
+            let throat = o.formants(source)
+            (0.66 * root + (0.26 + 0.21 * bright) * throat, 0.117 * (electric_saw(l, dl) - electric_saw(r, dr)))
+        }
+        .Motor => {
+            let main = electric_pulse(p, d, 0.34 + 0.126 * m.wave)
+            let accent = electric_pulse(audio.wrap01(l * 2.0), 2.0 * dl, 0.23 + 0.085 * m.fast)
+            (0.56 * main + 0.32 * accent * even + 0.21 * root, 0.09 * accent * even)
+        }
+        .Drop => {
+            let thump = fm * m.strike * electric_sine(3.0 * p) * bright
+            (root + thump * 0.32 + even * 0.13 * m.edge * electric_sine(2.0 * p), 0.024 * thump)
+        }
+        .Satin => {
+            let silk = root + 0.19 * odd * electric_sine(3.0 * p) + 0.12 * even * electric_sine(2.0 * p)
+            let swell = electric_saw(l, dl) + electric_saw(r, dr)
+            (0.73 * silk + (0.15 + 0.15 * bite) * swell, 0.15 * spread)
+        }
+        .Neon => {
+            let a = electric_saw(l, dl)
+            let b = electric_saw(r, dr)
+            let shimmer = even * electric_saw(audio.wrap01(2.0 * p), 2.0 * d)
+            (0.62 * electric_saw(p, d) + 0.37 * (a + b) + 0.21 * shimmer, 0.25 * (a - b))
+        }
+        .Square => {
+            let reed = electric_pulse(p, d, 0.48 - 0.24 * m.edge + 0.013 * m.wave)
+            (0.83 * reed + 0.11 * root, 0.094 * spread)
+        }
+        .Sync => {
+            // Crossfading adjacent harmonics keeps the reset continuous.
+            let ratio = 2.28 + 0.67 * m.wave + 4.07 * bite
+            let n = ratio.floor()
+            let w = ratio - n
+            let edge = (1.0 - w) * electric_sine(n * p) + w * electric_sine((n + 1.0) * p)
+            (root * (0.79 - 0.38 * fm) + 0.79 * fm * edge, 0.13 * spread)
+        }
+        .Quartz => {
+            let chime = electric_sine(p + fm * (0.06 + 0.21 * bite) * electric_sine(aux))
+            let sparkle = odd * (electric_sine(l * 3.0) - electric_sine(r * 3.0))
+            (0.78 * chime + 0.2 * even * electric_sine(p * 2.0), 0.117 * sparkle + 0.073 * spread)
+        }
+        .Vowel => {
+            let form = o.formants(electric_saw(p, d))
+            (0.56 * root + 0.78 * form, 0.13 * spread)
+        }
+        .Air => {
+            let breath = audio.rng_bipolar(mut o.random) * m.hiss * bright * (0.16 + 0.79 * m.strike)
+            let reed = electric_pulse(p, d, 0.451 + 0.024 * m.slow)
+            (root * 0.47 + reed * 0.416 + breath, 0.082 * spread - 0.6 * breath)
+        }
+        .Fifth => {
+            let fifth = 0.55 * electric_saw(aux, d * 1.5) + 0.14 * electric_sine(aux)
+            (0.76 * electric_saw(p, d) + fifth + 0.14 * root, 0.17 * spread + 0.18 * fifth)
+        }
+        .Tape => {
+            let octave = even * electric_sine(2.0 * p + 0.055 * m.slow)
+            (root * 0.92 + 0.29 * octave * bright + 0.11 * electric_sine(h), 0.086 * spread + 0.044 * octave)
+        }
+        .Laser => {
+            let ray = electric_sine(p + fm * (0.05 + 0.32 * bite) * electric_sine(4.0 * p))
+            (0.67 * ray + 0.41 * electric_saw(p, d), 0.14 * spread)
+        }
+        .Choir => {
+            let group = electric_saw(p, d) + 0.5 * (electric_saw(l, dl) + electric_saw(r, dr))
+            let vowel = o.formants(group)
+            (0.49 * root + 0.45 * vowel, 0.215 * spread + 0.072 * vowel * m.slow)
+        }
+        .Strings => {
+            let a = electric_saw(l, dl) + 0.32 * even * electric_saw(audio.wrap01(l * 2.0), 2.0 * dl)
+            let b = electric_saw(r, dr) + 0.32 * even * electric_saw(audio.wrap01(r * 2.0), 2.0 * dr)
+            let bow = electric_pulse(p, d, 0.34 + 0.081 * m.slow)
+            (0.435 * bow + 0.34 * (a + b), 0.24 * (a - b))
+        }
+        .Garden => {
+            let petals = electric_sine(aux) * electric_band(m.hz * o.ratio) * (0.2 + 0.13 * m.slow) * bright
+            let glint = even * electric_sine(2.0 * p + fm * 0.13 * m.wave * electric_sine(aux))
+            (0.62 * root + 0.31 * glint + petals, 0.2 * spread - 0.37 * petals)
+        }
+        .Shadow => {
+            let sub = electric_sine(h)
+            let shaft = odd * (0.15 + 0.14 * m.wave) * electric_sine(p * 3.0)
+            (0.62 * root + 0.51 * sub + shaft + 0.17 * electric_saw(r, dr), 0.18 * spread + 0.15 * shaft)
+        }
+        .Velvet => {
+            let a = electric_pulse(l, dl, 0.35 + 0.21 * m.wave)
+            let b = electric_pulse(r, dr, 0.45 + 0.14 * m.slow)
+            (0.59 * root + 0.267 * (a + b), 0.189 * (a - b))
+        }
+        .Sea => {
+            let spray = audio.rng_bipolar(mut o.random) * m.hiss * bright * (0.16 + 0.084 * m.wave)
+            let breath = o.formants(spray)
+            let tide = even * (electric_sine(l * 2.0) + electric_sine(r * 2.0))
+            (0.61 * root + breath + 0.16 * tide, 0.21 * spread - 0.65 * breath)
+        }
+        .Brass => {
+            let a = electric_saw(l, dl)
+            let b = electric_saw(r, dr)
+            let horn = electric_saw(p, d) + 0.41 * even * electric_sine(p * 2.0)
+            (0.69 * horn + 0.27 * (a + b), 0.2 * (a - b))
+        }
+        .Orbit => {
+            let core = electric_sine(p + fm * (0.07 + 0.06 * m.wave) * bright * electric_sine(3.0 * p))
+            let upper = even * (electric_sine(l * 2.0) + electric_sine(r * 2.0))
+            (0.71 * core + 0.13 * upper, 0.23 * m.wave * root + 0.16 * spread)
+        }
+        .Halo => {
+            let shroud = electric_band(m.hz * 4.0) * electric_sine(4.0 * p + m.slow * 0.15)
+            let shine = odd * (electric_sine(l * 3.0) + electric_sine(r * 3.0))
+            let layer = 0.16 * shine + (0.16 + 0.11 * m.wave) * shroud
+            (0.61 * root + 0.26 * even * electric_sine(2.0 * p) + layer * bright, 0.2 * spread + 0.36 * layer)
+        }
+        .Haze => {
+            let a = electric_saw(l, dl)
+            let b = electric_pulse(r, dr, 0.44 + 0.072 * m.slow)
+            (0.49 * root + 0.31 * a + 0.26 * b + 0.19 * electric_sine(h), 0.17 * (a - b))
+        }
+    }
+    // In the quiet layer the center takes over from the rougher partials.
+    // Hard strikes favor upper partials already present in each synthesis
+    // model. Add them before the moving filter, drive and decimator.
+    let force = m.emphasis
+    if force < 0.0 {
+        return (mid + force * (mid - 0.68 * root), side * (1.0 + 0.44 * force))
+    }
+    if force > 0.0 {
+        let lift = match kind {
+            .Dub | .Square | .Air | .Vowel | .Choir | .Growl =>
+                odd * electric_sine(p * 3.0)
+            .Fretless | .Snap | .Quartz | .Garden =>
+                electric_band(m.hz * o.ratio) * electric_sine(aux)
+            .Acid | .Neon | .Iron | .Motor | .Brass | .Strings | .Haze =>
+                even * electric_saw(audio.wrap01(p * 2.0), d * 2.0)
+            .Sync | .Rubber | .Orbit | .Laser =>
+                fm * electric_sine(p * 2.0 + 0.154 * electric_sine(3.0 * p))
+            _ => even * electric_sine(p * 2.0)
+        }
+        return (mid + force * lift, side)
+    }
+    (mid, side)
+}

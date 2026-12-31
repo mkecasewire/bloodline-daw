@@ -1,0 +1,257 @@
+/// Adapted from Bloodsynth, https://github.com/LordEmonad/bloodsynth at commit 6c83175 (pkg/cinema/rack_acoustic.blood, _player and _bow).
+/// MIT License, Copyright (c) 2026 The Emonad Foundation. See LICENSE in this folder.
+namespace bloodsynth
+
+/// Whether the sounds of this group can be played.
+const HELD_BUILT: bool = true
+
+// Numbers of the two pairs of waves of a slot, each with its first number again at the end.
+priv const HELD_WAVE: u64 = 2 * (HELD_SIZE + 1)
+// How far vibrato and the start of a note bend it upwards at most.
+priv const HELD_BEND: f64 = 1.09
+// Seconds in which a note swells. The original spreads this over the length of the note.
+priv const HELD_SWELL: f64 = 0.5
+
+/// Bowed strings, winds, brass and voices, sounds 30 to 33 and 40 to 59.
+struct Held {
+    pace: HeldPace
+    voices: Vec<HeldVoice>
+    waves: HeldWaves
+    /// Two pairs of waves for each slot: when the wheel goes up, one without the highest harmonics takes over.
+    tables: Vec<f32>
+    /// The reflections at the sides of each slot.
+    sides: Vec<f32>
+    side: u64
+    /// The strings of each slot.
+    nuts: Vec<f32>
+    bridges: Vec<f32>
+    ring: u64
+}
+
+@derive(Copy)
+priv struct HeldVoice {
+    player: u64 = 0
+    hz: f64 = 0.0
+    color: f64 = 0.0
+    // The pitch wheel as heard, and how high it may go with these waves. 0 before the first frame.
+    ratio: f64 = 0.0
+    reach: f64 = 0.0
+    // Which pair of waves plays, and how much of the other is left.
+    pair: u64 = 0
+    other: f64 = 0.0
+    frames: u64 = 0
+    // The frame in which the key went up, and the one in which a short note ends by itself.
+    up: Option<u64> = .None
+    attack: f64 = 1.0
+    release: f64 = 1.0
+    breath: f64 = 1.0
+    phase: f64 = 0.0
+    seed: u64 = 0
+    vibrato: Turn = Turn {}
+    drift: Turn = Turn {}
+    air: Band = Band {}
+    bore: Band = Band {}
+    bridge: Band = Band {}
+    plate: Band = Band {}
+    edge: Band = Band {}
+    bow: HeldBow = HeldBow {}
+    velocity: f64 = 0.0
+    grit: f64 = 0.0
+    // How hard the note is played, from -1 to 1, and what follows from that.
+    force: f64 = 0.0
+    firm: f64 = 0.0
+    hiss: f64 = 0.0
+    chiff: f64 = 0.0
+    absorb: f64 = 0.0
+    follow: f64 = 0.0
+    low: f64 = 0.0
+    gain: f64 = 0.0
+    vibration: f64 = 0.0
+    pressure: f64 = 0.0
+    // The beginning of a note, which dies away, and what these are multiplied by in each frame.
+    flick: f64 = 1.0
+    decay: f64 = 0.0
+    start: f64 = 1.0
+    settle: f64 = 0.0
+}
+
+/// Reserves everything that `SLOTS` voices need. Nothing after this may allocate.
+fn Held.new(rate: f64) -> Held {
+    let pace = HeldPace.new(rate)
+    let side = 512u64
+    while side.to_f64() < 474.0 * pace.frame { side *= 2 }
+    let ring = held_ring(rate)
+    Held {
+        pace, voices: Vec.filled(SLOTS, HeldVoice {}), waves: HeldWaves.new()
+        tables: Vec.filled(SLOTS * 2 * HELD_WAVE, 0.0f32), sides: Vec.filled(SLOTS * side, 0.0f32), side
+        nuts: Vec.filled(SLOTS * ring, 0.0f32), bridges: Vec.filled(SLOTS * ring, 0.0f32), ring
+    }
+}
+
+/// Starts a voice in a slot from 0 to `SLOTS` - 1, and forgets what was there.
+fn Held.start(mut g: Held, slot: u64, s: Stroke) {
+    let place = held_place(s.sound)
+    let p = HELD_PLAYERS[place]
+    let rate = g.pace.rate
+    let hz = s.hz()
+    let v = s.velocity
+    let pick = s.pick()
+    let accent = if s.accent() { 1.0 } else if s.soft() { -1.0 } else { 0.0 }
+    let damp = if s.short() { 1.0 } else { 0.0 }
+    let force = s.dynamics * (1.8 * v - 1.08)
+    let edge = std.f64.clamp(0.73 * accent + 0.46 * damp + 0.57 * force + 0.125 * pick, -1.0, 1.0)
+    let seed = s.seed
+    let random = audio.rng_bipolar(mut seed).to_f64()
+    let fast = p.source == .Jet || p.source == .Reed
+    // A short note ends by itself.
+    let cap = 0.091 + p.attack * 0.55
+    let most = if s.short() { 0.66 * cap } else { 10.0 }
+    let attack = std.num.min(most, p.attack * (1.45 - 0.51 * v - 0.22 * s.punch) * (1.0 + random * 0.09) * (1.0 - 0.51 * edge) * (1.0 - damp * 0.43))
+    let color = std.f64.clamp(0.38 * s.bright + 0.53 * v + 0.16 * (1.0 - s.warm) + 0.09 * s.grit + 0.18 * force + 0.22 * edge - 0.12 * damp, 0.0, 1.16)
+    let level = match p.source { .Jet => 0.33, .Lip => 0.282, .Bow => 0.302, _ => 0.316 }
+    g.voices[slot] = HeldVoice {
+        player: place, hz, color, seed, attack, velocity: v, grit: s.grit, force, firm: edge
+        up: if s.short() { .Some((cap * rate).to_u64()) } else { .None }
+        release: p.release * (1.41 - 0.89 * s.tight) * (1.0 - damp * 0.78 - 0.11 * accent + 0.045 * pick)
+        breath: std.num.min(0.53, if s.short() { cap * 0.65 } else { 0.53 }) * (1.0 - 0.57 * edge + 0.11 * pick)
+        vibrato: Turn.new(1.82 * random, std.f64.TAU * p.rate * (1.0 + 0.051 * random) / rate)
+        drift: Turn.new(0.4 + random, std.f64.TAU * (1.27 + 0.3 * random) / rate)
+        air: Band.new(p.air_hz * (1.0 + 0.13 * edge + 0.07 * pick), 1.03, rate)
+        bore: Band.new(std.f64.clamp(hz * 2.0, 150.0, 4220.0), 2.23, rate)
+        bridge: Band.new(p.centers[2] * 1.08, 17.0, rate)
+        plate: Band.new(p.centers[1] * 1.03, 12.5, rate)
+        edge: Band.new(std.f64.clamp(hz * 4.0, 730.0, 6750.0) * (1.0 - 0.088 * pick), 3.1, rate)
+        bow: HeldBow.new(p, edge, pick, rate)
+        hiss: p.air * (0.65 + 1.65 * s.grit) * std.f64.sqrt(48000.0 / p.air_hz) * (1.0 + 0.17 * edge - 0.12 * force)
+        chiff: (0.23 + 0.39 * v) * (1.0 + 0.46 * edge + 0.19 * pick)
+        // A light stroke passes less of the high harmonics on.
+        absorb: std.f64.clamp(-0.84 * accent - 0.23 * force, 0.0, 0.92) * (if p.source == .Bow { 1.0 } else if fast { 0.64 } else { 0.37 })
+        follow: 1.0 - std.f64.exp(-std.f64.TAU * std.num.max(2.9 * hz, p.centers[2] * 0.73) / rate)
+        gain: v * level * (1.0 + 0.061 * accent + 0.047 * force + 0.092 * std.num.min(0.0, accent)) * HELD_TRIM[place]
+        decay: fall(attack * 0.48, rate), settle: fall(0.031 + p.attack * 0.71, rate)
+    }
+    for i in slot * g.side..(slot + 1) * g.side { g.sides[i] = 0.0 }
+}
+
+/// The key goes up. A short note may have ended already.
+fn Held.release(mut g: Held, slot: u64) {
+    let now = g.voices[slot].frames
+    g.voices[slot].up = .Some(if g.voices[slot].up is .Some(up) { std.num.min(up, now) } else { now })
+}
+
+// The highest harmonic must stay below 45% of the rate. When the wheel goes further up than these waves allow, the other
+// pair gets fewer harmonics and takes over; when it is far down again, they come back.
+priv fn Held.follow_wheel(mut g: Held, slot: u64, mut v: HeldVoice, ratio: f64) {
+    let first = v.ratio == 0.0
+    if !first && (v.other > 0.0 || (ratio <= v.reach && (ratio * 1.3 > v.reach || v.reach <= 1.13))) { return }
+    // Two semitones of room, so that an ordinary wheel does not come here.
+    v.reach = std.num.max(1.0, ratio) * 1.1225
+    v.pair = 1 - v.pair
+    let at = (2 * slot + v.pair) * HELD_WAVE
+    g.waves.make(HELD_PLAYERS[v.player], v.hz, v.color, 0.45 * g.pace.rate / (HELD_BEND * v.reach), mut g.tables[at..at + HELD_WAVE])
+    if first { v.ratio = ratio } else { v.other = 1.0 }
+}
+
+/// Adds the next 1 to `STEP` frames of a slot, and says whether it still sounds.
+fn Held.render(mut g: Held, slot: u64, ratio: f64, mut left: [f32], mut right: [f32]) -> bool {
+    let v = g.voices[slot]
+    g.follow_wheel(slot, mut v, ratio)
+    let p = HELD_PLAYERS[v.player]
+    let t = g.pace
+    let fast = p.source == .Jet || p.source == .Reed
+    let bowed = p.source == .Bow
+    let now_pair = g.tables[(2 * slot + v.pair) * HELD_WAVE..(2 * slot + v.pair + 1) * HELD_WAVE]
+    let old_pair = g.tables[(2 * slot + 1 - v.pair) * HELD_WAVE..(2 * slot + 2 - v.pair) * HELD_WAVE]
+    let mask = g.side - 1
+    let taps = [(31.0 * t.frame + 0.5).to_u64(), (107.0 * t.frame + 0.5).to_u64(), (363.0 * t.frame + 0.5).to_u64(), (473.0 * t.frame + 0.5).to_u64()]
+    let whiteness = t.white
+    let blend = 1.0 / (0.01 * t.rate)
+    for i in 0..left.len() {
+        let now = v.frames.to_f64() / t.rate
+        let since = if v.up is .Some(up) { if v.frames > up { (v.frames - up).to_f64() / t.rate } else { 0.0 } } else { 0.0 }
+        if since >= v.release { return false }
+        let lift = ease(since / v.release)
+        let bow = ease(now / v.attack)
+        let white = audio.rng_bipolar(mut v.seed).to_f64() * whiteness
+        v.pressure += t.pressure * (white - v.pressure)
+        let pressure = v.pressure
+        v.ratio += t.wheel * (ratio - v.ratio)
+        let pulse = v.vibrato.sin * (1.0 + 0.18 * v.drift.sin) + 0.18 * v.vibrato.cos * v.vibrato.sin
+        let onset = ease((now - 0.4 * v.attack) / (0.19 + 0.38 * v.attack))
+        let cents = pulse * onset * p.vibrato + v.drift.sin * 2.5 + pressure * (75.0 + v.grit * 164.0)
+            + p.scoop * v.flick - (if fast { 17.0 } else { 6.0 }) * lift
+        if bowed {
+            cents += pressure * 103.0 + 4.2 * v.drift.cos + 0.41 * pulse * onset * p.vibrato
+                + (9.0 * v.vibrato.cos * v.drift.sin + 3.0 * v.drift.cos) * onset
+        }
+        let u = v.phase * HELD_SIZE.to_f64()
+        let k = u.to_u64()
+        let mix = u - k.to_f64()
+        let a = now_pair[2 * k].to_f64() + mix * (now_pair[2 * k + 2] - now_pair[2 * k]).to_f64()
+        let z = now_pair[2 * k + 1].to_f64() + mix * (now_pair[2 * k + 3] - now_pair[2 * k + 1]).to_f64()
+        if v.other > 0.0 {
+            a += v.other * (old_pair[2 * k].to_f64() + mix * (old_pair[2 * k + 2] - old_pair[2 * k]).to_f64() - a)
+            z += v.other * (old_pair[2 * k + 1].to_f64() + mix * (old_pair[2 * k + 3] - old_pair[2 * k + 1]).to_f64() - z)
+            v.other = std.num.max(0.0, v.other - blend)
+        }
+        let crest = ease(now / HELD_SWELL) * (1.0 - lift)
+        let shape = match p.source {
+            .Throat => ease(now / v.breath) * (0.93 + 0.12 * v.firm)
+            .Lip => 0.18 + bow * (0.40 + 0.36 * crest) + 0.29 * v.flick + 0.38 * v.firm * v.start
+            .Bow => 0.43 + 0.32 * crest + 0.69 * v.flick + 0.19 * v.vibrato.cos + 2.8 * pressure
+            .Reed => 0.49 + 0.17 * crest + 0.35 * v.flick + 0.29 * v.firm * v.start
+            .Jet => 0.48 + 0.38 * crest + 0.16 * pulse + 0.19 * v.firm * v.start
+        }
+        let tone = a + (z - a) * std.f64.clamp(shape + 0.06 * v.drift.cos + pressure * 1.79 - 0.37 * lift, 0.0, 1.0)
+        let breath = v.air.next(white) + 0.68 * v.bore.next(white)
+        let noise = v.hiss * breath * (0.87 + 0.24 * tone + v.flick * (if fast { 3.1 } else { 1.79 })) * ease(now / (v.attack * 0.34))
+        let swell = 0.78 + 0.19 * crest + pulse * onset * (if fast { 0.067 } else { 0.038 }) + 0.78 * pressure
+        let sound = tone * bow * swell + noise
+        let bend = v.ratio * (1.0 + cents * 0.00057762)
+        if bowed {
+            let pitch = v.hz * bend
+            let speed = (0.151 + 0.084 * crest + 0.022 * v.drift.cos + 0.047 * pressure) * ease(now / (v.attack * 0.61)) * (1.0 - 0.74 * lift)
+                * (1.0 + 0.12 * v.force + 0.22 * v.firm * v.start)
+            let load = std.f64.clamp(v.color + 0.13 * pulse + 0.09 * v.drift.sin + pressure * 2.4, 0.0, 1.0)
+            let ring = slot * g.ring
+            let wire = v.bow.next(t, mut g.nuts[ring..ring + g.ring], mut g.bridges[ring..ring + g.ring], pitch, speed, load, white)
+            v.vibration += t.vibration * (wire * wire - v.vibration)
+            let friction = (1.0 + 0.61 * tone) * white * (0.32 + v.grit + 2.32 * v.flick) * ease(now / (v.attack * 0.18))
+            let top = v.bridge.next(sound + friction)
+            let wood = v.plate.next(sound + friction * 3.0)
+            let body = sound * 0.91 + top * 0.72 + wood * 0.42 + noise * (0.35 + 0.25 * pulse)
+            let resonance = 1.0 - ease((pitch - 900.0) / 1700.0)
+            sound = body * (1.0 - 0.34 * resonance) + resonance * (wire * 1.86 / std.f64.sqrt(1.0 + 5.2 * v.vibration) + noise * 0.61)
+        } else if fast {
+            sound += v.edge.next(white) * v.chiff * ease(now / (v.attack * 0.2)) * (2.8 * v.flick + 0.05 + 0.32 * lift)
+        }
+        if v.absorb > 0.0 {
+            v.low += v.follow * (sound - v.low)
+            sound += v.absorb * (v.low - sound)
+        }
+        // Reflections at the sides, which vanish in mono.
+        let line = slot * g.side
+        let side = g.sides[line + ((v.frames + g.side - taps[0]) & mask)] * 0.067 - g.sides[line + ((v.frames + g.side - taps[1]) & mask)] * 0.052
+            + g.sides[line + ((v.frames + g.side - taps[2]) & mask)] * 0.095 - g.sides[line + ((v.frames + g.side - taps[3]) & mask)] * 0.075
+        g.sides[line + (v.frames & mask)] = sound.to_f32()
+        let gain = v.gain * (1.0 - lift) * (1.0 + 0.22 * v.firm * v.start)
+        if v.up.is_some() { gain *= ease((v.release - since) / 0.019) }
+        left[i] += ((sound + side.to_f64()) * gain).to_f32()
+        right[i] += ((sound - side.to_f64()) * gain).to_f32()
+        v.phase += v.hz / t.rate * bend
+        v.phase -= std.f64.floor(v.phase)
+        v.vibrato.advance()
+        v.drift.advance()
+        if v.flick > 0.00000001 { v.flick *= v.decay }
+        if v.start > 0.00000001 { v.start *= v.settle }
+        v.frames += 1
+    }
+    g.voices[slot] = v
+    true
+}
+
+// Brings each sound to the same peak at its home key.
+priv const HELD_TRIM: [f64; 24] = [
+    0.74, 0.59, 0.61, 0.65, 0.85, 0.95, 0.92, 0.56, 0.75, 0.78, 0.70, 0.71,
+    0.65, 0.66, 0.57, 0.64, 0.64, 0.73, 0.62, 0.60, 0.87, 0.85, 0.63, 0.58,
+]
