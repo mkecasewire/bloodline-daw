@@ -412,6 +412,7 @@ pub enum Msg {
     Tuner
     OpenAlbum
     Mic { action: MicAction }
+    Room { msg: RoomMsg }
     Video
     Picture { action: Picture }
     DrumSteps
@@ -760,6 +761,8 @@ pub struct Model {
     /// What an update added, until it is read or closed.
     pub news: str = ""
     pub explain: Explain = Explain {}
+    /// Whether the room was measured, and is evened out while listening. Belongs to the computer; the host keeps it.
+    pub room: Room = .Unknown
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.

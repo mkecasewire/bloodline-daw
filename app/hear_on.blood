@@ -18,5 +18,6 @@ pub fn draw_speakers(mut v: ui.View<Msg>, m: Model) {
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "For your ears only, never in an export")
             }
         }
+        button(mut v, "room", "Check your room…", .Plain, 120.0, 22.0, false, Msg.Room { msg: .Check })
     }
 }

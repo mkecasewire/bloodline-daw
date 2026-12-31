@@ -246,7 +246,7 @@ export function testSound(rate) {
 }
 
 /** In place, for a power of two. */
-function fourier(re, im) {
+export function fourier(re, im) {
   const size = re.length
   for (let i = 1, j = 0; i < size; i++) {
     let bit = size >> 1
