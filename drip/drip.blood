@@ -18,6 +18,8 @@ pub struct Instrument {
     priv values: [f64; 22]
     // The settings of the chosen sound, before those of the instrument change them.
     priv sound: [f32; 74]
+    // What a mono sound has besides, or nothing.
+    priv mono: Mono = Mono {}
     priv shift: i32 = 0
     // Which note every key has started, or -1.
     priv keys: [i32; 128] = [-1; 128]
@@ -25,6 +27,8 @@ pub struct Instrument {
     priv quiet: u64
     priv rest: u64
     priv level: f32
+    // What makes the chosen sound as loud as the others.
+    priv trim: f32 = 1.0
 }
 
 /// Create an instrument at 8000 to 192000 Hz.
@@ -64,11 +68,18 @@ priv fn Instrument.value(i: Instrument, index: u32) -> f64 { i.values[index.to_u
 // Loads a sound of the library.
 priv fn Instrument.choose(mut i: Instrument, number: i32) {
     let _ = preset(number, mut i.sound)
+    i.mono = Mono {}
+    let _ = sound_mono(number, mut i.mono)
     let deeps = [0.0f32; 384]
     sound_deeps(number, mut deeps)
     for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
+    i.trim = std.f32.exp2(correction(number.to_u32()).0 / 6.0206)
+    if !i.active() { i.level = i.goal() }
     i.shape()
 }
+
+// How loud it plays: the setting with the correction of the sound.
+priv fn Instrument.goal(i: Instrument) -> f32 { i.value(catalog.DRIP_LEVEL).to_f32() * i.trim }
 
 // The engine's own value for a setting that says "as the sound" at 0.
 priv fn Instrument.chosen(i: Instrument, index: u32, at: u64, choices: i32) -> f32 {
@@ -109,9 +120,12 @@ priv fn Instrument.shape(mut i: Instrument) {
     if i.value(catalog.DRIP_EFFECTS) == 0.0 {
         for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
     }
+    if i.mono.on == 1 { i.shape_mono(mut to) }
     // The voice comes first, because it decides which operators the others set.
     i.e.set(P_VOICE.to_i32(), to[P_VOICE])
     for at in 0..P_COUNT { i.e.set(at.to_i32(), to[at]) }
+    // Values glide only while something sounds, and a slow attack must not begin as the fast one of the sound before.
+    if i.mono.on == 1 && !i.active() { i.e.now = i.e.target }
 }
 
 /// Start a key that sounds at `place`, in semitones with 440 Hz at 69. Velocity 0 releases it. `live` says whose wheels it follows.
@@ -228,7 +242,7 @@ pub fn Instrument.active(i: Instrument) -> bool { i.quiet < i.rest }
 /// Add stereo frames, leaving the destination unchanged for unequal lengths or oversized blocks.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
-    let goal = i.value(catalog.DRIP_LEVEL).to_f32()
+    let goal = i.goal()
     let at = 0u64
     while at < left.len() && i.active() {
         let n = std.num.min(PIECE, left.len() - at)
