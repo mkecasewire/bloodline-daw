@@ -80,12 +80,12 @@ test('an export plays at the same place and loudness as the mix, also in a quiet
   assert.ok(play(4, 5, true).every((x) => x === 0))
 })
 
-function withExports({ random } = {}) {
+function withExports({ random, tempo } = {}) {
   const states = [], sent = []
-  let rows = [{ id: 'new', name: 'Song', date: 2e12, file: 'new' }, { id: 'old', name: 'Song', date: 1e12, file: 'old' }]
+  let rows = [{ id: 'new', name: 'Song', date: 2e12, file: 'new' }, { id: 'old', name: 'Song', date: 1e12, file: 'old', tempo: '120' }]
   const library = createReferences({
     store: async () => [{ file: { name: 'Own' }, profile: [0, 0, 0, 0, -9], seconds: 4 }],
-    kept: { list: () => rows, remove: async (id) => { rows = rows.filter((x) => x.id !== id) } },
+    kept: { list: () => rows, tempo, remove: async (id) => { rows = rows.filter((x) => x.id !== id) } },
     decode: async () => ({ rate: 8000, channels: [new Float32Array(8)] }),
     position: () => 1, random,
     show: (state) => states.push(state),
@@ -106,6 +106,16 @@ test('exports of the open song come after the own songs, switch with one key and
   assert.deepEqual([states.at(-1).names.length, states.at(-1).exports, sent.at(-1)], [2, 1, null])
   library.reset()
   assert.equal(states.at(-1).exports, 0)
+})
+
+test('an export made at another tempo is marked, and one of which that is not known is not', async () => {
+  let tempo = '120'
+  const { library, states } = withExports({ tempo: () => tempo })
+  await library.perform(0)
+  assert.ok(!states.at(-1).names.some((name) => name.includes('tempo')))
+  tempo = '96'
+  await library.perform(0)
+  assert.deepEqual(states.at(-1).names.map((name) => name.endsWith(', at another tempo')), [false, false, true])
 })
 
 test('a blind test reports the same whichever side is the export, and tells after five choices', async () => {

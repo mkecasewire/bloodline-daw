@@ -307,6 +307,10 @@ priv struct DawprojectLost {
     effects: u64 = 0, settings: u64 = 0, lanes: u64 = 0, motions: u64 = 0
     /// The groups, returns and main track whose Split stays out. A track with one goes along as sound.
     splits: Vec<str> = []
+    /// Clips and crossfades with a chosen curve.
+    curves: Vec<str> = []
+    /// Linked copies that are written as they sound, each with a recording of its own.
+    links: u64 = 0
 }
 
 // Whether a Split is at work in a chain.
@@ -399,5 +403,11 @@ priv fn export_notes(lost: DawprojectLost) -> Vec<str> {
     if !lost.splits.is_empty() { notes.push("The Split and the effects in its branches left out on ${std.text.join(lost.splits, ", ")}.") }
     if lost.motions > 0 { notes.push("${lost.motions} control(s) that move by themselves stay still.") }
     if lost.lanes > 0 { notes.push("${lost.lanes} automation lane(s) without a counterpart in DAWproject left out.") }
+    if !lost.curves.is_empty() {
+        let few = lost.curves[0..std.num.min(lost.curves.len(), 5)].to_vec()
+        let more = if lost.curves.len() > 5 { " and ${lost.curves.len() - 5} more" } else { "" }
+        notes.push("DAWproject has no curves for fades, so these get another shape: ${std.text.join(few, ", ")}$more.")
+    }
+    if lost.links > 0 { notes.push("${lost.links} linked clip(s) that are stretched or change pitch no longer change with the others.") }
     notes
 }

@@ -1582,7 +1582,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, song =
     const chain = track.stages.filter(usable)
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
     track.singing = null
-    sing(track)
+    // The stream has already ended if the engine has failed. The next change after that opens another one.
+    if (track.live) sing(track)
   }
 
   /**

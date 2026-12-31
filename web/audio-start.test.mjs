@@ -60,7 +60,7 @@ test('an engine that does not start before a gesture is tried again by it, which
   assert.deepEqual(reports, [])
   it.gesture()
   await settled()
-  assert.deepEqual(reports, ['no module'])
+  assert.deepEqual(reports, ['A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.'])
   works = true
   it.gesture()
   await settled()

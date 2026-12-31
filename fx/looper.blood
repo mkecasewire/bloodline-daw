@@ -1,15 +1,29 @@
 /// Records what comes in, plays it round and round, and adds more on top.
 ///
-/// The memory lies in pages. The first time a layer adds to a page, the page is copied and the copy gets the sound, so
-/// the page from before the layer is still there for Undo. Pages are touched as the recording reaches them, but the room
-/// for all is reserved by `Device.let_loop`. Without that call the sound passes: an export has no hands.
+/// The memory lies in pages. The first time a layer adds to a page, a copy of the page from before is kept, so Undo and
+/// Redo only swap pages and nothing is calculated back. Pages are touched as the recording reaches them, but the room
+/// for all is reserved by `Device.let_loop`: twice the longest loop. Without that call the sound passes: an export has no hands.
+///
+/// Eight layers of a long loop do not fit in there. The host takes pages of layers far from the present one with
+/// `loop_out` and brings them back with `loop_in` when `loop_wants` asks. Without a host that does so the oldest layers
+/// can no longer be undone once the room is used up. The loop itself never needs the host.
 ///
 /// What follows the end of a recording is faded over its beginning, so that the join is as smooth as the sound was.
 namespace fx
 
 /// Frames of a page. Copying one takes about a microsecond.
 priv const LOOP_PAGE: u64 = 1024
+/// Numbers of a page: left and right in turn.
+pub const LOOP_PAGE_WORDS: u64 = 2 * LOOP_PAGE
 priv const NO_PAGE: u32 = std.u32.MAX
+/// The host has it.
+priv const AWAY: u32 = std.u32.MAX - 1
+/// How many layers Undo goes back.
+pub const LOOP_LAYERS: u64 = 8
+/// Pages that stay free for the next layer while the host takes others.
+priv const LOOP_SPARE: u64 = 32
+/// Presses of `Device.press_loop` beside the settings that are pressed: brings the last layer back.
+pub const LOOP_REDO: u32 = 4
 /// Fades at the join, of a layer, of Undo and of a start or stop, in seconds.
 priv const LOOP_FADE_S: f64 = 0.01
 /// The shortest loop.
@@ -30,21 +44,51 @@ pub struct LoopState {
     /// The length of the loop, or of what is recorded so far, and the place in it, in frames.
     pub frames: u64
     pub at: u64
+    /// How many layers Undo and Redo can still go.
+    pub back: u64
+    pub forward: u64
 }
+
+/// The layers of a loop, for keeping each of them.
+@derive(Copy)
+pub struct LoopLayers {
+    pub frames: u64
+    pub back: u64
+    /// Another number after every change of the layers.
+    pub edits: u64
+    pub half: bool
+    pub backwards: bool
+}
+
+/// What a page of a layer is; see `Device.loop_page`.
+@derive(Copy, Eq)
+pub enum LoopPage { Missing, Same, Here, Away { key: u32 } }
 
 priv struct Looper {
     rate: f64
     values: Vec<f64>
     armed: bool = false
-    /// The pages, left and right in turn.
+    /// The pages, left and right in turn, and those that nothing uses.
     sound: Vec<f32> = []
-    /// For each part of the loop its page, the page from before a layer, and the number of that layer.
+    free: Vec<u32> = []
+    /// The page of each part of the loop.
     now: Vec<u32> = []
-    before: Vec<u32> = []
-    layer_of: Vec<u32> = []
-    layer: u32 = 0
-    /// Something was added since the recording, and `Adding` has begun its layer.
-    added: bool = false
+    /// For each layer its row, at the number of the layer modulo `LOOP_LAYERS`: the page that a part has on the other
+    /// side of the layer. That is the one from before it, or after an undo the one with it.
+    kept: Vec<u32> = []
+    /// How many pages of each row are here and how many the host has.
+    here: Vec<u64> = []
+    away: Vec<u64> = []
+    /// The layer that is heard, 0 for the recording alone, and the one that Undo and Redo are on their way to.
+    layer: u64 = 0
+    goal: u64 = 0
+    /// How far Undo and Redo can go.
+    least: u64 = 0
+    last: u64 = 0
+    /// The row of the last step.
+    turned: u64 = 0
+    edits: u64 = 0
+    /// `Adding` has begun its layer.
     open: bool = false
     most: u64 = 0
     frames: u64 = 0
@@ -57,8 +101,9 @@ priv struct Looper {
     play: Glide = Glide {}
     add: Glide = Glide {}
     level: Glide = Glide {}
-    /// How much is heard of the page that Undo replaced.
+    /// How much is heard of the page that Undo or Redo replaced.
     undone: Glide = Glide {}
+    /// Frames since each of the presses counted.
     since: Vec<u64>
     /// Frames until the next bar line of the song, none while it stands still.
     bar: Option<u64> = .None
@@ -66,7 +111,7 @@ priv struct Looper {
 
 priv fn new_looper(rate: f64) -> Looper {
     Looper {
-        rate, values: Vec.filled(catalog.LOOP_PARAMS, 0.0), since: Vec.filled(4, std.u64.MAX / 2)
+        rate, values: Vec.filled(catalog.LOOP_PARAMS, 0.0), since: Vec.filled(LOOP_REDO.to_u64() + 1, std.u64.MAX / 2)
         most: frames_in(catalog.LOOP_SECONDS, rate)
     }
 }
@@ -76,8 +121,10 @@ priv fn looper_arm(mut u: Looper) {
     let pages = (u.most + LOOP_PAGE - 1) / LOOP_PAGE
     u.sound = Vec.with_capacity(pages * 2 * LOOP_PAGE * 2)
     u.now = Vec.filled(pages, NO_PAGE)
-    u.before = Vec.filled(pages, NO_PAGE)
-    u.layer_of = Vec.filled(pages, 0u32)
+    u.kept = Vec.filled(LOOP_LAYERS * pages, NO_PAGE)
+    u.here = Vec.filled(LOOP_LAYERS, 0u64)
+    u.away = Vec.filled(LOOP_LAYERS, 0u64)
+    u.free = Vec.with_capacity(2 * pages)
     u.armed = true
 }
 
@@ -85,13 +132,18 @@ priv fn looper_set(mut u: Looper, index: u64, value: f64, snap: bool) {
     let old = std.mem.replace(mut u.values[index], value)
     if index == catalog.LOOP_LEVEL.to_u64() { glide_to(mut u.level, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) }); return }
     if !u.armed || index > catalog.LOOP_CLEAR.to_u64() || value == old || value == 0.0 { return }
-    if u.since[index] < frames_in(LOOP_BOUNCE_S, u.rate) { return }
-    u.since[index] = 0
-    match index.to_u32() {
+    u.pressed(index.to_u32())
+}
+
+priv fn Looper.pressed(mut u: Looper, which: u32) {
+    if which > LOOP_REDO || u.since[which.to_u64()] < frames_in(LOOP_BOUNCE_S, u.rate) { return }
+    u.since[which.to_u64()] = 0
+    match which {
         catalog.LOOP_PEDAL => u.press()
         catalog.LOOP_STOP => u.stop()
         catalog.LOOP_UNDO => u.undo()
-        _ => u.clear()
+        catalog.LOOP_CLEAR => u.clear()
+        _ => u.redo()
     }
 }
 
@@ -123,23 +175,94 @@ priv fn Looper.clear(mut u: Looper) {
     if u.mode is .Recording { u.frames = 0 }
     u.mode = .Empty
     u.waits = false
-    u.added = false
+    u.goal = u.layer
     glide_to(mut u.play, 0.0, u.fade())
 }
 
 priv fn Looper.undo(mut u: Looper) {
-    if !u.added || u.mode is .Empty | .Recording { return }
+    if u.mode is .Empty | .Recording { return }
     let begun = u.mode is .Adding && !u.open
     if u.mode is .Adding { u.mode = .Playing }
-    if begun { return }
+    if begun || u.goal == u.least { return }
+    u.goal -= 1
+    u.arrive()
+}
+
+priv fn Looper.redo(mut u: Looper) {
+    if u.mode is .Empty | .Recording | .Adding || u.goal == u.last { return }
+    u.goal += 1
+    u.arrive()
+}
+
+priv fn Looper.silent(u: Looper) -> bool { u.play.now == 0.0 && u.play.left == 0 && !(u.mode is .Playing | .Adding) }
+
+/// Goes to the layer that was asked for if nobody hears it, as far as its pages are here.
+priv fn Looper.arrive(mut u: Looper) {
+    if !u.silent() { return }
     u.add = Glide {}
-    for i in 0..u.now.len() { if u.layer_of[i] == u.layer {
-        let page = u.now[i]
-        u.now[i] = u.before[i]
-        u.before[i] = page
-    } }
+    while u.goal != u.layer && u.step() { }
+    u.undone = Glide {}
+}
+
+/// Goes one layer towards `goal`, with a fade. False while the host still has pages of it.
+priv fn Looper.step(mut u: Looper) -> bool {
+    let back = u.goal < u.layer
+    let at = if back { u.layer } else { u.layer + 1 }
+    let row = at % LOOP_LAYERS
+    if u.away[row] > 0 { return false }
+    let first = row * u.now.len()
+    for i in 0..u.now.len() {
+        let page = u.kept[first + i]
+        if page == NO_PAGE { continue }
+        u.kept[first + i] = u.now[i]
+        u.now[i] = page
+    }
+    u.layer = if back { at - 1 } else { at }
+    u.turned = row
+    u.edits += 1
     u.undone = Glide { now: 1.0, target: 1.0 }
     glide_to(mut u.undone, 0.0, u.fade())
+    true
+}
+
+/// Forgets what a layer kept.
+priv fn Looper.drop_layer(mut u: Looper, layer: u64) {
+    let row = layer % LOOP_LAYERS
+    u.edits += 1
+    if u.here[row] == 0 && u.away[row] == 0 { return }
+    let first = row * u.now.len()
+    for i in first..first + u.now.len() {
+        if u.kept[i] < AWAY { u.free.push(u.kept[i]) }
+        u.kept[i] = NO_PAGE
+    }
+    u.here[row] = 0
+    u.away[row] = 0
+}
+
+/// Begins a layer. Those that were undone are gone then, and the oldest one if there are too many.
+priv fn Looper.begin_layer(mut u: Looper) {
+    while u.last > u.layer { u.drop_layer(u.last); u.last -= 1 }
+    if u.layer - u.least == LOOP_LAYERS { u.least += 1 }
+    u.layer += 1
+    u.drop_layer(u.layer)
+    u.last = u.layer
+    u.goal = u.layer
+    u.open = true
+}
+
+/// Forgets all sound before a new recording.
+priv fn Looper.forget(mut u: Looper) {
+    u.free.clear()
+    for i in 0..u.sound.len() / LOOP_PAGE_WORDS { u.free.push(i.to_u32()) }
+    for x in mut u.now { x = NO_PAGE }
+    for x in mut u.kept { x = NO_PAGE }
+    for x in mut u.here { x = 0 }
+    for x in mut u.away { x = 0 }
+    u.layer = 0
+    u.goal = 0
+    u.least = 0
+    u.last = 0
+    u.edits += 1
 }
 
 priv fn Looper.first(u: Looper) -> u64 { if u.values[catalog.LOOP_BACK.to_u64()] != 0.0 { 2 * (u.frames - 1) } else { 0 } }
@@ -156,7 +279,7 @@ priv fn Looper.finish(mut u: Looper) {
 
 /// Whether it plays, records or waits, so that it must run although nothing comes in.
 priv fn Looper.runs(u: Looper) -> bool {
-    u.armed && (u.waits || u.mode is .Recording | .Playing | .Adding || u.play.now > 0.0 || u.seam > 0)
+    u.armed && (u.waits || u.mode is .Recording | .Playing | .Adding || u.play.now > 0.0 || u.seam > 0 || u.goal != u.layer)
 }
 
 /// Stops and keeps the loop. Everything on its way arrives.
@@ -167,14 +290,36 @@ priv fn looper_reset(mut u: Looper) {
     u.undone = Glide {}
     u.seam = 0
     u.bar = .None
+    if u.armed { u.arrive(); u.goal = u.layer }
     glide_to(mut u.level, u.level.target, 0)
 }
 
-/// Where a page begins. Its room is reserved, so this allocates nothing.
-priv fn Looper.new_page(mut u: Looper) -> u32 {
-    let page = u.sound.len() / (2 * LOOP_PAGE)
-    for _ in 0..2 * LOOP_PAGE { u.sound.push(0.0) }
-    page.to_u32()
+/// Pages that nothing uses.
+priv fn Looper.room(u: Looper) -> u64 { u.free.len() + 2 * u.now.len() - u.sound.len() / LOOP_PAGE_WORDS }
+
+/// A page that nothing uses, with any sound in it. Its room is reserved, so this allocates nothing.
+priv fn Looper.free_page(mut u: Looper) -> Option<u32> {
+    if !u.free.is_empty() { return .Some(u.free.pop() ?? return .None) }
+    let page = u.sound.len() / LOOP_PAGE_WORDS
+    if page >= 2 * u.now.len() { return .None }
+    for _ in 0..LOOP_PAGE_WORDS { u.sound.push(0.0) }
+    .Some(page.to_u32())
+}
+
+/// The same, if need be instead of the layers that are furthest away. The loop and one layer always fit.
+priv fn Looper.take_page(mut u: Looper) -> Option<u32> {
+    while u.room() == 0 {
+        if u.last > u.layer {
+            u.drop_layer(u.last)
+            u.last -= 1
+            u.goal = std.num.min(u.goal, u.last)
+        } else if u.least + 1 < u.layer {
+            u.least += 1
+            u.drop_layer(u.least)
+            u.goal = std.num.max(u.goal, u.least)
+        } else { return .None }
+    }
+    u.free_page()
 }
 
 @inline
@@ -182,7 +327,7 @@ priv fn loop_spot(page: u32, frame: u64) -> u64 { 2 * (page.to_u64() * LOOP_PAGE
 
 priv fn Looper.write(mut u: Looper, frame: u64, l: f32, r: f32) {
     let part = frame / LOOP_PAGE
-    if u.now[part] == NO_PAGE { u.now[part] = u.new_page() }
+    if u.now[part] == NO_PAGE { u.now[part] = u.take_page() ?? return }
     let i = loop_spot(u.now[part], frame)
     u.sound[i] = audio.denorm_guard(within(l, LOUDEST))
     u.sound[i + 1] = audio.denorm_guard(within(r, LOUDEST))
@@ -190,14 +335,14 @@ priv fn Looper.write(mut u: Looper, frame: u64, l: f32, r: f32) {
 
 priv fn Looper.add_to(mut u: Looper, frame: u64, l: f32, r: f32) {
     let part = frame / LOOP_PAGE
-    if u.layer_of[part] != u.layer {
-        if u.before[part] == NO_PAGE { u.before[part] = u.new_page() }
-        let (from, to) = (loop_spot(u.now[part], 0), loop_spot(u.before[part], 0))
-        for i in 0..2 * LOOP_PAGE { u.sound[to + i] = u.sound[from + i] }
-        let page = u.now[part]
-        u.now[part] = u.before[part]
-        u.before[part] = page
-        u.layer_of[part] = u.layer
+    let row = u.layer % LOOP_LAYERS
+    let place = row * u.now.len() + part
+    if u.kept[place] == NO_PAGE {
+        let page = u.take_page() ?? return
+        let (from, to) = (loop_spot(u.now[part], 0), loop_spot(page, 0))
+        for i in 0..LOOP_PAGE_WORDS { u.sound[to + i] = u.sound[from + i] }
+        u.kept[place] = page
+        u.here[row] += 1
     }
     let i = loop_spot(u.now[part], frame)
     u.write(frame, u.sound[i] + l, u.sound[i + 1] + r)
@@ -208,8 +353,10 @@ priv fn Looper.frame(u: Looper, frame: u64) -> (f32, f32) {
     let part = frame / LOOP_PAGE
     let i = loop_spot(u.now[part], frame)
     let (l, r) = (u.sound[i], u.sound[i + 1])
-    if u.undone.now == 0.0 || u.layer_of[part] != u.layer { return (l, r) }
-    let k = loop_spot(u.before[part], frame)
+    if u.undone.now == 0.0 { return (l, r) }
+    let page = u.kept[u.turned * u.now.len() + part]
+    if page >= AWAY { return (l, r) }
+    let k = loop_spot(page, frame)
     let share = u.undone.now.to_f32()
     (mixed(l, u.sound[k], share), mixed(r, u.sound[k + 1], share))
 }
@@ -244,7 +391,7 @@ priv fn Looper.turn(mut u: Looper, i: u64) {
     } else {
         u.mode = .Recording
         u.frames = 0
-        u.added = false
+        u.forget()
         u.undone = Glide {}
         u.add = Glide {}
     }
@@ -276,14 +423,14 @@ priv fn looper_process(mut u: Looper, mut left: [f32], mut right: [f32]) {
             u.write(k, mixed(l, a, share), mixed(r, b, share))
             u.seam -= 1
         }
+        if u.goal != u.layer {
+            if u.silent() { u.arrive() }
+            else if u.undone.left == 0 && u.add.now == 0.0 && u.add.left == 0 { let _ = u.step() }
+        }
         let play = glide_next(mut u.play).to_f32()
         if u.play.now == 0.0 && u.play.left == 0 && !(u.mode is .Playing | .Adding) { continue }
-        let settled = u.seam == 0 && u.undone.left == 0
-        if u.mode is .Adding && !u.open && settled && u.add.now == 0.0 {
-            u.layer += 1
-            u.open = true
-            u.added = true
-        }
+        let settled = u.seam == 0 && u.undone.left == 0 && u.goal == u.layer
+        if u.mode is .Adding && !u.open && settled && u.add.now == 0.0 { u.begin_layer() }
         glide_to(mut u.add, if u.mode is .Adding && u.open { 1.0 } else { 0.0 }, fade)
         let _ = glide_next(mut u.undone)
         let (a, b) = u.heard(u.at)
@@ -303,7 +450,170 @@ priv fn looper_process(mut u: Looper, mut left: [f32], mut right: [f32]) {
 }
 
 priv fn looper_state(u: Looper) -> LoopState {
-    LoopState { mode: u.mode, waits: u.waits, frames: if u.mode is .Empty { 0 } else { u.frames }, at: if u.mode is .Recording { u.frames } else { u.at / 2 } }
+    let steps = !(u.mode is .Empty | .Recording)
+    LoopState {
+        mode: u.mode, waits: u.waits, frames: if u.mode is .Empty { 0 } else { u.frames }, at: if u.mode is .Recording { u.frames } else { u.at / 2 }
+        back: if steps { u.goal - u.least } else { 0 }, forward: if steps { u.last - u.goal } else { 0 }
+    }
+}
+
+// Pages that the host keeps. A key is a place in `kept`.
+
+/// The row with pages here that lies furthest from the present layer, going back or forward, but not that of `next`.
+priv fn Looper.far(u: Looper, back: bool, next: u64) -> Option<u64> {
+    let fades = u.undone.now > 0.0
+    let count = if back { u.layer - u.least } else { u.last - u.layer }
+    for i in 0..count {
+        let layer = if back { u.least + 1 + i } else { u.last - i }
+        let row = layer % LOOP_LAYERS
+        if layer != next && u.here[row] > 0 && !(fades && row == u.turned) { return .Some(row) }
+    }
+    .None
+}
+
+/// The page that should leave to make room, if one should.
+priv fn Looper.spare(u: Looper) -> Option<u64> {
+    if u.mode is .Empty | .Recording { return .None }
+    let room = u.room()
+    let row = if u.goal != u.layer {
+        let forward = u.goal > u.layer
+        let next = if forward { u.layer + 1 } else { u.layer }
+        if room > 0 || u.away[next % LOOP_LAYERS] == 0 { return .None }
+        u.far(forward, next) ?? u.far(!forward, next) ?? return .None
+    } else {
+        if room >= LOOP_SPARE { return .None }
+        // The next step back stays as long as it can.
+        u.far(true, u.layer) ?? u.far(false, u.layer) ?? u.far(true, 0) ?? return .None
+    }
+    let first = row * u.now.len()
+    for i in first..first + u.now.len() { if u.kept[i] < AWAY { return .Some(i) } }
+    .None
+}
+
+/// The page that the host should bring back, if there is room for it.
+priv fn Looper.wanted(u: Looper) -> Option<u64> {
+    if u.mode is .Empty | .Recording { return .None }
+    let room = u.room()
+    if u.goal != u.layer {
+        if room == 0 { return .None }
+        return u.first_away(if u.goal > u.layer { u.layer + 1 } else { u.layer })
+    }
+    if room <= 2 * LOOP_SPARE { return .None }
+    if u.layer > u.least && u.first_away(u.layer) is .Some(key) { return .Some(key) }
+    if u.last > u.layer { u.first_away(u.layer + 1) } else { .None }
+}
+
+priv fn Looper.first_away(u: Looper, layer: u64) -> Option<u64> {
+    let row = layer % LOOP_LAYERS
+    if u.away[row] == 0 { return .None }
+    let first = row * u.now.len()
+    for i in first..first + u.now.len() { if u.kept[i] == AWAY { return .Some(i) } }
+    .None
+}
+
+/// Lets go of a layer that the host has lost, and of all beyond it.
+priv fn Looper.lose(mut u: Looper, row: u64) {
+    for layer in u.least + 1..u.last + 1 {
+        if layer % LOOP_LAYERS != row { continue }
+        if layer <= u.layer { while u.least < layer { u.least += 1; u.drop_layer(u.least) } }
+        else { while u.last >= layer { u.drop_layer(u.last); u.last -= 1 } }
+        u.goal = std.num.clamp(u.goal, u.least, u.last)
+        return
+    }
+}
+
+/// Presses a control of a looper from outside its settings: one of the pedals, or `LOOP_REDO`. False for other kinds and without memory.
+pub fn Device.press_loop(mut d: Device, which: u32) -> bool {
+    let done = false
+    match move d.unit {
+        .Looper(u) => {
+            if u.armed && which <= LOOP_REDO { u.pressed(which); done = true }
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+    done
+}
+
+/// Hands a page of a layer to the host if the room gets short: writes `LOOP_PAGE_WORDS` numbers and returns its key.
+pub fn Device.loop_out(mut d: Device, mut sound: [f32]) -> Option<u32> {
+    if sound.len() != LOOP_PAGE_WORDS { return .None }
+    let key: Option<u32> = .None
+    match move d.unit {
+        .Looper(u) => {
+            if u.armed && u.spare() is .Some(i) {
+                let from = loop_spot(u.kept[i], 0)
+                for k in 0..LOOP_PAGE_WORDS { sound[k] = u.sound[from + k] }
+                u.free.push(u.kept[i])
+                u.kept[i] = AWAY
+                u.here[i / u.now.len()] -= 1
+                u.away[i / u.now.len()] += 1
+                key = .Some(i.to_u32())
+            }
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+    key
+}
+
+/// The key of the page that the host should bring back now.
+pub fn Device.loop_wants(d: Device) -> Option<u32> {
+    match d.unit { .Looper(u) => if u.armed && u.wanted() is .Some(i) { .Some(i.to_u32()) } else { .None }, _ => .None }
+}
+
+/// Takes a page back from the host. One of another length says that it is lost. False for a key that the host does not have, or without room.
+pub fn Device.loop_in(mut d: Device, key: u32, sound: [f32]) -> bool {
+    let done = false
+    match move d.unit {
+        .Looper(u) => {
+            let i = key.to_u64()
+            if u.armed && i < u.kept.len() && u.kept[i] == AWAY {
+                let row = i / u.now.len()
+                if sound.len() != LOOP_PAGE_WORDS { u.lose(row); done = true }
+                else if u.free_page() is .Some(page) {
+                    let to = loop_spot(page, 0)
+                    for k in 0..LOOP_PAGE_WORDS { u.sound[to + k] = audio.denorm_guard(within(sound[k], LOUDEST)) }
+                    u.kept[i] = page
+                    u.here[row] += 1
+                    u.away[row] -= 1
+                    done = true
+                }
+            }
+            d.unit = .Looper(move u)
+        }
+        other => { d.unit = move other }
+    }
+    done
+}
+
+/// What there is to keep, layer by layer. None without a loop, and while a layer is added or changed.
+pub fn Device.loop_layers(d: Device) -> Option<LoopLayers> {
+    match d.unit {
+        .Looper(u) => {
+            if !u.armed || !(u.mode is .Playing | .Stopped) || u.frames == 0 || u.seam > 0 || u.goal != u.layer || !u.silent() && u.add.now > 0.0 { return .None }
+            .Some(LoopLayers { frames: u.frames, back: u.layer - u.least, edits: u.edits, half: u.values[catalog.LOOP_HALF.to_u64()] != 0.0, backwards: u.values[catalog.LOOP_BACK.to_u64()] != 0.0 })
+        }
+        _ => .None
+    }
+}
+
+/// Part of the loop as it was `back` layers ago, forwards and at full speed, 0 for now: writes `LOOP_PAGE_WORDS` numbers if it is
+/// `Here`. `Same` is like one layer later.
+pub fn Device.loop_page(d: Device, back: u64, part: u64, mut sound: [f32]) -> LoopPage {
+    match d.unit {
+        .Looper(u) => {
+            if d.loop_layers() is .None || sound.len() != LOOP_PAGE_WORDS || back > u.layer - u.least || part >= (u.frames + LOOP_PAGE - 1) / LOOP_PAGE { return .Missing }
+            let key = if back == 0 { 0u64 } else { (u.layer + 1 - back) % LOOP_LAYERS * u.now.len() + part }
+            let page = if back == 0 { u.now[part] } else { u.kept[key] }
+            if page == NO_PAGE { return .Same }
+            if page == AWAY { return .Away { key: key.to_u32() } }
+            let from = loop_spot(page, 0)
+            for k in 0..LOOP_PAGE_WORDS { sound[k] = u.sound[from + k] }
+            .Here
+        }
+        _ => .Missing
+    }
 }
 
 /// Reserves the memory of a looper and lets presses count from now on. Other kinds ignore it.

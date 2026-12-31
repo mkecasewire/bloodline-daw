@@ -104,6 +104,15 @@ test('without room it drops what nothing plays and sends the sample again from i
   assert.deepEqual(s.dropped, [1])
   assert.deepEqual(s.log.slice(-3), ['1:0', '1:1', '1:2'])
 
+  // What only still sounds gives way the second time.
+  const forced = []
+  const uploads = createUploads({
+    readers: 4, load: async () => ({ rate: RATE, channels: [new Float32Array(CHUNK)] }), playhead: () => 0, makeRoom() {},
+    request: async ({ type, force }) => ({ ok: type !== 'begin' || !!(forced.push(force), force) }),
+  })
+  await uploads.provide(1)
+  assert.deepEqual(forced, [false, true])
+
   const none = setup({ seconds: { 1: 1 }, refuse: () => true })
   const failed = assert.rejects(none.uploads.provide(1), /too much audio/)
   await none.answer()

@@ -14,7 +14,7 @@ test "credits are read, kept and undone, and tracks and recordings can fill them
 
 test "an export takes the composer and the code from the credits, and a part of the song has no code" {
     let r = dialog()
-    fill_in(mut r, .Artist, "Remembered")
+    assert r.m.load_export_prefs(std.bytes.of_str("{\"artist\":\"Remembered\"}"))
     assert r.m.song.set_credits(session.Credits { artist: "Zoë", isrc: "NL-A1B-26-00001", people: [session.Credit { name: "Bo", wrote: true }, session.Credit { name: "Al", sang: true }] })
     r.redraw()
     r.click_on(0, "Export\u{2026}")

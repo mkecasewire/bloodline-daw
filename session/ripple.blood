@@ -14,7 +14,7 @@ pub fn Ripple.map_beat(edit: Ripple, beat: f64, from: f64, to: f64) -> f64 {
     }
 }
 
-/// Edits [from, to) on every track, with all automation, markers, lyrics, notes to oneself, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
+/// Edits [from, to) on every track, with all automation, markers, lyrics, notes to oneself, chords, the video, tempos and time signatures, in one undo step. Frozen tracks it changes are unfrozen, and locked clips move along. Refuses a take, an edit that would cut or remove a locked clip, an invalid range or a project over its limits.
 pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool { ripple_but(mut s, edit, from, to, []) }
 
 /// Whether the time from a beat on can be moved on some tracks only: with another tempo behind it, their clips would no longer fit together.
@@ -97,5 +97,5 @@ priv fn ripple_but(mut s: Session, edit: Ripple, from: f64, to: f64, stay: [u32]
         s.p.clips.append_move(move copies)
     }
     thaw_changed(mut s.p, before)
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }
