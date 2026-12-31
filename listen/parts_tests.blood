@@ -1,7 +1,7 @@
 namespace listen
 
 test "parts reject bad settings, incomplete requests and dead handles" {
-    assert parts_open(3, 8000, 2, 1) == 0
+    assert parts_open(4, 8000, 2, 1) == 0
     assert parts_open(1, 8000, 1, 1) == 0
     assert parts_open(0, 7999, 1, 1) == 0
     assert parts_open(0, 192001, 2, 1) == 0

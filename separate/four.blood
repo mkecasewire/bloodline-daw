@@ -1,0 +1,91 @@
+/// A single low line and a changing centre, after removing attacks.
+namespace separate
+
+// Follow one low peak, favouring a sustained note over a kick in the same band.
+// Estimate its location between bins so the harmonics do not drift too far.
+priv fn low_peak(mag: [f32], tones: [f32], hz: f32, previous: f32) -> f32 {
+    let best = 0.0f32
+    let peak = 0u64
+    for k in 1..(160.0f32 / hz).to_u64() + 1 {
+        let level = mag[k]
+        if level < mag[k-1] || level <= mag[k+1] { continue }
+        let near = (previous - k.to_f32()).abs() <= 1.0
+        let score = level * tones[k] * if near { 1.4f32 } else { 1.0f32 }
+        if score > best { best = score; peak = k }
+    }
+    if peak == 0 { return 0.0 }
+    let a = mag[peak] - mag[peak-1]
+    let b = mag[peak] - mag[peak+1]
+    peak.to_f32() + 0.5 * (a - b) / (a + b)
+}
+
+priv fn bass_gain(bin: f32, peak: f32) -> f32 {
+    if peak < 0.5 || bin > peak * 4.0 + 2.0 { return 0.0 }
+    let harmonic = std.f32.clamp((bin / peak).round(), 1.0, 4.0)
+    let distance = (bin - harmonic * peak).abs()
+    let strength = if harmonic == 1.0 { 1.0f32 } else { 0.85f32 / harmonic }
+    strength * std.f32.clamp(2.0 - distance, 0.0, 1.0)
+}
+
+priv fn four_rest(input: [f32], offset: u64, drums: [f32], bass: [f32], voice: [f32]) -> Vec<f32> {
+    // Assign every leftover sample, including inverse-transform error, to Rest.
+    Vec.from_fn(drums.len()) { i =>
+        (input[offset+i].to_f64() - drums[i].to_f64() - bass[i].to_f64() - voice[i].to_f64()).to_f32()
+    }
+}
+
+priv fn four_parts(mut job: Job, left: [f32], right: [f32], offset: u64, count: u64,
+                   pad: u64, frames: u64, mag: [f32], move spectra: Vec<Packed>) -> Chunk {
+    let bins = 2 * job.hop + 1
+    let hz = job.rate.to_f32() / job.window.len().to_f32()
+    let len = (spectra.len() + 3) * job.hop
+    let drums = silence(len, job.stereo)
+    let bass = silence(len, job.stereo)
+    let voice = silence(len, false)
+    let hits = Vec.filled(mag.len(), 0.0f32)
+    let tones = Vec.filled(mag.len(), 0.0f32)
+    hpss(mag, frames, bins, job.amount, mut hits, mut tones)
+    let lag = period(mag, frames, bins, job.hop.to_f32() / job.rate.to_f32())
+    let repeating = Vec.filled(bins, 0.0f32)
+    let lead = Vec.filled(bins, 1.0f32)
+    let low = Vec.filled(bins, 0.0f32)
+    let i = 0u64
+    for s in move spectra {
+        let frame = offset / job.hop + i
+        let j = frame * bins
+        let at = i * job.hop
+        let centre_mix = s.clone()
+        if job.stereo { mid(mut centre_mix, 0.35, mut lead) }
+        repet(mag, frames, bins, frame, lag, REPET_DEFAULT, mut repeating)
+        job.low = low_peak(mag[j..j+bins], tones[j..j+bins], hz, job.low)
+        for k in 0..bins {
+            let freq = k.to_f32() * hz
+            let sustain = tones[j+k]
+            low[k] = sustain * bass_gain(k.to_f32(), job.low)
+            // A moving partial stands above its neighbours in time. Keep some
+            // held vowels, but favour a changing, non-repeating centre.
+            let earlier = mag[(std.num.max(frame, 8u64) - 8) * bins + k]
+            let later = mag[std.num.min(frame + 8, frames - 1) * bins + k]
+            let movement = std.f32.clamp(1.0 - std.num.min(earlier, later) / (mag[j+k] + 1.0e-12), 0.0, 1.0)
+            let band = std.f32.clamp((freq - 100.0) / 90.0, 0.0, 1.0) * std.f32.clamp((6000.0 - freq) / 2000.0, 0.0, 1.0)
+            let focus = if job.stereo { 0.65f32 } else { 0.25f32 }
+            let change = (focus + (1.0 - focus) * movement) * (1.0 - 0.45 * repeating[k])
+            let centred = if job.stereo { lead[k] } else { 1.0f32 }
+            lead[k] = centred * band * change * (sustain - low[k])
+        }
+        let copy = s.clone()
+        add_frame(mut copy, low, job.window, at, mut bass)
+        add_frame(mut centre_mix, lead, job.window, at, mut voice)
+        add_frame(mut s, hits[j..j+bins], job.window, at, mut drums)
+        i += 1
+    }
+    finish(mut drums, mut job.tail, pad, count)
+    finish(mut bass, mut job.tone_tail, pad, count)
+    finish(mut voice, mut job.voice_tail, pad, count)
+    if job.stereo { voice.right = voice.left.clone() }
+    let rest = Audio {
+        left: four_rest(left, offset, drums.left, bass.left, voice.left)
+        right: four_rest(right, offset, drums.right, bass.right, voice.right)
+    }
+    Chunk { start: job.done, first: move drums, second: move bass, voice: move voice, remainder: move rest }
+}

@@ -2078,7 +2078,8 @@ the first one on the screen gets the frame, and the project menu comes last. The
 
 The context menu of one audio clip sends its clip id with effect `60` for key and chords, `61` for hits, tones
 and remainder, `62` for centre and sides (stereo only), or `63` for repeating and changing sounds. Effect `64`
-stops the job. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
+with zero stops the job, with a clip id starts drums, bass, voice and rest, and with −1 to −4 auditions a
+part, −5 stops the preview and −6 accepts the group. At 90% the single word 4 offers the preview. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
 
 `web/clip-listen.js` reads the clip through `app_clip_source`. For harmony it sends the played window to
 `web/listen.js`. The harmony result of `listen_finish` starts with 0, then primary and runner-up keys, each

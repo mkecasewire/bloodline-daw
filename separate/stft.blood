@@ -95,7 +95,7 @@ priv fn render(mut job: Job, left: [f32], right: [f32], offset: u64, count: u64)
     let pad = if job.done == 0 { 3 * hop } else { 0u64 }
     let before = offset / hop
     let steps = (count + pad + hop - 1) / hop
-    let context = if job.method is .Hits { 8u64 } else { 0u64 }
+    let context = if job.method is .Hits || job.method is .Four { 8u64 } else { 0u64 }
     let frames = std.num.min((left.len() + pad + hop - 1) / hop, before + steps + context)
     let width = if job.method is .Centre { 0u64 } else { bins }
     let mag = Vec.filled(width * frames, 0.0f32)
@@ -103,6 +103,9 @@ priv fn render(mut job: Job, left: [f32], right: [f32], offset: u64, count: u64)
     for f in 0..frames {
         let spectrum = analyse(left, right, job.window, f * hop, pad, mut mag[f * width..(f + 1) * width])
         if f >= before && f < before + steps { spectra.push(move spectrum) }
+    }
+    if job.method is .Four {
+        return four_parts(mut job, left, right, offset, count, pad, frames, mag, move spectra)
     }
     let mask = Vec.filled(if job.method is .Hits { mag.len() } else { bins }, 0.0f32)
     let tones = Vec.filled(if job.method is .Hits { mag.len() } else { 0u64 }, 0.0f32)

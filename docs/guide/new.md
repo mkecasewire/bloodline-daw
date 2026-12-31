@@ -36,6 +36,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what takes space, and make some.** A new panel shows how much each song uses: recordings, unused files, earlier versions, frozen and
   stretched sound. Its buttons say what you lose before anything is deleted. Bloodline also warns you before the space runs out.
   [Space: what the songs take…](app) Read more in [Saving and backups](storage.md).
+- **Listen to four parts of a recording.** Try drums, bass, voice and the rest, then add them as a group.
+  [Split into parts…](app) Read more in [The arrangement](arrangement.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
