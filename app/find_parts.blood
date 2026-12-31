@@ -19,7 +19,7 @@ pub enum FindPartsMsg {
     Cut
 }
 
-/// The parts of one clip. They are forgotten when it changes or loses all of their names.
+/// The parts of one clip. They are forgotten when it changes or loses all of their names. If all were guesses, they stay until none is left.
 pub struct FindParts {
     source: Option<session.Clip> = .None
     waiting: bool = false
@@ -27,6 +27,10 @@ pub struct FindParts {
     found: Vec<sections.Part> = []
     /// For each part its marker in the song, 0 while it is a guess and `GONE` when it was taken away.
     marks: Vec<u32> = []
+    /// For each part whether its marker was made here, so that its name may change.
+    made: Vec<bool> = []
+    /// Nothing was sure, so there were no names to begin with.
+    only_guesses: bool = false
     words: bool = false
     /// The song has the bars of the recording.
     on_bars: bool = false
@@ -65,7 +69,7 @@ fn Model.check_find_parts(mut m: Model) {
         if id == 0 || id == GONE { continue }
         if m.song.marker(id).is_some() { left = true } else { m.find_parts.marks[i] = GONE }
     }
-    if !left { m.forget_parts() }
+    if !left && !(m.find_parts.only_guesses && guesses_left(m.find_parts) > 0) { m.forget_parts() }
 }
 
 fn Model.forget_parts(mut m: Model) {
@@ -136,6 +140,7 @@ fn Model.agree_parts(mut m: Model, parts: [u64]) {
     let c = source.clone()
     let names = found_names(m.find_parts, m.find_parts.words)
     let marks = m.find_parts.marks.clone()
+    let made = m.find_parts.made.clone()
     m.song.begin()
     for i in parts {
         if i >= marks.len() || marks[i] != 0 { continue }
@@ -145,9 +150,11 @@ fn Model.agree_parts(mut m: Model, parts: [u64]) {
         let .Some(id) = m.song.add_marker(beat, names[i]) else { continue }
         let _ = m.song.set_marker_colour(id, m.find_parts.found[i].letter % session.PALETTE_SIZE)
         marks[i] = id
+        made[i] = true
     }
     m.song.commit()
     m.find_parts.marks = marks
+    m.find_parts.made = made
 }
 
 // Changes the names that were given here. Those that a person changed stay.
@@ -158,7 +165,7 @@ fn Model.name_parts(mut m: Model, words: bool) {
     m.song.begin()
     for i in 0..m.find_parts.marks.len() {
         let id = m.find_parts.marks[i]
-        if m.song.marker(id) is .Some(x) && x.name == old[i] { let _ = m.song.rename_marker(id, new[i]) }
+        if m.find_parts.made[i] && m.song.marker(id) is .Some(x) && x.name == old[i] { let _ = m.song.rename_marker(id, new[i]) }
     }
     m.song.commit()
     m.find_parts.words = words
@@ -214,6 +221,8 @@ priv fn take_parts(mut m: Model, clip: u32, progress: f64, rows: [f64]) -> bool 
     }
     let sure = [i for i in 0..found.len() if found[i].sure >= sections.GUESS]
     m.find_parts.marks = Vec.filled(found.len(), 0u32)
+    m.find_parts.made = Vec.filled(found.len(), false)
+    m.find_parts.only_guesses = sure.is_empty()
     let bpm = m.bpm()
     m.find_parts.on_bars = found.len() > ENOUGH_NEAR && found[1..].all({ p => beside_bar(m, source.beat_at(p.start, bpm)) <= NEAR_BAR })
     m.find_parts.found = found

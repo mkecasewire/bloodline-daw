@@ -65,6 +65,29 @@ test "one undo takes all found names away, and a name that a person gave stays" 
     assert r.m.song.save() == before
 }
 
+test "without a clear beat all parts are guesses, which wait and leave the song alone until the person agrees" {
+    let (r, id) = with_song()
+    let before = r.m.song.save()
+    assert take_parts(mut r.m, id, 1.0, [0.0, 0.0, 0.4, -20.0, 4.0, 1.0, 0.4, -12.0, 12.0, 2.0, 0.4, -25.0])
+    r.redraw()
+    assert r.m.song.save() == before && r.m.menu is .FindParts && !r.controls("Agree with A?").is_empty() && !r.controls("Agree with B?").is_empty()
+    r.press_button("Close")
+    r.press_button("Agree with B?")
+    assert part_names_of(r) == "B@8.0"
+    // Undo takes the name back, and the other guesses still wait.
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && !r.controls("Agree with C?").is_empty()
+}
+
+test "a name that a person gave stays, even if it is the letter found here" {
+    let (r, id) = with_song()
+    assert r.m.song.add_marker(8.25, "B").is_some()
+    assert take_parts(mut r.m, id, 1.0, ABAC)
+    r.redraw()
+    r.press_button("Verse, chorus")
+    assert part_names_of(r) == "Chorus@0.0 B@8.25 Chorus@17.0"
+}
+
 test "cut there cuts at the names, not at a guess, and one undo joins it again" {
     let (r, id) = with_song()
     assert take_parts(mut r.m, id, 1.0, ABAC)
