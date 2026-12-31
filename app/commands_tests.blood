@@ -265,6 +265,9 @@ test "the search lists commands, then eight sounds, then a line for all of them"
     assert !r.m.find.found[sound..].any({ f => f.target is .Command { .. } })
     r.find("lead synth")
     assert r.m.find.found.view_of().any({ f => f.target is .Sound { .. } }) && r.m.find.found.view_of().all({ f => !(f.target is .Sound { .. }) || f.side.ends_with("Synth") })
+    // A question that the word only touches comes after them.
+    r.find("voice")
+    assert r.m.find.found.find_index({ f => f.target is .Sounds }) is .Some(i) && r.m.find.found.find_index({ f => f.target is .Question { .. } }) is .Some(j) && i < j
     // The last line goes on in "Find a sound".
     r.find("lead")
     r.m.find.at = r.m.find.found.len() - 1
