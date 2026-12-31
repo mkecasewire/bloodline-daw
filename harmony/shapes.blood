@@ -52,8 +52,8 @@ pub fn GripShape.pitches(g: GripShape, strings: [i32], capo: u32) -> Vec<i32> {
     [strings[i] + g.frets[i] + capo.to_i32() for i in 0..std.num.min(g.strings, strings.len) if g.frets[i] >= 0]
 }
 
-/// The grips for a chord, the easiest first, at most `most`. `tones` has its notes as bits, C = 1. `bass` is the note of the
-/// lowest string that sounds; a ukulele has none.
+/// The grips for a chord, the easiest first, at most `most`. `tones` has its notes as bits, C = 1. `bass` is the lowest
+/// note that sounds; a ukulele has none.
 pub fn find_grip_shapes(strings: [i32], root: u32, tones: u32, bass: Option<u32>, capo: u32, most: u64) -> Vec<GripShape> {
     let out: Vec<GripShape> = []
     if strings.len == 0 || strings.len > 6 || root > 11 || capo > MAX_CAPO || strings.any({ p => p < 0 || p > 100 }) { return out }
@@ -88,7 +88,7 @@ priv fn tones_in(bits: u32) -> i32 {
 
 // Tries everything that string `at` can do while the first finger is on fret `place`.
 priv fn hold_string(mut out: Vec<GripShape>, g: GripShape, at: u64, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
-    if at == g.strings { judge_grip(mut out, g, place, open, all, need); return }
+    if at == g.strings { judge_grip(mut out, g, place, open, all, need, bass); return }
     let began = false
     for i in 0..at { if g.frets[i] >= 0 { began = true } }
     // Strings are left out only at the sides, where the hand can miss them, and never on a ukulele.
@@ -104,13 +104,15 @@ priv fn hold_string(mut out: Vec<GripShape>, g: GripShape, at: u64, place: i32, 
 }
 
 // Keeps a grip that has the notes it needs and can be held with four fingers.
-priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32], all: u32, need: u32) {
+priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
     let heard = 0u32
+    let lowest = std.i32.MAX
     let (low_mutes, high_mutes, opens, pressed, on_low, top) = (0.0f64, 0.0f64, 0i32, 0i32, 0i32, 0i32)
     let (first, last) = (0u64, 0u64)
     for i in 0..g.strings {
         let fret = g.frets[i]
         if fret < 0 { if i == g.strings - 1 { high_mutes += 1.0 } else { low_mutes += 1.0 }; continue }
+        lowest = std.num.min(lowest, open[i] + fret)
         heard |= 1u32 << ((open[i] + fret) % 12).to_u32()
         if fret == 0 { opens += 1; continue }
         pressed += 1
@@ -118,6 +120,8 @@ priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32
         if fret == place { if on_low == 0 { first = i }; last = i; on_low += 1 }
     }
     if heard & need != need { return }
+    // An open string can sound below a pressed one before it.
+    if bass is .Some(b) && (lowest % 12).to_u32() != b % 12 { return }
     // Without a finger on its first fret it is found at another place, and one of open strings only at the first.
     if on_low == 0 && (pressed > 0 || place > 1) { return }
     let (flat, over) = (on_low > 1, false)

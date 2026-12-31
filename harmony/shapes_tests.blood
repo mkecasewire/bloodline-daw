@@ -29,7 +29,9 @@ test "each grip can be held and has only notes of its chord and its bass" {
             let g = xs[i]
             let heard = g.pitches(strings, 0)
             for p in heard { assert (all >> (p % 12).to_u32()) & 1 == 1 }
-            assert ukulele || (heard[0] % 12).to_u32() == bass
+            let lowest = heard[0]
+            for p in heard { lowest = std.num.min(lowest, p) }
+            assert ukulele || (lowest % 12).to_u32() == bass
             assert i == 0 || g.cost >= xs[i - 1].cost
             for f in g.frets { assert f <= 0 || f >= g.low && f <= g.low + 3 }
         }
@@ -43,4 +45,15 @@ test "a capo moves the grips" {
     assert g.pitches(GUITAR_STRINGS, 3) == [46, 50, 53, 58, 62, 70]
     for capo in 0..=MAX_CAPO { for root in 0..12u32 { assert first_grip((root + capo) % 12, 1, capo) == first_grip(root, 1, 0) } }
     assert find_grip_shapes(GUITAR_STRINGS, 0, 145, .Some(0), 8, 3).is_empty() && find_grip_shapes([], 0, 145, .None, 0, 3).is_empty()
+}
+
+test "no open string sounds below the bass" {
+    // Fadd9 over C: the A string is lower than C on the first string.
+    let xs = find_grip_shapes(GUITAR_STRINGS, 5, grip_tones(5, 0) | 1u32 << 7, .Some(0), 0, 3)
+    assert !xs.is_empty() && xs.view_of().all({ g => g.text() != "807068" })
+    for g in xs {
+        let lowest = std.i32.MAX
+        for p in g.pitches(GUITAR_STRINGS, 0) { lowest = std.num.min(lowest, p) }
+        assert lowest % 12 == 0
+    }
 }
