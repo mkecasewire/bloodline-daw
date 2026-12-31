@@ -56,8 +56,11 @@ pub fn strikes(r: Recording) -> Vec<Strike> {
     out
 }
 
-// A kick is as strong below 100 Hz as above, a snare and most toms are not.
-priv fn is_kick(power: [Vec<f64>], k: u64) -> bool { gain_of(power[LOW], k, 0, 60) > 0.12 * gain_of(power[BODY], k, 0, 40) }
+// A kick goes on below 100 Hz about as strong as it is above. A rim, a snare and most toms do not. The narrow filter shows
+// the kick some milliseconds after the others do.
+priv fn is_kick(power: [Vec<f64>], k: u64) -> bool {
+    gain_of(power[LOW], k, 14, 54) > 0.125 * gain_of(power[BODY], std.u64.saturating_sub(k, 6), 0, 40)
+}
 
 // Noise that stays after the stroke, as wires and hands do, over a skin or some middle.
 priv fn is_snare(power: [Vec<f64>], k: u64, with_kick: bool) -> bool {

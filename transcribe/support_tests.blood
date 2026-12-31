@@ -88,3 +88,12 @@ test "a sound that cancels the drum is told from one that helps it" {
     assert bad.pairs[0].0 < -0.9 * bad.pairs[0].1
     assert fit_under(DRUM_RATE, x, [], [0.2], 48000.0, [0.0, std.f32.NAN], []).pairs.is_empty()
 }
+
+test "a rim shot and a clap are no kicks" {
+    let x = Vec.filled<f32>(400_000, 0.0)
+    for i in 0..16u64 {
+        put(mut x, places()[i], one(.Kick, 3), 0.8)
+        put(mut x, places()[i] + 0.22, one(if i % 2 == 0 { .Rim } else { .Clap }, 7 + i), 0.6)
+    }
+    assert furthest(only(heard(x), [.Kick]), places()) < 1.0
+}
