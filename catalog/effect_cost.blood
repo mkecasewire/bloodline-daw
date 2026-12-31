@@ -23,6 +23,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         PITCHER => 18
         SATURATOR => 16
         SHIFTER => 15
+        ENDLESS => 13
         PHASER => 15
         GRAINS => 14
         ROTARY => 14
