@@ -452,7 +452,7 @@ priv fn write_sounds(mut m: Model, starts: [f64], at: f64, end: f64) -> bool {
     let sounds = [x for x in m.loop_song.sounds if x.1 != 0 && wants(m.loop_song, x.0)]
     if sounds.is_empty() { return true }
     let .Some(track) = m.song.add_track(RISE_TRACK) else { return false }
-    m.heights.remove(track)
+    m.row_added(track)
     m.song.set_track_gain(track, RISE_GAIN)
     for i in 0..starts.len() { for (extra, sample) in sounds {
         if extra == .Riser && m.loop_song.parts[i].build && i + 1 < starts.len() {

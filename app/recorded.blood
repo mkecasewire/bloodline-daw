@@ -106,6 +106,7 @@ priv fn put_recorded(mut m: Model, clips: Vec<session.Clip>, files: Vec<u32>, of
             // Over another clip one of the two would be lost, so it gets a track of its own.
             let from = track_row(m, c.track)
             let .Some(track) = m.song.add_track(c.name) else { return false }
+            m.row_added(track)
             if !m.song.move_clips([c.id], 0.0, track_row(m, track) - from) { return false }
             there.track = track
         }
