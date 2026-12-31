@@ -4,6 +4,7 @@
 // before there were several, so that nothing had to move.
 import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
+import { forgetIndex, indexRows, keepIndex } from './song-search.js'
 import { bytesOf, readAudio, remakeable, tally } from './song-space.js'
 
 const PROJECT_KEY = 'current'
@@ -265,11 +266,13 @@ function collect(projects, samples, others, used, gone) {
 const otherSongs = (list, song) => [...new Set([FIRST, ...list.songs.map(({ id }) => id)])].filter((id) => id !== song)
 
 /** What the list of songs says about a saved one. */
-function describe(json) {
+function describe(json, projects, id) {
   try {
-    const { project, samples } = JSON.parse(new TextDecoder().decode(json))
+    const saved = JSON.parse(new TextDecoder().decode(json))
+    const { project, samples } = saved
+    const search = keepIndex(projects, id, saved)
     const bytes = samples.reduce((sum, { frames, channels }) => sum + (frames * channels * 4 || 0), json.length)
-    return { name: project.name, seconds: summary(json).seconds, bytes }
+    return { name: project.name, seconds: search.seconds ?? 0, bytes }
   } catch {
     return { name: 'Untitled', seconds: 0, bytes: json?.length ?? 0 }
   }
@@ -458,7 +461,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
         id = list.next++
         // One that could never be saved is not in the list yet.
         if (current && !list.songs.some((x) => x.id === song)) {
-          list.songs.push({ id: song, changed: now(), ...describe(current) })
+          list.songs.push({ id: song, changed: now(), ...describe(current, projects, song) })
         }
         projects.put(list, SONGS_KEY)
       }
@@ -489,7 +492,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
             const old = list.songs.find(({ id }) => id === song)
             const changed = json === current && old ? old.changed : now()
-            list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json) }]
+            if (json !== current || !old) {
+              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json, projects, song) }]
+            }
             list.last = song
             projects.put(list, SONGS_KEY)
             const used = usedKeys(next)
@@ -836,7 +841,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       projects.get(SONGS_KEY).onsuccess = ({ target }) => {
         const row = target.result?.songs.find((x) => x.id === from)
         if (!row) return
-        Object.assign(row, { changed: now(), ...describe(late) })
+        Object.assign(row, { changed: now(), ...describe(late, projects, from) })
         projects.put(target.result, SONGS_KEY)
       }
     })
@@ -1158,9 +1163,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     song: () => song,
 
     /** The songs, the last changed first: `{ id, name, changed, seconds, bytes }`. */
-    songs: () => enqueue(async () => {
+    songs: (search = false) => enqueue(async () => {
       if (!db) return []
       const { songs } = await readList()
+      if (search && songs.length) {
+        try {
+          await transaction(db, 'readwrite', (projects) => indexRows(projects, songs, (id) => songKey(PROJECT_KEY, id)))
+        } catch (error) {
+          report(`Some songs can only be found by name: ${explain(error)}.`)
+        }
+        for (const row of songs) if (row.search?.seconds !== undefined) row.seconds = row.search.seconds
+      }
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
     }),
 
@@ -1231,7 +1244,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             const json = renamed(saved.result, `${row.name} copy`)
             projects.put(json, songKey(PROJECT_KEY, to))
             projects.put({ ...blankHistory(), links: target.result.links }, songKey(HISTORY_KEY, to))
-            list.songs.push({ id: to, changed: now(), ...describe(json) })
+            list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
           }
         }
@@ -1252,6 +1265,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
       projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
         for (const version of target.result?.versions ?? []) versions.delete(versionKey(version.id, id))
         projects.delete(songKey(PROJECT_KEY, id))
+        forgetIndex(projects, id)
         projects.delete(songKey(HISTORY_KEY, id))
         projects.delete(songKey(FLAC_KEY, id))
         if (id === FIRST) projects.delete(BACKUP_KEY)

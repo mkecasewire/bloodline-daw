@@ -50,9 +50,9 @@ test "a clip from the middle of a recording plays in tune on a new track below, 
     assert heard_at(d, catalog.SAMPLER_ROOT) == 57.0 && close(heard_at(d, catalog.SAMPLER_TUNE), 20.0)
     assert heard_at(d, catalog.SAMPLER_START) == 0.25 && heard_at(d, catalog.SAMPLER_END) == 0.75
     assert heard_at(d, catalog.SAMPLER_LOOP_START) == 0.25 && heard_at(d, catalog.SAMPLER_LEVEL) == 0.25
-    // It is selected, its panel is open and the computer keys play it.
+    // It is selected, its panel is open and the computer keys play it. The panel asks for the sound it draws.
     let track = r.m.song.project().tracks[1].id
-    assert r.m.live_track() == track && r.m.live_play.on && asked(mut r) == "169:1"
+    assert r.m.live_track() == track && r.m.live_play.on && asked(mut r) == "169:1 ${LEND_SOUND}:1"
     assert r.m.dock is .Some(x) && x.track == track && x.instrument && r.m.clip_sound.unsure == 0
     let made = r.m.song.save()
     let copy = session.Session.new()

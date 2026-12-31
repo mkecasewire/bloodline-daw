@@ -7,7 +7,8 @@ priv const NEW_SOUNDS: [(u32, u32); 3] = [(SYNTH, 8), (FM, 6), (WAVETABLE, 30)]
 @timeout(ms: 120000)
 test "the new sounds are as loud as each other, never clip and end" {
     for (kind, first) in NEW_SOUNDS {
-        for index in first..catalog.preset_count(kind) {
+        // Those of the wavetable synth from 35 on have tests of their own in `more_tables_tests.blood`.
+        for index in first..(if kind == WAVETABLE { 35 } else { catalog.preset_count(kind) }) {
             let .Some(sound) = catalog.preset(kind, index) else { assert false; return }
             let i = make(kind, 48_000.0)
             for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }

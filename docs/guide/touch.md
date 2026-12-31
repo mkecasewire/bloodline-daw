@@ -18,6 +18,8 @@ While you drag, a small label beside your finger shows the exact place or value.
 
 After your first touch, five buttons show at the bottom.
 
+![Tap Edit to the left of Shift to draw with one finger.](touch.png)
+
 - **Edit** lets one finger select time, draw notes and move tracks instead of scrolling. Two fingers still scroll and zoom.
 - **Shift**, **Ctrl** and **Alt** stay down until you tap them again. Tap **Ctrl** and drag a clip to copy it, for example.
 - **Search** finds every command by its name, also those that have a key.

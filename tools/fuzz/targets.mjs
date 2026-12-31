@@ -171,11 +171,11 @@ function useProject(modules, app, beat) {
     app.step()
   }
   for (const [kind, x, y] of [[3, 376, 105], [4, 376, 105], [3, 700, 160], [5, 700, 160]]) app.step(kind, 0, x * 16, y * 16)
-  app.step(7, 8, 100)
+  app.step(7, 1, 100)
   app.call('app_transport', app.handle, 1e5, 1)
   app.step()
   accept()
-  for (let i = 0; i < 3; i++) app.step(7, 8, 122)
+  for (let i = 0; i < 3; i++) app.step(7, 1, 122)
   accept()
 }
 
@@ -345,6 +345,7 @@ function plan(modules, seeds) {
 
 // The exports that `app` and `engine` call in a random order, with the kind of each argument. A case is text: one call
 // per line, `h` for the open handle, and slices as `[1,2]`, `4096*0.5`, `4096*noise`, "text" or `project`.
+// The kinds in `OPENERS` are handles too: `new` for the one opened last and `old` for the one before it.
 const CALLS = {
   engine: {
     bl_open: ['rate'],
@@ -395,29 +396,49 @@ const CALLS = {
     bl_sound: ['text', 'bpm', 'semitones', 'rate', 'out', 'same'],
     bl_stretch: ['rate', 'speed', 'semitones', 'f32', 'same', 'out', 'same'],
     bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
-    bl_wave_open: ['text', 'revision'],
-    bl_wave_info: ['h', 'out64'],
-    bl_wave_decode: ['h', 'text', 'channel', 'out'],
-    bl_wave_close: ['h'],
+    bl_wave_open: ['audio', 'size'],
+    bl_wave_info: ['wave', 'out64'],
+    bl_wave_decode: ['wave', 'bytes', 'channel', 'out'],
+    bl_wave_close: ['wave'],
     bl_resample_open: ['rate', 'rate', 'revision', 'channels', 'channel'],
-    bl_resample_out_frames: ['h'],
-    bl_resample_next_frame: ['h'],
-    bl_resample_feed: ['h', 'f32', 'same'],
-    bl_resample_read: ['h', 'out', 'same'],
-    bl_resample_close: ['h'],
+    bl_resample_out_frames: ['resampler'],
+    bl_resample_next_frame: ['resampler'],
+    bl_resample_feed: ['resampler', 'f32', 'same'],
+    bl_resample_read: ['resampler', 'out', 'same'],
+    bl_resample_close: ['resampler'],
     bl_flac_dec_open: [],
-    bl_flac_dec_push: ['h', 'text'],
-    bl_flac_dec_finish: ['h'],
-    bl_flac_dec_step: ['h'],
-    bl_flac_dec_info: ['h', 'ids'],
-    bl_flac_dec_take: ['h', 'ids'],
-    bl_flac_dec_close: ['h'],
-    bl_flac_take_sizes: ['h', 'ids'],
-    bl_flac_fdec_open: ['text'],
-    bl_flac_fdec_frame_f32: ['h', 'text', 'channel', 'out'],
-    bl_flac_fdec_close: ['h'],
+    bl_flac_dec_push: ['decoder', 'file'],
+    bl_flac_dec_finish: ['decoder'],
+    bl_flac_dec_step: ['decoder'],
+    bl_flac_dec_info: ['decoder', 'ids'],
+    bl_flac_dec_take: ['decoder', 'outi32'],
+    bl_flac_dec_close: ['decoder'],
+    bl_flac_open: ['rate', 'channels', 'bits'],
+    bl_flac_write: ['encoder', 'i32'],
+    bl_flac_finish: ['encoder'],
+    bl_flac_take: ['encoder', 'out8'],
+    bl_flac_take_sizes: ['encoder', 'outu32'],
+    bl_flac_header: ['encoder', 'out8'],
+    bl_flac_close: ['encoder'],
+    bl_flac_fdec_open: ['header'],
+    bl_flac_fdec_frame_f32: ['reader', 'bytes', 'channel', 'out'],
+    bl_flac_fdec_close: ['reader'],
+    bl_dither_open: ['rate', 'bits', 'channel', 'revision'],
+    bl_dither_process: ['dither', 'f32', 'same', 'fit', 'fit'],
+    bl_dither_close: ['dither'],
+    bl_ringing: ['h'],
+    bl_measure: ['h', 'channel'],
+    bl_measure_audio: ['h', 'f32', 'same'],
+    bl_measured: ['h', 'out'],
   },
   app: {
+    open_surface: ['px', 'px', 'channel'],
+    close_surface: ['h'],
+    app_measured: ['h', 'channel', 'levels'],
+    app_preview_sample: ['h'],
+    app_preview_state: ['h', 'id', 'time', 'channel'],
+    app_outputs: ['h', 'channel', 'channel', 'lines'],
+    app_storage: ['h', 'size64', 'size64', 'channel'],
     app_revision: ['h'],
     app_plan: ['h', 'time', 'out64'],
     app_effect: ['h'],
@@ -451,8 +472,10 @@ const CALLS = {
     app_job: ['h', 'time'],
     app_tune_notes: ['h', 'id', 'plan'],
     app_paint_found: ['h', 'id', 'map'],
+    app_voice_found: ['h', 'id', 'map'],
     app_paint_view: ['h', 'out64'],
     app_mix_check: ['h', 'time', 'text'],
+    app_clashes: ['h', 'json'],
     app_job_request: ['h', 'out8'],
     app_idea: ['h', 'time'],
     app_idea_request: ['h', 'out8'],
@@ -481,6 +504,8 @@ const CALLS = {
     app_samples_key: ['h', 'id', 'channel', 'channel', 'time', 'time'],
     app_samples_shift: ['h', 'id'],
     app_clip_pitch: ['h', 'id', 'map'],
+    app_sample_wanted: ['h', 'out64'],
+    app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
@@ -512,6 +537,8 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_import_text: ['h', 'out8'],
+    app_groove: ['h', 'id', 'out8'],
+    app_groove_open: ['h', 'json'],
     app_live_found: ['h', 'out8'],
     app_live_unsure: ['h', 'json'],
     app_live_looking: ['h', 'id'],
@@ -532,17 +559,22 @@ const CALLS = {
     app_notice: ['h', 'text'],
     app_news: ['h', 'text'],
     app_run: ['h', 'text'],
+    app_tidy_job: ['h', 'out8'],
+    app_tidy_done: ['h', 'ids'],
     app_mix_job: ['h', 'out8'],
     app_mix_show: ['h', 'channel'],
     app_mix_done: ['h', 'f32'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_songs: ['h', 'json'],
+    app_references: ['h', 'json'],
     app_space: ['h', 'json'],
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
+    app_own_theme: ['h', 'json'],
+    app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
@@ -580,8 +612,8 @@ const CALLS = {
     app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
     app_plugin_cells: ['h', 'out8'],
-    app_plugin_cell_input: ['h', 'id', 'id', 'out64'],
-    app_plugin_cell_sound: ['h', 'id', 'id', 'id', 'time', 'channel'],
+    app_plugin_cell_input: ['h', 'id', 'id', 'time', 'out64'],
+    app_plugin_cell_sound: ['h', 'id', 'id', 'id', 'time', 'channel', 'time'],
     app_plugin_settings: ['h', 'id', 'json'],
     app_plugin_texts: ['h', 'id', 'id', 'json'],
     app_plugin_moved: ['h', 'id', 'id'],
@@ -675,6 +707,46 @@ const CALLS = {
   },
 }
 
+// What gives each kind of handle, and what frees it.
+const OPENERS = {
+  bl_open: 'h', open_surface: 'h', bl_wave_open: 'wave', bl_resample_open: 'resampler', bl_flac_dec_open: 'decoder', bl_flac_open: 'encoder',
+  bl_flac_fdec_open: 'reader', bl_dither_open: 'dither',
+}
+const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
+// The codes for a handle that is not open. All others give nothing, 0 or -1.
+const NOT_OPEN = { bl_plan: 1, bl_launch: 1, bl_flac_dec_step: 3 }
+const HANDLES = new Set(Object.values(OPENERS))
+
+// Opens a panel by its name in the command search (Ctrl+K).
+const panel = (name) => ['step_surface h 7 1 107 0', `edit_surface h 1 0 end "${name.replaceAll(' ', '\\u0020')}"`, 'step_surface h 0 0 0 0', 'step_surface h 7 0 13 0', 'step_surface h 0 0 0 0']
+
+// Calls that belong together, in the order in which a page makes them. `@` is the handle opened before, and
+// `?` a value of the call's kind. `chain` leaves some out, repeats some, runs two at once, closes twice and goes on after closing.
+const CHAINS = {
+  engine: [
+    ['bl_flac_open ? ? ?', 'bl_flac_write @ ?', 'bl_flac_take @ ?', 'bl_flac_write @ ?', 'bl_flac_finish @', 'bl_flac_header @ ?', 'bl_flac_take_sizes @ ?', 'bl_flac_take @ ?', 'bl_flac_close @'],
+    // Encodes, and reads that again in both ways.
+    ['bl_flac_open 48000 2 16', 'bl_flac_write @ 30000*noise', 'bl_flac_finish @', 'bl_flac_header @ 42*0', 'bl_flac_take_sizes @ 9*0', 'bl_flac_take @ 200000*0', 'bl_flac_close @',
+      'bl_flac_fdec_open header', ...Array(4).fill('bl_flac_fdec_frame_f32 @ frame ? 100000*0'), 'bl_flac_fdec_close @',
+      'bl_flac_dec_open', 'bl_flac_dec_push @ stream', 'bl_flac_dec_finish @', ...Array(9).fill(['bl_flac_dec_step @', 'bl_flac_dec_take @ 100000*0']).flat(), 'bl_flac_dec_close @'],
+    ['bl_flac_dec_open', 'bl_flac_dec_push @ ?', 'bl_flac_dec_finish @', ...Array(3).fill(['bl_flac_dec_step @', 'bl_flac_dec_info @ ?', 'bl_flac_dec_take @ ?']).flat(), 'bl_flac_dec_close @'],
+    ['bl_dither_open ? ? ? ?', 'bl_dither_process @ ? ? ? ?', 'bl_dither_process @ ? ? ? ?', 'bl_dither_close @'],
+    ['bl_resample_open ? ? ? ? ?', 'bl_resample_out_frames @', ...Array(3).fill(['bl_resample_next_frame @', 'bl_resample_feed @ ? ?', 'bl_resample_read @ ? ?']).flat(), 'bl_resample_close @'],
+    ['bl_wave_open ? ?', 'bl_wave_info @ ?', 'bl_wave_decode @ ? ? ?', 'bl_wave_decode @ ? ? ?', 'bl_wave_close @'],
+    ['bl_measure h 1', 'bl_measure_audio h ? ?', 'bl_measured h ?', 'bl_play h 0', 'bl_render h ? ?', 'bl_measured h 128*0', 'bl_measure h ?', 'bl_measured h ?'],
+    ['bl_play h ?', 'bl_render h ? ?', 'bl_stop h', 'bl_ringing h', 'bl_render h ? ?', 'bl_ringing h', 'bl_render h ? ?', 'bl_ringing h'],
+    ['bl_open ?', 'bl_plan @ plan', 'bl_play @ ?', 'bl_render @ ? ?', 'bl_close @'],
+  ],
+  app: [
+    [...panel('Loudness'), 'app_measured h 0 ?', 'step_surface h 0 0 0 0', 'app_measured h 1 ?', 'step_surface h 0 0 0 0', 'app_measured h ? ?', 'step_surface h 0 0 0 0'],
+    [...panel('Preferences: Audio'), 'app_outputs h ? ? ?', 'step_surface h 0 0 0 0', 'app_outputs h 2 ? ?', 'step_surface h 0 0 0 0'],
+    [...panel('Preferences: Files'), 'app_storage h ? ? ?', 'step_surface h 0 0 0 0', 'app_storage h ? ? ?', 'step_surface h 0 0 0 0'],
+    ['app_import_begin h ? 48000 2 4096', 'app_import_feed h 6 4096*noise 4096*noise', 'app_import_end h 6 ? ?', 'app_import_end h 6 ? ?', 'app_import_feed h 6 ? ?', 'app_import_cancel h 6', 'app_import_cancel h 6'],
+    ['app_preview_sample h', 'app_preview_state h 5 ? 1', 'step_surface h 0 0 0 0', 'app_preview_state h ? ? ?', 'step_surface h 0 0 0 0', 'app_preview_sample h'],
+    ['open_surface ? ? ?', 'step_surface @ 0 0 0 0', 'app_load @ project', 'app_plan @ ? ?', 'app_save @ ?', 'step_surface @ ? ? ? ?', 'close_surface @'],
+  ],
+}
+
 /** Exports of the module that no table names, so that new ones are noticed. */
 export function uncovered(modules) {
   return ['app', 'engine'].flatMap((name) => {
@@ -686,15 +758,26 @@ export function uncovered(modules) {
 
 const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
 const SANE = {
-  h: ['h'], level: [1, 2, 3, 8, 0, 9], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], percent: [80, 100, 150], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
+  bits: [16, 24], size64: [-1, 0, 5e9, 1e12], level: [1, 2, 3, 8, 0, 9], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], percent: [80, 100, 150], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
   speed: [0.25, 0.8, 1, 1.5, 4], semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
 }
 const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
-const WHOLE = ['beats', 'id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
+const WHOLE = ['bits', 'beats', 'id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
 
 function argument(r, kind) {
+  // Now and then a handle that is not one, or one of something else.
+  if (HANDLES.has(kind)) return r.chance(0.95) ? (kind === 'h' ? 'h' : r.pick(['new', 'new', 'new', 'old'])) : String(r.pick([0, 1, 2, 4294967296, 2 ** 53, 'h', 'old']))
+  if (kind === 'file' || kind === 'audio') return r.pick([...Array(6).fill(kind === 'audio' ? 'wave' : r.pick(['flac', 'stream'])), 'flac', 'wave', '"a"', '[]'])
+  if (kind === 'header') return r.pick(['header', 'header', 'header', 'flac', '42*0', '[]'])
+  if (kind === 'bytes') return r.pick(['frame', 'frame', 'taken', 'wave', `${r.pick(LENGTHS)}*noise`, '[]'])
+  if (kind === 'size' && r.chance(0.8)) return 'size'
+  if (kind === 'size') kind = 'revision'
+  if (kind === 'i32') return `${r.pick([...LENGTHS, 100000, r.chance(0.2) ? 2 ** 20 + 8 : 8192])}*${r.chance(0.8) ? 'noise' : r.pick(HOSTILE_INTS)}`
+  // The 43 numbers of `bl_measured`.
+  if (kind === 'levels') return r.pick(['43*-23', '43*-23', '43*-120', `43*${r.pick(HOSTILE_FLOATS)}`, '42*0', '[]'])
+  if (kind === 'lines') return r.pick(['"Speakers\\nHeadphones"', '"Speakers\\nHeadphones"', '"\\n\\n\\n"', '""', '[255,10,128]', argument(r, 'text')])
   if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
   // A scale, and the keyboard map that leaves out the second of three keys. Each may come in the place of the other.
   if (kind === 'scala') return r.pick(['"x\\n2\\n3/2\\n1200.0"', '"3\\n0\\n127\\n60\\n69\\n440.0\\n2\\n0\\nx\\n1"', '[]', '"x\\n1\\n1e308"', '[255]'])
@@ -707,18 +790,36 @@ function argument(r, kind) {
   // The first is a scale that moves each key up by one.
   if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
-  if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
+  if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 4096, 48000, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
   if (kind === 'f32') return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? 'noise' : r.pick(HOSTILE_FLOATS)}`
-  if (r.chance(kind === 'h' ? 0.97 : 0.8)) return String(r.pick(SANE[kind]))
-  if (kind === 'h') return String(r.pick([0, 1, 2, 4294967296, 2 ** 53]))
+  if (r.chance(0.8)) return String(r.pick(SANE[kind]))
   // Object.is keeps the sign of -0, which String drops.
   const value = r.pick(WHOLE.includes(kind) ? HOSTILE_INTS : HOSTILE_FLOATS)
   return Object.is(value, -0) ? '-0' : String(value)
 }
 
-function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, scala: Uint8Array, xml: Uint8Array, score: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+let sines = new Float64Array(0)
+/** The first `length` values of a noise that is always the same. */
+function noise(length) {
+  if (sines.length < length) sines = Float64Array.from({ length }, (_, i) => Math.sin(i * i))
+  return sines.subarray(0, length)
+}
+
+// Whether a kind is an array; the others are numbers and handles.
+const isSlice = (kind) => /^(f32|i32|out|text|file|audio|header|bytes|levels|lines|scala|xml|score|midi|map|json|plan|ids|words|fit)/.test(kind)
+
+/** The array for a token. `made` is what the encoder gave last: `header`, `taken` and the lengths of its frames in `sizes`. */
+function slice(kind, token, seeds, made) {
+  if (token === 'flac') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.flac')))
+  if (token === 'wave') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.wav')))
+  if (token === 'header' || token === 'taken') return made[token].slice()
+  if (token === 'stream') return new Uint8Array([...made.header, ...made.taken])
+  if (token === 'frame') {
+    const size = made.sizes[made.frame++] ?? 0
+    return made.taken.slice(made.at, (made.at += size))
+  }
+  const Type = { file: Uint8Array, audio: Uint8Array, header: Uint8Array, bytes: Uint8Array, lines: Uint8Array, i32: Int32Array, outi32: Int32Array, fit: Int32Array, outu32: Uint32Array, text: Uint8Array, scala: Uint8Array, xml: Uint8Array, score: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'sheet') return new TextEncoder().encode(SCORE)
@@ -728,21 +829,45 @@ function slice(kind, token, seeds) {
   if (token[0] === '"') return new TextEncoder().encode(JSON.parse(token))
   if (token[0] === '[') return Type.from(token.slice(1, -1).split(',').filter(Boolean).map(Number))
   const [length, value] = token.split('*')
-  return Type.from({ length: Number(length) }, (_, i) => (value === 'noise' ? Math.sin(i * i) : Number(value)))
+  if (value !== 'noise') return new Type(Number(length)).fill(Number(value))
+  const values = noise(Number(length))
+  return Type === Float32Array ? new Type(values) : Type.from(values, (x) => x * 100)
 }
 
 function calls(name, modules, seeds) {
   const table = CALLS[name]
   const names = Object.keys(table)
-  const line = (r, call) => {
+  /** A call with the values of `given`, and one of the call's kind for each `?` or when nothing is given. */
+  const line = (r, call, given = []) => {
     const tokens = []
     let before
-    for (const kind of table[call]) {
+    for (const [i, kind] of table[call].entries()) {
+      if (kind !== 'same') before = kind
+      if (given[i] && given[i] !== '?') tokens.push(given[i])
       // The right side is usually as long as the left.
-      if (kind === 'same' && r.chance(0.9)) tokens.push(tokens.at(-1))
-      else tokens.push(argument(r, kind === 'same' ? before : (before = kind)))
+      else if (kind === 'same' && r.chance(0.9)) tokens.push(tokens.at(-1))
+      // An output that has to be as long as the input.
+      else if (kind === 'fit') tokens.push(r.chance(0.9) ? `${tokens.at(-1).split('*')[0]}*0` : argument(r, 'outi32'))
+      else tokens.push(argument(r, before))
     }
     return [call, ...tokens].join(' ')
+  }
+  /** One of the chains, or two of the same at once, with a few steps left out, repeated or done after closing. */
+  const chain = (r) => {
+    const steps = r.pick(CHAINS[name]).map((step) => step.split(' '))
+    const opens = steps.some(([call]) => OPENERS[call])
+    const handles = opens && r.chance(0.3) ? ['new', 'old'] : ['new']
+    const lines = []
+    const add = ([call, ...given]) => {
+      for (const handle of handles) lines.push(line(r, call, given.map((token) => (token === '@' ? handle : token))))
+    }
+    for (const [i, step] of steps.entries()) {
+      if (!OPENERS[step[0]] && r.chance(0.07)) continue
+      add(step)
+      if (r.chance(CLOSERS[step[0]] ? 0.5 : 0.1)) add(step)
+    }
+    if (opens) for (let left = r.below(3); left > 0; left--) add(r.pick(steps))
+    return lines
   }
   // What a page does in order, so that random calls meet samples and plans that are really there.
   const useful = {
@@ -757,13 +882,14 @@ function calls(name, modules, seeds) {
       // Audio that cannot be played, in samples that are.
       if (r.chance(0.3)) for (const i in lines) lines[i] = lines[i].replaceAll('*noise', () => `*${r.pick(HOSTILE_FLOATS)}`)
       for (let left = 5 + r.below(40); left > 0; left--) {
-        if (name === 'app' && r.chance(0.3)) {
+        if (r.chance(name === 'app' ? 0.05 : 0.15)) lines.push(...chain(r))
+        else if (name === 'app' && r.chance(0.3)) {
           // A click or a drag somewhere, often twice for a double click.
           const [x, y, to] = [r.below(1440) * 16, r.pick([r.below(60), r.below(900)]) * 16, r.pick([0, 0, r.below(20000)])]
           const mods = r.pick(SANE.mods)
           const press = [`step_surface h 3 0 ${x} ${y}`, `step_surface h 4 ${mods} ${x} ${y}`, `step_surface h 3 ${mods} ${x + to} ${y}`, `step_surface h 5 ${mods} ${x + to} ${y}`]
           lines.push(...press, ...(r.chance(0.4) ? press : []))
-          if (r.chance(0.3)) lines.push(`edit_surface h 0 0 99 ""`, `edit_surface h 1 0 99 ${argument(r, 'text')}`, `edit_surface h 8 0 99 ""`)
+          if (r.chance(0.3)) lines.push(`edit_surface h 0 0 end ""`, `edit_surface h 1 0 end ${argument(r, 'text')}`, `edit_surface h 8 0 0 ""`)
         } else lines.push(line(r, r.pick(names)))
       }
       return new TextEncoder().encode(lines.join('\n') + '\n')
@@ -772,6 +898,12 @@ function calls(name, modules, seeds) {
       const it = name === 'app' ? new App(modules, beat) : new Instance(modules.engine, beat)
       it.handle ??= it.call('bl_open', RATE)
       const samples = new Map()
+      // What each open handle is, and the last two of each kind.
+      const live = new Map([[it.handle, 'h']])
+      const slots = { h: [it.handle] }
+      // Resamplers between equal rates. They keep every bit, so what is not finite comes out again (convert/convert_tests.blood).
+      const copying = new Set()
+      const made = { header: new Uint8Array(0), taken: new Uint8Array(0), sizes: [], frame: 0, at: 0 }
       let accepted = false
       for (const text of new TextDecoder().decode(bytes).split('\n').filter(Boolean)) {
         const [call, ...tokens] = text.split(' ')
@@ -780,28 +912,55 @@ function calls(name, modules, seeds) {
         let before = kinds[0]
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
-          if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|scala|xml|score|midi|map|json|plan|ids|words)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          if (HANDLES.has(kind)) return token === 'h' ? it.handle : token === 'new' || token === 'old' ? (slots[kind]?.at(token === 'new' ? -1 : -2) ?? 0n) : BigInt(token)
+          if (kind === 'revision') return BigInt(token)
+          if (token === 'end') return it.header[25]
+          return isSlice(kind) ? slice(kind, token, seeds, made) : Number(token)
         })
+        if (call === 'bl_wave_open') args[1] = tokens[1] === 'size' ? BigInt(args[0].length) : BigInt(tokens[1])
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {
           const header = new DataView(it.header.buffer)
           args.splice(1, 0, header.getBigUint64(56, true), it.time, header.getBigUint64(88, true))
         }
         // The engine may hold the samples it was given, and one more while it replaces one.
-        if (call === 'bl_sample_begin') samples.set(args[1], args[2] * args[3] * 4)
+        const sample = `${args[0]} ${args[1]}`
+        if (call === 'bl_sample_begin') samples.set(sample, args[2] * args[3] * 4)
         if (call === 'bl_sample_begin' && args[2] * args[3] * 4 <= 2 ** 31) it.held = Math.max(it.held, [...samples.values()].reduce((a, b) => a + b, 0))
         const result = it.call(call, ...args)
-        if (call === 'bl_sample_begin' && !result) samples.delete(args[1])
-        if (call === 'bl_open' && result) {
-          it.call('bl_close', it.handle)
-          it.handle = result
-          samples.clear()
+        if (HANDLES.has(kinds[0]) && live.get(args[0]) !== kinds[0]) {
+          // Nothing but a failure may come back for a handle that was closed, never given or is of another kind.
+          check(call in NOT_OPEN ? result === NOT_OPEN[call] : !result || Number(result) === -1, `${call}: takes a handle that is not open`)
+        } else if (CLOSERS[call]) {
+          check(result !== 0, `${call}: refuses an open handle`)
+          live.delete(args[0])
+          // Goes on with the other engine or window, if there is one. `new` is still the closed one.
+          if (args[0] === it.handle) it.handle = slots.h.findLast((h) => live.has(h)) ?? it.handle
         }
+        if (call === 'bl_sample_begin' && !result) samples.delete(sample)
+        if (OPENERS[call] && result) {
+          const kind = OPENERS[call]
+          check(!live.has(result), `${call}: gives a handle that is in use`)
+          live.set(result, kind)
+          if (call === 'bl_resample_open' && args[0] === args[1]) copying.add(result)
+          const slot = (slots[kind] ??= [])
+          slot.push(result)
+          if (kind === 'h') {
+            it.handle = result
+            // Two engines or windows are enough at once.
+            const oldest = slot.length > 2 ? slot.shift() : 0n
+            if (live.delete(oldest)) it.call(name === 'app' ? 'close_surface' : 'bl_close', oldest)
+            for (const key of samples.keys()) if (key.startsWith(`${oldest} `)) samples.delete(key)
+          }
+        }
+        if (call === 'bl_flac_header' && result === 42 && args[1].length >= 42) made.header = args[1].slice(0, 42)
+        if (call === 'bl_flac_take' && result && args[1].length >= result) Object.assign(made, { taken: args[1].slice(0, result), frame: 0, at: 0 })
+        if (call === 'bl_flac_take_sizes' && result && args[1].length >= result) Object.assign(made, { sizes: [...args[1].slice(0, result)], frame: 0, at: 0 })
         accepted ||= !!result
+        if (call === 'bl_resample_read' && copying.has(args[0])) continue
         for (const [i, kind] of kinds.entries()) if (/^out/.test(kind) || (kind === 'same' && /^out/.test(kinds[i - 1]))) finite(call, args[i])
       }
-      if (name === 'app') useProject(modules, it, beat)
+      if (name === 'app' && live.has(it.handle)) useProject(modules, it, beat)
       return accepted
     },
   }
