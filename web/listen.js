@@ -1,5 +1,6 @@
 // One disposable worker per job. It asks for a range only after processing the
 // previous one. The caller can keep using its original audio, even after abort.
+import { workerFault } from './late.js'
 let busy = false
 
 async function run(kind, { channels, rate }, progress = () => {}, signal, method) {
@@ -21,7 +22,7 @@ async function run(kind, { channels, rate }, progress = () => {}, signal, method
     return await new Promise((resolve, reject) => {
       abort = () => reject(signal.reason)
       signal?.addEventListener('abort', abort, { once: true })
-      worker.onerror = (event) => reject(Error(event.message || 'Could not run the analysis worker'))
+      worker.onerror = (event) => reject(Error(workerFault(event)))
       worker.onmessageerror = () => reject(Error('Could not read the analysis result'))
       worker.onmessage = ({ data }) => {
         try {
@@ -57,9 +58,9 @@ export function harmony(audio, progress, signal) {
   return run(0, audio, progress, signal)
 }
 
-/** Rows of [start seconds, duration seconds, MIDI pitch, velocity, cents]. */
-export function melody(audio, progress, signal) {
-  return run(1, audio, progress, signal)
+/** Rows of [start seconds, duration seconds, MIDI pitch, velocity, cents]. For tablature the last word is a bend or slide code. */
+export function melody(audio, progress, signal, tablature = false) {
+  return run(tablature ? 6 : 1, audio, progress, signal)
 }
 
 /** Rows of [seconds, kind, strength]. Kinds 0–4 are kick, snare, closed hat, open hat and other. */

@@ -124,7 +124,7 @@ test "the steps of a pattern are explained and can still be drawn" {
         rest_on(mut r, name)
         assert shown_text(r) == (catalog.explain(catalog.STEP_FX, index) ?? "?")
     }
-    r.move_to(0, 700.0, 10.0)
+    r.move_to(0, 700.0, 1.0)
     assert shown_text(r).is_empty()
     let (x, y, w, h) = r.controls("Step 2 level")[0]
     r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 1.0))
@@ -168,9 +168,12 @@ test "every explanation fits into two lines of a window of 1,024" {
             texts.push(t)
         }
     } } }
-    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes, .ClipTab, .InstrumentTab, .EffectsTab, .NotesTab, .Page, .PadView, .Pad, .KitPiece, .KitPlace, .Layer, .Operator, .Mover, .Shape, .Band, .Source, .Registration, .Hear, .ChooseFile, .OwnTable, .SaveTable, .EchoShape, .AddEcho, .NoteSteps, .FitPhase, .AddToBranch, .LayerBorder, .SoftBlend, .ByLoudness, .Evenly, .KickCurve, .TailKey, .KeepKick, .Credit] {
+    for t in [Topic.Volume, .MainVolume, .Pan, .Send, .Macro, .Arm, .Mute, .Solo, .Route, .Delay, .SendLevel, .BeforeFader, .AddEffect, .AddGroup, .AddReturn, .ClearSolo, .ShowStrips, .Narrow, .Mixes, .LevelLine, .FollowTempo, .FileTempo, .HalfTempo, .DoubleTempo, .Split, .Duplicate, .Delete, .Takes, .ClipTab, .InstrumentTab, .EffectsTab, .NotesTab, .Page, .PadView, .Pad, .KitPiece, .KitPlace, .Layer, .Operator, .Mover, .Shape, .Band, .Source, .Registration, .Hear, .ChooseFile, .OwnTable, .SaveTable, .EchoShape, .AddEcho, .NoteSteps, .FitPhase, .AddToBranch, .LayerBorder, .LayerMix, .EvenOut, .WideBlend, .SoftBlend, .ByLoudness, .Evenly, .KickCurve, .TailKey, .KeepKick, .Credit, .FootSwitch] {
         texts.push(r.m.explanation(t) ?? "")
     }
+    // The longest keys that a set or a person may give.
+    let longest = ["${title_words(b).0}${if title_words(b).1.is_empty() { "" } else { " Key: Ctrl+Alt+Shift+Backspace." }}" for b in TITLE_BUTTONS]
+    texts.append_move(longest)
     for f in [ClipField.Start, .End, .Length, .Gain, .FadeIn, .FadeOut, .Tempo, .Pitch] { texts.push(r.m.explanation(.Field { field: f }) ?? "") }
     for text in texts {
         assert !text.is_empty()
@@ -297,69 +300,159 @@ priv fn said_places(r: Rig) -> Vec<(str, f64, f64)> {
     out
 }
 
-// What on the open panel says nothing when the pointer rests on it. All that lies below the title counts; in the title and in the
-// list on the left only these names and the pads.
-priv const TAB_NAMES: [str; 23] = [
-    "Clip", "Instrument", "Effects", "Notes", "Earlier", "More", "1", "2", "3", "4", "5", "6", "7", "8",
-    "Pad", "Layers", "All pads", "Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3",
+priv const TITLE_BUTTONS: [TitleButton; 36] = [
+    .Kind, .Switch, .Sound, .EarlierSound, .NextSound, .BetweenSounds, .Original, .RemoveInstrument, .SoundFile, .Zones, .SaveSfz, .Style
+    .BassSettings, .BassSteps, .MidiOutput, .Program, .Controllers, .EndNotes, .Chains, .EffectSound, .Sidechain, .BeforeOrAfter
+    .NotesFrom, .HoldNotes, .SongKey, .EightBands, .ResetBand, .KeepLevel, .Recording, .Capture, .LearnNoise, .KeepLoop, .RedoLayer, .KeepLayers, .TuneBoom, .SpreadNotes
 ]
 
-priv fn silent_places(mut r: Rig, kind: u32) -> Vec<str> {
-    let out: Vec<str> = []
+// The controls of the panels that say nothing yet. A new control needs a sentence and no line here: these lists may only get shorter.
+// The title of a panel has none, and neither has what lies below it.
+priv const UNEXPLAINED_INSTRUMENTS: [str; 18] = [
+    "Copy, paste or move the instrument", "Keyboard", "Make a sampled copy…", "Settings A", "Settings B", "Reset settings",
+    "How far the pitch wheel bends", "Add a layer", "Close the instrument", "Choose file", "Own track", "Edit…",
+    "Use everything the file has…", "Another pattern", "Open Bloodsynth", "Licence", "Open a .syx file…", "Allow MIDI",
+]
+priv const UNEXPLAINED_EFFECTS: [str; 9] = [
+    "the name of an effect", "Up", "Down", "Remove", "Settings A", "Settings B", "Reset settings", "Close the effects", "Match level",
+]
+priv const UNEXPLAINED_MIXER: [str; 7] = [
+    "Write", "How moves are written: Touch", "Make the strip of B narrow", "Highest peak, B",
+    "Side of B on the crossfader", "Type the Main level", "Highest peak, Main",
+]
+priv const UNEXPLAINED_CLIP: [str; 3] = ["Clip in detail", "Waveform", "Frequencies"]
+
+// Adds what says nothing when the pointer rests on it, once each. `place` tells what to call a control there, or `.None` to leave it out.
+priv fn add_silent(mut r: Rig, mut out: Vec<str>, place: |str, f64, f64| -> Option<str>) {
+    for (name, x, y) in said_places(r) {
+        let .Some(called) = place(name, x, y) else { continue }
+        if out.contains(called) { continue }
+        r.move_to(0, 700.0, 10.0)
+        r.move_to(0, x, y)
+        // A picture without a handle in its middle.
+        if name.is_empty() && r.m.hover is .None { continue }
+        if shown_text(r).is_empty() { out.push(called) }
+    }
+}
+
+// The same for all pages of the open instrument or effect.
+priv fn add_silent_pages(mut r: Rig, kind: u32, mut out: Vec<str>) {
+    let title = catalog.kind_name(kind) ?? "$kind"
     let seen: Vec<str> = []
-    let tabs = TAB_NAMES.to_vec()
     for page in 0..12u32 {
         if r.m.dock is .Some(d) { r.m.dock = .Some(Dock { page, ..d }) }
         r.redraw()
-        let all = said_places(r)
         // The last page again.
-        let looks = std.text.join(["$name $x $y" for (name, x, y) in all], ", ")
+        let looks = std.text.join(["$name $x $y" for (name, x, y) in said_places(r)], ", ")
         if seen.contains(looks) { continue }
         seen.push(move looks)
         let top = r.m.dock_top() + 1.0 + TABS_H
-        for (name, x, y) in all {
-            let tab = tabs.contains(name) || name.starts_with("Pad ")
-            if y < r.m.dock_top() || y > r.m.h - r.m.status_h() || !tab && (y < top + TITLE_H || x < FILES_W) { continue }
-            r.move_to(0, 700.0, 10.0)
-            r.move_to(0, x, y)
-            // A picture without a handle in its middle.
-            if name.is_empty() && r.m.hover is .None { continue }
-            if shown_text(r).is_empty() { out.push("${catalog.kind_name(kind) ?? "$kind"}, page ${page + 1}: ${if name.is_empty() { "handle at ${x.to_i64()}, ${y.to_i64()}" } else { name }}") }
+        let (from, to) = (r.m.dock_top(), r.m.h - r.m.status_h())
+        add_silent(mut r, mut out) { name, x, y =>
+            // Only pictures below the title have handles.
+            if y < from || y > to || name.is_empty() && y < top + TITLE_H { return .None }
+            if y >= top && y < top + TITLE_H { return .Some("title of $title: $name") }
+            if y >= top && x >= FILES_W { return .Some("$title, page ${page + 1}: ${if name.is_empty() { "handle at ${x.to_i64()}, ${y.to_i64()}" } else { name }}") }
+            .Some(if name == title { "the name of an effect" } else { name.clone() })
         }
     }
-    out
 }
 
-test "every pad, tab, button and handle on the panels of instruments says what it does" {
+// Says what is new without a sentence, and which lines of a list are no longer needed.
+priv fn compared(silent: Vec<str>, listed: Vec<str>) -> str {
+    let more = [x.clone() for x in silent if !listed.contains(x)]
+    let done = [x.clone() for x in listed if !silent.contains(x)]
+    if more.is_empty() && done.is_empty() { "" } else { "without a sentence: ${std.text.join(more, "; ")}. Take out of the list: ${std.text.join(done, "; ")}" }
+}
+
+test "every button in the title of an instrument, and all below it, says what it does" {
     let r = taught(1440.0, 900.0)
     let track = r.m.song.project().tracks[0].id
-    let missing: Vec<str> = []
-    for kind in catalog.INSTRUMENTS {
+    let silent: Vec<str> = []
+    let kinds = catalog.INSTRUMENTS.to_vec()
+    kinds.push(catalog.HARDWARE)
+    for kind in kinds {
         let id = r.m.song.set_instrument(track, kind) ?? 0
         // Two layers have a border, and a path has points.
         if kind == catalog.DRUMS { assert r.m.song.set_device_param(id, DRUM_PAD_LAYERS_USED, 2.0) }
         if kind == catalog.VECTOR { assert r.m.song.set_device_param(id, catalog.VECTOR_PATH, 1.0) }
         open_instrument(mut r.m, track)
-        for x in silent_places(mut r, kind) { missing.push(x.clone()) }
+        add_silent_pages(mut r, kind, mut silent)
     }
-    let list = std.text.join(missing, "; ")
-    assert list == ""
+    assert compared(silent, UNEXPLAINED_INSTRUMENTS.to_vec()) == ""
 }
 
-test "every tab, button and handle on the panels of effects says what it does" {
+test "every button in the title of an effect, and all below it, says what it does" {
     let r = taught(1440.0, 900.0)
     let track = r.m.song.project().tracks[0].id
-    let missing: Vec<str> = []
+    let other = r.m.song.project().tracks[1].id
+    assert r.m.song.remove_device(r.m.song.project().tracks[0].effects[0].id)
+    // Some buttons show only with a key of the song, another track or copies.
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 4, scale: 5 }))
+    let silent: Vec<str> = []
     let kinds = catalog.EFFECTS.to_vec()
     for k in catalog.NOTE_EFFECTS { kinds.push(k) }
     for kind in kinds {
         let id = r.m.song.add_effect(track, kind, 0) ?? 0
+        let _ = r.m.song.set_device_key(id, other, false)
+        let _ = r.m.song.set_device_notes(id, .Chords, false)
+        if kind == catalog.SPLIT { assert r.m.song.set_device_param(id, catalog.SPLIT_BY.to_u32(), catalog.BY_COPY) }
         r.m.pick_device(id)
-        for x in silent_places(mut r, kind) { missing.push(x.clone()) }
+        add_silent_pages(mut r, kind, mut silent)
         assert r.m.song.remove_device(id)
     }
-    let list = std.text.join(missing, "; ")
-    assert list == ""
+    assert compared(silent, UNEXPLAINED_EFFECTS.to_vec()) == ""
+}
+
+test "the mixer and the panel of a clip have no new control without an explanation" {
+    let r = taught(1440.0, 900.0)
+    r.m.dock = .None
+    r.m.mixer = true
+    r.redraw()
+    let end = r.m.h - r.m.status_h()
+    let mixer: Vec<str> = []
+    add_silent(mut r, mut mixer) { name, x, y => if x < FILES_W || y < RULER_Y || y > end || name.is_empty() { .None } else { .Some(name.clone()) } }
+    assert compared(mixer, UNEXPLAINED_MIXER.to_vec()) == ""
+    r.m.mixer = false
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.redraw()
+    let top = end - r.m.detail_h()
+    let clip: Vec<str> = []
+    add_silent(mut r, mut clip) { name, _, y => if y < top || y > end || name.is_empty() { .None } else { .Some(name.clone()) } }
+    assert compared(clip, UNEXPLAINED_CLIP.to_vec()) == ""
+}
+
+test "a button of the title names the keys that a person gave its command" {
+    let r = taught(1440.0, 900.0)
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.song.set_instrument(track, catalog.SYNTH)
+    open_instrument(mut r.m, track)
+    r.redraw()
+    rest_on(mut r, "Between two sounds…")
+    assert shown_text(r).starts_with("Makes a new sound") && !shown_text(r).contains("Key:")
+    r.m.menu = .Preferences { page: .Keyboard }
+    change(mut r, "Between two sounds…", "Alt+Shift+J")
+    r.m.menu = .None
+    r.redraw()
+    assert shown_text(r).ends_with(" Key: Alt+Shift+J.") && spoken_values(r).contains("Key: Alt+Shift+J.")
+    // Every command that a title names is there.
+    let all = commands(r.m)
+    for b in TITLE_BUTTONS {
+        let name = title_words(b).1
+        assert name.is_empty() || all.view_of().any({ c => c.name == name })
+    }
+}
+
+test "an explanation calls the keys as the person does" {
+    let r = taught(1440.0, 900.0)
+    let id = r.m.song.set_instrument(r.m.song.project().tracks[0].id, catalog.KICK) ?? 0
+    let topic = Topic.Setting { id, index: catalog.KICK_TAIL }
+    assert (r.m.explanation(topic) ?? "").ends_with("start between E1 and A1.")
+    r.m.prefs.notes = NoteNames { way: .Syllables, middle: 5 }
+    assert (r.m.explanation(topic) ?? "").ends_with("start between mi2 and la2.")
+    // A letter that is no note stays.
+    let german = NoteNames { way: .German }
+    assert german.in_text("Between A and B, over the note B, up to B2.") == "Between A and B, over the note H, up to H2."
 }
 
 test "a tab and a handle in a picture are explained to the pointer, the keyboard and a screen reader" {
@@ -382,4 +475,16 @@ test "a tab and a handle in a picture are explained to the pointer, the keyboard
     r.m.explain.on = false
     r.redraw()
     assert shown_text(r).is_empty() && !spoken_values(r).contains("nine drawbars")
+}
+
+test "the transport bar explains its buttons even without a panel" {
+    let r = Rig.empty()
+    r.m.explain.on = true
+    r.m.notice = ""
+    r.redraw()
+    for (label, button) in [("Metronome", BarButton.Click), ("Go to position", .Position), ("?", .Keys)] {
+        rest_on(mut r, label)
+        assert shown_text(r) == bar_text_of(button)
+        assert spoken_values(r).contains(bar_text_of(button))
+    }
 }

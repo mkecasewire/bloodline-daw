@@ -2,8 +2,22 @@
 
 [First song and guide index](README.md) · [Choose an instrument](instruments.md) · [Drums](drums.md)
 
-Choose the kind of instrument by its name in the panel **Instrument** of a track. [Choose an instrument](instruments.md) has a short word
-on every kind. This page follows the same order: synths first, then instruments that sound like real ones, then those that play recordings.
+Choose the kind of instrument by its name in the panel **Instrument** of a [track](words.md#track). [Choose an instrument](instruments.md) has a short word
+on every kind. This page follows the same order: [synths](words.md#synthesiser) first, then instruments that sound like real ones, then those that play recordings.
+
+## An instrument in its own window
+
+Choose **Window** in the instrument panel or double-click the instrument button in the track head.
+Drag the title to move the window and a corner to resize it. Bloodline remembers the size for each instrument.
+Choose another instrument track to follow it, or press **Pin** to stay with this one. Use the arrows to try the
+previous or next sound, or click the sound name for the list. Play the keys at the bottom and slide between
+them. **Keys** hides or shows them.
+
+**Own window** lets you put the instrument on a second screen. Allow pop-ups for Bloodline if needed.
+**In the song** brings it back. Escape closes the open menu first, then the window.
+
+The window of Drip Synth has three looks. Press one of the three round buttons beside its name to change it: your
+browser remembers it for all songs. The small animal dances while the song plays. **All sounds** opens the list.
 
 ## Synth, FM synth and Wavetable: wide sounds and movement
 
@@ -12,12 +26,12 @@ The Synth, FM synth and Wavetable share some settings. In the Synth they are und
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
-  fewer notes at once. A new number of copies or type of filter is heard from the next note on.
+  fewer notes at once. A new number of copies or type of [filter](words.md#filter) is heard from the next note on.
 - **One voice** plays one note at a time. With **Glide**, a note that begins while another is held slides there without a new start.
-- The pitch envelope starts a note higher or lower. A bass that begins 24 semitones up and falls in 0.05 s has a hard front. In
+- The [pitch](words.md#pitch) [envelope](words.md#envelope) starts a note higher or lower. A bass that begins 24 [semitones](words.md#semitone) up and falls in 0.05 s has a hard front. In
   Wavetable, connect an envelope to **Pitch**.
-- **Sub** adds a sine one octave below. **Filter type** is low pass, band pass, high pass or notch. **Steep filter** cuts twice as hard.
-- Two LFOs move the pitch, filter, level and pan, and the pulse width or the depth of the modulation. They run in Hz, or with **LFO sync** in beats of
+- **Sub** adds a sine one [octave](words.md#octave) below. **Filter type** is low pass, band pass, high pass or notch. **Steep filter** cuts twice as hard.
+- Two [LFOs](words.md#lfo) move the pitch, filter, level and [pan](words.md#pan), and the pulse width or the depth of the modulation. They run in [Hz](words.md#hz), or with **LFO sync** in [beats](words.md#beat) of
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
@@ -32,19 +46,19 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
   bar up or down for the amount, or click the number to type it. At 0 the connection is free again.
 - A blue square marks a control that is moved. Point at it, and the line at the bottom names what moves it.
 - In the picture of a table, the dark lines are those that the connections can reach. The bold line shows the position that
-  is set, with its automation. It does not follow single notes.
+  is set, with its [automation](words.md#automation). It does not follow single notes.
 - Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
 
 ## Wavetable: make a table from your own recording
 
-1. Open the panel of the Wavetable and drop an audio file on an oscillator, or press **Own table…** beside its picture. A sung or
+1. Open the panel of the Wavetable and drop an audio file on an [oscillator](words.md#oscillator), or press **Own table…** beside its picture. A sung or
    played note that changes slowly works best.
 2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
 3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
 
 A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
 pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.
-WAV files of tables made for other synths, with 2,048 samples for each wave, come in as they are, up to 256 waves.
+[WAV](words.md#wav) files of tables made for other synths, with 2,048 [samples](words.md#sample) for each wave, come in as they are, up to 256 waves.
 
 The table is kept in the song, in **My sounds** and in backups. **Save as WAV** writes it as a file that other synths can read too.
 The list of tables shows it as **Own table**, so you can go back to it after trying others. A new sound for the Wavetable removes it.
@@ -58,7 +72,7 @@ The sounds play on our **Wavetable**, so they come close but are not the same. T
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
 the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
-noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+noise alone plays its own recording on our [**Sampler**](words.md#sampler). If nothing would be heard, the list gives the reason. [Effects](words.md#effect), a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Phase synth: bend a wave
@@ -89,9 +103,9 @@ Each sound has six sine waves, called operators. Some are heard. The others chan
   changes it, and those on the line at the bottom are heard.
 - Click **Algorithm** on the left for another of the 32 ways to wire them.
 - **Level** of a lower operator sets how loud it is. **Level** of an upper one sets how bright the sound gets.
-- **Ratio** sets how many times faster an operator swings than the note. Whole numbers sound like strings and pipes. **Fine**
+- [**Ratio**](words.md#ratio) sets how many times faster an operator [swings](words.md#swing) than the note. Whole numbers sound like strings and pipes. **Fine**
   moves it in between, for bells. With **Fixed pitch** on, the operator keeps one pitch on all keys.
-- **Feedback** lets one operator change itself, for a rougher sound.
+- [**Feedback**](words.md#feedback) lets one operator change itself, for a rougher sound.
 - **Rate** and **Level** 1 to 4 under **Envelope** shape each note. A higher rate is faster. The note stays at level 3 until you let go.
 
 The song keeps the numbers of the voice, so it plays without the file. The name is not kept: choose **Save sound…** to have
@@ -126,13 +140,13 @@ The **Bass line** listens to how its notes are written:
 
 - A note that begins before the one before it has ended **slides** there. **Slide** sets how long that takes. A note on its own
   starts the filter envelope again.
-- A note with a velocity over **Accent over** is an **accent**: louder, sharper and wilder. **Accent** sets how much.
+- A note with a [velocity](words.md#velocity) over **Accent over** is an **accent**: louder, sharper and wilder. **Accent** sets how much.
 - **Cutoff**, **Resonance**, **Filter envelope** and **Decay** shape the sound. Turn them while the song plays. With **Resonance** at 1 the filter
   nearly whistles. **Drive** makes it rougher.
 
 So you can play it on a keyboard or write in the note editor. For the classic way, use the steps:
 
-1. Select a note clip of up to 16 steps, which is one bar in 4/4, on the track of the Bass line. Without one, move the start
+1. Select a note [clip](words.md#clip) of up to 16 steps, which is one [bar](words.md#bar) in 4/4, on the track of the Bass line. Without one, move the start
    marker to an empty place.
 2. Open **Instrument** and press **Steps**, then **Another pattern**. It throws notes in the
    [key of the song](notes.md), or in C minor if the song has none. Without a clip it makes one.
@@ -155,7 +169,7 @@ note while the song is stopped, at the pitch that suits the sound.
 - **Tight** makes notes shorter. **Bright** adds high tones and **Warm** takes them away.
 - **Grit** roughens the sound, or adds breath and the noise of the bow. **Punch** sets how hard a note begins.
 - **Natural**, **Short**, **Accent** and **Soft** set how every note is played.
-- **Dynamics** sets how much brighter a note gets when you play it harder.
+- [**Dynamics**](words.md#dynamics) sets how much brighter a note gets when you play it harder.
 - **Round robin** gives repeated notes four small variations in turn. Turn it off to have every note the same.
 - **Level** sets how loud the instrument is.
 
@@ -167,17 +181,25 @@ Sounds from Bloodsynth by The Emonad Foundation: [Bloodsynth](https://github.com
 
 ## Play Drip Synth
 
-Choose **Drip Synth** and click **Sound**. The seven groups are at the left; click one to see its sounds beside it. **Previous** and
-**Next** step through them, and a click on the name of the sound opens the list where you can search.
+Choose **Drip Synth**. To find a sound while the song plays:
 
-- Most knobs start in the middle, where the sound is as its author made it. Turn them to either side for less or more.
-- **Chord** plays a fifth, a triad or a seventh chord on every key.
-- **Arpeggio** plays the keys you hold one after the other, in the tempo of the song. It also runs while the song stands still.
+1. Click a group such as **Neon**, a kind such as **Bass**, or type a word under **Find a sound**. The list then shows only what fits all of
+   them. **All** shows the rest again.
+2. Click a sound. The next note plays it.
+3. Go on with the arrow keys: **Up** and **Down** for the next sound, **Left** and **Right** for the next column. From the search, **Enter**
+   goes to the list. One **Undo** takes back the whole tour; another group, kind or word begins a new one.
+
+**Favourite** at the left keeps the sound you hear, and **Favourites** lists those you kept. They are the stars of **Find a sound** too.
+In a small window, **More** goes on to the other knobs.
+
+- Most knobs start in the middle, **As the sound**, where the sound is as its author made it. Turn them to either side for less or more.
+- [**Chord**](words.md#chord) plays a fifth, a triad or a seventh chord on every key.
+- **Arpeggio** plays the keys you hold one after the other, in the [tempo](words.md#tempo) of the song. It also runs while the song stands still.
 - **Playing** chooses between several notes, one note, and one note that slides to the next.
-- **Effects** turns the effects of the sound off. **Echo** and **Space** set how much of them you hear.
+- **Effects** turns all effects of the sound off. **Echo** and **Space** set how much of them you hear.
 
-The sounds under **Drums** whose names begin with **Kit** have a drum on every key, and the note editor shows which. Stop ends every
-arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
+The sounds under **Drums** whose names begin with **Kit** have a drum on every key. The panel lists them in place of the envelope, and the note
+editor shows them too. Stop ends every arpeggio, echo and long tail. When automation or a macro moves **Sound**, it only stops at sounds that exist.
 
 Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth), under the
 [MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
@@ -193,10 +215,46 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 - Or let the point travel by itself. Set **Path** to **From each note** to begin anew with every note, or to **Runs through** to follow
   the song. The square then shows the points of the path; drag them. **Points** sets how many there are, up to eight.
 - **Length** is the time for one round. 8 beats are two bars of 4/4. With **Free**, **Seconds** counts.
-- **Chorus** makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
+- [**Chorus**](words.md#chorus) makes the sound wide. **Cutoff** darkens it, and **Envelope** beside it opens the filter with each note.
 
 Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
 plucked notes.
+
+## Piano
+
+Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
+you can change the instrument itself. The panel shows it from above: the strings you hear tremble, and the pedals go down as you press them.
+
+**Window** in its title opens the piano itself: you look into it from above, the strings that sound light up and move, and the keys go
+down as the song plays. **Closed**, **Half** and **Open** move the lid.
+
+- **Drag in the picture:** the edge of the lid opens it, and the two rings are the microphones. Pull them to the right for more distance and
+  apart for more width. The pedals can be dragged too.
+- **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
+  front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
+- **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
+  knows more than up and down a half pedal lets notes fade slowly. In the song, draw automation for **Pedal** to get the same.
+- **Soft pedal** is the left one: rounder and a little quieter.
+- **Lid** and **Distance** say how open the piano is and how far away you sit. **Soundboard** adds more of the wood.
+- **Out of tune** is how long nobody has tuned it. A little is lively; **Saloon** has nearly all of it.
+- **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
+  real piano, and ring on by themselves.
+
+## Strummed guitar: chords as on a guitar
+
+Choose **Strummed guitar** and hold a chord. It takes the grip that a guitarist would take, the same one that
+[Chords to play](chords.md) shows, and strums its strings one after the other. Begin with **Steel strings**, **Nylon strings by hand**, **Twelve strings** or
+**Ukulele**.
+
+- **Let it follow the song.** Write chords on the [chord track](chords.md) and choose a **Pattern**, such as **Campfire**, **Waltz** or **Picking**.
+  It strums them without a clip. If you hold a chord, it plays that one instead. **Swing** and **Looseness** make it less even.
+- **Strum it yourself.** The keys from C2 to B2 are the strokes: down, up, both muted, only the low or the high strings, and each string alone. Hold a
+  chord above them and play the strokes with the other hand. The note editor names these keys. Turn **At once** off if a chord should
+  wait for a stroke.
+- **How hard you play** sets the strength, and hard strokes are faster. **Time** is how long the hand takes across the strings.
+- **Pick** goes from soft fingers to a hard pick, and **Struck at** from the bridge to the neck. **Palm mute** rests the hand on the strings.
+- **Capo** holds the chords higher up the neck, so that more open strings ring.
+- **Finger noise** is the squeak when the chord changes. At 0 there is none.
 
 ## Winds and brass
 
@@ -211,8 +269,23 @@ The sounds are calculated, not recorded.
   without a new start, in the time of **Slur**. With more voices you can play chords.
 - **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
-- Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
+- Under **Vibrato**, **Amount** begins after [**Delay**](words.md#delay), so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
+
+## Pipe organ
+
+Choose **Pipe organ** for a church organ with twelve stops, from **Subbass 16'** and **Principal 8'** up to **Mixture IV**, **Trumpet 8'**, **Bassoon 16'** and **Vox humana 8'**.
+
+- Pull the stops in the panel to blend foundation flutes, principals, upper mutations and reeds.
+- **Chiff** adds the brief breathy puff at the start of each pipe.
+- **Wind sag** dips the pitch slightly when heavy chords pull a lot of wind.
+- **Tremulant** and **Tremulant speed** gently wave the wind pressure.
+- **Swell** opens and closes the shutters around the pipes; move the modulation wheel to sweep them while you play.
+- Turn **Coupled** off. Below **Pedal split** you hear Subbass and Bassoon. From there up to **Manual split** you hear
+  Principal, Octave, Super, Mixture and Trumpet. From **Manual split** up you hear the two flutes, Twelfth, Tierce and Vox humana.
+  Pull at least one stop for each part you want to hear.
+- Press harder to raise the level. The recorded wheel moves the same shutters as the live one.
+- The starting sounds add **Room** as a separate effect unless the track already has one.
 
 ## Accordion, harmonica and melodica
 
@@ -319,9 +392,9 @@ adds a file to the project. **Previous files** and **More files** page through
 a long list. Choose a recording to assign it.
 
 - Set **Root** to the key that should play at the original pitch.
-  Type a note such as `C4` or its MIDI number, `60`.
-- Drag **Start** and **End** on the picture. With **Loop** on, the sound
-  repeats from the **Loop** handle, and the slope before the end is the crossfade: drag its square to make it longer.
+  Type a note such as `C4` or its [MIDI](words.md#midi) number, `60`.
+- Drag **Start** and **End** on the picture. With [**Loop**](words.md#loop) on, the sound
+  repeats from the **Loop** handle, and the slope before the end is the [crossfade](words.md#crossfade): drag its square to make it longer.
   Loop edits take effect on the next note.
 - The handles snap to the nearest place where the wave rises through zero, which avoids clicks. Hold **Alt** to place them freely.
   With a handle selected, use the left and right arrows to move one frame, or **Shift** and an arrow for ten. **Enter** lets you
@@ -336,9 +409,9 @@ a long list. Choose a recording to assign it.
 - **One voice** ends a note when the next one starts, as for a bass.
 - **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
   recording runs on, as in an 808 bass.
-- **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
+- **One-shot** plays to the end however short the note is, without the loop. [**Release**](words.md#release) then fades the end.
 - **Reverse** plays from the end to the start and turns the picture round.
-- Try **Natural** for a quick attack or **Slow swell** for a gradual start.
+- Try **Natural** for a quick [attack](words.md#attack) or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects
 it from the instrument. **Reveal file** finds it in the project list.

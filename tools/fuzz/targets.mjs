@@ -12,11 +12,12 @@ import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
 import { damageBytes, damageJson, damageLines, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 import { SOUNDS } from './sounds.mjs'
+import { devicesTarget } from './devices.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', ...Object.keys(SOUNDS)]
-const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'] }
+export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'devices', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'reaper_song', 'sampled', 'dawproject', 'lmms', 'score', 'musescore', 'guitarpro', 'abc', 'audacity', 'aaf', 'ardour', 'tracker', 'renoise', 'sysex', 'mpc', 'vital', 'hydrogen', 'decent', 'spectro', 'captures', 'files', ...Object.keys(SOUNDS)]
+const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], devices: ['engine', 'readers'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'], files: ['app', 'engine'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
 const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
@@ -44,7 +45,7 @@ const MUSESCORE_OLD = readFileSync(join(root, 'tools/fuzz/sample-old.mscx'), 'ut
 
 export class Failure extends Error {}
 
-function check(ok, message) {
+export function check(ok, message) {
   if (!ok) throw new Failure(message)
 }
 
@@ -92,7 +93,7 @@ function sources(folder) {
 }
 
 /** One fresh instance of a module whose calls are watched. */
-class Instance {
+export class Instance {
   // Bytes of audio that the engine was asked to hold; they do not count against the limit.
   held = 0
   constructor(module, beat, limit = 128 * MB) {
@@ -216,10 +217,32 @@ function project(modules, seeds) {
   }
 }
 
+/** What a song can have or not have, for a song that lacks the ids from `id` on. Its undo steps say so in a way of their own. */
+const optionalFields = (id, tracks) => ({
+  tuning: { name: 'A', root: 0, keys: Array.from({ length: 128 }, (_, i) => i + 0.25) },
+  video: { name: 'Film', size: 1000, start: 0 },
+  key: { tonic: 2, scale: 0 },
+  crossfader: { place: 0.2, curve: 'Cut' },
+  links: [{ id, name: 'Both', colour: 1, tracks, gain: 0.5 }],
+  chords: [{ beat: 0, length: 4, root: 0, kind: 0, bass: 0 }],
+  lyrics: [{ text: 'La la', beat: 1 }, { text: 'Lo' }],
+  details: { title: 'One', number: 3, year: '2026', explicit: false },
+  credits: { artist: 'Me', people: [{ name: 'You', sang: true }], samples: [{ name: 'Tone', licence: 'CC0' }] },
+  to_dos: [{ id: id + 1, beat: 2, text: 'Louder' }],
+  sheet: { singer: tracks[0], letter: true },
+  imports: [{ name: 'Old.als', lines: [{ part: 'Came', text: 'All of it' }] }],
+})
+
 /** Gives a song damaged undo steps the way the page does, and uses all that the app takes of them. */
 function steps(modules) {
   const text = new TextEncoder()
   const run = (app, name) => app.call('app_run', app.handle, text.encode(name))
+  // Whether there was a step to take. The command itself is always there.
+  const moves = (app, name) => {
+    const revision = app.call('app_revision', app.handle)
+    run(app, name)
+    return app.call('app_revision', app.handle) !== revision
+  }
   const keep = (app) => {
     const bytes = new Uint8Array(app.call('app_steps_save', app.handle, new Uint8Array(0)) >>> 0)
     app.call('app_steps_save', app.handle, bytes)
@@ -236,6 +259,26 @@ function steps(modules) {
   seeds.push(keep(app))
   for (let i = 0; i < 9; i++) run(app, 'Undo')
   seeds.push(keep(app))
+  // A step for each optional field that takes it away, and the same steps to repeat.
+  const rich = JSON.parse(new TextDecoder().decode(seeds[0].song))
+  const fields = optionalFields(rich.project.next_id, rich.project.tracks.slice(0, 2).map(({ id }) => id))
+  Object.assign(rich.project, fields)
+  rich.project.next_id += 2
+  check(app.load(text.encode(JSON.stringify(rich))), 'a song with all optional fields is refused')
+  run(app, 'Metronome on or off')
+  const kept = JSON.parse(keep(app).steps)
+  const { metronome, ...nothing } = kept.undos[0].deltas[0]
+  kept.undos = Object.entries(fields).map(([name, value]) => ({ name: `Change ${name}`, deltas: [{ ...nothing, [name]: Array.isArray(value) ? [] : null }] }))
+  check(app.load(text.encode(JSON.stringify(rich))), 'a song with all optional fields is refused')
+  const whole = app.save()
+  check(app.call('app_steps_load', app.handle, text.encode(JSON.stringify(kept)), ids.slice()) === kept.undos.length, 'app_steps_load: refuses the step of an optional field')
+  seeds.push(keep(app))
+  while (moves(app, 'Undo')) {}
+  const { project: bare } = JSON.parse(new TextDecoder().decode(app.save()))
+  check(!Object.keys(fields).some((name) => bare[name]?.length ?? bare[name]), 'Undo: leaves an optional field')
+  seeds.push(keep(app))
+  while (moves(app, 'Redo')) {}
+  check(Buffer.compare(whole, app.save()) === 0, 'Redo: loses an optional field')
   return {
     extension: 'json',
     units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
@@ -254,10 +297,105 @@ function steps(modules) {
       check(app.call('app_revision', app.handle) === revision && Buffer.compare(song, app.save()) === 0, 'app_steps_load: changed the song')
       const other = new App(modules, beat)
       const sound = (name) => check(other.load(app.save()), `${name}: leads to a song that app_load refuses`)
-      for (let i = 0; i < count && run(app, 'Undo'); i++) sound('Undo')
-      for (let i = 0; i < count && run(app, 'Redo'); i++) sound('Redo')
+      let back = 0
+      for (; back < count && moves(app, 'Undo'); back++) sound('Undo')
+      for (let i = 0; i < count && moves(app, 'Redo'); i++) {
+        sound('Redo')
+        if (i + 1 === back) check(Buffer.compare(song, app.save()) === 0, 'Redo: does not lead back to the song')
+      }
       if (count) useProject(modules, app, beat)
       return count > 0
+    },
+  }
+}
+
+/**
+ * The small files of the person's own that people send each other: the first letter of a case says which kind it is, the rest is
+ * the file. Each is opened where the page opens it.
+ */
+function sharedFiles(modules, seeds) {
+  const text = new TextEncoder()
+  const words = new TextDecoder()
+  const run = (app, name) => app.call('app_run', app.handle, text.encode(name))
+  const pull = (app, name, ...args) => {
+    const out = new Uint8Array(app.call(name, app.handle, ...args, new Uint8Array(0)) >>> 0)
+    app.call(name, app.handle, ...args, out)
+    return words.decode(out)
+  }
+  const begin = (beat) => {
+    const app = new App(modules, beat)
+    app.load(text.encode(seeds.projects[0]))
+    app.step()
+    return app
+  }
+  // A song with instruments and effects, whose recordings are those of the first one.
+  const rich = begin(() => {})
+  for (const [instrument, ...effects] of [['Synth', 'Reverb', 'Compressor'], ['Drum machine', 'Equaliser'], ['Strings', 'Delay', 'Saturator']]) {
+    for (const name of ['Add instrument track', `Use instrument: ${instrument}`, ...effects.map((effect) => `Add effect: ${effect}`)]) check(run(rich, name), `app_run: no ${name}`)
+  }
+  const whole = words.decode(rich.save())
+  const song = JSON.parse(whole)
+  const ids = Uint32Array.from(song.samples.flatMap((s) => [s.id, s.id]))
+  const sounds = song.project.tracks.flatMap((t) => [[t.instrument], ...t.effects.map((d) => [d]), t.effects]).filter(([d]) => d).map((devices, i) =>
+    ({ id: i + 1, name: `Sound ${i}`, chain: devices.length > 1, devices: devices.map((d) => ({ ...d, id: 0 })) }))
+  const book = (list) => ({ version: 1, sounds: list, samples: [] })
+  const groove = (app) => run(app, 'Select all clips') && run(app, 'Groove…')
+  const hardware = (app) => run(app, 'Add instrument track') && run(app, 'Use instrument: Hardware synth')
+  const first = begin(() => {})
+  check(groove(first), 'app_run: no groove')
+  const open = (name, ...rest) => (app, bytes) => app.call(name, app.handle, ...rest.map((x) => (typeof x === 'string' ? text.encode(x) : x)), bytes)
+  const hear = (app) => {
+    const plan = new Float64Array(app.call('app_sounds_hear', app.handle, new Float64Array(0)) >>> 0)
+    app.call('app_sounds_hear', app.handle, plan)
+    finite('app_sounds_hear', plan)
+    return true
+  }
+  // How each kind is made, and how it is opened: what comes before that, and what the page does with one that was accepted.
+  const KINDS = {
+    g: { file: pull(first, 'app_groove', 0), damage: damageJson, before: groove, open: open('app_groove_open') },
+    k: { file: 'Bloodline keys\n!set live\nUndo\tCtrl+Z\nPlay or stop\tK\nMute\t\n', damage: damageLines, open: open('app_open_key_file') },
+    h: { file: '# Programs\nBank 0 32\n1 Grand piano\n5. Electric\nBank 3\n128: Pad\n', damage: damageLines, before: hardware, open: open('app_programs_open') },
+    c: { file: 'bloodline-theme-1:dark:101820:-5:FF8800:334455:80', damage: (r, file) => damageBytes(r, text.encode(file)), open: open('app_own_theme') },
+    m: { file: '! a.scl\nA scale\n7\n100.0\n9/8\n5/4\n498.\n3/2\n5/3\n2/1\n', damage: damageLines, open: (app, bytes) => app.call('app_tuning_file', app.handle, text.encode('A.scl'), bytes, new Uint8Array(0)) },
+    n: { file: '12\n0\n127\n60\n69\n440.0\n12\n0\n1\n2\nx\n4\n5\n6\n7\n8\n9\n10\n11\n', damage: damageLines, open: (app, bytes) => app.call('app_tuning_file', app.handle, text.encode('A.scl'), text.encode('A\n12\n' + Array.from({ length: 12 }, (_, i) => `${i + 1}00.0\n`).join('')), bytes) },
+    o: { file: JSON.stringify(book(sounds)), damage: damageJson, open: open('app_sounds_load'), then: (app) => app.call('app_sounds_load', app.handle, text.encode(pull(app, 'app_sounds'))) },
+    s: { file: JSON.stringify({ name: 'A', sounds: sounds.slice(0, 4).map((x) => JSON.stringify(book([x]))) }), damage: damageJson, open: open('app_sounds_open'), then: hear },
+    t: { file: whole, damage: damageJson, open: (app, bytes) => app.call('app_tracks_open', app.handle, text.encode('A'), bytes, ids.filter((_, i) => i % 2 === 0)), then: (app, bytes) => app.call('app_tracks_add', app.handle, bytes, ids) },
+  }
+  const kinds = Object.keys(KINDS)
+  // A file that has grown old would only show that everything is refused.
+  for (const { file, before, open } of Object.values(KINDS)) {
+    const app = begin(() => {})
+    before?.(app)
+    if (!open(app, text.encode(file))) throw Error(`This whole file is refused, so it has to be made anew: ${file.slice(0, 80)}`)
+  }
+  return {
+    extension: 'txt',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
+    make(r) {
+      const kind = r.pick(kinds)
+      const { file, damage } = KINDS[kind]
+      return Uint8Array.from([kind.charCodeAt(0), ...damage(r, file)])
+    },
+    run(bytes, beat) {
+      const kind = KINDS[String.fromCharCode(bytes[0])]
+      if (!kind) return false
+      const app = begin(beat)
+      if (kind.before) check(kind.before(app), 'app_run: the place to open this file does not open')
+      const before = app.save()
+      const same = (name) => check(Buffer.compare(before, app.save()) === 0, `${name}: a refused file changed the song`)
+      if (!kind.open(app, bytes.slice(1))) {
+        same(String.fromCharCode(bytes[0]))
+        return false
+      }
+      app.step()
+      if (kind.then && !kind.then(app, bytes.slice(1))) {
+        check(bytes[0] === 116, 'app_sounds_load: refuses what app_sounds wrote')
+        same('app_tracks_add')
+      }
+      app.step()
+      useProject(modules, app, beat)
+      return true
     },
   }
 }
@@ -438,7 +576,14 @@ const CALLS = {
     bl_sample_begin: ['h', 'id', 'channels', 'frames'],
     bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
     bl_sample_drop: ['h', 'id'],
+    bl_sample_release: ['h', 'id'],
+    bl_sample_begin_paged: ['h', 'id', 'channels', 'frames', 'frames'],
+    bl_sample_write_piece: ['h', 'id', 'channel', 'frames', 'at', 'f32'],
+    bl_sample_piece_ready: ['h', 'id', 'frames'],
+    bl_sample_drop_piece: ['h', 'id', 'frames'],
+    bl_sample_missed: ['h'],
     bl_room_step: ['h'],
+    bl_warm_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
     bl_seek: ['h', 'time'],
@@ -487,6 +632,12 @@ const CALLS = {
     bl_let_loops: ['h'],
     bl_loops: ['h', 'out64'],
     bl_loop_read: ['h', 'id', 'frames', 'out', 'same'],
+    bl_loop_press: ['h', 'id', 'channel'],
+    bl_loop_out: ['h', 'ids', 'out'],
+    bl_loop_wants: ['h', 'ids'],
+    bl_loop_in: ['h', 'id', 'id', 'f32'],
+    bl_loop_layers: ['h', 'id', 'out64'],
+    bl_loop_page: ['h', 'id', 'channel', 'id', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
     bl_sound: ['text', 'bpm', 'semitones', 'rate', 'out', 'same'],
@@ -518,6 +669,7 @@ const CALLS = {
     bl_flac_header: ['encoder', 'out8'],
     bl_flac_close: ['encoder'],
     bl_flac_fdec_open: ['header'],
+    bl_flac_fdec_from: ['reader', 'frames'],
     bl_flac_fdec_frame_f32: ['reader', 'bytes', 'channel', 'out'],
     bl_flac_fdec_close: ['reader'],
     bl_dither_open: ['rate', 'bits', 'channel', 'revision'],
@@ -534,8 +686,12 @@ const CALLS = {
     app_measured: ['h', 'channel', 'levels'],
     app_preview_sample: ['h'],
     app_preview_state: ['h', 'id', 'time', 'channel'],
+    app_drivers: ['h', 'channel', 'lines', 'lines'],
+    app_driver_runs: ['h', 'ids', 'lines'],
     app_seconds: ['h', 'channel', 'channel', 'lines'],
     app_second: ['h', 'outu32'],
+    app_marks: ['h', 'outu32'],
+    app_use_marks: ['h', 'ids'],
     app_outputs: ['h', 'channel', 'channel', 'lines'],
     app_storage: ['h', 'size64', 'size64', 'channel'],
     app_folder_copies: ['h', 'channel', 'text'],
@@ -545,14 +701,20 @@ const CALLS = {
     app_effect_arg: ['h'],
     app_transport: ['h', 'time', 'channel'],
     app_meters: ['h', 'f32'],
+    app_ringing: ['h', 'channel'],
+    app_loudest: ['h', 'out8'],
+    app_loud_guard: ['h', 'channel'],
     app_effect_meters: ['h', 'id', 'f32'],
     app_view_sources: ['h', 'ids'],
     app_viewed: ['h', 'channel', 'f32'],
     app_effect_cuts: ['h', 'words'],
     app_loops: ['h', 'words'],
-    app_loop_kept: ['h', 'id', 'id'],
+    app_loop_kept: ['h', 'id', 'ids'],
+    app_loop_at_risk: ['h'],
+    app_loop_stays: ['h', 'channel'],
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
+    app_import_loop: ['h', 'id', 'bpm', 'id', 'id', 'bpm'],
     app_import_tempo: ['h', 'id', 'bpm'],
     app_import_recorded: ['h', 'id', 'time', 'channel'],
     app_stretch_next: ['h', 'out64'],
@@ -638,6 +800,9 @@ const CALLS = {
     app_two_songs_request: ['h', 'out8'],
     app_two_songs_file: ['h', 'channel', 'id', 'text'],
     app_two_songs: ['h', 'time', 'ids', 'json'],
+    app_swap_pair: ['h', 'outu32'],
+    app_swap_file: ['h', 'id'],
+    app_swap_shift: ['h', 'id', 'id', 'time', 'channel'],
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
@@ -811,16 +976,22 @@ const CALLS = {
     app_version_compare: ['h', 'id', 'json'],
     app_compare_file: ['h', 'text', 'json'],
     app_songs: ['h', 'json'],
+    app_reference_takes: ['h'],
     app_references: ['h', 'json'],
     app_space: ['h', 'json'],
     app_space_unused: ['h'],
     app_backup: ['h', 'text'],
+    app_move_songs: ['h', 'channel'],
     app_song_name: ['h', 'out8'],
+    app_song_folder: ['h', 'out8'],
+    app_song_heard: ['h', 'time', 'channel'],
     app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
+    app_track_colours: ['h', 'channel'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
+    app_note_names: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
     app_own_templates: ['h', 'json'],
@@ -842,6 +1013,7 @@ const CALLS = {
     app_midi_outputs: ['h', 'channel', 'json'],
     app_programs_open: ['h', 'text'],
     app_hardware: ['h', 'out8'],
+    app_hand_style: ['h', 'id', 'out8'],
     app_live_sets: ['h', 'json'],
     app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
@@ -862,6 +1034,8 @@ const CALLS = {
     app_plugin_key_input: ['h', 'id', 'out64'],
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
+    app_preset_track: ['h', 'time', 'time'],
+    app_add_plugin_preset: ['h', 'id', 'text', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
@@ -875,6 +1049,11 @@ const CALLS = {
     app_use_stand_ins: ['h', 'json'],
     app_track_views: ['h', 'out8'],
     app_use_track_views: ['h', 'json'],
+    app_folded: ['h', 'outu32'],
+    app_use_folded: ['h', 'ids'],
+    app_use_gaps: ['h', 'map'],
+    app_sample_gaps: ['h', 'id', 'out64'],
+    app_files_to_save: ['h', 'out8'],
     app_plugin_writes: ['h'],
     app_plugin_stays: ['h', 'id', 'id'],
     app_plugin_turned: ['h', 'id', 'id', 'channel', 'time'],
@@ -904,6 +1083,8 @@ const CALLS = {
     app_live_track: ['h'],
     app_plugin_outputs: ['h', 'id', 'names'],
     app_video: ['h', 'out8'],
+    app_sing_guides: ['h', 'out8'],
+    app_sing_practise: ['h', 'time'],
     app_video_put: ['h', 'text', 'time'],
     app_video_start: ['h', 'text'],
     app_video_covers: ['h'],
@@ -922,15 +1103,18 @@ const CALLS = {
     app_open_key_file: ['h', 'text'],
     app_settings_keys: ['h', 'text', 'out8'],
     app_settings_sounds: ['h'],
+    app_settings_kept: ['h', 'channel'],
+    app_desktop_updates: ['h', 'text', 'channel'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
+    app_live_pedal: ['h', 'time'],
     app_panel_keys: ['h', 'channel'],
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
     app_gamepad_wanted: ['h'],
     app_gamepad_button: ['h', 'channel', 'id', 'channel'],
     app_gamepad_track: ['h'],
-    app_gamepad_choices: ['h'],
+    app_gamepad_choices: ['h', 'channel'],
     app_gamepad_choose: ['h', 'channel', 'id'],
     app_gamepad_moved: ['h', 'channel', 'channel', 'time', 'time', 'time', 'time', 'time', 'time'],
     app_step_note: ['h', 'id', 'time', 'channel'],
@@ -947,10 +1131,12 @@ const CALLS = {
     app_input_routes: ['h', 'ids'],
     app_finish: ['h', 'channel', 'out64', 'text'],
     app_finish_file: ['h', 'out8'],
+    app_match_plan: ['h', 'time', 'out64'],
     app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_listening_info: ['h', 'out8'],
+    app_mix_sheet: ['h', 'out8'],
     app_credits: ['h', 'out8'],
     app_credits_set: ['h', 'json'],
     app_credits_leave: ['h'],
@@ -968,10 +1154,10 @@ const CALLS = {
     app_inputs: ['h', 'text', 'channel'],
     app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
-    app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
-    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels'],
-    app_take_wheels: ['h', 'time', 'time', 'time', 'time'],
-    app_take_finger: ['h', 'time', 'channel', 'channel', 'time'],
+    app_take_note: ['h', 'time', 'id', 'channel', 'channels', 'id'],
+    app_take_repeat: ['h', 'time', 'id', 'channel', 'channels', 'id'],
+    app_take_wheels: ['h', 'time', 'time', 'time', 'time', 'id'],
+    app_take_finger: ['h', 'time', 'channel', 'channel', 'time', 'id'],
     app_cell_take: ['h', 'out64'],
     app_cell_began: ['h', 'channel'],
     app_cell_loop: ['h', 'ids', 'time'],
@@ -986,20 +1172,33 @@ const CALLS = {
     app_wait_stack: ['h', 'ids', 'time'],
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],
-    app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64'],
+    app_keep_played: ['h', 'id', 'channel', 'time', 'time', 'bpm', 'out64', 'out64'],
     app_rescue_notes: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_rescue_added: ['h', 'id', 'time', 'time', 'time', 'out64'],
     app_erase_keys: ['h', 'channels'],
-    app_take_lift: ['h', 'time', 'id', 'channels'],
+    app_take_lift: ['h', 'time', 'id', 'channels', 'id'],
+    app_note_tracks: ['h', 'outu32'],
+    app_players: ['h', 'text'],
+    app_player_ties: ['h', 'out8'],
+    app_player_tracks: ['h', 'outu32'],
     app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel', 'id'],
     app_idea_track: ['h'],
     app_cursor: ['h'],
+    app_face_info: ['h'],
+    app_face_keys: ['h'],
+    app_face_key: ['h', 'channel'],
+    app_face_selected: ['h'],
+    app_face_action: ['h', 'id'],
+    app_face_drip: ['h', 'px', 'px', 'time', 'flag', 'outu32'],
+    app_face_drip_pixels: ['h', 'px', 'px', 'px', 'px', 'outu32'],
+    app_face_drip_look: ['h', 'id'],
     app_launch: ['h', 'out64'],
     app_launched: ['h', 'channel'],
     app_launches: ['h', 'map'],
     app_switches: ['h', 'map'],
     app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_capture_key: ['h', 'id', 'time', 'time', 'channel', 'time', 'channel'],
+    app_practice_key: ['h', 'id', 'time', 'time', 'channel'],
     app_touch: ['h', 'channel'],
     app_pointer: ['h', 'level', 'px', 'px'],
     app_held: ['h'],
@@ -1057,6 +1256,7 @@ const CHAINS = {
     ['bl_flac_open 48000 2 16', 'bl_flac_write @ 30000*noise', 'bl_flac_finish @', 'bl_flac_header @ 42*0', 'bl_flac_take_sizes @ 9*0', 'bl_flac_take @ 200000*0', 'bl_flac_close @',
       'bl_flac_fdec_open header', ...Array(4).fill('bl_flac_fdec_frame_f32 @ frame ? 100000*0'), 'bl_flac_fdec_close @',
       'bl_flac_dec_open', 'bl_flac_dec_push @ stream', 'bl_flac_dec_finish @', ...Array(9).fill(['bl_flac_dec_step @', 'bl_flac_dec_take @ 100000*0']).flat(), 'bl_flac_dec_close @'],
+    ['bl_flac_fdec_open header', 'bl_flac_fdec_from @ ?', 'bl_flac_fdec_frame_f32 @ frame ? 100000*0', 'bl_flac_fdec_from @ ?', 'bl_flac_fdec_close @'],
     ['bl_flac_dec_open', 'bl_flac_dec_push @ ?', 'bl_flac_dec_finish @', ...Array(3).fill(['bl_flac_dec_step @', 'bl_flac_dec_info @ ?', 'bl_flac_dec_take @ ?']).flat(), 'bl_flac_dec_close @'],
     ['bl_dither_open ? ? ? ?', 'bl_dither_process @ ? ? ? ?', 'bl_dither_process @ ? ? ? ?', 'bl_dither_close @'],
     ['bl_resample_open ? ? ? ? ?', 'bl_resample_out_frames @', ...Array(3).fill(['bl_resample_next_frame @', 'bl_resample_feed @ ? ?', 'bl_resample_read @ ? ?']).flat(), 'bl_resample_close @'],
@@ -1068,6 +1268,7 @@ const CHAINS = {
   app: [
     [...panel('Loudness'), 'app_measured h 0 ?', 'step_surface h 0 0 0 0', 'app_measured h 1 ?', 'step_surface h 0 0 0 0', 'app_measured h ? ?', 'step_surface h 0 0 0 0'],
     [...panel('Preferences: Audio'), 'app_outputs h ? ? ?', 'step_surface h 0 0 0 0', 'app_outputs h 2 ? ?', 'step_surface h 0 0 0 0'],
+    [...panel('Preferences: Audio'), 'app_drivers h ? ? ?', 'step_surface h 0 0 0 0', 'app_drivers h 1 "One" ?', 'app_driver_runs h [48000,128,180,196,384,2,0,1,1,1,48000,64,128] ?', 'step_surface h 0 0 0 0', 'app_driver_runs h ? ?', 'step_surface h 0 0 0 0'],
     [...panel('Preferences: Files'), 'app_storage h ? ? ?', 'step_surface h 0 0 0 0', 'app_storage h ? ? ?', 'step_surface h 0 0 0 0'],
     ['app_import_begin h ? 48000 2 4096', 'app_import_feed h 6 4096*noise 4096*noise', 'app_import_end h 6 ? ?', 'app_import_end h 6 ? ?', 'app_import_feed h 6 ? ?', 'app_import_cancel h 6', 'app_import_cancel h 6'],
     ['app_preview_sample h', 'app_preview_state h 5 ? 1', 'step_surface h 0 0 0 0', 'app_preview_state h ? ? ?', 'step_surface h 0 0 0 0', 'app_preview_sample h'],
@@ -1082,6 +1283,11 @@ const CHAINS = {
   ],
 }
 
+/** Modules of the site that no target opens, so that new ones are noticed. */
+export function unattacked(folder = join(root, 'dist')) {
+  const opened = new Set(TARGETS.flatMap((target) => MODULES[target]))
+  return readdirSync(folder).filter((file) => file.endsWith('.wasm') && !opened.has(file.slice(0, -5)))
+}
 /** Exports of the module that no table names, so that new ones are noticed. */
 export function uncovered(modules) {
   return ['app', 'engine', 'spectro', ...Object.keys(SOUNDS)].flatMap((name) => {
@@ -1129,7 +1335,7 @@ function argument(r, kind) {
   if (kind === 'lmms') return r.pick(['lmms', 'lmms', '"<a/>"', '[255]'])
   if (kind === 'hydrogen') return r.pick(['hydrogen', 'hydrogen', '"<drumkit_info/>"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
-  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
+  if (kind === 'lyricsname') return r.pick(['"a.lrc"', '"a.srt"', '"a.vtt"', '"a.vtt"', '"a.srt"', '"a.cho"', '"a.cho"', '"a.txt"', '[255]'])
   if (kind === 'lyrics') return JSON.stringify(randomLyrics(r)).replaceAll(' ', '\\u0020')
   if (kind === 'abc') return r.pick(['abc', 'abc', 'abc', '[]', '[255]'])
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
@@ -1146,7 +1352,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[212,42,2,5,16,0,4,0,0.8,25,0,1,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,9,2,0,1,2,3]', '[211,9,20,100,0.1,1,0,1,4,2,50,1,7,3,0,2,3,1,5,0]', '[210,9,30,2,50,20,8,10,20,50,0,1,0,2,0,0,4,200]', '[209,39,5,5,1,0.3,2,1,7,102399596,115199437,15999438,95999999,7999436,110399437,123199598,12799839,92799436,4799597,107199438,119999839,20799596,100799437,1599438,103999999,116799436,17599437,97599598,9599839,111999436,113599597,14399438,94399839,6399596,108799437,121599438,22399999,91199436,3199437,105599598,118399839,1,0,2,0,1,4,32]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '[213,5,1,40,48,1,1,2,1000,3,0,0,1,68719476735,2,30212620945,0,2,0,0,2,1]', '[214,13,1,2,80,2,4,-9,70,1,32,14,60,0,1,1,1000,2,0,68719476735,2,30212620945]', '[215,3,1,60,36,2,0,3,0,0,1000,2,1000,0,1,1,0,127]', '[216,11,3,0,0,2,3,1,0.5,36,5,100,50,1,1000,2,0,68719476735,2,30212620945]', '[217,5,40,70,1,3,1,2,0,2,0,30,2,90,4,2,0,0,2,1]', '20*NaN', '20*1e300'])
   if (kind === 'names') return r.pick(['"[\\"Main\\",\\"Drums\\"]"', '"[\\"Main\\",\\"Drums\\"]"', '"[]"', '"[\\"\\",\\"\\\\u0000\\"]"', `"[${Array(9).fill('\\"a\\"')}]"`, '"[1]"', '[255]'])
   if (kind === 'cuts') return r.pick(['[1,2.5,9]', '[0.04,0.08,86400]', '[5e-324,1e-9,1]', '8193*1', '[2,1]', '[1,NaN]', '[]'])
   // As much as the page asks for at once, 16 columns.
@@ -1327,7 +1533,7 @@ function calls(name, modules, seeds) {
         if (length >= 0) it.held += 12 * Math.min(args[length], 2 ** 25)
         const pure = !kinds.some((kind) => kind.startsWith('inout')) || args.every((arg) => !ArrayBuffer.isView(arg) || arg.every(Number.isFinite))
         const result = it.call(call, ...args)
-        if (call === 'parts_length') wanted = result >>> 0
+        if (call === 'parts_length' || call === 'unmix_length') wanted = result >>> 0
         if (HANDLES.has(kinds[0]) && live.get(args[0]) !== kinds[0]) {
           // Nothing but a failure may come back for a handle that was closed, never given or is of another kind.
           check(call in NOT_OPEN ? result === NOT_OPEN[call] : !result || Number(result) === -1, `${call}: takes a handle that is not open`)
@@ -1426,8 +1632,9 @@ export function open(target, files = {}) {
   if (target === 'spectro' || SOUNDS[target]) return { ...calls(target, modules), modules }
   if (target === 'tracker') return { ...reader('tracker', modules, 'it', (r) => new Uint8Array(readFileSync(join(root, `tools/fuzz/sample.${r.pick(['mod', 's3m', 'xm', 'it'])}`)))), modules }
   if (target === 'sysex') return { ...reader('sysex', modules, 'syx'), modules }
+  if (target === 'devices') return { ...devicesTarget(modules, { Instance, Failure, check }), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
-  return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
+  return { ...{ project, steps, plan, ableton, reaper_song: reaperSong, files: sharedFiles, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
 
 /** Valid projects and their plans. The app itself makes them, so they always have the current format. */

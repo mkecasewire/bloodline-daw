@@ -79,13 +79,13 @@ pub fn Model.tell_clicks(mut m: Model) {
 }
 
 /// The button in the bar. A right click opens the window.
-pub fn metronome_button(mut v: ui.View<Msg>, on: bool) {
+pub fn metronome_button(mut v: ui.View<Msg>, m: Model, on: bool) {
     let look: Look = if on { .On } else { .Plain }
     v.stack("metronome", ui.Box { w: px(27.0), h: px(24.0) }) { mut v =>
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", "Metronome", .Fill, .Fill, style, Msg.ToggleMetronome)
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Right-click for its sound and level")
-        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Click { msg: .Open }) } else { .Pass } })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.taught(.Bar { button: .Click }, "Right-click for its sound and level"))
+        v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Click { msg: .Open }) } else { heed(m, e, .Bar { button: .Click }) } })
         icon_at(mut v, .Metronome, 27.0, 24.0, colours(look).2)
     }
 }
@@ -138,7 +138,7 @@ priv fn level_row(mut v: ui.View<Msg>, c: Clicks) {
             block(mut v, (SLIDE_W - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", "Metronome level", .Fill, .Fill, clear, Msg.Click { msg: .LetGo })
-            describe_slider(mut v, at, text)
+            describe_placed(mut v, at, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Click { msg: .Nudge { up } }) }
             v.on_input(|move x| {
                 let slide = Msg.Click { msg: .Slide { at: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() } }

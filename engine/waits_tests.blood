@@ -8,6 +8,17 @@ priv const WAIT_CHANGE: u64 = 19_200
 priv const WAIT_END: u64 = 33_600
 priv const WAIT_BLOCK: u64 = 480
 
+// Sing back takes up only a note that rings alone for a while: one that stops, and another.
+priv fn wait_single_notes() -> (Vec<f32>, Vec<f32>) {
+    let left = Vec.from_fn(WAIT_END) { i: u64 =>
+        let t = i.to_f64() / WAIT_RATE.to_f64()
+        let (hz, level): (f64, f64) = if i < 12_000 { (220.0f64, 0.5f64) } else if i < 24_000 { (220.0, 0.0) } else { (330.0, 0.5) }
+        (level * (std.f64.sin(std.f64.TAU * hz * t) + 0.4 * std.f64.sin(2.0 * std.f64.TAU * hz * t))).to_f32()
+    }
+    let right = left.clone()
+    (move left, move right)
+}
+
 // Kicks, chords and noise, loud and soft.
 priv fn wait_sound() -> (Vec<f32>, Vec<f32>) {
     let (left, right): (Vec<f32>, Vec<f32>) = ([], [])
@@ -103,7 +114,9 @@ priv fn wait_values(ps: [catalog.Param], mut seed: u64) -> Vec<f64> {
     let out: Vec<f64> = []
     for p in ps {
         let part = 0.5 + 0.5 * audio.rng_bipolar(mut seed).to_f64()
-        out.push(if p.name is "Mix" | "Level" | "Output" || part < 0.4 { p.default } else if part < 0.5 { p.min } else if part < 0.6 { p.max } else { wait_other(p, p.default, mut seed) })
+        // Stop and start has to stop within the few beats of the sound, and let go again.
+        if p.name == "By itself" { out.push(1.0); continue }
+        out.push(if p.name is "Mix" | "Level" | "Output" | "Stop" || part < 0.4 { p.default } else if part < 0.5 { p.min } else if part < 0.6 { p.max } else { wait_other(p, p.default, mut seed) })
     }
     out
 }
@@ -134,9 +147,9 @@ priv fn wait_apart(a: [f32], b: [f32]) -> f32 {
 // What is wrong with the lines of these kinds. Those with the numbers 1 and 2 stand for the others, but not
 // for the operators of the FM synth.
 priv fn wait_faults(kinds: [u32], tries: u64) -> str {
-    let sound = wait_sound()
     let faults: Vec<str> = []
     for kind in kinds {
+        let sound = if kind == catalog.SINGBACK { wait_single_notes() } else { wait_sound() }
         let ps = catalog.params(kind)
         for k in 0..ps.len() {
             let index = k.to_u32()

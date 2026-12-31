@@ -1,0 +1,46 @@
+/// That one key leaves every sound room below full level. `node tools/sound_levels.mjs` measures how loud they are, with a phrase, and
+/// also holds their chords below full level.
+namespace drip
+
+// The highest peak of the home key, held for two seconds at most.
+fn peak_at_home(number: u32) -> f32 {
+    let i = steady_open(number, true)
+    i.prepare()
+    let _ = i.press(home_key(number), home_key(number).to_f64(), 0.8, false)
+    let most = 0.0f32
+    for at in 0..20 {
+        let l = [0.0f32; 4800]
+        let r = [0.0f32; 4800]
+        for half in 0..2 { let _ = i.render(mut l[half * 2400..half * 2400 + 2400], mut r[half * 2400..half * 2400 + 2400]) }
+        let last = 0.0f32
+        for k in 0..4800 { last = std.f32.max(last, std.f32.max(l[k].abs(), r[k].abs())) }
+        most = std.f32.max(most, last)
+        // A sound that has fallen by 10 dB after a second will not get louder.
+        if at >= 10 && last < most * 0.3 { break }
+    }
+    most
+}
+
+// The sounds that come within 1 dB of full level, of every fourth one from `first` on.
+fn levels_over(first: u64) -> str {
+    let odd = ""
+    for at in 0..catalog.DRIP_SOUNDS.len() {
+        if at % 4 != first { continue }
+        let s = catalog.DRIP_SOUNDS[at]
+        let peak = peak_at_home(s.number)
+        if !(peak < 0.891) { odd = "${odd};${s.name} ${s.family} ${peak}" }
+    }
+    odd
+}
+
+@timeout(ms: 120000)
+test "no Drip Synth sound comes within 1 dB of full level with its home key, part 1" { assert levels_over(0) == "" }
+
+@timeout(ms: 120000)
+test "no Drip Synth sound comes within 1 dB of full level with its home key, part 2" { assert levels_over(1) == "" }
+
+@timeout(ms: 120000)
+test "no Drip Synth sound comes within 1 dB of full level with its home key, part 3" { assert levels_over(2) == "" }
+
+@timeout(ms: 120000)
+test "no Drip Synth sound comes within 1 dB of full level with its home key, part 4" { assert levels_over(3) == "" }

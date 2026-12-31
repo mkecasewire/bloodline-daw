@@ -215,8 +215,8 @@ pub fn Model.capture_key(mut m: Model, track: u32, at: f64, ahead: f64, pitch: u
     let ended = false
     for k in mut m.capture.keys { if k.track == track && k.pitch == key && k.to.is_none() { k.to = .Some(std.f64.max(beat, k.from)); ended = true } }
     if !on { return ended }
-    if m.rec.keys != .Some(track) || m.capture.keys.len() >= session.MAX_NOTES || beat > session.MAX_BEATS { return ended }
-    let from = if repeats { repeat_line(beat) } else if m.rec.on_grid { m.fine_lines().near(beat) } else { beat }
+    if !m.arms_notes(track) || m.capture.keys.len() >= session.MAX_NOTES || beat > session.MAX_BEATS { return ended }
+    let from = if repeats { repeat_line(beat) } else if m.rec.on_grid { m.played_lines().near(beat) } else { beat }
     m.capture.keys.push(Caught { track, from, pitch: key, velocity })
     true
 }

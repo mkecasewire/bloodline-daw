@@ -1,6 +1,7 @@
 // The songs a person keeps as templates. They lie in a database of their own, apart from the songs: each is a whole
 // .bloodline file, so that one cannot change with a song, and is read with all the checks of such a file. See "Templates" in
 // docs/architecture.md.
+import { wording } from './desktop.js'
 import { archive, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const TEMPLATE_FILE = /\.bloodtemplate$/i
@@ -12,8 +13,9 @@ const PICTURE_TRACKS = 12
 const PICTURE_CLIPS = 12
 
 const blank = () => ({ next: 1, rows: [] })
-const explain = (error) =>
-  (error?.name === 'QuotaExceededError' ? 'the browser has no storage space left for this site' : error?.message || 'the browser stopped it').replace(/\.?$/, '.')
+/** Why something could not be stored, as the end of a sentence. */
+export const explain = (error) =>
+  (error?.name === 'QuotaExceededError' ? wording('the browser has no storage space left for this site', 'Bloodline has no storage space left') : error?.message || 'the operation stopped').replace(/\.?$/, '.')
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -89,7 +91,7 @@ export function openTemplateStore() {
     return new Promise((resolve, reject) => {
       let result, failure
       tx.oncomplete = () => resolve(result)
-      tx.onabort = () => reject(failure ?? tx.error ?? Error('the browser stopped it'))
+      tx.onabort = () => reject(failure ?? tx.error ?? Error('the operation stopped'))
       const [list, files] = [tx.objectStore('list'), tx.objectStore('files')]
       list.get(LIST_KEY).onsuccess = ({ target }) => {
         try {
@@ -325,12 +327,19 @@ export function createOwnTemplates({ request, list, song, json, sample, make, ch
     rows: () => storage.rows(),
     file: async (id) => (await whole(id)).blob,
 
-    /** Adds templates of a backup to those here. Resolves to what could not be added, as sentences. */
-    async bringAll(templates) {
+    /** Takes one away again. */
+    async remove(id) {
+      await storage.remove(id)
+      await tell()
+    },
+
+    /** Adds templates of a backup to those here, their names to `added`. Resolves to what could not be added, as sentences. */
+    async bringAll(templates, added = []) {
       const problems = []
       for (const { name, file } of templates) {
         try {
-          await bring(name, file)
+          const kept = await bring(name, file)
+          if (kept !== null) added.push(kept)
         } catch (error) {
           problems.push(`The template “${name}” was not brought back: ${explain(error)}`)
         }

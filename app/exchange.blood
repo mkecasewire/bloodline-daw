@@ -35,7 +35,7 @@ pub enum TracksMsg {
     Time { theirs: bool }
     /// Whether clips that cannot follow the tempo keep their own speed.
     OwnSpeed
-    /// Whether the parts, the lyrics or the chords of the other song come along.
+    /// Whether the parts, the lyrics, the chords, the key or the tuning of the other song come along.
     Along { kind: AlongKind }
     Add
 }
@@ -167,7 +167,7 @@ fn Offer.warnings(x: Offer, m: Model) -> Vec<str> {
         out.push("While you listen here, the plugins of these tracks are left out.")
     }
     if !x.their_time && a.other_bpm is .Some(bpm) {
-        out.push("Made at ${short_number(bpm, 2)} bpm. Notes and clips set to follow go with your tempo, other recordings keep their speed.")
+        out.push("Made at ${short_number(bpm, 2)} bpm. Only notes and clips with Follow tempo use your tempo.")
     }
     if !x.their_time && a.other_signature is .Some(x) { out.push("Made in ${x.text()}, unlike this song. Clips keep their beats.") }
     if !a.missing.is_empty() {
@@ -384,8 +384,8 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
         .OwnSpeed => x.own_speed = !x.own_speed
         .Along { kind } => {
             x.along = along_turned(x.along, kind)
-            // Notes can follow the chords, so they are heard.
-            if kind is .Chords { x.stale = true }
+            // Notes can follow the chords, the key and the tuning, so they are heard.
+            if !(kind is .Parts | .Lyrics) { x.stale = true }
         }
         .Listen { how } => if x.trial.is_some() && !x.chosen.is_empty() {
             let on = !(x.hear is .Nothing) && m.clock.playing
@@ -405,7 +405,7 @@ pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
                 m.swap.json = if x.odd().is_empty() { json } else { freed(json, m.bpm()) }
                 m.swap.in_time = x.their_time
                 m.swap.ties = x.ties.clone()
-                m.swap.brings = along_text(x.file.project(), x.along)
+                m.swap.brings = along_text(x.file.project(), m.song, x.along)
                 done = true
             }
         _ => ()
@@ -511,9 +511,9 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
     let odd = x.odd().len()
     let list = shown.to_f64() * OFFER_H + if count > OFFERS { 28.0 } else { 0.0 }
     let time_y = ROWS_Y + list + 10.0
-    let along = x.ties.is_none() && !along_kinds(p).is_empty()
+    let along = x.ties.is_none() && !along_kinds(p, m.song).is_empty()
     let along_y = time_y + if asks { TIME_H } else { 0.0 }
-    let notes_y = along_y + if along { TIME_H } else { 0.0 }
+    let notes_y = along_y + if along { along_height(p, m.song) } else { 0.0 }
     let speed_y = notes_y + notes.len().to_f64() * WARNING_H + 4.0
     let h = speed_y + if odd > 0 { SPEED_H } else { 0.0 } + 44.0
     let small = ui.Font.sized(11.0, 0)
@@ -548,7 +548,7 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
                     }
                 }
             }
-            if along { draw_along(mut v, p, m.song.project(), x.along, along_y) }
+            if along { draw_along(mut v, m, p, x.along, along_y) }
             if odd > 0 {
                 placed(mut v, "speed", 16.0, speed_y) { mut v =>
                     let label = if odd == 1 { "Let it keep its own speed" } else { "Let all $odd keep their own speed" }

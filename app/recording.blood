@@ -5,9 +5,9 @@ namespace app;
 priv const INPUT: u32 = 8
 priv const RECORD: u32 = 9
 priv const CHOOSE_INPUT: u32 = 85
-priv const COUNT_IN: u32 = 86
+const COUNT_IN: u32 = 86
 /// Tells the host where the loop ends, in seconds, before a take that goes round it.
-priv const TAKE_LOOP: u32 = 172
+const TAKE_LOOP: u32 = 172
 priv const MEASURE_DELAY: u32 = 87
 
 /// The states of the input that the host reports, and the wait for its answer.
@@ -40,21 +40,22 @@ pub struct Recorder {
     pub page: u64 = 0
     /// The instrument track whose notes are recorded.
     pub keys: Option<u32> = .None
+    /// Others whose notes are recorded beside it, each played by a keyboard or controller of its own; see `players.blood`.
+    pub more: Vec<u32> = []
     /// New notes start on the grid.
     pub on_grid: bool = false
     pub add: AddNotes = AddNotes {}
-    /// The keys of the take under way, then the clip they make until the take is placed.
-    pub played: Vec<Played> = []
+    /// What was played on each track of the take under way, that of `keys` first, then the clips they make until the take is placed.
+    pub hands: Vec<Hand> = []
     pub notes: Option<session.PlayedNotes> = .None
-    /// The wheels of the take under way.
-    pub turned: Vec<Turned> = []
-    /// The fingers of the take under way, on a keyboard that tells them apart.
-    pub touched: Vec<Touched> = []
+    pub other_notes: Vec<(u32, session.PlayedNotes)> = []
     /// When the take's first beat sounded, on the UI clock.
     pub began: u64 = 0
     pub input: u32 = INPUT_CLOSED
     /// The names of the inputs, and which one is in use.
     pub names: Vec<str> = []
+    /// Names in the channel order of the sound driver. Empty for a browser input.
+    pub driver_inputs: Vec<str> = []
     pub device: u64 = 0
     /// How many inputs it has, 0 while none is open.
     pub channels: u32 = 0
@@ -113,7 +114,7 @@ pub fn Model.press_arm(mut m: Model, id: u32, more: bool = false) {
         // Before the new ones choose, so that they can have the inputs. An input stays open for them.
         for x in before {
             if chosen.contains(x) { continue }
-            if m.rec.keys == .Some(x) { m.drop_keys() } else { m.drop_armed(x) }
+            if m.arms_notes(x) { m.drop_notes_of(x) } else { m.drop_armed(x) }
         }
     }
     m.arm_along(id)
@@ -132,13 +133,13 @@ priv fn Model.can_arm(m: Model, id: u32) -> bool {
     m.song.track(id) is .Some(t) && t.kind == session.TRACK && m.song.frozen_tracks(id).is_empty()
 }
 
-// Whether R on this track arms another of the chosen ones. Only one takes the notes: where one of them has them, another
-// instrument counts only if it is the one pressed.
+// Whether R on this track arms another of the chosen ones. Where one of them takes the notes, another instrument counts only if
+// it is the one pressed, or if both can.
 priv fn Model.arms_more(m: Model, id: u32, chosen: Vec<u32>) -> bool {
     let has_keys = m.rec.keys is .Some(x) && chosen.contains(x)
     for x in chosen {
         if m.is_armed(x) || !m.can_arm(x) { continue }
-        if !has_keys || x == id || m.song.track(x) is .Some(t) && t.instrument.is_none() { return true }
+        if !has_keys || x == id || m.notes_fit(x) || m.song.track(x) is .Some(t) && t.instrument.is_none() { return true }
     }
     false
 }
@@ -183,8 +184,8 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
                 continue
             }
             if t.instrument.is_some() && m.armed_at(tid).is_none() {
-                if m.rec.keys == .Some(tid) { continue }
-                if keys_taken {
+                if m.arms_notes(tid) { continue }
+                if keys_taken && !m.notes_fit(tid) {
                     refused.push(name)
                 } else {
                     m.arm_keys(tid)
@@ -219,8 +220,8 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
             if m.armed_at(tid).is_some() {
                 m.drop_track(tid)
                 changed += 1
-            } else if m.rec.keys == .Some(tid) {
-                m.drop_keys()
+            } else if m.arms_notes(tid) {
+                m.drop_notes_of(tid)
                 changed += 1
             }
         }
@@ -233,7 +234,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
     } else {
         let parts: Vec<str> = if changed == 0 { [] } else { ["$word $tracks_word."] }
         if !refused.is_empty() { parts.push("Could not arm ${std.text.join(refused, ", ")}.") }
-        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: this browser offers ${m.count_inputs()} of the device, and all are in use.") }
+        if !without.is_empty() { parts.push("Could not arm ${std.text.join(without, ", ")}: Bloodline can use ${m.count_inputs()} of the device, and all are in use.") }
         let msg = std.text.join(parts, " ")
         m.notice = msg.clone()
         m.say(msg)
@@ -285,6 +286,7 @@ pub fn Model.choose_input(mut m: Model, device: u64) {
 /// Has the host measure the delay from playing a sound to recording it.
 pub fn Model.measure_delay(mut m: Model) {
     if m.rec.input != INPUT_OPEN { m.notice = "Open an input first."; return }
+    if !m.rec.driver_inputs.is_empty() { m.notice = "The sound driver reports the delay. No measurement is needed."; return }
     if m.clock.playing { m.notice = "Stop playback before you measure the delay."; return }
     m.ask(MEASURE_DELAY, 0.0)
 }
@@ -298,7 +300,7 @@ pub fn Model.ready_to_record(mut m: Model) -> bool {
     }
     if m.records_input() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
-        m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
+        m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Check for a request for permission." } else { "The input is not open. Try again in the Recording panel." }
         return false
     }
     if !m.rec.armed.is_empty() && m.without_input() is .Some(why) {
@@ -325,7 +327,8 @@ pub fn Model.record(mut m: Model) {
         if lead is .Some(x) { (m.song.loops(), x.from, x.turn) } else { (m.song.loops() && m.marker < p.loop_end, p.loop_start, p.loop_end) }
     }
     let from = if loops || lead.is_some() { a } else { m.marker }
-    if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }
+    m.settle_players()
+    if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from, m.rec.more) { return }
     m.begin_adding()
     if lead is .Some(x) { let _ = m.song.take_between(x.marks.0, x.marks.1, if loops { .Some((a, b)) } else { .None }) }
     if m.preview.playing { m.preview_play(false) }
@@ -399,9 +402,11 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     let armed = [a.track for a in m.rec.armed]
     let held = std.mem.replace(mut m.rec.notes, .None)
     let played = (move held) ?? session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let others = std.mem.replace(mut m.rec.other_notes, [])
     let adds = played.added.is_some()
-    let some = !played.notes.is_empty() || (played.added is .Some(x) && !x.notes.is_empty())
-    let made = m.song.end_takes(samples, offset, played, rounds)
+    let some = has_notes(played) || others.view_of().any({ x => has_notes(x.1) })
+    let made = m.song.end_takes(samples, offset, played, rounds, others)
+    let _ = m.explain_locked()
     if made.is_empty() {
         if some { m.notice = "The notes did not fit in the project." }
         return false
@@ -411,13 +416,15 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     if m.song.clip(made[0]) is .Some(c) { m.track = .Some(c.track) }
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
-        && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
+        && [id for id in made if m.song.clip(id) is .Some(c) && samples.any({ x => x == c.sample })].len() == armed.len()
     // Marks are for takes, which added notes do not make.
-    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && armed.contains(c.track))])
+    m.keep_marks([id for id in made if !adds || (m.song.clip(id) is .Some(c) && samples.any({ x => x == c.sample }))])
     m.picked = made
     if kept { m.offer_mic_check(samples, offset) }
     kept
 }
+
+priv fn has_notes(x: session.PlayedNotes) -> bool { !x.notes.is_empty() || (x.added is .Some(y) && !y.notes.is_empty()) }
 
 /// Places the recordings that a crash or a reload cut off on new tracks, from second `at` of the song; see `app_rescue`.
 pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32, idea: u32 = 0) -> bool {
@@ -450,8 +457,12 @@ pub fn Model.input_state(mut m: Model, state: u32, channels: u32) {
 /// The names of the inputs, one per line, and which one is in use.
 pub fn Model.input_names(mut m: Model, names: str, device: u32) {
     m.rec.names = if names.is_empty() { [] } else { names.split("\n") }
-    m.rec.names.truncate(MAX_INPUTS)
-    m.rec.device = device.to_u64()
+    // For a driver the first line is the device, followed by its channels in stream order.
+    let driver = device == std.u32.MAX && m.rec.names.len() > 1
+    m.rec.driver_inputs = if driver { [name.clone() for name in m.rec.names[1..]] } else { [] }
+    m.rec.driver_inputs.truncate(MAX_CHANNELS.to_u64())
+    m.rec.names.truncate(if driver { 1 } else { MAX_INPUTS })
+    m.rec.device = if driver { 0 } else { device.to_u64() }
     m.stale = true
 }
 
@@ -466,7 +477,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
-        .UseOutput { .. } | .Second { msg: .Use { .. } } => "change the output"
+        .UseOutput { .. } | .Second { msg: .Use { .. } } | .SoundDriver { .. } => "change the output"
         .Arm { .. } | .ArmMore { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => CHANGE_INPUT
         _ => return .None
     }
@@ -489,7 +500,7 @@ pub fn Model.take_text(m: Model) -> str {
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {
-            if m.wait.on { return m.wait_text(name) }
+            if m.wait.on { return m.wait_text() }
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
             if m.between_text(name) is .Some(text) { return text }
             if m.song.adds_notes() { return m.adding_text(name) }
@@ -580,9 +591,13 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         if m.shows_keys() { draw_key_choices(mut v, m, w); return }
         let state = match r.input { INPUT_OPEN => "Device with ${m.count_inputs()}", INPUT_OPENING => "Input: waiting for permission", INPUT_REFUSED => "Input: could not be opened", _ => if m.records_song() && !m.records_input() { "No input needed" } else { "Input: closed" } }
         write(mut v, state, 10.0, 34.0, w, 14.0, if r.input == INPUT_REFUSED { RED } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
-        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
+        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "Default input" }
         group(mut v, "device") { mut v =>
             value_button(mut v, "name", "Choose the input", name, .Field, w - 2.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Inputs })
+        }
+        if !r.driver_inputs.is_empty() && r.input == INPUT_OPEN {
+            write(mut v, "Driver reports delay", 10.0, 88.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            return
         }
         button(mut v, "check", "Check microphone", .Plain, w, 22.0, false, Msg.Mic { action: .Check })
         if r.input == INPUT_OPEN {

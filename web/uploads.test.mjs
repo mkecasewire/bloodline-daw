@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createUploads, neededAt } from './uploads.js'
+import { LONG_SECONDS, createUploads, neededAt, neededPieces } from './uploads.js'
 import { CHUNK } from './wasm.js'
 
 const RATE = CHUNK // one chunk is one second
@@ -104,6 +104,15 @@ test('without room it drops what nothing plays and sends the sample again from i
   assert.deepEqual(s.dropped, [1])
   assert.deepEqual(s.log.slice(-3), ['1:0', '1:1', '1:2'])
 
+  // What only still sounds gives way the second time.
+  const forced = []
+  const uploads = createUploads({
+    readers: 4, load: async () => ({ rate: RATE, channels: [new Float32Array(CHUNK)] }), playhead: () => 0, makeRoom() {},
+    request: async ({ type, force }) => ({ ok: type !== 'begin' || !!(forced.push(force), force) }),
+  })
+  await uploads.provide(1)
+  assert.deepEqual(forced, [false, true])
+
   const none = setup({ seconds: { 1: 1 }, refuse: () => true })
   const failed = assert.rejects(none.uploads.provide(1), /too much audio/)
   await none.answer()
@@ -161,4 +170,151 @@ test('a sample that plans no longer use can go after a while, but not one that i
   assert.deepEqual(uploads.unused(), [2])
   plan(1)
   assert.deepEqual(uploads.unused(), [2])
+})
+
+test('neededPieces prioritizes playhead + lookahead, then loop range, then clip starts', () => {
+  const rate = 1000
+  const pieceFrames = 1000 // 1 second per piece
+  const totalFrames = 20_000
+  const clips = [
+    { start: 0, offset: 0, dur: 20, speed: 1 },
+    { start: 30, offset: 15, dur: 5, speed: 1 },
+  ]
+  const order = neededPieces(clips, pieceFrames, rate, totalFrames, 10, { start: 4, end: 6 })
+  assert.deepEqual(order, [10, 11, 4, 5, 0, 15])
+})
+
+test('long recordings stream in pieces within budget and never evict the currently playing piece', async () => {
+  const rate = 1000
+  const pieceFrames = 2000 // 2 seconds per piece, 8000 bytes mono
+  const totalFrames = (LONG_SECONDS + 10) * rate
+  const maxResidentBytes = 2 * pieceFrames * 4 // room for exactly 2 pieces
+  const resident = new Set()
+  const events = []
+  let now = 10 // inside piece 5
+  let fullLoads = 0
+
+  const uploads = createUploads({
+    readers: 2,
+    pieceFrames,
+    maxResidentBytes,
+    playhead: () => now,
+    loop: () => ({ start: 4, end: 6 }), // piece 2
+    makeRoom() {},
+    info: async () => ({ rate, channels: 1, frames: totalFrames }),
+    readRange: async (_id, from, count) => {
+      events.push(['readRange', from, count])
+      return { rate, channels: [Float32Array.from({ length: count }, (_, i) => from + i)] }
+    },
+    load: async () => {
+      fullLoads++
+      return { rate, channels: [new Float32Array(100)] }
+    },
+    request: async (message) => {
+      if (message.type === 'beginPaged') events.push(['beginPaged', message.id, message.channels, message.frames, message.pieceFrames])
+      else if (message.type === 'writePiece') events.push(['writePiece', message.piece, message.at, message.parts[0].length])
+      else if (message.type === 'readyPiece') {
+        resident.add(message.piece)
+        events.push(['readyPiece', message.piece])
+      } else if (message.type === 'dropPiece') {
+        resident.delete(message.piece)
+        events.push(['dropPiece', message.piece])
+      }
+      assert(resident.size <= 2, `resident pieces exceeded budget: ${[...resident]}`)
+      return { ok: true }
+    },
+  })
+
+  uploads.want(new Map([[1, [{ start: 0, offset: 0, dur: totalFrames / rate, speed: 1 }]]]), assert.fail)
+  await settled()
+  await settled()
+  assert.equal(fullLoads, 0, 'long recording must not call full load()')
+  assert.deepEqual([...resident].sort((a, b) => a - b), [5, 6])
+  assert.equal(events[0][0], 'beginPaged')
+
+  // Move through three more pieces without sending another plan.
+  for (now of [12, 14, 16]) {
+    uploads.advance()
+    await settled()
+    assert.deepEqual([...resident].sort((a, b) => a - b), [now / 2, now / 2 + 1])
+  }
+  // A report inside this same piece must not evict lookahead to re-read the loop or clip start.
+  const reads = events.length
+  now = 17
+  uploads.advance()
+  await settled()
+  assert.equal(events.length, reads)
+  now = 24
+  uploads.advance(true)
+  await settled()
+  await settled()
+  assert.ok(resident.has(12), 'playing piece must be resident')
+  assert.ok(resident.size <= 2)
+  assert.ok(events.some((e) => e[0] === 'dropPiece'), 'eviction should drop stale pieces')
+
+  // The same recording is now used by a launcher or device.
+  await uploads.want(new Map([[1, null]]), assert.fail)
+  assert.equal(fullLoads, 1)
+
+  // Short recording still uses the contiguous load() path.
+  const shortLoads = []
+  const shortUploads = createUploads({
+    readers: 2,
+    playhead: () => 0,
+    makeRoom() {},
+    info: async () => ({ rate, channels: 1, frames: LONG_SECONDS * rate }),
+    readRange: async () => { assert.fail('short recording must not use readRange') },
+    load: async (id) => {
+      shortLoads.push(id)
+      return { rate, channels: [new Float32Array(128)] }
+    },
+    request: async (message) => {
+      assert.notEqual(message.type, 'beginPaged')
+      return { ok: true }
+    },
+  })
+  shortUploads.want(new Map([[2, [{ start: 0, offset: 0, dur: 1, speed: 1 }]]]), assert.fail)
+  await settled()
+  assert.deepEqual(shortLoads, [2])
+})
+
+test('a seek across three recordings keeps the playing piece and lookahead ahead of distant starts', async () => {
+  const resident = new Set()
+  const dropped = []
+  let now = 0
+  const uploads = createUploads({
+    readers: 2,
+    pieceFrames: 2000,
+    maxResidentBytes: 16000, // Two seconds per piece and room for two pieces.
+    playhead: () => now,
+    makeRoom: assert.fail,
+    info: async () => ({ rate: 1000, channels: 1, frames: 310000 }),
+    readRange: async (_, from, count) => ({ channels: [new Float32Array(count)] }),
+    load: assert.fail,
+    request: async ({ type, id, piece }) => {
+      const key = id + '/' + piece
+      if (type === 'readyPiece') resident.add(key)
+      if (type === 'dropPiece') {
+        dropped.push(key)
+        resident.delete(key)
+      }
+      assert.ok(resident.size <= 2)
+      return { ok: true }
+    },
+  })
+  await uploads.want(new Map([0, 500, 1000].map((start, i) => [i + 1, [clip(start, 0, 310)]])), assert.fail)
+  await settled()
+  assert.deepEqual(resident, new Set(['1/0', '1/1']))
+  now = 1010
+  uploads.advance(true)
+  await settled()
+  assert.deepEqual(resident, new Set(['3/5', '3/6']))
+  assert.ok(!uploads.arriving().includes(3))
+  dropped.length = 0
+  for (now of [1010.5, 1011, 1012]) {
+    uploads.advance()
+    await settled()
+  }
+  assert.deepEqual(resident, new Set(['3/6', '3/7']))
+  assert.deepEqual(dropped, ['3/5'])
 })

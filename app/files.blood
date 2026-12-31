@@ -40,6 +40,9 @@ pub fn Model.drop_file(mut m: Model, id: u32) -> bool {
 pub fn Model.preview_play(mut m: Model, play: bool) {
     if m.preview.sample == 0 && m.preview.sound.is_none() { m.notice = if m.builtin.shown { "Select a sound first." } else { "Select an audio file first." }; return }
     if play { quiet_idea(mut m) }
+    // Several are heard in turn, from the first one on.
+    m.files_in_turn = play && m.many_files() && m.preview.sound.is_none()
+    if m.files_in_turn { m.preview.sample = m.files_picked[0] }
     m.preview.playing = play
     m.preview.position = 0.0
     if m.preview.sound.is_some() { m.hear_builtin(play); return }
@@ -57,6 +60,7 @@ pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
     if next < m.files_top { m.files_top = next }
     if next >= m.files_top + rows { m.files_top = next + 1 - rows }
     let id = m.files[next]
+    m.files_picked.clear()
     if m.preview.sample != id { m.select_file(id, true) }
     let list = ui.Id.root().child("root").child("page").child("middle").child("files").child("list")
     cmds.focus(list.child("file").index(id.to_u64()).child("press"))
@@ -80,6 +84,14 @@ pub fn Model.remove_unused(mut m: Model) {
     m.notice = "Removed ${removed} ${if removed == 1 { "file" } else { "files" }}. Kept ${unused.len() - removed} for undo or redo."
 }
 
+// Whether a recording shows in the list. Those that only zones play have a panel of their own, and tables of the wavetable cannot
+// stand on the lanes. `titles` are the `instrument_titles`.
+fn Model.is_listed(m: Model, s: session.Sample, titles: [str]) -> bool {
+    s.complete() && s.rate != catalog.OWN_TABLE_RATE.to_f64()
+        && (!in_sampled(m, s.id) || m.song.project().clips.view_of().any({ c => c.sample == s.id }) || in_cells(m, s.id))
+        && !(titles.any({ t => s.name.starts_with(t) }) && !in_song(m, s.id))
+}
+
 /// Brings the list up to date with the project and the filter.
 pub fn Model.list_files(mut m: Model) {
     let clip = if m.picked.is_empty() { 0u32 } else { m.picked[m.picked.len() - 1] }
@@ -87,19 +99,20 @@ pub fn Model.list_files(mut m: Model) {
         m.preview.clip = clip
         if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
     }
-    let stamp = m.song.revision()
-    if m.files_of == .Some(stamp) { return }
-    m.files_of = .Some(stamp)
+    if m.files_of == .Some(m.song.revision()) { return }
+    let undone = m.undone_sounds()
+    m.files_of = .Some(m.song.revision())
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
     let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        // Tables of the wavetable cannot stand on the lanes.
-        if s.complete() && s.rate != catalog.OWN_TABLE_RATE.to_f64() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
+        if !undone.contains(s.id) && name.contains(wanted) && m.is_listed(s, titles) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
+    let picked = [id for id in m.files if m.files_picked.contains(id)]
+    m.files_picked = picked
     m.scroll_files(0)
 }
 
@@ -145,13 +158,12 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         }
         let clip = v.style(ui.Style { clip_children: true })
         v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
-            let chosen = m.preview.sample
             // Whole rows only: a part of one could not be read or pressed.
             // A row at the lower edge needs 18 pixels to be hit.
             let shown = m.files_fit()
             if m.builtin.shown { draw_builtin(mut v, m, shown); return }
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
-                if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == s.id) }
+                if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, m.is_file_picked(s.id)) }
             }
             if m.files.is_empty() && !m.filter.value.is_empty() {
                 write(mut v, "No file has this in its name.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -189,6 +201,8 @@ priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if used { "Used in song" } else { "Unused" })
         v.on_key(.Up, ui.Mods {}, Msg.StepFile { down: false })
         v.on_key(.Down, ui.Mods {}, Msg.StepFile { down: true })
+        v.on_key(.Up, ui.Mods { shift: true }, Msg.ManyFiles { msg: .Step { down: false } })
+        v.on_key(.Down, ui.Mods { shift: true }, Msg.ManyFiles { msg: .Step { down: true } })
         v.on_input(|move e| { pointer(m, e, .File { sample }) })
     }
 }
@@ -209,7 +223,7 @@ priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
             bytes += s.frames.to_f64() * s.channels.to_f64() * 4.0
         }
         let text = if count == 0 { "No files yet" } else {
-            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB in this browser"
+            "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB here"
         }
         write(mut v, text, 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
     }
@@ -249,8 +263,11 @@ priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
         }
         v.row("clean", ui.Box { h: px(22.0), align: .Center, justify: .SpaceBetween }) { mut v =>
             if m.builtin.shown { draw_builtin_key(mut v, m); return }
-            let text = v.style(ui.Style { color: .Some(rgb(LINK)), font: ui.Font.sized(10.5, 0) })
-            v.text("key", "Bar = used", text)
+            if m.many_files() { draw_many_files(mut v, m); return }
+            if m.song.sample(p.sample).is_some() { button(mut v, "replace", "Replace…", .Link, 58.0, 22.0, false, Msg.SwapSound { msg: .Open { sample: p.sample } }) } else {
+                let text = v.style(ui.Style { color: .Some(rgb(LINK)), font: ui.Font.sized(10.5, 0) })
+                v.text("key", "Bar = used", text)
+            }
             button(mut v, "remove", "Remove unused", .Link, 98.0, 22.0, false, Msg.Open { menu: .RemoveUnused })
         }
     }

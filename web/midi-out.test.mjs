@@ -375,6 +375,27 @@ test('the end of all notes reaches every key', async () => {
   assert.equal(new Set(s.ports[0].got.filter(({ data }) => data[0] === 0x80).map(({ data }) => data[1])).size, 128)
 })
 
+test('the end of all notes lifts a pedal that was let go while its cable was out', async () => {
+  const s = await studio([row()]).open()
+  s.out.pedal(1, true)
+  s.ports[0].state = 'disconnected'
+  s.out.pedal(1, false)
+  s.ports[0].state = 'connected'
+  s.midi.dispatchEvent(new Event('statechange'))
+  s.out.endNotes()
+  assert.equal(s.ports[0].got.findLast(({ data }) => data[0] === 0xb0 && data[1] === 64).data[2], 0)
+})
+
+test('another output ends the notes that two players hold on the one before', async () => {
+  const s = await studio([row(), row({ track: 2, device: 20 })], { ports: ['Box', 'Other'] }).open()
+  s.out.play(1, 48, 1, true)
+  s.out.play(2, 50, 1, true)
+  s.song.tracks[1].port = 'Other'
+  s.out.changed()
+  s.run(30)
+  assert.deepEqual(s.hanging(), [48])
+})
+
 test('nothing is asked before the user wants it, and a refusal is told', async () => {
   const s = await studio([row({ notes: [0, 1, 60, 1] })], { granted: false }).open()
   s.play(0)
@@ -508,3 +529,48 @@ test('the notes that a recording of the synth plays end in time, and at once whe
   run.stop()
   assert.deepEqual(s.hanging(), [])
 })
+
+test('a playing style goes out before its note, also from the middle, and on a channel of its own', async () => {
+  // Long from 0 s and short from 1 s on, both as keys, and a controller and a program with them.
+  const notes = [0, 0.01, 24, 2, 0, 0.5, 60, 0.5, 0.995, 1.01, 26, 2, 1, 1.5, 60, 0.5, 2, 2.5, 62 + 3 * 1024, 0.5]
+  const moves = [{ what: 160, points: [0, 1, 0.995, 1, 0.995, 127] }, { what: 256, points: [0, 5] }]
+  const s = await studio([row({ notes, moves })]).open()
+  s.play(0)
+  s.run(2600)
+  const got = s.ports[0].got.map(({ data, at }) => [...data, Math.round(at)])
+  const first = got.filter(([what]) => (what & 0xf0) === 0x90)
+  assert.deepEqual(first.map(([what, pitch, , at]) => [what & 15, pitch, at - 1000]), [[0, 24, 0], [0, 60, 0], [0, 26, 995], [0, 60, 1000], [2, 62, 2000]])
+  const turned = got.filter(([what, number]) => what === 0xb0 && number === 32)
+  assert.deepEqual(turned.map(([, , value]) => value), [1, 127])
+  assert.ok(turned[1][3] > 1980 && turned[1][3] <= 1995)
+  assert.equal(got.filter(([what, program]) => what === 0xc0 && program === 4).length, 1)
+  assert.deepEqual(s.hanging(), [])
+  // From 1.8 s on, the short style holds.
+  s.stop()
+  s.run(300)
+  const from = s.time
+  s.play(1.8)
+  s.run(100)
+  assert.deepEqual(s.notes(0, from).slice(0, 2).map(([what, pitch]) => [what, pitch]), [['on', 26], ['off', 26]])
+})
+
+test('a style program waits for its first point time, sends on seek, and distinguishes 127 from 128', async () => {
+  const notes = [0, 0.5, 60, 0.5, 2, 0.5, 62, 0.5, 3, 0.5, 64, 0.5]
+  const moves = [{ what: 256, points: [1.995, 127, 2.995, 127, 2.995, 128] }]
+  const s = await studio([row({ notes, moves })]).open()
+  s.play(0)
+  s.run(500)
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] === 0xc0), [])
+  s.run(2700)
+  const programs = s.ports[0].got.filter(({ data }) => data[0] === 0xc0).map(({ data, at }) => [data[1], Math.round(at) - 1000])
+  assert.deepEqual(programs.map(([p]) => p), [126, 127])
+  assert.ok(programs[0][1] > 1970 && programs[0][1] <= 1995, `first: ${programs[0][1]}`)
+  assert.ok(programs[1][1] > 2970 && programs[1][1] <= 3000, `second: ${programs[1][1]}`)
+  s.stop()
+  s.run(100)
+  const from = s.ports[0].got.length
+  s.play(2.1)
+  s.run(100)
+  assert.deepEqual(s.ports[0].got.slice(from).filter(({ data }) => data[0] === 0xc0).map(({ data }) => data[1]), [126])
+})
+

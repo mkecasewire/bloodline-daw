@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Writing notes](notes.md) · [Ideas, drummer and drum steps](ideas.md)
 
-A chord is a few notes that sound together. When bass, chords and melody agree on them, a song sounds whole. The
+A [chord](words.md#chord) is a few notes that sound together. When bass, chords and melody agree on them, a song sounds whole. The
 **chord track** is a thin line under the ruler that says which chord belongs where. You don't need to know their names:
 Bloodline suggests some, plays them, and can find those your song already has.
 
@@ -11,13 +11,13 @@ Bloodline suggests some, plays them, and can find those your song already has.
 ![In the project menu, open Play and write and choose Chord track, below Drum steps.](chords.png)
 
 1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type chord.
-2. Double-click in the line. A small panel opens for a chord that lasts to the end of the bar.
+2. Double-click in the line. A small panel opens for a chord that lasts to the end of the [bar](words.md#bar).
 3. Under **Suits**, click a few suggestions. Each one plays. They fit the [key of the song](notes.md), and those that often
    follow the chord before come first.
 4. For something else choose a **Root**, a **Kind** and a **Bass** note, or type a name such as Am, Gm7 or C/E and press **Enter**.
 
-A click on a chord plays it. Drag it to move it, or drag an edge to make it longer. Chords stay on the grid unless you hold
-**Alt**. Hold **Shift** and click to choose several, then copy, paste, duplicate or delete them like clips. They move along when you
+A click on a chord plays it. Drag it to move it, or drag an edge to make it longer. Chords stay on the [grid](words.md#grid) unless you hold
+**Alt**. Hold **Shift** and click to choose several, then copy, paste, duplicate or delete them like [clips](words.md#clip). They move along when you
 insert or remove time. **Hide** at the left puts the line away, and the chords stay in the song.
 
 ## Find the chords of your song
@@ -60,7 +60,7 @@ enough to read from a music stand, and follows the song. While nothing plays, it
 
 ## Play anything, and it fits
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes › Follow the chords**. From then on every note of the track, from
+Open **FX** on an instrument [track](words.md#track), press **+ Add** and choose **Notes › Follow the chords**. From then on every note of the track, from
 a clip or from your hands, fits the chord that the song has there. The clips keep their own notes, and when you change a chord, the
 track follows.
 
@@ -70,7 +70,7 @@ track follows.
 - **Bass below** sends all keys below this one to the bass note of the chord.
 - **Held notes follow** moves notes that are held when the chord changes. Switch it off to let them ring on.
 
-Between the chords, and in the launcher, notes go to the [key of the song](notes.md). In a song without a key they stay as they
+Between the chords, and in the [launcher](words.md#launcher), notes go to the [key of the song](notes.md). In a song without a key they stay as they
 are there.
 
 ## Ideas over your chords
@@ -85,12 +85,12 @@ With [lyrics](lyrics.md) in the song, **Lyrics: Sheet with words and chords…**
 
 ## Change the key of the song
 
-Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by semitones or to a target key.
+Press **Ctrl+K** and choose **Change the key of the song…** to move the key, chords, notes, layers and recordings of the song together, by [semitones](words.md#semitone) or to a target key.
 
-- Turn each track on or off in the list. Drums, frozen tracks and recordings without a pitch are off at first. Tracks that are off stay as they are.
-- **Unpitched stay** shows on a track with recordings that have no pitch, such as a drum loop. Press it to move them, too.
+- Turn each track on or off in the list. Drums, [frozen](words.md#freeze) tracks and recordings without a [pitch](words.md#pitch) are off at first. Tracks that are off stay as they are.
+- **Unpitched stay** shows on a track with recordings that have no pitch, such as a drum [loop](words.md#loop). Press it to move them, too.
 - **Voice** keeps the tone of a voice, so that it doesn't sound like a chipmunk. The new audio is made in the background.
-- Key switches stay, and so do recordings on **Tape**. Notes that would leave the keyboard move by another octave. The panel names the tracks where this happens and those with notes that the instrument can't play.
+- Key switches stay, and so do recordings on **Tape**. Notes that would leave the keyboard move by another [octave](words.md#octave). The panel names the tracks where this happens and those with notes that the instrument can't play.
 - Linked clips on tracks that are off no longer change together with those that move.
 - Press **Listen** to hear the new key from the start marker. The song itself, also as it is saved, only changes with **Change key**, in one step for **Undo**.
 

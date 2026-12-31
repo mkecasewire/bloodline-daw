@@ -75,6 +75,13 @@ export function instantiate(module) {
   return x
 }
 
+/** The same for `app.wasm` on the page, where Chrome starts a module above 8 MB only asynchronously. */
+export async function instantiateLarge(module) {
+  const { exports } = await WebAssembly.instantiate(module, {})
+  exports.__wasm_call_ctors()
+  return exports
+}
+
 /** Takes every pending request of the app, as `[effect, argument]` pairs. */
 export function drainEffects(x, handle) {
   const effects = []
@@ -141,6 +148,8 @@ export function withoutTracks(plan, ids) {
     if (row >= 0 && row < count && ids.includes(plan[HEADER_WORDS + row * TRACK_WORDS])) words[at + 2] = -plan[at + 2]
   }
   for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {
+    // That of a marked group is left out as a whole.
+    if (plan[at] < count && ids.includes(plan[HEADER_WORDS + plan[at] * TRACK_WORDS])) continue
     if (plan[at] === count || plan[HEADER_WORDS + plan[at] * TRACK_WORDS + 4]) {
       throw Error('A plugin on a group, a return or Main already has the tracks marked Listen first in its sound. Take the marks away to export.')
     }
@@ -205,12 +214,17 @@ export function firstMovedClip(old, plan) {
 
 /**
  * The samples of a whole plan, each with the places where clips play it, in seconds: `{ start, offset, dur, speed }`. Those
- * of devices have null, because a note may need them at any time, and those that only cells play have no places.
+ * of devices and launcher cells have null, even when the timeline uses the same audio: they can start at any time
+ * and need contiguous channels.
  */
 export function planPlaces(plan) {
   const places = new Map(planSamples(plan).map((id) => [id, []]))
   const at = deviceSamplesAt(plan)
   for (const id of plan.subarray(at, at + plan[11])) if (id) places.set(id, null)
+  for (let i = cellsAt(plan); i < changesAt(plan); i += CELL_WORDS) {
+    if (plan[i + 2] && plan[i + 3]) places.set(plan[i + 3], null)
+  }
+  for (const id of pacedSamples(plan)) places.set(id, null)
   for (let i = clipsAt(plan), end = i + plan[15] * CLIP_WORDS; i < end; i += CLIP_WORDS) {
     places.get(plan[i + 1])?.push({ start: plan[i + 2], offset: plan[i + 3], dur: plan[i + 4], speed: plan[i + 8] })
   }
@@ -320,8 +334,8 @@ export function mixPlan(plan) {
   return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
-// `catalog.takes_notes`: Filter, Pitch and harmony, and Resonators.
-const PLAYED = new Set([22, 25, 27])
+// `catalog.takes_notes`: Filter, Pitch and harmony, Resonators, and Stop and start.
+const PLAYED = new Set([22, 25, 27, 57])
 const KEEPS = 1024
 const CHORDS = 3
 

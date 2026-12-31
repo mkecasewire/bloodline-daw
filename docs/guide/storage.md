@@ -19,16 +19,31 @@ space, and deleting one never takes a recording that the other still needs. **De
 start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
 can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
+## Put your songs in order
+
+The buttons above the list in **Songs…** sort it by **Last change**, **Name**, **Length** (longest first) or **Tempo** (slowest first).
+
+- **Folders** stand on the left. Drag a song onto one by its picture or name, or click **Move…** and then the folder. A song lies in
+  one folder at most. **New folder…** makes one. Choose a folder to see only its songs, to give it a new name or to take it
+  away. Its songs then stay, in no folder.
+- **A mark** says how far a song is. Click **No mark** beside it for **Sketch**, again for **In work** and **Finished**. The buttons
+  at the top right show only the songs with one mark.
+- **▶** plays a song without opening it: its last export if this browser kept one, otherwise the first 20 seconds. Plugins are
+  silent in those. Click again to stop.
+
+A backup of all songs takes folders and marks along, but not an empty folder. Copies in a folder of your computer go into a
+folder of the same name there.
+
 ## Try a variant
 
-Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+Try a new [chorus](words.md#chorus) without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
 or click **Variants** at the top of a very wide window. Give the new variant a short name
-and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
+and click **Try a variant**. Your first [arrangement](words.md#arrangement) stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
 - **Switch** saves your edits and opens the other variant at the same time in the song. If the
   song was playing, it resumes after a short pause. Switching clears the undo history.
-- **What is different** lists changed tracks and the bars where changed clips start.
+- **What is different** lists changed [tracks](words.md#track) and the [bars](words.md#bar) where changed [clips](words.md#clip) start.
 - **Take tracks…** opens the [track chooser](sharing.md). Choose the tracks to add as copies.
 - **Keep this one** asks before moving the others to **Earlier versions…**, where you can restore them.
 
@@ -39,11 +54,11 @@ They come back as independent songs. **Save a copy** includes only the open vari
 
 In **Songs…**, type words from the song name, tracks, clips, parts, recordings or notepad,
 including imported lyrics. Each word must match. The small picture shows where the tracks play.
-The list gives the opening tempo, key and track count. Try these filters together or on their own.
+The list gives the opening [tempo](words.md#tempo), key and track count. Try these filters together or on their own.
 
-- `bpm:120` finds songs that start at 120 BPM.
+- `bpm:120` finds songs that start at 120 [BPM](words.md#bpm).
 - `key:Aminor` finds songs in A minor. Use sharps and leave out spaces.
-- `uses:piano` finds a piano even on a renamed track. Try the name of a plugin too.
+- `uses:piano` finds a piano even on a renamed track. Try the name of a [plugin](words.md#plugin) too.
 
 Choose **Take from this song…** beside another song. Tick the tracks you want, or use
 **Choose clips…** and **Preview clips…** for individual clips. Listen alone or with the open song.
@@ -76,22 +91,46 @@ brought back, for example because the disk is full, the old song stays. Older ba
 An empty song and the **Songs…** list say when you last made a backup. After two weeks with
 changes, Bloodline reminds you when it starts. You can switch that off in the backup window.
 
+## Move songs to the installed program
+
+1. Open the project menu in the browser where you made the songs. Under **Other programs**, choose **Move to the Bloodline app…**
+   and **Back up**. This takes earlier versions and available plugin sound along. If there is no download link yet,
+   use **Project › Back up all songs…** and tick both choices as described above. Your songs stay in the browser.
+2. In the installed program choose **Bring songs from your browser…** on the empty screen or under **Other programs**
+   in the project menu. Backups in Downloads appear newest first. Open one to take all its parts together.
+   If you saved it elsewhere, choose all its files together. Check for missing files before going on.
+3. Tick what you want and choose **Bring back**. Settings can include your shortcuts, grooves and lists of key names.
+   Repeat for each web address where you have songs. Songs with names already here start unticked. If two different
+   songs have the same name, tick the second one and choose **Keep both**.
+
 ## Take your settings to another computer
 
 Shortcuts, colours and the like belong to one browser. Take them along in a file.
 
 1. Open **Preferences** and click **Files**, then **Save my settings…**. You get one `.bloodsettings` file.
 2. On the other computer, click **Bring in settings…** in the same place, or drop the file into Bloodline.
-3. Tick what you want and click **Bring in**. Each line says what it would replace. If you made something of your own there, such as
-   other shortcuts, its line starts without a tick. What you leave out stays as it is.
+3. Tick what you want and click **Bring in**. Each line says what is there now and what will come. If you made something of your own
+   there, such as other shortcuts, its line starts without a tick. What you leave out stays as it is.
 
-The file has your shortcuts, theme, own colours, size and language, the heights of the editors, favourites, the metronome, controllers,
-grooves, names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
+The file has your shortcuts, theme, own colours, size, language and names of notes, the heights of the editors, favourites, the [metronome](words.md#metronome), controllers,
+[grooves](words.md#groove), names of keys, and your own sounds and templates with their recordings. Sounds, templates, grooves and names of keys join the
 ones you have.
 
 Your songs are not in it: use **Back up all songs…** for those. It also leaves out the pairing with the companion app, folders, and the
-sound devices of the computer. Pair and choose them again. A controller is found by its name when you connect it.
+sound devices of the computer. Pair and choose them again. What you assigned to a controller waits until
+one of that name is connected. It does not take the place of anything you have assigned on it since.
 A damaged file changes nothing. If the file is from a newer Bloodline, the window names what this one cannot use.
+
+## Go back to how it was
+
+Before anything changes, Bloodline keeps your present settings in this browser. If there is no room for them, it brings nothing in and
+says so. From then on, **Go back to how it was…** stands below **Bring in settings…**. It shows what would change; click **Go back**.
+
+- The parts that you had brought in are as before the file again, also where you have changed them since. Other parts stay as they are.
+- The sounds, templates, grooves and names of keys that came with the file go away. Those you made or changed since stay.
+- After several files, it goes back one file at a time, the last one first, until you are at the settings from before the first.
+
+The button stays until you have gone back all the way. If you clear the data of the browser, the way back is gone too.
 
 ## Check a backup
 
@@ -108,7 +147,12 @@ folder…** starts there.
 
 ## Keep copies in a folder
 
-Let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
+In the installed program, copies are on from the start. Bloodline makes a **Bloodline** folder in **Documents** with
+the first copy. Choose **Show in folder** under **Project** in the project menu or beside a song in **Songs…** to see
+its latest copy. Opening a recognised copy offers the saved song first. Choose **Open separate copy** to work on it separately.
+To change the folder or stop copying, open **Preferences** and choose **Files**. The originals stay in Bloodline.
+
+In a browser, let Chrome or Edge write each song you work on to a folder of your computer as well. If the data of the browser is
 ever cleared, those files are still there. A folder that also goes to another disk or online is even safer.
 
 1. Open **Preferences** and click **Files**, then **Keep copies in a folder…**. Choose or make a folder and allow the browser
@@ -134,7 +178,7 @@ Click **Save a copy** in that line.
    The largest song is at the top. Recordings that several songs share are counted once, in a line of their own.
 2. Click **Details…** beside a song to see what it uses. The buttons make room:
 
-- **Unused files**: recordings that no clip, instrument or frozen track uses. What undo needs stays. Open the song first.
+- **Unused files**: recordings that no clip, instrument or [frozen](words.md#freeze) track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
   the variants of the song.
 - **Recordings that could be the same**: they are equally long. **Join** looks for those with exactly the same sound and stores them
@@ -172,7 +216,7 @@ is, so keep an eye on it yourself too, and make backups.
    Keep it somewhere safe. Each download captures the song as it was when you saved it.
 3. To work on that copy, choose **Open file** or press **Ctrl+O**. Pick the file.
 
-The file keeps the arrangement, instruments, notes, mixer settings and the audio
+The file keeps the arrangement, instruments, notes, [mixer](words.md#mixer) settings and the audio
 the project uses. It leaves out unused recordings in **Project audio**. Keep the
 originals too. Check for a warning about missing audio after saving or opening.
 A missing recording cannot be included in the download.
@@ -204,11 +248,11 @@ while you make changes. Each song has its own.
 1. Open the project menu and choose **Project › Earlier versions…**.
 2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
-3. Click **What changed** to read what is different in the song now, track by track: clips, volume, effects and more.
+3. Click **What changed** to read what is different in the song now, track by track: clips, volume, [effects](words.md#effect) and more.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.
 4. Was only one track better? Click **Bring this track back…** beside its name. The [track chooser](sharing.md) opens, where you
    can listen to it alone or with the song. **Add to song** puts it below the others with its recordings, in one undo step, and the
-   track you have now stays. It sends to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
+   track you have now stays. It [sends](words.md#send) to the returns that are still in the song, and the [mixes you kept](mixing.md) set it again. A
    return that you deleted and the effects of the main track do not come along.
 5. To keep the song as it is now, type a **Version name** and click **Keep this version**. To keep one
    from the list, click **Name…** beside it.

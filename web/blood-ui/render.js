@@ -3,6 +3,7 @@ import {
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
 import { createChanges } from './changes.js' // Bloodline
+import { paintPicture } from './pictures.js' // Bloodline
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
@@ -1165,7 +1166,8 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
   }
   let overlayDirty = false
   let baseDirty = false
-  // Bloodline: `whole` says which canvases the page uses, because `frame` may hold only a part of it.
+  // Bloodline: `whole` says which canvases the page uses, because `frame` may hold only a part of it, and which of the two
+  // layers to paint.
   const paintFrame = (frame, w, h, scale, targets, whole) => {
     const baseInk = targets?.baseInk ?? null
     const overlayInk = targets?.overlayInk ?? null
@@ -1259,7 +1261,9 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const ovRuns = overlayInk ? scanRuns(frame.runs, true) : null
       const baseInterleave = whole.baseInterleave
       const ovInterleave = whole.ovInterleave
-      if (showShapes && showLabels && baseInterleave) {
+      if (whole.layer === 1) {
+        // The page below what floats stays as it is.
+      } else if (showShapes && showLabels && baseInterleave) {
         if (baseDirty) {
           ctx.setTransform(scale, 0, 0, scale, 0, 0)
           ctx.clearRect(0, 0, w, h)
@@ -1275,7 +1279,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         if (baseInk) labels(baseInk, frame.runs, w, h, scale, 'base', true)
       }
       // What floats above the page has canvases of its own, which cost time even when only cleared.
-      if (whole.still) return baseInterleave || ovInterleave
+      if (whole.layer === 0) return baseInterleave || ovInterleave
       if (showShapes && showLabels && ovInterleave) {
         if (overlayDirty) {
           ovCtx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -1355,27 +1359,36 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       [ovCtx, hasOv && !whole.ovInterleave], [targets?.overlayInk, whole.ovInterleave || scanRuns(frame.runs, true).count > 0],
     ])
     if (ovCtx) for (const ink of inks) if (ink.canvas.style) ink.canvas.style.display = used.get(ink) ? '' : 'none'
-    const key = JSON.stringify([w, h, scale, ...used.values(), targets?.showShapes, targets?.showLabels, whole, field, pointerFocus])
-    const rects = ovCtx && changes.next(frame, key, Math.round(w * scale), Math.round(h * scale), scale)
-    if (!rects) return paintFrame(frame, w, h, scale, targets, whole)
-    for (const rect of rects) {
-      const [left, top, right, bottom] = rect
-      const part = changes.inside(frame, rect, scale)
-      for (const ink of inks) {
-        ink.save()
-        ink.setTransform(1, 0, 0, 1, 0, 0)
-        ink.beginPath()
-        ink.rect(left, top, right - left, bottom - top)
-        ink.clip()
+    if (!ovCtx) return paintFrame(frame, w, h, scale, targets, whole)
+    // The focus belongs to one of the layers, and opening a menu leaves the page as it was.
+    const keyOf = (overlay, used, interleave) => JSON.stringify([
+      w, h, scale, targets?.showShapes, targets?.showLabels, used, interleave, ...[field, pointerFocus].map((t) => t?.overlay === overlay ? t : null),
+    ])
+    const keys = [keyOf(false, hasBase, whole.baseInterleave), keyOf(true, hasOv, whole.ovInterleave)]
+    const inksOf = [[ctx, targets?.baseInk], [ovCtx, targets?.overlayInk]]
+    changes.next(frame, keys, Math.round(w * scale), Math.round(h * scale), scale).forEach((rects, layer) => {
+      if (!rects) return paintFrame(frame, w, h, scale, targets, { ...whole, layer })
+      const inks = inksOf[layer].filter(Boolean)
+      for (const rect of rects) {
+        const [left, top, right, bottom] = rect
+        const part = changes.inside(frame, layer, rect, scale)
+        for (const ink of inks) {
+          ink.save()
+          ink.setTransform(1, 0, 0, 1, 0, 0)
+          ink.beginPath()
+          ink.rect(left, top, right - left, bottom - top)
+          ink.clip()
+        }
+        try {
+          paintFrame(part, w, h, scale, targets, { ...whole, layer })
+        } finally {
+          for (const ink of inks) ink.restore()
+        }
       }
-      try {
-        paintFrame(part, w, h, scale, targets, { ...whole, still: !changes.overlay })
-      } finally {
-        for (const ink of inks) ink.restore()
-      }
-    }
+    })
     return whole.baseInterleave || whole.ovInterleave
   }
+  draw.forget = changes.forget
   return ['Canvas 2D', draw, () => {}]
 }
 
@@ -1420,9 +1433,29 @@ function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, boun
   return (cx === 0 && cy === 0 && cw === 0 && ch === 0) || (left >= cx && top >= cy && right <= cx + cw && bottom <= cy + ch)
 }
 
+// Bloodline: of a text with this mark, only what stands before it is drawn, where it stands in the whole text.
+const PART = '\u0002'
+function paintPart(ink, r, scale) {
+  const text = r.text.replace(PART, '')
+  const font = ink.font = (FACES[r.face] ?? FACES[0]).replace('{s}', String(r.size))
+  const narrow = narrowing(ink, font, r.size)
+  const whole = ink.measureText(text).width * narrow
+  const part = ink.measureText(r.text.slice(0, r.text.indexOf(PART)).trimEnd()).width * narrow
+  const left = r.x + (r.align & 3) * (r.w - whole) / 2
+  ink.save()
+  ink.beginPath()
+  // Arabic and Hebrew begin at the right.
+  ink.rect(/[\u0590-\u08ff]/.test(text) ? left + whole - part : left, r.y, part, r.h)
+  ink.clip()
+  paintRun(ink, { ...r, text }, scale)
+  ink.restore()
+}
+
 // The canvas is in the state of `reset2dPaintState`.
 function paintRun(ink, r, scale) {
   if (!hasRunBox(r)) return
+  if (r.text.charCodeAt(0) === 3) return paintPicture(ink, r) // Bloodline
+  if (r.text.includes(PART)) return paintPart(ink, r, scale)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
   const font = (FACES[face] ?? FACES[0]).replace('{s}', String(size))
   ink.font = font

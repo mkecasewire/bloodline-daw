@@ -111,7 +111,7 @@ priv fn edit_tune(mut m: Model, edit: TuneEdit) {
 }
 
 priv fn run_tune(mut m: Model) {
-    let .Some((_, into)) = choose_parts(mut m, true) else { return }
+    let .Some((_, into)) = choose_parts(mut m, true, false) else { return }
     let t = m.tune
     let steps = 0u32
     if t.scale == 0 { steps = 4095 } else {
@@ -175,10 +175,10 @@ priv fn take_tune_notes(mut m: Model, clip: u32, rows: [f64]) -> bool {
 }
 
 // "A3", with how many hundredths of a semitone it is off, if any.
-priv fn sung_text(pitch: f64) -> str {
+priv fn sung_text(names: NoteNames, pitch: f64) -> str {
     let near = std.f64.round(pitch)
     let off = std.f64.round((pitch - near) * 100.0).to_i64()
-    let name = pitch_text(near.to_i32())
+    let name = names.pitch(near.to_i32())
     if off == 0 { name } else if off > 0 { "$name +$off" } else { "$name −${-off}" }
 }
 
@@ -201,7 +201,7 @@ priv fn tune_panel(mut v: ui.View<Msg>, m: Model) {
     let some = first < end
     tool_panel(mut v, m, "Correct pitch", 272.0) { mut v =>
         v.row("where", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
-            tune_step(mut v, "Key", PITCH_NAMES[t.root], 40.0, .Root { up: false }, .Root { up: true })
+            tune_step(mut v, "Key", m.tone(t.root.to_i32()), 40.0, .Root { up: false }, .Root { up: true })
             tune_step(mut v, "Scale", if t.scale == 0 { "all notes" } else { ROLL_SCALES[t.scale - 1].0 }, 112.0, .Scale { up: false }, .Scale { up: true })
         }
         v.row("how", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
@@ -213,8 +213,8 @@ priv fn tune_panel(mut v: ui.View<Msg>, m: Model) {
         draw_tune_notes(mut v, m)
         let words = if some {
             let n = t.notes[t.picked]
-            let to = if n.own == AS_SUNG { "left as sung" } else { "goes to ${sung_text(n.target)}" }
-            "Note ${t.picked + 1 - first} of ${end - first}: ${sung_text(n.sung)}, $to. Grey is sung, blue is corrected."
+            let to = if n.own == AS_SUNG { "left as sung" } else { "goes to ${sung_text(m.prefs.notes, n.target)}" }
+            "Note ${t.picked + 1 - first} of ${end - first}: ${sung_text(m.prefs.notes, n.sung)}, $to. Grey is sung, blue is corrected."
         } else if m.tool.progress < 0.0 { "This works for one voice, or an instrument that plays one note at a time." }
         else if m.tool.progress == 1.0 { "This clip has no notes. The other clips have some." }
         else { "Listening for notes…" }
@@ -276,7 +276,7 @@ priv fn draw_tune_notes(mut v: ui.View<Msg>, m: Model) {
             v.col_ix(k, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
                 let style = invisible(mut v)
                 v.button_box("note", "Note ${i + 1 - first}", px(std.f64.max(3.0, across(n.end, from, wide) - x)), .Fill, style, tune_ask(.Pick { ix: i }))
-                v.describe(if i == t.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${sung_text(n.sung)} to ${sung_text(n.target)}")
+                v.describe(if i == t.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${sung_text(m.prefs.notes, n.sung)} to ${sung_text(m.prefs.notes, n.target)}")
                 v.on_key(.Up, ui.Mods {}, tune_ask(.Move { up: true }))
                 v.on_key(.Down, ui.Mods {}, tune_ask(.Move { up: false }))
                 v.on_key(.Left, ui.Mods {}, tune_ask(.Step { on: false }))

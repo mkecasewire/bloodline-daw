@@ -51,8 +51,9 @@ priv struct LoadingSound { name: str, loaded: multisample.Loaded, drums: bool = 
 // The bank of a SoundFont that has the drums.
 priv const DRUM_BANK: u16 = 128
 
-/// Settings of the file that are not played, for the instrument made from it. Kept until the page closes.
-priv struct LeftOutOf { device: u32, text: str }
+/// Settings of the file that are not played, for the instrument made from it, and the root keys that only its recordings name. Kept until
+/// the page closes.
+priv struct LeftOutOf { device: u32, text: str, roots: str = "" }
 
 pub struct SampledState {
     pub set: Option<SampledSet> = .None
@@ -222,6 +223,14 @@ priv fn sampled_track(m: Model) -> Option<u32> {
     if d.instrument && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK { .Some(d.track) } else { .None }
 }
 
+// The root keys that came from the recordings and not from the program. Many programs write one key into every file without knowing its pitch.
+priv fn Model.roots_text(m: Model, roots: [(str, i32)]) -> str {
+    if roots.is_empty() { return "" }
+    let key = roots[0].1
+    if roots.len() > 1 && roots.all({ r => r.1 == key }) { return "${m.pitch_text(key)} in all ${roots.len()}, perhaps only a default" }
+    std.text.join(["${name} ${m.pitch_text(k)}" for (name, k) in roots], ", ")
+}
+
 /// Puts the loaded sound on the track whose instrument is open, or on a new one, as one undo step; or the sounds for the parts
 /// of a MIDI file on their tracks. `ids` has the sample of each recording, 0 for a missing one, whose zones are left out.
 /// `about` has three numbers for each: the frames per second of its own file, 0 if unknown, and the first and end frame of the
@@ -235,14 +244,24 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     let missing = [id for id in ids if id == 0].len()
     let made: Vec<PlacedSound> = []
     let from: u64 = 0
+    // What the recordings of each sound said of their root keys.
+    let said: Vec<str> = []
     for s in mut x.sounds {
         let to = from + s.loaded.instrument.recordings.len()
         let known = about.len() == 4 * count
+        let roots: Vec<(str, i32)> = []
         for z in mut s.loaded.instrument.zones {
             if !z.root_guessed || !known { continue }
             let root = about[3 * count + from + z.recording]
-            if root >= 0.0 && root <= 127.0 { z.root = root; z.root_guessed = false }
+            if root >= 0.0 && root <= 127.0 {
+                z.root = root
+                z.root_guessed = false
+                let name = s.loaded.instrument.recordings[z.recording].name.clone()
+                let key = std.f64.round(root).to_i32()
+                if !roots.view_of().any({ r => r.0 == name && r.1 == key }) { roots.push((name, key)) }
+            }
         }
+        said.push(m.roots_text(roots))
         if !s.loaded.instrument.zones.view_of().any({ z => z.root_guessed }) { s.loaded.left_out.retain({ l => l.name != multisample.NO_ROOT }) }
         made.push(place_zones(m, s.loaded, ids[from..to], about[3 * from..3 * to]))
         from = to
@@ -269,7 +288,10 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         m.notice = "There is no room for this instrument in the project."
         return false
     }
-    if x.goals.is_empty() { decent_settings(mut m, done[0].0, done[0].1, x.sounds[0].loaded.decent) }
+    if x.goals.is_empty() {
+        let left = decent_settings(mut m, done[0].0, done[0].1, x.sounds[0].loaded.decent, ids)
+        for name in left { x.sounds[0].loaded.left_out.push(multisample.LeftOut { name: name.clone(), uses: 1 }) }
+    }
     // The same sound with more of its file keeps what was set by hand.
     let typed: Vec<session.KeyName> = []
     if before is .Some(d) && d.kind == catalog.SAMPLED && sampled_name(m, d) == x.name {
@@ -280,15 +302,25 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
     m.menu = .None
+    // Rooms are recordings that no key needs.
+    let rooms: Vec<u64> = []
+    if x.goals.is_empty() { for fx in x.sounds[0].loaded.decent.effects { if fx.kind is .Room { recording, .. } && ids[recording] == 0 { rooms.push(recording) } } }
+    missing -= rooms.len()
     m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }
     if missing > 0 && x.goals.is_empty() {
         for i in 0..ids.len() {
-            if ids[i] == 0 { m.notice.push(" Missing: ${x.sounds[0].loaded.instrument.recordings[i].name}."); break }
+            if ids[i] == 0 && !rooms.contains(i) { m.notice.push(" Missing: ${x.sounds[0].loaded.instrument.recordings[i].name}."); break }
         }
+    }
+    if !rooms.is_empty() {
+        if !m.notice.is_empty() { m.notice.push(" ") }
+        m.notice.push("The recording of the room ${without_ending(x.sounds[0].loaded.instrument.recordings[rooms[0]].name)} was not found, so its Room effect was left out.")
     }
     for (_, id, k) in done {
         let unused = [l.name.clone() for l in x.sounds[k].loaded.left_out]
-        if !unused.is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", ") }) }
+        // After an undo the next instrument can have the same id.
+        m.sampled.left_out.retain({ l => l.device != id })
+        if !unused.is_empty() || !said[k].is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", "), roots: said[k].clone() }) }
     }
     if !x.goals.is_empty() {
         let all = waiting_players(m).len()
@@ -312,7 +344,9 @@ priv struct PlacedSound { words: Vec<f64>, samples: Vec<u32> }
 priv fn place_zones(m: Model, loaded: multisample.Loaded, ids: [u32], about: [f64]) -> PlacedSound {
     let samples: Vec<u32> = []
     let places: Vec<u64> = []
-    for id in ids {
+    for i in 0..ids.len {
+        // A room belongs to its effect.
+        let id = if loaded.decent.effects.any({ fx => fx.kind is .Room { recording, .. } && recording == i }) { 0u32 } else { ids[i] }
         // One sample may stand for two recordings that are the same.
         places.push(samples.find_index({ k => k == id }) ?? samples.len())
         if id != 0 && !samples.contains(id) { samples.push(id) }
@@ -436,12 +470,16 @@ priv fn sampled_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             return
         }
         if m.sampled.left_out.find_index({ l => l.device == x.id }) is .Some(k) {
-            write(mut v, "In the file, but not played:", 10.0, 64.0, w, 14.0, DIM_TEXT, small)
-            let y: f64 = 80.0
-            for text in lines_of(m.sampled.left_out[k].text, 30) {
-                if y + 15.0 > m.editor_h() - TABS_H { break }
-                write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
-                y += 15.0
+            let y: f64 = 64.0
+            for (title, words) in [("In the file, but not played:", m.sampled.left_out[k].text.clone()), ("Root keys of the recordings:", m.sampled.left_out[k].roots.clone())] {
+                if words.is_empty() { continue }
+                let lines: Vec<str> = [title.clone()]
+                for text in lines_of(words, 30) { lines.push(text.clone()) }
+                for text in lines {
+                    if y + 15.0 > m.editor_h() - TABS_H { break }
+                    write(mut v, text, 10.0, y, w, 14.0, DIM_TEXT, small)
+                    y += 15.0
+                }
             }
         }
     }
@@ -461,6 +499,7 @@ fn settings_in_use(x: session.Device) -> u32 {
 }
 
 priv fn slider_name(x: session.Device, index: u32) -> Option<str> {
+    if x.kind == catalog.PATCHWORK { return patch_name(x, index) }
     if x.kind != catalog.SAMPLED || index < catalog.SAMPLED_SLIDER { return .None }
     let sliders = multisample.choices_of(x.zones()).sliders
     let i = (index - catalog.SAMPLED_SLIDER).to_u64()
@@ -488,7 +527,7 @@ priv fn style_menu(mut v: ui.View<Msg>, m: Model, d: Dock, x: f64, y: f64, first
         if first > 0 { item(mut v, "earlier", "Earlier styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: std.u64.saturating_sub(first, STYLE_ROWS) } } }) }
         for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
             let on = device.params[catalog.SAMPLED_STYLE.to_u64()] == i.to_f64()
-            item(mut v, "style", "${pitch_text(all[i].0)}  ${all[i].1}", 210.0, on, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
+            item(mut v, "style", "${m.pitch_text(all[i].0)}  ${all[i].1}", 210.0, on, Msg.Device { msg: .Set { index: catalog.SAMPLED_STYLE, value: i.to_f64() } })
         } }
         if end < all.len() { item(mut v, "more", "More styles", 210.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: end } } }) }
     }
@@ -514,18 +553,26 @@ priv fn draw_sampled(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
     let narrow = pages > 1 && m.w < 1300.0
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
-        device_switch(mut v, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
+        teach_title(mut v, m, .Kind, 0, "")
+        device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
         button(mut v, "sound", m.sound_label(x), .Field, if narrow { 90.0 } else if m.w < 1240.0 { 100.0 } else { 192.0 }, 23.0, false, Msg.Browse { msg: .Open })
+        teach_title(mut v, m, .Sound, 0, "")
         button(mut v, "file", "SF2 or SFZ file…", .Plain, 116.0, 23.0, false, Msg.Sampled { msg: .Open })
+        teach_title(mut v, m, .SoundFile, 0, "")
         button(mut v, "zones", "Edit zones…", .Plain, 80.0, 23.0, false, Msg.Zones { msg: .Open })
+        teach_title(mut v, m, .Zones, 0, "")
         let styles = style_keys(x)
-        if m.shows_sfz(x) { button(mut v, "sfz", "Save as SFZ…", .Plain, 92.0, 23.0, false, Msg.SaveSfz { msg: .Open }) }
+        if m.shows_sfz(x) {
+            button(mut v, "sfz", "Save as SFZ…", .Plain, 92.0, 23.0, false, Msg.SaveSfz { msg: .Open })
+            teach_title(mut v, m, .SaveSfz, 0, "")
+        }
         if !styles.is_empty() && !narrow {
             let at = std.num.min(x.params[catalog.SAMPLED_STYLE.to_u64()].to_u64(), styles.len() - 1)
             button(mut v, "style", styles[at].1, .Field, 140.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: at / STYLE_ROWS * STYLE_ROWS } } })
-            v.describe(0, "Playing style: ${styles[at].1}")
+            teach_title(mut v, m, .Style, 0, "Playing style: ${styles[at].1}")
         }
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        teach_title(mut v, m, .RemoveInstrument, 0, "")
         if pages > 1 { setting_pages(mut v, m, std.num.min(d.page.to_u64(), pages - 1), pages) }
     }
     draw_zones(mut v, m, d, m.heard(x))

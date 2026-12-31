@@ -1,4 +1,4 @@
-/// The words of the song as files: LRC, SubRip subtitles, and plain text with the chords above the words. A file is text from
+/// The words of the song as files: LRC, SubRip and WebVTT subtitles, and plain text with the chords above the words. A file is text from
 /// anywhere: its lines are kept as they stand, and tags inside them mean nothing.
 namespace session
 
@@ -8,17 +8,20 @@ pub const MAX_LYRICS_FILE: u64 = 1048576
 priv const MAX_FILE_LINES: u64 = 40000
 // Two lines closer than this follow each other without a pause.
 priv const PAUSE_S: f64 = 0.05
+// How long the last word of a line shows that another line overlaps, in seconds.
+priv const WORD_S: f64 = 0.5
 
 /// The kinds of files.
 @derive(Copy, Eq, Show)
-pub enum LyricsKind { Lrc, Srt, Text }
+pub enum LyricsKind { Lrc, Srt, Vtt, Text }
 
 /// What came of a file: how many lines, and how many of them were cut or lie after the end of the timeline.
 @derive(Copy, Eq, Show)
 pub struct LyricsNews { pub lines: u64, pub timed: u64, pub cut: u64, pub late: u64 }
 
 // A line of a file, with its second.
-priv struct FileLine { at: Option<f64>, text: str }
+// Its words have theirs in seconds after it.
+priv struct FileLine { at: Option<f64>, text: str, words: Vec<WordTime> = [] }
 
 /// Replaces the words with those of a file, in one undo step. Its times count from second `start` of the song.
 pub fn Session.read_lyrics(mut s: Session, bytes: [u8], kind: LyricsKind, start: f64) -> LyricsNews fails { LoadError } {
@@ -31,7 +34,7 @@ pub fn Session.read_lyrics(mut s: Session, bytes: [u8], kind: LyricsKind, start:
     let used = rows.len()
     while used > 0 && rows[used - 1].trim().is_empty() { used -= 1 }
     rows.truncate(used)
-    let found = match kind { .Lrc => lrc_lines(rows), .Srt => srt_lines(rows), .Text => [FileLine { at: .None, text: x[0..].clone() } for x in rows] }
+    let found = match kind { .Lrc => lrc_lines(rows), .Srt => srt_lines(rows), .Vtt => vtt_lines(rows), .Text => [FileLine { at: .None, text: x[0..].clone() } for x in rows] }
     // Those that begin together keep their order, and one without a time stays behind the one before it.
     let last = -1.0
     let keyed: Vec<(f64, FileLine)> = []
@@ -44,16 +47,21 @@ pub fn Session.read_lyrics(mut s: Session, bytes: [u8], kind: LyricsKind, start:
         let words = lyric_words(x.text)
         if words.trim().is_empty() { words = "" }
         let beat: Option<f64> = .None
+        let times: Vec<WordTime> = []
         if x.at is .Some(second) {
             let b = seconds_to_beats(std.f64.max(0.0, second + start), s.p.bpm)
             if !within(b, 0.0, MAX_BEATS) { news.late += 1; continue }
             beat = .Some(b)
+            for w in x.words {
+                let after = seconds_to_beats(std.f64.max(0.0, second + start + w.after), s.p.bpm) - b
+                if within(after, 0.0, MAX_BEATS) && times.len() < MAX_LINE_WORDS { times.push(WordTime { at: w.at, after }) }
+            }
         }
         // A gap between verses is one empty line.
         if words.is_empty() && beat.is_none() && (out.is_empty() || out[out.len() - 1].text.is_empty()) { continue }
         if x.text.len() > MAX_LYRIC { news.cut += 1 }
         if !words.is_empty() { news.lines += 1; if beat.is_some() { news.timed += 1 } }
-        out.push(LyricLine { text: words, beat })
+        out.push(LyricLine { text: words, beat, words: times })
         check(out.len() <= MAX_LYRICS + 1, "it has more than $MAX_LYRICS lines of lyrics")?
     }
     if !out.is_empty() && out[out.len() - 1] == (LyricLine { text: "" }) { out.truncate(out.len() - 1) }
@@ -124,12 +132,53 @@ priv fn lrc_lines(rows: Vec<view str>) -> Vec<FileLine> {
         // Many write a space after the time.
         if !times.is_empty() && at < row.len() && row.byte(at) == 32 { at += 1 }
         if times.is_empty() { out.push(FileLine { at: .None, text: row[0..].clone() }) }
-        for x in times { out.push(FileLine { at: .Some(x), text: row[at..].clone() }) }
+        if !times.is_empty() {
+            let (text, words) = timed_words(row[at..], times[0], true)
+            for x in times { out.push(FileLine { at: .Some(x), text: text.clone(), words: words.clone() }) }
+        }
         if out.len() > MAX_FILE_LINES { break }
     }
     // It says how many milliseconds too late the times are.
     if offset != 0.0 { for x in mut out { if x.at is .Some(t) { x.at = .Some(std.f64.max(0.0, t - offset)) } } }
     out
+}
+
+// `<00:12.00>Paper <00:12.50>boats`: the text without the times of its words, and these in seconds after the line at `start`. A time
+// with nothing behind it says when the last word ends, and is left out. Other tags stay text. `hundredths` is as for `file_time`.
+priv fn timed_words(row: str, start: f64, hundredths: bool) -> (str, Vec<WordTime>) {
+    let out = std.text.Builder.new()
+    let words: Vec<WordTime> = []
+    let count: u32 = 0
+    let blank = true
+    let open: Option<f64> = .None
+    let found = false
+    let at: u64 = 0
+    while at < row.len() {
+        if row.byte(at) == 60 {
+            // No time is longer than this.
+            let end = std.num.min(row.len(), at + 20)
+            let size = at + 1
+            while size < end && row.byte(size) != 62 { size += 1 }
+            if size < end && file_time(row[at + 1..size], hundredths) is .Some(x) { open = .Some(x); found = true; at = size + 1; continue }
+        }
+        let next = at + 1
+        while next < row.len() && !row.is_char_boundary(next) { next += 1 }
+        let letter = row[at..next]
+        at = next
+        let space = letter == " "
+        // Many write a space on both sides of a time.
+        if space && blank && open.is_some() { continue }
+        blank = space
+        if !space && open is .Some(x) {
+            let after = std.f64.max(if words.is_empty() { 0.0 } else { words[words.len() - 1].after }, x - start)
+            words.push(WordTime { at: count, after })
+            open = .None
+        }
+        out.push_str(letter)
+        count += 1
+    }
+    if !found { return (row[0..].clone(), []) }
+    (out.to_str(), words)
 }
 
 priv fn is_lrc_note(inside: str) -> bool {
@@ -184,9 +233,64 @@ priv fn srt_lines(rows: Vec<view str>) -> Vec<FileLine> {
     out
 }
 
+// WebVTT is SubRip with times for words, other tags, and names for the signs that begin those.
+priv fn vtt_lines(rows: Vec<view str>) -> Vec<FileLine> {
+    let out = srt_lines(rows)
+    for x in mut out {
+        let (text, words) = timed_words(x.text, x.at ?? 0.0, false)
+        // What stands before the first time begins with the line.
+        if !words.is_empty() && words[0].at > 0 { let _ = try words.insert(0, WordTime { at: 0, after: 0.0 }) }
+        let plain = std.text.Builder.new()
+        let (inside, count): (bool, u32) = (false, 0)
+        let gone: Vec<u32> = []
+        for c in text.chars() {
+            if c == '<' { inside = true }
+            if inside { gone.push(count) } else { plain.push_char(c) }
+            if c == '>' { inside = false }
+            count += 1
+        }
+        // Each word stands before a sign less for every one that went before it. The names of signs are longer than these, too.
+        let (short, moved) = vtt_signs(plain.to_str())
+        for w in mut words {
+            let at = w.at - gone.count({ g => g < w.at }).to_u32()
+            w.at = at - moved.count({ g => g < at }).to_u32()
+        }
+        x.text = short
+        x.words = [words[i] for i in 0..words.len() if i == 0 || words[i].at > words[i - 1].at]
+    }
+    out
+}
+
+// The signs that WebVTT writes as names, and the places of the letters that this takes away.
+priv fn vtt_signs(text: str) -> (str, Vec<u32>) {
+    let out = std.text.Builder.new()
+    let gone: Vec<u32> = []
+    let (at, count): (u64, u32) = (0, 0)
+    while at < text.len() {
+        let rest = text[at..]
+        let found = false
+        for (name, sign) in [("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"), ("&nbsp;", " ")] {
+            if !rest.starts_with(name) { continue }
+            out.push_str(sign)
+            for k in 1..name.len().to_u32() { gone.push(count + k) }
+            count += name.len().to_u32()
+            at += name.len()
+            found = true
+            break
+        }
+        if found { continue }
+        let next = at + 1
+        while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+        out.push_str(text[at..next])
+        at = next
+        count += 1
+    }
+    (out.to_str(), gone)
+}
+
 /// The words as a file, with times from second `start` of the song. Lines before that are left out of subtitles.
 pub fn Session.write_lyrics(s: Session, kind: LyricsKind, start: f64) -> str {
-    match kind { .Lrc => write_lrc(s, start), .Srt => write_srt(s, start), .Text => write_words(s) }
+    match kind { .Lrc => write_lrc(s, start), .Srt => write_srt(s, start), .Vtt => write_vtt(s, start), .Text => write_words(s) }
 }
 
 // `n` as at least `width` digits.
@@ -199,15 +303,28 @@ priv fn write_lrc(s: Session, start: f64) -> str {
     let out = std.text.Builder.new()
     for x in s.p.lyrics {
         if x.beat is .Some(b) {
-            let n = std.f64.round(std.f64.max(0.0, beats_to_seconds(b, s.p.bpm) - start) * 100.0).to_u64()
-            out.push_str("[${padded(n / 6000, 2)}:${padded(n / 100 % 60, 2)}.${padded(n % 100, 2)}]")
+            out.push_str("[${lrc_time(s, b, start)}]")
             // The space keeps words that begin with a bracket or a space from being read as something else.
             if x.text.starts_with("[") || x.text.starts_with(" ") { out.push_str(" ") }
         }
-        out.push_str(x.text)
+        let (count, next) = (0u32, 0u64)
+        for c in x.text.chars() {
+            if next < x.words.len() && x.words[next].at == count {
+                out.push_str("<${lrc_time(s, (x.beat ?? 0.0) + x.words[next].after, start)}>")
+                next += 1
+            }
+            out.push_char(c)
+            count += 1
+        }
         out.push_str("\n")
     }
     out.to_str()
+}
+
+// `01:02.34`, in seconds after `start`.
+priv fn lrc_time(s: Session, beat: f64, start: f64) -> str {
+    let n = std.f64.round(std.f64.max(0.0, beats_to_seconds(beat, s.p.bpm) - start) * 100.0).to_u64()
+    "${padded(n / 6000, 2)}:${padded(n / 100 % 60, 2)}.${padded(n % 100, 2)}"
 }
 
 priv fn srt_time(second: f64) -> str {
@@ -224,6 +341,37 @@ priv fn write_srt(s: Session, start: f64) -> str {
         if b <= a { continue }
         n += 1
         out.push_str("$n\n${srt_time(a)} --> ${srt_time(b)}\n${s.p.lyrics[i].text.trim()}\n\n")
+    }
+    out.to_str()
+}
+
+priv fn vtt_time(second: f64) -> str { srt_time(second).replace(",", ".") }
+
+priv fn write_vtt(s: Session, start: f64) -> str {
+    let out = std.text.Builder.new()
+    for (i, from, to) in s.lyric_spans() {
+        let x: view LyricLine = s.p.lyrics[i]
+        let a = std.f64.max(0.0, beats_to_seconds(from, s.p.bpm) - start)
+        let last = x.last_word() ?? from
+        // A line that another singer overlaps shows until its last word.
+        let b = if last > to { beats_to_seconds(last, s.p.bpm) + WORD_S } else { beats_to_seconds(to, s.p.bpm) } - start
+        if beats_to_seconds(to, s.p.bpm) - start <= a { continue }
+        if out.is_empty() { out.push_str("WEBVTT\n\n") }
+        out.push_str("${vtt_time(a)} --> ${vtt_time(b)}\n")
+        let (count, next) = (0u32, 0u64)
+        let blank = true
+        for c in x.text.chars() {
+            if next < x.words.len() && x.words[next].at == count {
+                let t = beats_to_seconds(from + x.words[next].after, s.p.bpm) - start
+                // A time inside must lie after the beginning.
+                if vtt_time(std.f64.max(0.0, t)) != vtt_time(a) && t > a { out.push_str("<${vtt_time(t)}>") }
+                next += 1
+            }
+            if c > ' ' { blank = false }
+            if !blank { if c == '<' { out.push_str("&lt;") } else if c == '>' { out.push_str("&gt;") } else if c == '&' { out.push_str("&amp;") } else { out.push_char(c) } }
+            count += 1
+        }
+        out.push_str("\n\n")
     }
     out.to_str()
 }

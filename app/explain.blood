@@ -15,6 +15,8 @@ pub enum Topic {
     Field { field: ClipField }
     /// A handle that moves two settings at once.
     Pair { id: u32, across: u32, up: u32 }
+    Title { button: TitleButton }
+    Bar { button: BarButton }
     Volume, MainVolume, Pan, Send, Macro
     Arm, Mute, Solo, Route, Delay, SendLevel, BeforeFader, AddEffect, AddGroup, AddReturn, ClearSolo
     /// The slider and the level of a send, which say the name of the return.
@@ -22,12 +24,14 @@ pub enum Topic {
     SendTo { to: u32 }
     ShowStrips, Narrow, Mixes
     LevelLine, FollowTempo, FileTempo, HalfTempo, DoubleTempo, Split, Duplicate, Delete, Takes
+    /// What shortens a list of sounds, and the favourites.
+    SoundFilter, SoundSearch, SoundStar
     /// The tabs over a panel, and the buttons that turn its pages.
     ClipTab, InstrumentTab, EffectsTab, NotesTab, Page, PadView
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, KickCurve, TailKey, KeepKick, Credit
+    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart
 }
 
 @derive(Copy)
@@ -54,7 +58,7 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
         .Toggle => {
             m.explain = Explain { on: !m.explain.on }
             m.clamp_view()
-            m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Open effects, an instrument, the mixer or a clip, and point at a control." }
+            m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Point at a control in the full view." }
         }
         .Over { topic } => {
             m.explain.over = topic
@@ -93,12 +97,8 @@ pub fn Model.forget_explained(mut m: Model, before: Explained) {
     }
 }
 
-// Whether a panel is open whose controls have explanations. The notes hide them, and their height depends on the status bar.
-priv fn Model.has_explained(m: Model) -> bool {
-    if m.reduced() { return false }
-    if m.mixer || m.dock.is_some() { return true }
-    m.notes.is_none() && !m.launch.open && m.detail_clip().is_some()
-}
+// The transport is always present in the full view, even when the panels are closed.
+priv fn Model.has_explained(m: Model) -> bool { !m.reduced() }
 
 /// The height that the explanations need of the status bar; 0 without them. It stays the same while the pointer moves.
 pub fn Model.explain_h(m: Model) -> f64 { if m.explain.on && m.has_explained() { EXPLAIN_H } else { 0.0 } }
@@ -119,6 +119,7 @@ priv fn topic_of_knob(knob: Knob) -> Option<Topic> {
 
 priv fn topic_of_area(area: Area) -> Option<Topic> {
     match area {
+        .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
@@ -127,12 +128,14 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .NotePattern => .Some(.NoteSteps)
         .Source { .. } => .Some(.Source)
         .PadBorder { .. } => .Some(.LayerBorder)
+        .Cable { .. } => .Some(.PatchBox)
         _ => .None
     }
 }
 
 priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
+        .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
@@ -145,6 +148,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
         .NotePattern => .Some(.NoteSteps)
         .Source { .. } => .Some(.Source)
         .PadBorder { .. } => .Some(.LayerBorder)
+        .Cable { .. } => .Some(.PatchBox)
         .DetailFade { right, .. } => .Some(.Field { field: if right { .FadeOut } else { .FadeIn } })
         _ => .None
     }
@@ -171,7 +175,7 @@ priv fn Model.topic(m: Model) -> Option<Topic> {
 pub fn Model.explaining(m: Model) -> Option<str> {
     if m.explain_h() == 0.0 || !m.notice.is_empty() || m.taking() || m.cell_taking() { return .None }
     if !m.finger_hint.is_empty() { return .Some(m.finger_hint.clone()) }
-    if m.topic() is .Some(t) { m.explanation(t) } else { .None }
+    if m.topic() is .Some(t) { m.explanation(t).map({ move text => m.with_own_keys(text) }) } else { .None }
 }
 
 /// What a control does. `.None` if nobody has written it yet.
@@ -179,13 +183,15 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
     match topic {
         .Setting { id, index } => {
             let .Some(d) = m.song.device(id) else { return .None }
-            let text = catalog.explain(d.kind, index)
+            let text = (if knob_explained(d, index) is .Some(own) { Option.Some(own) } else { catalog.explain(d.kind, index) }).map({ move t => m.prefs.notes.in_text(t) })
             if m.waiting(d.to_owned(), index) is .Some(why) { .Some(if text is .Some(t) { "$why $t" } else { why }) } else { text }
         }
         .Pair { id, across, up } => {
             let .Some(d) = m.song.device(id) else { return .None }
             catalog.explain_pair(d.kind, across, up)
         }
+        .Bar { button } => .Some(bar_text_of(button))
+        .Title { button } => .Some(title_text(m, button))
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
@@ -208,6 +214,9 @@ priv fn clip_field_text(field: ClipField) -> str {
 
 priv fn control_text(topic: Topic) -> str {
     match topic {
+        .SoundFilter => "Shortens the list to one group, one kind of sound or your favourites. The sound you hear stays until you choose another."
+        .SoundSearch => "Shortens the list to sounds with these words in their name, group or kind. Enter goes on to the list, Escape clears the words."
+        .SoundStar => "Keeps the sound you hear among your favourites, here and under Find a sound. Press it again to take it out."
         .Volume => "How loud the track is in the song. Set the most important track first and fit the others to it; keep the meters below red."
         .MainVolume => "How loud the whole song is. Leave it at 0 dB, and turn the tracks down if the meters reach the top."
         .Pan => "Where the track sits between the left and right speaker. Keep bass, kick and voice in the middle, and spread the rest."
@@ -257,6 +266,7 @@ priv fn control_text(topic: Topic) -> str {
         .OwnTable => "Makes the tone from a recording of yours. A held note that slowly changes works best."
         .SaveTable => "Saves the tone that you made from a recording as a file, to use it in another song or program."
         .EchoShape => "Replaces the echoes with a ready pattern. Start from one of these, then drag its bars up and down."
+        .FootSwitch => "Turn this on if only every other press of your foot switch counts. This computer remembers it for all songs."
         .AddEcho => "Puts one more echo into the pattern. Then drag its bar for how loud it is and when it comes."
         .NoteSteps => "Each column is a step in time, each row a note that you hold. Click to put a note there; start with one on every step."
         .FitPhase => "Listens to another track and finds the settings with which the two give the most bass. Choose the bass for a kick."
@@ -265,18 +275,23 @@ priv fn control_text(topic: Topic) -> str {
         .SoftBlend => "On, two recordings sound together where they meet, so that you do not hear the change. Start with it off."
         .ByLoudness => "Puts the recordings in order from quiet to loud, and plays each for hits about as strong. Good for several hits of one drum."
         .Evenly => "Gives each recording an equal share of the hits, from soft to loud."
+        .LayerMix => "Makes one recording of the pad louder, higher or further to one side than the others. Shift goes in small steps."
+        .EvenOut => "Listens to the recordings and sets their levels so that harder hits get louder in even steps."
+        .WideBlend => "On, a recording fades into the next over all its strengths, not only near the border. Good for long rolls."
         .KickCurve => "Shows how the pitch of the kick falls, or how its loudness fades. Start with the pitch, and drag its two points."
         .TailKey => "Lets the kick end on the first note of the key of your song, so that it agrees with the bass."
         .KeepKick => "Makes a recording of the finished kick, for a Sampler, a drum pad or your own sounds."
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
-        .Setting { .. } | .Pair { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
+        .PatchBox => "A part of the sound. Click it for its knobs. Drag from the socket on its right to the left side of another box to draw a cable."
+        .PatchStart => "Puts a small patch here that shows one idea. Press it, hold a note, and try what stands below."
+        .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }
 
 /// The explanation of a control for its description, or nothing while explanations are off.
 pub fn Model.about(m: Model, topic: Option<Topic>) -> str {
     if !m.explain.on { return "" }
-    if topic is .Some(t) { m.explanation(t) ?? "" } else { "" }
+    if topic is .Some(t) { m.with_own_keys(m.explanation(t) ?? "") } else { "" }
 }
 
 /// The value of a control for screen readers, with its explanation behind it.

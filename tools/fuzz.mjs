@@ -7,7 +7,7 @@ import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { Random } from './fuzz/damage.mjs'
-import { Failure, open, OUT, TARGETS, uncovered } from './fuzz/targets.mjs'
+import { Failure, open, OUT, TARGETS, unattacked, uncovered } from './fuzz/targets.mjs'
 import { SOUNDS } from './fuzz/sounds.mjs'
 
 const HANG_MS = 2000
@@ -17,7 +17,14 @@ const SMALLER_HANG_MS = 250
 const SMALLER_MS = 10_000
 
 /** Failures that have an issue. They are counted, but do not stop a run. Remove a line when its issue is closed. */
-export const KNOWN = [{ target: 'engine', failure: 'bl_demo_sample: takes more than', issue: 104 }]
+export const KNOWN = [
+  { target: 'engine', failure: 'bl_demo_sample: takes more than', issue: 104 },
+  { target: 'devices', failure: 'Organ (106, 96000 Hz): peak', issue: 1152 },
+  { target: 'devices', failure: 'Six operators (126, 48000 Hz): peak', issue: 1152 },
+  { target: 'devices', failure: 'Saturator (6, 48000 Hz): peak', issue: 1152 },
+  { target: 'devices', failure: 'Kick maker (127, 48000 Hz): note hangs', issue: 1153 },
+  { target: 'devices', failure: 'Note length (206, 48000 Hz): hanging notes', issue: 1153 },
+]
 
 /** Case `index` of a run. */
 function make(target, name, seed, index) {
@@ -216,6 +223,7 @@ async function main(args) {
   }
   const missing = uncovered(Object.assign({}, ...['app', 'spectro', ...Object.keys(SOUNDS)].map((name) => open(name).modules)))
   if (missing.length) console.log(`No target calls these exports yet: ${missing.join(', ')}`)
+  if (!what && unattacked().length) console.log(`No target attacks these modules yet: ${unattacked().join(', ')}`)
   return bad
 }
 

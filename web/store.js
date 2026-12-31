@@ -6,7 +6,9 @@
 // Very long settings of plugins lie beside the samples, once each, and are linked like them. The JSON has their keys, and a
 // version that no app opens, until `join` puts them back. Only `current`, the stored songs and the stored versions are like
 // that: everybody else gets whole songs.
-import { startFlacConversion } from './flac-storage.js'
+import { wording } from './desktop.js'
+import { foldersOf, placeOf } from './song-folders.js'
+import { flacPart, startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
 import { brokeOver, dropLeftSteps, leaveSteps, leftSteps, sealOf } from './kept-steps.js'
@@ -41,6 +43,7 @@ const INTERVAL = 10 * 60 * 1000
 const PIECE = 1 << 19
 // Compressed samples larger than this are stored in pieces too, under `[key, 'flac', byteOffset]`.
 const FLAC_PIECE = 32 * 1024 * 1024
+const PIECE_KEPT_MS = 20_000
 
 /**
  * Whether this page is the only one that may write a song; another tab would overwrite its samples. Returns
@@ -68,7 +71,7 @@ async function claimReading(id) {
   })
 }
 
-const IN_USE = 'This song is open in another tab, which may still need it. Close that tab first.'
+const IN_USE = wording('This song is open in another tab, which may still need it. Close that tab first.', 'Close the song first.')
 
 /** Does `work` while no other tab reads a song. Fails if one does: it may still need audio that this one would delete. */
 async function alone(id, work) {
@@ -197,7 +200,7 @@ function audioIds(saved) {
 export function whyRefused(json, own) {
   const version = (bytes) => JSON.parse(new TextDecoder().decode(bytes)).version
   try {
-    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Reload this page to update Bloodline, and try again.'
+    if (version(json) > version(own)) return 'It was made by a newer version of Bloodline. Update Bloodline and try again.'
   } catch {
     // Not even JSON.
   }
@@ -314,8 +317,11 @@ function sliceSample(sample, from, count) {
   return { rate: sample.rate, channels: sample.channels.map((data) => data.slice(start, end)) }
 }
 
-/** Reads only the stored pieces covering `[from, from + count)`, or the FLAC record to decode. */
-function getSampleRange(samples, key, from, count) {
+/**
+ * Reads only the stored pieces covering `[from, from + count)`, or the FLAC record to decode: with the blocks that cover them as its `part`, or whole
+ * if it has no list of its blocks. `last` keeps the piece of a FLAC file that was read last, because many ranges lie in each.
+ */
+function getSampleRange(samples, key, from, count, last = {}) {
   const found = {}
   samples.get(key).onsuccess = ({ target: { result: head } }) => {
     if (!head) {
@@ -323,6 +329,30 @@ function getSampleRange(samples, key, from, count) {
       return
     }
     if (head.format === 'flac') {
+      const start = Number.isFinite(from) ? Math.max(0, Math.min(head.frames, Math.floor(from))) : 0
+      const part = flacPart(head, start, Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0)
+      if (part) {
+        const { data, frameSizes, ...rest } = head
+        found.result = { ...rest, part }
+        if (data) {
+          part.data = data.slice(part.start, part.end)
+          return
+        }
+        part.data = new Uint8Array(part.end - part.start)
+        for (let at = Math.floor(part.start / head.piece) * head.piece; at < part.end; at += head.piece) {
+          const put = (piece) => {
+            if (!piece) return void (found.result = undefined)
+            part.data.set(piece.subarray(Math.max(0, part.start - at), part.end - at), Math.max(0, at - part.start))
+          }
+          const name = `${key} ${head.bytes} ${at}`
+          if (last.name === name) put(last.piece)
+          else samples.get([key, 'flac', at]).onsuccess = ({ target }) => {
+            Object.assign(last, { name, piece: target.result })
+            put(target.result)
+          }
+        }
+        return
+      }
       if (!head.bytes || !head.piece) {
         found.result = head
         return
@@ -605,7 +635,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         while (!freed && ways.length) {
           const way = ways.shift()
           freed = await way?.()
-          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept in this browser. After a reload, a song asks for its video file again.')
+          if (freed && way === dropVideos) report('Storage is running low. Removed the videos kept here. After a reload, a song asks for its video file again.')
         }
         if (!freed) throw error
       }
@@ -640,7 +670,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     unsaved.clear()
     checked.clear()
     for (const key of Array.isArray(done) ? done : []) checked.add(key)
-    if (!mine) report('This song is already open in another tab. Changes made in this one are not saved.')
+    if (!mine) report(wording('This song is already open in another tab. Changes made in this one are not saved.', 'This song is already open. Changes made here are not saved.'))
     // The original store used numeric ids directly. Leave its PCM in place and do
     // not collect anything if we cannot tell which files the old project needs.
     if (!found && current) {
@@ -709,7 +739,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           try {
             if ((index.result?.revision ?? 0) !== history.revision) {
               writable = false
-              throw Error('Another tab changed this project. Reload before saving.')
+              throw Error('Another window changed this project. Reload before saving.')
             }
             const before = index.result && usedKeys(index.result)
             next = index.result ?? structuredClone(history)
@@ -726,7 +756,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const old = list.songs.find(({ id }) => id === song)
             const changed = json === current && old ? old.changed : now()
             if (json !== current || !old) {
-              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...describe(json, projects, song, saved) }]
+              list.songs = [...list.songs.filter((x) => x !== old), { id: song, changed, ...placeOf(old), ...describe(json, projects, song, saved) }]
             }
             list.last = song
             projects.put(list, SONGS_KEY)
@@ -814,7 +844,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   } catch (error) {
     db = null
     writable = false
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
+    report(`This project cannot be saved here: ${explain(error)}. It will be lost when you close Bloodline.`, error)
   }
 
   // The host can call putSample and saveProject without awaiting them.
@@ -825,11 +855,50 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     jobs = result.catch(() => {})
     return result
   }
+
+  /** A sample as it is stored. Only for work that has its turn in the queue. */
+  function findSample(id, version) {
+    if (version === undefined && unsaved.has(id)) return unsaved.get(id)
+    const key = version === undefined
+      ? history?.staged.get(id) ?? history?.links.get(id)
+      : history?.versions.find((v) => v.id === version)?.links.get(id)
+    if (key === undefined) return
+    return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
+  }
+
   function decoded(record) {
     if (!record || record.format !== 'flac') return record
     if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
     return flac.decode(record)
   }
+  // The piece of a FLAC file that was read last. It goes when nothing has been read for a while.
+  const lastPiece = {}
+  let forgetPiece = 0
+
+  /** Frames of a stored sample, read with as little of the rest as its format allows. `find()` gives its key when the queue gets to it, or the sample itself. */
+  async function rangeOf(find, from, count) {
+    const record = await enqueue(() => {
+      const { key, waiting } = find()
+      if (key === undefined) return waiting && sliceSample(waiting, from, count)
+      return transaction(db, 'readonly', (_, samples) => getSampleRange(samples, key, from, count, lastPiece))
+    })
+    if (record?.format !== 'flac') return record
+    if (lastPiece.piece) {
+      clearTimeout(forgetPiece)
+      forgetPiece = setTimeout(() => { lastPiece.name = lastPiece.piece = undefined }, PIECE_KEPT_MS)
+      forgetPiece.unref?.()
+    }
+    const sound = await decoded(record)
+    return sliceSample(sound, record.part ? Math.max(0, from) - record.part.at : from, count)
+  }
+
+  /** What `sampleInfo` says of a stored sample. `ranged` means that a FLAC file need not be read whole for a part of it. */
+  async function infoOf(key) {
+    const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
+    const info = sampleInfoOf(head)
+    return info ? { ...info, key, ...(info.format && flacPart(head, 0, 1) && { ranged: true }) } : undefined
+  }
+
   const audioKey = ({ revision }, id, of = song) => (of === FIRST ? `audio:${revision}:${id}` : `audio:${of}:${revision}:${id}`)
   function stage(next, samples, id, sample) {
     const key = audioKey(next, id)
@@ -1014,7 +1083,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
       return true
     } catch (error) {
-      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
+      report(`Your last changes could not be saved: ${explain(error)}. Keep this window open, or export your mix.`, error)
       return false
     }
   }
@@ -1292,7 +1361,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const own = id === song
     if (own && !writable) throw Error(IN_USE)
     // Only locks tell whether another tab has a song.
-    if (!navigator.locks) throw Error('This browser does not say what other tabs need, so nothing was deleted.')
+    if (!navigator.locks) throw Error('Other open songs may need these files, so nothing was deleted.')
     if (!own && readLeft(id)) throw Error('This song was not closed properly. Open it once, and try again.')
     let old
     let drop
@@ -1468,6 +1537,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const mine = rescueKey()
     const pieces = []
     const played = []
+    const marks = []
     await transaction(db, 'readonly', (_, samples) => {
       samples.get(mine).onsuccess = ({ target }) => (info = target.result)
       const keys = samples.getAllKeys()
@@ -1475,6 +1545,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         for (const key of keys.result) {
           if (!Array.isArray(key) || key[0] !== mine) continue
           if (key[1] === 'notes') samples.get(key).onsuccess = ({ target }) => played.push([key[2], target.result])
+          else if (key[1] === 'gaps') samples.get(key).onsuccess = ({ target }) => marks.push(...target.result)
           else pieces.push(key)
         }
       }
@@ -1492,7 +1563,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const end = last.key[1] + framesOf(last)
     found = { pieces, from, end }
     const channels = last.key.length === 2 ? last.value.length : 1 + Math.max(...pieces.map((key) => key[2]))
-    return { ...info, from, end, channels, notes }
+    const gaps = marks.flatMap(({ at, frames }) => {
+      const start = Math.max(at, from)
+      const count = Math.min(at + frames, end) - start
+      return count > 0 ? [{ at: start - from, frames: count }] : []
+    })
+    return { ...info, from, end, channels, notes, ...(gaps.length && { gaps }) }
   }
 
   async function readSound(channel) {
@@ -1521,7 +1597,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         keeping = true
         await keepPieces([[info, rescueKey()]])
       }),
-      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
+      piece: (frame, channels, ...gaps) => enqueue(() => {
+        const parts = channels.map((data, i) => [data, [rescueKey(), frame, i]])
+        if (gaps.length) parts.push([gaps, [rescueKey(), 'gaps', frame]])
+        return keepPieces(parts)
+      }),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: (before) => enqueue(() => dropRescue(before)),
       read: () => enqueue(readRescue),
@@ -1578,15 +1658,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: async (id, version) => {
       if (version === undefined && held.has(id)) return held.get(id).sample
-      const record = await enqueue(() => {
-        if (version === undefined && unsaved.has(id)) return unsaved.get(id)
-        const key = version === undefined
-          ? history?.staged.get(id) ?? history?.links.get(id)
-          : history?.versions.find((v) => v.id === version)?.links.get(id)
-        if (key === undefined) return
-        return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
-      })
-      return decoded(record)
+      return decoded(await enqueue(() => findSample(id, version)))
     },
 
     /** Reads audio of the active project later, also once another one is open: a Map from id to a function that gives the
@@ -1604,7 +1676,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
 
     /**
      * The audio of the active project as it is now, for an export that reads it bit by bit: `sample(id)` resolves to one of `ids`, or
-     * to nothing if it is missing. Until `done()` it stays, whatever happens to the song.
+     * to nothing if it is missing. `info(id)` and `range(id, from, count)` are as `sampleInfo` and `sampleRange`. Until `done()` it stays,
+     * whatever happens to the song.
      */
     borrow(ids) {
       const found = new Map()
@@ -1631,6 +1704,15 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           if (key === undefined) return waiting
           return decoded(await enqueue(() => transaction(db, 'readonly', (_, samples) => getSample(samples, key))))
         },
+        async info(id) {
+          await ready
+          const { waiting, key } = found.get(id) ?? {}
+          return key === undefined ? sampleInfoOf(waiting) : enqueue(() => infoOf(key))
+        },
+        async range(id, from, count) {
+          await ready
+          return rangeOf(() => found.get(id) ?? {}, from, count)
+        },
         done() {
           over = true
           for (const key of keys.splice(0)) {
@@ -1649,25 +1731,16 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         ? history?.staged.get(id) ?? history?.links.get(id)
         : history?.versions.find((v) => v.id === version)?.links.get(id)
       if (key === undefined) return
-      const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
-      const info = sampleInfoOf(head)
-      return info ? { ...info, key } : undefined
+      return infoOf(key)
     }),
 
     /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
     sampleRange: async (id, from, count, version) => {
       if (version === undefined && held.has(id)) return sliceSample(held.get(id).sample, from, count)
-      const record = await enqueue(() => {
-        if (version === undefined && unsaved.has(id)) return sliceSample(unsaved.get(id), from, count)
-        const key = version === undefined
-          ? history?.staged.get(id) ?? history?.links.get(id)
-          : history?.versions.find((v) => v.id === version)?.links.get(id)
-        if (key === undefined) return
-        return transaction(db, 'readonly', (_, samples) => getSampleRange(samples, key, from, count))
-      })
-      if (!record || record.format !== 'flac') return record
-      if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
-      return sliceSample(await flac.decode(record), from, count)
+      return rangeOf(() => {
+        if (version !== undefined) return { key: history?.versions.find((v) => v.id === version)?.links.get(id) }
+        return unsaved.has(id) ? { waiting: unsaved.get(id) } : { key: history?.staged.get(id) ?? history?.links.get(id) }
+      }, from, count)
     },
 
     /** Whether there is audio for an id in the active project, without reading it. */
@@ -1720,7 +1793,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           unsaved.delete(id)
           converter?.schedule([key])
         } catch (error) {
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
         }
       })
     },
@@ -1743,9 +1816,13 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
     cutOff: () => cut,
 
-    /** Stage a sample from chunks without assembling the whole recording in memory. */
-    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+    /**
+     * Stage a sample from chunks without assembling the whole recording in memory. `readChunk(index, sample)` may read other
+     * samples with `sample(id)`, because those of the store wait until this one is written.
+     */
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk: chunk }) {
       const mine = turn
+      const readChunk = (index) => chunk(index, async (other) => decoded(await findSample(other)))
       return enqueue(async () => {
         if (mine !== turn) return false
         if (!writable || !db) {
@@ -1761,7 +1838,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             converter?.schedule([key])
           } catch (error) {
             unsaved.set(id, { rate, channels })
-            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           }
           return true
         }
@@ -1793,7 +1870,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
             unsaved.set(id, { rate, channels })
           } catch {}
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this window.`, error)
           return unsaved.has(id)
         } finally {
           making = undefined
@@ -1826,6 +1903,23 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         for (const row of songs) if (row.search?.seconds !== undefined) row.seconds = row.search.seconds
       }
       return songs.sort((a, b) => b.changed - a.changed || b.id - a.id)
+    }),
+
+    /** The names of all folders of songs, in order. */
+    folders: () => enqueue(async () => db ? foldersOf(await readList()) : []),
+
+    /** Has `change(list)`, one of `web/song-folders.js`, put songs in folders or mark them. Their songs stay untouched, so another tab may have them open. */
+    arrange: (change) => enqueue(async () => {
+      if (!db) return false
+      let changed = false
+      await squeeze(() => transaction(db, 'readwrite', (projects) => {
+        projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+          const list = target.result
+          changed = !!list && change(list)
+          if (changed) projects.put(list, SONGS_KEY)
+        }
+      })).catch((error) => { throw Error(`The folders stay as they were: ${explain(error)}.`) })
+      return changed
     }),
 
     /**
@@ -1933,7 +2027,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
             const sounds = projects.get(songKey(PLUGINS_KEY, id))
             sounds.onsuccess = () => { if (sounds.result) projects.put(sounds.result, songKey(PLUGINS_KEY, to)) }
             projects.put(json, songKey(PROJECT_KEY, to))
-            list.songs.push({ id: to, changed: now(), ...describe(json, projects, to) })
+            list.songs.push({ id: to, changed: now(), ...placeOf(row), ...describe(json, projects, to) })
             projects.put(list, SONGS_KEY)
             // The number of a version is a revision, so the copy goes on counting from there.
             const { links, revision, activeVariant, versions: waiting } = target.result
@@ -2117,7 +2211,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
      * Throws if there is no room, and then nothing of it is left. Nothing else is deleted for it.
      */
     addVersion: ({ time, name, json, samples, shared }) => enqueue(async () => {
-      if (!writable) throw Error('this page cannot save')
+      if (!writable) throw Error('this window cannot save')
       try {
         const id = await commit((next, versions, projects, stored) => {
           const links = new Map([...samples.keys()].map((sample) => [sample, audioKey(next, sample)]))

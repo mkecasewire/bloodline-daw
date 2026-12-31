@@ -1,0 +1,251 @@
+namespace fx
+
+priv const SB_BOUND: f32 = 1.4126
+
+/// A plucked string from `from` to `to` in seconds, then stopped by a hand: eight overtones, each shorter than the one below.
+priv fn sing_back_pluck(mut xs: [f32], hz: f64, from: f64, to: f64, level: f64, rate: f64) {
+    let start = (from * rate).to_u64()
+    let end = std.num.min((to * rate).to_u64(), xs.len())
+    for i in start..end {
+        let t = (i - start).to_f64() / rate
+        let x: f64 = 0.0
+        for k in 1..9u64 {
+            let h = k.to_f64()
+            if h * hz > 0.45 * rate { break }
+            x += std.f64.sin(TAU * h * hz * t + 0.7 * h) / h * std.f64.exp(-t * (0.9 + 0.5 * h))
+        }
+        let edges = std.f64.min(1.0, t * 400.0) * std.f64.min(1.0, (end - i).to_f64() / (0.005 * rate))
+        xs[i] += (0.6 * level * x * edges).to_f32()
+    }
+}
+
+priv fn sing_back_plucked(hz: f64, seconds: f64, to: f64, rate: f64) -> Vec<f32> {
+    let xs = silence((seconds * rate).to_u64())
+    sing_back_pluck(mut xs, hz, 0.1, to, 0.5, rate)
+    xs
+}
+
+/// The turn of a tone near `hz` through a window of half a second, and its level.
+priv fn sing_back_turn(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let n = xs.len().to_f64()
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..xs.len() {
+        let x = xs[i].to_f64() * (1.0 - std.f64.cos(TAU * i.to_f64() / n))
+        let (s, c) = std.f64.sin_cos(TAU * hz * i.to_f64() / rate)
+        re += x * c
+        im -= x * s
+    }
+    (std.f64.atan2(im, re) / TAU, 2.0 * std.f64.hypot(re, im) / n)
+}
+
+/// How far a tone near `hz` is out of tune in cents, and its level, half a second from `at`.
+priv fn sing_back_tone(xs: [f32], at: f64, hz: f64, rate: f64) -> (f64, f64) {
+    let (a, n, apart) = ((at * rate).to_u64(), (0.5 * rate).to_u64(), (0.05 * rate).to_u64())
+    let (one, level) = sing_back_turn(xs[a..a + n], hz, rate)
+    let (two, _) = sing_back_turn(xs[a + apart..a + apart + n], hz, rate)
+    let turned = two - one - hz * apart.to_f64() / rate
+    let off = (turned - std.f64.round(turned)) * rate / apart.to_f64()
+    (1200.0 * std.f64.log2(1.0 + off / hz), level)
+}
+
+priv fn sing_back_span(xs: [f32], from: f64, to: f64, rate: f64) -> f32 { peak(xs[(from * rate).to_u64()..(to * rate).to_u64()]) }
+
+test "a plucked note holds for eight seconds with the pedal and ends without it" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        // The hand stops the string after 1.5 seconds.
+        let input = sing_back_plucked(110.0, 11.5, 1.5, rate)
+        let most = peak(input)
+        let d = device(SINGBACK, rate.to_f32(), [(catalog.SING_BACK_ONLY_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_MIX.to_u64(), 100.0)])
+        let xs = input.clone()
+        let ys = input.clone()
+        let up = (9.6 * rate).to_u64()
+        play(mut d, mut xs[..up], mut ys[..up], 512)
+        assert d.set(catalog.SING_BACK_PEDAL, 0.0)
+        play(mut d, mut xs[up..], mut ys[up..], 512)
+        for t in 1..9 { assert sing_back_span(xs, t.to_f64(), t.to_f64() + 0.5, rate) > 0.35 * most }
+        assert peak(xs) <= SB_BOUND * most && xs == ys
+        assert sing_back_span(xs, 11.0, 11.5, rate) == 0.0
+        // With the foot off the pedal nothing is held.
+        let off = device(SINGBACK, rate.to_f32(), [(catalog.SING_BACK_ONLY_PEDAL.to_u64(), 1.0)])
+        let (l, _) = both(mut off, input)
+        assert l == input
+        // Without a pedal the note goes on as long as the string sounds.
+        let free = device(SINGBACK, rate.to_f32(), [])
+        let (f, _) = both(mut free, input)
+        assert sing_back_span(f, 1.0, 1.4, rate) > 1.3 * sing_back_span(input, 1.0, 1.4, rate)
+        assert sing_back_span(f, 3.0, 11.0, rate) == 0.0
+    }
+}
+
+test "a held note climbs to its overtone within 10 cents" {
+    for (hz, rate) in [(82.41f64, 48_000.0f64), (110.0, 44_100.0), (196.3, 96_000.0), (329.63, 48_000.0), (659.26, 44_100.0), (1174.7, 48_000.0)] {
+        let input = sing_back_plucked(hz, 6.0, 2.0, rate)
+        for overtone in 0..3u64 {
+            let d = device(SINGBACK, rate.to_f32(), [
+                (catalog.SING_BACK_ONLY_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_OVERTONE.to_u64(), overtone.to_f64())
+                (catalog.SING_BACK_SOON.to_u64(), 1.0),
+            ])
+            let (l, _) = both(mut d, input)
+            let (cents, level) = sing_back_tone(l, 5.0, hz * (overtone + 1).to_f64(), rate)
+            assert std.f64.abs(cents) < 10.0
+            for other in 0..3u64 { if other != overtone { assert sing_back_tone(l, 5.0, hz * (other + 1).to_f64(), rate).1 < 0.4 * level } }
+            assert level > 0.2 * peak(input).to_f64()
+        }
+    }
+}
+
+test "a tone without overtones finds its octave too" {
+    let input = sine(240_000, 220.0, 0.5, 48_000.0)
+    let d = device(SINGBACK, RATE, [(catalog.SING_BACK_SOON.to_u64(), 0.2)])
+    let (l, _) = both(mut d, input)
+    assert sing_back_tone(l, 4.0, 440.0, 48_000.0).1 > 0.1
+    assert peak(l) <= SB_BOUND * 0.5
+}
+
+test "of several notes the strongest is held" {
+    let rate: f64 = 48_000.0
+    for (strong, others) in [(196.0f64, [130.81f64, 164.81]), (110.0, [164.81, 220.0]), (329.63, [130.81, 196.0])] {
+        let input = silence((5.0 * rate).to_u64())
+        sing_back_pluck(mut input, strong, 0.1, 2.0, 0.35, rate)
+        for hz in others { sing_back_pluck(mut input, hz, 0.1, 2.0, 0.14, rate) }
+        let d = device(SINGBACK, RATE, [(catalog.SING_BACK_ONLY_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_OVERTONE.to_u64(), 0.0)])
+        let (l, _) = both(mut d, input)
+        let (cents, level) = sing_back_tone(l, 4.0, strong, rate)
+        assert std.f64.abs(cents) < 10.0 && level > 0.15
+        for hz in others { if hz < strong || hz > 1.9 * strong { continue } else { assert sing_back_tone(l, 4.0, hz, rate).1 < 0.2 * level } }
+    }
+}
+
+test "noise and very short notes start nothing" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for seed in 1..5u64 {
+            let hiss = noise((3.0 * rate).to_u64(), 0.8, seed)
+            // The same darker, as wind or rumble is.
+            let dark: Vec<f32> = Vec.with_capacity(hiss.len())
+            let state: f32 = 0.0
+            for x in hiss { state += 0.02 * (x - state); dark.push(state) }
+            let taps = silence(hiss.len())
+            for i in 0..6 { sing_back_pluck(mut taps, 100.0 * (seed + i).to_f64(), 0.1 + 0.45 * i.to_f64(), 0.2 + 0.45 * i.to_f64(), 0.5, rate) }
+            for input in [hiss, dark, taps] {
+                let d = device(SINGBACK, rate.to_f32(), [(catalog.SING_BACK_WILD.to_u64(), 100.0), (catalog.SING_BACK_MIX.to_u64(), 100.0)])
+                let (l, r) = both(mut d, input)
+                assert l == input && r == input
+            }
+        }
+    }
+}
+
+/// Fails unless every frame is finite and at most 3 dB above the loudest one played so far.
+priv fn sing_back_below(out: [f32], input: [f32], mut most: f32) {
+    for i in 0..out.len() {
+        most = std.num.max(most, input[i].abs())
+        assert out[i].abs() <= SB_BOUND * most
+    }
+}
+
+test "ten seconds of loud noise and loud notes stay below the limit with every setting at its ends" {
+    let list = params(SINGBACK)
+    let rate: f64 = 48_000.0
+    for ends in 0..16u64 {
+        let d = device(SINGBACK, RATE, [])
+        for i in 0..list.len() {
+            // Every pair of settings meets in all four ways.
+            let both_have = ends & (i + 1)
+            let high = ((both_have >> 3) + (both_have >> 2) + (both_have >> 1) + both_have) % 2 == 1
+            assert d.set(i.to_u32(), if high { list[i].max } else { list[i].min })
+        }
+        let left = noise(480_000, 1.0, ends + 1)
+        let right = noise(480_000, 1.0, ends + 50)
+        // Notes in one half of the noise's holes, on one side more than on the other.
+        for i in 0..5 {
+            let from = (i * 96_000 + 30_000, i * 96_000 + 96_000)
+            for j in from.0..from.1 { left[j] = 0.0; right[j] = 0.0 }
+            let at = from.0.to_f64() / rate
+            sing_back_pluck(mut left, 82.0 * (i + 1).to_f64(), at, at + 1.0, 0.9, rate)
+            sing_back_pluck(mut right, 82.0 * (i + 1).to_f64(), at, at + 1.0, 0.3, rate)
+        }
+        let (l, r) = (left.clone(), right.clone())
+        play(mut d, mut l, mut r, 128)
+        let (a, b) = (0.0f32, 0.0f32)
+        sing_back_below(l, left, mut a)
+        sing_back_below(r, right, mut b)
+    }
+}
+
+test "while the settings jump about, notes and noise stay below the limit" (seed: u64) {
+    let list = params(SINGBACK)
+    let state = seed + 77
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = device(SINGBACK, rate.to_f32(), [])
+        let input = noise((8.0 * rate).to_u64(), 0.02, seed)
+        for i in 0..8 {
+            let hz = 60.0 * std.f64.exp2(4.0 * audio.rng_u01(mut state).to_f64())
+            sing_back_pluck(mut input, hz, i.to_f64(), i.to_f64() + 0.9, audio.rng_u01(mut state).to_f64(), rate)
+        }
+        let l = input.clone()
+        let r = input.clone()
+        let (at, most) = (0u64, 0.0f32)
+        while at < l.len() {
+            let n = std.num.min(l.len() - at, 1 + (audio.rng_u01(mut state) * 4000.0).to_u64())
+            let i = (audio.rng_u01(mut state) * 8.0).to_u64() % list.len()
+            let x = list[i].min + (list[i].max - list[i].min) * audio.rng_u01(mut state).to_f64()
+            assert d.set(i.to_u32(), if list[i].whole { std.f64.round(x) } else { x })
+            d.process(mut l[at..at + n], mut r[at..at + n])
+            sing_back_below(l[at..at + n], input[at..at + n], mut most)
+            at += n
+        }
+        assert l == r
+    }
+}
+
+test "a held note follows a bend, and a new note takes its place" {
+    let rate: f64 = 48_000.0
+    let input = silence(288_000)
+    let turn: f64 = 0.0
+    for i in 4_800..192_000u64 {
+        let t = i.to_f64() / rate
+        // Up by two semitones between 1.5 and 2 seconds.
+        turn += 196.0 * std.f64.exp2(std.num.clamp((t - 1.5) * 4.0, 0.0, 2.0) / 12.0) / rate
+        input[i] = (0.3 * std.f64.sin(TAU * turn) + 0.1 * std.f64.sin(2.0 * TAU * turn)).to_f32() * std.num.min(1.0, (i - 4_800).to_f32() / 480.0)
+    }
+    let d = device(SINGBACK, RATE, [(catalog.SING_BACK_ONLY_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_PEDAL.to_u64(), 1.0), (catalog.SING_BACK_OVERTONE.to_u64(), 0.0)])
+    let (l, _) = both(mut d, input)
+    let bent = 196.0 * std.f64.exp2(2.0 / 12.0)
+    let (cents, level) = sing_back_tone(l, 5.0, bent, rate)
+    assert std.f64.abs(cents) < 10.0 && level > 0.1
+    let next = silence(192_000)
+    sing_back_pluck(mut next, 293.66, 0.5, 1.5, 0.5, rate)
+    let (m, _) = both(mut d, next)
+    let (off, now) = sing_back_tone(m, 3.0, 293.66, rate)
+    assert std.f64.abs(off) < 10.0 && now > 0.1 && sing_back_tone(m, 3.0, bent, rate).1 < 0.1 * now
+}
+
+test "a note on one side is held on that side, and a mix of 0 is the original" {
+    let input = sing_back_plucked(146.83, 4.0, 3.0, 48_000.0)
+    let d = device(SINGBACK, RATE, [])
+    let (l, r) = (input.clone(), silence(input.len()))
+    play(mut d, mut l, mut r, 256)
+    assert l != input && peak(r) == 0.0
+    assert d.set(catalog.SING_BACK_MIX, 0.0)
+    let _ = both(mut d, silence(4_800))
+    let (a, b) = both(mut d, input)
+    assert a == input && b == input
+}
+
+test "no setting of a held note clicks when it jumps" {
+    let input = sine(144_000, 110.0, 0.5, 48_000.0)
+    for i in 0..2_400 { input[i] *= i.to_f32() / 2_400.0 }
+    let list = params(SINGBACK)
+    for i in 0..list.len() {
+        for up in [true, false] {
+            let d = device(SINGBACK, RATE, [(catalog.SING_BACK_SOON.to_u64(), 0.5), (catalog.SING_BACK_PEDAL.to_u64(), 1.0)])
+            assert d.set(i.to_u32(), if up { list[i].min } else { list[i].max })
+            let (l, r) = (input.clone(), input.clone())
+            play(mut d, mut l[..96_000], mut r[..96_000], 128)
+            assert d.set(i.to_u32(), if up { list[i].max } else { list[i].min })
+            play(mut d, mut l[96_000..], mut r[96_000..], 128)
+            // From the very first frame on, as the note comes in.
+            assert sharpest(l) < 0.002 * 0.5
+        }
+    }
+}

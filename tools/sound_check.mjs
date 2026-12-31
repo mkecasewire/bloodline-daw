@@ -35,6 +35,24 @@ const songs = [
     effects: [{ id: 900, kind: 45, on: true, params: [18, 3, 0.3, 200, 16000, 0, 90, 100, 100, 100, 10, 80, 1] }],
     lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 24 }] }],
   }] },
+  // Drawn in a lane it stops, runs back and catches up; by itself it stops in every other beat. The tempo changes in between.
+  { name: 'Stop and start', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [{
+    effects: [{ id: 900, kind: 57, on: true, params: [0, 0, 2, 1, 0, 2, 0, 0.1, 1, 0.5, 1.8, 100] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0.5, value: 0 }, { beat: 0.5, value: 1 }, { beat: 1.25, value: 1 }, { beat: 1.25, value: 0 }] }],
+    clips: [{}, { start: 2, gain: 0 }],
+  }, {
+    gain: 0.5, effects: [{ id: 901, kind: 57, on: true, params: [0, 2, 2, 1, 1, 0, 0, 0, 0, 0, 1.5, 100] }], clips: [{ start: 0.1 }, { start: 1.6 }],
+  }] },
+  // The three kinds, one moved by hand through zero, through a change of tempo.
+  { name: 'Endless', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [0, 1, 2].map((what) => ({
+    gain: 0.4, effects: [{ id: 900 + what, kind: 61, on: true, params: [what, what, 2, 2, 4, 0, 7, 900, 40, 80] }],
+    lanes: what === 2 ? [{ target: 902, param: 5, points: [{ beat: 0, value: -1 }, { beat: 2, value: 1 }] }] : [],
+  })) },
+  // A close choir and a loose crowd far away, whose number changes in a lane.
+  { name: 'Crowd', live: true, seconds: 3, project: { next_id: 1000, bpm: [{ beat: 0, bpm: 120 }, { beat: 1, bpm: 90 }] }, tracks: [0, 1].map((loose) => ({
+    gain: 0.4, effects: [{ id: 900 + loose, kind: 62, on: true, params: [16, 90 - 80 * loose, 2 - loose, 5 + 30 * loose, 60, 90, 100, 80] }],
+    lanes: loose ? [{ target: 901, param: 0, points: [{ beat: 0, value: 4 }, { beat: 3, value: 32 }] }] : [],
+  })) },
   { name: 'Around the head', live: true, project: { next_id: 1000 }, tracks: [{
     effects: [{ id: 900, kind: 51, on: true, params: [30, 10, 2, 60, 1, 1, 0, 0.1, 0, 90] }],
     lanes: [{ target: 900, param: 1, points: [{ beat: 0, value: -45 }, { beat: 1, value: 90 }] }],

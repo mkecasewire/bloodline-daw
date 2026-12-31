@@ -1,4 +1,5 @@
 import { lend, pull } from './wasm.js'
+import { workerFault } from './late.js'
 
 // The built-in phase tool also uses this module as its worker entry point.
 // postMessage copied the input, so the original is still available for Before.
@@ -25,14 +26,21 @@ function inside(audio) {
 }
 
 /** Run one clip tool at a time. Only Apply creates a sample in the project. */
-export function createClipJobs({ read, sample, importSample, replace, progress, report, notes }) {
+export function createClipJobs({ read, sample, importSample, replace, progress, report, notes, forget = () => {} }) {
   const tools = new Map([['invert', new URL(import.meta.url)]])
   // Those that get the recording and give the result in pieces, in memory that goes back and forth, because copying a long one at once stops the page.
   const inPieces = new Set()
   let current = null
+  // What went wrong last. It is taken back once a tool works again.
+  let fault = ''
 
   // Which of several clips a message is about.
   const named = (job, message) => job.name ? `${job.name}: ${message}` : message
+
+  function failed(message) {
+    fault = message
+    report(message)
+  }
 
   function stop() {
     const job = current
@@ -49,9 +57,13 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     const source = inside(await read(job.clip))
     if (job !== current) return
     if (!source || !validAudio(source)) throw Error('The clip audio is missing')
+    if (settings?.edit === 'Repair gaps') settings = { ...settings, gaps: source.gaps }
     job.before = { ...source, settings }
     // A tool on several clips works on more of the recording than this one plays, up to all of it.
-    const range = part ? inside({ ...source, offset: part.from, dur: part.dur }) : source
+    // It is another one, which the clip does not play, for the original of covered places.
+    const whole = part?.sample ? { ...source, ...(await sample(part.sample) ?? { channels: [] }) } : source
+    if (job !== current) return
+    const range = part ? inside({ ...whole, offset: part.from, dur: part.dur }) : source
     if (!validAudio(range)) throw Error('The clip audio is missing')
     const { rate, dur } = range
     let { channels, offset } = range
@@ -67,12 +79,22 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     const fail = (message) => {
       if (job !== current || job.after) return
       stop()
-      report(named(job, message))
+      failed(named(job, message))
     }
-    worker.onerror = (event) => fail(event.message || 'The clip tool failed')
+    worker.onerror = (event) => fail(workerFault(event))
     worker.onmessageerror = () => fail('Could not read the clip tool result')
     worker.onmessage = ({ data }) => {
       if (job !== current || job.after) return
+      if (data?.nothing && part?.others) {
+        // The app leaves this clip out when it gets the same recording back.
+        job.after = { ...job.before, nothing: true }
+        worker.terminate()
+        job.worker = null
+        // Nobody sees the original of covered places.
+        if (!part.sample) report(named(job, `${data.error}. It is left as it was.`))
+        job.resolve(true)
+        return progress(1)
+      }
       if (data?.error) return fail(data.error)
       if (Number.isFinite(data?.progress)) {
         // Reserve 1 for a result that can actually be heard and applied.
@@ -97,6 +119,8 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
       worker.terminate()
       job.worker = null
       if (data.notes) notes(job.clip, data.notes)
+      if (fault) forget(fault)
+      fault = ''
       if (data.message) report(named(job, data.message))
       job.resolve(true)
       progress(1)
@@ -105,15 +129,15 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     else worker.postMessage({ settings, rate, channels, offset, dur })
   }
 
-  function start({ tool, clip, settings, part }) {
+  function start({ tool, clip, settings, part, track = '' }) {
     stop()
     return new Promise((resolve) => {
-      const job = current = { tool, clip, resolve, name: part?.name }
+      const job = current = { tool, clip, track, resolve, name: part?.name }
       progress(0)
       run(job, settings, part).catch((error) => {
         if (job !== current) return
         stop()
-        report(named(job, error.message))
+        failed(named(job, error.message))
       })
     })
   }
@@ -128,18 +152,19 @@ export function createClipJobs({ read, sample, importSample, replace, progress, 
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      imported = await importSample(result.settings?.name ?? job.tool, sample)
-      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
+      const name = result.settings?.name ?? (job.tool === 'invert' ? 'Turn upside down' : job.tool)
+      imported = result.nothing ? { id: result.sample } : await importSample(job.track ? `${job.track} - ${name}` : name, sample)
+      if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, result.nothing ? null : sample)) {
         throw Error('The clip could not be replaced')
       }
       stop()
       return true
     } catch (error) {
-      imported?.cancel()
+      imported?.cancel?.()
       if (job === current) {
         job.applying = false
         progress(1)
-        report(named(job, error.message))
+        failed(named(job, error.message))
       }
       return false
     }
@@ -213,33 +238,39 @@ export function removed(before, after) {
 }
 
 /** Connect the app's clip requests to the worker, sample store and existing preview player. */
-export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
+export function connectClipJobs({ ui, store, importSample, enqueue, report, forget }) {
   // Negative IDs are private to the preview player and never enter the project.
   let listening = 0
-  function source(clip) {
-    const { exports: x, handle } = ui()
+  function source(x, handle, clip) {
     return pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
   }
 
   const jobs = createClipJobs({
     report,
+    forget,
     sample: (id) => store.sample(id),
     async read(clip) {
-      const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(clip)
+      const { exports: x, handle } = ui()
+      const [sample, offset, dur, fadeIn, fadeOut, gain, ...line] = source(x, handle, clip)
+      const gaps = sample && pull(x, Float64Array, (ptr, n) => x.app_sample_gaps(handle, sample, ptr, n))
       const audio = sample && await store.sample(sample)
-      return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line }
+      return audio && { ...audio, sample, offset, dur, fadeIn, fadeOut, gain, line, gaps }
     },
-    async importSample(tool, sample) {
-      const id = await importSample(tool === 'invert' ? 'Turn upside down' : tool, sample)
+    async importSample(name, sample) {
+      const id = await importSample(name, sample)
       return { id, cancel: () => ui().exports.app_import_cancel(ui().handle, id) }
     },
     replace(clip, id, offset, dur, sample) {
       const { exports: x, handle } = ui()
-      const [original, from, length] = source(clip)
+      const [original, from, length] = source(x, handle, clip)
       const before = jobs.before
       if (original !== before.sample || from !== before.offset || length !== before.dur) return false
       if (!x.app_job_request(handle, 0, 0) || !x.app_clip_replace(handle, clip, id, offset, dur)) return false
-      store.putSample(id, sample)
+      if (sample) {
+        const marks = movedGaps(before, jobs.after, id)
+        if (marks.length) lend(x, [Float64Array.from(marks)], (ptr, n) => x.app_use_gaps(handle, ptr, n))
+        store.putSample(id, sample)
+      }
       return true
     },
     // What "Correct pitch", "Remove a sound", "Tidy a voice" or "Cover a word" heard, for their panels.
@@ -296,4 +327,21 @@ export function connectClipJobs({ ui, store, importSample, enqueue, report }) {
       if (bytes.length) jobs.start(JSON.parse(new TextDecoder().decode(bytes)))
     },
   }
+}
+
+/** Project recording times into the result, including a reversed or stretched clip. */
+export function movedGaps(before, after, id) {
+  const rows = []
+  if (before.settings?.edit === 'Repair gaps') return rows
+  const scale = after.dur / before.dur
+  for (let i = 0; i < before.gaps.length; i += 2) {
+    const start = before.gaps[i] - before.offset
+    const lo = Math.max(0, start)
+    const hi = Math.min(before.dur, start + before.gaps[i + 1])
+    if (hi <= lo) continue
+    const at = before.settings?.edit === 'Reverse' ? before.dur - hi : lo
+    rows.push([id, after.offset + at * scale, (hi - lo) * scale])
+  }
+  // The timeline paints from left to right. Reverse can put the last gap first.
+  return rows.sort((a, b) => a[1] - b[1]).flat()
 }

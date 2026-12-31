@@ -7,7 +7,9 @@ the interaction rules are in [docs/research.md](docs/research.md); the chosen lo
 
 ## Set up
 
-You need Blood **0.0.28**, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
+Bloodline is on Blood **0.0.28** since 31 December 2026. Where a brief, a comment or an older branch names another version, 0.0.28 counts.
+
+You need Blood 0.0.28, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
 changes between releases, and its `main` branch is ahead of 0.0.28. `blood --version` says which one you have.
 
 1. Download the archive for your system and `SHA256SUMS.txt` from the
@@ -34,7 +36,8 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 | `ready` | free to take now |
 | `waiting` | do not start; the brief names what must land first |
 | `in progress` | taken |
-| `review` | finished, waiting for review |
+| `review` | finished, free to review by anyone but its author |
+| `approved` | reviewed; the maintainer joins and merges it |
 
 1. Choose one from `gh pr list --label ready`. Read its comments: if someone has claimed it, choose another.
 2. Comment `Claimed by <your name>`, then replace the label `ready` with `in progress`. If two claims cross, the earlier
@@ -44,15 +47,38 @@ Open work is a draft pull request whose description is the brief. Labels say wha
 5. When done, fill in **Result**, mark the pull request ready for review and change the label to `review`. Do not merge.
 6. If you stop early, push what works, say what is left in a comment, and set the label back to `ready`.
 
+## Review
+
+When nothing is `ready`, review. These come first, oldest at the top: `gh pr list --label review --search "-label:approved sort:created-asc"`.
+
+1. Choose one that you did not write. If its newest comments say `Reviewing: <name>` less than an hour ago, choose another.
+   Comment `Reviewing: <your name>`; the earlier comment wins. The label stays `review`.
+2. Read the brief, the Result and the changes. Look for lost or damaged songs, wrong sound, crashes, a function that cannot be used,
+   what the brief asks for and is missing, and tests that prove nothing. Do not repeat what the Result says has passed on
+   the same commit. Build or run something only to prove a fault that you suspect.
+3. Finish with one comment that begins with the commit you read:
+   - **Good:** `Approved at <commit>`, then what you did not try. Add the label `approved` and keep `review`. Small things go
+     under `Later:` and hold nothing up.
+   - **Has a fault from point 2:** say where, how to see it and what would be right. Replace `review` with `ready`, so
+     that anyone can take it. You may repair a small one yourself on its branch, but then somebody else approves it.
+4. Do not merge, do not join branches and do not open pull requests for what you find.
+
+A conflict with `main` is no fault: the maintainer solves it. If somebody pushed after `Approved at`, other than a merge of
+`main`, take the label `approved` off and look at the new part.
+
 ## Check your work
 
-Run only what your change can break, once, when the work is finished. This table is all that is expected:
+Run only what your change can break, once, when the work is finished. This table is all that is expected, and it wins over a pull
+request or another document that asks for more, unless a brief says why its change needs a longer check:
 
 | You changed | Run |
 |---|---|
 | words, documents, pictures | nothing; for `docs/guide/` `node --test tools/guide.test.mjs` |
-| a Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
+| a small Blood package | `blood check && blood lint x/ && blood test x/`, naming only that package |
+| `app/`, `engine/`, `session/`, `synth/` or `fx/` | `blood check && blood lint x/`, then only the tests your change touches: `blood test x/part_tests.blood` or `blood test x/ -k "part of a name"` |
+| a new effect or instrument | its own tests, `blood test catalog/`, and `blood test engine/rates_tests.blood`; not all of every package that got a line for it |
 | `web/x.js` | `node --test web/x.test.mjs` |
+| `desktop/` | also `npm run check` in `desktop/`, after `npm ci` and `node tools/build.mjs` (one minute) |
 | the engine or its exports | also `node tools/build.mjs engine && node tools/engine_smoke.mjs` |
 | how something existing sounds | also `node tools/sound_check.mjs` |
 | a built-in sound, kit or ready chain | also `node tools/sound_levels.mjs` (a minute); `--write` first for a new sound, which sets its level |
@@ -62,6 +88,10 @@ Run only what your change can break, once, when the work is finished. This table
 | a panel | also `node tools/page_check.mjs --only name` (ten seconds), with a part of its name in `PANELS` |
 | where things lie on the whole page | also `node tools/page_check.mjs` (two minutes) |
 
+- **Never all of `blood test app/`.** It needs more than 16 GB of memory and gets killed.
+- **One large compile at a time.** `blood test app/…` and `node tools/build.mjs` each take 10 to 11 GB, whatever `BLOOD_JOBS` is, and
+  `blood check` up to 5 GB. If other sessions or checkouts share the computer, put `flock /tmp/bloodline-compile` in front of these three:
+  they then wait for each other. macOS has no `flock`; look first whether one is running. [Why](docs/faster-checks.md).
 - **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
   `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
   repair. The maintainer runs the long ones once, on finished pull requests joined together.
@@ -81,9 +111,6 @@ A new version of the saved file needs a song of its own in `tools/old_songs/`, o
 one. Never change or replace the songs of versions that are in main: people have songs like them.
 
 What you ran must pass before you hand work back. Say in the pull request what you ran, on which commit, and what you could not run.
-
-**When you review,** read first. Do not repeat what the Result says has passed on the same commit. Build or run something only to
-prove a fault that you suspect.
 
 GitHub checks nothing by itself while the repository is private. The maintainer joins finished pull requests, tests them
 together and gives the one that carries them the label `round`, which adds what cannot run in a session: Firefox and
@@ -154,7 +181,7 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 - **Stay in your lane.** Change only the files your task names. If the contract is wrong, say so in the pull request
   instead of quietly working around it.
 - **The smallest change that fully solves it.** No unused options, layers or speculative features. JavaScript has no
-  dependencies and no bundler.
+  dependencies and no bundler; only `desktop/` has its own, named in [docs/design/desktop.md](docs/design/desktop.md).
 - **Bug fixes come with a test that fails without the fix.** Tests check results a caller can see. Do not loosen or delete
   a test to make it pass.
 - **Never trap in a wasm export.** Bad input returns a failure value: a trap in the audio thread silences the app.
@@ -165,8 +192,8 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 
 ## Browser checks
 
-After a change to a panel or the layout, build and run `node tools/page_check.mjs` with Chrome or Chromium installed (two minutes).
-`--only equaliser,limiter` checks just the panels with these words in their names, in ten seconds.
+After a change to a panel, build and run `node tools/page_check.mjs --only equaliser,limiter`, with words from the names of your panels:
+ten seconds, with Chrome or Chromium installed. Leave out `--only` (two minutes) only if things moved on the whole page.
 Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
 selects a different build. Add `--compare ../other/dist` to take both sets of
 pictures on this machine. Inspect `out/page-check/` for failures and marked
@@ -175,7 +202,7 @@ change against `tools/page_check/known.json`, removing fixed faults and giving
 a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
 
-The same command opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
+Without `--only`, it opens every panel, checks that its texts can be read, are whole and lie side by side, and keeps the pictures in
 `out/page-check/panels/`. A new panel, effect or instrument needs a line in `PANELS` in `tools/page_check/panels.mjs`; a fault that
 is meant to be goes in `ACCEPTED` with its reason. `--panels` checks all themes and sizes
 (about five minutes): only for a change to the themes.

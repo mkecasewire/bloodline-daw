@@ -1,0 +1,93 @@
+/// The gaps in recordings, where the computer was too busy: marks in the clips, and the way from one to the next. They belong
+/// to the recording. Each sample keeps its own marks in the saved file.
+namespace app;
+
+/// Gaps of a song that are remembered.
+const MOST_GAPS: u64 = 5000
+
+/// Sound that is missing in a recording, in seconds of it.
+@derive(Copy, Eq)
+pub struct RecordingGap { pub sample: u32, pub at: f64, pub long: f64 }
+
+// The beats where a clip shows a gap; none if the clip leaves that part out.
+priv fn gap_beats(m: Model, c: session.Clip, g: RecordingGap) -> Option<(f64, f64)> {
+    if g.sample != c.sample || g.at + g.long <= c.offset || g.at >=  c.offset + c.dur { return .None }
+    let inside = g.at - c.offset
+    .Some((c.beat_at(std.f64.max(0.0, inside), m.bpm()), c.beat_at(std.f64.min(c.dur, inside + g.long), m.bpm())))
+}
+
+/// Marks the gaps of a clip whose row begins at `y`.
+pub fn paint_gaps(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, tall: f64) {
+    let w = m.timeline_w()
+    // Those that would lie on each other need one mark.
+    let last = -1.0f64
+    for g in m.gaps {
+        let .Some((from, to)) = gap_beats(m, c, g) else { continue }
+        let x = std.f64.max(std.f64.floor(m.x_of(from)), 0.0)
+        let end = std.f64.min(std.f64.max(m.x_of(to), m.x_of(from) + 2.0), w)
+        if end <= x || end <= last { continue }
+        last = end
+        block(mut v, x, y + CLIP_HEAD_H, end - x, tall - CLIP_HEAD_H, rgb(SIGNAL))
+    }
+}
+
+/// Goes to the next gap after the start marker or the one before it, and selects its clip.
+pub fn Model.step_gap(mut m: Model, later: bool) {
+    let all: Vec<(f64, u32, f64)> = []
+    for c in m.song.project().clips { for g in m.gaps { if gap_beats(m, c, g) is .Some((from, _)) { all.push((from, c.id, g.long)) } } }
+    if all.is_empty() { m.notice = "No gaps are known in the recordings of this song."; return }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    // The marker may be a rounding away from the gap where it is.
+    let near = 0.0001
+    let before = [x for x in all if x.0 < m.marker - near].len()
+    let found: Option<u64> = if later { all.view_of().find_index({ x => x.0 > m.marker + near }) } else if before > 0 { .Some(before - 1) } else { .None }
+    let .Some(i) = found else { m.notice = if later { "There is no gap after the start marker." } else { "There is no gap before the start marker." }; return }
+    let (beat, clip, long) = all[i]
+    m.range = .None
+    m.on_track = false
+    m.go_to_beat(beat)
+    m.picked = [clip]
+    m.reveal_picked()
+    m.notice = "Gap ${i + 1} of ${all.len()}: ${if long < 0.1 { "${std.f64.max(1.0, std.f64.round(long * 1000.0)).to_u32()} ms" } else { "${short_number(long, 1)} s" }} of sound is missing."
+}
+
+/// Takes more gaps of recordings, three numbers each: the sample, and where the gap begins and how long it is, in seconds.
+/// False, and no change, if they are not that.
+@export("app_use_gaps")
+pub fn app_use_gaps(handle: u64, rows: [f64]) -> bool {
+    if rows.len() % 3 != 0 || rows.any({ x => !(x >= 0.0 && x <= 4000000000.0) }) { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.gaps.len() + rows.len() / 3 > MOST_GAPS { return false }
+    for i in 0..rows.len() / 3 {
+        let sample = rows[3 * i].to_u32()
+        let g = session.InputGap { at: rows[3 * i + 1], long: rows[3 * i + 2] }
+        if s.model.song.mark_gap(sample, g) { s.model.gaps.push(RecordingGap { sample, at: g.at, long: g.long }) }
+    }
+    s.model.stale = true
+    true
+}
+
+/// Marks on the large clip and launcher waveforms.
+fn paint_detail_gaps(mut v: ui.View<Msg>, m: Model, c: session.Clip, left: f64, zoom: f64, w: f64, y: f64, h: f64) {
+    for g in m.gaps {
+        let .Some((from, to)) = gap_beats(m, c, g) else { continue }
+        let a = (from - left) * zoom
+        let b = std.f64.min(w, std.f64.max(a + 2.0, (to - left) * zoom))
+        let x = std.f64.max(0.0, a)
+        if b > x { block(mut v, x, y, b - x, h, rgb(SIGNAL)) }
+    }
+}
+
+/// Positions and lengths in recording seconds for clip tools.
+@export("app_sample_gaps")
+pub fn app_sample_gaps(handle: u64, id: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(x) = s.model.song.sample(id) else { return 0 }
+    let n = x.gaps.len() * 2
+    if out.len() >= n {
+        for i in 0..x.gaps.len() { out[2 * i] = x.gaps[i].at; out[2 * i + 1] = x.gaps[i].long }
+    }
+    n.to_u32()
+}

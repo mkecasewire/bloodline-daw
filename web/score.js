@@ -1,4 +1,5 @@
 // Sheet music in a file: MusicXML or a score of MuseScore as it is, or packed with other files (.mxl, .mscz).
+import { arrive } from './late.js'
 
 // As much as the app reads.
 const MAX_BYTES = 32 * 1024 * 1024
@@ -17,7 +18,7 @@ export async function readScore(file) {
 
 /** The container names the score. The rest of the archive, such as pictures, is not unpacked. */
 async function unpack(file) {
-  const { indexDawproject, readDawprojectEntry } = await import('./dawproject-import.js')
+  const { indexDawproject, readDawprojectEntry } = await arrive(() => import('./dawproject-import.js'))
   let entry
   try {
     const { entries } = await indexDawproject(file)
@@ -50,6 +51,6 @@ function toUtf8(bytes) {
   try {
     return new TextEncoder().encode(new TextDecoder(encoding).decode(bytes))
   } catch {
-    throw Error('its letters are written in a way that the browser does not know')
+    throw Error('its letters are written in a way that Bloodline does not know')
   }
 }

@@ -382,12 +382,15 @@ pub fn Session.fit_length(mut s: Session, fit: SongFit, seconds: f64) -> bool {
         return false
     }
     thaw_changed(mut s.p, before)
-    finish(mut s, move before)
+    finish_moved(mut s, move before)
 }
 
 priv fn fit_order(mut p: Project, before: Project, moves: [Move]) -> bool {
     if !order_song(mut p, before, moves) { return false }
-    if fit_meter(before.beats_per_bar, moves) is .Some(meter) { p.beats_per_bar = meter }
+    if fit_meter(before.beats_per_bar, moves) is .Some(meter) {
+        let was = p.beats_per_bar.clone()
+        p.beats_per_bar = if was.one == 0 { meter } else { meter.one_at(was.beat_of(was.one.to_f64())) }
+    }
     // A piece from the middle of a part keeps its name.
     let named = ""
     for m in moves {

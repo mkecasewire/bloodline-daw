@@ -2,9 +2,9 @@
 
 [First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
 
-Time runs from left to right. Each row is a **track**. A **clip** plays part or all
+Time runs from left to right. Each row is a [**track**](words.md#track). A [**clip**](words.md#clip) plays part or all
 of a recording or a list of notes. Several clips can use the same recording.
-To hear clips together, place them on separate tracks at the same bar, or try them
+To hear clips together, place them on separate tracks at the same [bar](words.md#bar), or try them
 in the [clip launcher](launcher.md).
 
 ## Grab the right part
@@ -14,7 +14,7 @@ in the [clip launcher](launcher.md).
 | Grab here | What happens |
 | --- | --- |
 | Name strip across the top of a clip | Click to select. The start marker goes to the beginning of the clip, so **Space** plays from there; a song that is playing goes on. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
-| Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
+| [Waveform](words.md#waveform) or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
 | Left or right edge, halfway down | Drag inward to trim. Pull back out to reveal more of the recording, up to its end. |
 | Square just below the name strip | Pull the left one right to fade in. Pull the right one left to fade out. Zoom in if you can't see the handles. |
 
@@ -27,7 +27,7 @@ window taller if needed. Click a value, type and press **Enter**. **Start** move
 the clip. **End** and **Length** trim the right edge. In 4/4, `3.1.1` means the
 start of bar 3. A length of `2.0.0` means two whole bars. **Start** and **End** also take a time, such as `2:14.5` or `134 s`, and one with
 frames: `00:02:14:12`. That counts like the clock of the video, or as timecode if **Preferences › Sync** uses it. For audio, enter
-**Gain** in decibels and **Fade in** or **Fade out** in seconds.
+[**Gain**](words.md#gain) in decibels and **Fade in** or **Fade out** in seconds.
 
 ## Find your place
 
@@ -36,7 +36,7 @@ around. Pull a side of the box to zoom. Double-click the map to see the whole so
 
 You can also drag the numbered ruler sideways to scroll, down to zoom in or up
 to zoom out. Right-click the ruler to show **Bars**, **Time** (minutes and seconds)
-or **Both**. Press **Z** to see the selection up close, or the loop if nothing
+or **Both**. Press **Z** to see the selection up close, or the [loop](words.md#loop) if nothing
 is selected. **Shift+Z** goes back to the previous view.
 
 ## Cut, copy and join
@@ -52,14 +52,14 @@ selection are grey.
   the ruler to set the marker inside them. Both pieces stay selected. With a time selection,
   Split cuts at both ends of the range.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
-  touch on one track, have matching gain, both be muted or neither, and have no fades where they meet.
+  touch on one track, have matching gain, both be [muted](words.md#mute) or neither, and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Select all clips** in the menu of an empty place, or **Ctrl+A**, selects the
-  whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
+  whole [arrangement](words.md#arrangement). **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Mute** silences the selected clips and keeps them in place, to try a verse without its second guitar. Press
   **Alt+M**, or right-click and choose **Edit › Mute**; the same makes them sound again. Muted clips are pale. They are silent in playback,
-  exports, frozen tracks, MIDI files and sheet music, and stay muted when you move, split or copy them or put them into the
+  exports, [frozen](words.md#freeze) tracks, [MIDI](words.md#midi) files and sheet music, and stay muted when you move, split or copy them or put them into the
   [launcher](launcher.md). A cell there has **Edit › Mute** in its own menu.
 - **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes
   from the selected note clips.
@@ -72,32 +72,32 @@ selection are grey.
 at that point. The end of the song is the end of the last clip.
 
 A group of clips repeats as a pattern, keeping the gaps. If the pattern is
-within a hundredth of a beat of a whole number of beats, the copies start on
+within a hundredth of a [beat](words.md#beat) of a whole number of beats, the copies start on
 that whole-beat spacing. One **Undo** removes the copies and restores anything
 they covered.
 
 For one clip, hold **Alt+Shift** and drag its right edge. Pull back to remove
 copies before you let go. The edge still snaps. Turn **Snap** off to finish
-between grid lines.
+between [grid](words.md#grid) lines.
 
 ## Copies that change together
 
 Press **Ctrl+Shift+D**, or right-click a clip and choose **Edit › Duplicate linked**. The copy shares what is in the clip: change
-a note in one and it changes in all, in one step for **Undo**. For audio that is the gain, the level line, the pitch and the
-tempo, whether they are muted, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
+a note in one and it changes in all, in one step for **Undo**. For audio that is the gain, the level line, the [pitch](words.md#pitch) and the
+[tempo](words.md#tempo), whether they are muted, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
 the others get a faint outline.
 
 - Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked.
 - **Edit › Make independent** lets the selected copies change on their own again. The others stay linked.
 - **Edit › Copy linked to launcher** does the same with a cell of the [clip launcher](launcher.md).
 - **Duplicate**, **Copy** and **Repeat…** make independent copies, as before.
-- An effect or another tool that makes a new sound for the clip reaches the copies that show the same part. The
+- An [effect](words.md#effect) or another tool that makes a new sound for the clip reaches the copies that show the same part. The
   others keep the old sound and become independent.
 - If a copy is on a frozen track, unfreeze that track before you change any of them.
 
 ## Keep clips together in a box
 
-A chorus of ten clips on six tracks is easier to move as one thing. Select the clips, right-click one and choose
+A [chorus](words.md#chorus) of ten clips on six tracks is easier to move as one thing. Select the clips, right-click one and choose
 **Edit › Put into a box**, then type a name. A thin frame with that name shows what belongs together.
 
 - Click any clip in the box to select them all. Move, copy, repeat, colour or delete them as usual.
@@ -106,16 +106,32 @@ A chorus of ten clips on six tracks is easier to move as one thing. Select the c
 - What you record or drop inside the frame does not join the box.
 - **F2** renames a selected box. **Edit › Take the box away** leaves the clips where they are.
 
-A box only groups. It changes nothing in the sound, the automation or an export.
+A box only groups. It changes nothing in the sound, the [automation](words.md#automation) or an export.
+
+## Lock what is finished
+
+One wrong drag on a full page can move a part you were happy with. Right-click a clip and choose **Edit › Lock**, or do it with several
+selected. A track has **Freeze and flatten › Lock** in its own menu. A small padlock shows what is locked.
+
+- A locked clip plays, and you can select, listen to and copy it. You can't move, cut, delete or edit it, or put another clip over
+  it. A copy is not locked.
+- You can still mute it and change its gain.
+- The lock of a track holds for its clips, its cells in the [clip launcher](launcher.md), its instrument, effects and their
+  automation. Volume, [pan](words.md#pan), mute, [solo](words.md#solo) and [sends](words.md#send) stay free. The lock of a group holds for every track in it.
+- If you try to change something locked, the line at the bottom says what is locked. Click **Unlock** there, or choose **Unlock** in
+  the menu.
+- **Insert silence here**, **Remove this time**, **Repeat this time** and a new order of the parts change the whole song, so locked clips move
+  along and nothing gets out of step. If such a change would cut a locked clip or remove it, nothing changes, and the line at the bottom says so.
+- A recording never overwrites a locked clip. It goes to a new track below, with the same sound.
 
 ## Work with tracks
 
 Right-click empty space for **Add audio track** or **Add instrument track**.
-The second gives you a synth. **New note clip** starts a [part to edit](notes.md).
+The second gives you a [synth](words.md#synthesiser). **New note clip** starts a [part to edit](notes.md).
 
 Drag a track name on the right to reorder the rows. Drag the bottom edge of
 a track header to change its height. The triangle before the name folds the
-row. Alt-click it to fold or open all the rows. While all are folded, new tracks come folded too. Double-click the name for effects.
+row. Alt-click it to fold or open all the rows. This browser remembers for each song which are folded. While all are folded, new tracks come folded too. Double-click the name for effects.
 
 A clip on a folded row has two parts too. Drag its name to move it. Drag from the notes or the wave
 below the name to select time, also across several rows. A click selects the clip from either part.
@@ -130,7 +146,7 @@ Right-click a track name or open its small menu.
   affects the track and its clips. **Instrument** opens the sound controls
   for an ordinary track. **New note clip** opens an empty clip for writing notes.
 - **Group** puts the track in a new group. **Tracks together › Ungroup** keeps the members.
-  With a return track present, **Send and delay › Send to…** routes a copy of the sound to it.
+  With a [return track](words.md#return-track) present, **Send and delay › Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).
 - **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze and flatten › Freeze**
   replaces a heavy chain of effects with [finished audio](mixing.md).
@@ -139,7 +155,7 @@ Right-click a track name or open its small menu.
 
 ## Blend two clips
 
-Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
+Where two audio clips touch, a [**crossfade**](words.md#crossfade) turns one into the other without a hard cut.
 
 - Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
   crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
@@ -169,7 +185,7 @@ For a word that is too loud, or a swell that belongs to one clip, select the cli
 the bottom. A blue line appears over the waveform.
 
 - Click the line to add a point, up to 32 in a clip. Drag a point up for louder or down for quieter.
-- The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
+- The middle is the level the clip had, the top is twice that (+6 [dB](words.md#db)) and the bottom is silence. A point stops for a moment
   at the middle; hold **Alt** to place it close by.
 - Double-click a point to remove it.
 - Drag the round handle in the middle of a line up or down to [bend the line](automation.md). Double-click the handle to make it
@@ -202,7 +218,7 @@ Right-click one audio clip and choose **Sound › Cut at hits…**. The lines ov
 
 Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
 
-To make the loop swing, select its clips and choose **Time › Groove…**: see
+To make the loop [swing](words.md#swing), select its clips and choose **Time › Groove…**: see
 [Swing and groove](groove.md).
 
 ## Cut and place many clips at once
@@ -242,7 +258,7 @@ tracks". A line opens above the first track. [Show only some tracks, or all agai
   in a saved file.
 
 A track in a group can show without its group. New tracks always show. The [mixer](mixing.md) has the same tracks; press
-**All tracks** at its top to see all strips there. The clip launcher always has every track.
+**All tracks** at its top to see all strips there. The clip [launcher](words.md#launcher) always has every track.
 
 **Hidden tracks still play, and nothing happens to them unseen:**
 

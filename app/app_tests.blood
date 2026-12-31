@@ -843,7 +843,7 @@ test "only a project the browser could not save is left after a question" {
 test "a project file opens at once only when nothing would be lost" {
     let h = open_surface(1440.0, 900.0, false)
     app_file_ready(h)
-    assert app_effect(h) == 26 && app_effect(h) == 0
+    assert app_file_pending(h) && app_effect(h) == 26 && app_effect(h) == 0 && !app_file_pending(h)
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
@@ -851,7 +851,7 @@ test "a project file opens at once only when nothing would be lost" {
     assert app_effect(h) == 26
     app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
-    assert app_effect(h) == 0
+    assert app_effect(h) == 0 && app_file_pending(h)
     app_file_saved(h, app_revision(h))
     app_file_ready(h)
     assert app_effect(h) == 26
@@ -2143,6 +2143,18 @@ test "the bar launches the companion, and shows the way to the download" {
     }
 }
 
+test "the installed program needs no download or launch button" {
+    let r = Rig.new()
+    assert r.m.set_system(1) && r.m.set_companion(9, 0, "")
+    r.m.menu = .Preferences { page: .Plugins }
+    r.redraw()
+    assert r.controls("Download…").is_empty() && r.controls("Launch companion").is_empty()
+    assert r.m.set_companion(12, 2, "") && r.m.companion_here()
+    r.m.menu = .None
+    r.redraw()
+    assert r.controls("Companion on").is_empty()
+}
+
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
     assert r.m.set_system(1)
@@ -2229,7 +2241,7 @@ test "an unknown system hides the companion download and launch buttons" {
         // The Windows lines use the same 65-character budget as before (verified visually in Chrome with real fonts).
         for line in [
             "The Bloodline Companion App is not running. It is a small program",
-            "that runs your VST3 plugins. It shows up here once it runs.",
+            "that runs your plugins. It shows up here once it runs.",
             "First time? Click Download… and open the file yourself once.",
             "If your browser asks about opening or reaching apps, allow it.",
         ] {
@@ -2369,7 +2381,8 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
-    assert y + h <= (r.m.h + 364.0) / 2.0
+    // The panel is 26 higher with the line about the muted track.
+    assert y + h <= (r.m.h + 390.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
@@ -3130,7 +3143,7 @@ test "small windows keep every fader above the buttons, and many sends scroll to
         let (_, below, _, high) = small.control("Mute A")
         assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
         if h < 640.0 {
-            hit(mut small, "0 sends", 0.5, 0.5)
+            hit(mut small, "Sends…", 0.5, 0.5)
             hit(mut small, "Off", 0.5, 0.5)
             assert small.m.send(id_of(small, "A"), id_of(small, "Room")) == .Some(1.0)
             // The list stays open.
@@ -3766,15 +3779,15 @@ test "the sampler instrument takes a file by choice or by dropping it" {
 
 test "the sampler instrument accepts a root by name or key number" {
     let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
-    assert parse_setting(p, "C#4") == .Some(61.0)
-    assert parse_setting(p, "61") == .Some(61.0)
-    assert parse_setting(p, "H4").is_none()
+    assert parse_setting(NoteNames {}, p, "C#4") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "61") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "H4").is_none()
 }
 
 test "the voices show their vowels by letter, and say what waits for the steps" {
     let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
-    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
-    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    assert setting_text(NoteNames {}, p, 0.0) == "A" && setting_text(NoteNames {}, p, 1.4) == "E\u{2013}I 40%" && setting_text(NoteNames {}, p, 3.999) == "U" && setting_text(NoteNames {}, p, 4.0) == "U"
+    assert parse_setting(NoteNames {}, p, "o") == .Some(3.0) && parse_setting(NoteNames {}, p, "2.5") == .Some(2.5) && parse_setting(NoteNames {}, p, "5").is_none() && parse_setting(NoteNames {}, p, "x").is_none()
     let r = instrument_rig(catalog.CHOIR)
     let id = edited(r)
     let .Some(x) = r.m.song.device(id) else { assert false; return }
@@ -3936,6 +3949,21 @@ test "Turn into notes snaps drum hits to the song grid even when the recording s
     r.redraw()
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "Turn into notes keeps the sixteenths of a beat on the adaptive grid, however far out the view is" {
+    let r = Rig.new()
+    r.m.grid = .Adaptive
+    r.m.zoom = 12.0
+    r.redraw()
+    r.m.picked = [r.m.song.project().clips[1].id]
+    hear_action(mut r.m, .Open)
+    r.redraw()
+    r.click_on(0, "On the grid")
+    r.click_on(0, "Drums")
+    // Seconds at 120 bpm: hits near beats 0, 0.75, 1 and 1.5 of a clip that starts on a line.
+    assert place_heard(mut r.m, [0.01, 0.1, 36.0, 90.0, 0.37, 0.1, 36.0, 90.0, 0.51, 0.1, 38.0, 90.0, 0.76, 0.1, 36.0, 90.0])
+    assert [n.start for n in r.m.song.clip_notes(r.m.picked[0]) ?? []] == [0.0, 0.75, 1.0, 1.5]
 }
 
 test "Turn into notes ignores late results after Stop or deletion of the recording" {

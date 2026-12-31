@@ -1,0 +1,297 @@
+/// Lets the sound run down and up again like a tape, a record or a machine that is switched off.
+///
+/// The last ten seconds are kept, and read at a speed that falls to nothing and rises again. `lag` says how many frames
+/// behind the sound that is. At lag 0 the sound passes unchanged. Without catching up, a start begins at the present place;
+/// what it falls behind while it runs up is dropped in a short fade at the end.
+namespace fx
+
+/// Below this speed the sound gets quieter, down to nothing at rest, so that no still sample is left.
+priv const STOPPER_SOFT: f64 = 0.1
+/// The least time between silence and full.
+priv const STOPPER_RISE_S: f64 = 0.0025
+/// The shortest start in the middle of a stop.
+priv const STOPPER_LEAST_S: f64 = 0.005
+priv const STOPPER_FADE_S: f64 = 0.02
+/// Near the end of catching up, the lag falls to 37% in this time.
+priv const STOPPER_NEAR_S: f64 = 0.05
+/// The last frames are caught up at least this much faster.
+priv const STOPPER_LEAST_MORE: f64 = 0.02
+/// The part of a stop that slows down before the sound runs back, and the highest speed backwards.
+priv const STOPPER_BRAKE: f64 = 0.2
+priv const STOPPER_FASTEST_BACK: f64 = 4.0
+priv const STOPPER_LONGEST_BACK_S: f64 = 6.0
+/// How much of the time between two stops one of them may take.
+priv const STOPPER_SHARE: f64 = 0.75
+/// A greater step than this, in beats, is a jump in the song.
+priv const STOPPER_JUMP: f64 = 0.05
+/// Part of a frame by which a place in the song may be off through rounding.
+priv const STOPPER_ROUNDING: f64 = 1.0e-3
+
+@derive(Copy, Eq)
+priv enum StopperPhase { Going, Stopping, Still, Starting }
+
+priv struct Stopper {
+    rate: f64
+    pressed: bool = false
+    keys: bool = false
+    every: f64 = 0.0
+    stop_beats: f64 = 1.0
+    stop_s: f64 = 0.8
+    stop_curve: u64 = 0
+    after: u64 = 0
+    start_beats: f64 = 0.0
+    start_s: f64 = 0.0
+    start_curve: u64 = 0
+    back: f64 = 0.0
+    catch_speed: f64 = 1.5
+    mix: Glide
+    /// The kept sound, left and right in turn. `head` is the place of the newest frame, `kept` how many are real.
+    ring: Vec<f32>
+    mask: u64
+    most: f64
+    head: u64 = 0
+    kept: u64 = 0
+    phase: StopperPhase = .Going
+    speed: f64 = 1.0
+    lag: f64 = 0.0
+    level: f64 = 1.0
+    /// The stop or start on its way: the speed it began with, its frames, those that have passed, its curve, and for a stop
+    /// the highest speed backwards.
+    from: f64 = 1.0
+    length: f64 = 1.0
+    passed: f64 = 0.0
+    curve: u64 = 0
+    fastest: f64 = 0.0
+    /// The speed below which this stop or start is quieter.
+    soft: f64 = STOPPER_SOFT
+    /// What fades out while the present sound takes over.
+    old_lag: f64 = 0.0
+    old_left: u64 = 0
+    was: bool = false
+    /// Whether the song itself holds the sound, and whether it has been seen before the beginning of the stop.
+    held: bool = false
+    ready: bool = false
+    /// The beat of the last block and of the next frame, and the tempo.
+    began: f64 = -1.0e12
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_stopper(rate: f64) -> Stopper {
+    let size = pow2_ring_cap(frames_in(catalog.STOPPER_LONGEST_S, rate) + 8)
+    Stopper { rate, mix: Glide { now: 1.0, target: 1.0 }, ring: Vec.filled(2 * size, 0.0f32), mask: size - 1, most: catalog.STOPPER_LONGEST_S * rate }
+}
+
+priv fn stopper_set(mut u: Stopper, index: u64, value: f64, snap: bool) {
+    let i = value.to_u64()
+    match index.to_u32() {
+        catalog.STOPPER_STOP => { u.pressed = value != 0.0 }
+        catalog.STOPPER_EVERY => { u.every = catalog.STOPPER_BEATS[i]; u.held = false; u.ready = false }
+        catalog.STOPPER_STOP_LENGTH => { u.stop_beats = catalog.STOPPER_LENGTHS[i] }
+        catalog.STOPPER_STOP_TIME => { u.stop_s = value }
+        catalog.STOPPER_STOP_CURVE => { u.stop_curve = i }
+        catalog.STOPPER_AFTER => { u.after = i }
+        catalog.STOPPER_START_LENGTH => { u.start_beats = catalog.STOPPER_LENGTHS[i] }
+        catalog.STOPPER_START_TIME => { u.start_s = value }
+        catalog.STOPPER_START_CURVE => { u.start_curve = i }
+        catalog.STOPPER_BACK => { u.back = value }
+        catalog.STOPPER_CATCH => { u.catch_speed = value }
+        _ => { glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) }) }
+    }
+}
+
+/// While a key sounds the music stands still.
+priv fn stopper_play(mut u: Stopper, keys: [PlayedKey]) { u.keys = !keys.is_empty() }
+
+priv fn stopper_set_tempo(mut u: Stopper, bpm: f64) { u.bpm = bpm }
+
+priv fn stopper_place(u: Stopper) -> (f64, f64) { (u.next, u.bpm) }
+
+priv fn stopper_reset(mut u: Stopper) {
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.head = 0
+    u.kept = 0
+    u.phase = .Going
+    u.speed = 1.0
+    u.lag = 0.0
+    u.level = 1.0
+    u.old_left = 0
+    u.was = false
+    u.held = false
+    u.ready = false
+    u.began = -1.0e12
+    u.next = 0.0
+}
+
+/// How much of the speed is left when `x` of a stop, from 0 to 1, has passed.
+priv fn stopper_curve(curve: u64, x: f64) -> f64 {
+    match curve {
+        0 => 1.0 - x
+        1 => 1.0 - x * x
+        // A machine without current loses the same part of its speed in the same time.
+        _ => (std.f64.exp(-4.0 * x) - STOPPER_E4) / (1.0 - STOPPER_E4)
+    }
+}
+/// The part of its speed a motor would have at the end of a stop.
+priv const STOPPER_E4: f64 = 0.01831563888873418
+
+/// Frames of a length in beats, or in seconds if there are none.
+priv fn Stopper.frames(u: Stopper, beats: f64, seconds: f64, bpm: f64) -> f64 {
+    std.f64.round(u.rate * if beats > 0.0 { beats * 60.0 / bpm } else { seconds })
+}
+
+priv fn Stopper.begin_stop(mut u: Stopper, length: f64, bpm: f64) {
+    u.phase = .Stopping
+    u.from = u.speed
+    u.length = std.f64.max(1.0, length)
+    u.passed = 0.0
+    u.curve = u.stop_curve
+    // The speed backwards rises and falls like half a wave, whose area is the way back.
+    let way = std.f64.min(u.back * 60.0 / bpm, STOPPER_LONGEST_BACK_S) * u.rate
+    u.fastest = std.f64.min(STOPPER_FASTEST_BACK, way * 1.5707963267948966 / ((1.0 - STOPPER_BRAKE) * u.length))
+    // A short stop begins to fade while it is still quick.
+    u.soft = std.f64.max(STOPPER_SOFT, std.f64.abs(u.stopping(std.f64.max(0.0, 1.0 - STOPPER_RISE_S * u.rate / u.length))))
+}
+
+/// The speed when `x` of a stop, from 0 to 1, has passed.
+priv fn Stopper.stopping(u: Stopper, x: f64) -> f64 {
+    if x >= 1.0 { return 0.0 }
+    if u.fastest == 0.0 { return u.from * stopper_curve(u.curve, x) }
+    if x < STOPPER_BRAKE { return u.from * stopper_curve(u.curve, x / STOPPER_BRAKE) }
+    -u.fastest * std.f64.sin(3.141592653589793 * (x - STOPPER_BRAKE) / (1.0 - STOPPER_BRAKE))
+}
+
+priv fn Stopper.begin_start(mut u: Stopper, bpm: f64) {
+    let length = u.frames(u.start_beats, u.start_s, bpm)
+    u.phase = .Starting
+    if u.speed == 0.0 && u.after != 2 {
+        u.lag = 0.0
+        if length < 1.0 { u.phase = .Going; u.speed = 1.0; return }
+    }
+    u.from = u.speed
+    u.length = std.f64.max(length, STOPPER_LEAST_S * u.rate)
+    u.passed = 0.0
+    u.curve = u.start_curve
+    u.soft = STOPPER_SOFT
+}
+
+/// The highest speed at which the rest of the missed sound may be caught up with.
+priv fn Stopper.catching(u: Stopper) -> f64 {
+    1.0 + std.f64.max(STOPPER_LEAST_MORE, std.f64.min(u.catch_speed - 1.0, u.lag / (STOPPER_NEAR_S * u.rate)))
+}
+
+/// Moves the speed and the lag on by a frame.
+priv fn Stopper.step(mut u: Stopper, bpm: f64) {
+    let quiet = true
+    match u.phase {
+        .Going => {
+            if u.lag > 0.0 && u.after != 2 && u.old_left == 0 {
+                u.old_lag = u.lag
+                u.old_left = frames_in(STOPPER_FADE_S, u.rate)
+                u.lag = 0.0
+            }
+            u.speed = if u.lag > 0.0 && u.after == 2 { u.catching() } else { 1.0 }
+        }
+        .Stopping => {
+            u.passed += 1.0
+            let x = std.f64.min(1.0, u.passed / u.length)
+            u.speed = u.stopping(x)
+            // Where it turns round it is not at rest.
+            if u.fastest > 0.0 && x < 0.5 { quiet = false }
+            if x == 1.0 { u.phase = .Still }
+        }
+        .Still => { if u.after == 1 { u.begin_start(bpm) } }
+        .Starting => {
+            u.passed += 1.0
+            quiet = u.from == 0.0
+            let x = std.f64.min(1.0, u.passed / u.length)
+            let goal = if u.after == 2 { u.catch_speed } else { 1.0 }
+            u.speed = u.from + (goal - u.from) * (1.0 - stopper_curve(u.curve, x))
+            if u.after == 2 { u.speed = std.f64.min(u.speed, u.catching()) }
+            if x == 1.0 { u.phase = .Going }
+        }
+    }
+    u.lag = std.f64.clamp(u.lag + 1.0 - u.speed, 0.0, u.most)
+    if u.phase == .Going && u.lag == 0.0 { u.speed = 1.0 }
+    let level = if quiet { std.f64.min(1.0, std.f64.abs(u.speed) / u.soft) } else { 1.0 }
+    u.level = std.f64.min(level, u.level + 1.0 / (STOPPER_RISE_S * u.rate))
+}
+
+/// A kept frame of a side, so many frames before the newest one.
+@inline
+priv fn Stopper.kept_frame(u: Stopper, side: u64, before: u64) -> f64 {
+    if before >= u.kept { 0.0 } else { u.ring[2 * (std.u64.wrapping_sub(u.head, before) & u.mask) + side].to_f64() }
+}
+
+/// The sound of a side, `lag` frames before the newest one, on a smooth curve through four frames.
+priv fn Stopper.read(u: Stopper, side: u64, lag: f64) -> f64 {
+    let near = std.f64.floor(lag)
+    let before = near.to_u64()
+    // From the older frame towards the newer one.
+    let t = 1.0 - (lag - near)
+    let b = u.kept_frame(side, before + 1)
+    let c = u.kept_frame(side, before)
+    if t == 1.0 { return c }
+    let a = u.kept_frame(side, before + 2)
+    // The next frame has not come yet: go on in a line.
+    let d = if before == 0 { 2.0 * c - b } else { u.kept_frame(side, before - 1) }
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+priv fn stopper_process(mut u: Stopper, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let stop = u.frames(u.stop_beats, u.stop_s, bpm)
+    // Counted in whole frames, so that the size of a block changes nothing.
+    let round = std.f64.max(1.0, u.every * 60.0 * u.rate / bpm)
+    let own = std.f64.min(stop, std.f64.floor(STOPPER_SHARE * round))
+    let place = 0.0
+    if u.every > 0.0 {
+        let turns = beat / u.every
+        place = (turns - std.f64.floor(turns)) * round
+        // After a jump, or in a song that stands still, the next stop comes when its beginning is played.
+        if fresh || beat <= u.began || std.f64.abs(beat - u.next) > STOPPER_JUMP { u.held = false; u.ready = false }
+    }
+    for i in 0..left.len() {
+        u.head = std.u64.wrapping_add(u.head, 1)
+        u.kept = std.num.min(u.kept + 1, u.mask + 1)
+        let at = 2 * (u.head & u.mask)
+        u.ring[at] = left[i]
+        u.ring[at + 1] = right[i]
+        if u.every > 0.0 {
+            let now = place + i.to_f64()
+            let since = now - round * std.f64.floor((now + STOPPER_ROUNDING) / round)
+            let inside = since + STOPPER_ROUNDING >= round - own
+            // Starting exactly on the boundary needs no earlier sound.
+            u.held = inside && (u.held || u.ready || since - (round - own) < STOPPER_ROUNDING)
+            u.ready = !inside
+        }
+        let gate = u.pressed || u.keys || u.held
+        if fresh && i == 0 && gate {
+            // A switch held before the first frame has no earlier sound to slow down.
+            u.was = !u.held
+        }
+        if gate && !u.was { u.begin_stop(if u.held && !u.pressed && !u.keys { own } else { stop }, bpm) }
+        if !gate && u.phase is .Stopping | .Still { u.begin_start(bpm) }
+        u.was = gate
+        if u.phase != .Going || u.lag > 0.0 || u.level < 1.0 { u.step(bpm) }
+        let mix = glide_next(mut u.mix)
+        if u.lag == 0.0 && u.level == 1.0 && u.old_left == 0 { continue }
+        let fade = u.old_left.to_f64() / (STOPPER_FADE_S * u.rate)
+        let speed = std.f64.abs(u.speed)
+        let before = u.lag.to_u64()
+        let (l, r) = if speed > 1.0 && before >= 15 && before + 16 < u.kept {
+            fast_pair(u.ring, u.ring, 2, u.head.wrapping_sub(before), u.lag - before.to_f64(), speed)
+        } else { (u.read(0, u.lag), u.read(1, u.lag)) }
+        for side in 0..2u64 {
+            let dry = if side == 0 { left[i].to_f64() } else { right[i].to_f64() }
+            let wet = u.level * if side == 0 { l } else { r }
+            if u.old_left > 0 { wet += (u.read(side, u.old_lag) - wet) * std.f64.min(1.0, fade) }
+            let out = std.f64.clamp(dry + (wet - dry) * mix, -LARGEST_F32.to_f64(), LARGEST_F32.to_f64()).to_f32()
+            if side == 0 { left[i] = out } else { right[i] = out }
+        }
+        if u.old_left > 0 { u.old_left -= 1 }
+    }
+    u.began = beat
+    u.next = beat + left.len().to_f64() * bpm / (60.0 * u.rate)
+    u.bpm = bpm
+}

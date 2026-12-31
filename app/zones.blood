@@ -727,11 +727,11 @@ priv fn field_text(m: Model, field: ZoneField) -> str {
     if field is .LoopStart | .LoopEnd && !loops(p) { return "\u{2013}" }
     let x = field_value(p, field, zone_seconds(m, p))
     match field {
-        .Lowest | .Highest => pitch_text(x.to_i32())
+        .Lowest | .Highest => m.pitch_text(x.to_i32())
         .Softest | .Loudest => "${x.to_u32()}"
         .Root => {
             let key = std.f64.round(x)
-            if key == x { pitch_text(std.f64.clamp(x, 0.0, 127.0).to_i32()) } else { short_number(x, 2) }
+            if key == x { m.pitch_text(std.f64.clamp(x, 0.0, 127.0).to_i32()) } else { short_number(x, 2) }
         }
         .Tune => "${if x > 0.0 { "+" } else if x < 0.0 { "\u{2212}" } else { "" }}${short_number(x.abs(), 1)} cents"
         .Level => gain_text(p.zone.gain)
@@ -805,11 +805,20 @@ priv fn zones_panel(mut v: ui.View<Msg>, m: Model) {
             }
             v.row("foot", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
                 v.stack("note", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, zones_text(m), 0.0, 5.0, 660.0, 16.0, TEXT, ui.Font.sized(11.0, 0)) }
+                button(mut v, "replace", "Replace…", if chosen { .Plain } else { .Off }, 62.0, 24.0, false, Msg.SwapSound { msg: .Open { sample: zone_recording(m) } })
+                if !chosen { v.describe(ui.DISABLED, "") }
                 zone_button(mut v, "Save as SFZ…", 92.0, true, .Save)
                 button(mut v, "close", "Close", .Plain, 62.0, 24.0, false, Msg.Escape)
             }
         }
     }
+}
+
+// The recording of the first zone that is chosen, or 0.
+priv fn zone_recording(m: Model) -> u32 {
+    if m.zones.picked.is_empty() { return 0 }
+    let at = m.zones.zones[m.zones.picked[0]].zone.recording
+    if at < m.zones.samples.len() { m.zones.samples[at] } else { 0 }
 }
 
 priv fn zone_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: ZonesMsg) {
@@ -845,7 +854,7 @@ priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
             let (left, top, right, bottom) = zone_box(z.zone, h)
             if right - left < 30.0 || bottom - top < 16.0 || (left, top) == last || z.zone.root < 0.0 || z.zone.root > 127.0 { continue }
             last = (left, top)
-            write(mut v, pitch_text(std.f64.round(z.zone.root).to_i32()), left + 4.0, top + 2.0, 26.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, m.pitch_text(std.f64.round(z.zone.root).to_i32()), left + 4.0, top + 2.0, 26.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
         } }
         let clear = invisible(mut v)
         v.button_box("press", "Map of the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })

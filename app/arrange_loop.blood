@@ -14,6 +14,12 @@ pub enum LoopSongMsg {
     /// Goes on to the next role of a track.
     Role { track: u64 }
     Extra { extra: LoopExtra }
+    /// Small changes every eight bars, or none.
+    Changes
+    /// Plays the song as it would be, or stops it.
+    Hear
+    /// Plays it from a part on.
+    HearFrom { part: u64 }
     /// At the start marker instead of behind the song.
     Here { on: bool }
     Scroll { by: i64 }
@@ -46,15 +52,18 @@ pub struct LoopSong {
     bar: f64 = 4.0
     sign: session.Signature = session.Signature { bar: 0, beats: 4 }
     bpm: f64 = 120.0
-    plan: u32 = 0
+    plan: u32 = patterns.FIRST_SKETCH
     tracks: Vec<LoopTrack> = []
     parts: Vec<LoopPart> = []
     top: u64 = 0
     extras: [bool; 4] = [true, true, true, true]
+    changes: bool = true
     here: bool = false
     /// The sounds that the host still makes, and those it has made, as extra and sample.
     wishes: Vec<(u32, LoopExtra)> = []
     sounds: Vec<(LoopExtra, u32)> = []
+    /// Where the song begins that is only being heard.
+    trial: Option<f64> = .None
 }
 
 priv const EXTRAS: [(LoopExtra, str); 4] = [(.Fills, "Drum fills"), (.Riser, "Riser"), (.Crash, "Crash"), (.Filter, "Opening filter")]
@@ -62,7 +71,7 @@ priv const RISE_TRACK: str = "Risers and crashes"
 priv const RISE_GAIN: f64 = 0.5
 priv const LOOP_SONG_W: f64 = 960.0
 // Everything but the rows of the tracks.
-priv const LOOP_SONG_REST: f64 = 258.0
+priv const LOOP_SONG_REST: f64 = 290.0
 priv const LOOP_ROW: f64 = 22.0
 priv const LOOP_HEADS: f64 = 216.0
 priv const LEAST_PART_W: f64 = 44.0
@@ -79,6 +88,7 @@ priv fn extra_at(x: LoopExtra) -> u64 { match x { .Fills => 0, .Riser => 1, .Cra
 /// Handles a message of the panel.
 pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
     if msg is .Open | .OpenRow {
+        quiet_song(mut m)
         if m.taking() { m.notice = stop_first("make a song"); return }
         let why = if msg is .Open { open_range(mut m) } else { open_row(mut m) }
         if why.is_empty() {
@@ -104,14 +114,18 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
             plan_roles(mut m, [old, new])
         }
         .Extra { extra } => m.loop_song.extras[extra_at(extra)] = !m.loop_song.extras[extra_at(extra)]
+        .Changes => m.loop_song.changes = !m.loop_song.changes
         .Here { on } => m.loop_song.here = on
+        .Hear => if m.loop_song.trial.is_some() { quiet_song(mut m) } else { hear_song(mut m, 0) }
+        .HearFrom { part } => hear_song(mut m, part)
         .Scroll { by } => {
             let last = std.u64.saturating_sub(m.loop_song.tracks.len(), loop_rows(m))
             m.loop_song.top = std.num.clamp(m.loop_song.top.to_i64() + by, 0, last.to_i64()).to_u64()
         }
-        .Make => start_song(mut m)
+        .Make => { quiet_song(mut m); start_song(mut m) }
         .Open | .OpenRow | .Ignore => ()
     }
+    if msg is .Plan { .. } | .Square { .. } | .Role { .. } | .Extra { .. } | .Changes | .Here { .. } { retry_song(mut m) }
 }
 
 // What to do first, or "" with the source and its tracks set.
@@ -179,7 +193,7 @@ priv fn take_loop(mut m: Model, source: LoopSource, long: u32, sign: session.Sig
         tracks.push(know_track(m, t, clips))
     }
     let old = m.loop_song.sounds.clone()
-    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, here: m.loop_song.here }
+    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, changes: m.loop_song.changes, here: m.loop_song.here }
     forget_song_sounds(mut m, old)
     ""
 }
@@ -245,6 +259,7 @@ priv fn bar_from(m: Model, beat: f64) -> f64 { m.bars().beat_of(std.f64.ceil(m.b
 
 /// Where the song will begin.
 priv fn song_place(m: Model) -> f64 {
+    if m.loop_song.trial is .Some(at) { return at }
     if m.loop_song.here { return bar_from(m, m.marker) }
     let at = bar_from(m, m.song.project().length())
     // The parts that are named already keep their names.
@@ -258,6 +273,8 @@ priv fn song_blocked(m: Model) -> str {
     let to = at + song_beats(m.loop_song)
     if to > session.MAX_BEATS { return "There is no room for it at the end of the timeline." }
     if !m.loop_song.tracks.view_of().any({ t => t.plays.view_of().any({ on => on }) }) { return "Click a square to let a track play." }
+    // What lies there is the song itself.
+    if m.loop_song.trial.is_some() { return "" }
     let p = m.song.project()
     if p.clips.view_of().any({ c => c.start < to - 0.001 && c.end(p.bpm) > at + 0.001 }) || p.markers.view_of().any({ x => x.beat >= at - 0.001 && x.beat < to - 0.001 }) {
         return "Something is there already. Choose “Behind the song” or move the start marker."
@@ -311,7 +328,7 @@ priv fn forget_song_sounds(mut m: Model, old: [(LoopExtra, u32)]) { for (_, samp
 
 priv fn make_song(mut m: Model, silent: bool) {
     let at = song_place(m)
-    let from_bar = std.f64.round(m.bars().bars(at)).to_u64() + 1
+    let from_bar = m.bars().number(std.f64.round(m.bars().bars(at)).to_u64())
     let bars = song_bars(m.loop_song)
     m.song.begin()
     let done = song_blocked(m).is_empty() && write_song(mut m, at)
@@ -323,7 +340,7 @@ priv fn make_song(mut m: Model, silent: bool) {
         return
     }
     m.song.commit()
-    m.loop_song.sounds.clear()
+    for (_, sample) in std.mem.replace(mut m.loop_song.sounds, []) { if sample != 0 { m.song.note_made(sample) } }
     m.menu = .None
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }
@@ -357,7 +374,8 @@ priv fn write_song(mut m: Model, at: f64) -> bool {
     let starts = part_starts(m.loop_song, at)
     for i in 0..starts.len() { if m.song.add_marker(starts[i], m.loop_song.parts[i].name).is_none() { return false } }
     if m.loop_song.extras[extra_at(.Fills)] { write_fills(mut m, starts) }
-    if m.loop_song.extras[extra_at(.Filter)] { write_filters(mut m, starts) }
+    write_turn_fills(mut m, at)
+    write_filters(mut m, starts, at)
     write_sounds(mut m, starts, at, end)
 }
 
@@ -373,7 +391,9 @@ priv fn song_spans(x: LoopSong, at: f64) -> Vec<session.LoopSpan> {
     let starts = part_starts(x, at)
     let places = patterns.loop_places([p.bars for p in x.parts], x.long)
     let out: Vec<session.LoopSpan> = []
-    for t in x.tracks {
+    let turns = song_turns(x)
+    for n in 0..x.tracks.len() {
+        let t: view LoopTrack = x.tracks[n]
         let next: Option<u32> = .None
         for i in 0..x.parts.len() {
             if !t.plays[i] { next = .None; continue }
@@ -383,47 +403,73 @@ priv fn song_spans(x: LoopSong, at: f64) -> Vec<session.LoopSpan> {
                 out[k].to = to
             } else { out.push(session.LoopSpan { track: t.id, at: starts[i], to, into: places[i].to_f64() * x.bar }) }
             next = .Some((places[i] + x.parts[i].bars) % x.long)
+            // It pauses for a bar where it is left out, and then goes on as if it had played.
+            for turn in turns {
+                if turn.part != i || turn.kind != (TurnKind.LeaveOut { track: n }) { continue }
+                let back = at + turn.bar.to_f64() * x.bar
+                let k = out.len() - 1
+                out[k].to = back - x.bar
+                let done = std.f64.round((back - starts[i]) / x.bar).to_u32()
+                if back < to - 0.001 { out.push(session.LoopSpan { track: t.id, at: back, to, into: ((places[i] + done) % x.long).to_f64() * x.bar }) }
+            }
         }
     }
     out
 }
 
-// The last beats of each part but the last: a roll on the snare, or the first hit of the bar again and again where the drums are audio.
-priv fn write_fills(mut m: Model, starts: [f64]) {
+// Fills lead from each part to the next.
+priv fn write_fills(mut m: Model, starts: [f64]) { for i in 1..starts.len() { write_fill(mut m, starts[i], i - 1, .None) } }
+
+// The small changes inside the parts that are fills, each another one.
+priv fn write_turn_fills(mut m: Model, at: f64) {
+    let all = turn_fills(m.loop_song, at)
+    for i in 0..all.len() { write_fill(mut m, all[i].0, all[i].1, .Some(i.to_u32() % 6)) }
+}
+
+// The last beats before `end`, inside a part: a roll on the snare, or the first hit of the bar again and again where the drums are
+// audio. With an idea of the drummer a whole kit plays that.
+priv fn write_fill(mut m: Model, end: f64, part: u64, idea: Option<u32>) {
     let bar = m.loop_song.bar
     let beats = if bar >= 4.0 { 2.0 } else { 1.0 }
     let drums = [LoopTrack { plays: t.plays.clone(), ..t } for t in m.loop_song.tracks if t.role == .Drums]
     let snares = drums.view_of().any({ t => t.drum is .Some((_, snare)) && snare })
-    for i in 1..starts.len() {
-        let from = starts[i] - beats
-        let audio: Vec<u32> = []
-        for t in drums {
-            if !t.plays[i - 1] { continue }
-            let .Some((pitch, snare)) = t.drum else { audio.push(t.id); continue }
-            // Where the drums have tracks of their own, only the snare rolls.
-            if snares && !snare { continue }
-            let list = [notes.Note { start, length: 0.2, pitch, velocity } for (start, velocity) in patterns.fill_hits(beats)]
-            if t.kick { for k in 0..beats.to_u64() { list.push(notes.Note { start: k.to_f64(), length: 0.2, pitch: 36, velocity: 0.9 }) } }
-            list.sort_by { a, b => a.start.cmp(b.start) }
-            m.song.add_note_clip(t.id, "Fill", from, beats, list)
-        }
-        if audio.is_empty() { continue }
-        let .Some(hit) = m.song.copy_range(audio, starts[i] - bar, starts[i] - bar + 0.5) else { continue }
-        let (ids, _) = m.song.paste(hit, .Some(audio[0]), from)
-        for id in ids { m.song.set_fade_out(id, 0.005) }
-        let .Some(again) = m.song.copy_range(audio, from, from + 0.5) else { continue }
-        for k in 1..(beats * 2.0).to_u64() { m.song.paste(again, .Some(audio[0]), from + 0.5 * k.to_f64()) }
+    let from = end - beats
+    let audio: Vec<u32> = []
+    for t in drums {
+        if !t.plays[part] { continue }
+        let .Some((pitch, snare)) = t.drum else { audio.push(t.id); continue }
+        // Where the drums have tracks of their own, only the snare rolls.
+        if snares && !snare { continue }
+        if idea is .Some(k) && write_kit_fill(mut m, t, end, k) { continue }
+        let list = [notes.Note { start, length: 0.2, pitch, velocity } for (start, velocity) in patterns.fill_hits(beats)]
+        if t.kick { for k in 0..beats.to_u64() { list.push(notes.Note { start: k.to_f64(), length: 0.2, pitch: 36, velocity: 0.9 }) } }
+        list.sort_by { a, b => a.start.cmp(b.start) }
+        m.song.add_note_clip(t.id, "Fill", from, beats, list)
     }
+    if audio.is_empty() { return }
+    let .Some(hit) = m.song.copy_range(audio, end - bar, end - bar + 0.5) else { return }
+    let (ids, _) = m.song.paste(hit, .Some(audio[0]), from)
+    for id in ids { m.song.set_fade_out(id, 0.005) }
+    let .Some(again) = m.song.copy_range(audio, from, from + 0.5) else { return }
+    for k in 1..(beats * 2.0).to_u64() { m.song.paste(again, .Some(audio[0]), from + 0.5 * k.to_f64()) }
 }
 
-// A high cut on the tracks with harmony or melody that opens through each part that leads up to the next one. It is off elsewhere.
-priv fn write_filters(mut m: Model, starts: [f64]) {
-    let builds = [i for i in 0..m.loop_song.parts.len() if m.loop_song.parts[i].build]
+// A high cut on the tracks with harmony or melody that opens through each part that leads up to the next one, and more mildly through the four
+// bars before a small change. It is off elsewhere.
+priv fn write_filters(mut m: Model, starts: [f64], at: f64) {
+    // Where it opens: the part, the beats from and to, and where it begins in Hz.
+    let builds: Vec<(u64, f64, f64, f64)> = []
+    let bar = m.loop_song.bar
+    let turns = song_turns(m.loop_song)
+    for i in 0..m.loop_song.parts.len() {
+        if m.loop_song.parts[i].build && m.loop_song.extras[extra_at(.Filter)] { builds.push((i, starts[i], starts[i] + m.loop_song.parts[i].bars.to_f64() * bar, FILTER_LOW)) }
+        for t in turns { if t.part == i && t.kind is .Filter { builds.push((i, at + (t.bar - 4).to_f64() * bar, at + t.bar.to_f64() * bar, TURN_LOW)) } }
+    }
     let band = 3 * catalog.BAND_PARAMS
-    let tuned = m.loop_song.tracks.view_of().any({ t => t.role is .Chords | .Lead | .Other && builds.view_of().any({ i => t.plays[i] }) })
+    let tuned = m.loop_song.tracks.view_of().any({ t => is_tuned(t.role) && builds.view_of().any({ b => t.plays[b.0] }) })
     for k in 0..m.loop_song.tracks.len() {
-        if tuned && !(m.loop_song.tracks[k].role is .Chords | .Lead | .Other) { continue }
-        let mine = [i for i in builds if m.loop_song.tracks[k].plays[i]]
+        if tuned && !is_tuned(m.loop_song.tracks[k].role) { continue }
+        let mine = [b for b in builds if m.loop_song.tracks[k].plays[b.0]]
         if mine.is_empty() { continue }
         let id = m.loop_song.tracks[k].id
         let count = if m.song.track(id) is .Some(t) { t.effects.len() } else { continue }
@@ -433,13 +479,12 @@ priv fn write_filters(mut m: Model, starts: [f64]) {
         m.song.set_device_param(device, (band + catalog.BAND_FREQ).to_u32(), FILTER_HIGH)
         m.song.set_device_param(device, (band + catalog.BAND_ON).to_u32(), 0.0)
         let (on, freq): (Vec<session.Point>, Vec<session.Point>) = ([], [])
-        for i in mine {
-            let long = m.loop_song.parts[i].bars.to_f64() * m.loop_song.bar
-            for (beat, value) in [(starts[i], 0.0f64), (starts[i], 1.0), (starts[i] + long, 1.0), (starts[i] + long, 0.0)] { on.push(session.Point { beat, value }) }
+        for (_, from, to, low) in mine {
+            for (beat, value) in [(from, 0.0f64), (from, 1.0), (to, 1.0), (to, 0.0)] { on.push(session.Point { beat, value }) }
             // Steps of the same ratio sound even.
             for n in 0..9u64 {
                 let part = n.to_f64() / 8.0
-                freq.push(session.Point { beat: starts[i] + long * part, value: FILTER_LOW * std.f64.pow(FILTER_HIGH / FILTER_LOW, part) })
+                freq.push(session.Point { beat: from + (to - from) * part, value: low * std.f64.pow(FILTER_HIGH / low, part) })
             }
         }
         m.song.set_lane_points(session.Control { track: id, target: device, param: (band + catalog.BAND_ON).to_u32() }, on)
@@ -502,17 +547,19 @@ priv fn loop_song_panel(mut v: ui.View<Msg>, m: Model) {
             v.decorative()
             v.col("song", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
                 whole_line(mut v, "title", "Make a song from ${x.long} bars", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                sketch_row(mut v, x, why.is_empty() && !making)
                 v.row("plans", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                    for i in 0..patterns.SONG_PLAN_COUNT {
+                    for i in 0..patterns.FIRST_SKETCH {
                         let name = if patterns.song_plan(i) is .Some(p) { p.name } else { "" }
                         loop_choice(mut v, name, 112.0, x.plan == i, .Plan { index: i })
                     }
                 }
-                whole_line(mut v, "how", "Click a square to let a track play in a part, or to silence it. Click what a track does to correct it.", 11.0, 0, DIM_TEXT)
+                whole_line(mut v, "how", "Click a square to let a track play in a part, or to silence it. Click a part's name to hear it, and what a track does to correct it.", 11.0, 0, DIM_TEXT)
                 draw_song_picture(mut v, m, w - 32.0, rows)
                 v.row("extras", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                     line(mut v, "between", "Between the parts", 11.0, 0, TEXT)
                     for (extra, name) in EXTRAS { loop_choice(mut v, name, 92.0, x.extras[extra_at(extra)], .Extra { extra }) }
+                    loop_choice(mut v, "Changes every 8 bars", 136.0, x.changes, .Changes)
                     v.space()
                     if rows < x.tracks.len() {
                         button(mut v, "up", "Tracks above", if x.top == 0 { .Off } else { .Plain }, 90.0, 24.0, false, Msg.LoopSong { msg: .Scroll { by: -(rows.to_i64()) } })
@@ -527,7 +574,7 @@ priv fn loop_song_panel(mut v: ui.View<Msg>, m: Model) {
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                     let bars = song_bars(x)
-                    let first = std.f64.round(m.bars().bars(at)).to_u64() + 1
+                    let first = m.bars().number(std.f64.round(m.bars().bars(at)).to_u64())
                     let time = clock_text(song_beats(x) * 60.0 / x.bpm, 0)
                     let text = if making { "Making the riser and the crash…" } else if why.is_empty() { "$bars bars, $time, from bar $first. Nothing in the song is replaced." } else { why.clone() }
                     line(mut v, "text", text, 11.0, 0, if why.is_empty() { TEXT } else { DIM_TEXT })
@@ -559,6 +606,13 @@ priv fn draw_song_picture(mut v: ui.View<Msg>, m: Model, w: f64, rows: u64) {
             let wide = edges[i + 1] - edges[i] - 5.0
             write(mut v, x.parts[i].name, edges[i] + 5.0, 1.0, wide, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             write(mut v, if x.parts[i].bars == 1 { "1 bar" } else { "${x.parts[i].bars} bars" }, edges[i] + 5.0, 16.0, wide, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+        }
+        for i in 0..x.parts.len() {
+            placed_at(mut v, "from", i, edges[i] + 1.0, 0.0) { mut v =>
+                v.stack("box", ui.Box { w: px(edges[i + 1] - edges[i] - 1.0), h: px(32.0) }) { mut v =>
+                    v.button_box("press", "Listen from part ${i + 1}, ${x.parts[i].name}", .Fill, .Fill, invisible(mut v), Msg.LoopSong { msg: .HearFrom { part: i } })
+                }
+            }
         }
         for r in 0..rows {
             let k = std.num.min(x.top, x.tracks.len() - rows) + r

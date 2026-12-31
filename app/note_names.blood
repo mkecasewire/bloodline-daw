@@ -1,0 +1,169 @@
+/// How the notes are called, as the person has learned it. All names that the app shows or reads go through here. The song
+/// and the files that are written always have the usual names: C to B with sharps and flats, and middle C as C4.
+namespace app;
+
+/// The three ways: C D E, the same with H and B as in Germany, and do re mi.
+@derive(Copy, Eq)
+pub enum NoteWay { Letters, German, Syllables }
+
+/// The choice of a person. `middle` is the octave number of middle C: 3, 4 or 5.
+@derive(Copy, Eq)
+pub struct NoteNames { pub way: NoteWay = .Letters, pub middle: i32 = 4 }
+
+/// The ways in the order of the numbers that the host keeps.
+pub const NOTE_WAYS: [NoteWay; 3] = [.Letters, .German, .Syllables]
+
+priv const GERMAN_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "B", "H"]
+priv const SYLLABLE_NAMES: [str; 12] = ["do", "do#", "re", "re#", "mi", "fa", "fa#", "sol", "sol#", "la", "la#", "si"]
+priv const SYLLABLES: [(str, str); 8] = [("do", "C"), ("ré", "D"), ("re", "D"), ("mi", "E"), ("fa", "F"), ("sol", "G"), ("la", "A"), ("si", "B")]
+
+/// A pitch class, C = 0, with a sharp where it needs one.
+pub fn NoteNames.tone(x: NoteNames, class: i32) -> str {
+    let i = (((class % 12) + 12) % 12).to_u64()
+    match x.way { .Letters => PITCH_NAMES[i].clone(), .German => GERMAN_NAMES[i].clone(), .Syllables => SYLLABLE_NAMES[i].clone() }
+}
+
+/// A key of the keyboard with its octave.
+pub fn NoteNames.pitch(x: NoteNames, pitch: i32) -> str { "${x.tone(pitch)}${(pitch + 120) / 12 - 15 + x.middle}" }
+
+/// A key of the song, such as "D minor".
+pub fn NoteNames.key(x: NoteNames, k: session.SongKey) -> str { "${x.tone(k.tonic.to_i32())} ${ROLL_SCALES[k.scale.to_u64()].0}" }
+
+/// The usual name of a note or a chord, such as "Bbm7/D", as it is shown. A text that begins with no note stays as it is.
+pub fn NoteNames.shown(x: NoteNames, usual: str) -> str {
+    if x.way is .Letters { return usual.clone() }
+    let parts = usual.split("/")
+    std.text.join([x.shown_part(p) for p in parts], "/")
+}
+
+priv fn NoteNames.shown_part(x: NoteNames, text: str) -> str {
+    if text.is_empty() { return "" }
+    let letter = text[0..1]
+    let rest = text[1..]
+    if x.way is .German {
+        if letter != "B" { return text.clone() }
+        return if rest.starts_with("b") { "B${rest[1..]}" } else { "H$rest" }
+    }
+    for (syllable, usual) in SYLLABLES { if usual == letter && syllable != "ré" { return "$syllable$rest" } }
+    text.clone()
+}
+
+/// The usual name for what a person typed. The usual names are understood too, but B is what the chosen way calls so.
+pub fn NoteNames.usual(x: NoteNames, typed: str) -> str {
+    let parts = typed.trim().split("/")
+    std.text.join([x.usual_part(p) for p in parts], "/")
+}
+
+priv fn NoteNames.usual_part(x: NoteNames, text: str) -> str {
+    let small = std.text.lower(text)
+    if x.way is .Syllables {
+        // In Fadd9 the note is F: nothing that begins with "dd" follows a note.
+        for (syllable, usual) in SYLLABLES { if small.starts_with(syllable) && !small.starts_with("fadd") { return "$usual${text[syllable.len()..]}" } }
+    }
+    if x.way is .German && small.starts_with("h") { return "B${text[1..]}" }
+    // Bb is what others write for the German B.
+    if x.way is .German && small.starts_with("b") && !text[1..].starts_with("b") { return "Bb${text[1..]}" }
+    text.clone()
+}
+
+/// A chord of the song, whose black keys have sharps. The German B is one of them.
+pub fn NoteNames.chord(x: NoteNames, c: session.SongChord) -> str { x.shown(if x.way is .German { c.text().replace("A#", "Bb") } else { c.text() }) }
+
+/// Reads a chord as it is shown.
+pub fn NoteNames.parse_chord(x: NoteNames, text: str) -> Option<session.SongChord> { session.parse_chord(x.usual(text)) }
+
+/// The name of an undo step, whose chords have their usual names, as it is shown.
+pub fn NoteNames.step(x: NoteNames, usual: str) -> str {
+    for did in ["Add chord ", "Move chord ", "Delete chord ", "Change chord "] {
+        if !usual.starts_with(did) { continue }
+        let rest = usual[did.len()..].clone()
+        let chords = rest.split(" to ")
+        return "$did${std.text.join([if session.parse_chord(c) is .Some(found) { x.chord(found) } else { c.clone() } for c in chords], " to ")}"
+    }
+    usual.clone()
+}
+
+/// A text with the chords in brackets, such as "[Am]Paper boats", as they are shown. A line that is all in brackets names a part.
+pub fn NoteNames.shown_line(x: NoteNames, usual: str) -> str { renamed_line(usual, { name => if is_chord_name(name) { x.shown(name) } else { name.clone() } }) }
+
+/// The same text as a person typed it, with the usual names of its chords.
+pub fn NoteNames.usual_line(x: NoteNames, typed: str) -> str {
+    if x.way is .Letters { return typed.clone() }
+    renamed_line(typed, { name => if is_chord_name(x.usual(name)) { x.usual(name) } else { name.clone() } })
+}
+
+priv fn renamed_line(text: str, called: |str| -> str) -> str {
+    if !text.contains("[") || sheet_part_name(text).is_some() { return text.clone() }
+    let parts = text.split("[")
+    let out = std.text.Builder.new()
+    out.push_str(parts[0])
+    for part in parts[1..parts.len()] {
+        out.push_str("[")
+        let halves = part.split("]")
+        if halves.len() > 1 { out.push_str(called(halves[0])); out.push_str(part[halves[0].len()..]) } else { out.push_str(part) }
+    }
+    out.to_str()
+}
+
+/// The pitch a name such as F#3 or Bb2 stands for.
+pub fn NoteNames.parse_pitch(x: NoteNames, text: str) -> Option<i32> {
+    let plain = std.text.lower(x.usual(text))
+    if plain.len() < 2 { return .None }
+    let step: i32 = match plain.byte(0) { 99 => 0, 100 => 2, 101 => 4, 102 => 5, 103 => 7, 97 => 9, 98 => 11, _ => return .None }
+    let mark = plain.byte(1)
+    let at: u64 = 1
+    // # or b
+    if mark == 35 { step += 1; at = 2 } else if mark == 98 { step -= 1; at = 2 }
+    let octave = try { std.num.parse_i64(plain[at..plain.len()])? } catch { std.Malformed | std.Overflow => return .None }
+    if octave < -2 || octave > 10 { return .None }
+    let pitch = (octave.to_i32() + 5 - x.middle) * 12 + step
+    if pitch >= 0 && pitch < PITCHES { .Some(pitch) } else { .None }
+}
+
+/// A text in which the usual names of keys, such as E1, become those that are shown. A letter without an octave is only a note
+/// after the word "note": others are names of tones, waves and vowels.
+pub fn NoteNames.in_text(x: NoteNames, text: str) -> str {
+    let out: Vec<str> = []
+    let usual = NoteNames {}
+    let last = ""
+    for word in text.split(" ") {
+        let end = word.len()
+        while end > 0 && (word.byte(end - 1) == 46 || word.byte(end - 1) == 44) { end -= 1 }
+        let name = word[0..end].clone()
+        let letter = end > 0 && word.byte(0) >= 65 && word.byte(0) <= 71
+        let shown = if letter && end == 1 && last == "note" { x.shown(name) }
+            else if letter && usual.parse_pitch(name) is .Some(p) { x.pitch(p) } else { name }
+        out.push("$shown${word[end..]}")
+        last = word.clone()
+    }
+    std.text.join(out, " ")
+}
+
+/// The number that the host keeps: three middle Cs for each way.
+pub fn NoteNames.code(x: NoteNames) -> u32 {
+    let way: u32 = match x.way { .Letters => 0, .German => 1, .Syllables => 2 }
+    way * 3 + (x.middle - 3).to_u32()
+}
+
+/// The choice with a number, `.None` if there is no such one.
+pub fn note_names_of(code: u32) -> Option<NoteNames> {
+    if code >= 9 { return .None }
+    .Some(NoteNames { way: NOTE_WAYS[(code / 3).to_u64()], middle: (code % 3).to_i32() + 3 })
+}
+
+/// Chooses how notes are called. False for a number that means nothing.
+pub fn Model.set_note_names(mut m: Model, code: u32) -> bool {
+    let .Some(names) = note_names_of(code) else { return false }
+    m.prefs.notes = names
+    m.stale = true
+    true
+}
+
+/// The names of notes and chords for a person.
+pub fn Model.tone(m: Model, class: i32) -> str { m.prefs.notes.tone(class) }
+/// A key of the keyboard with its octave.
+pub fn Model.pitch_text(m: Model, pitch: i32) -> str { m.prefs.notes.pitch(pitch) }
+/// A key of the song in words.
+pub fn Model.key_words(m: Model, k: session.SongKey) -> str { m.prefs.notes.key(k) }
+/// A chord of the song.
+pub fn Model.chord_text(m: Model, c: session.SongChord) -> str { m.prefs.notes.chord(c) }

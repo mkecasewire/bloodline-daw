@@ -55,16 +55,9 @@ pub fn GripShape.pitches(g: GripShape, strings: [i32], capo: u32) -> Vec<i32> {
 /// The grips for a chord, the easiest first, at most `most`. `tones` has its notes as bits, C = 1. `bass` is the lowest
 /// note that sounds; a ukulele has none.
 pub fn find_grip_shapes(strings: [i32], root: u32, tones: u32, bass: Option<u32>, capo: u32, most: u64) -> Vec<GripShape> {
-    let out: Vec<GripShape> = []
-    if strings.len == 0 || strings.len > 6 || root > 11 || capo > MAX_CAPO || strings.any({ p => p < 0 || p > 100 }) { return out }
-    let open = [p + capo.to_i32() for p in strings]
-    let all = tones & 0xfff | if bass is .Some(b) { 1u32 << (b % 12) } else { 0 }
-    // Longer chords go without their fifth. The longest leave their root to somebody else unless it is the bass.
-    let count = tones_in(all)
-    let fifth = 1u32 << ((root + 7) % 12)
-    let need = if count > 3 { all & ~fifth } else { all }
-    if count > 4 { need = need & ~(1u32 << root) }
-    for place in 1..=LAST_PLACE { hold_string(mut out, GripShape { strings: strings.len }, 0, place, open, all, need, bass) }
+    let found = FoundGrips { lists: true }
+    search_grips(mut found, strings, root, tones, bass, capo)
+    let out = found.all
     out.sort_by { a, b => a.cost.cmp(b.cost) }
     // One that only leaves out the last string of an easier one is no other choice.
     let kept: Vec<GripShape> = []
@@ -73,6 +66,43 @@ pub fn find_grip_shapes(strings: [i32], root: u32, tones: u32, bass: Option<u32>
         if g.frets[g.strings - 1] >= 0 || !kept.view_of().any({ x => same_but_last(x, g) }) { kept.push(g) }
     }
     kept
+}
+
+/// The easiest of those grips, `.None` without any. It allocates nothing, so an instrument can ask while it plays.
+pub fn easiest_grip(strings: [i32], root: u32, tones: u32, bass: Option<u32>, capo: u32) -> Option<GripShape> {
+    let found = FoundGrips {}
+    search_grips(mut found, strings, root, tones, bass, capo)
+    found.best
+}
+
+// What a search keeps: every grip, or only the easiest.
+priv struct FoundGrips {
+    lists: bool = false
+    all: Vec<GripShape> = []
+    best: Option<GripShape> = .None
+}
+
+priv fn FoundGrips.keep(mut f: FoundGrips, g: GripShape) {
+    if f.lists { f.all.push(g); return }
+    if f.best is .Some(b) { if g.cost >= b.cost { return } }
+    f.best = .Some(g)
+}
+
+priv fn search_grips(mut out: FoundGrips, strings: [i32], root: u32, tones: u32, bass: Option<u32>, capo: u32) {
+    if strings.len == 0 || strings.len > 6 || root > 11 || capo > MAX_CAPO || strings.any({ p => p < 0 || p > 100 }) { return }
+    let open = [0i32; 6]
+    for i in 0..strings.len { open[i] = strings[i] + capo.to_i32() }
+    let all = tones & 0xfff | if bass is .Some(b) { 1u32 << (b % 12) } else { 0 }
+    // Longer chords go without their fifth. The longest leave their root to somebody else unless it is the bass.
+    let count = tones_in(all)
+    let fifth = 1u32 << ((root + 7) % 12)
+    let need = if count > 3 { all & ~fifth } else { all }
+    if count > 4 { need = need & ~(1u32 << root) }
+    for place in 1..=LAST_PLACE {
+        // From here on even one finger is harder than the easiest so far.
+        if out.best is .Some(b) { if b.cost <= 1.0 + (place - 1).to_f64() * PLACE_COST { return } }
+        hold_string(mut out, GripShape { strings: strings.len }, 0, place, open[0..strings.len], all, need, bass)
+    }
 }
 
 priv fn same_but_last(a: GripShape, b: GripShape) -> bool {
@@ -87,10 +117,13 @@ priv fn tones_in(bits: u32) -> i32 {
 }
 
 // Tries everything that string `at` can do while the first finger is on fret `place`.
-priv fn hold_string(mut out: Vec<GripShape>, g: GripShape, at: u64, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
+priv fn hold_string(mut out: FoundGrips, g: GripShape, at: u64, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
     if at == g.strings { judge_grip(mut out, g, place, open, all, need, bass); return }
     let began = false
-    for i in 0..at { if g.frets[i] >= 0 { began = true } }
+    let heard = 0u32
+    for i in 0..at { if g.frets[i] >= 0 { began = true; heard |= 1u32 << ((open[i] + g.frets[i]) % 12).to_u32() } }
+    // Each string has room for one more note.
+    if tones_in(need & ~heard) > (g.strings - at).to_i32() { return }
     // Strings are left out only at the sides, where the hand can miss them, and never on a ukulele.
     if bass.is_some() && (!began && at < 2 || began && at + 1 == g.strings) { hold_string(mut out, g, at + 1, place, open, all, need, bass) }
     for fret in 0..=place + 3 {
@@ -104,7 +137,7 @@ priv fn hold_string(mut out: Vec<GripShape>, g: GripShape, at: u64, place: i32, 
 }
 
 // Keeps a grip that has the notes it needs and can be held with four fingers.
-priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
+priv fn judge_grip(mut out: FoundGrips, g: GripShape, place: i32, open: [i32], all: u32, need: u32, bass: Option<u32>) {
     let heard = 0u32
     let lowest = std.i32.MAX
     let (low_mutes, high_mutes, opens, pressed, on_low, top) = (0.0f64, 0.0f64, 0i32, 0i32, 0i32, 0i32)
@@ -138,5 +171,5 @@ priv fn judge_grip(mut out: Vec<GripShape>, g: GripShape, place: i32, open: [i32
         // On a long neck, open strings beside a hand further up sound odd.
         if opens > 0 && top > 3 && g.strings > 4 { cost += 2.0 }
     }
-    out.push(GripShape { barre, low: if pressed > 0 { place } else { 0 }, cost, ..g })
+    out.keep(GripShape { barre, low: if pressed > 0 { place } else { 0 }, cost, ..g })
 }

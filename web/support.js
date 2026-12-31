@@ -1,16 +1,23 @@
 // Finds the hits of recorded drums for "Support with a sound…" and compares the start of a sound with them: `createSupport`
 // on the page, and its worker, which keeps the clips for as long as the panel is open.
 import { alloc, instantiate, lend, pull } from './wasm.js'
+import { fetchPart } from './late.js'
 
 // What sounds just before a clip tells its first hit from the rest of an earlier one, and a hit at its end needs its decay.
 const BEFORE_S = 0.05
 const AFTER_S = 0.1
 
+// A sound may move this many steps each way to fit under a hit: 2 ms.
+const STEPS = 16
+const STEP_S = 0.000125
+const PLACES = 2 * STEPS + 1
+// Compared in one call, which leaves room for the longest clips.
+const HITS_AT_ONCE = 500
+
 const NONE = new Float32Array(0)
 
 // Calls an export that returns how many numbers it has and writes them if they fit.
-function numbers(x, call) {
-  let room = 4096
+function numbers(x, call, room = 4096) {
   for (;;) {
     const ptr = alloc(x, room * 8)
     const need = call(ptr, room) >>> 0
@@ -35,17 +42,43 @@ export function clipHits(x, { rate, channels: [left, right = NONE], lead, dur })
   return Float64Array.from(rows)
 }
 
-/** Where a sound begins and its peak, then two numbers for each hit of all clips; see `support_fit`. None if it is silent. */
+// Of all places of the sound around a hit, the one where it adds most as it is, and the one where it adds most upside down.
+// `inside` keeps it from starting before the clip.
+function bestPlaces(pairs, inside) {
+  const up = [0, -Infinity]
+  const down = [0, -Infinity]
+  // From the middle outwards, so that the nearest of equally good ones stays.
+  for (let k = 0; k < PLACES; k++) {
+    const step = k % 2 ? (k + 1) / 2 : -k / 2
+    const by = step * STEP_S
+    if (inside + by < 0) continue
+    const both = pairs[2 * (step + STEPS)]
+    if (both > up[1]) up.splice(0, 2, by, both)
+    if (-both > down[1]) down.splice(0, 2, by, -both)
+  }
+  return [...up, ...down, pairs[2 * STEPS + 1]]
+}
+
+/**
+ * Where a sound begins and its peak, then five numbers for each hit of all clips: by how many seconds to move the sound so that
+ * it adds most to the hit, how much that is, both again for the sound upside down, and the most that it could be. None if silent.
+ */
 export function fitSound(x, clips, { rate, channels: [left, right = NONE] }) {
   const words = []
   for (const { rate: own, channels: [l, r = NONE], lead, rows } of clips) {
-    const times = Float64Array.from({ length: rows.length / 3 }, (_, i) => rows[3 * i] + lead)
+    const count = rows.length / 3
     // A clip without hits says nothing new, but the first one also gives the start and the peak.
-    if (!l.length || (!times.length && words.length)) continue
-    const found = lend(x, [l, r, times, left, right], (a, an, b, bn, t, tn, c, cn, d, dn) =>
-      numbers(x, (ptr, room) => x.support_fit(own, a, an, b, bn, t, tn, rate, c, cn, d, dn, ptr, room)))
-    if (!found.length) return found
-    for (const word of words.length ? found.subarray(2) : found) words.push(word)
+    if (!l.length || (!count && words.length)) continue
+    for (let first = 0; first === 0 || first < count; first += HITS_AT_ONCE) {
+      const hits = Math.min(HITS_AT_ONCE, count - first)
+      const times = Float64Array.from({ length: hits * PLACES }, (_, i) =>
+        rows[3 * (first + Math.floor(i / PLACES))] + lead + (i % PLACES - STEPS) * STEP_S)
+      const found = lend(x, [l, r, times, left, right], (a, an, b, bn, t, tn, c, cn, d, dn) =>
+        numbers(x, (ptr, room) => x.support_fit(own, a, an, b, bn, t, tn, rate, c, cn, d, dn, ptr, room), 2 + 2 * times.length))
+      if (!found.length) return found
+      if (!words.length) words.push(found[0], found[1])
+      for (let i = 0; i < hits; i++) words.push(...bestPlaces(found.subarray(2 + 2 * PLACES * i, 2 + 2 * PLACES * (i + 1)), rows[3 * (first + i)]))
+    }
   }
   return Float64Array.from(words)
 }
@@ -121,7 +154,7 @@ export function createSupport({ ui, read, report, start = () => new Worker(new U
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && location.href === import.meta.url) {
-  const module = fetch(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
+  const module = fetchPart(new URL('./listen.wasm', import.meta.url)).then(async (response) => {
     if (!response.ok) throw Error(`listen.wasm could not be loaded (${response.status})`)
     return instantiate(await WebAssembly.compile(await response.arrayBuffer()))
   })

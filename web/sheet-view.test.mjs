@@ -36,6 +36,12 @@ test('200 bars fit the paper with distinct note columns and complete systems', (
   console.log(`200 bars, two parts, ${pages.length} pages in ${Math.round(performance.now() - start)} ms`)
 })
 
+test('the bars of a sheet have the numbers of the song', () => {
+  const numbers = (song) => [...sheetPages(song).join('').matchAll(/y="-37"[^>]*>(-?\d+)</g)].map((m) => Number(m[1]))
+  assert.deepEqual(numbers(example(3)), [1, 2, 3])
+  assert.deepEqual(numbers({ ...example(3), first: -1 }), [-1, 0, 1])
+})
+
 test('Letter and a single part reflow without the other staff', () => {
   const pages = sheetPages(example(10), 'Letter', 1)
   assert.match(pages[0], /viewBox="0 0 840 1087"/)

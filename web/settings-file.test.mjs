@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { createAppearance } from './appearance.js'
 import { header, padded } from './backup.js'
 import { createControls } from './controls.js'
-import { openLanguage } from './i18n.js'
+import { LANGUAGES, openLanguage } from './i18n.js'
+import { setNoteNames } from './note-names.js'
 import { openSettings } from './settings.js'
 import { bringSettings, collectSettings, compare, lostKeys, readSettings, writeSettings } from './settings-file.js'
 import { instantiate, lend, pull } from './wasm.js'
@@ -27,6 +28,7 @@ async function computer(t, kept = {}, lists = {}) {
   const host = {
     x, handle, settings, storage, controls, appearance, listenForKeys() {},
     useLanguage: (code) => language.set(code),
+    useNotes: (code) => setNoteNames(settings, code),
     usePluginTags: (tags) => lend(x, [new TextEncoder().encode(JSON.stringify(tags))], (ptr, n) => x.app_use_plugin_tags(handle, ptr, n)),
     useFingers: (mode) => settings.set('midiFingers', mode),
   }
@@ -36,7 +38,7 @@ async function computer(t, kept = {}, lists = {}) {
 
 const mine = {
   shortcuts: 'Split clips\tCtrl+Shift+Y\n!set live\n!playing',
-  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', size: 120, motion: 'less', language: 6,
+  theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', trackColours: 'apart', size: 120, motion: 'less', language: 6, notes: 3,
   notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, panelKeys: false, ruler: 1,
   sounds: JSON.stringify({ stars: [5, 1e15 + 7], used: [3, 1e15 + 7] }),
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },
@@ -97,7 +99,8 @@ test('settings are saved, emptied and brought in the same', async (t) => {
   const rows = compare(found.parts, fresh.all())
   assert.deepEqual(rows.map(({ id }) => id), ['keys', 'look', 'work', 'favourites', 'record', 'controllers', 'grooves', 'keyNames'])
   assert.ok(rows.every(({ ticked, equal }) => ticked && !equal))
-  assert.deepEqual(rows.filter(({ replaces }) => replaces).map(({ id }) => id), ['look'])
+  assert.ok(rows.every(({ replaces, comes }) => !replaces && comes))
+  assert.deepEqual([rows[0].now, rows[1].now, rows[1].comes], ['', 'Light, 100%, English', 'Your own colours, 120%, less motion, ' + LANGUAGES.find(({ code }) => code === 6).name])
   assert.deepEqual(bringSettings(found.parts, fresh.host), [])
   assert.deepEqual(fresh.all(), old.all())
   assert.ok(compare(found.parts, fresh.all()).every(({ equal, ticked }) => equal && !ticked))
@@ -117,13 +120,21 @@ test('no key of the companion, song, device or port is in the file', async (t) =
   assert.ok(text.includes(LAUNCHPAD))
 })
 
+test('chains of commands go along with the keys and are counted apart', async (t) => {
+  const shortcuts = 'Split clips\tCtrl+Shift+Y\n!chains\n!chain\tTidy\tQuantise\tSplit clips'
+  const found = await readSettings(await save(await computer(t, { ...mine, shortcuts }, lists)))
+  const rows = Object.fromEntries(compare(found.parts, (await computer(t, {}, {})).all()).map((row) => [row.id, row]))
+  assert.equal(rows.keys.comes, '1 command with other keys, 1 chain')
+})
+
 test('a part that is not ticked stays, and what would be replaced is named', async (t) => {
   const found = await readSettings(await save(await computer(t, mine, lists)))
   const other = await computer(t, { ...mine, shortcuts: 'Split clips\tCtrl+Shift+U', size: 90, ownTheme: '' }, { 'bloodline-grooves': [{ ...groove, beats: 2 }, { ...groove, name: 'Other' }] })
   const before = other.all()
   const rows = Object.fromEntries(compare(found.parts, before).map((row) => [row.id, row]))
   assert.equal(rows.keys.ticked, false)
-  assert.match(rows.keys.replaces, /Replaces yours here: 1 command/)
+  assert.deepEqual([rows.keys.now, rows.keys.comes], ['1 command with other keys', 'The keys of a program, 1 command with other keys'])
+  assert.match(rows.keys.replaces, /Replaces what you made here/)
   assert.deepEqual([rows.look.ticked, rows.controllers.equal], [true, true])
   assert.deepEqual([rows.grooves.ticked, rows.grooves.replaces], [false, 'Replaces “My swing” here. The others are added.'])
   assert.deepEqual(bringSettings(found.parts.filter(({ id }) => id === 'grooves'), other.host), [])

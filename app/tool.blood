@@ -17,6 +17,8 @@ pub struct ToolPanel {
     applying: bool = false
     /// Has no panel and applies its result by itself.
     at_once: bool = false
+    /// What such a tool says when it is done.
+    say: str = ""
     /// How wide the panel is, and whether it is open before any work was asked for.
     w: f64 = 420.0
     idle: bool = false
@@ -33,16 +35,23 @@ priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
 priv fn start_tool_on(mut m: Model, clip: u32, menu: Menu, tool: str, settings: str) {
     cancel_tool(mut m)
     let .Some(c) = m.song.lined(clip) else { return }
-    let request = "{\"tool\":${std.json.encode(tool)},\"clip\":$clip,\"settings\":$settings}"
+    let request = tool_request(m, c, tool, settings)
     m.menu = menu
     m.tool = ToolPanel { menu, clip, sample: c.sample, offset: c.offset, dur: c.dur, request: move request, progress: 0.0 }
     m.ask(67, 0.0)
 }
 
+priv fn tool_request(m: Model, c: session.Clip, tool: str, settings: str) -> str {
+    // The new recording gets the name of the track in front. One that only lost takes keeps its own.
+    let on = if m.song.cell_of(c.id) is .Some(place) { place.track } else { c.track }
+    let track = if tool != DELETE_TAKES && m.song.track(on) is .Some(t) { t.name.clone() } else { "" }
+    "{\"tool\":${std.json.encode(tool)},\"clip\":${c.id},\"settings\":$settings,\"track\":${std.json.encode(track)}}"
+}
+
 priv fn tool_valid(m: Model) -> bool {
     if (m.menu != m.tool.menu && !m.tool.at_once) || m.tool.clip == 0 { return false }
     let .Some(c) = m.song.lined(m.tool.clip) else { return false }
-    c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur && parts_same(m)
+    c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur && parts_same(m) && quick_same(m)
 }
 
 priv fn job_request(m: Model) -> str {
@@ -52,7 +61,7 @@ priv fn job_request(m: Model) -> str {
 priv fn job_progress(mut m: Model, progress: f64) {
     if m.tool.clip == 0 || m.tool.request.is_empty() { return }
     if !tool_valid(m) { cancel_tool(mut m); return }
-    if part_progress(mut m, progress) { return }
+    if part_progress(mut m, progress) || quick_progress(mut m, progress) { return }
     m.tool.progress = progress
     let applied = m.tool.applying
     if progress < 0.0 || progress == 1.0 { m.tool.applying = false }
@@ -66,6 +75,7 @@ priv fn close_tool(mut m: Model) {
     if m.menu == m.tool.menu { m.menu = .None }
     m.tool = ToolPanel {}
     drop_parts(mut m)
+    drop_quick(mut m)
     m.stale = true
 }
 

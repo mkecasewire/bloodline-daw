@@ -36,17 +36,16 @@ pub struct TrackPreview {
     pub cannot_follow: Vec<Unfit>
 }
 
-/// What can travel beside tracks: the named parts of the song, its lyrics and its chords.
+/// What can travel beside tracks: the named parts of the song, its lyrics and its chords, and for a song without clips its key and tuning.
 @derive(Copy, Eq)
-pub struct Along { pub parts: bool = false, pub lyrics: bool = false, pub chords: bool = false }
+pub struct Along { pub parts: bool = false, pub lyrics: bool = false, pub chords: bool = false, pub key: bool = true, pub tuning: bool = true }
 
 /// A small project, as JSON, with these tracks and their clips, notes, instruments, effects and automation, and the tempo. A group
 /// brings its members, and a track the groups around it without their other members. Sends to a return that is not
 /// among `ids` are left out, and so are the effects and automation of the main track. `.None` if no track is known.
 pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> { small_song(s, ids, .None) }
 
-/// The same with what of the song shall come along. Its key, its tuning and the choices for printed notes are in there too, for a
-/// song without clips.
+/// The same with what of the song shall come along. The choices for printed notes are in there too, for a song without clips.
 pub fn Session.export_tracks_along(s: Session, ids: [u32], along: Along) -> Option<str> { small_song(s, ids, .Some(along)) }
 
 /// What a file of all tracks leaves behind, in a few words each.
@@ -83,8 +82,8 @@ priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> 
         if x.parts { small.p.markers = s.p.markers.clone() }
         if x.lyrics { small.p.lyrics = s.p.lyrics.clone() }
         if x.chords { small.p.chords = s.p.chords.clone() }
-        small.p.key = s.p.key
-        small.p.tuning = s.p.tuning.clone()
+        if x.key { small.p.key = s.p.key }
+        if x.tuning { small.p.tuning = s.p.tuning.clone() }
         small.p.sheet = s.p.sheet.clone()
         prune_sheet(mut small.p)
     }
@@ -92,7 +91,8 @@ priv fn small_song(s: Session, ids: [u32], along: Option<Along>) -> Option<str> 
     prune_keys(mut small.p)
     prune_layers(mut small.p)
     prune_joined(mut small.p)
-    small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
+    // What is covered, and which takes there were, is nobody else's business.
+    small.samples = [Sample { covers: .None, ..x.clone() } for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
 }
@@ -134,7 +134,7 @@ pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPrev
         own_length
         missing: [x.name.clone() for x in other.samples if !has(audio, x.id)]
         other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm.start()) }
-        other_signature: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.change(0.0)) }
+        other_signature: if other.p.beats_per_bar.list == s.p.beats_per_bar.list { .None } else { .Some(other.p.beats_per_bar.change(0.0)) }
         too_many: names(over)
         over: [if x.most == 0 { "${x.what} that are too long together" } else { "${x.count} ${x.what}, where ${x.most} fit" } for x in over]
         cannot_follow: unfit(other, s.p.bpm)
@@ -304,7 +304,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool, 
     let before = s.p.clone()
     if in_time {
         s.p.bpm = other.p.bpm.clone()
-        s.p.beats_per_bar = other.p.beats_per_bar.clone()
+        s.p.beats_per_bar = other.p.beats_per_bar.with_one(s.p.beats_per_bar.one)
     }
     // The original of a covered recording does not come along, and its old id means something else here.
     for x in other.samples {

@@ -4,6 +4,8 @@ import { unpackChord } from './chord-sound.js'
 
 /** The name under which notes, learned buttons and sticks of a game controller arrive. */
 export const GAMEPAD = 'gamepad'
+/** What it is called in a file of settings, like the name of a MIDI port. */
+export const GAMEPAD_NAME = 'Game controller'
 /** Sticks never rest exactly in the middle, so this much of their way counts as the middle. */
 export const QUIET = 0.15
 /** How many buttons there are. */
@@ -64,7 +66,7 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
   // Whether the browser gave real MIDI devices already.
   let given = false
   // Takes learned buttons, like a MIDI input.
-  const port = first ? first.port : { id: GAMEPAD, name: 'Game controller', type: 'input', state: 'connected', onmidimessage: null }
+  const port = first ? first.port : { id: GAMEPAD, name: GAMEPAD_NAME, type: 'input', state: 'connected', onmidimessage: null }
 
   const pads = () => [...(navigator?.getGamepads?.() ?? [])].filter((pad) => pad?.connected && (!first || (first.place() !== null && pad.index !== first.place())))
 
@@ -209,7 +211,7 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
     const allowed = given || place === null || (await navigator.permissions?.query({ name: 'midi', sysex: !!options?.sysex }).catch(() => null))?.state === 'granted'
     if (allowed) {
       try {
-        if (!navigator.requestMIDIAccess) throw Error('Web MIDI is unavailable in this browser or context')
+        if (!navigator.requestMIDIAccess) throw Error('Web MIDI is unavailable in this window')
         raw = await navigator.requestMIDIAccess(options)
         given = true
       } catch (error) {
@@ -271,8 +273,8 @@ export function createGamepad({ hear, gone, button, takes, stick, ready = () => 
 }
 
 /**
- * Keeps the switches of the panel in this browser, for each kind of controller. `read()` gives them as the app's number and
- * `use(player, choices)` sets them for the first (0) or second (1) controller.
+ * Keeps the switches of the panel in this browser, for each kind of controller. `read(player)` gives them as the app's number and
+ * `use(player, choices)` sets them, for the first (0) or second (1) controller.
  */
 export function createGamepadChoices({ settings, read, use }) {
   const saved = settings.get(GAMEPAD)
@@ -284,7 +286,7 @@ export function createGamepadChoices({ settings, read, use }) {
   function begin() {
     if (seen !== null) return
     if (kinds.has(here[0])) use(0, kinds.get(here[0]))
-    seen = read()
+    seen = [read(0), read(1)]
   }
 
   const save = () => settings.set(GAMEPAD, { last: here[0], kinds: Object.fromEntries(kinds) })
@@ -294,19 +296,24 @@ export function createGamepadChoices({ settings, read, use }) {
     found(player, kind) {
       begin()
       here[player] = kind
-      use(player, kinds.get(kind) ?? seen)
-      seen = read()
+      use(player, kinds.get(kind) ?? seen[0])
+      seen = [read(0), read(1)]
       if (player === 0) save()
     },
     /** Looks whether the person has changed a switch. */
     keep() {
       begin()
-      const now = read()
-      if (now === seen) return
-      seen = now
-      kinds.set(here[0], now)
-      if (here[1] === here[0]) use(1, now)
-      save()
+      for (const player of [0, 1]) {
+        const now = read(player)
+        if (here[player] === null || now === seen[player]) continue
+        seen[player] = now
+        kinds.set(here[player], now)
+        if (here[1 - player] === here[player]) {
+          use(1 - player, now)
+          seen[1 - player] = read(1 - player)
+        }
+        save()
+      }
     },
   }
 }

@@ -145,6 +145,18 @@ const KINDS = {
     + x.strip('AudioTrack', { devices: all(['AutoFilter', 'Gate', 'Chorus', 'Phaser', 'StereoGain', 'Redux', 'Vocoder', 'Looper', 'Tuner', 'Echo', 'DrumBuss', 'Amp', 'Cabinet', 'Overdrive', 'Resonator', 'BeatRepeat', 'FilterEQ3'], (tag) => x.device(tag)) })
     + x.strip('MidiTrack', { clips: x.notes([0, 16], [0, 4], beat), devices: x.device('MidiScale', { Base: 2 }) + x.device('MidiChord') + x.rack('InstrumentGroupDevice', x.chain('InstrumentBranch', x.device('Operator')) + x.chain('InstrumentBranch', x.device('UltraAnalog') + x.device('Reverb'))) + x.rack('AudioEffectGroupDevice', x.chain('AudioEffectBranch', x.device('Eq8') + x.device('Reverb'))) })
     + x.strip('MidiTrack', { devices: `<PluginDevice Id="${x.id()}">${x.setting('On', true)}<PluginDesc><VstPluginInfo Id="0">${v('PlugName', 'Old Synth')}${v('UniqueId', 1397572658)}${v('Category', 2)}<Preset><VstPreset Id="0"><Buffer>00FF01</Buffer></VstPreset></Preset></VstPluginInfo></PluginDesc></PluginDevice><PluginDevice Id="${x.id()}">${x.setting('On', false)}<PluginDesc><Vst3PluginInfo Id="0">${v('Name', 'New Room')}<Uid>${all(range(4), (i) => v(`Fields.${i}`, i * 1000 - 1500))}</Uid>${v('DeviceType', 2)}</Vst3PluginInfo></PluginDesc></PluginDevice><MxDeviceAudioEffect Id="${x.id()}">${x.setting('On', true)}${v('UserName', '')}</MxDeviceAudioEffect>` })),
+  'racks with chains side by side': (x) => {
+    const chain = (...tags) => x.chain('AudioEffectBranch', all(tags, (tag) => x.device(tag)))
+    const rack = (...chains) => x.rack('AudioEffectGroupDevice', chains.join(''))
+    const off = (chains) => chains.replace(/(<Speaker>.*?<Manual Value=)"true"/, '$1"false"')
+    const clips = () => x.audio([0, 16], [0, 4], { markers: four })
+    return x.set(x.strip('AudioTrack', { clips: clips(), devices: x.device('Eq8') + rack(chain(), chain('Saturator', 'Limiter')) + x.device('Reverb') })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(chain('AutoFilter'), chain('Saturator'), off(chain('Reverb')), chain('Delay').replace('<Name>', `${v('IsSoloed', true)}<Name>`)) })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(...range(5).map(() => chain('Saturator'))) })
+      + x.strip('AudioTrack', { clips: clips(), devices: rack(chain(), chain('Reverb').replace('<Devices>', `$&<PluginDevice Id="${x.id()}">${x.setting('On', true)}<PluginDesc><Vst3PluginInfo Id="0">${v('Name', 'New Room')}</Vst3PluginInfo></PluginDesc></PluginDevice>`)) })
+      + x.strip('GroupTrack', { devices: rack(chain(), x.chain('AudioEffectBranch', rack(chain('Eq8'), chain('Saturator')))) })
+      + x.strip('ReturnTrack', { devices: rack(chain('Reverb'), chain('Delay')) }), { main: { devices: rack(chain('Compressor2'), chain()) } })
+  },
   // The names of the settings are guesses: nobody here has seen these instruments in a file.
   'instruments seen only in the manual': (x) => x.set(all([
     () => x.device('Collision', { MalletOn: true, MalletStiffness: [0.6, 0, 1] }, `<Resonator1>${x.setting('Type', 1)}${x.setting('Decay', 1200)}${x.setting('Material', 0.3)}${x.setting('Hit', 0.2)}${x.setting('Tune', 5)}</Resonator1>`),
@@ -166,6 +178,13 @@ const KINDS = {
     return x.set(x.strip('MidiTrack', { targets: '<MidiControllers><ControllerTargets.0 Id="7006" /></MidiControllers>', clips: x.notes([0, 16], [0, 4], beat, { envelopes: curve }), devices: x.simpler('OriginalSimpler', x.part('one.wav', 0, 127)).replace('<Globals>', `<Globals>${v('PitchBendRange', 12)}`) })
       + x.strip('MidiTrack', { clips: x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`) }))
   },
+  // One note that slides up and down while it is pressed, and the same behind an effect on notes, which cannot pass that on. In Live 11 and 12.
+  'slide and pressure': (x) => {
+    const list = (note, cc, points) => `<PerNoteEventList Id="${x.id()}" NoteId="${note}" CC="${cc}"><Events>${all(points, ([time, value]) => `<PerNoteEvent TimeOffset="${time}" Value="${value}" />`)}</Events></PerNoteEventList>`
+    const store = `<PerNoteEventStore><EventLists>${list(9, 74, [[0, 64], [1, 127], [2, 0]])}${list(9, -1, [[0, 0], [2, 127]])}${list(9, -2, [[0, 0], [1, 2048]])}</EventLists></PerNoteEventStore>`
+    const clips = () => x.notes([0, 4], [0, 4], [[60, 0, 1, 100, ' NoteId="8"'], [64, 1, 2, 100, ' NoteId="9"']]).replace('</KeyTracks>', `</KeyTracks>${store}`)
+    return x.set(x.strip('MidiTrack', { clips: clips(), devices: x.device('UltraAnalog') }) + x.strip('MidiTrack', { clips: clips(), devices: x.device('MidiChord') + x.device('UltraAnalog') }))
+  },
   'a large and odd song': (x) => x.set(all(range(70), (i) => x.strip(i % 2 ? 'MidiTrack' : 'AudioTrack', { clips: i % 2 ? all(range(12), (k) => x.notes([k * 16, k * 16 + 16], [0, 1], [[60, 0, 0.5]])) : all(range(6), (k) => x.audio([k * 16 + 0.001, k * 16 + 8], [0, 8], { markers: steady, name: `take${i}.wav`, looped: false, pitch: k - 3 })), devices: x.device('Eq8') + x.device('Compressor2') })) + x.strip('MidiTrack', { clips: x.notes([4000, 4000.03125], [0, 0.03125], [[60, 0, 0.03125]]) + x.notes([4001, 4009], [0, 0.0625], [[60, 0, 0.03125]]) }),
     { tempo: 480, more: `<Locators><Locators>${all(range(3), (i) => `<Locator Id="${i}">${v('Time', i * 16)}${v('Name', SECRET)}</Locator>`)}</Locators></Locators>` }),
   'extremes': (x) => x.set(x.strip('AudioTrack', { clips: x.audio([0, 0.03125], [0, 0.03125], { markers: four, looped: false }) + x.audio([1, 9], [0, 0.0625], { markers: four }) + x.audio([10, 14], [2, 4, 1.99], { markers: four }) + x.audio([20, 24], [0, 4], { markers: [[0, 0], [0.4, 0.8], [0.4000000001, 0.8], [3, 6]] }) + x.audio([24, 28], [0, 4], { markers: [[0, 0], [0.02, 1]], pitch: 48 }) + x.audio([28, 32], [0, 4], { markers: [[0, 0], [30, 1]], pitch: -48 }) + x.audio([32, 36], [0, 4], { markers: four, rate: 22050, seconds: 0.0005, name: 'dust.wav' }) + x.audio([40, 80], [20, 60], { markers: four }) + x.audio([80, 81], [0, 0], { looped: true }) })
@@ -177,7 +196,10 @@ const KINDS = {
   'an empty song': (x) => x.set(''),
 }
 
-/** Every kind in the form of every version, as `{ name, xml }`. */
+// What only newer versions can do, with the first of them.
+const SINCE = { 'slide and pressure': 11 }
+
+/** Every kind in the form of every version that has it, as `{ name, xml }`. */
 export function* madeUpSets() {
-  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
+  for (const version of [9, 10, 11, 12]) for (const [kind, make] of Object.entries(KINDS)) if (version >= (SINCE[kind] ?? 0)) yield { name: `Live ${version}, ${kind}`, xml: make(new Live(version)) }
 }

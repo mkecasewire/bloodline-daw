@@ -21,6 +21,8 @@ pub enum VoiceRole { Music, Lead, Backing }
 @derive(Copy, Eq)
 pub enum VersionsMsg {
     Open
+    /// Switch panels within the same export, keeping the choice about marked tracks.
+    FromExport
     /// Back to the choices of the export.
     Close
     /// Ticks a version, or takes the tick away.
@@ -80,9 +82,11 @@ pub fn Model.check_versions(mut m: Model) {
 /// Handles a message of the panel. A running export takes none.
 pub fn Model.on_versions(mut m: Model, msg: VersionsMsg) {
     match msg {
-        .Open => {
-            m.open_export()
-            if !(m.menu is .Export) { return }
+        .Open | .FromExport => {
+            if msg is .Open {
+                m.open_export()
+                if !(m.menu is .Export) { return }
+            } else { m.menu = .Export }
             m.export_ui.ableton = false
             m.guess_voices()
             m.release.open = true
@@ -208,7 +212,13 @@ fn Model.show_version(mut m: Model, place: u64) -> bool {
 }
 
 @derive(std.Json)
-priv struct VersionWords { text: str, start_s: f64, end_s: f64 }
+priv struct VersionWords {
+    text: str
+    start_s: f64
+    end_s: f64
+    @std.Json(omit_empty)
+    words: Vec<VideoWord> = []
+}
 
 // A version. Its length is 0 for the whole song. `film` is the format of the sound of a video, or empty.
 @derive(std.Json)
@@ -227,7 +237,7 @@ priv fn Model.timed_words(m: Model) -> Vec<VersionWords> {
         let at = session.beats_to_seconds(beat, bpm)
         if !ended { let last = out.len() - 1; out[last].end_s = at }
         ended = x.text.trim().is_empty()
-        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S }) }
+        if !ended { out.push(VersionWords { text: x.text.trim(), start_s: at, end_s: at + LAST_WORDS_S, words: video_words(x, bpm) }) }
     }
     out
 }
@@ -239,7 +249,7 @@ fn Model.versions_job(m: Model) -> str {
     let versions: Vec<VersionJob> = []
     for kind in kinds {
         let (start_s, end_s) = if kind is .Part && m.version_part() is .Some(p) { (session.beats_to_seconds(p.1, m.bpm()), session.beats_to_seconds(p.2, m.bpm())) } else { (0.0f64, 0.0f64) }
-        let film = if kind != .SingAlong { "" } else if (m.export_ui.formats_mask & FORMAT_AAC) != 0 { "aac" } else { "wav" }
+        let film = if kind != .SingAlong { "" } else if (m.export_ui.formats_mask & FORMAT_AAC) != 0 { "aac" } else { "mp3" }
         versions.push(VersionJob { name: m.version_name(kind), start_s, end_s, film })
     }
     std.json.encode(VersionsJob { turn: m.release.turn, title: m.versions_title(), versions, words: if kinds.contains(.SingAlong) { m.timed_words() } else { [] } })
@@ -282,11 +292,16 @@ fn Model.solo_in_versions(m: Model) -> str {
 
 // Drawing
 
-priv fn versions_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 50.0 - VERSIONS_TOP - VERSIONS_FOOT) / VERSION_ROW_H), 3.0, 14.0).to_u64() }
+priv fn versions_extra(o: ExportOmissions) -> f64 { if o.height() > 0.0 { o.height() + 6.0 } else { 0.0 } }
+
+priv fn versions_fit(m: Model, extra: f64) -> u64 {
+    std.f64.clamp(std.f64.floor((m.h - 50.0 - VERSIONS_TOP - VERSIONS_FOOT - extra) / VERSION_ROW_H), 1.0, 14.0).to_u64()
+}
 
 /// Scrolls the list of tracks.
 pub fn Model.scroll_versions(mut m: Model, rows: i64) {
-    m.release.top = std.num.min(scrolled(m.release.top, rows), std.u64.saturating_sub(m.release.roles.len(), versions_fit(m)))
+    let shown = versions_fit(m, versions_extra(m.export_omissions()))
+    m.release.top = std.num.min(scrolled(m.release.top, rows), std.u64.saturating_sub(m.release.roles.len(), shown))
     m.stale = true
 }
 
@@ -297,9 +312,11 @@ pub fn draw_versions_export(mut v: ui.View<Msg>, m: Model) {
     let x = m.release
     let e = m.export_ui
     let running = e.is_running()
-    let shown = std.num.min(x.roles.len(), versions_fit(m))
+    let omissions = m.export_omissions()
+    let extra = versions_extra(omissions)
+    let shown = std.num.min(x.roles.len(), versions_fit(m, extra))
     let top = std.num.min(x.top, x.roles.len() - shown)
-    let h = VERSIONS_TOP + VERSIONS_FOOT + VERSION_ROW_H * shown.to_f64()
+    let h = VERSIONS_TOP + VERSIONS_FOOT + extra + VERSION_ROW_H * shown.to_f64()
     let inner = EXPORT_W - 32.0
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(20.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         v.col("versions", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 } }) { mut v =>
@@ -307,6 +324,7 @@ pub fn draw_versions_export(mut v: ui.View<Msg>, m: Model) {
             let solo = m.solo_in_versions()
             if solo.is_empty() { whole_line(mut v, "about", "All go through the same Main, are equally long and as loud as in the song.", 11.0, 0, DIM_TEXT) }
             else { whole_line(mut v, "solo", solo, 11.0, ui.FACE_SEMIBOLD, RED) }
+            draw_omissions(mut v, omissions, e.include_marked, running, false)
             v.col("kinds", ui.Box { h: px(VERSION_ROW_H * VERSION_KINDS.len().to_f64()) }) { mut v => for i in 0..VERSION_KINDS.len() { release_row(mut v, m, i, inner, running) } }
             whole_line(mut v, "which", if x.any(.Lead) || x.any(.Backing) { "Which tracks are voices? Correct what was guessed wrong." } else { "No track looks like a voice. Choose those that are." }, 11.0, ui.FACE_SEMIBOLD, TEXT)
             v.col("tracks", ui.Box { h: px(VERSION_ROW_H * shown.to_f64()) }) { mut v => for i in top..top + shown { voice_row(mut v, m, x.roles[i].0, x.roles[i].1, inner, running) } }

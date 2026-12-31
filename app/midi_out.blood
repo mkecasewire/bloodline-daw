@@ -57,7 +57,7 @@ pub fn Model.outlet_problem(m: Model, x: session.Device) -> str {
     let port = port_of(x)
     if port.is_empty() { "No MIDI output is chosen." }
         else if m.midi_out.access is .Unknown { "MIDI is not allowed yet." }
-        else if m.midi_out.access is .Refused { "This browser gives no access to MIDI." }
+        else if m.midi_out.access is .Refused { "MIDI access is unavailable." }
         else if !m.midi_out.ports.contains(port) { "The MIDI output is not connected." }
         else { "" }
 }
@@ -132,12 +132,16 @@ pub fn draw_hardware(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
     let room = m.w - FILES_W - 558.0
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", device_name(x), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
-        device_switch(mut v, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
-        value_button(mut v, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, std.f64.clamp(room * 0.55, 106.0, 200.0), 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
-        value_button(mut v, "program", "Program and its name", m.program_text(x), .Field, std.f64.clamp(room * 0.45, 86.0, 150.0), 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
+        teach_title(mut v, m, .Kind, 0, "")
+        device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
+        title_button(mut v, m, .MidiOutput, "output", "MIDI output", if port.is_empty() { "Choose an output" } else { port }, .Field, std.f64.clamp(room * 0.55, 106.0, 200.0), 23.0, ui.Font.sized(11.0, 0), Msg.Hardware { msg: .Outputs })
+        title_button(mut v, m, .Program, "program", "Program and its name", m.program_text(x), .Field, std.f64.clamp(room * 0.45, 86.0, 150.0), 23.0, ui.Font.sized(11.0, 0), program_msg(.Open))
         button(mut v, "names", "Name controllers…", .Plain, 126.0, 23.0, false, Msg.Hardware { msg: .Names })
+        teach_title(mut v, m, .Controllers, 0, "")
         button(mut v, "end", "End all notes", .Plain, 92.0, 23.0, false, Msg.Hardware { msg: .EndNotes })
+        teach_title(mut v, m, .EndNotes, 0, "")
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        teach_title(mut v, m, .RemoveInstrument, 0, "")
     }
     draw_fields(mut v, m, d, x)
 }
@@ -171,7 +175,7 @@ pub fn draw_outputs(mut v: ui.View<Msg>, m: Model) {
     let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
     panel(mut v, m, FILES_W + 184.0, y, OUTPUTS_W, rows * ITEM_H) { mut v =>
         if names.is_empty() {
-            item(mut v, "none", if m.midi_out.access is .Allowed { "No MIDI output is connected" } else { "Allow MIDI in the browser first" }, OUTPUTS_W, false, Msg.Escape)
+            item(mut v, "none", if m.midi_out.access is .Allowed { "No MIDI output is connected" } else { "Allow MIDI first" }, OUTPUTS_W, false, Msg.Escape)
         }
         for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
             item(mut v, "output", names[i], OUTPUTS_W, names[i] == chosen, Msg.Hardware { msg: .Port { name: names[i].clone() } })
@@ -232,4 +236,13 @@ pub fn app_hardware(handle: u64, mut out: [u8]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     copy_text(s.model.song.hardware(), mut out[0..len])
+}
+
+/// Writes what goes out before a key that is pressed by hand on a track, as `Session.hand_style`; returns the bytes it needs.
+@export("app_hand_style")
+pub fn app_hand_style(handle: u64, track: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.song.hand_style(track), mut out[0..len])
 }

@@ -219,6 +219,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .PadBorder { id, pad, layer } => .PadBorder { id, pad, layer }
         .Key => .Key
         .Source { from } => .Source { from }
+        .Cable { id, socket, from } => .Cable { id, socket, from }
         .Chords => m.grab_chords(t.x)
         .Lyrics => m.grab_lyrics(t.x)
     }
@@ -228,6 +229,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
+    if grab is .File { sample } && (t.shift || t.cmd) { m.pick_file_too(sample, t.shift); return }
     // Ctrl copies a folded clip from anywhere.
     if grab is .Body { clip } && t.cmd && m.in_folded_row(clip) { grab = .Header { clip } }
     if grab is .Room { id, .. } && m.hold_room(id, t) { return }
@@ -500,6 +502,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Cable { id, socket, .. } => m.drag_cable(id, socket, t)
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
@@ -757,7 +760,7 @@ priv fn release(mut m: Model, t: Touch) {
 
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
-        .File { sample } => m.select_file(sample, true)
+        .File { sample } => { m.files_picked.clear(); m.select_file(sample, true) }
         .Builtin { index } => m.select_builtin(index)
         .OwnSound { id } => m.use_sound(id, false)
         .Header { clip } => click_clip(mut m, d, clip)
@@ -791,9 +794,12 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         .Room { id, .. } => m.click_room(id, t)
+        .Cable { socket, .. } => m.click_socket(socket)
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
+    // A clip that was clicked has the keyboard, so that Tab goes on from there.
+    if d.grab.clip() is .Some(id) && !m.launch.open && m.is_picked(id) { m.access.focus = .Some(clip_element(id)) }
 }
 
 priv fn click_clip(mut m: Model, d: Drag, clip: u32) {
@@ -870,7 +876,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             if !sent { m.notice = m.no_send(track, to) }
             sent
         }
-        .Cell { row, track } => if m.launch.open && m.chosen_places().contains(Place { row, track }) { m.cells_gain(value) } else { m.song.set_cell_gain(row, track, value) }
+        .Cell { row, track } => if m.launch.open && m.chosen_places().contains(Place { row, track }) { m.cells_gain(Place { row, track }, value) } else { m.song.set_cell_gain(row, track, value) }
         .Crossfader => m.song.set_crossfader(value)
         .Link { id } => m.song.set_link_gain(id, value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)

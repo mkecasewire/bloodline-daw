@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { newsLine, searchPages } from './help.js'
+import { markNews, newsLine, searchPages, unseenNews } from './help.js'
 
 const pages = [
   { id: 'intro', title: 'First song', blocks: ['Choose a drum loop.', 'Change the tempo.'] },
@@ -38,4 +38,40 @@ test('a short search can use the heading and a control in either order', () => {
     { id: 'time', title: 'Time and tempo', index: 0, snippet: 'Set the tempo with Tap.' }
   ])
   assert.deepEqual(searchPages(pages, 'missing words'), [])
+})
+
+test('an added entry of the news is marked, but not a moved one or one with a corrected text', () => {
+  const entry = (bold, rest) => ({ rest, querySelector: () => ({ textContent: bold + '.' }) })
+  const before = [entry('Draw a kick', 'Choose Kick maker.'), entry('Tune a voice', 'Press Tune.'), entry('Loop yourself', 'Add Looper.')]
+  const seen = ['Draw a kick', 'Tune a voice', 'Loop yourself']
+  assert.deepEqual(unseenNews(before, seen), [])
+  const [kick, , looper] = before
+  const added = entry('Hum a tune', 'Press Hum.')
+  assert.deepEqual(unseenNews([looper, added, entry('Tune a voice', 'Press Tune twice.'), kick], seen), [added])
+})
+
+test('a look at only the new entries does not count as having read the page, but reading them to the end does', () => {
+  const part = (more = {}) => {
+    const names = new Set()
+    const on = {}
+    return {
+      classList: { contains: (name) => names.has(name), toggle: (name, set) => (set ? names.add(name) : names.delete(name)) },
+      addEventListener: (type, hear) => (on[type] = hear), fire: (type) => on[type](), setAttribute() {}, after() {}, ...more,
+    }
+  }
+  const [count, only, all] = [part(), part(), part()]
+  const items = ['Hum a tune', 'Tune a voice'].map((bold) => part({ querySelector: () => ({ textContent: bold }) }))
+  const article = part({ hidden: false, ownerDocument: { createElement: () => part({ children: [count, only, all] }) }, querySelector: () => part(), querySelectorAll: () => items })
+  const scroll = part({ clientHeight: 500, scrollTop: 0, scrollHeight: 3000 })
+  let seen = ['Tune a voice']
+  markNews(article, scroll, { seen: () => seen, see: (entries) => (seen = entries) })
+  // One entry fits without scrolling.
+  scroll.scrollHeight = 500
+  only.fire('click')
+  scroll.fire('scroll')
+  assert.deepEqual(seen, ['Tune a voice'])
+  scroll.scrollHeight = 800
+  scroll.scrollTop = 300
+  scroll.fire('scroll')
+  assert.deepEqual(seen, ['Hum a tune', 'Tune a voice'])
 })

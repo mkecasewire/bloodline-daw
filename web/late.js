@@ -1,13 +1,26 @@
 // Scripts that the first picture does not need. They are loaded when something in them is first used.
+import { wording } from './desktop.js'
 
-/** Says what to do when a script cannot be loaded. The browser's own words name only the address. */
-const loading = (load) => load().catch((cause) => {
-  throw Error('A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.', { cause })
+const NOT_LOADED = wording('A part of Bloodline could not be loaded. Check the connection and try again, or reload the page.', 'A part of Bloodline could not be loaded. Restart Bloodline.')
+
+/** What `load` answers. If it fails, the error says what to do: the browser's own words name only the address. */
+export const arrive = (load) => load().catch((cause) => {
+  throw Error(NOT_LOADED, { cause })
 })
+
+/** A file of the app, whole. If the connection ends on the way, the error says what to do. */
+export const fetchPart = (url) => arrive(async () => {
+  const response = await fetch(url)
+  const bytes = response.ok && await response.arrayBuffer()
+  return { ok: response.ok, status: response.status, arrayBuffer: async () => bytes }
+})
+
+/** What went wrong in a worker, from its `error` event. The event says nothing only if the script itself did not arrive. */
+export const workerFault = (event) => event.message?.replace(/^Uncaught Error: /, '') || NOT_LOADED
 
 /** The functions of a script. Each answers with a promise. */
 export const late = (load) => new Proxy({}, {
-  get: (_, name) => async (...args) => (await loading(load))[name](...args),
+  get: (_, name) => async (...args) => (await arrive(load))[name](...args),
 })
 
 /**
@@ -21,7 +34,7 @@ export function tool(report, make, ...idle) {
     if (made) return use(made)
     const quiet = idle.includes(name)
     if (!ready && quiet) return
-    ready ??= loading(make).then((it) => (made = it))
+    ready ??= arrive(make).then((it) => (made = it))
     const answer = ready.then(use, (error) => {
       ready = undefined
       if (!quiet) report(error.message)

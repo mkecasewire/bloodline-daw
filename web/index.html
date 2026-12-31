@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- What this page may load and run, see "What the page may do" in docs/architecture.md. The build puts the hash of the script below in it. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'inline-scripts'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:47813; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src bloodline-companion:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'inline-scripts'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:47813; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' bloodline-companion:; base-uri 'none'; form-action 'none'">
 <!-- build -->
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=overlays-content">
 <title>Bloodline</title>
@@ -18,6 +18,8 @@
   background: var(--button); border-block: 1px solid var(--rule) }
 #opening::after { content: ''; position: absolute; inset: 98px min(248px, 22%) 24px min(208px, 22%);
   border: 1px solid var(--rule); background: repeating-linear-gradient(to right, var(--soft-rule) 0 1px, transparent 1px 48px) }
+#opening-stuck { position: absolute; z-index: 1; left: 50%; top: 106px; transform: translateX(-50%); margin: 0; padding: 10px 14px; color: var(--text); pointer-events: auto;
+  background: var(--field); border: 1px solid var(--rule) }
 </style>
 <link rel="stylesheet" href="help.css">
 <!-- The largest file. It is asked for first, and compiled while the scripts come. -->
@@ -29,15 +31,34 @@
   document.getElementById('startup').addEventListener('error', () => {
     document.getElementById('opening')?.remove()
     const notice = document.getElementById('error')
-    notice.textContent = 'Bloodline could not start. Reload the page to try again.'
+    notice.textContent = 'Bloodline could not start: a part of it did not arrive. Check the connection. '
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = 'Reload'
+    button.onclick = () => location.reload()
+    notice.append(button)
     notice.hidden = false
   })
+  // A connection can also hang without an error. Loading goes on behind this notice, which goes away if something comes.
+  let last = '', since = 0
+  const watch = setInterval(() => {
+    const amount = document.getElementById('opening-amount')
+    if (!amount) return document.readyState === 'loading' || clearInterval(watch)
+    const come = amount.textContent + performance.getEntriesByType('resource').length
+    if (come !== last) since = performance.now()
+    last = come
+    document.getElementById('opening-stuck').hidden = performance.now() - since < 20000
+  }, 1000)
+  addEventListener('click', ({ target }) => { if (target.id === 'opening-reload') location.reload() })
 </script>
 </head>
 <body>
 <!-- The song is drawn by Blood on these layers. -->
 <div id="surface" data-capture-scroll="true" role="group" aria-label="Bloodline">
-  <div id="opening" role="status"><strong>Bloodline</strong> Opening…</div>
+  <div id="opening">
+    <strong>Bloodline</strong> <span role="status">Opening the editor…</span> <span id="opening-amount"></span>
+    <p id="opening-stuck" role="alert" hidden>Nothing has arrived for a while. Check the connection. <button id="opening-reload" type="button">Reload</button></p>
+  </div>
   <canvas id="back" aria-hidden="true"></canvas>
   <canvas id="labels" aria-hidden="true"></canvas>
   <canvas id="clip-spectrum" data-own-size aria-hidden="true" hidden></canvas>

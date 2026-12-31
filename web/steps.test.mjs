@@ -1,7 +1,7 @@
 // What the drum steps show of a time signature.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { groupsOf, reshape, signAt, stepGroups } from './steps.js'
+import { createSteps, groupsOf, reshape, signAt, stepGroups } from './steps.js'
 
 // A signature as a plan has it, with a bit for each accent.
 const word = (count, value, accents) => count + 256 * value + 8192 * accents
@@ -32,4 +32,52 @@ test('hits keep their places when a bar gets another length', () => {
   const at = (made) => [...made.keys()].filter((i) => made[i])
   assert.deepEqual(at(reshape(grid, 1, { steps: 16, bars: 2 }, { steps: 14, bars: 2 }, 1)), [3, 14 + 4])
   assert.deepEqual(at(reshape(grid, 1, { steps: 16, bars: 2 }, { steps: 32, bars: 1 }, 2)), [6, 30])
+})
+
+/** A stand-in for any part of the page or of the audio: every call gives another one, and what is written stays. */
+function anything(own = {}) {
+  return new Proxy(Object.assign(function () {}, own), {
+    get: (it, name) => (name in it ? it[name] : name === Symbol.iterator ? () => [][Symbol.iterator]() : name === Symbol.toPrimitive ? () => 0 : (it[name] = anything())),
+    apply: () => anything(),
+    construct: () => anything(),
+  })
+}
+
+test('a style that comes back after the time signature changed does not get in with bars of the old length', (t) => {
+  const parts = new Map()
+  const part = (name) => parts.get(name) ?? parts.set(name, anything()).get(name)
+  let worker
+  const asked = []
+  const page = {
+    document: anything({ createElement: () => anything({ querySelector: part, querySelectorAll: () => [] }) }),
+    Option: anything(),
+    requestAnimationFrame() {},
+    Worker: class { constructor() { worker = this } postMessage(data) { asked.push(data) } },
+  }
+  const before = Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
+  Object.assign(globalThis, page)
+  t.after(() => before.forEach(([name, was]) => (was ? Object.defineProperty(globalThis, name, was) : delete globalThis[name])))
+  const plan = new Float64Array(20)
+  plan.set([2, 120, word(4, 4, 0)])
+  const steps = createSteps({ audio: { context: () => anything({ sampleRate: 48000, currentTime: 0 }), playhead: () => ({ playing: false, position: 0 }) }, readPlan: () => plan, add() {} })
+  steps.open(0)
+  // Nothing is under way any more.
+  worker.onmessage({ data: {} })
+  worker.onmessage({ data: {} })
+  asked.length = 0
+  part('[data-style]').value = 3
+  part('[data-fill]').onclick()
+  const [wanted] = asked
+  assert.deepEqual([wanted.style, wanted.steps, wanted.grid.length], [3, 16, 8 * 16])
+  plan[2] = word(7, 8, 0)
+  steps.changed()
+  worker.onmessage({ data: { samples: new Float32Array(1), grid: wanted.grid, steps: wanted.steps } })
+  const last = asked.at(-1)
+  assert.deepEqual([last.steps, last.grid.length, last.style], [14, 8 * 14, 0])
+  // It says so, also after the answers that were on their way, until something changes.
+  for (const data of [{ styles: [['1', '7/8', 'Seven']] }, {}, {}]) worker.onmessage({ data })
+  assert.match(part('[data-status]').textContent, /time signature changed, so the style was not filled in/)
+  part('[data-clear]').onclick()
+  worker.onmessage({ data: {} })
+  assert.equal(part('[data-status]').textContent, '')
 })

@@ -80,14 +80,14 @@ priv fn Instrument.value(i: Instrument, index: u32) -> f64 { i.values[index.to_u
 // Loads a sound of the library.
 priv fn Instrument.choose(mut i: Instrument, number: i32) {
     // Notes of the last sound cannot go on in this one.
-    i.e.cut()
+    i.e.leave_sound()
     let _ = preset(number, mut i.sound)
     i.mono = Mono {}
     let _ = sound_mono(number, mut i.mono)
     let deeps = [0.0f32; 384]
     sound_deeps(number, mut deeps)
     for k in 0..384u64 { if deep_of_sound(k) { i.e.go_deep(k.to_i32(), deeps[k]) } }
-    i.trim = std.f32.exp2(correction(number.to_u32()).0 / 6.0206)
+    i.trim = trim_of(number.to_u32())
     if !i.active() { i.level = i.goal() }
     i.shape()
 }
@@ -295,8 +295,9 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32]) -
         let r = i.piece_r[BLOCK * i.times - i.ahead]
         i.ahead -= 1
         i.level += (goal - i.level) * near
-        l *= i.level * i.fade
-        r *= i.level * i.fade
+        let fade = round_off(i.fade)
+        l *= i.level * fade
+        r *= i.level * fade
         i.out.pass(mut l, mut r, i.fade_step)
         left[at] += l
         right[at] += r

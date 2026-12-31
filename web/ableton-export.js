@@ -23,6 +23,23 @@ function signatures(meter) {
   })
 }
 
+// Live counts from the start, so a locator says where bar 1 is, together with the part that begins there.
+function locatorsOf(p) {
+  const markers = p.markers ?? [], one = p.beats_per_bar?.[0]?.one
+  if (!one) return markers
+  const last = p.beats_per_bar.findLast((s) => s.bar <= one)
+  const beat = signatures(p.beats_per_bar)[p.beats_per_bar.indexOf(last)].beat + (one - last.bar) * last.beats * 4 / (last.value ?? 4)
+  const here = (m) => Math.abs(m.beat - beat) < 1e-6
+  if (markers.some(here)) return markers.map((m) => here(m) ? { ...m, name: `Bar 1: ${m.name}` } : m)
+  return [...markers, { beat, name: 'Bar 1' }].sort((a, b) => a.beat - b.beat)
+}
+
+/** What to say after an export if Live numbers the bars otherwise, or nothing. */
+export function liveCounts({ project: { beats_per_bar: meter } }) {
+  const one = meter?.[0]?.one
+  return one ? ` Live counts from the start of the song: bar 1 is bar ${one + 1} there, with a locator named Bar 1.` : ''
+}
+
 function tempos(bpm) {
   if (!Array.isArray(bpm)) return [{ beat: 0, value: bpm }]
   const points = []
@@ -49,10 +66,13 @@ function after(start, seconds, bpm) {
 // Points [beat, value] of a curve that is saved as one list of numbers.
 const pairs = (xs) => Array.from({ length: xs.length / 2 }, (_, i) => [xs[2 * i], xs[2 * i + 1]])
 
-// The bend wheel under a list of notes, with straight pieces for a line that is bent itself.
-function wheel(list) {
-  const points = pairs(list.bend ?? []), bows = new Map()
-  for (let i = 0; i < list.bows?.length; i += 3) if (list.bows[i] === 0) bows.set(list.bows[i + 1], list.bows[i + 2])
+// The wheels under a list of notes, by the number that their bent lines name.
+const WHEELS = ['bend', 'modulation', 'pressure']
+
+// One of them, with straight pieces for a line that is bent itself.
+function wheel(list, which) {
+  const points = pairs(list[WHEELS[which]] ?? []), bows = new Map()
+  for (let i = 0; i < list.bows?.length; i += 3) if (list.bows[i] === which) bows.set(list.bows[i + 1], list.bows[i + 2])
   return points.flatMap(([beat, value], i) => {
     const next = points[i + 1], bow = bows.get(i)
     if (!bow || !next) return [[beat, value]]
@@ -80,29 +100,36 @@ function place(points, beat, leaves) {
   return a[1] + (b[1] - a[1]) * (beat - a[0]) / (b[0] - a[0])
 }
 
-// The bend of one note in the units of Live, 8192 for 48 semitones: its own, and that of the wheel under it. A set has no place for how far
-// the wheel bends, which is a setting of the instrument, so the notes hold it all.
-function noteBend(own, wheel, range, at, length) {
-  const inside = (points, from) => points.slice(count(points, from, true), count(points, from + length, false)).map(([beat]) => beat - from)
-  const beats = [...new Set([0, ...inside(own, 0), ...inside(wheel, at), length])].sort((a, b) => a - b)
-  const value = (beat, leaves) => {
-    const semitones = place(own, beat, leaves) + range * place(wheel, at + beat, leaves)
-    return Math.min(8191, Math.max(-8192, Math.round(semitones / 48 * 8192)))
-  }
+// The beats of the points of a curve inside a note, counted from its beginning.
+const inside = (points, from, length) => points.slice(count(points, from, true), count(points, from + length, false)).map(([beat]) => beat - from)
+
+// What a note does, as events for Live. `value` says where it is as it comes to a beat or leaves it. Nothing if it stays at `rest`.
+function noteEvents(turns, length, rest, value) {
   const events = []
-  for (const beat of beats) {
+  for (const beat of [...new Set([0, ...turns, length])].sort((a, b) => a - b)) {
     if (beat > 0) events.push([beat, value(beat, false)])
     if (beat < length && value(beat, true) !== events.at(-1)?.[1]) events.push([beat, value(beat, true)])
   }
-  return events.some(([, x]) => x) ? events : []
+  return events.some(([, x]) => x !== rest) ? events : []
 }
 
+// The bend of one note in the units of Live, 8192 for 48 semitones: its own, and that of the wheel under it. A set has no place for how far
+// the wheel bends, which is a setting of the instrument, so the notes hold it all.
+const noteBend = (own, wheel, range, at, length) => noteEvents([...inside(own, 0, length), ...inside(wheel, at, length)], length, 0, (beat, leaves) => {
+  const semitones = place(own, beat, leaves) + range * place(wheel, at + beat, leaves)
+  return Math.min(8191, Math.max(-8192, Math.round(semitones / 48 * 8192)))
+})
+
+// Its slide or its pressure, from 0 to 127. A slide of ours goes from -1 to 1.
+const noteMove = (own, length, rest, reach) => noteEvents(inside(own, 0, length), length, rest, (beat, leaves) =>
+  Math.min(127, Math.max(0, Math.round(rest + reach * place(own, beat, leaves)))))
+
 function midi(list, id, range) {
-  const turns = wheel(list), curves = new Map(), lists = []
+  const turns = wheel(list, 0), curves = new Map(), lists = []
   for (let i = 0; i < list.curves?.length;) {
-    const [note, bend, brightness, pressure] = list.curves.slice(i, i + 4)
-    curves.set(note, pairs(list.curves.slice(i + 4, i + 4 + 2 * bend)))
-    i += 4 + 2 * (bend + brightness + pressure)
+    const [note, ...sizes] = list.curves.slice(i, i + 4)
+    i += 4
+    curves.set(note, sizes.map((n) => pairs(list.curves.slice(i, i += 2 * n))))
   }
   const keys = new Map()
   const odds = new Map()
@@ -111,15 +138,30 @@ function midi(list, id, range) {
     const [at, length, key, velocity, muted] = list.notes.slice(i, i + 5)
     if (!keys.has(key)) keys.set(key, [])
     const number = id()
-    const bend = noteBend(curves.get(i / 5) ?? [], turns, range, at, length)
-    if (bend.length) {
-      const events = all(bend, ([beat, value]) => `<PerNoteEvent TimeOffset="${beat}" Value="${value}" />`)
-      lists.push(`<PerNoteEventList Id="${id()}" NoteId="${number}" CC="-2"><Events>${events}</Events></PerNoteEventList>`)
+    const [bend, slide, pressure] = curves.get(i / 5) ?? [[], [], []]
+    // Live numbers the pitch -2 and the pressure -1. The slide is controller 74.
+    for (const [what, moves] of [[-2, noteBend(bend, turns, range, at, length)], [74, noteMove(slide, length, 64, 63)], [-1, noteMove(pressure, length, 0, 127)]]) {
+      if (!moves.length) continue
+      const events = all(moves, ([beat, value]) => `<PerNoteEvent TimeOffset="${beat}" Value="${value}" />`)
+      lists.push(`<PerNoteEventList Id="${id()}" NoteId="${number}" CC="${what}"><Events>${events}</Events></PerNoteEventList>`)
     }
     keys.get(key).push(`<MidiNoteEvent Time="${at}" Duration="${length}" Velocity="${velocity * 127}" OffVelocity="64" IsEnabled="${!muted}" Probability="${odds.get(i / 5) ?? 1}" NoteId="${number}" />`)
   }
   const tracks = all([...keys], ([key, notes]) => `<KeyTrack Id="${id()}"><Notes>${notes.join('')}</Notes>${v('MidiKey', key)}</KeyTrack>`)
   return `<Notes><KeyTracks>${tracks}</KeyTracks><PerNoteEventStore><EventLists>${lists.join('')}</EventLists></PerNoteEventStore><NoteIdGenerator>${v('NextId', id())}</NoteIdGenerator></Notes>`
+}
+
+// The modulation and the pressure of the wheels, as envelopes of the clip for these controllers of its track. Live numbers them two higher
+// than MIDI does, after the bend and the pressure. `targets` keeps the ids of those that a track uses.
+function wheelEnvelopes(list, id, targets) {
+  return all([[1, 3], [2, 1]], ([which, controller]) => {
+    const points = wheel(list, which).map(([beat, x]) => [beat, Math.round(x * 127)])
+    if (!points.some(([, x]) => x)) return ''
+    if (!targets.has(controller)) targets.set(controller, id())
+    const events = all([[-63072000, points[0][1]], ...points], ([beat, x]) => `<FloatEvent Id="${id()}" Time="${beat}" Value="${x}" />`)
+    return `<ClipEnvelope Id="${id()}"><EnvelopeTarget>${v('PointeeId', targets.get(controller))}</EnvelopeTarget>`
+      + `<Automation><Events>${events}</Events></Automation><LoopSlot><Value /></LoopSlot></ClipEnvelope>`
+  })
 }
 
 function audio(c, file, id, beat, warpTempo) {
@@ -147,7 +189,7 @@ export function liveXml(saved, files, sounds = new Map()) {
   const clips = new Map(p.tracks.map((t) => [t.id, []]))
   for (const c of p.clips) clips.get(c.track).push(c)
 
-  function clip(c, file) {
+  function clip(c, file, targets) {
     const list = file ? null : notes.get(c.sample)
     const kind = list ? 'MidiClip' : 'AudioClip'
     const beat = (x) => c.tempo ? x * c.tempo / 60 : after(c.start, x, p.bpm) - c.start
@@ -162,11 +204,13 @@ export function liveXml(saved, files, sounds = new Map()) {
       + v('OutMarker', to) + v('HiddenLoopStart', from) + v('HiddenLoopEnd', to)
     const range = p.tracks.find((t) => t.id === c.track)?.bend_range ?? 2
     const data = list ? midi(list, id, range) : audio(c, file ?? files.get(c.sample), id, beat, warpTempo)
+    const moves = list ? wheelEnvelopes(list, id, targets) : ''
     return `<${kind} Id="${id()}" Time="${c.start}">${v('CurrentStart', c.start)}${v('CurrentEnd', end)}<Loop>${loop}</Loop>`
-      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute) + data + `</${kind}>`
+      + v('Name', c.name) + v('Color', colour(c.colour ?? colours.get(c.track))) + v('Disabled', !!c.mute)
+      + (moves && `<Envelopes><Envelopes>${moves}</Envelopes></Envelopes>`) + data + `</${kind}>`
   }
 
-  function strip(t, kind, number, content = '') {
+  function strip(t, kind, number, content = '', targets = new Map()) {
     const curves = []
     function setting(tag, value, points, type = 'FloatEvent') {
       const target = id()
@@ -191,7 +235,9 @@ export function liveXml(saved, files, sounds = new Map()) {
         + setting('TimeSignature', meter[0].value, meter.length > 1 && meter, 'EnumEvent')
     }
     const container = kind === 'MidiTrack' ? 'ClipTimeable' : kind === 'AudioTrack' ? 'Sample' : ''
-    const seq = container ? `<MainSequencer><ClipSlotList /><${container}><ArrangerAutomation><Events>${content}</Events></ArrangerAutomation></${container}></MainSequencer>` : ''
+    const controllers = all([...targets], ([n, target]) => `<ControllerTargets.${n} Id="${target}">${v('LockEnvelope', 0)}</ControllerTargets.${n}>`)
+    const wheels = controllers && `<MidiControllers>${controllers}</MidiControllers>`
+    const seq = container ? `<MainSequencer><ClipSlotList /><${container}><ArrangerAutomation><Events>${content}</Events></ArrangerAutomation></${container}>${wheels}</MainSequencer>` : ''
     const group = tracks.get(t.group) ?? -1
     const name = v('EffectiveName', t.name) + v('UserName', t.name)
     const route = v('Target', main ? 'AudioOut/External/S0' : group < 0 ? 'AudioOut/Main' : 'AudioOut/GroupTrack')
@@ -208,7 +254,8 @@ export function liveXml(saved, files, sounds = new Map()) {
     const keys = own.filter((c) => notes.has(c.sample))
     const recordings = own.filter((c) => !notes.has(c.sample))
     const useMidi = keys.length || (!recordings.length && t.instrument)
-    let row = useMidi ? strip(t, 'MidiTrack', number, all(keys, (c) => clip(c))) : ''
+    const targets = new Map()
+    let row = useMidi ? strip(t, 'MidiTrack', number, all(keys, (c) => clip(c, null, targets)), targets) : ''
     if (!useMidi || recordings.length) row += strip(t, 'AudioTrack', useMidi ? id() : number, all(recordings, (c) => clip(c)))
     const sound = sounds.get(t.id)
     if (sound) {
@@ -219,7 +266,7 @@ export function liveXml(saved, files, sounds = new Map()) {
     return row
   })
   const main = strip({ name: 'Main', gain: p.master_gain, lanes: p.main_lanes }, 'MainTrack', id())
-  const locators = all(p.markers ?? [], (m) => `<Locator Id="${id()}">${v('Time', m.beat)}${v('Name', m.name)}</Locator>`)
+  const locators = all(locatorsOf(p), (m) => `<Locator Id="${id()}">${v('Time', m.beat)}${v('Name', m.name)}</Locator>`)
   const transport = v('LoopOn', p.loop_on) + v('LoopStart', p.loop_start) + v('LoopLength', p.loop_end - p.loop_start)
   const before = all(returns, (r) => `<SendPreBool Id="${id()}" Value="${p.tracks.some((t) => t.sends?.some((s) => s.to === r.id && s.before))}" />`)
   return '<?xml version="1.0" encoding="UTF-8"?>\n<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Bloodline"><LiveSet>'
@@ -265,5 +312,5 @@ export async function abletonArchive({ saved, sample, render, signal, progress =
   const xml = liveXml(saved, files, sounds)
   const stream = new Blob([xml]).stream().pipeThrough(new CompressionStream('gzip'))
   entries.unshift({ name: name + '.als', blob: await new Response(stream).blob() })
-  return { name: name + ' Live.zip', blob: await zipFiles(entries, (f) => progress(0.8 + 0.2 * f), signal) }
+  return { name: name + ' Live.zip', note: liveCounts(saved), blob: await zipFiles(entries, (f) => progress(0.8 + 0.2 * f), signal) }
 }

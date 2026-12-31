@@ -277,7 +277,8 @@ priv fn cuts_lows(d: session.Device) -> bool {
     false
 }
 
-priv fn Model.main_free(m: Model) -> bool {
+/// Whether nothing but a hand moves the volume of Main.
+pub fn Model.main_free(m: Model) -> bool {
     let p = m.song.project()
     !moves_itself(p.main_lanes, p.main_motions, p.main_macros, session.VOLUME)
 }
@@ -438,7 +439,7 @@ priv fn levels_slider(mut v: ui.View<Msg>, s: StartLevels, all: f64) {
             write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", "How much", .Fill, .Fill, clear, ask_levels(.Reset))
-            describe_slider(mut v, s.percent / 100.0, text)
+            describe_placed(mut v, s.percent / 100.0, text, "")
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_levels(.Step { up })) }
             v.on_input(|move e| {
                 let at = e.x.to_f64() / w

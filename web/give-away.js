@@ -1,6 +1,6 @@
 // A copy of the song for somebody else: what it leaves out, and how large it gets.
 
-/** A recording with only the frames of `parts` (the first of each and the one after its last): silent between them, and over after the last. */
+/** A recording with only the frames of `parts` (the first of each and the one after its last): silent between them. An empty last part preserves a window measured against the original length. */
 export function onlyParts(sample, parts) {
   const end = parts[parts.length - 1]
   return {
@@ -14,14 +14,14 @@ export function onlyParts(sample, parts) {
 }
 
 const counted = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`
-const time = (seconds) => seconds < 90 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`
+const time = (seconds) => seconds < 1 ? `${Math.max(1, Math.round(seconds * 1000))} ms` : seconds < 90 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`
 
 /** What goes, a line for each kind, from the numbers of `app_leave_unheard`. */
 export function whatGoes([covered, takes, beyond, unused, notes]) {
   return [
     covered && counted(covered, 'original recording', 'original recordings') + ' of covered words',
     takes && counted(takes, 'take') + ' that you did not choose',
-    beyond >= 0.05 && `${time(beyond)} of sound that no clip plays. Half a second stays on both sides of a clip, for fades`,
+    beyond > 0 && `${time(beyond)} of sound outside the parts that clips, cells and instruments play`,
     unused && counted(unused, 'unused recording'),
     notes && counted(notes, 'note') + ' to yourself',
     'The names of your files. Recordings are called Audio 1, Audio 2 and so on',
@@ -58,7 +58,10 @@ export function openGiveAway({ own, less, left, save }) {
     <h2 id="give-title">Copy for somebody else</h2>
     <p>Whoever opens a copy finds all that is in it, also what you cannot hear.</p>
     <p><label><input type="checkbox" aria-label="Leave out what cannot be heard">Leave out what cannot be heard</label></p>
-    <div id="give-list"><p>These go:</p><ul></ul><p id="give-whole"></p></div>
+    <div id="give-list"><p>These go:</p><ul></ul>
+      <p>Audio between cuts is silent unless a crossfade, another clip, a cell or an instrument uses it.
+        Muted tracks stay. Listen to frozen tracks too. A word may still be in the reverb.</p>
+      <p id="give-whole"></p></div>
     <p role="status"></p>
     <p>Your own song stays as it is, and so do copies that you have already sent.</p>
     <footer><button id="give-cancel">Cancel</button><button id="give-save">Save the copy</button></footer>`
@@ -66,7 +69,7 @@ export function openGiveAway({ own, less, left, save }) {
   const find = (id) => panel.querySelector('#' + id)
   panel.querySelector('ul').append(...whatGoes(left).map((text) => Object.assign(document.createElement('li'), { textContent: text + '.' })))
   const whole = left[5]
-  find('give-whole').textContent = whole ? `${counted(whole, 'recording stays', 'recordings stay')} whole, with what no clip plays: ${whole === 1 ? 'it is' : 'they are'} played by an instrument or at another tempo or pitch.` : ''
+  find('give-whole').textContent = whole ? `${counted(whole, 'recording stays', 'recordings stay')} whole for a frozen track or an effect. Check the entire recording before you share it.` : ''
   const [before, after] = [own, less].map(copySize).map(megabytes)
   function show() {
     find('give-list').hidden = !tick.checked

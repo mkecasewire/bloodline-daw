@@ -1,3 +1,5 @@
+import { shownNote } from './note-names.js'
+
 // Page geometry in CSS pixels at a fixed staff space of 8. All SVG outlines are original.
 const WIDTH = 840, LEFT = 111, RIGHT = WIDTH - 42, SPACE = RIGHT - LEFT
 // Free space between two staves, and what is added between two rows.
@@ -78,7 +80,7 @@ function chord(heads) {
   for (const root of notes) {
     const has = (d) => notes.has((d + root) % 12)
     if (!has(7) || (!has(3) && !has(4))) continue
-    return ['C','D♭','D','E♭','E','F','F♯','G','A♭','A','B♭','B'][root] + (has(3) ? 'm' : '') + (has(10) ? '7' : has(11) ? 'maj7' : '')
+    return shownNote(['C','D♭','D','E♭','E','F','F♯','G','A♭','A','B♭','B'][root]) + (has(3) ? 'm' : '') + (has(10) ? '7' : has(11) ? 'maj7' : '')
   }
   return ''
 }
@@ -246,7 +248,7 @@ function drawMeasure(staff, index, positions, width, boxes, signs) {
 }
 
 // One staff of a row, and how far it reaches above and below its top line. Lyrics share a baseline under all else.
-function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
+function drawStaff({ p, staff, first }, bars, row, extra, scale, number) {
   const bottom = depth(staff)
   const boxes = [{ left: 0, right: 0, top: -12, bottom: bottom + 12 }]
   const drawn = []
@@ -264,7 +266,7 @@ function drawStaff({ p, staff, first }, bars, row, extra, scale, numbered) {
       signs.push({ x: positions.get(d.at) ?? 8, y: bottom + 26, size: 15, text: d.text, attrs: center + ' font-style="italic" font-weight="bold"', down: true })
     }
     // Last, so that it is the number that gives way to a chord name.
-    if (numbered) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + 1, attrs: center + ' font-family="sans-serif"' })
+    if (number !== null) signs.push({ x: 6 - c.margin, y: -37, size: 10, text: c.i + number, attrs: center + ' font-family="sans-serif"' })
     const bar = { x, c, width, marks }
     const reach = (b) => ({ ...b, left: b.left + x + c.margin, right: b.right + x + c.margin })
     boxes.push(...own.map(reach))
@@ -324,7 +326,7 @@ export function sheetPages(song, paper = 'A4', part = -1) {
       const batch = []
       let tall = 0
       while (start < staves.length) {
-        const drawn = drawStaff(staves[start], song.bars, row, extra, scale, !batch.length)
+        const drawn = drawStaff(staves[start], song.bars, row, extra, scale, batch.length ? null : song.first ?? 1)
         if (batch.length && tall + drawn.height + STAFF_GAP > height - 118) break
         batch.push(drawn)
         tall += drawn.height + STAFF_GAP

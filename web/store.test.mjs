@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { putInFolder, setState } from './song-folders.js'
 import { test } from 'node:test'
 import { readBackup, writeBackup } from './backup.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -600,11 +601,12 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   const piece = (from) => [Float32Array.of(from, from + 1, from + 2)]
   await s.rescue.begin({ rate: 48000, played: 7 })
   // The end of a gap in the middle stays silent, and frames sort as numbers.
-  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at))
+  for (const at of [9, 12, 1000]) await s.rescue.piece(at, piece(at), ...(at === 1000 ? [{ at: 15, frames: 985 }] : []))
   await s.putSample(5, audio(5))
   await s.saveProject(song('two'))
   s = await env.open()
-  const { from, end, channels, rate, played } = await s.rescue.read()
+  const { from, end, channels, rate, played, gaps } = await s.rescue.read()
+  assert.deepEqual(gaps, [{ at: 6, frames: 985 }])
   const sound = await s.rescue.sound(0)
   assert.deepEqual([from, end, rate, played, channels, sound.length], [9, 1003, 48000, 7, 1, 994])
   assert.deepEqual([...sound.subarray(0, 7), sound[993]], [9, 10, 11, 12, 13, 14, 0, 1002])
@@ -1990,6 +1992,31 @@ test('a long recording is whole when the disk was full at its first, a middle or
     s = await env.open()
     assert.deepEqual(await s.sample(2), long, `full after ${room}`)
   }
+})
+
+test('a song keeps its folder and its mark when it is saved, renamed and copied', async () => {
+  const s = await browser().open()
+  await s.saveProject(song('one'))
+  const id = s.song()
+  assert.deepEqual([await s.arrange((list) => putInFolder(list, id, 'Album')), await s.arrange((list) => setState(list, id, 2)), await s.arrange((list) => putInFolder(list, 99, 'Film'))], [true, true, false])
+  await s.saveProject(song('one more'))
+  await s.copySong(id)
+  await s.newSong()
+  await s.saveProject(song('two'))
+  await s.renameSong(id, 'first')
+  assert.deepEqual((await s.songs()).map((x) => [x.name, x.folder, x.state]).sort(), [['first', 'Album', 2], ['one more copy', 'Album', 2], ['two', undefined, undefined]])
+  assert.deepEqual(await s.folders(), ['Album'])
+})
+
+test('a recording is put together from others of the song, one at a time', async () => {
+  const s = await browser().open()
+  const frames = (1 << 19) + 9
+  await s.putSample(1, { rate: 48000, channels: [new Float32Array(frames).fill(0.25)] })
+  await s.putSample(2, { rate: 48000, channels: [new Float32Array(frames).fill(0.5)] })
+  const readChunk = async (i, sample) => (await sample(i + 1)).channels
+  assert.equal(await s.putSampleChunks(3, { rate: 48000, sides: 1, frames: 2 * frames, chunkFrames: frames, readChunk }), true)
+  const { channels: [all] } = await s.sample(3)
+  assert.deepEqual([all.length, all[0], all[frames - 1], all[frames], all.at(-1)], [2 * frames, 0.25, 0.25, 0.5, 0.5])
 })
 
 test('a refused name says so, and undo steps give way to a new song and to a switch of variants', async () => {

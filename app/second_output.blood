@@ -1,9 +1,12 @@
-/// The second output: which one it is and what is only there. The host keeps the choice of device; marks last until another song opens.
+/// The second output: which one it is and what is only there. The host keeps the choice of device, and the marks for each song.
 namespace app
 
-/// Asks the host for the output at a place of its list, and to read `app_second` again.
+/// Asks the host for the output at a place of its list, and to read `app_second` again. A person changed the marks
+/// then, so the host also keeps them.
 priv const USE_SECOND: u32 = 301
 priv const SECOND_HAS: u32 = 302
+/// As many as the engine takes.
+priv const MOST_MARKS: u64 = 65_536
 
 /// What the host said last, and what the person marked "Listen first".
 pub struct SecondOutput {
@@ -12,8 +15,10 @@ pub struct SecondOutput {
     pub chosen: u32 = 0
     /// The whole mix is there too.
     pub whole: bool = false
-    /// Ids of tracks and of the clips in cells.
+    /// Ids of tracks, groups, returns and the clips in cells, as a person marked them.
     pub marks: Vec<u32> = []
+    /// Marks of what undo took away, until it comes back.
+    undone: Vec<u32> = []
 }
 
 /// What the page in the preferences and the menus ask for.
@@ -21,17 +26,94 @@ pub struct SecondOutput {
 pub enum SecondMsg {
     Use { place: u32 }
     Whole { on: bool }
+    Talk
     /// Marks a track or the cell at the grid's cursor, or takes the mark away.
     Track { id: u32 }
     Cell
 }
 
-/// Whether only the second output has a track or cell, by its id.
+/// Whether a person marked a track or cell, by its id.
 pub fn Model.listens_first(m: Model, id: u32) -> bool { m.second.chosen != 0 && m.second.marks.contains(id) }
+
+/// The ids of all that only the second output has: what is marked, and the tracks in marked groups.
+pub fn Model.set_apart(m: Model) -> Vec<u32> {
+    let out = m.second.marks.clone()
+    if out.is_empty() { return out }
+    // A group stands before its members.
+    for t in m.song.project().tracks { if t.group != 0 && out.contains(t.group) && !out.contains(t.id) { out.push(t.id) } }
+    out
+}
+
+/// Whether only the second output has a track: it is marked, or a group that it is in.
+pub fn Model.is_apart(m: Model, t: session.Track) -> bool {
+    if m.second.chosen == 0 || m.second.marks.is_empty() { return false }
+    let (id, group) = (t.id, t.group)
+    loop {
+        if m.second.marks.contains(id) { return true }
+        let .Some(g) = m.song.track(group) else { return false }
+        id = g.id
+        group = g.group
+    }
+}
+
+/// How many tracks and cells of the song are marked, for the top line. "" for none, or without a second output.
+pub fn Model.marked_text(m: Model) -> str {
+    if m.second.chosen == 0 || m.second.marks.is_empty() { return "" }
+    let p = m.song.project()
+    let count: u64 = 0
+    for t in p.tracks { if m.second.marks.contains(t.id) { count += 1 } }
+    for c in p.cells { if c.clip is .Some(x) && m.second.marks.contains(x.id) { count += 1 } }
+    if count == 0 { "" } else { "$count listen first" }
+}
+
+/// Marks tracks made from what only the player hears, or the room would hear them.
+pub fn Model.mark_made(mut m: Model, ids: [u32]) {
+    for id in ids { if !m.second.marks.contains(id) { m.second.marks.push(id) } }
+    m.ask(SECOND_HAS, 0.0)
+}
+
+/// Goes `back` in the history or forward again, and the marks go along. A track that is made after an undo gets the number of the one
+/// that was taken away, and nobody marked it.
+pub fn Model.step_marked(mut m: Model, back: bool, step: (mut Model) -> bool) -> bool {
+    if back && !m.song.can_redo() { m.second.undone.clear() }
+    let before = [id for id in m.second.marks if m.has_place(id)]
+    if !step(mut m) { return false }
+    let gone = if back { [id for id in before if !m.has_place(id)] } else { [] }
+    let again = [id for id in m.second.undone if m.has_place(id)]
+    if gone.is_empty() && again.is_empty() { return true }
+    m.second.undone.retain { id => !again.contains(id) }
+    m.second.marks.retain { id => !gone.contains(id) }
+    for id in gone { m.second.undone.push(id) }
+    m.mark_made(again)
+    true
+}
+
+// Whether a mark belongs to something in the song as it is now.
+priv fn Model.has_place(m: Model, id: u32) -> bool {
+    m.song.track(id).is_some() || m.song.project().cells.view_of().any({ c => c.clip is .Some(x) && x.id == id })
+}
+
+/// Marks in the copy of a track or group what is marked in the original, with the cells.
+pub fn Model.mark_copy(mut m: Model, of: u32, copy: u32) {
+    if m.second.marks.is_empty() { return }
+    let p = m.song.project()
+    let old = [t.id for t in p.tracks if t.id == of || m.inside(t.id, [of])]
+    let new = [t.id for t in p.tracks if t.id == copy || m.inside(t.id, [copy])]
+    let made: Vec<u32> = []
+    for i in 0..std.num.min(old.len(), new.len()) {
+        if m.second.marks.contains(old[i]) { made.push(new[i]) }
+        for c in p.cells {
+            if c.track != old[i] || !(c.clip is .Some(x) && m.second.marks.contains(x.id)) { continue }
+            for d in p.cells { if d.track == new[i] && d.row == c.row && d.clip is .Some(y) { made.push(y.id) } }
+        }
+    }
+    if !made.is_empty() { m.mark_made(made) }
+}
 
 pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.stale = true
     let id = match msg {
+        .Talk => { m.open_talkback(); return }
         .Use { place } => {
             m.menu = .Preferences { page: .Second }
             m.ask(USE_SECOND, place.to_f64())
@@ -43,7 +125,7 @@ pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
             m.ask(SECOND_HAS, 0.0)
             return
         }
-        .Track { id } => if m.song.track(id) is .Some(t) && t.kind == session.TRACK { id } else { m.notice = "Select an audio or instrument track first."; return }
+        .Track { id } => if m.song.track(id).is_some() { id } else { m.notice = "Select a track first."; return }
         .Cell => if m.clip_at(m.cursor_place()) is .Some(id) { id } else { m.notice = "There is no clip in this cell."; return }
     }
     if m.second.chosen == 0 {
@@ -58,25 +140,28 @@ pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
     m.ask(SECOND_HAS, 0.0)
 }
 
-/// Another song has other tracks, perhaps with the same ids.
+/// Another song has other tracks, perhaps with the same ids. The host gives back what was marked there and tells the engine with its plan.
 pub fn Model.forget_marks(mut m: Model) {
-    if m.second.marks.is_empty() { return }
     m.second.marks.clear()
-    m.ask(SECOND_HAS, 0.0)
+    m.second.undone.clear()
 }
 
 /// How high the page is.
 pub fn second_page_h(m: Model) -> f64 { 250.0 + ITEM_H * (m.second.names.len() + 1).to_f64() }
 
-/// The page of the preferences. `x` is where its text begins and `w` how wide that may be.
-pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
+/// The page of the preferences. `driver` is whether an ASIO driver plays, `x` is where the text begins and `w` how wide that may be.
+pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, driver: bool, x: f64, w: f64) {
     let small = ui.Font.sized(11.0, 0)
     let end = 40.0 + ITEM_H * (s.names.len() + 1).to_f64()
     write(mut v, "Second output, for example for headphones", x, 12.0, w - 110.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    let lines: Vec<str> = if s.names.is_empty() {
-        ["No other output was found. It needs a device with more than two", "channels, or another device whose name the browser shows. For", "that, press Show my devices under Main output."]
+    let lines: Vec<str> = if driver && s.names.is_empty() {
+        ["The driver has no other pair of outputs."]
+    } else if s.names.is_empty() {
+        ["No other output was found. It needs a device with more than two", "channels, or another device whose name appears here. For", "that, press Show my devices under Main output."]
+    } else if driver {
+        ["Main leaves out the click and what you mark Listen first.", "Groups keep their effects. Returns shared with Main are dry", "in the headphones. Single tracks play without sends.", "Both stay in time. A change here stops the song."]
     } else {
-        ["Main has neither the click nor what is marked Listen first in", "the menu of a track or cell. Marked tracks play without sends.", "Channels of the main device are exactly in time. Another device", "is a little late: it is for listening, not for exact timing."]
+        ["Main leaves out the click and what you mark Listen first.", "Groups keep their effects. Returns shared with Main are dry", "in the headphones. Single tracks play without sends.", "Channels on one device stay in time. Another device is late."]
     }
     for i in 0..lines.len() { write(mut v, lines[i], x, end + 8.0 + 16.0 * i.to_f64(), w, 14.0, DIM_TEXT, small) }
     if s.chosen != 0 { write(mut v, "It plays", x, end + 86.0, w, 14.0, TEXT, small) }
@@ -89,6 +174,7 @@ pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
         } }
     }
     if s.chosen == 0 { return }
+    draw_talkback_button(mut v, x, end + 138.0)
     placed(mut v, "has", x, end + 104.0) { mut v => group(mut v, "box") { mut v =>
         for (key, on, name) in [("marked", false, "The click and Listen first"), ("whole", true, "The whole mix with them")] {
             v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
@@ -116,15 +202,38 @@ pub fn app_seconds(handle: u64, chosen: u32, whole: bool, names: [u8]) -> bool {
     true
 }
 
-/// Writes 1 if the second output has the whole mix and else 0, then the ids of what only it has. Returns how many numbers that are.
+/// Writes 1 if the second output has the whole mix and else 0, then the ids of what only it has, with the tracks in marked groups. Returns how many numbers that are.
 @export("app_second")
 pub fn app_second(handle: u64, mut out: [u32]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let marks: view Vec<u32> = s.model.second.marks
+    let marks = s.model.set_apart()
     if out.len() > marks.len() {
         out[0] = if s.model.second.whole { 1 } else { 0 }
         for i in 0..marks.len() { out[i + 1] = marks[i] }
     }
     marks.len().to_u32() + 1
+}
+
+/// Writes the ids that a person marked, for the host to keep. Returns how many they are.
+@export("app_marks")
+pub fn app_marks(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let marks: view Vec<u32> = s.model.second.marks
+    if out.len() >= marks.len() { for i in 0..marks.len() { out[i] = marks[i] } }
+    marks.len().to_u32()
+}
+
+/// Takes back the ids that `app_marks` wrote, after the song was opened. An id that is not in the song stays, because undo can bring its
+/// track back. False, and no change, for too many.
+@export("app_use_marks")
+pub fn app_use_marks(handle: u64, marks: [u32]) -> bool {
+    if marks.len() > MOST_MARKS { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.second.marks = marks.to_vec()
+    s.model.launch.shown = .None
+    s.model.stale = true
+    true
 }

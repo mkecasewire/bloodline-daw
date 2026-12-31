@@ -1,6 +1,7 @@
 // Lossless FLAC storage for IndexedDB samples: detects exact 16/24-bit float32 audio,
 // encodes and decodes via engine.wasm, and verifies every float bit before accepting FLAC.
 import { alloc, instantiate } from './wasm.js'
+import { workerFault } from './late.js'
 
 const MIN_RATE = 8000
 const MAX_RATE = 192000
@@ -244,6 +245,63 @@ function readBytesSlice(parts, state, len, dst) {
   }
 }
 
+// The frames in each block of a stored file but the last; see `flac/encoder.blood`.
+const BLOCK_FRAMES = 4096
+
+/**
+ * Which bytes of a stored FLAC file hold frames `from` to `from + count`: `{ first, at, sizes, start, end }`, where `first` is the first of
+ * its blocks, `at` the first frame of that, and `sizes` the bytes of each. Nothing if the file has no list of its blocks and has to be read whole.
+ */
+export function flacPart({ frames, frameSizes }, from, count) {
+  if (!(frameSizes instanceof Uint32Array) || frameSizes.length !== Math.ceil(frames / BLOCK_FRAMES)) return
+  const first = Math.floor(from / BLOCK_FRAMES)
+  const last = Math.max(first, Math.ceil(Math.min(frames, from + count) / BLOCK_FRAMES))
+  let start = 42
+  for (let i = 0; i < first; i++) start += frameSizes[i]
+  const sizes = frameSizes.slice(first, last)
+  return { first, at: first * BLOCK_FRAMES, sizes, start, end: sizes.reduce((sum, size) => sum + size, start) }
+}
+
+/** The blocks of `part` as `flacPart` gives it, with its bytes in `data`: sound from frame `at` on. */
+function decodeFlacPart(x, { rate, count, frames, bits, scale = 'pow2', part }) {
+  const { first, at: from, sizes, data } = part
+  const total = Math.min(frames - from, sizes.length * BLOCK_FRAMES)
+  const channels = Array.from({ length: count }, () => new Float32Array(Math.max(0, total)))
+  if (total <= 0) return { rate, channels }
+  // The head of a file with these numbers. How long it is and its checksum are left out.
+  const header = new Uint8Array(42)
+  header.set([0x66, 0x4c, 0x61, 0x43, 0x80, 0, 0, 34, BLOCK_FRAMES >> 8, BLOCK_FRAMES & 255, BLOCK_FRAMES >> 8, BLOCK_FRAMES & 255])
+  header.set([rate >> 12, (rate >> 4) & 255, ((rate & 15) << 4) | ((count - 1) << 1) | ((bits - 1) >> 4), ((bits - 1) & 15) << 4], 18)
+  const most = sizes.reduce((high, size) => Math.max(high, size), 0)
+  const room = BLOCK_FRAMES * count
+  let handle = 0n
+  const memory = []
+  const take = (bytes) => (memory.push([alloc(x, bytes), bytes]), memory.at(-1)[0])
+  try {
+    const headerPtr = take(42)
+    new Uint8Array(x.memory.buffer, headerPtr, 42).set(header)
+    handle = x.bl_flac_fdec_open(headerPtr, 42)
+    if (!handle || !x.bl_flac_fdec_from(handle, first)) throw Error('Could not open frame-indexed FLAC decoder')
+    const packetPtr = take(most)
+    const outPtr = take(room * 4)
+    let at = 0
+    let offset = 0
+    for (const size of sizes) {
+      new Uint8Array(x.memory.buffer, packetPtr, size).set(data.subarray(offset, offset + size))
+      offset += size
+      const n = x.bl_flac_fdec_frame_f32(handle, packetPtr, size, scale === 'asym' ? 1 : 0, outPtr, room)
+      if (n !== Math.min(BLOCK_FRAMES, total - at) * count) throw Error('Stored FLAC audio is damaged')
+      const view = new Float32Array(x.memory.buffer, outPtr, n)
+      for (const [side, channel] of channels.entries()) for (let i = side, to = at; i < n; i += count, to++) channel[to] = view[i]
+      at += n / count
+    }
+    return { rate, channels }
+  } finally {
+    for (const [ptr, bytes] of memory) x.blood_free(ptr, bytes)
+    if (handle) x.bl_flac_fdec_close(handle)
+  }
+}
+
 function decodeFlacIndexed(x, record, parts) {
   const { rate, count, frames, bits, scale = 'pow2', frameSizes } = record
   let totalBytes = 0
@@ -336,7 +394,7 @@ function decodeFlacIndexed(x, record, parts) {
   }
 }
 
-/** Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`. */
+/** Decodes a stored FLAC record (`{ rate, count, frames, bits, scale, data | parts, frameSizes? }`) back to `{ rate, channels }`, or only the blocks in its `part`. */
 export function decodeFlacSample(x, record) {
   if (!record || record.format !== 'flac') throw Error('Not a stored FLAC record')
   const { rate, count, frames, bits, scale = 'pow2' } = record
@@ -345,6 +403,7 @@ export function decodeFlacSample(x, record) {
   if (!Number.isSafeInteger(frames) || frames <= 0) throw Error('Invalid FLAC frame count')
   if (bits !== 16 && bits !== 24) throw Error('Unsupported FLAC bit depth')
   if (scale !== 'pow2' && !(scale === 'asym' && bits === 16)) throw Error('Unsupported FLAC float mapping')
+  if (record.part) return decodeFlacPart(x, record)
   const parts = record.parts ?? (record.data ? [record.data] : null)
   if (!Array.isArray(parts) || !parts.length || !parts.every((p) => p instanceof Uint8Array)) {
     throw Error('Missing stored FLAC audio bytes')
@@ -548,7 +607,7 @@ function workerChannel(loadWasm, workerUrl, idleMs = 0) {
           else job.reject(Error(data.message || 'FLAC worker failed'))
         }
         worker.onmessageerror = () => drop(Error('FLAC worker message failed'))
-        worker.onerror = (event) => drop(Error(event.message?.replace(/^Uncaught Error: /, '') || 'FLAC worker failed'))
+        worker.onerror = (event) => drop(Error(workerFault(event)))
       }
       const id = ++seq
       const first = !sentWasm
@@ -641,6 +700,7 @@ export function createFlacStorage(
       const buffers = Array.isArray(record?.parts)
         ? record.parts.filter((p) => p?.buffer instanceof ArrayBuffer).map((p) => p.buffer)
         : record?.data?.buffer instanceof ArrayBuffer ? [record.data.buffer] : []
+      if (record?.part) buffers.push(record.part.data.buffer)
       if (record?.frameSizes?.buffer instanceof ArrayBuffer) buffers.push(record.frameSizes.buffer)
       return decoders.ask({ type: 'decode', record }, buffers)
     },

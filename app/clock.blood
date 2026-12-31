@@ -48,7 +48,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
 pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     m.stale = true
-    if m.follow_take(at, playing) { return }
+    if m.follow_take(at, playing) || m.follow_practice(at, playing) { return }
     if !playing && m.clashes.listening.is_some() { m.quiet_clash(); return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
@@ -84,14 +84,17 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.shake_strings(passed)
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()
     m.check_lyrics()
+    m.check_details()
     m.check_heavy()
     m.check_led()
     m.check_tour()
     m.check_fill()
+    m.tick_chain()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
     if !m.clock.playing { return }
     m.stale = true
@@ -131,4 +134,29 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     m.stale = true
+}
+
+/// What still sounds after a stop, such as a long echo.
+@derive(Copy)
+pub struct Ringing { on: bool = false, since: u64 = 0, heard: bool = false }
+
+// Everybody expects a second of it, and below this level nothing is heard.
+priv const RING_NS: u64 = 1_000_000_000
+priv const RING_LEVEL: f64 = 0.001
+
+/// The engine still makes sound after a stop, or no longer. Call it after `meters`.
+pub fn Model.ring(mut m: Model, on: bool) {
+    if on != m.ringing.on { m.ringing = Ringing { on, since: m.clock.now }; m.stale = true }
+    if on && !m.ringing.heard && m.clock.now - m.ringing.since >= RING_NS && m.levels.view_of().any({ x => x.now > RING_LEVEL }) { m.ringing.heard = true; m.stale = true }
+}
+
+/// Says after a stop what is still heard, and how it ends.
+pub fn Model.ring_text(m: Model) -> str { if m.ringing.heard { "An echo or a long note still sounds. Press Stop to end it." } else { "" } }
+
+/// See `Model.ring`.
+@export("app_ringing")
+pub fn app_ringing(handle: u64, on: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.ring(on)
 }

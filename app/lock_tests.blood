@@ -1,0 +1,64 @@
+/// Drives the locks of clips and tracks in the whole interface.
+namespace app
+
+test "a clip is locked in its menu, stays when it is dragged or deleted, and the bottom line unlocks it" {
+    let (r, id) = one_riff()
+    r.m.menu = .Lane { x: 400.0, y: 60.0 }
+    r.redraw()
+    r.press_button("Lock")
+    assert r.m.notice == "1 clip locked against changes." && r.m.song.clip(id) is .Some(c) && r.m.clip_label(c).contains(", locked, on")
+    let was = r.m.song.project().clips.clone()
+    r.key(0, DELETE)
+    assert r.m.song.project().clips == was && r.m.notice == "“Riff” is locked, so this was not changed." && r.m.offers_unlock()
+    // Another message ends the offer, and a copy can be changed.
+    r.run("Duplicate the selection")
+    assert !r.m.offers_unlock() && r.m.song.project().clips.len() == was.len() + 1 && !r.m.clips_locked()
+    r.key(0, DELETE)
+    assert r.m.song.project().clips == was
+    r.m.picked = [id]
+    r.key(0, DELETE)
+    r.press_button("Unlock")
+    assert r.m.notice == "1 clip unlocked." && !r.m.clips_locked()
+    r.key(0, DELETE)
+    assert r.m.song.clip(id).is_none()
+}
+
+test "a locked track says so in its header, and refuses its clips and effects but not its volume" {
+    let (r, id) = one_riff()
+    let track = (if r.m.song.clip(id) is .Some(c) { c.track } else { 0 })
+    r.m.menu = .Track { id: track }
+    r.redraw()
+    r.press_button("Lock")
+    assert r.m.track_locked(track) && r.m.notice.starts_with("1 track locked")
+    r.m.picked = [id]
+    assert r.m.song.set_track_gain(track, 0.5) && r.m.song.add_effect(track, catalog.DELAY, 0).is_none()
+    r.key(0, DELETE)
+    assert r.m.notice == "“Bass” is locked, so nothing on it was changed."
+    r.press_button("Leave it locked")
+    assert r.m.notice.is_empty() && r.m.track_locked(track)
+    r.key(0, DELETE)
+    r.press_button("Unlock")
+    r.key(0, DELETE)
+    assert !r.m.track_locked(track) && r.m.song.clip(id).is_none()
+}
+
+test "a take over a locked clip lands on a new track and says so" {
+    let (r, id) = one_riff()
+    let track = (if r.m.song.clip(id) is .Some(c) { c.track } else { 0 })
+    assert r.m.song.set_clips_locked([id], true) && r.m.song.begin_takes([], track, 0.0)
+    let made = r.m.song.end_takes([], 0.0, session.PlayedNotes { start: 0.0, dur: 4.0, notes: [notes.Note { start: 1.0, length: 1.0, pitch: 50 }] })
+    assert made.len() == 1 && r.m.explain_locked() && r.m.notice == "“Riff” is locked, so what you recorded is on a new track." && !r.m.offers_unlock()
+}
+
+test "nothing is locked while a track records, and a lock can still be opened" {
+    let (r, id) = one_riff()
+    let track = (if r.m.song.clip(id) is .Some(c) { c.track } else { 0 })
+    r.m.picked = [id]
+    r.m.rec.stage = .Running
+    r.m.on_lock(.Track { id: track })
+    r.m.on_lock(.Clips)
+    assert r.m.notice == "Stop recording before you lock anything." && !r.m.track_locked(track) && !r.m.clips_locked()
+    assert r.m.song.set_track_locked(track, true)
+    r.m.on_lock(.Track { id: track })
+    assert !r.m.track_locked(track)
+}

@@ -2,8 +2,10 @@ import { EV, A11Y_ACT, ROLE, A11Y_FLAG, CTRL_OVERLAY, EDIT_OP, STRIDE } from './
 import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
+import { onPicture } from './pictures.js' // Bloodline
+import { fromHere, pressPlace } from './from-here.js' // Bloodline
 import { isClip, settling } from './settle.js' // Bloodline
-import { aim, gestures, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
+import { gestures, landing, reachable, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
 export const MAX_TIMEOUT_MS = 2_147_483_647
@@ -373,6 +375,8 @@ export function shortcutCode(e, shortcuts) {
 }
 // In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
+/** Whether Down goes from this field to a list below it, which the app says by calling the field selectable. */
+export const fieldHasList = c => c.role === ROLE.textField && !!(c.flags & A11Y_FLAG.selectable)
 // Held down, these go on; other shortcuts act once.
 const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
@@ -398,6 +402,14 @@ const keyCode = key => key === 'Enter' ? 13
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
   : 0
 
+// Each frame owns its control rectangles. Compare the fields mirrored on buttons,
+// including focus for the tab stop of an unselected clip.
+function sameButton(a, b) {
+  return a === b || (a && a.name === b.name && a.value === b.value && a.role === b.role &&
+    a.flags === b.flags && a.rect[0] === b.rect[0] && a.rect[1] === b.rect[1] &&
+    a.rect[2] === b.rect[2] && a.rect[3] === b.rect[3])
+}
+
 // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
 // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
 // controls cross in the middle of a spring.
@@ -406,6 +418,9 @@ export function semantics(
 ) {
   const containers = accessOverlay ? [access, accessOverlay] : [access]
   const nodes = new Map()
+  // A modal can temporarily remove the entire arrangement. Keep only detached
+  // buttons, by ID so their handlers still target the same control. Never cache editors.
+  const spare = new Map()
   const pendingMoves = new Map()
   const pendingBlurDrops = new Map()
   const parked = new Set()
@@ -510,6 +525,10 @@ export function semantics(
     if (unverifiedPointerFocus === b) unverifiedPointerFocus = null
     if (nodes.get(id) === b) nodes.delete(id)
     b.remove()
+    if (!isInputElement(b)) {
+      spare.set(id, b)
+      if (spare.size > 1280) spare.delete(spare.keys().next().value)
+    }
   }
   const scheduleBlurDrop = (id, b) => {
     if (!inAccess(b)) {
@@ -762,14 +781,28 @@ export function semantics(
         const input = c.role === ROLE.textField
         let b = nodes.get(c.id)
         if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
+        if (!b && !input && spare.has(c.id)) {
+          b = spare.get(c.id)
+          nodes.set(c.id, b)
+        }
+        if (!b || !b.parentNode) spare.delete(c.id)
         b ??= create(c.id, input)
         if (parked.delete(c.id)) {
           clearBlurDrop(b)
           unparkNode(b)
         }
-        // Bloodline: a clip as it was (see settle.js).
-        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
-        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
+        const clipTab = !input && isClip(c) && c.id === nextFocus
+        if (!input && b.clipTab === clipTab && sameButton(b.control, c)) {
+          if (host.children[idx] === b) continue
+          if (!b.parentNode) {
+            host.insertBefore(b, host.children[idx] ?? null)
+            continue
+          }
+        }
+        if (!input) {
+          b.control = c
+          b.clipTab = clipTab
+        }
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -782,6 +815,7 @@ export function semantics(
           // Bloodline: no label as a placeholder. The app draws its own hints.
         }
         if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+        b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
         if (isPlainButton && (c.flags & A11Y_FLAG.selectable)) b.ariaPressed = String(!!(c.flags & A11Y_FLAG.selected))
@@ -1000,6 +1034,7 @@ export function semantics(
     parked.clear()
     pendingMoves.clear()
     nodes.clear()
+    spare.clear()
   }
   return sync
 }
@@ -1054,7 +1089,7 @@ export async function start(opts = {}) {
     else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
+    opts.app ?? opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
     renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
@@ -1254,6 +1289,8 @@ export async function start(opts = {}) {
     return frame
   }
 
+  // Bloodline: a picture arrived that a frame before should have shown.
+  cleanups.push(onPicture(() => { draw.forget?.(); nextFrame() }))
   // Bloodline: asks for a frame once the clips have stopped.
   let settleTimer = 0
   const settled = settling(ms => {
@@ -1412,10 +1449,11 @@ export async function start(opts = {}) {
       using = type === 'lifted' || type === 'rested' ? 'touch' : type
       return ui.exports.app_pointer(ui.handle, ['mouse', 'touch', 'pen', 'lifted', 'rested'].indexOf(type), x, y)
     }
+    const placed = c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) })
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y) & ~ON_HANDLE
       if (zone === ZONE.press || zone === ZONE.pad) return zone
-      const controls = controlsAt({ x, y })
+      const controls = reachable(controlsAt({ x, y }).map(placed), lastFrame?.modal)
       const slider = controls.find(c => c.value?.startsWith('\u0001slider'))
       if (!slider) return controls.some(c => c.value?.startsWith('\u0001drawn')) ? ZONE.hold : zone
       const [, , wide, high] = slider.rect
@@ -1427,8 +1465,7 @@ export async function start(opts = {}) {
     const drawn = ({ x, y }) => {
       const zone = tell('touch', x, y)
       if (zone & ON_HANDLE || zone === ZONE.press || zone === ZONE.pad || !lastFrame) return [0, 0]
-      const all = lastFrame.controls.map(c => ({ rect: c.rect, value: c.value, over: !!(c.flags & CTRL_OVERLAY) }))
-      const to = aim(lastFrame.modal ? all.filter(c => c.over) : all, x, y)
+      const to = landing(lastFrame.controls.map(placed), lastFrame.modal, x, y)
       return [to.x - x, to.y - y]
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
@@ -1514,6 +1551,20 @@ export async function start(opts = {}) {
     listen(surface, 'contextmenu', e => {
       if (!isTextTarget(e.target)) e.preventDefault()
     })
+    // Bloodline: Tab after a press on a place without a control; see from-here.js.
+    const pressed = pressPlace()
+    for (const el of [access, accessOverlay]) listen(el, 'focusin', pressed.forget)
+    const tabFromHere = e => {
+      const at = pressed.take()
+      if (!at || document.activeElement !== surface) return
+      const all = [...(access.inert ? [] : access.children), ...accessOverlay.children]
+        .filter(el => !el.disabled && !el.dataset.offscreen && el.tabIndex >= 0)
+      const next = fromHere(all.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }), ...at, e.shiftKey)
+      if (!next) return
+      sync?.focusEl(all[next.at], false)
+      if (next.lands) e.preventDefault()
+      else sync?.noteTab(e)
+    }
     // Clear post-blur and pending-Tab state on any pointerdown (including outside #surface)
     // without forwarding external clicks to Blood.
     listen(window, 'pointerdown', () => {
@@ -1523,6 +1574,7 @@ export async function start(opts = {}) {
     }, { capture: true })
     listen(surface, 'pointerdown', e => {
       if (tornDown) return
+      pressed.press(e) // Bloodline
       lastInputWasPointer = true
       blurredSinceInput = false
       sync?.noteTab(false)
@@ -1609,7 +1661,7 @@ export async function start(opts = {}) {
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
       if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
       e.preventDefault()
       e.stopPropagation()
       if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
@@ -1674,6 +1726,7 @@ export async function start(opts = {}) {
         else syncKeyMode()
       } else {
         syncKeyMode()
+        if (isTab) tabFromHere(e) // Bloodline
       }
     })
     listen(window, 'blur', () => {

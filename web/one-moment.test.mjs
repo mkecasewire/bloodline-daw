@@ -5,7 +5,7 @@ import { mainParts } from '../tools/main_parts.mjs'
 
 const PARTS = [
   'finishedPlan', 'exportPlan', 'planNow', 'songReady', 'songAudio', 'takeSong', 'exportAbleton', 'exportDawproject', 'saveReaperProject', 'saveAafSession',
-  'saveCopy', 'saveProjectFile', 'sendTracks', 'renderExport', 'finishFiles', 'settingsNow', 'startVersions', 'startExport',
+  'saveCopy', 'copyOf', 'saveProjectFile', 'sendTracks', 'renderExport', 'finishFiles', 'settingsNow', 'startVersions', 'startExport',
   'saveMidi', 'saveSheet', 'songTitle', 'projectJson',
 ]
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -99,6 +99,7 @@ function page(settings = {}) {
     get exportPicture() { return { rev } }, songPlaying: false, fewCores: false, STEMS_BYTES: 1, SAVE_COPY: 1, SHEET_NAMES: ['Sheet'], Worker,
     WebAssembly: { compile: () => wait({}) }, copyReminder: undefined,
     load: (name) => wait(modules[name]),
+    arrive: (load) => load(),
     pull: (x, Type, read) => read(0, 0), lend: (x, slices, use) => use(...slices.map((bytes) => new TextDecoder().decode(bytes)), 0),
     status: nothing, show: nothing, takeBack: nothing, syncPlugins: nothing,
     sendExportState: (state, ...rest) => { if (state === 3 || state === 0) problems.push([state, ...rest]) },
@@ -112,9 +113,9 @@ function page(settings = {}) {
     convert: (sample) => wait(sample),
     savedAudioIds: () => new Set([1]), savedSampleIds: () => new Set([1]),
     readPlan: () => ({ rev }), clicks: () => ({ rev }), secondOutput: { only: () => ({ rev }) },
-    withoutClicks: (plan, clicks) => ({ ...plan, clicks }), withoutTracks: (plan, only) => ({ ...plan, only }),
+    withoutClicks: (plan, clicks) => ({ ...plan, clicks }), withoutTracks: (plan, only) => ({ ...plan, only }), exportMix: (plan, only) => ({ ...plan, only }), readInPieces: () => new Set(), isLong: () => false,
     renderPart: nothing, mixPlan: (plan) => plan, planSamples: () => [1], loadEngine: () => wait({}), workersFor: () => 1,
-    readExportSettings: () => exports.app_export_settings(), tracksJson: () => exports.app_tracks_json(), uncovered: () => [], keepExport: (_, name) => assert.equal(typeof name, 'string'),
+    readExportSettings: () => exports.app_export_settings(), tracksJson: () => exports.app_tracks_json(), uncovered: () => [], tempoOf: () => '', keepExport: (_, name) => assert.equal(typeof name, 'string'),
     withoutStrays: () => exports.app_save(), withHiddenApp: (use) => use(2), loadInto: () => true,
     exportFilename: (name) => `${name}.wav`, clicksNote: () => '', exportNote: () => '', stemsNote: () => '',
     fileTitle: (name) => name, fileName: () => 'x', files: (count) => count,

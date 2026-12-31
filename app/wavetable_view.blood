@@ -143,14 +143,14 @@ pub fn Model.wave_hint(m: Model) -> Option<str> {
     if x.kind != catalog.WAVETABLE { return .None }
     let all = wave_moves(m.heard(x.to_owned()).params, index)
     if all.is_empty() { return .None }
-    let names = [{ let (from, amount) = one; "${SOURCES[from.to_u64()]} by ${amount_text(amount)}" } for one in all]
+    let names = [{ let (from, amount) = one; "${SOURCES[from.to_u64()]} by ${amount_text(m.prefs.notes, amount)}" } for one in all]
     .Some("${wave_name(index)} is moved by ${std.text.join(names, " and ")}. The connections are on the left.")
 }
 
 priv fn wave_name(index: u32) -> str { if catalog.param(catalog.WAVETABLE, index) is .Some(p) { p.name } else { "" } }
 
 // As the list of connections shows it.
-priv fn amount_text(x: f64) -> str { if catalog.param(catalog.WAVETABLE, catalog.WT_AMOUNT) is .Some(p) { setting_text(p, x) } else { "" } }
+priv fn amount_text(names: NoteNames, x: f64) -> str { if catalog.param(catalog.WAVETABLE, catalog.WT_AMOUNT) is .Some(p) { setting_text(names, p, x) } else { "" } }
 
 /// The names of the choices of a setting: tables, sources and targets. None for any other.
 priv fn wavetable_choices(index: u32) -> Vec<str> {
@@ -288,13 +288,13 @@ priv fn amount_box(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32)
         let middle = 3.0 + bar_w / 2.0
         let to = middle + value * bar_w / 2.0
         block(mut v, 3.0, 7.0, bar_w, 6.0, rgb(TROUGH))
-        block(mut v, std.f64.min(middle, to), 7.0, std.f64.abs(to - middle), 6.0, rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL)))
+        moved_bar(mut v, std.f64.min(middle, to), 7.0, std.f64.abs(to - middle), 6.0, m.control_ink(.Some(m.setting_control(id, index)), FILL))
         block(mut v, std.f64.floor(middle), 5.0, 1.0, 10.0, rgb(TEXT))
-        write(mut v, setting_text(p, value), bar_w + 4.0, 3.0, w - bar_w - 7.0, 14.0, wave_ink(m, x, index), ui.Font.aligned(11.0, 0, .Right))
+        write(mut v, setting_text(m.prefs.notes, p, value), bar_w + 4.0, 3.0, w - bar_w - 7.0, 14.0, wave_ink(m, x, index), ui.Font.aligned(11.0, 0, .Right))
         let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
         let clear = invisible(mut v)
         v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+        describe_slider(mut v, travel_of(p, value), setting_text(m.prefs.notes, p, value))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -325,7 +325,7 @@ priv fn wave_ink(m: Model, x: session.Device, index: u32) -> u32 {
 
 // A choice that opens a list.
 priv fn choice_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, look: Look, w: f64, h: f64, move msg: Msg) {
-    wave_button(mut v, m, x, index, choice_text(x.kind, index, wave_value(x, index)), look, w, h, move msg)
+    wave_button(mut v, m, x, index, choice_text(m.prefs.notes, x.kind, index, wave_value(x, index)), look, w, h, move msg)
 }
 
 priv fn switch_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64) {

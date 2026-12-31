@@ -33,7 +33,7 @@ priv struct Part { name: str, keys: Vec<i8>, staves: Vec<Staff> = [], dynamics: 
 priv struct Bar { second: f64, top: u8, bottom: u32, length: u64 }
 
 @derive(std.Json)
-priv struct Pages { title: str, note: str, paper: str, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
+priv struct Pages { title: str, note: str, paper: str, first: i64, bars: Vec<Bar> = [], parts: Vec<Part> = [] }
 
 priv fn place(h: score.Head, top: i64, shift: i8) -> Head {
     let sign = if !h.accidental { "" } else { match h.alter { -2 => "♭♭", -1 => "♭", 0 => "♮", 1 => "♯", _ => "♯♯" } }
@@ -60,12 +60,15 @@ priv fn staff(s: score.Staff) -> Staff {
                 let value: u8 = match e.value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
                 let lyric = if e.lyric is .Some(l) { l.text.clone() } else { "" }
                 let heads: Vec<Head> = []
+                // One sign is enough for a chord with two open drums.
+                let (circle, signed) = (e.heads.any({ h => h.shape == .CircleCross && !h.tied_from }), false)
                 for h in e.heads {
                     let head = place(h, top, m.octaves)
                     let open = h.shape == .CircleCross
                     // A closed hi-hat lies where the open one does.
                     let closed = ringing && h.shape == .Cross && h.step == 4 && h.octave == 5
-                    if !h.tied_from { head.mark = if open { "o" } else if closed { "+" } else { "" } }
+                    if !h.tied_from && !signed { head.mark = if open { "o" } else if closed && !circle { "+" } else { "" } }
+                    if !head.mark.is_empty() { signed = true }
                     if open { ringing = true } else if closed { ringing = false }
                     heads.push(move head)
                 }
@@ -84,7 +87,7 @@ priv fn staff(s: score.Staff) -> Staff {
 /// Returns the parts and measures as JSON with each bar on the playback clock, for US Letter or A4. `note` is shown beside the pages.
 pub fn pages(song: score.Score, seconds: [f64], note: str, letter: bool) -> str {
     if seconds.len() != song.bars.len() { return "" }
-    let out = Pages { title: song.title.clone(), note: note.clone(), paper: if letter { "Letter" } else { "A4" } }
+    let out = Pages { title: song.title.clone(), note: note.clone(), paper: if letter { "Letter" } else { "A4" }, first: song.first }
     for i in 0..song.bars.len() {
         let b = song.bars[i]
         out.bars.push(Bar { second: seconds[i], top: b.numerator, bottom: b.denominator, length: b.length })

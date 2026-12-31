@@ -31,7 +31,7 @@ priv fn MuseSpan.has(s: MuseSpan, bar: u64, at: f64) -> bool {
 // The place in a voice, and how much shorter the tuplets around it make a note.
 priv struct MuseClock { at: f64 = 0.0, tuplets: Vec<f64> = [] }
 
-priv struct MuseWriter { out: str = "", instruments: u64 = 0, copies: u64 = 0, silent: u64 = 0 }
+priv struct MuseWriter { turns: Map<u32, str> = Map.new<u32, str>(), out: str = "", instruments: u64 = 0, copies: u64 = 0, silent: u64 = 0 }
 
 priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
 
@@ -272,12 +272,14 @@ priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, shar
     // Notes that hurry after a chord wait for it, and a fermata stands before its note.
     let late = ""
     let held = false
+    // The strokes of a tremolo that goes on in the next chord.
+    let turns = w.turns.get_cloned(voice) ?? ""
     let c = d.first(voice)
     while c != 0 {
         let at = k.at
         let length = k.step(d, c)
         if share != .Signs && d.is(c, "Chord") {
-            let notes = muse_chord(d, p, s, c, bar, at, length, held, !k.tuplets.is_empty(), mut w.silent)
+            let notes = muse_chord(d, p, s, c, bar, at, length, held, !k.tuplets.is_empty(), mut turns, mut w.silent)
             if is_late_grace(d, c) { late.push(notes) } else {
                 w.out.push(notes)
                 if length > 0.0 { w.out.push(late); late = ""; held = false }
@@ -290,6 +292,13 @@ priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, shar
         else if share != .Notes { muse_sign(d, p, c, mut held, mut w) }
         if d.is(c, "MeasureRepeat") && share == .All { w.copies += 1 }
         c = d.next(c)
+    }
+    if !turns.is_empty() && share == .All && bar + 1 < s.bars.len() {
+        let voices = d.all(s.bars[bar], "voice")
+        let following = d.all(s.bars[bar + 1], "voice")
+        if voices.find_index({ x => x == voice }) is .Some(k) && k < following.len() {
+            let _ = w.turns.insert(following[k], turns)
+        }
     }
     if held { w.out.push("<barline><fermata/></barline>") }
     if k.at > 0.0 { w.out.push("<backup><duration>${k.at}</duration></backup>") }
@@ -353,13 +362,14 @@ priv fn muse_sign(d: Doc, p: MusePart, c: u32, mut held: bool, mut w: MuseWriter
 }
 
 // A chord with all that belongs to it.
-priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64, length: f64, held: bool, tuplet: bool, mut silent: u64) -> str {
+priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64, length: f64, held: bool, tuplet: bool, mut turns: str, mut silent: u64) -> str {
     let early = is_early_grace(d, c)
     let grace = early || is_late_grace(d, c)
     if !grace && length <= 0.0 { return "" }
     let quick = ["acciaccatura", "grace16", "grace32"].any({ x => d.has(c, x) })
     let mark = if !early { "<grace steal-time-previous=\"50\"/>" } else if quick { "<grace slash=\"yes\"/>" } else { "<grace/>" }
     let (signs, shape) = ("", "")
+    if !grace && !turns.is_empty() { signs = "<tremolo type=\"stop\">$turns</tremolo>"; turns = "" }
     let child = d.first(c)
     while child != 0 {
         let kind = d.text(child, "subtype")
@@ -374,8 +384,10 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
             if kind.contains("Marcato") { shape.push("<strong-accent/>") }
             if kind.contains("taccat") { shape.push("<staccato/>") }
         } else if d.name(child).starts_with("Tremolo") {
-            // "c8" stands between two notes.
-            signs.push(match kind { "r8" => "<tremolo>1</tremolo>", "r16" => "<tremolo>2</tremolo>", "r32" => "<tremolo>3</tremolo>", "r64" => "<tremolo>4</tremolo>", "buzzroll" => "<tremolo/>", _ => "<tremolo type=\"start\"/>" })
+            // "c8" stands between two notes. It is written at the first one.
+            let between = match kind { "c8" => "1", "c16" => "2", "c32" => "3", "c64" => "4", _ => "" }
+            if !between.is_empty() && !grace { turns = between.clone(); signs.push("<tremolo type=\"start\">$between</tremolo>") }
+            else { signs.push(match kind { "r8" => "<tremolo>1</tremolo>", "r16" => "<tremolo>2</tremolo>", "r32" => "<tremolo>3</tremolo>", "r64" => "<tremolo>4</tremolo>", "buzzroll" => "<tremolo/>", _ => "<other-ornament/>" }) }
         }
         child = d.next(child)
     }
@@ -411,6 +423,7 @@ priv fn muse_chord(d: Doc, p: MusePart, s: MuseStaff, c: u32, bar: u64, at: f64,
                 let number = std.num.min(index + 1, 16)
                 if d.has(x, "prev") { slides.push("<slide type=\"stop\" number=\"$number\"/>") }
                 if d.has(x, "next") { slides.push("<slide type=\"start\" number=\"$number\"/>") }
+                if !d.has(x, "prev") && !d.has(x, "next") { slides.push("<slide/>") }
             }
         }
         if tuplet { out.push("<time-modification/>") }

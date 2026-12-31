@@ -5,6 +5,7 @@ import { createSetView, viewOf } from './set-view.js'
 import { pressOf, stayAwake } from './stage.js'
 import { toEars } from './to-ears.js'
 import { mixPlan, planSamples, planSeconds } from './wasm.js'
+import { workerFault } from './late.js'
 
 export const names = 'C C♯ D E♭ E F F♯ G A♭ A B♭ B'.split(' ')
 export const scales = ['major', 'minor', 'harmonic minor', 'melodic minor', 'Dorian', 'Phrygian', 'Lydian',
@@ -25,7 +26,7 @@ function render(job, signal) {
     abort = () => reject(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.channels)
-    worker.onerror = event => reject(Error(event.message || 'The song could not be prepared.'))
+    worker.onerror = event => reject(Error(workerFault(event)))
     const buffers = job.samples.flatMap(([, channels]) => channels.map(data => data.buffer))
     worker.postMessage(job, [...new Set(buffers)])
   }).finally(() => {
@@ -41,13 +42,13 @@ export async function prepareSong(host, id, context, playingBytes, signal) {
   const tooLarge = 'This song needs more memory. Try a stereo mix of it instead.'
   const json = await host.store.readSong(id)
   signal.throwIfAborted()
-  if (!json) throw Error('This song is no longer saved in this browser.')
+  if (!json) throw Error('This song is no longer saved here.')
   const { samples: sources, renders = [] } = JSON.parse(new TextDecoder().decode(json))
   const estimate = sources.reduce((n, s) => n + 4 * s.frames * s.channels * (1 + rate / s.rate), 0)
   if (estimate + renders.reduce((sum, item) => sum + 16 * item.frames, 0) > budget) throw Error(tooLarge)
   const song = await host.store.wholeSong(id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
-  if (!song) throw Error('This song is no longer saved in this browser.')
+  if (!song) throw Error('This song is no longer saved here.')
   if (song.missing) throw Error('A recording is missing. Find it in the song first.')
   // wholeSong reads the project and recordings together, including changes from another tab.
   let bytes = 0
@@ -476,7 +477,7 @@ export async function openSetList(host) {
     }
     picker.disabled = get('.add').disabled = !songs.length
     edit()
-    status.textContent = songs.length ? '' : 'Save a song in this browser first.'
+    status.textContent = songs.length ? '' : 'Save a song here first.'
     if (pad && panel.open) listen(false)
   } catch (error) { status.textContent = error.message }
 }

@@ -118,7 +118,7 @@ test('a reference song that cannot be taken out of a full disk says so in plain 
   await references.perform(0)
   disk.full = true
   await references.perform(8)
-  assert.deepEqual([shown.names, shown.note], [[], 'No room to keep this change after the tab closes.'])
+  assert.deepEqual([shown.names, shown.note], [[], 'No room to keep this change after you close Bloodline.'])
 })
 
 test('what is kept for all songs is weighed, and a store that is not there yet is not made', async () => {
@@ -191,6 +191,8 @@ test('the files of large exports are counted and removed, except one that is bei
   })
   let root = folder({})
   t.mock.method(console, 'warn', () => {})
+  // Node 20 has none that could be replaced.
+  if (!('navigator' in globalThis)) Object.defineProperty(globalThis, 'navigator', { configurable: true, get: () => undefined })
   t.mock.getter(globalThis, 'navigator', () => ({ storage: { getDirectory: async () => root } }))
   assert.equal(await exportFilesSize(), 0)
   assert.deepEqual(root.entries, {})

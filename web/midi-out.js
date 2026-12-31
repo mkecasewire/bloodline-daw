@@ -27,7 +27,15 @@ const PRESSED = 2 + CONTROLLERS
 // Behind it bank, fine bank and program, each at this number and its place in `settings`.
 const PICKED = 2 + CONTROLLERS
 
-const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch <= 127
+// `session.SWITCH`: the velocity of the key switch of a playing style. One that is sent again after a jump is down this many ms.
+const SWITCH = 2, SWITCH_MS = 10
+// What the styles of notes move: from 128 on a controller by its number and 256 the program, and 512 more for each channel from 1 on.
+const STYLED = 128, STYLE_PROGRAM = 256, STYLE_CHANNEL = 512
+
+// A key on a channel of its own has 1024 more for each channel from 1 on. It is told from others by all of that number.
+const KEY_CHANNEL = 1024
+const key = (pitch) => Number.isInteger(pitch) && pitch >= 0 && pitch < KEY_CHANNEL * 17 && pitch % KEY_CHANNEL < 128
+const channelOf = (pitch, channel) => (pitch >= KEY_CHANNEL ? Math.floor(pitch / KEY_CHANNEL) - 1 : channel)
 const byte = (value) => Math.max(0, Math.min(127, Math.round(value) || 0))
 
 /**
@@ -56,7 +64,7 @@ function piece({ notes, moves }, rate, loop) {
   for (let i = 0; i + 3 < notes.length; i += 4) if (key(notes[i + 2])) rows.push(notes.slice(i, i + 4))
   rows.sort((a, b) => a[0] - b[0])
   // A loop of no length would never end.
-  return { rows, moves: new Map(moves.map((move) => [move.what, move])), rate, loop: loop && (loop.end - loop.start) / rate >= 10 ? loop : null }
+  return { rows, moves: new Map(moves.map((move) => [move.what, move])), styled: moves.filter(({ what }) => what >= STYLED), rate, loop: loop && (loop.end - loop.start) / rate >= 10 ? loop : null }
 }
 
 function walk({ rate, loop }, position, ms) {
@@ -140,7 +148,7 @@ export function createMidiOut({
   function press(track, pitch, velocity, at) {
     // Behind the message that ends the same key of before a jump.
     const from = Math.max(at, now(), track.floors.get(pitch) ?? 0)
-    send(track, [NOTE_ON | track.channel, pitch, Math.max(1, byte(velocity * 127))], from)
+    send(track, [NOTE_ON | channelOf(pitch, track.channel), pitch & 127, Math.max(1, byte(velocity * 127))], from)
     track.sounding.set(pitch, { from, until: Infinity })
   }
 
@@ -189,7 +197,7 @@ export function createMidiOut({
       end = Math.max(end, note.until)
       return false
     })
-    if (!deferred) send(track, [NOTE_OFF | track.channel, pitch, 0], end)
+    if (!deferred) send(track, [NOTE_OFF | channelOf(pitch, track.channel), pitch & 127, 0], end)
     track.sounding.set(pitch, { from, until })
   }
 
@@ -208,8 +216,8 @@ export function createMidiOut({
     }
     const pitches = [...track.sounding].filter(([pitch, { until }]) => until >= time && !track.hands.has(pitch)).map(([pitch]) => pitch)
     for (const pitch of pitches) {
-      if (!heldElsewhere(track, pitch, time)) send(track, [NOTE_OFF | track.channel, pitch, 0], time)
-      if (after > time + 1 && !heldElsewhere(track, pitch, after)) send(track, [NOTE_OFF | track.channel, pitch, 0], after)
+      if (!heldElsewhere(track, pitch, time)) send(track, [NOTE_OFF | channelOf(pitch, track.channel), pitch & 127, 0], time)
+      if (after > time + 1 && !heldElsewhere(track, pitch, after)) send(track, [NOTE_OFF | channelOf(pitch, track.channel), pitch & 127, 0], after)
       track.sounding.delete(pitch)
       track.floors.set(pitch, after + 1)
     }
@@ -228,13 +236,22 @@ export function createMidiOut({
     if (now() < at) return
     track.again = null
     try {
-      for (const pitch of pitches) if (!(track.sounding.get(pitch)?.until >= now()) && !heldElsewhere(track, pitch, now())) port?.send([NOTE_OFF | channel, pitch, 0])
+      for (const pitch of pitches) if (!(track.sounding.get(pitch)?.until >= now()) && !heldElsewhere(track, pitch, now())) port?.send([NOTE_OFF | channelOf(pitch, channel), pitch & 127, 0])
     } catch {
       // Unplugged devices hold no notes that could be ended.
     }
   }
 
   function move(track, what, value, at) {
+    if (what >= STYLED) {
+      const channel = what >= STYLE_CHANNEL ? Math.floor(what / STYLE_CHANNEL) - 1 : track.channel
+      const number = what % STYLE_CHANNEL
+      const isProgram = number === STYLE_PROGRAM
+      const amount = byte(isProgram ? value - 1 : value)
+      if (track.sent.get(what) === amount) return
+      track.sent.set(what, amount)
+      return send(track, isProgram ? [PROGRAM | channel, amount] : [CONTROL | channel, number - STYLED, amount], at)
+    }
     if (what === 0) {
       const bend = Math.max(0, Math.min(16383, Math.round(8192 + value * (value < 0 ? 8192 : 8191))))
       if (track.sent.get(0) === bend) return
@@ -267,6 +284,8 @@ export function createMidiOut({
     })
     if (track.program === `${wanted}`) return
     track.program = `${wanted}`
+    // The style of the next notes has its own once more.
+    for (const what of track.sent.keys()) if (what >= STYLED) track.sent.delete(what)
     const [bank, fine, program] = wanted
     const tell = (time) => {
       if (bank >= 0) send(track, [CONTROL | track.channel, 0, byte(bank)], time)
@@ -296,9 +315,12 @@ export function createMidiOut({
     const run = { source, at, position, held: new Map(), wheels: [], fresh: true }
     const what = track.source(source)
     if (middle && what) {
+      for (const row of styleAt(what.rows, position)) {
+        run.held.set(row[2], { end: Math.max(row[1], position + SWITCH_MS * what.rate), velocity: SWITCH, waits: true })
+      }
       for (const [start, end, pitch, velocity] of what.rows) {
         if (start >= position) break
-        if (end > position && end - start >= LONG * what.rate) run.held.set(pitch, { end, velocity, waits: true })
+        if (end > position && end - start >= LONG * what.rate && velocity !== SWITCH) run.held.set(pitch, { end, velocity, waits: true })
       }
     }
     return run
@@ -314,7 +336,26 @@ export function createMidiOut({
       run.wheels[wheel] = value
       move(track, wheel, value, at)
     }
+    // Ahead by a step, so that a style is there before its note, but never before its first point.
+    const ahead = walk(what, position, STEP)
+    for (const { what: styled, points } of what?.styled ?? []) {
+      if (!points.length || ahead < points[0]) continue
+      move(track, styled, valueAt(points, ahead), at)
+    }
     run.fresh = false
+  }
+
+  /** The key switches of the last playing style before a position, for each channel. */
+  function styleAt(rows, position) {
+    const found = new Map()
+    for (const row of rows) {
+      if (row[0] >= position) break
+      if (row[3] !== SWITCH) continue
+      const channel = channelOf(row[2], -1)
+      if (found.get(channel)?.[0][0] === row[0]) found.get(channel).push(row)
+      else found.set(channel, [row])
+    }
+    return [...found.values()].flat()
   }
 
   /** Sends what a source plays until the time `until`, which it is `early` ms before. */
@@ -558,7 +599,7 @@ export function createMidiOut({
         if (port && track.hanging) {
           const { channel, pitches } = track.hanging
           track.hanging = null
-          for (const pitch of pitches) send(track, [NOTE_OFF | channel, pitch, 0], now())
+          for (const pitch of pitches) send(track, [NOTE_OFF | channelOf(pitch, channel), pitch & 127, 0], now())
           send(track, [CONTROL | channel, 64, 0], now())
         }
       }
@@ -706,6 +747,14 @@ export function createMidiOut({
       return true
     },
 
+    /** What a playing style moves before a key that is pressed by hand: numbers as in the song and values by turns. False as for `play`. */
+    style(id, moves) {
+      const track = trackOf(id)
+      if (!track) return false
+      for (let i = 0; i + 1 < moves.length; i += 2) move(track, moves[i], moves[i + 1], now())
+      return true
+    },
+
     /** The wheels moved by hand: bend from −1 to 1, modulation and pressure from 0 to 1. False as for `play`. */
     wheels(id, bend, modulation, pressure) {
       const track = trackOf(id)
@@ -729,6 +778,8 @@ export function createMidiOut({
         lift(track)
         silence(track)
         for (let pitch = 0; pitch < 128; pitch++) send(track, [NOTE_OFF | track.channel, pitch, 0], now())
+        // Also a pedal that nobody holds any more here: its end is lost if the cable came out just before.
+        send(track, [CONTROL | track.channel, 64, 0], now())
         send(track, [CONTROL | track.channel, ALL_NOTES_OFF, 0], now())
       }
     },
