@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Use your VST3 plugins on a Mac or on Linux.** The Bloodline Companion can now be downloaded for macOS 11 or newer and for Ubuntu, Fedora and Arch
+  too, and finds the plugins made for that system. Read how to open it the first time in [Plugins](plugins.md).
 - **Listen on headphones while the room hears the mix.** Choose a [Second output…](app) for the click, and mark tracks and cells
   with **Listen first** to hear them before the audience does. Read more in [Launching loops](launcher.md).
 - **Find the sound between two sounds.** Choose two sounds of an instrument and move a slider from one to the other, or let
@@ -51,8 +53,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Files and formats](files.md).
 - **Make the song exactly 30 seconds long.** Bloodline proposes which bars stay, for 15, 30, 60 or any number of seconds, and you hear
   the joins first. [Fit to a length…](app) Read more in [The arrangement](arrangement.md).
-- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you built the
-  companion yourself, build it again. Read more in [Plugins](plugins.md).
+- **Use CLAP plugins on Linux.** The companion finds them beside your VST3 plugins, and the list says which is which. If you have
+  the companion already, download it again. Read more in [Plugins](plugins.md).
 - **Play with a game controller.** Its buttons play the notes of the song's key or the pads of a kit, the sticks bend and shape the sound,
   and each button can learn something else. [Play with a game controller](app) Read more in [Play an instrument](playing.md).
 - **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better answer to your
