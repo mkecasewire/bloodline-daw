@@ -134,6 +134,7 @@ pub fn Model.grasp(mut m: Model, grab: Grab) {
     match grab {
         .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) { take_hold(mut m, of, .None) }
         .Setting { id, index, .. } => take_hold(mut m, m.setting_control(id, index), .None)
+        .Handle { id, across, up } => for index in [across, up] { if index is .Some(i) { take_hold(mut m, m.setting_control(id, i), .None) } }
         .Band { id, band } => {
             let first = band * catalog.BAND_PARAMS
             take_hold(mut m, m.setting_control(id, (first + catalog.BAND_FREQ).to_u32()), .None)

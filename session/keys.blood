@@ -118,10 +118,10 @@ priv fn prune_key(mut d: Device, ids: [u32]) {
 }
 
 // The role of a device in the plan, which names the row of its key.
-priv fn role_of(p: Project, d: Device) -> f64 {
+priv fn role_of(p: Project, rows_of: TrackRows, d: Device) -> f64 {
     if catalog.is_instrument(d.kind) { return 1.0 }
     if d.key == 0 { return 0.0 }
     // A plan of one track alone lacks the others.
-    let .Some(row) = track_index(p, d.key) else { return 0.0 }
+    let .Some(row) = track_row(rows_of, p, d.key) else { return 0.0 }
     2.0 + 2.0 * row.to_f64() + if d.key_before { 0.0 } else { 1.0 }
 }

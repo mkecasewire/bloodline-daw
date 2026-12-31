@@ -1,0 +1,102 @@
+/// Keyboards that tell the fingers apart (MPE): what each finger did during a take, and whether an instrument can follow it.
+namespace app;
+
+priv const MOST_TOUCHED: u64 = 1000000
+// Request to the host; see docs/architecture.md.
+priv const USE_FINGERS: u32 = 260
+// Of a row in the panel for playing by hand, and the ways to tell fingers apart.
+priv const FINGERS_H: f64 = 28.0
+priv const FINGER_MODES: [str; 3] = ["Automatic", "Always", "Never"]
+priv const COMMON_NOTE: str = "This instrument bends all its notes together, by what the fingers share."
+
+/// The finger on a key moved at a second of the take: `what` is 0 for its pitch in semitones, 1 for its brightness and 2 for its pressure.
+@derive(Copy)
+pub struct Touched { pub at: f64, pub pitch: u32, pub what: u32, pub value: f64 }
+
+/// Whether each note of a track can bend on its own while it is played. Otherwise its wheels follow what all fingers have in common.
+pub fn Model.follows_fingers(m: Model, track: u32) -> bool {
+    m.song.track(track) is .Some(t) && session.bends_each(t)
+}
+
+/// Chooses how the fingers of MIDI keyboards are told apart; see `LiveMsg.Fingers`.
+pub fn Model.choose_fingers(mut m: Model, mode: u32) {
+    m.live_play.fingers = std.num.min(mode, 2)
+    m.ask(USE_FINGERS, m.live_play.fingers.to_f64())
+}
+
+// Whether the panel says that the instrument does not follow each finger.
+priv fn Model.tells_common(m: Model) -> bool { m.live_play.fingers != 2 && m.live_track() != 0 && !m.follows_fingers(m.live_track()) }
+
+/// How much taller the choice makes the panel for playing by hand.
+fn Model.fingers_h(m: Model) -> f64 { if !m.live_play.midi { 0.0 } else if m.tells_common() { FINGERS_H + 18.0 } else { FINGERS_H } }
+
+/// The choice of how fingers are told apart, at a height in the panel.
+fn draw_fingers(mut v: ui.View<Msg>, m: Model, y: f64) {
+    let small = ui.Font.sized(11.0, 0)
+    write(mut v, "Bend each note on its own (MPE):", 16.0, y + 4.0, 176.0, 14.0, TEXT, small)
+    if m.tells_common() { write(mut v, COMMON_NOTE, 16.0, y + 27.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small) }
+    let pad = ui.Insets { left: 196.0, top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.row("fingers", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad }) { mut v =>
+        for i in 0..FINGER_MODES.len() {
+            let on = m.live_play.fingers.to_u64() == i
+            button(mut v, "mode$i", FINGER_MODES[i], if on { .On } else { .Plain }, 66.0, 22.0, false, Msg.Live { msg: .Fingers { mode: i.to_u32() } })
+        }
+    }
+}
+
+/// How the fingers of MIDI keyboards are told apart, as kept by the host; see `LiveMsg.Fingers`. False for another number.
+@export("app_finger_mode")
+pub fn app_finger_mode(handle: u64, mode: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if mode > 2 { return false }
+    s.model.live_play.fingers = mode
+    s.model.stale = true
+    true
+}
+
+/// A finger moved during a take. Its first position comes right after its note.
+pub fn Model.take_finger(mut m: Model, at: f64, pitch: u32, what: u32, value: f64) -> bool {
+    if m.cell_taking() || m.rec.keys.is_none() || !(m.rec.stage is .CountIn | .Running) || m.rec.touched.len() >= MOST_TOUCHED { return false }
+    let (low, high): (f64, f64) = if what == 0 { (-session.MAX_NOTE_BEND, session.MAX_NOTE_BEND) } else if what == 1 { (-1.0, 1.0) } else { (0.0, 1.0) }
+    if !(at.abs() <= LONGEST_TAKE) || pitch > 127 || what > 2 || !(value >= low && value <= high) { return false }
+    m.rec.touched.push(Touched { at, pitch, what, value })
+    true
+}
+
+/// The moves of each key, by its pitch.
+fn Model.touches(m: Model) -> Vec<Vec<Touched>> {
+    let keys: Vec<Vec<Touched>> = [[] for _ in 0..128u32]
+    for x in m.rec.touched { keys[x.pitch.to_u64()].push(x) }
+    keys
+}
+
+/// What the finger on one note did between two seconds of the take. The note began on beat `start` of it and is `length` beats long.
+fn Model.finger_of(m: Model, moves: [Touched], from: f64, to: f64, start: f64, length: f64) -> session.NoteCurves {
+    let (bend, brightness, pressure): (Vec<session.Point>, Vec<session.Point>, Vec<session.Point>) = ([], [], [])
+    let i = std.slice.partition_point(moves) { x => x.at < from }
+    while i < moves.len && moves[i].at < to {
+        let x = moves[i]
+        i += 1
+        let p = session.Point { beat: beats_in(m, x.at) - start, value: x.value }
+        if p.beat > length { break }
+        if x.what == 0 { bend.push(p) } else if x.what == 1 { brightness.push(p) } else { pressure.push(p) }
+    }
+    session.finger_curves(bend, brightness, pressure)
+}
+
+/// Whether the instrument that is played by hand follows each finger; see `Model.follows_fingers`.
+@export("app_live_fingers")
+pub fn app_live_fingers(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.follows_fingers(s.model.live_track())
+}
+
+/// A finger moved during a take; see `Model.take_finger`.
+@export("app_take_finger")
+pub fn app_take_finger(handle: u64, at: f64, pitch: u32, what: u32, value: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_finger(at, pitch, what, value)
+}
