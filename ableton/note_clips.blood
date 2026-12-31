@@ -29,26 +29,26 @@ pub struct NoteClip {
     pub envelopes: Vec<Envelope>
 }
 
-// The note clips of a track's arrangement, and the envelopes of its audio clips.
-pub fn Reader.contents(mut r: Reader, mut track: Track, node: u32) {
-    let targets = r.targets(node)
-    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events"), "MidiClip") {
-        let .Some(place) = r.place(clip) else { continue }
-        let .Some(made) = r.note_clip(clip, place, targets) else { return }
-        track.note_clips.push(move made)
+// A note clip of a track's arrangement. False once there are too many.
+fn Reader.note_part(mut r: Reader, mut track: Track, clip: u32, targets: Vec<Target>) -> bool {
+    let .Some(place) = r.place(clip) else { return true }
+    let .Some(made) = r.note_clip(clip, place, targets) else { return false }
+    track.note_clips.push(move made)
+    true
+}
+
+// The envelopes of an audio clip.
+fn Reader.clip_moves(mut r: Reader, mut track: Track, clip: u32, targets: Vec<Target>) {
+    if r.doc.on(clip, "Disabled") { return }
+    let .Some(place) = r.place(clip) else { return }
+    let envelopes = r.envelopes(clip, place, targets)
+    let warped = r.doc.on(clip, "IsWarped")
+    for e in mut envelopes {
+        // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
+        let pitch = e.target == "clip transposition"
+        if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
     }
-    for clip in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
-        if r.doc.on(clip, "Disabled") { continue }
-        let .Some(place) = r.place(clip) else { continue }
-        let envelopes = r.envelopes(clip, place, targets)
-        let warped = r.doc.on(clip, "IsWarped")
-        for e in mut envelopes {
-            // Without warping, the content is counted in seconds. There and in Re-Pitch, the pitch also sets the speed.
-            let pitch = e.target == "clip transposition"
-            if (!warped && e.moves()) || (pitch && (!warped || r.doc.num(clip, "WarpMode") == .Some(3.0))) { e.target = "" }
-        }
-        if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
-    }
+    if !envelopes.is_empty() { track.clip_moves.push(ClipMoves { name: r.doc.text(clip, "Name"), place, envelopes }) }
 }
 
 // `.None` once there are too many.
@@ -58,21 +58,12 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
         return .None
     }
     r.note_clips += 1
-    let events = r.note_events(clip)
-    let notes = Vec.with_capacity<NoteEvent>(events.len())
-    for n in events {
-        if !(n.length > 0.0) || n.length > FAR || n.start.abs() > FAR { continue }
-        if r.notes_read == MAX_NOTES {
-            r.set.cut_short = true
-            break
-        }
-        r.notes_read += 1
-        notes.push(n)
-    }
-    r.with_groove(clip, place, mut notes)
-    notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    let taking = r.take_notes(clip, place)
+    if taking.more { r.set.cut_short = true }
+    if taking.groove.is_some() { r.swung += 1 }
+    r.notes_read += taking.notes.len()
     .Some(NoteClip {
-        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
+        name: r.doc.text(clip, "Name"), colour: r.clip_colour(clip), off: r.doc.on(clip, "Disabled"), place, notes: taking.notes
         envelopes: r.envelopes(clip, place, targets)
     })
 }
@@ -100,17 +91,21 @@ pub fn Track.all_notes(t: Track) -> Vec<NoteClip> {
 pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
     let made: Vec<NoteEvent> = []
     for k in r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack") {
-        let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
-        for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
-            made.push(NoteEvent {
-                start: r.doc.amount(n, "Time") ?? 0.0, length: r.doc.amount(n, "Duration") ?? 0.0, key
-                velocity: std.f64.clamp(r.doc.amount(n, "Velocity") ?? 100.0, 0.0, 127.0)
-                release: std.f64.clamp(r.doc.amount(n, "OffVelocity") ?? 64.0, 0.0, 127.0)
-                chance: std.f64.clamp(r.doc.amount(n, "Probability") ?? 1.0, 0.0, 1.0)
-                range: std.f64.clamp(r.doc.amount(n, "VelocityDeviation") ?? 0.0, -127.0, 127.0)
-                off: r.doc.attr(n, "IsEnabled") == "false"
-            })
-        }
+        let key = r.key_of(k)
+        for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") { made.push(r.note_event(n, key)) }
     }
     made
+}
+
+fn Reader.key_of(r: Reader, track: u32) -> f64 { std.f64.clamp(r.doc.num(track, "MidiKey") ?? 60.0, 0.0, 127.0) }
+
+fn Reader.note_event(r: Reader, n: u32, key: f64) -> NoteEvent {
+    NoteEvent {
+        start: r.doc.amount(n, "Time") ?? 0.0, length: r.doc.amount(n, "Duration") ?? 0.0, key
+        velocity: std.f64.clamp(r.doc.amount(n, "Velocity") ?? 100.0, 0.0, 127.0)
+        release: std.f64.clamp(r.doc.amount(n, "OffVelocity") ?? 64.0, 0.0, 127.0)
+        chance: std.f64.clamp(r.doc.amount(n, "Probability") ?? 1.0, 0.0, 1.0)
+        range: std.f64.clamp(r.doc.amount(n, "VelocityDeviation") ?? 0.0, -127.0, 127.0)
+        off: r.doc.attr(n, "IsEnabled") == "false"
+    }
 }

@@ -7,7 +7,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
- * `{ maybe }` for one that only a narrow window has,
+ * `{ menu }` for a right-click on one, `{ maybe }` for one that only a narrow window has,
  * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, `{ recordings }` with names to drop, `at` a control if it says so, or `{ run }` for a script in the page. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
@@ -113,6 +113,7 @@ export const PANELS = [
   panel('tidy up', 'Tidy up…'),
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
   panel('key of the song', 'Key of the song…'),
+  panel('change the key', 'Change the key of the song…'),
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('my sounds', 'My sounds…'),
   panel('missing plugins', 'Missing plugins…'),
@@ -207,10 +208,15 @@ export const PANELS = [
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
   { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
+  { name: 'move by itself', open: [notes, 'Add effect: Delay', { menu: 'Mix' }, { click: 'Move by itself' }], after: [undo, undo] },
+  { name: 'move by itself, played', open: [notes, 'Use instrument: Synth', 'Instrument of the track', { menu: 'Cutoff' }, { click: 'Move by itself' }, { click: 'Strength' }], after: [undo, undo, undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },
+  { name: 'tune in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }, { click: 'The Lantern Jig' }], after: [] },
+  { name: 'tunes in ABC notation', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.abc', import.meta.url)) }], after: [] },
+  { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
@@ -237,6 +243,9 @@ export const PANELS = [
   ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument FM synth, last', open: [...instrument('FM synth').open, { maybe: 'More' }, { maybe: 'More' }] },
+  { name: 'sounds made for Vital', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.vital', import.meta.url)) }], after: [] },
+  { name: 'aaf session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aaf', import.meta.url)) }], after: [] },
+  { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip'].map((name) => effect(name)),
@@ -258,13 +267,16 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import Ardour session…': 'the file dialog of the browser',
   'Import Audacity project…': 'the file dialog of the browser',
+  'Import AAF session…': 'the file dialog of the browser',
   'Import Renoise song…': 'the file dialog of the browser',
   'Open a Decent Sampler instrument…': 'the file dialog of the browser',
   'Import LMMS project…': 'the file dialog of the browser',
   'Import sheet music…': 'the file dialog of the browser',
   'Lyrics: Import a file…': 'the file dialog of the browser',
   'Import Guitar Pro…': 'the file dialog of the browser',
+  'Import sounds made for Vital…': 'the file dialog of the browser',
   'Import tracker module…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Curve of the fade or crossfade at the end…': 'the panel of the one at the start',
@@ -369,7 +381,10 @@ async function step(page, what) {
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
   } else if (what.click) await page.click(...await find(page, what.click, what.about))
-  else if (what.maybe) {
+  else if (what.menu) {
+    const [x, y] = await find(page, what.menu)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 })
+  } else if (what.maybe) {
     const at = await spot(page, what.maybe, '', 'body')
     if (at) await page.click(...at)
   } else {

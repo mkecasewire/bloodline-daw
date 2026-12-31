@@ -109,3 +109,36 @@ test "a song keeps the steps when it is saved and opened" {
     copy.load(std.bytes.of_str(r.m.song.save()))?
     assert want.len() == catalog.STEP_PARAMS.to_u64() && copy.device(id) is .Some(d) && d.params == want
 }
+
+// The colour of the bar of the first step of a lane, a little under its top.
+priv fn step_bar(mut r: Rig, name: str) -> u32 {
+    r.redraw()
+    let (x, y, w, h) = r.control(name)
+    under(r.s.shell.core.fb.quads.clone(), (x + w / 2.0).to_f32(), (y + h * 0.3).to_f32(), false)
+}
+
+priv fn lane_inks(r: Rig, id: u32) -> (u32, u32) {
+    let .Some(x) = r.m.song.device(id) else { return (0, 0) }
+    (lane_ink(r.m, x.to_owned(), false), lane_ink(r.m, x.to_owned(), true))
+}
+
+test "a lane whose steps do nothing is paler, unless the song moves what it waits for" {
+    let (r, id) = steps_rig()
+    assert r.m.song.set_device_param(id, catalog.STEP_WAYS, 100.0)
+    assert step_bar(mut r, "Step 1 level") == ON && step_bar(mut r, "Step 1 move") == BUTTON_EDGE && lane_inks(r, id) == (TEXT, OFF_TEXT)
+    assert r.m.song.set_device_param(id, catalog.STEP_DEPTH, 0.0)
+    assert step_bar(mut r, "Step 1 level") == BUTTON_EDGE && lane_inks(r, id) == (OFF_TEXT, OFF_TEXT)
+    // It still moves, and a step that is held while its moves are written is red.
+    r.tab_to("Step 1 level")
+    r.key(0, DOWN)
+    assert step_value_of(r, id, catalog.STEP_LEVELS) == 90.0
+    r.write_from(0.0)
+    take_hold(mut r.m, r.m.setting_control(id, catalog.STEP_LEVELS), .None)
+    assert step_bar(mut r, "Step 1 level") == RED
+    r.halt()
+    for (index, name) in [(catalog.STEP_DEPTH, "Step 1 level"), (catalog.STEP_MOVES, "Step 1 move")] {
+        assert r.m.song.set_lane_points(r.m.setting_control(id, index), [session.Point { beat: 0.0, value: 0.0 }])
+        assert step_bar(mut r, name) == ON
+    }
+    assert lane_inks(r, id) == (TEXT, TEXT)
+}

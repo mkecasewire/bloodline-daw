@@ -86,6 +86,7 @@ struct Note {
     gain: f64 = 0.0
     gain_step: f64 = 0.0
     finger: Touched = Touched {}
+    hit: NoteFacts = NoteFacts {}
 }
 
 // A key can have a written and a live holder. The latest attack decides whose wheels it follows.
@@ -232,7 +233,7 @@ priv fn aim_gains(mut n: Notes, mut values: Values, kind: u32, steps: f64) {
         let s = n.slots[k]
         if !s.used { continue }
         if alone {
-            values.enter(kind, s.pitch, n.ages[k])
+            values.enter(kind, s.pitch, s.hit, n.ages[k])
             now = loudness_of(kind, values)
             values.leave()
         }
