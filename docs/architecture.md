@@ -4525,6 +4525,9 @@ graphics card, the copy costs as much as painting it. Two costs matter then. The
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.
 
+`app/moving_zoom.blood` measures how long a picture takes while the timeline zooms. Over 40 ms, clips are drawn roughly until the zoom
+has rested for 250 ms: wide columns in the waveforms, no short fade lines and no names in narrow clips. Then they are drawn exactly.
+
 ### Offline startup and updates
 
 After the UI opens and the stored project has been read, `web/main.js` starts `startOffline` without
