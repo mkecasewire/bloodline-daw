@@ -59,12 +59,12 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Filter { change } => {
             let _ = m.songs.filter.apply_change(change)
             m.songs.first = 0
-            m.songs.find()
+            m.songs.find(m.prefs.notes)
         }
         .Clear => {
             m.songs.filter.set("")
             m.songs.first = 0
-            m.songs.find()
+            m.songs.find(m.prefs.notes)
         }
         .Take { id } => if id != open {
             if m.taking() { m.notice = stop_first("add tracks"); return }
@@ -108,10 +108,10 @@ priv fn song_name(text: str) -> bool {
     text.len() <= MOST_SONG_NAME && !text.trim().is_empty()
 }
 
-priv fn Songs.find(mut state: Songs) {
+priv fn Songs.find(mut state: Songs, names: NoteNames) {
     let .Some(list) = state.list else { return }
     let words = [w.clone() for w in std.text.lower(state.filter.value).split(" ") if !w.is_empty()]
-    state.shown = [i for i in 0..list.rows.len() if list.rows[i].search.matches(list.rows[i].name, words)]
+    state.shown = [i for i in 0..list.rows.len() if list.rows[i].search.matches(names, list.rows[i].name, words)]
     state.asking = .Nothing
     if state.first >= state.shown.len() {
         state.first = if state.shown.is_empty() { 0 } else { (state.shown.len() - 1) / SONGS_PER_PAGE * SONGS_PER_PAGE }
@@ -132,7 +132,7 @@ pub fn Model.show_songs(mut m: Model, json: [u8]) -> bool {
         if !(row.seconds >= 0.0 && row.seconds < 1.0e12 && row.bytes >= 0.0 && row.bytes < 1.0e15) { return false }
     }
     m.songs.list = .Some(move list)
-    m.songs.find()
+    m.songs.find(m.prefs.notes)
     true
 }
 
@@ -168,7 +168,7 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
     name.len().to_u32()
 }
 
-priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, field: ui.TextField, small: bool) {
+priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, asking: Asking, field: ui.TextField, small: bool) {
     v.row_ix(x.id, ui.Box { w: .Fill, h: px(50.0), gap: 6.0, align: .Center }) { mut v =>
         if asking == (Asking.Name { id: x.id }) {
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
@@ -182,7 +182,7 @@ priv fn song_row(mut v: ui.View<Msg>, x: SongRow, open: bool, asking: Asking, fi
         if !small { song_picture(mut v, x.search) }
         v.col("summary", ui.Box { w: .Fill, h: px(48.0) }) { mut v =>
             label(mut v, "name", x.name, true)
-            if !small { label(mut v, "about", x.search.details(), false) }
+            if !small { label(mut v, "about", x.search.details(names), false) }
             let size = "${short_number(x.bytes / 1000000.0, if x.bytes < 10000000.0 { 1 } else { 0 })} MB"
             label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
         }
@@ -226,7 +226,7 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 else if state.shown.is_empty() { label(mut v, "none", "No songs match your search.", false) }
                 for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
                     let i = state.shown[at]
-                    song_row(mut v, list.rows[i], list.rows[i].id == list.open, state.asking, state.field, small)
+                    song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state.asking, state.field, small)
                 }
             }
             v.space()

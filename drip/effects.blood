@@ -30,6 +30,13 @@ const DUCK_EVERYTHING: i32 = 2
 
 pub struct Effects {
     pos: u32 = 0,
+    /// The knobs of the last block.
+    past: Knobs = Knobs {},
+    /// How deep the tape sways and how big the space is by now. They follow slowly, because they move what is heard.
+    sway: f32 = 0.0,
+    size: f32 = 0.0,
+    /// The chorus that is heard, with 4 added for that of the poly voice, and 0 for none.
+    chorus: i32 = 0,
     wob1: f32 = 0.0,
     wob2: f32 = 0.0,
     drift: f32 = 0.0,
@@ -109,9 +116,14 @@ pub struct Band { on: i32 = 0, g: f32 = 0.0, k: f32 = 0.0, m0: f32 = 0.0, m1: f3
 @derive(Copy)
 struct Half { s: [f32; 10] = [0.0; 10] }
 
+/// What moves within a block, because a step would click.
+@derive(Copy)
+struct Knobs { drive: f32 = 0.0, echo: f32 = 0.0, space: f32 = 0.0 }
+
 @derive(Copy)
 pub struct Rack {
     sr: f32 = 0.0,
+    past: Knobs = Knobs {},
     crush: f32 = 0.0,
     drive: f32 = 0.0,
     wobble: f32 = 0.0,
@@ -216,17 +228,27 @@ fn darken(mut s: [f32; 8], from: u64, x: f32, g: f32) -> f32 {
     y
 }
 
+/// A knob at frame `i` of `n`, on its way from the last block.
+@inline(always)
+fn between(from: f32, to: f32, i: u64, n: u64) -> f32 { from + (to - from) * ((i + 1).to_f32() / n.to_f32()) }
+
+/// What drive does: the gain before the limit and after it, how much is heard, and how far it leans to one side.
+fn drive_by(drive: f32) -> (f32, f32, f32, f32) {
+    let wet = std.f32.min(drive * 4.0, 1.0)
+    (1.0 + drive * drive * 14.0, 1.0 / (1.0 + drive * drive * 4.2), wet, 0.12 * wet)
+}
+
 /// Crush and drive. They make new overtones, so this may run at a multiple of the rate.
 fn run_drive(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
-    let pre = 1.0 + k.drive * k.drive * 14.0
-    let post = 1.0 / (1.0 + k.drive * k.drive * 4.2)
-    let wet = std.f32.min(k.drive * 4.0, 1.0)
     let crushed = k.crush > 0.005
     let hold = std.f32.min(48000.0 / k.sr * std.f32.exp2(-k.crush * 4.6), 1.0)
     let grain = std.f32.exp2(8.5 - k.crush * 6.0)
-    if !crushed && wet <= 0.0 { return }
+    // a crush that comes in takes the first frame it meets
+    if !crushed { fx.held_at = 1.0 }
+    let moves = k.past.drive != k.drive
+    if !crushed && k.drive <= 0.0 && !moves { return }
+    let (pre, post, wet, lean) = drive_by(k.drive)
     // it leans to one side, but not when nothing comes in: that would be a thump at the start
-    let lean = 0.12 * wet
     let rest = soft(lean)
     let faded = fx.heard[DRIVE_STAGE] < 1.0 || fx.before[DRIVE_STAGE] < 1.0
     let step = (fx.heard[DRIVE_STAGE] - fx.before[DRIVE_STAGE]) / n.to_f32()
@@ -243,6 +265,14 @@ fn run_drive(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
             }
             l = fx.held_l
             r = fx.held_r
+        }
+        if moves {
+            let (a, b, c, d) = drive_by(between(k.past.drive, k.drive, i, n))
+            pre = a
+            post = b
+            wet = c
+            lean = d
+            rest = soft(d)
         }
         if wet > 0.0 {
             l += ((soft(l * pre + lean) - rest) * post * 1.35 - l) * wet
@@ -272,8 +302,11 @@ fn run_level(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
 /// Wobble: a tape that can't keep time.
 fn run_wobble(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
     let ms = k.sr / 1000.0
-    let depth = k.wobble * k.wobble
-    if depth <= 0.0 {
+    let deep = k.wobble * k.wobble
+    if fx.filled == 0 { fx.sway = deep }
+    // the tape never runs more than half a speed faster or slower
+    let slew = 0.045 / ms
+    if deep <= 0.0 && fx.sway <= 0.0 {
         // a tape that keeps time: one sample late, as below
         for i in 0..n {
             let pos = fx.pos.wrapping_add(i.to_u32())
@@ -293,6 +326,8 @@ fn run_wobble(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16
         fx.wob2 += 5.1 / k.sr
         if fx.wob1 >= 1.0 { fx.wob1 -= 1.0 }
         if fx.wob2 >= 1.0 { fx.wob2 -= 1.0 }
+        fx.sway += std.f32.clamp((deep - fx.sway) * 0.01, -slew, slew)
+        let depth = fx.sway
         fx.drift += (noise(mut fx.seed) * 30.0 - fx.drift) * (3.0 / k.sr)
         let sway = 1.0 + depth * ms * (6.0 + 4.4 * sin_turn(fx.wob1) + 0.35 * sin_turn(fx.wob2) + std.f32.clamp(fx.drift, -1.0, 1.0))
         let sway2 = 1.0 + depth * ms * (6.0 + 4.4 * sin_turn(fx.wob1 + 0.08) + 0.35 * sin_turn(fx.wob2) + std.f32.clamp(fx.drift, -1.0, 1.0))
@@ -304,11 +339,17 @@ fn run_wobble(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16
 /// Chorus: one line, two taps that lean opposite ways.
 fn run_chorus(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
     let ms = k.sr / 1000.0
-    let two = k.poly && k.chorus < 3
+    let want = if k.chorus == 0 { 0 } else if k.poly { k.chorus + 4 } else { k.chorus }
+    // another chorus comes in when the last one has gone, because its line has another length
+    if want > 0 && (fx.filled == 0 || fx.chorus_mix <= 0.001) { fx.chorus = want }
+    let kind = fx.chorus & 3
+    let two = fx.chorus > 4 && kind < 3
+    let heard = if want > 0 && want == fx.chorus { 1.0f32 } else { 0.0 }
+    let speed = if want == 0 || want == fx.chorus { 60.0f32 } else { 300.0 }
     let dark = std.f32.tan(3.1415927 * std.f32.min(9660.0 / k.sr, 0.45))
-    let chorus_hz = if two { (if k.chorus == 2 { 0.842 } else { 0.514 }) } else if k.chorus == 1 { 0.513 } else if k.chorus == 2 { 0.863 } else { 9.75 }
+    let chorus_hz = if two { (if kind == 2 { 0.842 } else { 0.514 }) } else if kind == 1 { 0.513 } else if kind == 2 { 0.863 } else { 9.75 }
     let chorus_mid = if two { 3.3 } else { 3.5 }
-    let chorus_ms = if two { (if k.chorus == 2 { 1.71 } else { 2.13 }) } else if k.chorus == 3 { 0.2 } else { 1.85 }
+    let chorus_ms = if two { (if kind == 2 { 1.71 } else { 2.13 }) } else if kind == 3 { 0.2 } else { 1.85 }
     let lean = if two { -1.0 } else { 1.0 }
     let bbd_lp = std.f32.min(6.2831853 * 9000.0 / k.sr, 0.95)
     if k.chorus == 0 && fx.chorus_mix <= 0.001 {
@@ -323,7 +364,7 @@ fn run_chorus(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16
         fx.lfo += chorus_hz / k.sr
         if fx.lfo >= 1.0 { fx.lfo -= 1.0 }
         let tri = (4.0 * (fx.lfo - 0.5).abs() - 1.0) * lean
-        fx.chorus_mix += ((if k.chorus > 0 { 1.0 } else { 0.0 }) - fx.chorus_mix) * (60.0 / k.sr)
+        fx.chorus_mix += (heard - fx.chorus_mix) * (speed / k.sr)
         if fx.chorus_mix > 0.001 {
             let near = chorus_mid + chorus_ms * tri
             let far = chorus_mid - chorus_ms * tri
@@ -352,11 +393,10 @@ fn run_chorus(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16
 
 /// Echo: left, right, left, each one darker. `wet` turns down what comes back, for the ducking.
 fn run_echo(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], wet: [f32; 16], n: u64) {
-    let feedback = k.echo * 0.62 + 0.12
     let lp = std.f32.min(6.2831853 * 4200.0 / k.sr, 0.95)
     let low = 6.2831853 * 140.0 / k.sr
     let slew = 1.0 / (k.sr * 0.12)
-    if k.echo <= 0.0 {
+    if k.echo <= 0.0 && k.past.echo <= 0.0 {
         fx.rest_echo()
         fx.echo_time = k.echo_samples
         return
@@ -364,6 +404,8 @@ fn run_echo(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16],
     let open = 1.0 / (FADE_S * k.sr)
     for i in 0..n {
         let pos = fx.pos.wrapping_add(i.to_u32())
+        let echo = between(k.past.echo, k.echo, i, n)
+        let feedback = echo * 0.62 + 0.12
         fx.echo_time += (k.echo_samples - fx.echo_time) * slew
         let el = tap(fx.echo_l, 0, 262143u32, pos, fx.echo_filled + i.to_u32(), fx.echo_time)
         let er = tap(fx.echo_r, 0, 262143u32, pos, fx.echo_filled + i.to_u32(), fx.echo_time)
@@ -376,8 +418,8 @@ fn run_echo(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16],
         let at = (pos & 262143u32).to_u64()
         fx.echo_l[at] = soft((left[i] + right[i]) * 0.5 * fx.echo_in + dr * feedback)
         fx.echo_r[at] = soft(dl * std.f32.max(feedback, 0.45) * 1.15)
-        left[i] += dl * k.echo * 0.8 * wet[i]
-        right[i] += dr * k.echo * 0.95 * wet[i]
+        left[i] += dl * echo * 0.8 * wet[i]
+        right[i] += dr * echo * 0.95 * wet[i]
         fx.echo_in = std.f32.min(fx.echo_in + open, 1.0)
     }
     fx.echo_filled = std.num.min(fx.echo_filled + n.to_u32(), BRIMFUL)
@@ -386,10 +428,13 @@ fn run_echo(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16],
 /// Space: smear it, then let it run round eight rooms.
 fn run_space(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], wet: [f32; 16], n: u64) {
     let big = std.f32.max(k.sr / 48000.0, 0.5)
-    let decay = 0.72 + 0.265 * std.f32.sqrt(k.size)
-    let damping = 0.55 - 0.3 * k.size
+    if fx.room_filled == 0 { fx.size = k.size }
+    let decay = 0.72 + 0.265 * std.f32.sqrt(fx.size)
+    let damping = 0.55 - 0.3 * fx.size
     let low = 6.2831853 * 140.0 / k.sr
-    if k.space <= 0.0 { return fx.rest_room() }
+    if k.space <= 0.0 && k.past.space <= 0.0 { return fx.rest_room() }
+    // its walls move by a tenth of the speed of the sound at most
+    let slew = 0.000055 / big
     let open = 1.0 / (FADE_S * k.sr)
     for i in 0..n {
         let pos = fx.pos.wrapping_add(i.to_u32())
@@ -411,7 +456,8 @@ fn run_space(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
         if fx.spin >= 1.0 { fx.spin -= 1.0 }
         let t: [f32; 8] = [0.0; 8]
         let sum = 0.0
-        let roomy = big * (0.55 + 0.45 * k.size)
+        fx.size += std.f32.clamp(k.size - fx.size, -slew, slew)
+        let roomy = big * (0.55 + 0.45 * fx.size)
         for j in 0..8 {
             let turn = if j == 2 { sin_turn(fx.spin) * 14.0 } else if j == 5 { sin_turn(fx.spin + 0.3) * 18.0 } else { 0.0 }
             let d = tap(fx.tank, j * 16384, 16383u32, pos, fx.room_filled + i.to_u32(), (TANK_LEN[j] + 20.0 + turn) * roomy)
@@ -427,9 +473,10 @@ fn run_space(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
         }
         let wl = t[0] - t[1] + t[2] - t[3] + t[4] * 0.7 - t[7] * 0.7
         let wr = t[4] - t[5] + t[6] - t[7] + t[0] * 0.7 - t[3] * 0.7
-        let space = k.space * k.space * 1.35
-        left[i] = l * (1.0 - k.space * 0.35) + wl * space * wet[i]
-        right[i] = r * (1.0 - k.space * 0.35) + wr * space * wet[i]
+        let part = between(k.past.space, k.space, i, n)
+        let space = part * part * 1.35
+        left[i] = l * (1.0 - part * 0.35) + wl * space * wet[i]
+        right[i] = r * (1.0 - part * 0.35) + wr * space * wet[i]
     }
     fx.room_filled = std.num.min(fx.room_filled + n.to_u32(), BRIMFUL)
 }
@@ -916,6 +963,8 @@ fn Engine.play_at(mut e: Engine, times: u64, turning: bool, outer: Block, slow: 
             } else {
                 render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, mut e.tables, single, hiss, mut own_two, mut own_four, mut own_l, mut own_r)
             }
+            from = round_off(from)
+            to = round_off(to)
             let peak = if single { mix_in(own_four[..n * over], from, to, mut four) * MONO_GAIN } else { std.f32.max(mix_in(own_l[..n], from, to, mut l), mix_in(own_r[..n], from, to, mut r)) }
             if poly.on == 1 { peak = std.f32.max(peak, mix_in(own_two[..n * 2], from, to, mut two)) }
             if !going { e.loud[i] = std.f32.max(peak, e.loud[i] * calm) }
@@ -942,7 +991,7 @@ fn Engine.play_at(mut e: Engine, times: u64, turning: bool, outer: Block, slow: 
                 let own_r: [f32; 16] = [0.0; 16]
                 render_drum(mut h, b, tune, hiss, mut own_l, mut own_r)
                 let to = if going { std.f32.max(from - fade, 0.0) } else { 1.0 }
-                let peak = std.f32.max(mix_in(own_l[..n], from, to, mut l), mix_in(own_r[..n], from, to, mut r))
+                let peak = std.f32.max(mix_in(own_l[..n], round_off(from), round_off(to), mut l), mix_in(own_r[..n], round_off(from), round_off(to), mut r))
                 if going {
                     e.leaving.hits[i - HITS] = h
                     e.leaving.left[VOICES + i - HITS] = if h.active == 1 { to } else { 0.0 }

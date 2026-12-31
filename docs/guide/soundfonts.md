@@ -46,7 +46,8 @@ A preview first says what comes in, what is left out and which recordings are mi
   groups. Turn on **Other banks** to get the other pads as well, with a track for each 16.
 - **Key groups** become an instrument in the Sampler, with their keys, layers, envelopes, filter and loops.
 
-A key group without a root key takes the one that its WAV file names, or else its lowest key.
+A key group without a root key takes the one that its WAV file names, or else its lowest key. The left end of the instrument panel says which root keys came from
+recordings. Many programs write C4 into every file without knowing the pitch, so check the sound if all have the same one.
 
 A pad plays its layers at the strengths that the file gives them, up to eight. It holds one tuning and level for all of them. Envelope times and filter frequencies are estimates, because
 the file gives no units for them, so listen and adjust. Only programs saved as XML can be read.

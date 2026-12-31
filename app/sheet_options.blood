@@ -71,7 +71,7 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
                 }
                 v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
                     for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
-                        let name = pitch_text(p.open[i].to_i32())
+                        let name = m.pitch_text(p.open[i].to_i32())
                         let number = p.open.len() - i
                         letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
                         whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
@@ -141,7 +141,7 @@ priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut buil
         if p.staff is .Tab | .Both {
             let missing = built.parts[i].tablature(p.open, p.staff == .Both)
             if !missing.is_empty() {
-                let names = [pitch_text(x.to_i32()) for x in missing]
+                let names = [m.pitch_text(x.to_i32()) for x in missing]
                 lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
             }
         }
