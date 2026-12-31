@@ -1,0 +1,150 @@
+namespace drip
+
+// An instrument with one of the sounds, and with `settings` as (number, value).
+fn small_with(sound: f64, rate: f32, settings: [(u32, f64)]) -> Instrument fails { std.NotFound } {
+    let i = Instrument.new(rate).get()?
+    let _ = i.set(catalog.DRIP_SOUND, sound)
+    for s in settings { assert i.set(s.0, s.1) }
+    i
+}
+
+// The next `seconds` of the left side.
+fn small_play(mut i: Instrument, seconds: f64, rate: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled((seconds * rate.to_f64()).to_u64(), 0.0)
+    let right: Vec<f32> = Vec.filled(out.len(), 0.0)
+    let at = 0u64
+    while at < out.len() {
+        let n = std.num.min(4096u64, out.len() - at)
+        let _ = i.render(mut out[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    out
+}
+
+fn small_peak(x: [f32]) -> f32 {
+    let most = 0.0f32
+    for v in x { most = std.num.max(most, v.abs()) }
+    most
+}
+
+// How much of `hz` is in `x`, and its phase in turns.
+fn small_tone(x: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let re = 0.0f64
+    let im = 0.0f64
+    for k in 0..x.len() {
+        let turn = 6.283185307179586 * hz * k.to_f64() / rate
+        let window = 0.5 - 0.5 * std.f64.cos(6.283185307179586 * k.to_f64() / x.len().to_f64())
+        re += x[k].to_f64() * window * std.f64.cos(turn)
+        im -= x[k].to_f64() * window * std.f64.sin(turn)
+    }
+    (std.f64.sqrt(re * re + im * im) * 4.0 / x.len().to_f64(), std.f64.atan2(im, re) / 6.283185307179586)
+}
+
+test "the sounds of Drip, Pocket, Chip and Neon peak near -12 dBFS at home" {
+    let odd = ""
+    for s in catalog.DRIP_SOUNDS {
+        if s.number >= 432 { continue }
+        let i = small_with(s.number.to_f64(), 48000.0, [])?
+        let home = home_key(s.number)
+        assert i.press(home, home.to_f64(), 0.8, false)
+        let peak = small_peak(small_play(mut i, 1.0, 48000.0))
+        // Pads and the riser take their time.
+        for _ in 0..5 { if peak < 0.1778 { peak = std.num.max(peak, small_peak(small_play(mut i, 1.0, 48000.0))) } }
+        if !(peak >= 0.1778 && peak <= 0.3548) { odd = "${odd};${s.name} ${peak}" }
+    }
+    assert odd == ""
+}
+
+test "settings change five small sounds in the right direction" {
+    // Lunchbox: the first modulated overtone gets stronger with Tone.
+    let bright = [0.0f64; 3]
+    for k in 0..3u64 {
+        let i = small_with(272.0, 48000.0, [(catalog.DRIP_TONE, [-0.5f64, 0.0, 0.5][k])])?
+        let _ = i.press(60, 60.0, 0.8, false)
+        bright[k] = small_tone(small_play(mut i, 0.2, 48000.0), 261.6256 * 8.0, 48000.0).0
+    }
+    assert bright[0] < bright[1] && bright[1] < bright[2]
+    // Warm radio has no filter: its upper operators follow Tone.
+    let upper = [0.0f64; 3]
+    for k in 0..3u64 {
+        let i = small_with(316.0, 48000.0, [(catalog.DRIP_TONE, [-1.0f64, 0.0, 1.0][k]), (catalog.DRIP_EFFECTS, 0.0)])?
+        let _ = i.press(60, 60.0, 0.8, false)
+        let x = small_play(mut i, 0.4, 48000.0)
+        upper[k] = small_tone(x, 261.6256 * 4.0, 48000.0).0 / small_tone(x, 261.6256, 48000.0).0
+    }
+    assert upper[0] < upper[1] * 0.5 && upper[1] * 1.5 < upper[2]
+    // Postcard, whose operators rise slowly, and square lead begin sooner or later with Attack.
+    let early = [0.0f32; 4]
+    for k in 0..4u64 {
+        let i = small_with([295.0f64, 295.0, 320.0, 320.0][k], 48000.0, [(catalog.DRIP_ATTACK, [0.0f64, -1.0, 0.5, 0.0][k])])?
+        let _ = i.press(60, 60.0, 0.8, false)
+        early[k] = small_peak(small_play(mut i, 0.05, 48000.0))
+    }
+    assert early[0] * 2.0 < early[1] && early[2] * 2.0 < early[3]
+    // Vhs strings ring on with Release.
+    let after = [0.0f32; 3]
+    for k in 0..3u64 {
+        let i = small_with(415.0, 48000.0, [(catalog.DRIP_RELEASE, [-0.4f64, 0.0, 0.4][k]), (catalog.DRIP_EFFECTS, 0.0)])?
+        let _ = i.press(60, 60.0, 0.8, false)
+        let _ = small_play(mut i, 0.8, 48000.0)
+        i.note_off(60)
+        let _ = small_play(mut i, 0.3, 48000.0)
+        after[k] = small_peak(small_play(mut i, 0.2, 48000.0))
+    }
+    assert after[0] < after[1] && after[1] < after[2]
+}
+
+test "a small sound keeps its pitch at 44100 and 96000 Hz" {
+    for rate in [44100.0f64, 96000.0] {
+        let i = small_with(320.0, rate.to_f32(), [(catalog.DRIP_VIBRATO, -1.0)])?
+        let _ = i.press(69, 69.0, 0.8, false)
+        let _ = small_play(mut i, 0.2, rate.to_f32())
+        // The phase of 440 Hz moves by as much as the note is off.
+        let a = small_tone(small_play(mut i, 0.1, rate.to_f32()), 440.0, rate).1
+        let b = small_tone(small_play(mut i, 0.1, rate.to_f32()), 440.0, rate).1
+        let off = b - a - std.f64.round(b - a)
+        assert (1200.0 * std.f64.log2(1.0 + off / 0.1 / 440.0)).abs() < 5.0
+    }
+}
+
+test "coin, jump, tape stop and the riser play whole from a short note" {
+    for (sound, seconds) in [(371.0f64, 1.0f64), (372.0, 0.4), (424.0, 1.5), (426.0, 5.0)] {
+        let held = small_with(sound, 48000.0, [])?
+        let short = small_with(sound, 48000.0, [])?
+        let cut = small_with(sound, 48000.0, [(catalog.DRIP_RELEASE, -1.0), (catalog.DRIP_EFFECTS, 0.0)])?
+        assert held.press(60, 60.0, 0.8, false) && short.press(60, 60.0, 0.8, false) && cut.press(60, 60.0, 0.8, false)
+        let _ = small_play(mut held, 0.05, 48000.0)
+        let _ = small_play(mut short, 0.05, 48000.0)
+        let _ = small_play(mut cut, 0.05, 48000.0)
+        short.note_off(60)
+        cut.note_off(60)
+        assert small_play(mut held, seconds - 0.1, 48000.0) == small_play(mut short, seconds - 0.1, 48000.0)
+        // With Release all the way down the key ends it.
+        let _ = small_play(mut cut, 0.4, 48000.0)
+        assert cut.voices() == 0
+        // Everything can still be let go at once.
+        if sound == 426.0 {
+            short.release_all()
+            let _ = small_play(mut short, 2.5, 48000.0)
+            assert short.voices() == 0
+        }
+    }
+}
+
+test "the first note after a change of sound has nothing of the sound before" {
+    // Chip hat is short and has no reverb. Rainy arcade, which every instrument begins with, has.
+    let i = small_with(381.0, 48000.0, [])?
+    let _ = i.press(48, 48.0, 0.8, false)
+    let _ = small_play(mut i, 1.0, 48000.0)
+    assert small_peak(small_play(mut i, 0.2, 48000.0)) < 0.00001
+}
+
+test "a high pulse has no tones that do not belong to it" {
+    // Laser grid at key 96: multiples 13 to 16 of 2093 Hz lie above what 48000 Hz can hold, and fold back to these.
+    let i = small_with(389.0, 48000.0, [(catalog.DRIP_EFFECTS, 0.0), (catalog.DRIP_VIBRATO, -1.0), (catalog.DRIP_SUSTAIN, 1.0)])?
+    let _ = i.press(96, 96.0, 0.8, false)
+    let _ = small_play(mut i, 0.5, 48000.0)
+    let x = small_play(mut i, 0.5, 48000.0)
+    let own = small_tone(x, 2093.0045, 48000.0).0
+    for k in 12..17 { assert small_tone(x, 48000.0 - 2093.0045 * k.to_f64(), 48000.0).0 < own * 0.01 }
+}

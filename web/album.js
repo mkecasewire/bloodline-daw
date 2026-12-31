@@ -27,7 +27,7 @@ export async function readTrack(track, host, engine, signal) {
     const channels = [sound.getChannelData(0), sound.numberOfChannels === 1 ? sound.getChannelData(0).slice() : sound.getChannelData(1)]
     return { blocks: blocksOf(channels), frames: sound.length }
   }
-  const song = await host.store.wholeSong(track.id)
+  const song = await host.store.wholeSong(track.id, undefined, undefined, { includeRenders: true })
   signal.throwIfAborted()
   if (!song) throw Error('This song is no longer in the browser.')
   if (song.missing) throw Error('A recording is missing from this song.')
@@ -35,6 +35,8 @@ export async function readTrack(track, host, engine, signal) {
   const plan = host.withHiddenApp(app => {
     if (!host.loadInto(app, song.json)) throw Error('Could not open this song.')
     const read = (name, Type, ...args) => pull(x, Type, (ptr, len) => x[name](app, ...args, ptr, len))
+    // Finished stretches may have been deleted to make room. This copy of the app then says that they are to be made.
+    for (const id of read('app_stretches', Uint32Array)) if (!song.samples.has(id)) x.app_stretch_drop(app, id)
     const plugins = JSON.parse(new TextDecoder().decode(read('app_plugin_list', Uint8Array)) || '[]')
     if (plugins.some(p => !p.frozen) || read('app_stretch_next', Float64Array).length) {
       throw Error('Export this song with its plugins and stretched clips as a WAV first.')
@@ -327,6 +329,7 @@ export async function openAlbum(host) {
   } catch { status('Could not read saved songs.') }
   find('add').disabled = !songs.length
   const results = new Map()
+  const rows = new Map()
   const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
   function change() {
     persist()
@@ -372,47 +375,73 @@ export async function openAlbum(host) {
     find('cover').textContent = album.cover || ''
     find('remove-cover').hidden = !album.picture
     find('measure').disabled = find('album-save').disabled = !tracks.length
-    body.replaceChildren()
+    for (const [track, { row }] of rows) {
+      if (tracks.includes(track)) continue
+      row.remove()
+      rows.delete(track)
+    }
     tracks.forEach((track, i) => {
+      if (!rows.has(track)) rows.set(track, makeRow(track))
+      const { row, show } = rows.get(track)
+      // Moving an element takes the keyboard focus from it, so one that is in its place stays there.
+      if (body.rows[i] !== row) body.insertBefore(row, body.rows[i] ?? null)
+      show(i)
+      if (results.has(track)) showResult(track, results.get(track))
+    })
+    status(tracks.length ? '24-bit stereo · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+  }
+
+  // A row stays as long as its track, so that the keyboard focus does too.
+  function makeRow(track) {
+    const row = document.createElement('tr')
+    row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
+      <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
+      <td><select><option>Pause</option><option>Blend</option></select></td>
+      <td><input type="number" min="0" max="30" step="any"></td>
+      <td></td><td></td><td><button>Listen</button></td><td><button>Remove</button></td>`
+    const [up, down, listen, remove] = row.querySelectorAll('button')
+    const [title, trim, seconds] = row.querySelectorAll('input')
+    const kind = row.querySelector('select')
+    function move(by) {
+      const i = tracks.indexOf(track)
+      tracks.splice(i + by, 0, ...tracks.splice(i, 1))
+      change()
+      const [button, other] = by < 0 ? [up, down] : [down, up]
+      ;(button.disabled ? other : button).focus()
+    }
+    up.onclick = () => move(-1)
+    down.onclick = () => move(1)
+    remove.onclick = () => {
+      const i = tracks.indexOf(track)
+      tracks.splice(i, 1)
+      change()
+      const next = body.rows[Math.min(i, tracks.length - 1)]
+      ;(next ? next.querySelector('td:last-child button') : songs).focus()
+    }
+    listen.onclick = () => run('listen', tracks.indexOf(track))
+    title.onchange = () => { track.title = title.value; persist() }
+    trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
+    kind.onchange = seconds.onchange = () => {
+      const value = Math.max(0, Math.min(30, Number(seconds.value)))
+      track.seconds = kind.selectedIndex ? -(value || 1) : value
+      change()
+    }
+    function show(i) {
       const last = i + 1 === tracks.length
-      const row = body.insertRow()
-      row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
-        <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
-        <td><select><option>Pause</option><option>Blend</option></select></td>
-        <td><input type="number" min="0" max="30" step="any"></td>
-        <td>—</td><td>—</td><td><button>Listen</button></td><td><button>Remove</button></td>`
       row.querySelector('span').textContent = pad(i + 1)
-      const [up, down, listen, remove] = row.querySelectorAll('button')
-      const [title, trim, seconds] = row.querySelectorAll('input')
-      const kind = row.querySelector('select')
       for (const [element, name] of [[up, 'Move up'], [down, 'Move down'], [title, 'Title'], [trim, 'Trim in dB'],
         [kind, 'Transition'], [seconds, 'Seconds'], [listen, 'Listen after'], [remove, 'Remove']]) {
         element.setAttribute('aria-label', name + ' · ' + (i + 1))
       }
       up.disabled = i === 0
       down.disabled = listen.disabled = kind.disabled = seconds.disabled = last
-      function move(to) {
-        tracks.splice(to, 0, ...tracks.splice(i, 1))
-        change()
-      }
-      up.onclick = () => move(i - 1)
-      down.onclick = () => move(i + 1)
-      remove.onclick = () => { tracks.splice(i, 1); change() }
-      listen.onclick = () => run('listen', i)
       title.value = track.title
-      title.onchange = () => { track.title = title.value; persist() }
       trim.value = track.trim
-      trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
       kind.selectedIndex = track.seconds < 0 ? 1 : 0
       seconds.value = Math.abs(track.seconds)
-      kind.onchange = seconds.onchange = () => {
-        const value = Math.max(0, Math.min(30, Number(seconds.value)))
-        track.seconds = kind.selectedIndex ? -(value || 1) : value
-        change()
-      }
-      if (results.has(track)) showResult(track, results.get(track))
-    })
-    status(tracks.length ? '24-bit stereo · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
+      row.cells[5].textContent = row.cells[6].textContent = '—'
+    }
+    return { row, show }
   }
 
   async function run(action, index) {
