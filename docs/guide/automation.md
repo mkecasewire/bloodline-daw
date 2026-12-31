@@ -217,6 +217,15 @@ The blue band on the slider shows how far it swings, and the red mark where it i
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
 
+## Let a level or pan move by itself
+
+Right-click a volume, a pan, a send or the volume of **Main** and choose **Move by itself**. A pan
+with **Sine** drifts from side to side. A volume with **Steps** and a length of 1 bar becomes a
+rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
+the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
+so check the main meter. With **Follow track** and an amount with a minus, music steps back whenever
+the voice sings, without a compressor.
+
 ## Automate arpeggios and other effects on notes
 
 The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and

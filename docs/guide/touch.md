@@ -12,6 +12,10 @@
 | Tap the name strip of a clip | Selects the clip and shows a bar at each end. Drag a bar to trim. Your finger may land up to 22 pixels beside it. |
 | Drag with a pen | A pen works like the mouse: it edits wherever it touches. Your resting hand does nothing. |
 
+A finger need not hit a small button exactly: every button, tab and close mark takes at least 40 by 40 pixels, and between two the nearest one
+gets your finger. The ends of clips and of the loop, the handles of fades and the points of automation reach 22 pixels to each side. For the
+mouse and a pen everything is as large as it looks.
+
 In a dialog, one finger draws on a picture, such as the sound in **Clean up**, and scrolls beside it. Knobs turn when you drag up or down.
 
 To see an explanation of a control in the mixer, an effect or an instrument, turn on **Explain** and hold the control.
