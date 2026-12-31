@@ -8,6 +8,7 @@ import { createAudio } from './audio.js'
 import { openDriverOutput } from './driver-output.js'
 import { driverMargin } from './driver-worker.js'
 import { Engine } from './engine.js'
+import { createRecorder } from './recorder.js'
 
 const settings = { id: '0'.repeat(32), rate: 48000, buffer: 128, inputs: [0, 1], outputs: [0, 1] }
 
@@ -105,6 +106,39 @@ test('40 tracks through the driver worker match the engine bit for bit, then the
   for (let i = 0; i < blocks; i++) assert.deepEqual(heard[i], expected[i])
   times.sort((a, b) => a - b)
   t.diagnostic(`Stand-in to worker and back in ms, median ${times[128].toFixed(2)}, p99 ${times[253].toFixed(2)}, worst ${times.at(-1).toFixed(2)}`)
+})
+
+for (const old of [false, true]) test(old ? 'an older companion still records' : 'three lost blocks are silence at their frames in a recording, with a mark there', { timeout: 20000 }, async t => {
+  if (!globalThis.WebSocket) return t.skip('Run with Node 22+ or --experimental-websocket')
+  const sound = (at, input) => Math.fround(0.5 + at / 2 ** 20 + input / 8)
+  const from = 4096, lost = [12800, 3 * 128], to = 24000
+  const server = serveDriver(0, { input: sound, losses: old ? [] : [lost], old })
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const original = globalThis.Worker
+  globalThis.Worker = browserWorker(server.address().port)
+  t.after(() => { globalThis.Worker = original })
+  const output = await openDriverOutput({ ...settings, onGone: assert.fail })
+  t.after(output.close)
+  const page = globalThis.document
+  globalThis.document = { addEventListener() {}, hidden: false }
+  t.after(() => { globalThis.document = page })
+  const problems = []
+  const recorder = createRecorder({ context: { currentTime: 0 }, driver: output, onLevel() {}, onProblem: text => problems.push(text) })
+  await recorder.open()
+  recorder.start(from / settings.rate, null)
+  const { channels, startTime, gaps } = await recorder.stop(to / settings.rate)
+  assert.equal(Math.round(startTime * settings.rate), from)
+  // On a busy computer an answer can be late. Only the older companion then has a mark for it, though the recording is whole.
+  if (!old) {
+    assert.deepEqual(gaps, [{ at: lost[0] - from, frames: lost[1] }])
+    assert.equal(problems.length, 1)
+  }
+  channels.forEach((channel, c) => {
+    assert.equal(channel.length, to - from)
+    const missing = at => !old && at >= lost[0] && at < lost[0] + lost[1]
+    assert.deepEqual(channel, Float32Array.from({ length: to - from }, (_, i) => missing(from + i) ? 0 : sound(from + i, c)))
+  })
 })
 
 test('a lost driver opens a fresh browser engine and reports it once', async t => {

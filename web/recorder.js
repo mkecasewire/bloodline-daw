@@ -530,8 +530,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
       const clock = performance.now() - (Date.now() - message.clock)
       for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
-      if (driver && driver.info.late > take.late) {
-        // The companion reports a count, without timestamps. Mark the affected length at the latest recorded block.
+      if (driver && !driver.info.gaps && driver.info.late > take.late) {
+        // An older companion reports a count, without saying where. A newer one leaves out the lost frames, and `add` finds them. Mark the affected length at the latest recorded block.
         const recorded = take.audio.next - take.audio.from
         const frames = Math.min(recorded, (driver.info.late - take.late) * driver.info.buffer)
         take.late = driver.info.late
