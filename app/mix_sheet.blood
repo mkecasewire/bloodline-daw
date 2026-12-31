@@ -55,7 +55,7 @@ priv fn Model.mix_plugin(m: Model, p: session.Plugin, mut strip: MixStrip) -> st
             break
         }
     }
-    if !found { name.push_str(" (missing)") }
+    if !found { name.push(" (missing)") }
     let details = "$name · $maker · $version"
     if !strip.plugins.contains(details) { strip.plugins.push(details) }
     name
@@ -63,8 +63,8 @@ priv fn Model.mix_plugin(m: Model, p: session.Plugin, mut strip: MixStrip) -> st
 
 priv fn Model.mix_device(m: Model, d: session.Device, mut strip: MixStrip) -> str {
     let name = if d.plugin is .Some(p) { m.mix_plugin(p, mut strip) } else { device_name(d) }
-    if !d.on { name.push_str(" (off)") }
-    if d.original is .Some(o) { name.push_str(" in place of ${m.mix_plugin(o.plugin, mut strip)}") }
+    if !d.on { name.push(" (off)") }
+    if d.original is .Some(o) { name.push(" in place of ${m.mix_plugin(o.plugin, mut strip)}") }
     for id in d.samples { if id != 0 && !strip.recordings.contains(id) { strip.recordings.push(id) } }
     let changes: Vec<str> = []
     if d.key != 0 { changes.push("follows ${m.mix_route(d.key)}") }
@@ -78,7 +78,7 @@ priv fn Model.mix_device(m: Model, d: session.Device, mut strip: MixStrip) -> st
             else { note_choice(m.prefs.notes, d, index, value) ?? choice_text(m.prefs.notes, d.kind, index, value) }
         changes.push("${p.name} $text")
     }
-    if !changes.is_empty() { name.push_str(" — ${std.text.join(changes, ", ")}") }
+    if !changes.is_empty() { name.push(" — ${std.text.join(changes, ", ")}") }
     name
 }
 
@@ -116,7 +116,7 @@ priv fn Model.mix_strip(m: Model, t: session.Track) -> MixStrip {
     for s in t.sends {
         parts.push("send to ${m.mix_route(s.to)} ${gain_text(s.gain)}${if s.before { " before fader" } else { "" }}")
     }
-    strip.line.push_str(" · ${std.text.join(parts, " · ")}")
+    strip.line.push(" · ${std.text.join(parts, " · ")}")
     for d in t.effects {
         let effect = m.mix_device(d, mut strip)
         strip.effects.push(effect)
@@ -136,7 +136,7 @@ fn Model.mix_sheet(m: Model) -> str {
     let lost: Vec<u32> = []
     for list in m.song.imports() { for file in list.lost { lost.push(file.sample) } }
     let tempo = tempo_text(p.bpm.start())
-    if p.bpm.points().len() > 1 { tempo.push_str(" at start, changes") }
+    if p.bpm.points().len() > 1 { tempo.push(" at start, changes") }
     let key = if m.song.song_key().is_some() { m.song_key_text() } else { "key unset" }
     let length = clock_text(session.beats_to_seconds(p.length(), m.bpm()), 1)
     let file = m.file_loudness()
