@@ -190,7 +190,7 @@ pub fn Model.file_shift(m: Model, index: u64) -> i32 {
     let .Some(song) = m.song.song_key() else { return 0 }
     let .Some(f) = m.sample_file(index) else { return 0 }
     if f.seconds > LONGEST_FIT_S { return 0 }
-    if f.key is .Some(k) && k.sure { fit_shift(k, song) } else { 0 }
+    if f.key is .Some(k) { fit_shift(k, song) } else { 0 }
 }
 
 /// What the details of a file say of its key, "" without one.
@@ -263,7 +263,9 @@ pub fn Model.fit_pitch(m: Model, sample: u32) -> f64 {
     if m.builtin.fit.off { return 0.0 }
     let .Some(song) = m.song.song_key() else { return 0.0 }
     if m.builtin.fit.chosen.view_of().any({ x => x.0 == sample && x.1 == song }) { return 0.0 }
-    if m.sample_key(sample) is .Some(k) && k.sure { fit_shift(k, song).to_f64() } else { 0.0 }
+    // One from the list was shown and heard in the key of the song before. The name of a dropped file has to be clear.
+    let listed = m.builtin.fit.known.view_of().any({ x => x.0 == sample })
+    if m.sample_key(sample) is .Some(k) && (k.sure || listed) { fit_shift(k, song).to_f64() } else { 0.0 }
 }
 
 /// Moves a file that was just put into a cell.

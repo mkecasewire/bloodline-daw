@@ -253,7 +253,7 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         else if m.has_notes(c) { button(mut v, "notes", "Edit notes", .Plain, 119.0, 22.0, false, Msg.EditNotes { clip: 0 }) }
         v.row("buttons", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
             if m.beat_marks && !m.has_notes(c) {
-                value_button(mut v, "grid", "Grid for the hits", grid_name(m.hits_grid()), .Field, 50.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.HitGrid)
+                value_button(mut v, "grid", "Grid for the hits", grid_name(m.hits_grid()), .Plain, 50.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.HitGrid)
                 button(mut v, "half", "50%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 50 })
                 button(mut v, "all", "100%", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 100 })
                 button(mut v, "done", "Done", .Plain, 40.0, 26.0, false, Msg.BeatMarks { amount: 0 })
