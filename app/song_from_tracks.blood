@@ -466,7 +466,7 @@ priv fn Model.song_files_differ(m: Model) -> bool {
 
 priv fn SongFiles.waits(x: SongFiles) -> bool { x.listening && (x.grid || x.key) }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct SongFileAt { id: u32, at: f64 }
 @derive(std.Json)
 priv struct SongFileSides { left: u32, right: u32, name: str }
