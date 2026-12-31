@@ -76,7 +76,12 @@ export function createLastPlayed({ now, place, changed }) {
       const turned = [2, 3].map((what) => part.events.slice(0, kept).findLast((event) => event.what === what))
       part.events.splice(0, kept, ...turned.filter(Boolean).sort((a, b) => a.time - b.time))
     }
-    parts = parts.filter((part) => [...currents.values()].includes(part) || part.events.some((event) => event.what === 1))
+    parts = parts.filter((part) => {
+      if (part.events.some((event) => event.what === 1)) return true
+      // Another player on this track may have outlasted all of this player's notes.
+      if (currents.get(part.by) === part) currents.delete(part.by)
+      return false
+    })
   }
 
   function press({ track, pitch, velocity, time, by }) {
