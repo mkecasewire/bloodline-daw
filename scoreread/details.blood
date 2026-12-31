@@ -125,6 +125,40 @@ priv fn tempo_at(b: Bar, at: f64) -> f64 {
     if bpm > 0.0 { bpm } else { PLAIN_TEMPO }
 }
 
+// Two chords on either side of a bar line share one run of strokes. Play it in the time of the first bar,
+// then return each stroke to its own bar so repeats and the time of later notes stay as written.
+priv fn across_bars(mut staff: Vec<PartBar>, bars: [Bar], mut count: u64, mut lost: Lost) fails { Refused } {
+    for i in 0..staff.len() {
+        if staff[i].incoming > 0 { lost.ornaments += 1 }
+        let first = staff[i].outgoing
+        if first == 0 { continue }
+        let pair = staff[i].pairs[(first - 1).to_u64()]
+        let edge = bars[i].length
+        if i + 1 >= staff.len() || staff[i + 1].incoming == 0 || (edge - pair.to).abs() > NEAR {
+            lost.ornaments += 1
+            continue
+        }
+        let second = staff[i + 1].incoming
+        staff[i + 1].incoming = 0
+        let both = PartBar { pairs: [Pair { found: true, ..pair }] }
+        for (at, which, offset) in [(i, first, 0.0f64), (i + 1u64, second, edge)] {
+            let keep: Vec<Sound> = []
+            for s in staff[at].sounds {
+                if s.pair == which { both.sounds.push(Sound { at: offset + s.at, pair: 1, ..s }) }
+                else { keep.push(s) }
+            }
+            staff[at].sounds = move keep
+        }
+        decorate(mut both, bars[i], mut count)?
+        for s in both.sounds {
+            let after = s.at + NEAR >= edge
+            let at = if after { i + 1 } else { i }
+            staff[at].sounds.push(Sound { at: if after { std.f64.max(0.0, s.at - edge) } else { s.at }, pair: 0, ..s })
+        }
+        for at in i..=i + 1 { staff[at].sounds.sort_by { x, y => by_beat(x.at, y.at).then(x.pitch.cmp(y.pitch)) } }
+    }
+}
+
 // Rolls chords and plays ornaments out. `count` are the notes of all bars so far.
 priv fn decorate(mut bar: PartBar, b: Bar, mut count: u64) fails { Refused } {
     play_graces(mut bar, b)

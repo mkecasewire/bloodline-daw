@@ -101,7 +101,7 @@ What would lie before the beginning of the song is cut off.
 The shape goes from the lowest to the highest value that the curve had there. If the curve was flat, the shape goes from there to the
 farther end of the lane. Rounds repeat until the end of the selected time.
 
-## Automate a VST3 plugin
+## Automate a plugin
 
 The Bloodline Companion app must be running, in a version that lists settings. Bloodline says so if yours is too old.
 
@@ -132,7 +132,7 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
 
 - **In a loop** you can hold on past the end. The next round writes over the one before.
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
-- **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
+- **In the window of a plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
   needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are written too. What you hold when the recording ends is written up to there.
 
@@ -147,7 +147,7 @@ Click the small arrow beside **Write** to choose how moves are written. The choi
 - **Trim** keeps the lane that is there and raises or lowers it by what you move. Pull a fader down by 2 dB and hold it, and
   everything that passes is 2 dB lower, with its rises and falls. A control without a lane just moves, as if **Write** were off.
 
-A level at silence stays silent in a trim. If you trim a knob in the window of a VST3 plugin, you hear the knob where you hold it, and
+A level at silence stays silent in a trim. If you trim a knob in the window of a plugin, you hear the knob where you hold it, and
 the trimmed lane once you let go.
 
 Bloodline keeps few points: it leaves out those that change a level by at most 0.1 dB, or another setting by an amount nobody
@@ -204,7 +204,7 @@ itself**. It swings up and down in time with the song, without a lane. In the pa
   while you play. **Strength** moves it further for harder notes, **Key** up for keys above middle C and down below, and
   **Random note** to another place for each note. Settings that every note has for itself, such as the cutoff of the
   synth, do this for each note. All others follow the last note. An amount with a minus turns the movement around.
-  It is not offered on a track with a VST3 plugin or a frozen one. A track cannot be frozen while **Played** moves its volume,
+  It is not offered on a track with a plugin or a frozen one. A track cannot be frozen while **Played** moves its volume,
   pan or a send, because frozen audio has no notes.
 - **Start with each note:** offered for settings of an instrument that every note has for itself,
   such as the cutoff of the synth. Each note then begins its own round.
@@ -237,5 +237,5 @@ set by hand. These settings cannot **Move by itself**.
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- While the song plays, the open window of a VST3 plugin shows its knobs moving with their lanes.
+- While the song plays, the open window of a plugin shows its knobs moving with their lanes.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

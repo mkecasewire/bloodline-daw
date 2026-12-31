@@ -1,0 +1,38 @@
+/// The face of the Kick maker in its window: the kick as a glowing wave, and its main settings as knobs. See `face.blood`.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const KICK_FACE: (f64, f64) = (760.0, 400.0)
+
+priv const KICK_CASE: u32 = 0x191b1f
+priv const KICK_EDGE: u32 = 0x2b2f36
+priv const KICK_GLASS: u32 = 0x0c0e10
+priv const KICK_GLOW: u32 = 0xff7a45
+priv const KICK_INK: u32 = 0xd9dde3
+
+pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = KICK_FACE
+    block(mut v, 0.0, 0.0, w, h, rgb(KICK_CASE))
+    block(mut v, 20.0, 20.0, w - 40.0, 210.0, rgb(KICK_EDGE))
+    block(mut v, 21.0, 21.0, w - 42.0, 208.0, rgb(KICK_GLASS))
+    let seconds = std.f64.max(0.05, m.value_now(x, catalog.KICK_LENGTH))
+    // A picture has room for 256 lines.
+    let columns: u64 = 230
+    let wave = kick_wave(m, x, seconds, columns)
+    let ink = if x.on { KICK_GLOW } else { KICK_EDGE }
+    at_place(mut v, 1, 30.0, 24.0) { mut v => v.canvas_static("wave", ui.Size { w: 700.0, h: 202.0 }, |mut c| {
+        for i in 0..wave.len() {
+            let (low, high) = wave[i]
+            let at = (3.0 * i.to_f64() + 5.0).to_f32()
+            c.line(ui.canvas.Pt.new(at, (100.0 - 92.0 * high).to_f32()), ui.canvas.Pt.new(at, (101.0 - 92.0 * low).to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) })
+        }
+    }) }
+    let knobs: [(u32, str)] = [
+        (catalog.KICK_TAIL, "Note"), (catalog.KICK_LENGTH, "Length"), (catalog.KICK_FROM, "Fall from"), (catalog.KICK_FALL, "Fall time")
+        (catalog.KICK_CLICK, "Click"), (catalog.KICK_CLICK_HZ, "Click pitch"), (catalog.KICK_TONE, "Brightness"), (catalog.KICK_DRIVE, "Drive"), (catalog.KICK_LEVEL, "Level")
+    ]
+    for i in 0..knobs.len() {
+        let (index, name) = knobs[i]
+        at_place(mut v, 10 + i, 20.0 + 80.0 * i.to_f64(), 256.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-black-64", 60.0, 80.0, KICK_INK) }
+    }
+}

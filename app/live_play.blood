@@ -60,6 +60,7 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
+    if m.face.playing != 0 { return m.face.playing }
     if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
     // The keys below an instrument play that one, whatever is chosen.
     if m.panel_key().is_some() && m.dock is .Some(d) { return d.track }
