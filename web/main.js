@@ -1413,6 +1413,7 @@ function perform(effect, argument) {
     case EFFECT.exportDawproject:
       return exportDawproject(argument)
     case EFFECT.chooseSampled:
+      if (argument >= 2) return enqueue(async () => openInstrument(await sampleFolders.instrument(argument - 2)))
       return chooseInstrument(!!argument)
     case EFFECT.chooseRecordings:
       return chooseRecordings()

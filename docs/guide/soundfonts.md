@@ -1,9 +1,9 @@
-# SF2 and SFZ instruments
+# SF2, SF3, SFZ and Decent Sampler instruments
 
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Instruments](instruments.md)
 
-SF2 and SFZ files hold recorded instruments: a piano, strings, a drum kit. An SF3 file is an SF2 file with
-compressed recordings, so it is much smaller. Bloodline plays all three on a track. Many are free to download. Check the licence before you publish music made with one.
+SF2, SFZ and Decent Sampler files hold recorded instruments such as pianos, strings and drum kits. An SF3 file is an SF2 file with
+compressed recordings, so it is much smaller. Bloodline plays them all on a track. Many are free to download. Check the licence before you publish music made with one.
 
 ## Load an instrument
 
@@ -22,6 +22,17 @@ parts with that file, each with the sound the MIDI file asks for.
 Only the recordings of the sound you choose are kept. They are part of the song, so a saved
 project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
 instrument share its recordings.
+
+## Decent Sampler
+
+Drop a `.dslibrary` file or the folder containing a `.dspreset` and its recordings. In the command search,
+choose **Open a Decent Sampler instrument…** to pick the file or folder. You can also double-click the
+instrument in a sample folder. If a recording is missing, choose the whole folder again, including the named file.
+
+Choose a sound to load only its recordings. **Edit zones…** shows which keys play each one.
+Groups can change sound with the strength of the note, take turns on repeated keys or play when you let go.
+A loop blend is made in a copy of the recording. Level, filter frequency and reverb mix carry over where
+they have a matching control. The instrument panel names settings that could not be used.
 
 ## Make one from your own recordings
 
