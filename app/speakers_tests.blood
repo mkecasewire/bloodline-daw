@@ -1,0 +1,155 @@
+/// Tests for "Even out the speakers…".
+namespace app
+
+priv fn speakers_ask(mut r: Rig, msg: SpeakersMsg) {
+    let _ = on(mut r.m, .Speakers { msg }, ui.Cmds.new())
+}
+
+// Makes 20 ms blocks for a clip where each range is `(count, level_db, speech_score)`.
+priv fn speakers_blocks(parts: [(u64, f32, f32)]) -> (Vec<f32>, Vec<f32>) {
+    let levels: Vec<f32> = []
+    let speech: Vec<f32> = []
+    for (n, db, sc) in parts {
+        for _ in 0..n {
+            levels.push(db)
+            speech.push(sc)
+        }
+    }
+    (levels, speech)
+}
+
+test "speakers 12 dB apart end within 1 LU of each other and pauses are ignored" {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Talk", 6.0)
+    let t1 = r.m.song.add_track("Host") ?? 0
+    let t2 = r.m.song.add_track("Guest A") ?? 0
+    let t3 = r.m.song.add_track("Guest B") ?? 0
+    let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+    let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+    let c3 = r.m.song.add_clip(t3, audio, 0.0) ?? 0
+    assert r.m.song.trim_end(c1, 12.0) && r.m.song.trim_end(c2, 12.0) && r.m.song.trim_end(c3, 12.0)
+
+    // Three speakers 12 dB apart: -16, -22, -28 LUFS during speech, with long -72 dB pauses.
+    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9), (200, -72.0, 0.0)])
+    let (l2, s2) = speakers_blocks([(100, -72.0, 0.0), (100, -22.0, 0.9), (100, -72.0, 0.0)])
+    let (l3, s3) = speakers_blocks([(200, -72.0, 0.0), (100, -28.0, 0.9)])
+
+    let before = r.m.song.project().to_owned()
+    speakers_ask(mut r, .Open)
+    assert asked(mut r) == "460:0" && r.m.menu is .Speakers
+    assert take_speakers_levels(mut r.m, c1, l1, s1)
+    assert take_speakers_levels(mut r.m, c2, l2, s2)
+    assert take_speakers_levels(mut r.m, c3, l3, s3)
+    assert r.m.song.project() == before
+
+    let .Some(plan) = r.m.speakers.plan.clone() else { fail NotFound {} }
+    assert plan.rows.len() == 3
+    let lo: f64 = 100.0
+    let hi: f64 = -200.0
+    for row in plan.rows {
+        assert row.is_speech
+        assert (row.after_lufs - -16.0).abs() <= 1.0
+        if row.after_lufs < lo { lo = row.after_lufs }
+        if row.after_lufs > hi { hi = row.after_lufs }
+    }
+    assert hi - lo <= 1.0
+    assert (plan.rows[0].before_lufs - -16.0).abs() < 0.2
+    assert (plan.rows[2].before_lufs - -28.0).abs() < 0.2
+
+    // Switching goal to -19 LUFS updates the preview after values.
+    speakers_ask(mut r, .Goal { index: 1 })
+    let .Some(plan2) = r.m.speakers.plan.clone() else { fail NotFound {} }
+    for row in plan2.rows {
+        assert (row.after_lufs - -19.0).abs() <= 1.0
+    }
+}
+
+priv fn speaker_test_clip(id: u32, track: u32, start: f64, dur: f64) -> session.Clip {
+    session.Clip {
+        id, track, start, dur, sample: 1, name: "Voice", offset: 0.0, gain: 1.0, fade_in: 0.0, fade_out: 0.0,
+    }
+}
+
+test "mic bleed falls by at least 6 dB and is never silenced" {
+    // B needs a 12 dB cut before the bleed reduction starts.
+    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9), (100, -36.0, 0.8)])
+    let (l2, s2) = speakers_blocks([(100, -24.0, 0.8), (100, -4.0, 0.9)])
+    let plan = compute_speaker_plan([
+        SpeakerClipData { clip: speaker_test_clip(1, 1, 0.0, 4.0), levels: l1, speech: s1 },
+        SpeakerClipData { clip: speaker_test_clip(2, 2, 0.0, 4.0), levels: l2, speech: s2 },
+    ], [], session.Tempo.steady(120.0), -16.0, true)
+    let cp = plan.clips[1].clone()
+    assert cp.bleed_blocks >= 80
+    assert cp.line.len() >= 2
+    // Bleed start (t = 0.0) must be at least 6 dB below speaking section (t = 3.5), and never 0.
+    let bleed_lin = cp.line[0].level
+    let speak_lin = cp.line[cp.line.len() - 1].level
+    assert (speak_lin - 0.251).abs() < 0.001
+    assert bleed_lin > 0.05
+    let drop_db = 20.0 * std.f64.log10(speak_lin / bleed_lin)
+    assert drop_db >= 6.0
+}
+
+test "speaker preview counts the dipped second clip and skips a clip with a muted word" {
+    let (l1, s1) = speakers_blocks([(100, -16.0, 0.9)])
+    let (l2, s2) = speakers_blocks([(100, -25.0, 0.9)])
+    let edited = speaker_test_clip(4, 1, 8.0, 2.0)
+    edited.line = [session.LevelPoint { at: 0.5, level: 1.0 }, session.LevelPoint { at: 0.6, level: 0.0 }]
+    let plan = compute_speaker_plan([
+        SpeakerClipData { clip: speaker_test_clip(1, 1, 0.0, 2.0), levels: l1.clone(), speech: s1.clone() },
+        SpeakerClipData { clip: speaker_test_clip(2, 1, 4.0, 2.0), levels: l2, speech: s2 },
+        SpeakerClipData { clip: speaker_test_clip(3, 2, 4.0, 2.0), levels: l1.clone(), speech: s1.clone() },
+        SpeakerClipData { clip: edited, levels: l1, speech: s1 },
+    ], [], session.Tempo.steady(120.0), -16.0, true)
+    assert !plan.clips[3].is_speech && plan.clips[3].line.is_empty()
+    assert plan.clips[1].bleed_blocks >= 90
+    // The dip moves the second clip below the relative gate, leaving the boosted first clip.
+    assert (plan.rows[0].before_lufs - -18.5).abs() < 0.1
+    assert (plan.rows[0].after_lufs - -13.5).abs() < 0.2
+}
+
+test "jingle stays unchanged and one undo takes all level lines back" {
+    let r = Rig.empty()
+    let audio = sample(mut r.m, "Episode", 4.0)
+    let t1 = r.m.song.add_track("Host") ?? 0
+    let t2 = r.m.song.add_track("Guest") ?? 0
+    let tj = r.m.song.add_track("Jingle") ?? 0
+    let c1 = r.m.song.add_clip(t1, audio, 0.0) ?? 0
+    let c2 = r.m.song.add_clip(t2, audio, 0.0) ?? 0
+    let cj = r.m.song.add_clip(tj, audio, 0.0) ?? 0
+    assert r.m.song.trim_end(c1, 8.0) && r.m.song.trim_end(c2, 8.0) && r.m.song.trim_end(cj, 8.0)
+
+    let (l1, s1) = speakers_blocks([(100, -24.0, 0.9), (100, -72.0, 0.0)])
+    let (l2, s2) = speakers_blocks([(100, -72.0, 0.0), (100, -14.0, 0.9)])
+    // Jingle has loud energy but very low speech score.
+    let (lj, sj) = speakers_blocks([(200, -12.0, 0.05)])
+
+    let before = r.m.song.project().to_owned()
+    speakers_ask(mut r, .Open)
+    assert take_speakers_levels(mut r.m, c1, l1, s1)
+    assert take_speakers_levels(mut r.m, c2, l2, s2)
+    assert take_speakers_levels(mut r.m, cj, lj, sj)
+
+    speakers_ask(mut r, .Apply)
+    assert r.m.menu is .None && r.m.level_lines
+    // Speech clips have visible level lines; jingle is untouched.
+    let .Some(clip1) = r.m.song.clip(c1) else { fail NotFound {} }
+    let .Some(clip2) = r.m.song.clip(c2) else { fail NotFound {} }
+    let .Some(clipj) = r.m.song.clip(cj) else { fail NotFound {} }
+    assert !clip1.line.is_empty()
+    assert !clip2.line.is_empty()
+    assert clipj.line.is_empty() && clipj.gain == 1.0
+
+    // One undo takes ALL level lines and clip gain changes back.
+    assert r.m.song.undo()
+    assert r.m.song.project() == before
+}
+
+test "Even out the speakers is in command search and goal defaults to -16 LUFS" {
+    let r = Rig.empty()
+    assert r.m.speakers.goal == 0
+    assert speaker_goals()[0].lufs == -16.0
+    assert !speaker_goals()[0].note.is_empty()
+    let found = [c.name.clone() for c in commands(r.m) if c.name == "Even out the speakers…"]
+    assert found[..] == ["Even out the speakers…"]
+}
