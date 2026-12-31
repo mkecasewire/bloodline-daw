@@ -247,7 +247,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. } | .Routes { .. }
                 || m.menu is .Delay { .. } && other is .Routes { .. } | .Edit { what: .Delay { .. } }
-                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .StretchMode { .. } | .Nudge { .. } | .ToggleLevelLines | .Follow { .. } | .Edit { what: .Clip { .. } | .ClipName { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
@@ -373,6 +373,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
+        .BeatMarks { amount } => m.mark_hits(amount)
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
         .SetRuler { mode } => m.ruler = mode

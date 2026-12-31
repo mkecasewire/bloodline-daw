@@ -46,6 +46,10 @@ pub fn Plugin.active_state(x: Plugin) -> str {
     if x.vst2 { x.replacement_state.clone() } else { x.state.clone() }
 }
 
+/// One end of an output route. The track saves the device id. The host gets the destination track id.
+@derive(Copy, Eq, std.Json)
+pub struct OutputPair { pub id: u32, pub pair: u32 }
+
 // The sound of a chain up to and including a plugin, as a sample of the engine.
 @derive(Copy, Eq)
 priv struct Render {
@@ -99,6 +103,9 @@ priv struct PluginRow {
     end: f64
     // The sample that holds its sound, 0 for none.
     sound: u32
+    // Extra stereo buses, as destination track and output number.
+    @std.Json(omit_empty)
+    outputs: Vec<OutputPair> = []
     // The track it listens to, 0 for none.
     key: u32
     before: bool
@@ -192,10 +199,49 @@ pub fn Session.set_plugin_state(mut s: Session, id: u32, state: str) -> bool {
     }
 }
 
+priv fn output_source(p: Project, device: u32) -> Option<u32> {
+    for t in p.tracks { if t.instrument is .Some(d) && d.id == device && d.plugin.is_some() { return .Some(t.id) } }
+    .None
+}
+
+priv fn prune_outputs(mut p: Project) {
+    for i in 0..p.tracks.len() {
+        if p.tracks[i].output is .Some(wire) && (p.tracks[i].instrument.is_some() || output_source(p, wire.id).is_none()) {
+            p.tracks[i].output = .None
+        }
+    }
+}
+
+/// Creates a mixer track for one stereo pair. The first remains on the instrument.
+pub fn Session.add_plugin_output(mut s: Session, device: u32, pair: u32, name: str) -> Option<u32> {
+    let source = output_source(s.p, device) ?? return .None
+    let at = track_index(s.p, source) ?? return .None
+    if pair == 0 || pair >= 8 || !can_process(s, device) || s.p.tracks[at].frozen.is_some() ||
+        s.p.tracks.view_of().any({ t => t.output == .Some(OutputPair { id: device, pair }) }) { return .None }
+    let before = s.p.clone()
+    let group = s.p.tracks[at].group
+    let colour = s.p.tracks[at].colour
+    if group == 0 {
+        group = new_id(mut s.p)
+        let title = s.p.tracks[at].name.clone()
+        s.p.tracks[at].group = group
+        s.p.tracks.insert(at, Track { id: group, name: title, colour, kind: GROUP, gain: 1.0, pan: 0.0, mute: false, solo: false }) catch { NotFound { .. } => return .None }
+    }
+    let id = new_id(mut s.p)
+    let title = clean_name(name) ?? "Output ${pair + 1}"
+    let row = track_index(s.p, source) ?? at
+    s.p.tracks.insert(row + 1, Track {
+        id, name: title, colour, group, gain: 1.0, pan: 0.0, mute: false, solo: false, output: .Some(OutputPair { id: device, pair })
+    }) catch { NotFound { .. } => return .None }
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
 /// Says that `sample` holds the first `seconds` of its track, group, return or main track up to and including this
 /// plugin. With 0 seconds there is no such sound any more, and it plays without the plugin. False for another device or a number out of range.
 pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64) -> bool {
-    if !can_process(s, device) { return false }
+    // A separate output uses its destination track id, disjoint from every device id.
+    if !can_process(s, device) && !(s.track(device) is .Some(t) && t.output.is_some()) && seconds != 0.0 { return false }
+    if seconds == 0.0 && !s.renders.view_of().any({ r => r.device == device }) && !can_process(s, device) { return false }
     if !within(seconds, 0.0, 1000000.0) || (seconds > 0.0 && sample < FIRST_RENDER) { return false }
     keep_render(mut s, Render { device, sample, seconds })
     true
@@ -334,10 +380,12 @@ priv fn plugin_before(chain: Vec<Device>, at: u64) -> (u64, Option<u32>) {
 }
 
 /// The plugins in use as JSON, track by track and then the main track, in chain order. A track that plays its render needs none but
-/// for its cells.
+/// for its cells or a separate output that is still playing.
 pub fn Session.plugin_list(s: Session) -> str {
     let rows: Vec<PluginRow> = []
-    for t in s.p.tracks { if !t.plays_frozen(s.p.bpm) || has_cells(s.p, t.id) { list_plugins(s, t.id, track_devices(t), mut rows) } }
+    for t in s.p.tracks {
+        if !t.plays_frozen(s.p.bpm) || has_cells(s.p, t.id) || feeds_output(s.p, t) { list_plugins(s, t.id, track_devices(t), mut rows) }
+    }
     list_plugins(s, 0, s.p.main_effects, mut rows)
     if rows.is_empty() { return "[]" }
     let audible = heard(s.p, targets(s.p))
@@ -350,6 +398,11 @@ pub fn Session.plugin_list(s: Session) -> str {
         for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points.clone()], 0.0, s.p.bpm)) } }
     }
     std.json.encode(rows)
+}
+
+priv fn feeds_output(p: Project, t: Track) -> bool {
+    let .Some(d) = t.instrument else { return false }
+    p.tracks.view_of().any({ other => other.output is .Some(wire) && wire.id == d.id && !other.plays_frozen(p.bpm) })
 }
 
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
@@ -371,7 +424,13 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
                 for q in l.points { points.push(beats_to_seconds(q.beat, s.p.bpm)); points.push(q.value) }
                 moves.push(MoveRow { setting: l.param, points })
             }
-            rows.push(PluginRow { device: d.id, track, level, bus, key: d.key, before: d.key_before, frozen: s.track(track) is .Some(t) && t.plays_frozen(s.p.bpm) && !has(s.awake, track), plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
+            let outputs: Vec<OutputPair> = []
+            if instrument {
+                for t in s.p.tracks {
+                    if t.output is .Some(wire) && wire.id == d.id && !t.plays_frozen(s.p.bpm) { outputs.push(OutputPair { id: t.id, pair: wire.pair }) }
+                }
+            }
+            rows.push(PluginRow { device: d.id, track, level, bus, outputs, key: d.key, before: d.key_before, frozen: s.track(track) is .Some(t) && t.plays_frozen(s.p.bpm) && !has(s.awake, track), plugin: x.active_id(), instrument, name: x.name.clone(), stamp, moves, end, sound })
         }
     }
 }
@@ -386,6 +445,7 @@ priv fn level_of(p: Project, track: u32) -> u32 {
         let from = sources(p, found[next])
         if track_index(p, found[next]) is .Some(i) {
             from.append_move(heard_by(p.tracks[i]))
+            if p.tracks[i].output is .Some(wire) && output_source(p, wire.id) is .Some(source) { from.push(source) }
             for d in p.tracks[i].effects { if d.key != 0 { from.push(d.key) } }
         }
         next += 1
@@ -428,7 +488,10 @@ priv fn sources(p: Project, track: u32) -> Vec<u32> {
 
 priv fn chain_end(p: Project, track: u32) -> f64 {
     let from = sources(p, track)
-    for id in from.clone() { from.append_move(note_sources(p, id)) }
+    for id in from.clone() {
+        from.append_move(note_sources(p, id))
+        if track_index(p, id) is .Some(i) && p.tracks[i].output is .Some(wire) && output_source(p, wire.id) is .Some(source) { from.push(source) }
+    }
     let end: f64 = 0.0
     for c in p.clips { if has(from, c.track) { end = std.f64.max(end, beats_to_seconds(c.end(p.bpm), p.bpm)) } }
     end
@@ -520,7 +583,10 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         // The sound of the plugin stands in for everything before it, so nothing else is needed. Without one, an instrument in
         // front is the first of these devices, which is all the plan asks for.
         let t = plain_track(if track == 0 { FIRST_RENDER } else { track }, TRACK, effects.clone())
-        if track_index(p, track) is .Some(i) && p.tracks[i].plays_frozen(p.bpm) { t.frozen = p.tracks[i].frozen.clone() }
+        if track_index(p, track) is .Some(i) {
+            if p.tracks[i].plays_frozen(p.bpm) && !feeds_output(p, p.tracks[i]) { t.frozen = p.tracks[i].frozen.clone() }
+            if after.is_none() { t.output = p.tracks[i].output }
+        }
         t.lanes = move lanes
         t.delay = delay
         if track_index(p, track) is .Some(i) { t.layer = p.tracks[i].layer }

@@ -12,6 +12,14 @@ priv const WHEELS: u64 = 3
 priv const CELL_WHEELS: u64 = 4
 /// `Lane.what` of the line over a clip.
 priv const LINES: u64 = 5
+/// The same over a cell, with times from its beginning: in beats if its length is, or else in seconds. Like the curves of notes, it is only a lane while
+/// a plan is read.
+priv const CELL_LINES: u64 = 8
+/// Most points of a line over a cell, which travel with what the cell plays.
+/// The length of `CellLine.points` too.
+priv const MAX_CELL_LINE: u64 = 128
+/// From here on, three for each cell: what its own automation moves, as 0 to 2 for a track, device or send.
+priv const CELL_MOVES: u64 = 9
 /// `Lane.param` of the delay of a track, which has one point and never moves.
 priv const DELAY: u64 = 2
 /// Added to the `param` of a lane whose end repeats. Its first pair is no point: when the repeating part begins, and its length.
@@ -60,9 +68,9 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
 
     for i in 0..rows.len() / LANE_WORDS {
         let row = rows[i * LANE_WORDS..]
-        let .Some(code) = whole(row[0], CELL_CURVES + 3 * cells) else { return .None }
-        let what = if code < 8 { code } else { (code - 8) % 3 }
-        let limit = if what == 0 || what == WHEELS { tracks } else if what == 1 { devices.len() } else if what == 2 { sends.len() } else if what == CELL_WHEELS { cells } else if what == LINES { clips } else if what == NOTE_CURVES { notes } else { cell_notes }
+        let .Some(code) = whole(row[0], CELL_LINES + 3 * cells) else { return .None }
+        let what = if code < CELL_MOVES { code } else { (code - CELL_MOVES) % 3 }
+        let limit = if what == 0 || what == WHEELS { tracks } else if what == 1 { devices.len() } else if what == 2 { sends.len() } else if what == CELL_WHEELS || what == CELL_LINES { cells } else if what == LINES { clips } else if what == NOTE_CURVES { notes } else { cell_notes }
         let .Some(index) = whole(row[1], limit) else { return .None }
         let repeats = code < WHEELS && row[2] >= REPEATS
         let .Some(param) = whole(if repeats { row[2] - REPEATS } else { row[2] }, 4_294_967_295) else { return .None }
@@ -78,7 +86,7 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
             lane.count = count
         }
         if count == 0 { return .None }
-        if code >= 8 {
+        if code >= CELL_MOVES {
             if count < 2 || tracks == 0 || (what == 0 && (index == tracks || param > 1)) { return .None }
             let period = data[next * POINT_WORDS]
             if period != 0.0 && !in_range(period, 0.0625, MAX_SECONDS) { return .None }
@@ -101,6 +109,8 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
             lane.whole = p.whole
         } else if what == LINES {
             if index >= clips || param != 0 { return .None }
+        } else if what == CELL_LINES {
+            if index >= cells || param != 0 || count > MAX_CELL_LINE { return .None }
         } else if what >= WHEELS {
             if index >= limit || param > 2 { return .None }
             let own = what >= NOTE_CURVES
@@ -139,20 +149,20 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
     .Some((move lanes, move points))
 }
 
-// Multiplies a run of frames from `from` with the line over a clip, whose points count in frames.
-priv fn shape(points: [Point], from: u64, mut out: [f32]) {
+// Multiplies a run of frames from `from` with the line over a clip. The points count from frame `base` on, in units of `scale` frames.
+priv fn shape(points: [Point], from: u64, base: f64, scale: f64, mut out: [f32]) {
     let n = out.len()
     let len = points.len()
     let k = 0u64
     let first = from.to_f64()
-    while k < len && points[k].at <= first { k += 1 }
+    while k < len && base + points[k].at * scale <= first { k += 1 }
     let i = 0u64
     while i < n {
         let at = (from + i).to_f64()
-        while k < len && points[k].at <= at { k += 1 }
+        while k < len && base + points[k].at * scale <= at { k += 1 }
         if k == 0 {
             let level = points[0].value.to_f32()
-            let gap = points[0].at - first
+            let gap = base + points[0].at * scale - first
             let stop = if gap >= n.to_f64() { n } else { std.num.min(n, std.f64.ceil(gap).to_u64()) }
             if stop <= i { stop = i + 1 }
             let lv = std.simd.f32x4.splat(level)
@@ -170,8 +180,8 @@ priv fn shape(points: [Point], from: u64, mut out: [f32]) {
             }
             while i < n { out[i] *= level; i += 1 }
         } else {
-            let a = points[k - 1]
-            let b = points[k]
+            let a = Point { at: base + points[k - 1].at * scale, value: points[k - 1].value }
+            let b = Point { at: base + points[k].at * scale, value: points[k].value }
             let span = b.at - a.at
             if a.value == b.value {
                 let level = a.value.to_f32()
@@ -339,8 +349,8 @@ priv fn is_moving(p: Plan) -> bool { p.bends || !p.lanes.is_empty() || !p.motion
 priv fn cell_automation(mut e: Engine, frames: u32) {
     for k in 0..e.current.plan.cell_lanes.len() {
         let row = e.current.plan.cell_lanes[k]
-        let cell = (row.what - 8) / 3
-        let what = (row.what - 8) % 3
+        let cell = (row.what - CELL_MOVES) / 3
+        let what = (row.what - CELL_MOVES) % 3
         if cell >= e.grid.ids.len() || row.owner >= e.current.strips.len() { continue }
         let deck = e.current.strips[row.owner].deck
         if deck == NO_UNIT || deck >= e.grid.decks.len() { continue }

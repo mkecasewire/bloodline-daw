@@ -163,7 +163,8 @@ test "a cell of the launcher changes together with clips of the song" {
     let line = t.add_row("One") ?? 0
     let round = t.set_cell_clip(line, 1, all[0]) ?? 0
     assert t.link_copies([(all[0], round)]) && t.add_level_point(all[1], 2.0, 0.5).is_some() && t.set_cell_gain(line, 1, 0.5)
-    for id in all { assert t.clip(id) is .Some(c) && c.gain == 0.5 && c.line.len() == 1 }
+    assert t.lined(round) is .Some(x) && x.line.len() == 1 && t.move_level_point(round, 0, 2.0, 0.25)
+    for id in all { assert t.clip(id) is .Some(c) && c.gain == 0.5 && c.line.len() == 1 && c.line[0].level == 0.25 }
     assert !t.link_copies([(99, round)]) && !t.link_copies([(all[0], 99)]) && !t.link_copies([])
 }
 

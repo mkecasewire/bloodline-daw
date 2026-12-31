@@ -153,6 +153,18 @@ pedal noise you hear while playing is missing from the recording, freeze and exp
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 
+## Mix separate outputs
+
+1. In the instrument's own window, assign sounds to stereo outputs. For example, send the snare to the second pair.
+2. Click **Outputs…** on the instrument and choose the pairs you want to mix separately. Click **Done**.
+   The first pair stays on the instrument track. Up to seven other pairs get tracks with the names the plugin gives them.
+3. Mix those tracks in the instrument's group. Its own effects apply to the first pair only.
+   Put effects on the group to hear them on all pairs. To remove one route, delete its track. **Undo** brings it back.
+
+The separate tracks play with the arrangement and feed freezes and exports. Freeze the group to keep all the
+pairs together when moving the song to a computer without the plugin. An older companion sends just the first
+pair. Update it to hear separate outputs. Notes played by hand and launcher cells still use the first pair only.
+
 ## Keep and share plugin sounds
 
 1. Open a VST3 instrument or effect. Adjust it in its own window, then click **Keep…** above the plugin in Bloodline. Give it a name and click **Save**. It belongs to [My sounds…](app) in this browser.
@@ -181,7 +193,11 @@ Bloodline remembers your choices on this computer and offers them in the next so
 
 The companion processes the track ahead of playback. While it works you may hear
 the track without the plugin. Wait for the panel to say the track plays through it.
-If the plugin stopped unexpectedly, try **Open its window** to restart it.
+If a plugin stops unexpectedly, the song goes on without it. The notice names it. Click **Try again** to
+restart it with the last settings it gave Bloodline, or **Leave it off** to keep playing without it.
+You can still click **Open its window** in the plugin panel later. After two crashes this browser
+skips the plugin in other songs too until you ask for it again. Your song still keeps its settings.
+A knob movement that the plugin never finished saving may be lost.
 An effect that rings on for more than ten seconds after the last clip gets cut off.
 
 Without the companion, Bloodline can play a matching result stored in this browser.
