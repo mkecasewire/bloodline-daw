@@ -165,10 +165,14 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
 
 /// A setting as its name and its number, `NUMBERED_H` high, that turns as a knob does. It goes with a picture.
 pub fn readout(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64) {
+    readout_ink(mut v, m, x, index, name, w, m.name_ink(x, index))
+}
+
+/// A named numeric readout drawn in an explicit ink colour (for fixed-colour instrument faces).
+pub fn readout_ink(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, ink: u32) {
     let .Some((p, _)) = m.setting(x.id, index) else { return }
     let idle = setting_idle(x, index)
     v.stack_at("readout", index.to_u64(), ui.Box { w: px(w), h: px(NUMBERED_H) }) { mut v =>
-        let ink = m.name_ink(x, index)
         write(mut v, name, 0.0, 0.0, w, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
         if !(m.edit is .Some(e) && typing_here(e, x.id, index)) {
             write(mut v, if idle { "Off" } else { said_value(m.prefs.notes, x, index, p, m.value_now(x, index)) }, 0.0, 15.0, w, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))

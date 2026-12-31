@@ -1,0 +1,129 @@
+namespace unmix
+
+priv fn sine(hz: f64, t: f64) -> f64 { std.f64.sin(std.f64.TAU * hz * t) }
+
+// The same as `song` in reference.py.
+priv fn made_up(rate: u64, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let left: Vec<f32> = Vec.with_capacity(frames)
+    let right: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let t = i.to_f64() / rate.to_f64()
+        left.push((0.3 * sine(110.0, t) + 0.2 * sine(300.0 + 400.0 * t, t) + 0.1 * sine(9001.0, t)).to_f32())
+        let hits = std.f64.pow(sine(3.0, t), 8.0)
+        right.push((0.25 * sine(111.5, t) + 0.2 * sine(2500.0, t) * hits).to_f32())
+    }
+    (move left, move right)
+}
+
+// Lets everything through to the drums and nothing to the others.
+priv fn all_drums() -> Vec<f32> { Vec.from_fn(MASKS) { i => if i < 2 * ROWS * BINS { 1.0f32 } else { 0.0f32 } } }
+
+priv fn next_of(song: [f32], asked: Request) -> [f32] { song[asked.start..asked.start + asked.length] }
+
+// The parts of a whole song, `[part * sides + side]`, all with the same masks.
+priv fn split_all(mut job: Job, left: [f32], right: [f32], masks: [f32]) -> Vec<Vec<f32>> needs { std.test.Asserts } {
+    let sides = if right.is_empty() { 1u64 } else { 2u64 }
+    let out: Vec<Vec<f32>> = Vec.from_fn(PARTS * sides) { _ => [] }
+    while job.request() is .Some(asked) {
+        assert job.feed(next_of(left, asked), if sides == 2 { next_of(right, asked) } else { right }) == Result.Ok(())
+        let .Ok(count) = job.apply(masks) else { break }
+        for at in 0..out.len() {
+            let part = job.part(at / sides, at % sides)
+            assert part.len() == count
+            for x in part { out[at].push(x) }
+        }
+    }
+    assert job.request() is .None
+    move out
+}
+
+// The loudest difference between two sounds from `skip` frames after the start to as long before the end.
+priv fn apart(a: [f32], b: [f32], skip: u64) -> f32 needs { std.test.Asserts } {
+    assert a.len() == b.len()
+    let most = 0.0f32
+    for i in skip..a.len() - skip { most = std.f32.max(most, (a[i] - b[i]).abs()) }
+    most
+}
+
+priv fn sum_of(parts: Vec<Vec<f32>>, side: u64) -> Vec<f32> {
+    let sides = parts.len() / PARTS
+    Vec.from_fn(parts[side].len()) { i => parts[side][i] + parts[sides + side][i] + parts[2 * sides + side][i] + parts[3 * sides + side][i] }
+}
+
+test "mel, spectrum and parts agree with the code of Stem Fission" {
+    let (left, right) = made_up(48_000, 9 * 48_000 + 120)
+    let masks = Vec.from_fn(MASKS) { i =>
+        let (c, row, bin) = (i / (ROWS * BINS), i / BINS % ROWS, i % BINS)
+        (0.5 * std.f64.cos(0.37 * c.to_f64() + 0.011 * row.to_f64() + 0.0023 * bin.to_f64())).to_f32()
+    }
+    let job = Job.new(48_000, true, left.len())?
+    assert job.pieces() == 4
+    let faults: Vec<str> = []
+    let parts: Vec<Vec<f32>> = Vec.from_fn(8) { _ => [] }
+    for piece in 0..4u64 {
+        let asked = job.request() ?? Request {}
+        assert job.feed(next_of(left, asked), next_of(right, asked)) == Result.Ok(())
+        for r in MEL_REFERENCE {
+            if r[0].to_u64() != piece { continue }
+            let got = job.mel()[r[1].to_u64() * BANDS + r[2].to_u64()].to_f64()
+            if (got - r[3]).abs() > 0.001 { faults.push("mel ${r[0]} ${r[1]} ${r[2]}: $got, not ${r[3]}") }
+        }
+        for r in SPECTRUM_REFERENCE {
+            if r[0].to_u64() != piece { continue }
+            let got = job.spectrum()[(r[1].to_u64() * ROWS + r[2].to_u64()) * BINS + r[3].to_u64()].to_f64()
+            if (got - r[4]).abs() > 0.002 { faults.push("spectrum ${r[0]} ${r[1]} ${r[2]} ${r[3]}: $got, not ${r[4]}") }
+        }
+        assert job.apply(masks) is .Ok(_)
+        for at in 0..8u64 { for x in job.part(at / 2, at % 2) { parts[at].push(x) } }
+    }
+    assert job.request() is .None
+    for r in PARTS_REFERENCE {
+        let got = parts[2 * r[0].to_u64() + r[1].to_u64()][r[2].to_u64()].to_f64()
+        if (got - r[3]).abs() > 0.00001 { faults.push("part ${r[0]} ${r[1]} ${r[2]}: $got, not ${r[3]}") }
+    }
+    assert faults == []
+}
+
+test "masks of one give the song back to within -90 dB" {
+    let (left, right) = made_up(44_100, 13 * 44_100)
+    let job = Job.new(44_100, true, left.len())?
+    let parts = split_all(mut job, left, right, all_drums())
+    assert apart(parts[0], left, 0) < 0.00003
+    assert apart(parts[1], right, 0) < 0.00003
+}
+
+test "any rate and length comes back in place, and the four parts are the song" {
+    let masks = Vec.from_fn(MASKS) { i => (0.3 + 0.2 * std.f64.sin(i.to_f64() * 0.001)).to_f32() }
+    let drums = all_drums()
+    for (rate, frames, stereo) in [(192_000u32, 1_700_000u64, true), (22_050, 60_001, false), (8000, 1, true), (44_101, 200_000, true), (48_000, 384_010, false)] {
+        let (left, right) = made_up(rate.to_u64(), frames)
+        if !stereo { right.clear() }
+        let job = Job.new(rate, stereo, frames)?
+        let parts = split_all(mut job, left, right, masks)
+        assert apart(sum_of(parts, 0), left, 0) < 0.000001
+        if stereo { assert apart(sum_of(parts, 1), right, 0) < 0.000001 }
+        if frames < 60_000 || rate < 44_100 { continue }
+        // The low pass rings at the ends of a sound that begins or stops at once.
+        let again = Job.new(rate, stereo, frames)?
+        assert apart(split_all(mut again, left, right, drums)[0], left, rate.to_u64() / 10) < 0.00003
+    }
+}
+
+test "a refused answer leaves the piece waiting, and a long song asks for no more at once" {
+    let job = Job.new(8000, false, 5000)?
+    let masks = Vec.filled(MASKS, 0.0f32)
+    assert job.apply(masks) == Result.Err(.WrongOrder)
+    assert job.feed(Vec.filled(4999, 0.1f32), []) == Result.Err(.WrongLength)
+    assert job.feed(Vec.filled(5000, std.f32.NAN), []) == Result.Err(.WrongNumbers)
+    assert job.feed(Vec.filled(5000, 0.1f32), []) == Result.Ok(())
+    masks[7] = std.f32.INFINITY
+    assert job.apply(masks) == Result.Err(.WrongNumbers)
+    masks[7] = 0.0
+    assert job.apply(masks) == Result.Ok(5000)
+    assert job.request() is .None
+    assert Job.new(7999, false, 5000) is .Err(_)
+    assert Job.new(48_000, false, 0) is .Err(_)
+    let long = Job.new(48_000, true, 2 * 3600 * 48_000)?
+    let asked = long.request() ?? Request {}
+    assert asked.length < 9 * 48_000
+}
