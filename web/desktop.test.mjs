@@ -22,7 +22,7 @@ test('the installed program never asks to protect site data or warns about site 
 })
 
 // Exercise the real guide DOM without building or running the editor.
-test('the installed guide has About and Windows help without site-only advice', { skip: !process.env.BLOODLINE_BROWSER }, async t => {
+for (const system of ['win32', 'linux']) test(`the installed guide has About and ${system} help without site-only advice`, { skip: !process.env.BLOODLINE_BROWSER }, async t => {
   const root = mkdtempSync(join(tmpdir(), 'bloodline-words-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   cpSync(new URL('../docs/guide/', import.meta.url), join(root, 'docs/guide'), { recursive: true })
@@ -37,17 +37,26 @@ test('the installed guide has About and Windows help without site-only advice', 
   t.after(() => page.close())
   const shown = await page.run(`(async () => {
     document.body.innerHTML = ${JSON.stringify(news + guide)}
-    globalThis.bloodlineDesktop = { ask: async () => ({ version: '1.0.0' }) }
+    globalThis.bloodlineDesktop = { system: '${system}', ask: async () => ({ version: '1.0.0' }) }
     globalThis.fetch = async () => ({ ok: true, json: async () => [{ name: 'Electron', file: 'licences/0.txt' }] })
-    const { desktopGuide } = await import('data:text/javascript;base64,${source}')
+    const { desktopGuide, desktopNews } = await import('data:text/javascript;base64,${source}')
+    desktopNews(document.body)
     desktopGuide(document.body)
     await new Promise(done => setTimeout(done))
     return {
       words: [...document.querySelectorAll('article')].map(x => x.textContent).join(' '),
+      missing: [...document.querySelectorAll('a[href^="#guide-"]')].filter(a => !document.querySelector(a.hash)).map(a => a.hash),
       licence: document.querySelector('#guide-about a')?.textContent,
     }
   })()`)
   assert.equal(shown.licence, 'Electron')
-  assert.ok(shown.words.includes('Smart App Control') && shown.words.includes('AboutBloodline 1.0.0'))
+  assert.deepEqual(shown.missing, [])
+  assert.ok(shown.words.includes('AboutBloodline 1.0.0'))
+  if (system === 'linux') {
+    assert.ok(shown.words.includes('AppImage') && shown.words.includes('~/.local/share/Bloodline'))
+    assert.equal(shown.words.match(/.{0,25}(?:Windows|%LOCALAPPDATA%).{0,25}/g), null)
+  } else {
+    assert.ok(shown.words.includes('Smart App Control') && !shown.words.includes('AppImage'))
+  }
   assert.equal(shown.words.match(/site data|private window|ask the browser|clear.{0,24}browser|keep this site|another tab\b/gi), null)
 })

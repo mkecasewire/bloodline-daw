@@ -6,6 +6,7 @@ const ASKS = ['about']
 const EVENTS = []
 
 contextBridge.exposeInMainWorld('bloodlineDesktop', {
+  system: process.platform,
   /** Resolves to the answer of `answer(name, …)` in main.cjs. */
   ask: (name, ...args) => (ASKS.includes(name) ? ipcRenderer.invoke(name, ...args) : Promise.reject(Error(`Unknown: ${name}`))),
   /** Calls `work` with what the program tells by this name. */
