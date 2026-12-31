@@ -254,7 +254,7 @@ pub fn Model.set_playing(mut m: Model, values: [f64]) -> bool {
         track: values[i * PLAYING_SIZE], now: values[i * PLAYING_SIZE + 1], progress: std.f64.clamp(values[i * PLAYING_SIZE + 2], 0.0, 1.0)
         seq: values[i * PLAYING_SIZE + 3], next: values[i * PLAYING_SIZE + 4], beat: values[i * PLAYING_SIZE + 5]
     } for i in 0..values.len() / PLAYING_SIZE]
-    if had || !m.launch.playing.is_empty() { m.stale = true }
+    if had || !m.launch.playing.is_empty() { m.ticked = true }
     m.launch.at = if m.clock.report is .Some(at) { session.seconds_to_beats(at, m.bpm()) } else { m.playhead() }
     m.capture_heard()
     m.wake_frozen()

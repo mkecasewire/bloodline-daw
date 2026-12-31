@@ -9,8 +9,8 @@ const FORMAT = 1
 const LISTS = { grooves: GROOVES, keyNames: KEY_NAMES }
 // What the app has while a setting was never chosen.
 const UNSET = {
-  shortcuts: '', theme: 'light', ownTheme: '', size: 100, motion: 'computer', language: 0, notes: 1, sounds: '{"stars":[],"used":[]}',
-  pluginTags: { entries: [], recent: [] }, clicks: { level: 0, sound: 0, parts: 1, time: 0 }, midiFingers: 0,
+  shortcuts: '', theme: 'light', ownTheme: '', trackColours: 'usual', size: 100, motion: 'computer', language: 0, notes: 1, sounds: '{"stars":[],"used":[]}',
+  pluginTags: { entries: [], recent: [] }, clicks: { level: 0, sound: 0, parts: 1, time: 0 }, midiFingers: 0, loudGuard: true,
 }
 const quoted = (names) => names.map((name) => `“${name}”`).join(', ')
 /** A time as the texts name it. */

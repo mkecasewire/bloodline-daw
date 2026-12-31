@@ -1,0 +1,140 @@
+/// Junebug: one oscillator with a sub oscillator, a filter that whistles, and a chorus. Eight voices.
+/// The settings and the 64 sounds are those of Synthin, https://github.com/binpas/synthin at commit 4644f23. See synthin/NOTICE.
+///
+/// Keep the order of the settings and of the sounds: they are saved in songs.
+namespace catalog
+
+/// Output level.
+pub const JUNEBUG_LEVEL: u32 = 47
+
+/// The settings in saved order.
+pub const JUNEBUG_CONTROLS: [SynthinControl; 48] = [
+    SynthinControl { key: "lfo_rate", name: "LFO speed", unit: "Hz", min: 0.1, max: 30.0, default: 4.5, choices: "", text: "How fast the slow wave moves that sways pitch, width and filter." }
+    SynthinControl { key: "lfo_delay", name: "LFO delay", unit: "s", min: 0.001, max: 3.0, default: 0.001, choices: "", text: "How long after the first key the slow wave comes in." }
+    SynthinControl { key: "range", name: "Range", unit: "", min: 0.0, max: 2.0, default: 1.0, choices: "16'|8'|4'", text: "Which octave the keys play in, in feet as on an organ." }
+    SynthinControl { key: "dco_lfo", name: "Vibrato", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the pitch." }
+    SynthinControl { key: "pwm", name: "Pulse width", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How narrow the pulse gets: a thinner, more nasal sound." }
+    SynthinControl { key: "pwm_by", name: "Width by hand", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The width stays where it is set. Off, the slow wave moves it, which sounds like several synths at once." }
+    SynthinControl { key: "pulse", name: "Pulse", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The hollow wave whose width can change." }
+    SynthinControl { key: "saw", name: "Saw", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "The bright wave with all overtones." }
+    SynthinControl { key: "sub", name: "Sub", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "A square wave one octave below." }
+    SynthinControl { key: "noise", name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Hiss, for breath, wind and drums." }
+    SynthinControl { key: "hpf", name: "High-pass", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "More bass|As it is|Less bass|Thin", text: "Adds bass or takes it away after the filter." }
+    SynthinControl { key: "cutoff", name: "Cutoff", unit: "Hz", min: 16.0, max: 20480.0, default: 1800.0, choices: "", text: "Where the filter begins to take away the high part." }
+    SynthinControl { key: "res", name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "Ringing at the cutoff. At the top the filter whistles by itself." }
+    SynthinControl { key: "polarity", name: "Envelope down", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Each note closes the filter and lets it open again, instead of the other way round." }
+    SynthinControl { key: "env", name: "Filter envelope", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How far attack, decay, sustain and release move the filter." }
+    SynthinControl { key: "vcf_lfo", name: "Filter LFO", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the slow wave moves the filter." }
+    SynthinControl { key: "keys", name: "Key follow", unit: "", min: 0.0, max: 1.0, default: 0.5, choices: "", text: "How much higher notes open the filter. At the top it follows the keys exactly." }
+    SynthinControl { key: "vca_by", name: "Gate", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The loudness follows the key alone: there at once, gone at once. Attack and the rest then move only the filter." }
+    SynthinControl { key: "level", name: "Sound level", unit: "", min: -5.0, max: 5.0, default: 0.0, choices: "", text: "The loudness before the chorus and the other effects." }
+    SynthinControl { key: "attack", name: "Attack", unit: "s", min: 0.0015, max: 3.0, default: 0.003, choices: "", text: "How long the note takes to rise." }
+    SynthinControl { key: "decay", name: "Decay", unit: "s", min: 0.0015, max: 12.0, default: 0.6, choices: "", text: "How long it falls to the held level." }
+    SynthinControl { key: "sustain", name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.7, choices: "", text: "The level while the key is held." }
+    SynthinControl { key: "release", name: "Release", unit: "s", min: 0.0015, max: 12.0, default: 0.3, choices: "", text: "How long it rings after the key." }
+    SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 3.0, default: 1.0, choices: "Off|Slow|Faster|Tremble", text: "The wide, moving sound that this kind of synth is loved for." }
+    SynthinControl { key: "assign", name: "Voices", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "Let ring|Cut the last|Unison", text: "Old notes ring on, or a new one cuts them, or all eight voices play one note." }
+    SynthinControl { key: "portamento", name: "Glide time", unit: "s", min: 0.002, max: 5.0, default: 0.12, choices: "", text: "How long the pitch slides from one note to the next." }
+    SynthinControl { key: "porta_on", name: "Glide", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Each note slides from the one before." }
+    SynthinControl { key: "bend_vcf", name: "Bend filter", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the pitch wheel opens and closes the filter too." }
+    SynthinControl { key: "bend_lfo", name: "Wheel vibrato", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How much vibrato the second wheel of a keyboard lets in." }
+    SynthinControl { key: "arp_mode", name: "Arpeggio", unit: "", min: 0.0, max: 4.0, default: 0.0, choices: "Off|Up|Down|Up and down|Random", text: "Plays the held keys one after the other." }
+    SynthinControl { key: "arp_range", name: "Arpeggio range", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "1 octave|2 octaves|3 octaves|4 octaves", text: "Over how many octaves the arpeggio goes." }
+    SynthinControl { key: "arp_rate", name: "Arpeggio speed", unit: "Hz", min: 1.0, max: 20.0, default: 8.0, choices: "", text: "How many notes the arpeggio plays in a second." }
+    SynthinControl { key: "vel_filter", name: "Velocity filter", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How much a stronger note opens the filter." }
+    SynthinControl { key: "vel_level", name: "Velocity level", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much louder a stronger note is." }
+    SynthinControl { key: "touch_filter", name: "Pressure filter", unit: "", min: 0.0, max: 1.0, default: 0.2, choices: "", text: "How far a pressed key opens the filter." }
+    SynthinControl { key: "touch_lfo", name: "Pressure vibrato", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How much vibrato a pressed key lets in." }
+    SynthinControl { key: "tune", name: "Tune", unit: "cents", min: -100.0, max: 100.0, default: 0.0, choices: "", text: "Raises or lowers all notes a little, in hundredths of a semitone." }
+    SynthinControl { key: "age", name: "Age", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much the eight voices differ from each other." }
+    SynthinControl { key: "detune", name: "Unison spread", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far the voices are apart in pitch when all eight play one note." }
+    SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How far the voices stand to the left and right." }
+    SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Bends the whole sound: warm, then rough." }
+    SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.38, choices: "", text: "The time from one echo to the next." }
+    SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
+    SynthinControl { key: "delay_mix", name: "Echo", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "How loud the echoes are beside the notes." }
+    SynthinControl { key: "reverb_time", name: "Reverb time", unit: "s", min: 0.3, max: 30.0, default: 2.5, choices: "", text: "How long the room rings after a note." }
+    SynthinControl { key: "reverb_damp", name: "Reverb damping", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How quickly the room loses the high part." }
+    SynthinControl { key: "reverb_mix", name: "Reverb", unit: "", min: 0.0, max: 1.0, default: 0.1, choices: "", text: "How much of the room is heard." }
+    SynthinControl { key: "volume", name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How loud the whole instrument is." }
+]
+
+/// The sounds in saved order: eight banks of eight.
+pub const JUNEBUG_SOUNDS: [SynthinSound; 64] = [
+    SynthinSound { name: "June strings", text: "pulse 1;pwm .55;lfo_rate .9;sub .25;cutoff 2300;res .05;env .06;attack .4;decay 1;sustain .9;release 1.3;chorus 1;reverb_mix .28;reverb_time 4;volume .47" }
+    SynthinSound { name: "Solstice", text: "pulse 1;pwm .7;lfo_rate .6;cutoff 1500;res .1;env .12;attack .8;decay 2;sustain .8;release 2.4;chorus 2;reverb_mix .4;reverb_time 7;touch_filter .4;volume .53" }
+    SynthinSound { name: "High clover", text: "range 2;pulse 1;pwm .5;hpf 2;cutoff 5200;res .05;env .04;attack .3;sustain 1;release 1.1;chorus 2;reverb_mix .35;reverb_time 6;volume .44" }
+    SynthinSound { name: "Cello meadow", text: "range 0;pulse 1;pwm .3;pwm_by 1;sub .1;cutoff 900;res .12;env .14;keys .7;attack .12;decay .8;sustain .8;release .4;lfo_rate 5.2;lfo_delay .8;dco_lfo .22;chorus 1;reverb_mix .25;volume .76" }
+    SynthinSound { name: "Evening choir", text: "saw 0;pulse 1;pwm .45;lfo_rate 1.2;sub .4;cutoff 780;res .45;env .06;keys .6;attack .35;decay 1;sustain .9;release 1.1;chorus 2;reverb_mix .42;reverb_time 7;volume .45" }
+    SynthinSound { name: "Pizzicato grass", text: "level 3;cutoff 900;res .12;env .32;keys .7;attack .0015;decay .22;sustain 0;release .25;hpf 2;chorus 1;vel_level .5;vel_filter .4;reverb_mix .28;volume .76" }
+    SynthinSound { name: "Late august", text: "pulse 1;pwm .8;lfo_rate .35;sub .5;cutoff 640;res .2;env .16;attack 1.2;decay 4;sustain .6;release 3.5;chorus 2;reverb_mix .5;reverb_time 11;delay_mix .15;volume .57" }
+    SynthinSound { name: "Tape garden", text: "pulse 1;pwm .4;sub .2;noise .12;cutoff 1700;res .05;env .05;attack .15;sustain .9;release .5;lfo_rate 5.8;dco_lfo .14;chorus 3;drive .25;reverb_mix .2;reverb_damp .7;volume .4" }
+    SynthinSound { name: "June brass", text: "cutoff 360;res .12;env .38;keys .5;attack .05;decay .9;sustain .6;release .25;sub .2;chorus 1;vel_filter .4;touch_filter .4;reverb_mix .18;volume .58" }
+    SynthinSound { name: "Copper wing", text: "pulse 1;pwm .35;pwm_by 1;cutoff 300;res .2;env .46;attack .03;decay .5;sustain .55;release .2;chorus 2;vel_filter .5;drive .15;reverb_mix .2;volume .58" }
+    SynthinSound { name: "Soft horn", text: "sub .35;cutoff 260;res .05;env .3;keys .6;attack .12;decay 1.2;sustain .7;release .4;lfo_rate 4.8;lfo_delay 1;dco_lfo .16;chorus 1;reverb_mix .3;reverb_time 4;volume .56" }
+    SynthinSound { name: "Parade", text: "range 2;cutoff 520;res .1;env .36;attack .02;decay .35;sustain .65;release .15;hpf 2;chorus 2;vel_filter .4;reverb_mix .22;volume .57" }
+    SynthinSound { name: "Swelling pond", text: "pulse 1;pwm .5;sub .3;cutoff 170;res .25;env .5;attack 1.4;decay 2.5;sustain .5;release 1.6;chorus 2;reverb_mix .38;reverb_time 7;volume .55" }
+    SynthinSound { name: "Beetle march", text: "assign 2;detune .45;cutoff 340;res .18;env .42;attack .03;decay .6;sustain .6;release .2;sub .4;chorus 1;drive .3;reverb_mix .2;volume .6" }
+    SynthinSound { name: "Stab at dawn", text: "level 3;pulse 1;pwm .2;pwm_by 1;cutoff 480;res .22;env .44;attack .0015;decay .24;sustain .1;release .18;chorus 2;vel_filter .5;reverb_mix .25;delay_mix .16;volume .67" }
+    SynthinSound { name: "Golden hour", text: "sub .3;cutoff 420;res .1;env .28;attack .07;decay 1.6;sustain .6;release 1.1;chorus 2;reverb_mix .4;reverb_time 8;touch_filter .5;volume .6" }
+    SynthinSound { name: "Round beetle", text: "range 0;pulse 1;saw 0;pwm 0;pwm_by 1;sub .7;hpf 0;cutoff 260;res .15;env .24;keys .4;attack .0015;decay .4;sustain .4;release .09;chorus 0;reverb_mix 0;volume .56" }
+    SynthinSound { name: "Acid nectar", text: "level 2;range 0;cutoff 170;res .82;env .48;keys .4;attack .0015;decay .24;sustain .1;release .08;chorus 0;drive .45;vel_filter .6;porta_on 1;portamento .06;assign 1;reverb_mix .04;volume .87" }
+    SynthinSound { name: "Caterpillar", text: "range 0;pulse 1;pwm .5;lfo_rate .7;sub .6;cutoff 420;res .2;env .28;attack .003;decay .7;sustain .5;release .15;chorus 1;drive .2;reverb_mix .04;volume .81" }
+    SynthinSound { name: "Rubber stem", text: "level 4;range 0;saw 0;pulse 1;pwm .5;pwm_by 1;sub .5;cutoff 240;res .4;env .42;attack .0015;decay .16;sustain .15;release .1;chorus 0;vel_filter .5;reverb_mix .05;volume .81" }
+    SynthinSound { name: "Deep burrow", text: "range 0;saw 0;sub 1;hpf 0;cutoff 190;res .05;env .12;attack .004;decay .5;sustain .8;release .12;chorus 0;reverb_mix 0;volume .43" }
+    SynthinSound { name: "Swarm bass", text: "range 0;assign 2;detune .6;pulse 1;pwm .4;sub .5;cutoff 480;res .15;env .3;attack .0015;decay .5;sustain .5;release .12;chorus 0;spread .7;drive .35;reverb_mix .05;volume .68" }
+    SynthinSound { name: "Picked root", text: "level 4;range 0;pulse 1;pwm .7;pwm_by 1;cutoff 700;res .12;env .34;attack .0015;decay .2;sustain .2;release .1;hpf 1;chorus 1;vel_filter .5;reverb_mix .06;volume .9" }
+    SynthinSound { name: "Slow worm", text: "range 0;sub .7;cutoff 150;res .5;env .3;vcf_lfo .55;lfo_rate 3;attack .01;decay 1;sustain .6;release .2;chorus 0;drive .3;reverb_mix .06;volume .73" }
+    SynthinSound { name: "Glasshouse keys", text: "saw 0;pulse 1;pwm .35;pwm_by 1;sub .4;cutoff 520;res .1;env .3;keys .8;attack .0015;decay 1.5;sustain .1;release .35;chorus 1;vel_filter .5;vel_level .55;reverb_mix .2;volume .63" }
+    SynthinSound { name: "Chapel moth", text: "saw 0;pulse 1;pwm 0;pwm_by 1;sub .8;hpf 1;cutoff 1500;res .05;env 0;vca_by 1;chorus 3;vel_level 0;vel_filter 0;reverb_mix .32;reverb_time 5;volume .36" }
+    SynthinSound { name: "Clover clav", text: "saw 0;pulse 1;pwm .75;pwm_by 1;hpf 2;cutoff 1100;res .3;env .3;keys .8;attack .0015;decay .3;sustain .2;release .06;chorus 0;vel_filter .5;vel_level .5;reverb_mix .08;volume .92" }
+    SynthinSound { name: "Electric picnic", text: "saw 0;pulse 1;pwm .15;pwm_by 1;sub .55;cutoff 380;res .2;env .3;keys .9;attack .0015;decay .9;sustain .2;release .3;chorus 2;vel_filter .6;vel_level .5;reverb_mix .16;volume .66" }
+    SynthinSound { name: "Barrel organ", text: "range 2;saw 0;pulse 1;pwm .1;pwm_by 1;sub .75;cutoff 3200;env 0;vca_by 1;lfo_rate 6.2;dco_lfo .12;chorus 2;vel_level 0;vel_filter 0;reverb_mix .2;volume .33" }
+    SynthinSound { name: "Harpsi-hop", text: "pulse 1;pwm .8;pwm_by 1;hpf 3;cutoff 4200;res .15;env .16;keys .8;attack .0015;decay 1.1;sustain 0;release .12;chorus 1;vel_level .3;reverb_mix .2;volume .94" }
+    SynthinSound { name: "Ice cream van", text: "range 2;saw 0;pulse 1;pwm 0;pwm_by 1;cutoff 1700;res .25;env .12;keys 1;attack .0015;decay .8;sustain 0;release .7;lfo_rate 5.5;dco_lfo .1;chorus 3;reverb_mix .3;delay_mix .15;volume .67" }
+    SynthinSound { name: "Velvet room", text: "pulse 1;pwm .4;sub .35;cutoff 460;res .08;env .2;keys .7;attack .006;decay 2.2;sustain .35;release .8;chorus 2;vel_filter .4;reverb_mix .32;reverb_time 5;volume .61" }
+    SynthinSound { name: "Firefly pluck", text: "level 3;cutoff 620;res .35;env .4;keys .8;attack .0015;decay .3;sustain 0;release .35;chorus 2;vel_filter .4;delay_mix .28;delay_time .33;delay_feed .45;reverb_mix .3;volume .76" }
+    SynthinSound { name: "Junebug run", text: "pulse 1;pwm .3;pwm_by 1;cutoff 420;res .4;env .4;attack .0015;decay .18;sustain .05;release .15;arp_mode 1;arp_range 1;arp_rate 8;chorus 2;delay_mix .24;delay_time .375;reverb_mix .22;volume .92" }
+    SynthinSound { name: "Dragonfly", text: "range 2;saw 0;pulse 1;pwm .5;lfo_rate 1.1;cutoff 900;res .5;env .3;keys .9;attack .0015;decay .24;sustain 0;release .4;arp_mode 3;arp_range 2;arp_rate 11;chorus 2;delay_mix .3;delay_time .27;reverb_mix .35;reverb_time 6;volume .58" }
+    SynthinSound { name: "Dew drops", text: "level 4;saw 0;pulse 1;pwm 0;pwm_by 1;hpf 2;cutoff 700;res .6;env .28;keys 1;attack .0015;decay .16;sustain 0;release .6;chorus 1;delay_mix .35;delay_time .42;delay_feed .55;reverb_mix .4;reverb_time 8;volume .65" }
+    SynthinSound { name: "Hopscotch", text: "sub .4;cutoff 380;res .25;env .44;attack .0015;decay .14;sustain .1;release .1;arp_mode 4;arp_range 1;arp_rate 9;chorus 1;delay_mix .22;reverb_mix .2;volume .92" }
+    SynthinSound { name: "Kalimba shade", text: "level 1;saw 0;pulse 1;pwm .1;pwm_by 1;cutoff 440;res .3;env .26;keys 1;attack .0015;decay .4;sustain 0;release .5;hpf 2;chorus 1;vel_level .6;reverb_mix .32;volume .76" }
+    SynthinSound { name: "Night train", text: "range 0;pulse 1;pwm .4;sub .5;cutoff 300;res .3;env .38;attack .0015;decay .2;sustain .1;release .12;arp_mode 1;arp_range 1;arp_rate 8;chorus 1;drive .2;delay_mix .18;delay_time .19;reverb_mix .15;volume .93" }
+    SynthinSound { name: "Pollen", text: "range 2;noise .25;cutoff 1400;res .45;env .24;keys .8;attack .0015;decay .1;sustain 0;release .3;arp_mode 4;arp_range 2;arp_rate 14;hpf 3;chorus 2;delay_mix .35;delay_feed .6;reverb_mix .42;reverb_time 9;spread .8;volume .92" }
+    SynthinSound { name: "Sunburn", text: "assign 2;detune .35;pulse 1;pwm .4;cutoff 1900;res .2;env .22;attack .004;decay .8;sustain .7;release .25;porta_on 1;portamento .07;lfo_rate 5.4;touch_lfo .5;chorus 0;drive .35;delay_mix .24;reverb_mix .18;volume .59" }
+    SynthinSound { name: "Whistling reed", text: "saw 0;res 1;cutoff 260;env 0;keys 1;noise .1;attack .06;sustain 1;release .3;lfo_rate 5.6;lfo_delay .7;vcf_lfo .16;chorus 1;delay_mix .22;reverb_mix .35;reverb_time 5;vel_filter 0;touch_filter 0;age .1;volume .38" }
+    SynthinSound { name: "Square dance", text: "saw 0;pulse 1;pwm 0;pwm_by 1;cutoff 2200;res .1;env .12;keys .7;attack .004;decay .5;sustain .7;release .15;porta_on 1;portamento .05;assign 1;lfo_rate 5.6;lfo_delay .6;dco_lfo .17;chorus 1;delay_mix .2;reverb_mix .16;volume .53" }
+    SynthinSound { name: "Stinger", text: "assign 2;detune .2;sub .5;cutoff 700;res .55;env .34;attack .0015;decay .4;sustain .45;release .15;porta_on 1;portamento .05;drive .55;chorus 0;delay_mix .2;reverb_mix .12;volume .7" }
+    SynthinSound { name: "Warm flute", text: "saw 0;pulse 1;pwm 0;pwm_by 1;noise .18;cutoff 620;res .08;env .12;keys .9;attack .06;decay .4;sustain .8;release .2;lfo_rate 5;lfo_delay .7;dco_lfo .15;vcf_lfo .15;chorus 1;reverb_mix .32;reverb_time 4;volume .43" }
+    SynthinSound { name: "Cicada", text: "pulse 1;pwm .85;lfo_rate 6.5;hpf 2;cutoff 3400;res .4;env .1;attack .01;sustain .9;release .2;assign 1;porta_on 1;portamento .09;chorus 3;drive .3;delay_mix .22;reverb_mix .2;volume .64" }
+    SynthinSound { name: "Blue dusk", text: "assign 2;detune .25;sub .45;cutoff 900;res .15;env .2;attack .03;decay 1;sustain .7;release .5;porta_on 1;portamento .16;lfo_rate 4.9;touch_lfo .4;chorus 1;delay_mix .26;delay_time .45;reverb_mix .32;reverb_time 6;volume .64" }
+    SynthinSound { name: "Harvest solo", text: "pulse 1;pwm .6;lfo_rate 3.8;sub .3;cutoff 1300;res .3;env .26;attack .003;decay .7;sustain .6;release .2;assign 1;chorus 2;drive .25;delay_mix .2;reverb_mix .18;volume .74" }
+    SynthinSound { name: "Midsummer", text: "pulse 1;pwm .65;lfo_rate .5;sub .4;cutoff 900;res .15;env .2;attack 1;decay 3;sustain .7;release 3;chorus 2;reverb_mix .48;reverb_time 9;spread .5;volume .54" }
+    SynthinSound { name: "Haze", text: "noise .22;cutoff 700;res .3;env .15;vcf_lfo .4;lfo_rate .3;attack 1.4;decay 3;sustain .8;release 3.6;chorus 2;reverb_mix .55;reverb_time 13;spread .7;volume .6" }
+    SynthinSound { name: "Lily pads", text: "saw 0;pulse 1;pwm .6;lfo_rate .7;sub .45;cutoff 560;res .25;env .22;attack .5;decay 2.5;sustain .4;release 2.6;chorus 1;delay_mix .22;delay_time .55;reverb_mix .48;reverb_time 9;volume .51" }
+    SynthinSound { name: "Open sky", text: "range 2;pulse 1;pwm .5;lfo_rate .4;hpf 2;cutoff 2600;res .1;env .08;attack 1.1;sustain .9;release 3.2;chorus 2;reverb_mix .52;reverb_time 12;spread .6;volume .52" }
+    SynthinSound { name: "Upside down", text: "polarity 1;cutoff 5200;res .35;env .36;pulse 1;pwm .4;attack 1.6;decay 3;sustain .6;release 2.4;vca_by 0;chorus 2;reverb_mix .42;reverb_time 8;volume .58" }
+    SynthinSound { name: "Slow honey", text: "sub .55;hpf 0;cutoff 260;res .3;env .34;attack 2.4;decay 5;sustain .4;release 4;chorus 1;reverb_mix .45;reverb_time 9;volume .57" }
+    SynthinSound { name: "Northern porch", text: "pulse 1;pwm .5;lfo_rate 2.1;cutoff 1200;res .5;env .1;vcf_lfo .3;attack .7;sustain .9;release 2;chorus 2;delay_mix .25;reverb_mix .45;reverb_time 10;spread .6;volume .56" }
+    SynthinSound { name: "Last light", text: "pulse 1;pwm .8;lfo_rate .22;sub .5;noise .08;cutoff 380;res .4;env .3;attack 3;decay 8;sustain .5;release 7;chorus 2;delay_mix .25;delay_time .8;reverb_mix .58;reverb_time 18;spread .8;volume .6" }
+    SynthinSound { name: "Rain barrel", text: "saw 0;noise 1;cutoff 900;res .55;env .1;vcf_lfo .55;lfo_rate .25;keys .3;attack 1;sustain 1;release 3;hpf 2;chorus 2;reverb_mix .5;reverb_time 10;volume .59" }
+    SynthinSound { name: "Bug zapper", text: "range 2;res .95;cutoff 300;env .6;attack .0015;decay .09;sustain 0;release .2;vcf_lfo .8;lfo_rate 23;noise .2;chorus 0;drive .4;delay_mix .35;delay_time .14;delay_feed .6;reverb_mix .3;volume .77" }
+    SynthinSound { name: "Crickets", text: "saw 0;res 1;cutoff 2900;env 0;keys .6;vcf_lfo .25;lfo_rate 17;pulse 0;attack .01;decay .1;sustain .5;release .1;arp_mode 4;arp_range 1;arp_rate 6;chorus 2;delay_mix .3;delay_time .23;reverb_mix .4;spread 1;vel_filter 0;volume .5" }
+    SynthinSound { name: "Thunderhead", text: "range 0;noise .9;sub .8;hpf 0;cutoff 90;res .2;env .35;attack .01;decay 4;sustain .15;release 6;vcf_lfo .3;lfo_rate 9;drive .5;chorus 1;reverb_mix .5;reverb_time 14;volume .56" }
+    SynthinSound { name: "Siren hill", text: "dco_lfo .9;lfo_rate .35;cutoff 1800;res .3;env .1;attack .3;sustain 1;release 1.2;chorus 2;delay_mix .35;delay_feed .55;reverb_mix .4;reverb_time 7;volume .53" }
+    SynthinSound { name: "Tin drum", text: "level 5;saw 0;noise .7;sub .6;cutoff 240;res .5;env .42;keys .8;attack .0015;decay .13;sustain 0;release .15;chorus 0;vel_level .7;reverb_mix .25;reverb_time 1.6;volume .88" }
+    SynthinSound { name: "Lift off", text: "noise .4;pulse 1;pwm .5;cutoff 60;res .7;env .75;attack 3;decay 6;sustain .5;release 4;dco_lfo .2;lfo_rate 7;chorus 2;delay_mix .3;reverb_mix .5;reverb_time 15;volume .61" }
+    SynthinSound { name: "Ant radio", text: "saw 0;pulse 1;pwm .9;lfo_rate 12;hpf 3;cutoff 1500;res .8;env .2;vcf_lfo .6;attack .0015;decay .3;sustain .5;release .1;arp_mode 4;arp_range 3;arp_rate 13;chorus 3;drive .5;delay_mix .3;delay_time .11;reverb_mix .2;volume .51" }
+]
+
+// The group of each sound for the browser.
+priv const IN_JUNEBUG: [str; 64] = [
+    "Strings", "Strings", "Strings", "Strings", "Voice", "Pluck", "Pad", "Moving",
+    "Brass", "Brass", "Brass", "Brass", "Brass", "Brass", "Brass", "Brass",
+    "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Bass",
+    "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys", "Keys",
+    "Pluck", "Moving", "Moving", "Pluck", "Moving", "Pluck", "Moving", "Moving",
+    "Lead", "Lead", "Lead", "Lead", "Lead", "Lead", "Lead", "Lead",
+    "Pad", "Pad", "Pad", "Pad", "Pad", "Pad", "Pad", "Pad",
+    "Effect", "Effect", "Effect", "Effect", "Effect", "Drums", "Effect", "Effect",
+]

@@ -100,6 +100,7 @@ import { createWayBack, timeOf } from './settings-before.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, warnAboutSpace, total, weighLibrary } from './song-space.js'
+import { createThrowKey } from './throw-key.js'
 import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { readNoteNames, setNoteNames } from './note-names.js'
@@ -222,6 +223,7 @@ const EFFECT = {
   useMotion: 91,
   useLanguage: 231,
   useNotes: 981,
+  keepHues: 1031,
   hearTemplate: 238,
   hearSong: 986,
   allowOutputs: 41,
@@ -1124,6 +1126,10 @@ const film = createFilm({
     put: (name, size) => changeVideo('app_video_put', name, size),
     start: (place) => changeVideo('app_video_start', place),
     sound: (id) => ui.exports.app_video_sound(ui.handle, id),
+    rate(fps) {
+      ui.exports.app_video_rate(ui.handle, fps)
+      ui.wake()
+    },
   },
   files: videos,
   onFile: () => ui.wake(),
@@ -1154,6 +1160,7 @@ function updatePictures() {
   const file = film.file()
   const words = file ? pull(ui.exports, Float64Array, (ptr, n) => ui.exports.app_video_strip(ui.handle, ptr, n)) : []
   pictures(file, words)
+  if (words.length) film.rate(words[4])
   if (words.length && !songPlaying) film.follow({ position: words[5], fps: words[4], playing: false, at: performance.now() }, () => 0)
 }
 
@@ -2022,6 +2029,15 @@ try {
   if (appFailed) throw Error('The editor stopped during startup.')
   document.getElementById('opening')?.remove()
   ui = opened
+  // After the interface has its listeners, so that it sees what a key did.
+  createThrowKey({
+    held: () => !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 17, 0, 0),
+    lift() {
+      ui.exports.app_control_gesture(ui.handle, 4, 16, 1, 0)
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+      ui.wake()
+    },
+  })
   settle(unmix.start())
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
@@ -2552,7 +2568,8 @@ function perform(effect, argument) {
       return enqueue(async () => (await arrive(() => import('./mixes.js'))).runMixJob(mixHost))
     case EFFECT.creditPage:
       return window.open(['https://github.com/LordEmonad/bloodsynth', 'bloodsynth/LICENSE.txt', 'https://github.com/jondot/dripsynth',
-        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt'][argument], '_blank', 'noopener')
+        'drip/LICENSE.txt', 'drip/NOTICE.txt', 'drip/LICENSE-Apache-2.0.txt', 'https://github.com/binpas/synthin',
+        'synthin/NOTICE.txt'][argument], '_blank', 'noopener')
     case EFFECT.sixFile:
       return chooseSixVoices()
     case EFFECT.tidyJob:
@@ -2623,10 +2640,7 @@ function perform(effect, argument) {
     case EFFECT.micCheck: return settle(arrive(() => import('./mic-check.js')).then(({ openMicCheck }) =>
       openMicCheck(audio.context(), recorder, argument, inputRoutes().find(route => route.track === argument), inputName, runCommand)))
     case EFFECT.loudGuard:
-      settings.set('loudGuard', argument === 1)
-      audio.guard(argument === 1)
-      if (argument !== 1) heldSound.clear()
-      return
+      return void useGuard(argument === 1)
     case EFFECT.room: return argument ? rooms.here() && rooms.change(rooms.here(), { on: argument === 2 }) : settle(arrive(() => import('./room-check.js')).then(({ openRoomCheck }) =>
       openRoomCheck({ context: audio.context(), rooms, findOutput: output.refresh, inputId: inputSettings().id })))
     case EFFECT.tellFault: return settle(tellFault())
@@ -2867,6 +2881,8 @@ function perform(effect, argument) {
     case EFFECT.useLanguage:
       useLanguage(argument)
       return
+    case EFFECT.keepHues:
+      return settings.set('trackHues', argument)
     case EFFECT.useNotes:
       useNotes(argument)
       return
@@ -6589,6 +6605,7 @@ function sendAppearance() {
   }
   ui.exports.app_language(ui.handle, language.code())
   ui.exports.app_note_names(ui.handle, readNoteNames(settings))
+  ui.exports.app_track_hues(ui.handle, settings.get('trackHues') ?? -1)
   ui.wake()
 }
 
@@ -7175,6 +7192,13 @@ async function openSettingsOf(file) {
 /** Runs a job after those that wait, and resolves to what it gives. */
 const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
 
+function useGuard(on) {
+  settings.set('loudGuard', on)
+  audio.guard(on)
+  if (!on) heldSound.clear()
+  ui.exports.app_loud_guard(ui.handle, on ? 1 : 0)
+}
+
 function settingsHost() {
   return {
     settings, storage: localStorage, controls, appearance, useLanguage, useNotes, listenForKeys,
@@ -7185,6 +7209,7 @@ function settingsHost() {
       settings.set(FINGERS_KEY, mode)
       setFingers(FINGER_MODES[mode])
     },
+    useGuard,
   }
 }
 

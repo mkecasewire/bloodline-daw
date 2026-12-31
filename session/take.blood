@@ -38,7 +38,7 @@ pub fn Session.begin_takes(mut s: Session, audio: [u32], keys: u32, beat: f64, o
         if lock_over(s.p, all[i]) != 0 { s.stopped_by = .Some(Held { track: lock_over(s.p, all[i]) }); return false }
         if all[..i].any({ x => x == all[i] }) || kind_of(s.p, all[i]) != .Some(TRACK) || !s.frozen_tracks(all[i]).is_empty() { return false }
     }
-    s.commit()
+    s.commit_all()
     s.take = .Some(Take { audio: [id for id in audio], keys, beat, others: others.to_vec() })
     s.rev += 1
     new_material(mut s)
@@ -118,7 +118,7 @@ pub fn Session.stack_takes(mut s: Session, clips: [u32], tracks: [u32], samples:
 }
 
 priv fn close_take(mut s: Session) {
-    s.commit()
+    s.commit_all()
     s.stopped_by = .None
     s.take = .None
     s.adding = .None

@@ -25,6 +25,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `hydrogen/` | pure Blood package | reading a song or the `drumkit.xml` of a kit of Hydrogen into plain data, each combination of patterns once |
 | `bloodsynth/` | pure Blood package | the 90 calculated instruments of [Bloodsynth](https://github.com/LordEmonad/bloodsynth), one file for each group; `built` says which are there, and the app offers only those. Its `LICENSE` is copied into the site |
 | `drip/` | pure Blood package | the engine and the 377 sounds of [Drip Synth](https://github.com/jondot/dripsynth), named in `catalog/drip.blood`, and, in `classic.blood` and `six.blood`, the engine of Six operators; `NOTICE` has the credits. Its licences are copied into the site |
+| `synthin/`, `synthkit/`, `junebug/`, `synth80/`, `juniper/`, `minnow/`, `sibyl/` | pure Blood packages | the synths of [Synthin](https://github.com/binpas/synthin): `synthkit/` has the parts they share, each synth has a package, and `synthin/` is what `synth` calls; see [Synthin](#synthin). Its `NOTICE` has the credit and the permission, and is copied into the site |
 | `sysex/` | pure Blood package | reads the voices of six-operator keyboards from `.syx` files |
 | `tracker/` | pure Blood package | reading MOD, S3M, XM and IT modules: plays them through once and gives notes, curves and samples |
 | `vital/` | pure Blood package | reading sounds made for Vital: settings, connections, and the waves of their tables |
@@ -483,6 +484,7 @@ without new project fields or a new plan version.
 | 59 | Deep end | Made for (bass an octave lower, bass at its pitch, kicks), deep tone, fall, note a kick ends on, from, to, only above, listen, mix |
 | 61 | Endless | What moves, direction, one turn in beats, turn time, copies, move by hand, semitones apart, middle, sharpness, mix |
 | 62 | Crowd | People, how well they keep together, men, women or both, metres away, movement, width, low cut, mix |
+| 63 | Throw | Throw, echo time, free time, repeats, room, room decay, duck, mix, by itself, pause, wait, threshold, tone, ping-pong |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 53 | Phase fit | Upside down, delay, turn (off, half, full), turn at, sharpness, mix |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |
@@ -502,6 +504,11 @@ without new project fields or a new plan version.
 | 130 | Strummed guitar | Pattern, strum at once, strum time, strings (six, twelve, ukulele), pick, struck at, brightness, ring, release, palm mute, finger noise, body, body size, capo, swing, looseness, out of tune, width, velocity, level |
 | 131 | String section | Way of playing, players, group (0 by key), divide, bow, brightness, vibrato, its rate and delay, detune, timing, slide, one line, what chooses the way, length of short notes, ring of plucked ones, strokes a second, rosin, body, width, attack, release, velocity, level |
 | 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
+| 136 | Junebug | The 48 settings of `JUNEBUG_CONTROLS` in `catalog/junebug.blood`, in that order |
+| 137 | synth-80 | The 91 settings of `SYNTH80_CONTROLS` in `catalog/synth80.blood`, in that order. Up to `synth80.LAYER_COUNT` they are those of layer I, then the same for layer II, then what both share. |
+| 138 | Juniper | The 105 settings of `JUNIPER_CONTROLS` in `catalog/juniper.blood`, in that order. First the 38 of the upper sound, then the same for the lower one, then what both share. |
+| 140 | Minnow | The 61 settings of `MINNOW_CONTROLS` in `catalog/minnow.blood`, in that order. |
+| 141 | Sibyl | The 69 settings of `SIBYL_CONTROLS` in `catalog/sibyl.blood`, in that order. |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -511,7 +518,7 @@ without new project fields or a new plan version.
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
-A chain containing Room allows up to 10.25 seconds of silence before resting, to retain late taps.
+A chain containing Room, Drawn echoes, Stop and start or Throw allows up to 12.25 seconds of silence before resting, to retain late taps and the slowest echo.
 
 A plan or sample change schedules work for `bl_room_step`. The worklet calls it once before each
 render. Offline rendering calls it until it returns false before rendering the first frame.
@@ -629,6 +636,19 @@ Bloodsynth) until something else changes the song, the list is filtered in anoth
   sound up. So it sounds as at 44,100 or 48,000 Hz, with nothing above half of that, and costs little more.
 - **Stop** calls `silence`, not `release_all`, or an arpeggio, a long echo and a drone would go on. Behind the last
   note of the song it calls `release_all`, because an export stops there and keeps what rings.
+
+### Synthin
+
+Each synth is one kind (from 136 on) and one `synthkit.Engine<V>` with voices of its own, eight at once in one `simd<f32, 8>`. The engine keeps the keys,
+gives them to voices, and runs the effects behind them. To add a synth:
+
+- `<name>/`: its voices, which implement `synthkit.Voices`, its settings as constants, and tests like those of `junebug/`.
+- `synthin/rack.blood`: a field, and a line in each function.
+- `catalog/<name>.blood`: settings and sounds, both in an order that never changes, because songs save it. `catalog/synthin.blood` finds them by kind.
+  Limits, names, choices, explanations, groups and presets come from these lists.
+- The lists by kind in `catalog/` and the tables of this file. `is_synthin` covers the credit in the panel, the wheels and MPE.
+
+A synth without a panel of its own has the plain one with all its settings.
 
 ### Effects on notes
 
@@ -752,7 +772,8 @@ the recording without it, `replace_audio` keeps it, and previews apply it (`shap
 - `add_note_clip` places one, `clip_notes` reads its list and `set_clip_notes` replaces it, or `set_notes_of` those of several. Notes are those of `notes/`, in
   beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
 - A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
-  the earlier, also a muted one.
+  the earlier, also a muted one. If a clip is split inside a held note, `hold_over` gives the part after the cut a list in which the
+  note is two; the part before keeps the whole one. Linked clips, muted notes and those that play by chance are left as they are.
 - A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
   steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
   placed in clips.
@@ -974,6 +995,9 @@ transposition. The follower gets what leaves the source's effects on notes, then
   lists what was begun and is still needed; what is not listed is to be thrown away. Only a practice gesture
   requests new audio, so that tempo changes keep the pitch. The song saves without these temporary renders, and
   closing practice drops them along with the temporary tempo, loop and mix.
+- What a person changes beside a practice gesture, in the mixer or with a controller, stays when it ends, as a step of its own:
+  `Model.lasting` in `app/practice.blood` makes such an edit first in the song (`step_beside`) and then in what practice shows
+  (`step_back`). `begin_beside` and `commit_beside` make one step of a fader's way. Without practice they are `begin` and `commit`.
   `start_stretch` lets a clip play audio that is not complete, unless other audio of its pitch stands in. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
@@ -1633,6 +1657,8 @@ that panel with 0 and switches with 1 for off and 2 for on. `app_room` tells the
 `web/guard.js` is last before the speakers, for the first and the second output. Over +12 dBFS for more than 10 ms, or with a value that is
 not finite, it fades out in 5 ms and stays silent; the worklet reports, then says `tooLoud`. The page asks `app_loudest` for the track
 by the meters of that report, and `goOn` brings the sound back. Request 933 has the switch, 1 for on, kept in the setting `loudGuard`.
+Previews do not pass the worklet, so `web/to-ears.js` ends in the same guard, `web/guard-worklet.js`; each call of `toEars` ends its silence.
+It is loaded when an output opens. Until it is there, or if the browser cannot load it, nothing goes to the speakers there unless the switch is off.
 `web/rooms.js` keeps the results in the setting `rooms`, each with the output it was measured with (`onOutput` of `web/output.js`),
 found by its id or else by its name; with another output it is off until the person says that these are the speakers. The older
 setting `room` is one without an output. `web/to-ears.js` does the same as `web/room.js` for what is heard without the engine:
@@ -1899,6 +1925,7 @@ app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, 
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_track_colours(h, chosen: u32) -> bool        track colours for the next app_appearance and app_own_theme: 0 usual, 1 the second set
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
+app_track_hues(h, code: f64) -> f64                                  gets or sets the colours of the ten kinds of tracks and two switches, in one number (`TrackHues.code`); other values query without changing
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; add 8 for the built-in companion of the installed program; text has failed files, one a line, or in state 3 why a code was refused
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
@@ -2150,7 +2177,7 @@ choose the folder with its audio (arg 0), take the files that have only the righ
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `301` use the output at place arg of `app_seconds` as the second one (0 none), `302` read `app_second` again, `460` play through the driver at place arg of `app_drivers` (0 the browser), `461` change its rate (place arg), buffer (1000 + place) or outputs (2000 + place), `462` show the driver's own window, `463` play a test tone, `43` ask the browser to keep
-storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`; 9 and 10 are the usual and the second track colours), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
+storage, `1031` keep the number of `app_track_hues`, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`; 9 and 10 are the usual and the second track colours), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text, 3 WebVTT), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), and 2 more if they join the clips that are there, `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
@@ -2166,7 +2193,7 @@ The package `aaf/` reads the lists of the file step by step: `app_aaf_wants` nam
 over. Recordings inside the file are only named, and the page decodes them straight from it.
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` adds a Mackie Control desk (up to two, `0` clears both, otherwise `input + 1024 * output` counted from 1).
-`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` first paired indices, `B` number of desks, `N` suggested indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
+`app_controllers(handle, state, text) -> bool` receives state (`0` disconnected, `1` connected, `2` refused, `3` learning) and tagged lines (`E` error, `L` learning label, `I` input, `O` output, `P` first paired indices, `B` number of desks, `N` suggested indices, `A` assignment label). `app_control_snapshot(handle, out) -> u32` writes tab-separated mix and transport state. `app_control_gesture(handle, op, kind, track_id, value) -> bool` applies `0` begin, `1` set, `2` commit, `3` press, or `4` press a pad, without trapping. With `4`, `kind` is 0 cell, 1 row, 2 stop a track, 3 stop all, 4 all back, 5 Capture, 6 to 9 move the pads up, down, left and right, 10 lets go of a cell and 14 of the L key, 15 holds Throw and 16 lets go of it (`track_id` 0 for a pad, 1 for the key), 17 only tells whether a key holds it, 11 to 13 are for repeating held keys; `track_id` is the row (for 2 the track) and `value` the column of a cell, both counted from where the pads begin (`Model.launch.pad_row` and `pad_col`, `app/pads.blood`). In settings these are `pad.cell.ROW.COL`, `pad.row.ROW`, `pad.stop.COL` and `pad.NAME`; `pad.fill` learns a whole box from two corners. The snapshot's line `G`, then 1 while capturing, then a digit for each cell (0 empty, 1 filled, 2 waiting, 3 playing; rows separated by commas) lights the lamps. `web/pads.js` knows how boxes number and light their pads. A pad that has a place gives no note to `web/note-input.js`, and its launch goes to the engine before anything is drawn. For `1` the kind is 0 Main volume, 1 volume, 2 pan, 3 to 10 the macros of a track, or of Main for track 0, and 32 the crossfader. The line `X` has its place, only while a track is on a side. A line `K` of the snapshot has the track, place, value and name of a macro. Assignments and desk pairing live in `web/settings.js`, never in the project; MIDI is requested only when connecting.
 
 For motor faders the snapshot includes `H` and a hidden track id, `R` and a return id in mixer order, and `S` with source id,
 return id and normalized send gain. Kinds from 34 up set the send of `track_id` to the first return, second and so on.
@@ -4050,6 +4077,12 @@ at each 72-pixel boundary. A second video element reads thumbnails on idle callb
 cut times in file seconds, and the end of the film as the last, through `app_video_cuts`. While the strip is hidden the export gives only 8 numbers, with a width of 0, so that the video
 still follows the marker. The app maps them through the current
 tempo and video start when drawing or snapping. Neither pictures nor cut times are saved in the song.
+`web/film.js` keeps the frame rate of each video in this browser and brings it back with `app_video_rate`.
+
+After another tempo the video begins on the same beat, and what belongs to a picture stays with it (`keep_with_film` in
+`session/video.blood`): a name on a cut or between two sixteenths, and audio at its own speed whose recording began with the video.
+When a tempo edit puts such a marker on a sixteenth, its optional `film` flag keeps it with the picture on the next edit,
+even after a reload. Moving the marker by hand or changing the video clears the flag.
 
 With `film` ("aac", "mp3" or "wav") in the export settings, the page puts the finished sound under the picture. `web/mp4.js` reads where the
 samples of an MP4 or MOV file are, fragmented files included, and writes a new file from pieces of the old ones. A piece is a slice
@@ -4637,6 +4670,9 @@ little differently in a part. The hidden elements for the keyboard and screen re
 graphics card, the copy costs as much as painting it. Two costs matter then. The browser
 copies every canvas on the page for each frame, also an empty one, so `web/blood-ui/render.js` hides those with nothing to show. And
 a clip costs more than a short text or line, so only what reaches out of its box gets one.
+
+`app/moving_zoom.blood` measures how long a picture takes while the timeline zooms. Over 40 ms, clips are drawn roughly until the zoom
+has rested for 250 ms: wide columns in the waveforms, no short fade lines and no names in narrow clips. Then they are drawn exactly.
 
 ### Offline startup and updates
 

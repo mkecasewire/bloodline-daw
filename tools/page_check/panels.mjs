@@ -177,7 +177,7 @@ const earlierExport = `new Promise((done) => {
 })`
 
 /** The instruments by their names in the search. `tools/face_check.mjs` opens the window of each. */
-export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Hardware synth', 'Patchwork']
+export const INSTRUMENTS = ['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Phase synth', 'Chip', 'Accordion', 'Harmonics', 'Transitions', 'Struck', 'Drone', 'Kick maker', 'Acoustic drums', 'Bloodsynth', 'Drip Synth', 'Six operators', 'Four sounds', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Bass guitar', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl', 'Hardware synth', 'Patchwork']
 
 export const PANELS = [
   panel('arrangement'),
@@ -245,7 +245,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  panel('singing along', notes, 'Sing along…'),
+  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),
@@ -272,6 +272,7 @@ export const PANELS = [
   panel('convert files', 'Convert files…', { recordings: ['Kick.wav', 'Snare.wav'] }),
   panel('convert files to MP3', 'Convert files…', { click: 'MP3' }),
   panel('undo steps', 'Undo steps…'),
+  panel('colour tracks by kind', 'Colour tracks by kind…'),
   panel('tidy up', 'Tidy up…'),
   { name: 'tracks of one song', open: [{ recordings: ['Night Kick.wav', 'Night Bass.wav', 'Night Pad L.wav', 'Night Pad R.wav', 'Night Voice.wav'] }, { run: 'new Promise((done) => setTimeout(done, 3000))' }, 'Open files as the tracks of one song…'], after: [] },
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },
@@ -312,8 +313,8 @@ export const PANELS = [
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
-  { name: 'second output with a driver', open: ['Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
-  { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
+  { name: 'second output with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'preferences Audio beside a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
   panel('talk to the band', 'Talk to the band…'),
@@ -461,7 +462,7 @@ export const PANELS = [
   { name: 'effect Smooth chords', open: [notes, 'Add effect on notes: Smooth chords'], after: [undo] },
   morePages('FM synth'),
   { name: 'instrument Chip, drawn wave and own list', open: [...instrument('Chip').open, { click: 'Wave' }, { click: 'Drawn' }, { click: 'List' }, { click: 'Own' }], after: [undo, undo] },
-  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Pipe organ'].map((name) => morePages(name)),
+  ...['Harmonics', 'Transitions', 'Phase synth', 'Drone', 'Accordion', 'Chip', 'Six operators', 'Kick maker', 'Four sounds', 'Patchwork', 'Piano', 'Electric keys', 'Strummed guitar', 'String section', 'Pipe organ', 'Junebug', 'synth-80', 'Juniper', 'Minnow', 'Sibyl'].map((name) => morePages(name)),
   { name: 'instrument Phase synth, pitch', open: [...instrument('Phase synth').open, { maybe: 'Pitch shape' }] },
   { name: 'instrument Four sounds, last', open: [...instrument('Four sounds').open, { maybe: 'More' }, { maybe: 'More' }] },
   { name: 'instrument Patchwork, a patch', open: [...instrument('Patchwork').open, { click: 'Next' }, { click: 'Next' }, { click: 'Box 3' }] },
@@ -472,7 +473,7 @@ export const PANELS = [
   { name: 'ardour session', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.ardour', import.meta.url)) }], after: [] },
   { name: 'audacity project', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.aup3', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Crowd'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Crowd', 'Throw'].map((name) => effect(name)),
   { name: 'effect Split, four branches', open: [audio, 'Add effect: Split', { click: '+ Add', about: 'Add an effect to Above' }, { click: 'Delay' }, 'Add effect: Limiter', { click: 'Split', about: 'Effect' }, { click: 'Branches' }, { click: '4' }], after: [undo, undo, undo, undo] },
   { name: 'effect Split, whole copies', open: [audio, 'Add effect: Split', { click: 'Split by' }, { click: 'All to each' }], after: [undo, undo] },
   { name: 'effect Resonators, what plays it', open: [audio, 'Add effect: Resonators', 'Notes from: play this effect with a track or the chords…'], after: [undo] },
@@ -566,6 +567,7 @@ export const ACCEPTED = [
   [/^instrument Chip, drawn wave and own list: Control too small: "Wave \d+"/, 'one drag draws across the 32 heights of a cycle, and the arrow keys change each'],
   [/^names of keys: Controls overlap: "Name of [^"]+" .* and "List to use"/, 'the list of keys scrolls and shows a part of its last row'],
   [/^words of a karaoke file: Cut off: "(Paper boat on|row me home)/, 'a line in the lane of the lyrics ends where the next one begins'],
+  [/^lyrics word times: Cut off: "(Paper boats sail home|Copper sea)"$/, 'a line in the lane of the lyrics ends where the next one begins, and this window lies over it'],
   [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Control too small: "Drums, audio clip on Drums/, 'a clip that begins just before the edge of the arrangement shows its first pixels'],
@@ -837,6 +839,7 @@ export function collectControls() {
     const container = inCanvas && (
       label === 'Arrangement' ||
       label === 'Chord track' ||
+      label === 'Lyrics lane' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||

@@ -1,0 +1,75 @@
+/// Zooming on a computer that cannot keep up: what waits for the rest, and that nothing is left out for good.
+namespace app;
+
+// Every rectangle of a picture with its colour.
+priv fn zoom_shapes(quads: [ui.engine.QuadInst]) -> Vec<([f32; 4], [f32; 4])> {
+    let out: Vec<([f32; 4], [f32; 4])> = []
+    for q in quads {
+        let ink = std.simd.f16x4.to_array(q.fill)
+        out.push((std.simd.f32x4.to_array(q.rect), [ink[0].to_f32(), ink[1].to_f32(), ink[2].to_f32(), ink[3].to_f32()]))
+    }
+    out
+}
+
+// How many of them lie below the name strip in the first row: the waveform, and a few lines of the grid.
+priv fn wave_shapes(shapes: [([f32; 4], [f32; 4])]) -> u64 {
+    let count: u64 = 0
+    for (rect, _) in shapes {
+        if rect[0] >= TIMELINE_X.to_f32() && rect[1] > (LANES_Y + CLIP_HEAD_H).to_f32() && rect[1] + rect[3] < (LANES_Y + ROW_H).to_f32() { count += 1 }
+    }
+    count
+}
+
+test "a zoom that rests is drawn as on a computer that kept up" {
+    let none = ui.engine.QuadInst {
+        rect: std.simd.f32x4.splat(0.0), clip: std.simd.f32x4.splat(0.0), kind: 0, flags: 0, radii: std.simd.f16x4.splat(0.0), border: std.simd.f16x4.splat(0.0)
+        fill: std.simd.f16x4.splat(0.0), second_ink: std.simd.f16x4.splat(0.0), shadow: std.simd.f16x4.splat(0.0)
+    }
+    let quads = Vec.filled<ui.engine.QuadInst>(20000, none)
+    let header: [u32; 32] = [0u32; 32]
+    // A clip whose loudness changes all the time.
+    let data: Vec<f32> = [(i / 100 * 7919 % 1000).to_f32() / 1000.0 for i in 0..32000u64]
+    // Of a quick and of a slow computer: the last picture of the zoom, and the one at rest.
+    let seen: Vec<Vec<([f32; 4], [f32; 4])>> = []
+    for gap in [16000000u64, 150000000] {
+        let h = open_surface(1440.0, 900.0, false)
+        let id = app_import_begin(h, std.bytes.of_str("one"), 8000.0, 1, 32000)
+        assert app_import_feed(h, id, data, data) && app_import_end(h, id, TIMELINE_X.to_f32() + 48.0, 120.0)
+        let now: u64 = 2000000000
+        assert step_surface(h, now, 0, 0, 0, 0, mut header) == 1
+        // Not so close that a stored peak is wider than a pixel.
+        for _ in 0..3 {
+            assert app_wheel(h, TIMELINE_X.to_f32() + 60.0, 150.0, 0.0, -10.0, 8)
+            now += gap
+            assert step_surface(h, now, 0, 0, 0, 0, mut header) == 1
+        }
+        let n = read_surface_quads(h, mut quads).to_u64()
+        seen.push(zoom_shapes(quads[0..n]))
+        // The host comes back by itself when the zoom rests.
+        now += 20000000
+        assert step_surface(h, now, 0, 0, 0, 0, mut header) == 1
+        assert (header[1] & ui.web.FLAG_HAS_DEADLINE != 0) == (gap > 40000000)
+        now += 250000000
+        assert step_surface(h, now, 0, 0, 0, 0, mut header) == 1
+        assert header[1] & (ui.web.FLAG_HAS_DEADLINE | ui.web.FLAG_ANIMATING) == 0
+        let n = read_surface_quads(h, mut quads).to_u64()
+        seen.push(zoom_shapes(quads[0..n]))
+        assert close_surface(h)
+    }
+    // While it moves, more than half of the shapes in the lane wait. A quick computer always shows all of it.
+    assert seen[0] == seen[1] && wave_shapes(seen[2]) * 2 < wave_shapes(seen[0])
+    assert seen[3] == seen[1]
+}
+
+test "a rough picture leaves out names without room and short fade lines" {
+    let r = Rig.new()
+    r.m.zoom = 10.0
+    r.redraw()
+    let named = painted_text(r).split("loop").len()
+    r.m.zoom_pace.rough = true
+    r.redraw()
+    assert painted_text(r).split("loop").len() < named && !r.m.shows_fade(-3.0) && r.m.shows_fade(-30.0)
+    r.m.zoom = 24.0
+    r.redraw()
+    assert painted_text(r).split("loop").len() == named
+}

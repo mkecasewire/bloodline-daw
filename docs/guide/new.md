@@ -21,6 +21,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Ten good ones to start with
 
+- **Put an echo on one word only.** Drag across the word and choose **Throw the selected words**, or hold the key **X** or a pad
+  while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
+
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
@@ -167,7 +170,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Open scores of MuseScore as they are.** Drop a `.mscz` file of MuseScore 1 to 4 on the [arrangement](words.md#arrangement). Chord names,
   repeats, words and loudness come along, and a preview shows what stays out. [Import sheet music…](app) See [Open
   songs from other programs](import.md).
-- **Print a score.** View the song or one part on A4 or Letter paper. [Show as sheet music](app) See [Sheet
+- **Print a score.** View the song or one part on A4 or Letter paper. The tempo stands above it. [Show as sheet music](app) See [Sheet
   music](sheet-music.md).
 - **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and
   more staves fit on a page. See [Sheet music](sheet-music.md).
@@ -321,6 +324,16 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Start from 32 new sounds and chains.** Fourteen sounds for **Six operators**, ten for **Four sounds**, and eight chains for voice,
   drums and bass that work on a part of the sound with **Split**. [Ready chains of effects…](app) Read more in
   [Each instrument in detail](each-instrument.md) and [Effects](effects.md).
+- **Play Junebug, a warm synth with a wide chorus.** It has 64 sounds, from strings and brass to basses and wind. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
+  by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Juniper, a synth for wide pads, brass and arpeggios.** It can play two sounds at once or split the keyboard, and has
+  16 sounds. It comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Minnow, a fat synth for basses and leads.** It has three oscillators and 24 sounds. It comes from Synthin by
+  binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **Play Sibyl, a synth for sharp leads, bells and strange noises.** Its oscillators can move each other, and it has 40 sounds. It
+  comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Go through the sounds of Drip Synth by ear.** Choose a group or a kind in its panel, or type a word, and press the arrow keys while the
   song plays. One **Undo** takes back the whole tour. Read more in [Each instrument in detail](each-instrument.md).
 - **Play the 377 sounds of Drip Synth.** Choose **Drip Synth** on an instrument track and pick one in the list, from basses to
@@ -486,6 +499,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
   more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
   [Keyboard and mouse shortcuts](shortcuts.md).
+- **Know a track by its colour.** Drums, basses, voices and seven other kinds get a colour each, in a whole song at once or by
+  itself for new tracks. A small drawing beside the name shows the kind. [Colour tracks by kind…](app) See [Arrange
+  audio](arrangement.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -1248,7 +1264,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
-- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+- **Tell tracks apart without relying on hue.** **Easy to tell apart**, under **Colours of tracks…**, shows neighbouring colours in different
   brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
   automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and

@@ -312,6 +312,7 @@ pub fn Session.set_tempo(mut s: Session, beat: f64, bpm: f64, ramp: bool) -> boo
     if !tempo.is_valid() { return false }
     let before = s.p.clone()
     s.p.bpm = move tempo
+    keep_with_film(mut s, before)
     finish(mut s, move before)
 }
 
@@ -322,6 +323,7 @@ pub fn Session.delete_tempo(mut s: Session, beat: f64) -> bool {
     if s.take.is_some() || p.beat == 0.0 || (p.beat - beat).abs() > TOUCH { return false }
     let before = s.p.clone()
     s.p.bpm = Tempo.of([x for x in s.p.bpm.points if x.beat != p.beat])
+    keep_with_film(mut s, before)
     finish(mut s, move before)
 }
 
@@ -334,5 +336,6 @@ pub fn Session.set_time(mut s: Session, move tempos: Vec<TempoPoint>, move signa
     let before = s.p.clone()
     s.p.bpm = tempo
     s.p.beats_per_bar = move meter
+    keep_with_film(mut s, before)
     finish(mut s, move before)
 }

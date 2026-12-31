@@ -10,7 +10,7 @@ import { indexSong } from './song-search.js'
 import { addsLittle, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { pluginCopies } from './plugin-sounds.js'
 import downloads from '../desktop/downloads.cjs'
-import { alreadyHere, broughtSummary, downloaded, groups, readBackups } from './move-songs.js'
+import { alreadyHere, broughtSummary, downloaded, groups, readBackups, wantedSongs } from './move-songs.js'
 import { writeSettings } from './settings-file.js'
 
 const encode = (value) => new TextEncoder().encode(JSON.stringify(value))
@@ -51,7 +51,7 @@ function makeSongs(count, frames = 300) {
   return { rows, read: async (id) => whole.get(id), whole }
 }
 
-const settings = { theme: 'dark', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200, companionKey: 'secret', output: 'speaker', arrangement: {} }
+const settings = { theme: 'dark', trackColours: 'apart', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200, companionKey: 'secret', output: 'speaker', arrangement: {} }
 
 test('all songs come back equal, with own sounds and only the settings that belong to the person', async () => {
   const { rows, read, whole } = makeSongs(3)
@@ -61,7 +61,7 @@ test('all songs come back equal, with own sounds and only the settings that belo
   assert.ok(!(await files[0].text()).includes('secret'))
   const found = await readBackup(files[0])
   assert.deepEqual([found.made, found.complete, await found.sounds.text()], [1800000000000, true, 'sounds'])
-  assert.deepEqual(found.settings, { theme: 'dark', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200 })
+  assert.deepEqual(found.settings, { theme: 'dark', trackColours: 'apart', size: 110, motion: 'less', carryLanes: false, explain: false, notesHeight: 200 })
   for (const [i, song] of found.songs.entries()) {
     assert.deepEqual([song.name, song.changed, song.seconds], [rows[i].name, rows[i].changed, rows[i].seconds])
     const { json, samples } = await readSong(song)
@@ -433,6 +433,19 @@ test('the restore summary names unchecked songs and those never reached after an
   )
   assert.equal(broughtSummary(all.slice(0, 3), new Set()), 'Brought back 0 of 3 songs. Not brought: “A”, “B”, “C”.')
   assert.equal(broughtSummary([], new Set()), 'Done.')
+})
+
+test('the restore summary does not name songs that are here already, and still names one that is not', () => {
+  const backup = ['A', 'B', 'C'].map((name, i) => ({ name, seconds: 10, changed: i + 1 }))
+  const summary = (local, wanted) => {
+    const matched = new Set()
+    const rows = backup.map((song) => ({ song, same: alreadyHere(local, song, matched), chosen: song.name === wanted }))
+    return broughtSummary(wantedSongs(rows), new Set(backup.filter(({ name }) => name === wanted)))
+  }
+  const found = 'Find them under Songs… in the project menu.'
+  assert.equal(summary(backup, 'C'), `Brought back 1 of 1 songs. ${found}`)
+  // B is here under the same name, but in an older state.
+  assert.equal(summary([backup[0], { ...backup[1], changed: 1 }], 'C'), `Brought back 1 of 2 songs. Not brought: “B”. ${found}`)
 })
 
 test('restore stops before counting or replacing a song that only opened in memory', async () => {

@@ -235,6 +235,10 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'synthin'))) {
+    cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
+    paths.push('synthin/NOTICE.txt')
+  }
   if (existsSync(join(folder, 'multisample', 'NOTICE'))) {
     for (const [from, to] of [['LICENSE-Apache-2.0.txt', 'LICENSE-Apache-2.0.txt'], ['NOTICE', 'NOTICE.txt']]) {
       cpSync(join(folder, 'multisample', from), join(dist, 'multisample', to))

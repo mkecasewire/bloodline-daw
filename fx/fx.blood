@@ -130,8 +130,10 @@ pub const CROWD: u32 = catalog.CROWD
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Lets a note hold and grow into feedback.
 pub const SINGBACK: u32 = catalog.SINGBACK
+/// Echo and room in one effect fed only by a held word or the end of a phrase.
+pub const THROW: u32 = catalog.THROW
 /// Every kind, in menu order.
-pub const KINDS: [u32; 62] = catalog.EFFECTS
+pub const KINDS: [u32; 63] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -193,6 +195,7 @@ priv enum Unit {
     Stopper(Stopper)
     Endless(Endless)
     Crowd(Crowd)
+    Throw(Throw)
     Split(Split)
     Doubler(Doubler)
     MakeRoom(MakeRoom)
@@ -321,6 +324,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STOPPER => .Stopper(new_stopper(hz))
         catalog.ENDLESS => .Endless(new_endless(hz))
         catalog.CROWD => .Crowd(new_crowd(hz))
+        catalog.THROW => .Throw(new_throw(hz))
         catalog.AMPCAP => .AmpCapture(new_amp_capture(hz))
         catalog.SINGBACK => .SingBack(new_sing_back(hz))
         catalog.DEEP => .DeepEnd(new_deep_end(hz))
@@ -534,6 +538,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Stopper(u) => {
             stopper_set(mut u, i, value, snap)
             d.unit = .Stopper(move u)
+        }
+        .Throw(u) => {
+            throw_set(mut u, i, value, snap)
+            d.unit = .Throw(move u)
         }
         .VolumeShape(u) => {
             volume_shape_set(mut u, i, value, snap)
@@ -938,6 +946,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             stopper_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Stopper(move u)
         }
+        .Throw(u) => {
+            throw_process(mut u, mut left, mut right, bpm)
+            d.unit = .Throw(move u)
+        }
         .VolumeShape(u) => {
             volume_shape_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .VolumeShape(move u)
@@ -1029,6 +1041,10 @@ pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
         .Stopper(u) => {
             stopper_play(mut u, keys)
             d.unit = .Stopper(move u)
+        }
+        .Throw(u) => {
+            throw_play(mut u, keys)
+            d.unit = .Throw(move u)
         }
         .Resonators(u) => {
             resonators_play(mut u, keys, snap)
@@ -1268,6 +1284,10 @@ pub fn Device.reset(mut d: Device) {
         .Stopper(u) => {
             stopper_reset(mut u)
             d.unit = .Stopper(move u)
+        }
+        .Throw(u) => {
+            throw_reset(mut u)
+            d.unit = .Throw(move u)
         }
         .VolumeShape(u) => {
             volume_shape_reset(mut u)

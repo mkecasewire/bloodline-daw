@@ -81,13 +81,13 @@ jobs:
           mkdir -p out
           docker run --rm -v "$PWD:/work" -w /work ubuntu:22.04 bash -ec '
             apt-get update
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates cmake g++ git libgtk-3-dev libx11-dev pkg-config
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates cmake make g++ git libgtk-3-dev libx11-dev pkg-config
             companion/packaging/linux/package.sh
           '
       - name: Install packaging and page check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y imagemagick xvfb xauth xdotool inotify-tools
+          sudo apt-get install -y imagemagick xvfb xauth xdotool inotify-tools weston xwayland
       - name: Pack without publishing
         working-directory: desktop
         run: |

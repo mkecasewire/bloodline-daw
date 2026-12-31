@@ -73,6 +73,7 @@ chain but not itself. Chains are kept with your keys and go along with **Save…
 | T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. While the times of the words show, the next word. |
 | Shift+Q | Hear the mix [as on a phone](check-mix.md), then a laptop, in a car and so on, and at the end as it is. |
 | M | Switch between the [arrangement](words.md#arrangement) and the [mixer](words.md#mixer). |
+| X, held | Throw the sound into the echo of the effect [Throw](mixing.md) for as long as the key is down. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows, or [ten others](launcher.md). If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
