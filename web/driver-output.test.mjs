@@ -141,6 +141,89 @@ for (const old of [false, true]) test(old ? 'an older companion still records' :
   })
 })
 
+test('a 192-frame buffer marks a partial-block gap at frame 192 and keeps intact song audio', { timeout: 20000 }, async t => {
+  if (!globalThis.WebSocket) return t.skip('Run with Node 22+ or --experimental-websocket')
+  const buffer = 192, SONG = 32
+  const sound = (at, input) => Math.fround(0.4 + at / 2 ** 20 + input / 8)
+  const from = 4096, lost = [4416, 3 * buffer], to = 8192
+  const server = serveDriver(0, { input: sound, losses: [lost] })
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const port = server.address().port
+  const original = globalThis.Worker
+  // Wrap the stand-in reply so 192 is offered without changing tools/driver_stand_in.mjs.
+  const socket = `class extends WebSocket {
+    constructor() {
+      super('ws://127.0.0.1:${port}/')
+      let handler
+      Object.defineProperty(this, 'onmessage', {
+        get: () => handler,
+        set: fn => {
+          handler = fn
+          super.onmessage = event => {
+            if (typeof event.data === 'string' && event.data.includes('"buffers"')) {
+              const msg = JSON.parse(event.data)
+              msg.buffers.push(192)
+              return fn({ data: JSON.stringify(msg) })
+            }
+            return fn(event)
+          }
+        },
+      })
+    }
+  }`
+  globalThis.Worker = browserWorker(port, socket)
+  t.after(() => { globalThis.Worker = original })
+  const output = await openDriverOutput({ ...settings, buffer, onGone: assert.fail })
+  t.after(output.close)
+  const page = globalThis.document
+  globalThis.document = { addEventListener() {}, hidden: false }
+  t.after(() => { globalThis.document = page })
+  const problems = []
+  const recorder = createRecorder({ context: { currentTime: 0 }, driver: output, onLevel() {}, onProblem: text => problems.push(text) })
+  await recorder.open()
+  await recorder.song(2)
+  recorder.start(from / settings.rate, null, [0, SONG])
+  const { channels, gaps } = await recorder.stop(to / settings.rate)
+  assert.deepEqual(gaps, [{ at: lost[0] - from, frames: lost[1] }])
+  assert.equal(problems.length, 1)
+  const missing = at => at >= lost[0] && at < lost[0] + lost[1]
+  assert.deepEqual(channels[0], Float32Array.from({ length: to - from }, (_, i) => missing(from + i) ? 0 : sound(from + i, 0)))
+  assert.equal(channels[1].length, to - from)
+})
+
+test('recorder-worklet preserves non-zero song audio while zeroing missing driver input in a mixed-source gap', async () => {
+  const saved = { AudioWorkletProcessor: globalThis.AudioWorkletProcessor, registerProcessor: globalThis.registerProcessor, sampleRate: globalThis.sampleRate, currentFrame: globalThis.currentFrame }
+  let Processor
+  const sent = []
+  try {
+    globalThis.sampleRate = 48000
+    globalThis.currentFrame = 0
+    globalThis.AudioWorkletProcessor = class { port = { onmessage: null, postMessage: (msg) => sent.push(msg) } }
+    globalThis.registerProcessor = (name, type) => { if (name === 'bloodline-recorder') Processor = type }
+    await import(`./recorder-worklet.js?mixed-gap=${Date.now()}`)
+    const proc = new Processor({ processorOptions: { channels: 1 } })
+    proc.receive({ type: 'start', id: 1, at: 0, use: [0, 32], spare: [] })
+    const input = [new Float32Array(128).fill(0.5)]
+    const song = [new Float32Array(128).fill(0.25)]
+    const out = [new Float32Array(128)]
+    // Partial gap covering [64, 128) inside block [0, 128).
+    globalThis.currentFrame = 0
+    proc.lost = [64, 128]
+    proc.process([input, song], [out])
+    proc.lost = null
+    proc.receive({ type: 'stop', id: 1, at: 128 })
+    assert.deepEqual(sent.filter((m) => m.type === 'gap'), [{ type: 'gap', id: 1, at: 64, frames: 64 }])
+    const audio = sent.find((m) => m.type === 'audio')
+    assert.ok(audio)
+    for (let i = 0; i < 64; i++) assert.equal(audio.parts[0][i], 0.5)
+    for (let i = 64; i < 128; i++) assert.equal(audio.parts[0][i], 0)
+    for (let i = 0; i < 128; i++) assert.equal(audio.parts[1][i], 0.25)
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})
+
 test('a lost driver opens a fresh browser engine and reports it once', async t => {
   const saved = Object.fromEntries(['Worker', 'AudioWorkletNode', 'AudioContext', 'document', 'fetch'].map(name => [name, globalThis[name]]))
   t.after(() => Object.assign(globalThis, saved))

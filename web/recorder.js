@@ -526,6 +526,13 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       take.audio.begin(message.at)
       take.kept = message.at
       take.onBegin?.(message.at)
+    } else if (message.type === 'gap') {
+      const at = message.at - take.audio.from
+      const last = take.gaps.at(-1)
+      if (last && last.at + last.frames === at) {
+        last.frames += message.frames
+        take.longest = Math.max(take.longest, last.frames)
+      } else reportLoss({ at, frames: message.frames })
     } else if (message.type === 'audio') {
       // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
       const clock = performance.now() - (Date.now() - message.clock)
@@ -561,6 +568,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
       return
     }
+    if (silent && take.gaps.some((g) => g.at <= at && g.at + g.frames >= at + frames)) return
     take.gaps.push({ at, frames })
     // The first and any longer one at once, the total when the recording is stopped.
     if (frames <= take.longest) return

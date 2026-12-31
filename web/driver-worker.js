@@ -56,9 +56,15 @@ function renderDriver({ rate, buffer, inputs, outputs }, preview) {
     if (recorder) for (let i = 0; i < song.length; i++) song[i].fill(0)
     if (outputs.length > 2) { second[0].fill(0); second[1].fill(0) }
     if (engine && !engine.process(engineIn, engineOut)) engine = null
-    // Without channels the recorder leaves these frames out, so that the recording has a gap exactly here.
-    recorderIn[0] = wasLost(currentFrame, currentFrame + BLOCK) ? [] : input
-    if (recorder && !recorder.process(recorderIn, recorderOut)) recorder = null
+    // Pass the exact lost interval so non-128 buffers mark partial blocks accurately and keep intact song channels.
+    if (recorder) {
+      const missFrom = Math.max(currentFrame, lostFrom)
+      const missTo = Math.min(currentFrame + BLOCK, lostTo)
+      recorder.lost = missFrom < missTo ? [missFrom, missTo] : null
+      recorderIn[0] = input
+      if (!recorder.process(recorderIn, recorderOut)) recorder = null
+      recorder && (recorder.lost = null)
+    }
     preview?.mix(main[0], main[1])
     for (let i = 0; i < BLOCK; i++) {
       if (!written) reply.setFloat64(16, currentFrame + i, true)
