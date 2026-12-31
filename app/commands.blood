@@ -137,6 +137,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import audio", msg: .Import },
         Command { name: "Put all files where they were recorded", msg: .Recorded { act: .All }, lanes: true },
         Command { name: "Import a folder…", msg: .ImportFolder },
+        Command { name: "Voice over other music…", msg: .TwoSongs { msg: .Open } },
         Command { name: "Import MIDI", msg: .ImportMidi },
         Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
         Command { name: "Import sheet music…", msg: .Score { msg: .Choose } },

@@ -83,6 +83,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import audio", "Import audio")
     (.Project, "Import", "Import a folder…", "Import a folder…")
     (.Project, "Import", "Import MIDI", "Import MIDI")
+    (.Project, "Import", "Voice over other music…", "Voice over other music…")
     (.Project, "Import", "Import sheet music…", "Import sheet music…")
     (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")

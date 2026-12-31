@@ -18,6 +18,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Saving and backups](storage.md).
 - **Open drum songs and kits of Hydrogen.** Drop a `.h2song` or `.h2drumkit` file on the window. A kit goes on the pads of a new
   track, and a song keeps its patterns as linked clips. [Import from Hydrogen…](app) Read more in [Files](files.md).
+- **Put the voice of one song over the music of another.** Choose two files or clips. Bloodline takes them apart and brings the voice to
+  the tempo and the key of the music. [Voice over other music…](app) Read more in [Arrange clips and automate](arrangement.md).
 - **Change the notes of several clips in one go.** Open a chord part and its bass line together: **Change all…** and **Quantise all**
   take every open clip, and the strip under the notes shows them all. Read more in [Notes](notes.md).
 - **Add a fill that fits your beat.** On a drum clip, choose from six fills made from its drums and its swing, once or every few
