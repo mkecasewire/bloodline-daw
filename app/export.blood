@@ -752,7 +752,12 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 v.text_box("span", "${clock_text(start_s, 1)} \u{2013} ${clock_text(end_s, 1)} (${clock_text(dur, 1)})", px(220.0), px(16.0), mono_right)
             }
 
-            if !silent.is_empty() { v.text_box("silent", silent, .Fill, px(16.0), err_style) }
+            if !silent.is_empty() {
+                v.row("returns", ui.Box { h: px(20.0), align: .Center, gap: 6.0 }) { mut v =>
+                    v.text_box("silent", silent, .Fill, px(16.0), err_style)
+                    button(mut v, "record", "Record synths…", if running { .Off } else { .Plain }, 120.0, 20.0, false, Msg.Render { msg: .RecordSynths })
+                }
+            }
 
             // The mix, its tracks, or a DAWproject archive
             v.row("what", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>

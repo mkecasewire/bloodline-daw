@@ -122,7 +122,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - While you play by hand or a launcher cell plays, a VST3 plugin, or a **Compressor** in front of one, does not hear its sidechain track. A plugin can listen to one track only.
 - Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
-- Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
+- For hardware MIDI synths, [record the return](instruments.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.

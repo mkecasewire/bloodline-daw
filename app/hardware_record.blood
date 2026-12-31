@@ -1,0 +1,37 @@
+/// Record the MIDI instrument's return with the same undo and stale checks as a software freeze.
+namespace app
+
+/// A track that still needs its return. Muted tracks are left out of an export.
+pub fn needs_return(m: Model, t: session.Track) -> bool {
+    t.plays_outside() && !t.plays_frozen(m.bpm()) && !t.mute
+        && m.song.project().clips.view_of().any({ c => c.track == t.id && m.song.sample(c.sample).is_none() })
+}
+
+/// Request all the missing returns as one render. The host records only one instrument at a time.
+pub fn synth_parts(m: Model) -> Vec<session.Part> {
+    [session.Part.Track { id: t.id } for t in m.song.project().tracks if needs_return(m, t)]
+}
+
+/// The number of a hardware track in a request, zero for an ordinary offline render.
+pub fn synth_return(m: Model, part: session.Part) -> u32 {
+    if part is .Track { id } && m.song.track(id) is .Some(t) && t.plays_outside() { id } else { 0 }
+}
+
+/// A return replaces the track's whole sound. Never let it hide audio already on the timeline.
+pub fn return_problem(m: Model, parts: [session.Part]) -> str {
+    for part in parts {
+        let id = synth_return(m, part)
+        if id == 0 { continue }
+        if m.clock.playing || m.taking() { return "Stop playback or recording before recording a synth." }
+        if m.song.track(id) is .Some(t) {
+            if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) {
+                return "Move the audio clips on ${t.name} to another track before recording the synth."
+            }
+            if t.instrument is .Some(d) {
+                let why = m.outlet_problem(d.to_owned())
+                if !why.is_empty() { return "${t.name} — $why" }
+            }
+        }
+    }
+    ""
+}

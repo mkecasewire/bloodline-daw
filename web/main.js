@@ -23,6 +23,7 @@ import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createCapture } from './capture-instrument.js'
 import { createFreezer } from './freeze.js'
+import { chooseReturn } from './hardware-record.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
@@ -784,6 +785,10 @@ const freezer = createFreezer({
   app: renderCalls(),
   audio,
   make: renderPart,
+  prepareHardware: rows => chooseReturn(rows, {
+    recorder, context: audio.context(), midiOut, delay: recorder?.opened() ? recordingDelay() : 0,
+    settings: inputSettings(), remember: rememberInput,
+  }),
   ready: async () => {
     syncPlugins()
     await pluginTracks.settled()
