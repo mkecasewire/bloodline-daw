@@ -24,6 +24,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   you hear when it goes up, and where to start. Screen readers read it too. One click on **Explain** at the bottom right turns it off.
   [Explain controls on or off](app) Read more in [Your first song](README.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
+- **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
+  **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
+  bars. [Beats…](app) Read more in [Time and tempo](time.md).
 - **Let a drummer play through your song.** It plays along the named parts, quieter in the verse and open in the chorus, with fills in
   between. Choose from 14 styles, let the kick follow the bass, and ask for another try of one part or all of it. Everything is
   ordinary notes. [Drummer…](app) Read more in [Ideas, drummer and drum steps](ideas.md).
