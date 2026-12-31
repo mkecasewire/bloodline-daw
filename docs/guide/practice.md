@@ -9,7 +9,17 @@ Press **Ctrl+K** and choose **Practise…** to rehearse a loop at a slower speed
 - Select a stretch of time before opening **Practise…** (or keep the current loop).
 - Choose a start speed and end speed between **50%** and **100%** at the same pitch.
 - Turn on **Faster each time** to step up automatically after a chosen number of rounds.
-- Press **Play** to start straight away. Practice has no count-in and leaves your recording count-in unchanged.
+- Press **Play** to start. **Count a bar** clicks one bar **Before the first round** or **Before each round**, so you have time
+  to get ready. The count-in for recording stays as it is.
+
+## See how well you played
+
+Choose the track with your part before you open **Practise…**. It needs an instrument and a clip with notes. Keep the loop on and
+play along on a MIDI keyboard or the computer keys.
+
+After each round the panel says how many notes you hit, which you missed, and which came early or late, by how many
+milliseconds on average. Up to 25 ms counts as on time. The keys you press count, not the sound, so it does not work with a
+microphone. Nothing you play is recorded.
 
 ## Hear your part clearly
 

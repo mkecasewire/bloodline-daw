@@ -590,9 +590,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /**
      * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
-     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine. With `until` it stops at that second.
      */
-    async count(at, beats) {
+    async count(at, beats, until) {
       preview.stop()
       const mine = ++seq
       position = made = at
@@ -601,7 +601,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (failed) return { frame: -1, latency: 0 }
       return new Promise((resolve) => {
         counts.set(mine, resolve)
-        port.postMessage({ type: 'count', at, beats, seq: mine })
+        port.postMessage({ type: 'count', at, beats, until, seq: mine })
       })
     },
 
