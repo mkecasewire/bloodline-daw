@@ -172,6 +172,9 @@ priv fn keep_added(mut s: Session, track: u32, name: str, x: AddedNotes, curves:
     put_added(mut s, track, name, plain) ?? []
 }
 
+// The same for the ways out of the engine: `.None` as long as nothing was added.
+fn Session.added_now(s: Session) -> Option<(Project, Vec<NoteList>)> { if s.adding.is_some() { .Some(with_added(s, s.p.clone())) } else { .None } }
+
 // The project and its lists with what the take has added so far.
 priv fn with_added(s: Session, move p: Project) -> (Project, Vec<NoteList>) {
     let lists = s.lists.clone()

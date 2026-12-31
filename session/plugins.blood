@@ -111,6 +111,9 @@ priv struct PluginRow {
     before: bool
     // Its track plays a render, so only cells need it.
     frozen: bool
+    // During a take that adds notes to its track: where the song goes round, in seconds, or 0 twice. There is no sound of it then.
+    @std.Json(omit_empty)
+    adds: Vec<f64> = []
 }
 
 @derive(std.Json)
@@ -412,6 +415,11 @@ pub fn Session.plugin_list(s: Session) -> str {
         if track_index(s.p, rows[i].track) is .Some(place) { rows[i].muted = !audible[place] }
     }
     if !rows.view_of().any({ r => r.instrument }) { return std.json.encode(rows) }
+    if s.take is .Some(t) && t.adds {
+        let (a, b) = s.goes_round()
+        let round: Vec<f64> = if s.p.loop_on && b > a { [beats_to_seconds(a, s.p.bpm), beats_to_seconds(b, s.p.bpm)] } else { [0.0, 0.0] }
+        for i in 0..rows.len() { if rows[i].instrument && rows[i].track == t.keys { rows[i].adds = round.clone() } }
+    }
     for w in wheel_rows(s.lists, s.p, Take {}) {
         let id = s.p.tracks[w.track].id
         for i in 0..rows.len() { if rows[i].instrument && rows[i].track == id { rows[i].moves.push(wheel_moves(w.param, [w.points.clone()], 0.0, s.p.bpm)) } }
@@ -530,8 +538,10 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let own = [d.id for d in chain]
     let renders = [r for r in s.renders if !has(own, r.device)]
     let effects = [d.clone() for d in chain[from..at]]
-    if s.marked() { return chain_input(s, open_between(s, s.p.clone()), track, effects, after, renders, 0.0, mut out) }
-    chain_input(s, s.p, track, effects, after, renders, 0.0, mut out)
+    // What a take has added so far goes to the plugin as well.
+    if s.added_now() is .Some((song, lists)) { return chain_input(s, open_between(s, song), lists, track, effects, after, renders, 0.0, mut out) }
+    if s.marked() { return chain_input(s, open_between(s, s.p.clone()), s.lists, track, effects, after, renders, 0.0, mut out) }
+    chain_input(s, s.p, s.lists, track, effects, after, renders, 0.0, mut out)
 }
 
 /// Writes the plan of the track that a plugin listens to, at full level and as if no track were soloed. If that has plugins, the
@@ -554,7 +564,7 @@ pub fn Session.plugin_key_input(s: Session, device: u32, mut out: [f64]) -> u64 
     }
     // As much later or earlier as it is heard in the song.
     let owner = owner_of(s.p, device)
-    chain_input(s, song, t.id, chain, .None, renders, later_than(s.p, t.id, owner), mut out)
+    chain_input(s, song, s.lists, t.id, chain, .None, renders, later_than(s.p, t.id, owner), mut out)
 }
 
 // Has the tracks that devices in `made` follow play along unheard, as far as they are not in it.
@@ -588,7 +598,7 @@ priv fn add_keys(p: Project, track: u32, mut made: Project) -> f64 {
 
 // The plan of all that reaches a track, or the main track for 0, through these devices. With `after` they come after that plugin,
 // whose sound is sample `FIRST_RENDER`. `renders` are the sounds of the other plugins, and `delay` is in seconds.
-priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
+priv fn chain_input(s: Session, p: Project, lists: Vec<NoteList>, track: u32, effects: Vec<Device>, after: Option<u32>, renders: Vec<Render>, delay: f64, mut out: [f64]) -> u64 {
     let end = chain_end(p, track)
     // Its own fader comes after the plugin.
     let own = if track == 0 { main_heard_lanes(p) } else { track_lanes_until(p.tracks[track_index(p, track) ?? return 0], macro_end(p)) }
@@ -615,7 +625,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         if track_index(p, track) is .Some(i) { t.layer = p.tracks[i].layer }
         alone.tracks = [t]
         if after.is_none() { alone.clips = [c.clone() for c in p.clips if c.track == track] }
-        return finish_input(s, p, track, known, end, move alone, Take {}, mut out)
+        return finish_input(s, p, lists, track, known, end, move alone, Take {}, mut out)
     }
     let from_here = sources(p, track)
     alone.clips = [c.clone() for c in p.clips if has(from_here, c.track)]
@@ -642,10 +652,10 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         }
         alone.tracks.push(Track { delay, lanes: move lanes, ..plain_track(track, RETURN, effects.clone()) })
     }
-    finish_input(s, p, track, known, end, move alone, s.take.clone() ?? Take {}, mut out)
+    finish_input(s, p, lists, track, known, end, move alone, s.take.clone() ?? Take {}, mut out)
 }
 
-priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end: f64, move alone: Project, take: Take, mut out: [f64]) -> u64 {
+priv fn finish_input(s: Session, p: Project, lists: Vec<NoteList>, track: u32, known: Vec<Render>, end: f64, move alone: Project, take: Take, mut out: [f64]) -> u64 {
     if p.has_sides() {
         let sides = fading_sides(p)
         // Its own fader comes after the plugin.
@@ -659,7 +669,7 @@ priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end
     // The sounds of plugins are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in known if r.cell == 0]
     prune_lanes(mut alone)
-    write_plan(alone, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, take, 0.0, false, [], mut out)
+    write_plan(alone, s.samples, lists, s.curves, s.stretches, renders, 1.0, true, take, 0.0, false, [], mut out)
 }
 
 // The instrument of a track if it is a plugin. A plan has no device for it, but its notes by chance are decided there.
