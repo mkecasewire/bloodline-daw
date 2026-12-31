@@ -31,7 +31,7 @@ pub const MINNOW_CONTROLS: [SynthinControl; 61] = [
     SynthinControl { key: "level3", name: "Level 3", unit: "", min: 0.0, max: 1.0, default: 0.7, choices: "", text: "How loud the third wave goes into the filter. Loud waves bend there and get rougher." }
     SynthinControl { key: "noise_on", name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Hiss, for breath, wind and drums." }
     SynthinControl { key: "noise", name: "Noise level", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How loud the hiss goes into the filter." }
-    SynthinControl { key: "noise_kind", name: "Noise colour", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Pink|White", text: "Pink is dark like surf, and white is bright like steam." }
+    SynthinControl { key: "noise_kind", name: "White noise", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "White noise is bright like steam. Without it the noise is pink, which is dark like surf." }
     SynthinControl { key: "loop_on", name: "Feedback", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Sends the finished sound through the filter once more, for growl." }
     SynthinControl { key: "loop", name: "Feedback level", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How much of the finished sound goes through the filter once more." }
     SynthinControl { key: "filter_mod", name: "Filter modulation", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "The wheel and pressed keys move the filter with the third wave or with noise." }
@@ -48,7 +48,7 @@ pub const MINNOW_CONTROLS: [SynthinControl; 61] = [
     SynthinControl { key: "sustain", name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8, choices: "", text: "The level while the key is held." }
     SynthinControl { key: "decay_on", name: "Let ring", unit: "", min: 0.0, max: 1.0, default: 1.0, choices: "Off|On", text: "After the key the sound fades as slowly as Decay says. Off, it ends at once." }
     SynthinControl { key: "assign", name: "Voices", unit: "", min: 0.0, max: 2.0, default: 0.0, choices: "One|Unison|Chords", text: "One note at a time, or all eight voices on one note, or chords." }
-    SynthinControl { key: "priority", name: "Winning key", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Last|Lowest", text: "Which key sounds when several are down and only one can." }
+    SynthinControl { key: "priority", name: "Lowest key wins", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "When several keys are down and only one can sound, the lowest does. Without it the last one does." }
     SynthinControl { key: "trigger", name: "Strike again", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "Off|On", text: "Each new key starts attack and decay from the beginning. Off, notes that overlap flow into each other." }
     SynthinControl { key: "arp_mode", name: "Arpeggio", unit: "", min: 0.0, max: 4.0, default: 0.0, choices: "Off|Up|Down|Up and down|Random", text: "Plays the held keys one after the other." }
     SynthinControl { key: "arp_range", name: "Arpeggio range", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "1 octave|2 octaves|3 octaves|4 octaves", text: "Over how many octaves the arpeggio goes." }
@@ -60,8 +60,8 @@ pub const MINNOW_CONTROLS: [SynthinControl; 61] = [
     SynthinControl { key: "drift", name: "Drift", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How much the pitch of each voice wanders, as in old synths." }
     SynthinControl { key: "spread", name: "Width", unit: "", min: 0.0, max: 1.0, default: 0.3, choices: "", text: "How far the voices stand to the left and right." }
     SynthinControl { key: "chorus", name: "Chorus", unit: "", min: 0.0, max: 3.0, default: 0.0, choices: "Off|Chorus|Ensemble|Tremolo", text: "Makes the sound wide and moving. Ensemble is thicker, and tremolo sways it from side to side." }
-    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways." }
-    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus sways." }
+    SynthinControl { key: "chorus_speed", name: "Chorus speed", unit: "Hz", min: 0.05, max: 10.0, default: 0.6, choices: "", text: "How fast the chorus sways to and fro." }
+    SynthinControl { key: "chorus_depth", name: "Chorus depth", unit: "", min: 0.0, max: 1.0, default: 0.4, choices: "", text: "How far the chorus moves the pitch." }
     SynthinControl { key: "drive", name: "Drive", unit: "", min: 0.0, max: 1.0, default: 0.0, choices: "", text: "Bends the whole sound: warm, then rough." }
     SynthinControl { key: "delay_time", name: "Echo time", unit: "s", min: 0.02, max: 1.6, default: 0.36, choices: "", text: "The time from one echo to the next." }
     SynthinControl { key: "delay_feed", name: "Echo repeats", unit: "", min: 0.0, max: 1.0, default: 0.35, choices: "", text: "How much of each echo comes back once more." }
