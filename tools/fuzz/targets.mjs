@@ -562,6 +562,8 @@ const CALLS = {
     app_backup: ['h', 'text'],
     app_song_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
+    app_own_theme: ['h', 'json'],
+    app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
