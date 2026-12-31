@@ -47,7 +47,7 @@ pub fn Model.chosen_effect(m: Model) -> Option<Msg> {
 /// Draws the field above the lines of the menu.
 pub fn find_effect_field(mut v: ui.View<Msg>, m: Model, w: f64) {
     v.col("find", ui.Box { w: px(w), h: px(FIND_EFFECT_H), pad: ui.Insets.all(2.0) }) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(7.0, 0.0) })
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(7.0, 0.0) })
         let spec = ui.FieldSpec { h: px(FIND_EFFECT_H - 4.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
         v.text_field("text", "Find an effect, chain or plugin", m.grouped.find, spec, |move change| Msg.Grouped { msg: .Typed { change } })
         v.on_key(.Enter, ui.Mods {}, Msg.Grouped { msg: .Choose })

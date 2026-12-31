@@ -198,7 +198,7 @@ async function melody() {
   for (const part of ['Drums', 'Chords', 'Bass']) await click(part)
   await click('Add to song')
   await stored('the melody as a track', p => p.tracks.length === 4 && p.clips.length === 13)
-  await click('Close')
+  await click('Close the ideas')
 }
 
 async function recordTake() {
@@ -248,13 +248,13 @@ async function mix() {
   await click('Mixer')
   await click('Add an effect to Return 1')
   await click('Reverb')
-  await click('Close')
+  await click('Close the effects')
   // The return has the name of its first effect now.
   const send = await box('Melody to Reverb')
   await drag(send.x + 2, send.y + send.h / 2, send.x + send.w / 2, send.y + send.h / 2)
   await click('Add an effect to Drum machine')
   await click('Compressor')
-  await click('Close')
+  await click('Close the effects')
   const project = await stored('a group, a send and two effects', p =>
     p.tracks.some(t => t.kind === 1) && p.tracks.some(t => t.sends.length === 1) && p.tracks.filter(t => t.effects.length === 1).length === 2)
   const reverb = project.tracks.find(t => t.kind === 2).effects[0]
@@ -287,6 +287,7 @@ async function startOver() {
   await click('Project menu')
   await click('New project')
   await box('Load the demo song')
+  await until('the new song', () => page.run("!document.querySelector('#hold[open]')"))
 }
 
 async function saveAndOpen() {
@@ -371,22 +372,22 @@ async function backUp() {
   assert.deepEqual(await songs(), [...before, ...before].sort(), 'Expected every song twice')
 }
 
-/** What is done while the demo song is being made stays in the song before, and the demo's files play at once. */
+/** Nothing can be changed while the demo song is being made, so nothing is lost with it. After Cancel the song before is free again. */
 async function keepLateWork() {
   await startOver()
   await click('Load the demo song')
   await key('t', ALT | SHIFT)
+  await key('Escape')
+  await until('the song before', () => page.run("!document.querySelector('#hold[open]')"))
+  await key('t', ALT | SHIFT)
+  await stored('the track added after Cancel', p => p.name !== 'Demo song' && p.tracks.length === 1)
+  await key('z', CTRL)
+  await click('Load the demo song')
+  await key('t', ALT | SHIFT)
+  await stored('the demo song', p => p.name === 'Demo song' && p.tracks.length === 4)
   await click('Drums')
   await click('Play preview')
   await box('Stop preview')
-  await stored('the demo song', p => p.name === 'Demo song')
-  const songs = await page.run(`(async () => {
-    const { openStore } = await import('./store.js')
-    const store = await openStore(() => {})
-    const all = await Promise.all((await store.songs()).map(({ id }) => store.readSong(id)))
-    return all.map((json) => JSON.parse(new TextDecoder().decode(json)).project).map(({ name, tracks }) => [name, tracks.length])
-  })()`)
-  assert(songs.some(([name, tracks]) => name !== 'Demo song' && tracks === 1), 'Expected the track added meanwhile in the song before')
 }
 
 /** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
@@ -439,7 +440,7 @@ async function follow() {
     const [drums, bass] = ['Drums', 'Bass'].map(name => p.tracks.find(t => t.name === name))
     return bass.effects[0]?.key === drums.id
   })
-  await click('Close')
+  await click('Close the effects')
 }
 
 async function writePan() {
@@ -535,7 +536,7 @@ async function changeSet() {
   await click('snare')
   await stored('a sound on a silent pad', p => p.tracks.some(t => t.name === 'Kit' && t.instrument?.params[2 * 13 + 6] === 0.7))
   // Another hit in the fill, in bar 10.
-  await click('Close')
+  await click('Close the instrument')
   const kit = await box('Instrument of Kit')
   // A long paint between presses can use up the double-click interval.
   await press(LANES_X + SET_BAR * 9 + 20, kit.y - 10, 0, slow ? 1 : 2)
@@ -546,7 +547,7 @@ async function changeSet() {
   await click('Draw')
   await press(notes.x + notes.w * 0.2, notes.y + notes.h / 2)
   await stored('another note', (p, notes) => notes === before + 1)
-  await click('Close')
+  await click('Close the notes')
   // The launcher has clips for the drums, which would not play on a frozen track.
   await click('Claps menu')
   await click('Freeze and flatten')

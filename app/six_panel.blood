@@ -136,7 +136,7 @@ priv fn draw_six_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen
                     let level = x.params[six_at(op, catalog.SIX_OUT).to_u64()]
                     let style = button_style(mut v, if on { .On } else { .Field }, false, ui.Font.sized(0.0, 0))
                     v.button_box("press", "Operator ${op + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad: op } })
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${six_ratio(x, op)}, level ${short_number(level, 0)}, ${six_part(wiring, op)}")
+                    teach(mut v, m, .Operator, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${six_ratio(x, op)}, level ${short_number(level, 0)}, ${six_part(wiring, op)}")
                     v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.decorative()
                         let ink = if on { CHALK } else if level > 0.0 { TEXT } else { OFF_TEXT }

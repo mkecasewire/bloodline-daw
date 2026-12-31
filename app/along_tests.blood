@@ -1,0 +1,56 @@
+/// Drives the choice of what comes along with the tracks of another song.
+namespace app;
+
+priv fn along_friend() -> session.Session {
+    let s = session.Session.new()
+    let track = s.add_track("Keys") ?? 0
+    assert s.add_note_clip(track, "Notes", 4.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    assert s.add_marker(4.0, "Verse").is_some() && s.set_lyrics([session.LyricLine { text: "Hello", beat: .Some(5.0) }])
+    assert s.put_chord(session.SongChord { beat: 4.0, length: 4.0, root: 0, kind: 0, bass: 0 })
+    s
+}
+
+priv fn along_line(r: Rig) -> str {
+    if r.m.swap.open is .Some(x) { for w in x.warnings(r.m) { if w.starts_with("Stays behind") { return w.clone() } } }
+    ""
+}
+
+test "tracks of another song bring everything into an empty one, and the panel says what stays behind" {
+    let friend = along_friend()
+    assert friend.add_to_dos([(0.0, "Breath too loud")]).is_some()
+    let r = Rig.empty()
+    r.m.song = session.Session.new()
+    let empty = r.m.song.project().to_owned()
+    assert r.m.open_saved_tracks(std.bytes.of_str(friend.save()), [])
+    r.redraw()
+    assert along_line(r) == "Stays behind: to-dos."
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+    let p = r.m.song.project()
+    assert p.markers.len() == 1 && p.lyrics == friend.project().lyrics && p.chords == friend.project().chords && p.to_dos.is_empty()
+    assert r.m.notice == "Added 1 track below the others, with parts, lyrics and chords. Undo takes them back."
+    assert r.m.song.undo() && r.m.song.project() == empty
+}
+
+test "what a song has already stays unless the tick says otherwise" {
+    let friend = along_friend()
+    let r = Rig.new()
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Mine" }]) && r.m.song.add_marker(0.0, "Start").is_some()
+    let before = r.m.song.project().to_owned()
+    let json = friend.export_tracks_along([friend.project().tracks[0].id], ALONG_ALL) ?? ""
+    assert r.m.open_tracks("a", std.bytes.of_str(json), [])
+    r.redraw()
+    assert along_line(r) == "Stays behind: parts, lyrics, and any launcher, Main or to-dos."
+    r.press_button("Lyrics, instead of yours")
+    r.press_button("Chords")
+    assert along_line(r) == "Stays behind: parts, chords, and any launcher, Main or to-dos."
+    r.press_button("Add to song")
+    assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
+    let p = r.m.song.project()
+    assert p.markers == before.markers && p.lyrics == friend.project().lyrics && p.chords.is_empty()
+    assert r.m.song.undo() && r.m.song.project() == before
+    // A file from before has none of it, so there is nothing to ask.
+    assert r.m.open_tracks("a", std.bytes.of_str(friend.export_tracks([friend.project().tracks[0].id]) ?? ""), [])
+    r.redraw()
+    assert r.controls("Chords").is_empty() && r.controls("Lyrics, instead of yours").is_empty()
+}

@@ -174,9 +174,10 @@ async function sameBytes(a, b) {
  * Connects the templates of the app to storage, files and songs. `request()` gives what the app wants, `list(rows)` hands it the
  * templates, `song()` tells which song is open, `json()` gives it, `sample(id)` its audio, `make(json, name, clips)` a
  * project as a template or null, `check(name, unpacked)` a file as `{ json, ids, samples }` or throws, `open(name, checked)`
- * makes a song of that, and `empty()` one without anything. `enqueue` runs jobs one after another and shows what they throw.
+ * makes a song of that, and `empty()` one without anything. `enqueue` runs jobs one after another and shows what they throw,
+ * and `replace(job)` one that ends in another song; see `createHold`.
  */
-export function createOwnTemplates({ request, list, song, json, sample, make, check, open, empty, leave, enqueue, status, report, download, title, storage = openTemplateStore() }) {
+export function createOwnTemplates({ request, list, song, json, sample, make, check, open, empty, leave, replace, enqueue, status, report, download, title, storage = openTemplateStore() }) {
   let picker
   let unreadable = false
 
@@ -287,10 +288,10 @@ export function createOwnTemplates({ request, list, song, json, sample, make, ch
       })
       if (act === 'start') {
         leave()
-        enqueue(async () => {
+        replace(async (wanted) => {
           if (!id) return empty()
           const { row, checked } = await whole(id)
-          await open(row.name, checked)
+          if (wanted()) await open(row.name, checked)
         })
       }
       if (act === 'choose') {

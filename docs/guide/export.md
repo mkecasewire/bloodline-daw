@@ -24,6 +24,10 @@ If the mix is too loud, Bloodline turns down the whole export to prevent distort
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
 
+You can go on changing the song while a file is made. The file is the song as it was at one moment: when you clicked
+**Export** or **Save**, or, if clips were still being stretched or plugins still at work, when they were done. This also
+holds for files for other programs and for songs and tracks that you send.
+
 For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Credits
@@ -287,16 +291,19 @@ Turn a pile of sound files into another format without opening them in a song.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
-   keep rates from 8 to 192 kHz.
+   keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
 - **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
   only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
+  turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
 - `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
-- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
-- Sound with more than two channels becomes stereo.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
+  Further loops stay only from one WAV file to another.
+- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 
@@ -324,6 +331,7 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
 - The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
+- [Muted clips](arrangement.md) are switched off in the file, with their sound or notes.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - DAWproject has no effects side by side, so a track with a **Split** goes along as sound: a second track plays its recording, and the
   track itself is beside it, muted. A Split on a group, a return or **Main** stays out, and the message names it.
@@ -347,6 +355,9 @@ finished sound, and so do clips that follow the tempo or play at another pitch, 
 what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
 and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
 its effects. Muted tracks come along and are heard in the other program; turn **Muted tracks** off to leave them out.
+
+[Muted clips](arrangement.md) are written as Media Composer does it: a gap, with the clip kept beside it. A program that does not know this shows
+only the gap.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
 to 2 GB of audio.

@@ -16,12 +16,13 @@ space, and deleting one never takes a recording that the other still needs. **De
 ![Open Project and choose Songs, just below Rename.](storage.png)
 
 **New project**, **Project › Load the demo song**, **Open file** and the imports from Ableton and REAPER
-start a new song. The one you had open stays in the list.
+start a new song. The one you had open stays in the list. While the new song is being made, a small window says so and nothing
+can be changed, so that no work ends up in the wrong song. Press **Cancel** to go on with the open one.
 
 ## Try a variant
 
-Try a new chorus without losing the first one. Click **Variants** at the top of a wide window,
-or open **Earlier versions…** and click **Try a variant…**. Give the new variant a short name
+Try a new chorus without losing the first one. Choose **Project › Earlier versions…** and click **Try a variant…**,
+or click **Variants** at the top of a very wide window. Give the new variant a short name
 and click **Try a variant**. Your first arrangement stays under **Original**. Make your changes
 in the new one. Up to four variants share the recordings in this browser.
 
@@ -146,7 +147,7 @@ Click **Save a copy** in that line.
 - **Temporary files of large exports**: also in the list of all songs. The browser builds a large export in them. They go with a
   later export, an hour or more after they were made. Let a download finish before you remove them.
 
-**Kept for all songs** counts your own sounds and templates, reference songs, and the lists of your folders and albums.
+**Kept for all songs** counts your own sounds and templates, reference songs, the last exports of your songs, and the lists of your folders and albums.
 Delete those where you use them.
 
 Unused files, versions, plugin sound, videos and temporary files ask first, and you cannot undo it. A recording stays as long as one song needs

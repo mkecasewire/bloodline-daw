@@ -633,7 +633,7 @@ priv fn groove_slider(mut v: ui.View<Msg>, g: Grooving, i: u64) {
         v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
             block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
             block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
-            block(mut v, 1.0, 15.0, (w - 2.0) * value / 100.0, 3.0, rgb(ON))
+            block(mut v, 1.0, 15.0, (w - 2.0) * value / 100.0, 3.0, rgb(LINK))
             write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", GROOVE_SLIDERS[i].0, .Fill, .Fill, clear, ask_groove(.Reset { index: i }))

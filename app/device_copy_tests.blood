@@ -313,13 +313,13 @@ test "the buttons above an instrument have their whole width in every window, al
             r.m.w = w
             r.s = ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false)
             r.redraw()
-            let close = r.controls("Close")[0]
+            let close = r.controls("Close the instrument")[0]
             for (name, wide) in [("Settings A", 26.0f64), ("Settings B", 26.0), ("Reset settings", 90.0), ("Add a layer", 82.0), ("Notes", 90.0)] {
                 let (x, _, now, _) = r.controls(name)[0]
                 assert now >= wide - 0.5 && x + now <= close.0
             }
             // None lies over the next one.
-            let row = [r.controls(name)[0] for name in ["Notes", "Settings A", "Settings B", "Reset settings", "Add a layer", "Close"]]
+            let row = [r.controls(name)[0] for name in ["Notes", "Settings A", "Settings B", "Reset settings", "Add a layer", "Close the instrument"]]
             for i in 1..row.len() { assert row[i - 1].0 + row[i - 1].2 <= row[i].0 + 0.5 }
             if r.controls("Make a sampled copy…").len() > 0 {
                 let copy = r.controls("Make a sampled copy…")[0]
@@ -333,7 +333,7 @@ test "the buttons above an instrument have their whole width in every window, al
             r.m.w = w
             r.s = ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false)
             r.redraw()
-            let (x, _, now, _) = r.controls("Close")[0]
+            let (x, _, now, _) = r.controls("Close the instrument")[0]
             assert x + now <= w - 7.5 && r.controls("Settings A")[0].2 >= 25.5 && r.controls("Reset settings")[0].2 >= 89.5
         }
     }

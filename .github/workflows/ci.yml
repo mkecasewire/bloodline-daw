@@ -187,7 +187,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: app, pick: "-xE app" }
+          # All tests of the app at once need more memory than the machine has.
+          - { part: app 1, pick: "-xE app", files: 1/3 }
+          - { part: app 2, pick: "-xE app", files: 2/3 }
+          - { part: app 3, pick: "-xE app", files: 3/3 }
           - { part: engine, pick: "-xE engine" }
           - { part: session, pick: "-xE session|synth" }
           - { part: rest, pick: "-vxE app|engine|session|synth" }
@@ -218,10 +221,14 @@ jobs:
           # The slowest test takes 18 s on its own and shares the machine with all the others. The default is 30 s.
           BLOOD_TEST_TIMEOUT_MS: 120000
           PICK: ${{ matrix.pick }}
+          FILES: ${{ matrix.files }}
         run: |
           blood pkg fetch
           chosen=$(node tools/affected.mjs tests)
           packages=$(tr ' ' '\n' <<< "$chosen" | grep $PICK || true)
+          if [[ -n "$packages" && -n "$FILES" ]]; then
+            packages=$(ls app/*_tests.blood | split -n l/$FILES)
+          fi
           if [[ -n "$packages" ]]; then
             blood test $packages
           fi
