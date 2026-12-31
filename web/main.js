@@ -1418,6 +1418,20 @@ addEventListener('keyup', (event) => {
     ui.wake()
   }
 }, { capture: true })
+// Lets go of Throw with its key, X. The key may have been changed, or the command came from the search: then with the last key.
+const keysDown = new Set()
+function liftThrow() {
+  if (!ui || appFailed || !ui.exports.app_control_gesture(ui.handle, 4, 16, 1, 0)) return
+  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  ui.wake()
+}
+addEventListener('keydown', (event) => keysDown.add(event.code), { capture: true })
+addEventListener('keyup', (event) => {
+  keysDown.delete(event.code)
+  if (event.code === 'KeyX' || !keysDown.size) liftThrow()
+}, { capture: true })
+addEventListener('pointerup', () => { if (!keysDown.size) liftThrow() }, { capture: true })
+addEventListener('blur', () => { keysDown.clear(); liftThrow() })
 let companionTried = false
 // Until when, in the time of `performance.now`, a song with plugins waits for the companion to be found.
 let companionBy = 0

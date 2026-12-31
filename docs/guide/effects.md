@@ -232,13 +232,13 @@ goes back to its own sound, and the line at the bottom says so.
 
 ## Play an effect with notes
 
-**Resonators**, **Filter**, **Pitch and harmony** and **Stop and start** can take notes from another track, or the chords of the song.
+**Resonators**, **Filter**, **Pitch and harmony**, **Stop and start** and **Throw** can take notes from another track, or the chords of the song.
 
 1. Select the effect and click the field beside **Notes from**, at the top right of the panel. Choose a track, or **Chords of the song**.
 2. Draw notes on that track, or arm it and play. It needs no instrument, and it can be muted. A chord there tunes
    the resonators, and how hard each note is played sets how loud it rings. On the filter, the newest note moves **Cutoff**: at middle C (C4)
    it stays where it is set, and an octave higher it doubles. In **Pitch and harmony**, two notes choose the two voices, for one singer or lead at a time.
-   **Stop and start** stops the sound while a note is held.
+   **Stop and start** stops the sound while a note is held, and **Throw** throws it into its echo.
 3. Without notes the effect does what its settings say. Turn on **Hold last notes** to keep the last ones until others come.
 
 This also works in the launcher, for frozen tracks and in exports. A track cannot take notes from one that already gets its

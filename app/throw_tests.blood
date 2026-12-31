@@ -1,0 +1,48 @@
+/// Tests for holding Throw and for throwing the selected words.
+namespace app;
+
+priv fn throw_rig() -> (Rig, session.Control) {
+    let r = effects_rig()
+    add_named(mut r, "Throw")
+    let t = r.m.song.project().tracks[0].clone()
+    (r, session.Control { track: t.id, target: t.effects[0].id, param: catalog.THROW_THROW })
+}
+
+priv fn throws(r: Rig) -> bool { r.m.throwing.by != 0 }
+
+test "a pad, the key X and the button hold Throw, and it ends with the last of them" {
+    let (r, of) = throw_rig()
+    assert effect_group(catalog.THROW) == "More"
+    assert r.m.control_gesture(4, 15, 0, 0.0) && throws(r)
+    r.key(0, 120.0)
+    assert r.m.control_gesture(4, 16, 0, 0.0) && throws(r)
+    assert !r.m.control_gesture(4, 16, 0, 0.0)
+    assert r.m.control_gesture(4, 16, 1, 0.0) && !throws(r)
+    r.redraw()
+    let (x, y, w, h) = r.controls("Hold to throw")[0]
+    r.press(0, x + w / 2.0, y + h / 2.0)
+    assert throws(r)
+    r.lift(0, x + w / 2.0, y + h / 2.0)
+    assert !throws(r)
+    // The song itself is as it was.
+    assert r.m.song.control_value(of) == .Some(0.0) && r.m.song.lane(of).is_none()
+}
+
+test "the selected words are thrown by automation, with the effect added where it is missing, as one step" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let _ = on(mut r.m, .Throw { msg: .Words }, ui.Cmds.new())
+    assert r.m.notice == "Drag across a word in a clip first."
+    for (from, to) in [(2.0f64, 3.0f64), (6.0, 6.5)] {
+        r.m.range = .Some(Range { from, to, tracks: [track] })
+        let _ = on(mut r.m, .Throw { msg: .Words }, ui.Cmds.new())
+    }
+    let fx = r.m.song.project().tracks[0].effects.clone()
+    assert fx.len() == 1 && fx[0].kind == catalog.THROW
+    let lane = r.m.song.lane(session.Control { track, target: fx[0].id, param: catalog.THROW_THROW })
+    assert lane is .Some(_)
+    if lane is .Some(l) { for (beat, value) in [(0.0f64, 0.0f64), (1.99, 0.0), (2.0, 1.0), (2.99, 1.0), (3.0, 0.0), (5.9, 0.0), (6.2, 1.0), (6.5, 0.0), (9.0, 0.0)] { assert l.value_at(beat) == value } }
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks[0].effects.is_empty()
+}
