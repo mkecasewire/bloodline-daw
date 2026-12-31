@@ -1,7 +1,7 @@
 // Reads a whole backup to find out whether it can be opened, and changes nothing. See "Backups" in docs/architecture.md.
 import { BACKUP_FILE, readBackup } from './backup.js'
 import { inspect, PROJECT_ENTRY } from './bundle.js'
-import { SOUNDS_ENTRY } from './sound-file.js'
+import { asListed, readList, SOUNDS_ENTRY } from './sound-file.js'
 import { indexSong } from './song-search.js'
 import { whyRefused } from './store.js'
 import { lend, pull } from './wasm.js'
@@ -27,20 +27,23 @@ export function createOpener(make) {
 }
 
 function named(what, samples) {
-  const names = samples.slice(0, MOST_NAMES).map(({ name }) => `“${name}”`).join(', ')
+  const names = samples.slice(0, MOST_NAMES).map(({ id, name }) => (name ? `“${name}”` : `number ${id}`)).join(', ')
   const more = samples.length - MOST_NAMES
   return `${what}: ${names}${more > 0 ? ` and ${more} more` : ''}`
 }
 
-/** What is wrong with the audio that `listed` names, as sentences. `have` and `broken` are ids. */
-function audioFaults(listed, have, broken) {
-  const damaged = listed.filter(({ id }) => broken.includes(id))
+const sameLength = ({ channels, frames }, audio) => audio.sides === channels && audio.frames === frames
+
+/** What is wrong with the audio that `listed` names, as sentences. `have` and `broken` are ids, and `same` compares two of one id. */
+function audioFaults(listed, have, broken, same = sameLength) {
+  // A damaged one counts also if the song does not list it: the file is refused all the same.
+  const damaged = broken.map((id) => listed.find((sample) => sample.id === id) ?? { id })
   const missing = listed.filter(({ id }) => !broken.includes(id) && !have.has(id))
-  const short = listed.filter(({ id, channels, frames }) => have.has(id) && (have.get(id).sides !== channels || have.get(id).frames !== frames))
+  const short = listed.filter((sample) => have.has(sample.id) && !same(sample, have.get(sample.id)))
   return [
     damaged.length && named('Damaged recordings', damaged),
     missing.length && named('Missing recordings', missing),
-    short.length && named('Recordings of the wrong length', short),
+    short.length && named('Recordings of the wrong length or rate', short),
   ].filter(Boolean)
 }
 
@@ -143,7 +146,7 @@ export async function checkBackup(files, { open, progress = () => {}, signal }) 
       try {
         const own = one.kind === 'sounds'
         const { json, samples, broken } = await inspect(own ? SOUNDS_ENTRY : PROJECT_ENTRY, one.file, read)
-        const faults = audioFaults((own ? parse(json) : await open(json)).samples, samples, broken)
+        const faults = own ? audioFaults([...readList(json).listed.values()], samples, broken, asListed) : audioFaults((await open(json)).samples, samples, broken)
         if (faults.length) wrong(`${what}: ${faults.join('. ')}.`)
         else notes.push(`${what}: complete.`)
       } catch (error) {

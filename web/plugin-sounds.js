@@ -102,7 +102,8 @@ export function extraBytes(records) {
   return pluginEntries(records).reduce((n, [name, data]) => n + 76 + 2 * name.length + data.length, 0)
 }
 
-export async function readSounds(entries, read) {
+/** `read(entry, bytes)` reads an entry, or only its first `bytes`. With `glance` the audio itself is left unread. */
+export async function readSounds(entries, read, glance = false) {
   const index = entries.get(INDEX)
   if (!index) return
   const bad = () => Error('The plugin audio in this file is damaged.')
@@ -122,7 +123,7 @@ export async function readSounds(entries, read) {
         !Number.isFinite(seconds) || seconds <= 0 || Math.ceil(seconds * rate) !== frames ||
         !Number.isFinite(gain) || gain < 1 || gain > 65536 ||
         ![16, 24].includes(bits) || (scale !== 'pow2' && !(bits === 16 && scale === 'asym'))) throw bad()
-    const data = new Uint8Array(await read(entry))
+    const data = new Uint8Array(await read(entry, glance ? 4 : entry.size))
     if (String.fromCharCode(...data.subarray(0, 4)) !== 'fLaC') throw bad()
     records.push({ key, seconds, gain, rate, frames, bits, scale, data })
   }

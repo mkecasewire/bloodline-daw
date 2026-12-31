@@ -717,6 +717,8 @@ async function openArchive(jsonName, blob, otherName, otherError, watch) {
   return { entries, json, wavSpecs }
 }
 
+const readEntry = (blob) => (entry, bytes = entry.size) => readSlice(blob, entry.dataOffset, bytes)
+
 /**
  * Reads all of a file, in pieces, and gives `{ json, samples, broken }`: `samples` has `{ rate, sides, frames }` by id, without
  * the audio, and `broken` the ids of those that are damaged. `read(bytes)` hears of every piece and may throw to stop.
@@ -726,11 +728,15 @@ export async function inspect(jsonName, blob, read = () => {}) {
   const lost = new Set()
   const broken = (entry) => /^audio\/\d+\.wav$/.test(decodeName(entry.nameBytes)) && !!lost.add(entry)
   const { entries, json, wavSpecs } = await openArchive(jsonName, blob, undefined, '', { read, broken, lost })
-  await readSounds(entries, (entry) => readSlice(blob, entry.dataOffset, entry.size))
+  await readSounds(entries, readEntry(blob), true)
+  const bad = new Set(wavSpecs.filter(({ wav }) => !wav).map(({ id }) => id))
+  // A recording that no list has keeps the file from opening as well. Its name says which it is.
+  const known = new Set(wavSpecs.map(({ entry }) => entry))
+  for (const entry of lost) if (!known.has(entry)) bad.add(Number(/\d+/.exec(decodeName(entry.nameBytes))[0]))
   return {
     json,
     samples: new Map(wavSpecs.filter(({ wav }) => wav).map(({ id, wav: { rate, channelCount, frames } }) => [id, { rate, sides: channelCount, frames }])),
-    broken: wavSpecs.filter(({ wav }) => !wav).map(({ id }) => id),
+    broken: [...bad],
   }
 }
 
@@ -775,6 +781,6 @@ export async function unpack(jsonName, blob, otherName, otherError) {
     }
   }
 
-  const plugins = await readSounds(entries, (entry) => readSlice(blob, entry.dataOffset, entry.size))
+  const plugins = await readSounds(entries, readEntry(blob))
   return plugins ? { json, samples, plugins } : { json, samples }
 }

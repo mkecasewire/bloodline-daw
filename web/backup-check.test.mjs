@@ -65,6 +65,39 @@ test('one changed byte in a recording is found, with the name of the song and th
   await assert.rejects(unpackProject(second.slice()).then(async () => unpackProject((await readBackup(new Blob([bytes]))).songs[0].file)), /checksum/)
 })
 
+test('a damaged recording that the song does not list is found too', async () => {
+  const bytes = await backup([['Night', [1], [1, 2]]])
+  bytes[Buffer.from(bytes).indexOf(Buffer.from(tone(2).channels[0].buffer)) + 400] ^= 1
+  const { good, songs: [row] } = await checkBackup([named(bytes)], { open })
+  assert.deepEqual([good, row.faults, row.song], [false, ['Damaged recordings: number 2'], null])
+})
+
+test('own sounds are held to what reading them asks for', async () => {
+  const list = { version: 1, sounds: [{}], samples: [{ id: 5, name: 'kick', rate: 48000, channels: 1, frames: 300 }] }
+  const notes = async (change) => {
+    const sounds = await packSounds(encode({ ...list, ...change }), new Map([[5, tone(5)]]))
+    const found = await checkBackup([named(await backup(songs, { sounds }))], { open })
+    assert.equal(found.good, false)
+    return found.notes
+  }
+  assert.deepEqual(await notes({ version: 2 }), ['Your own sounds: It was made by a different version of Bloodline.'])
+  assert.deepEqual(await notes({ sounds: 7 }), ['Your own sounds: It is damaged.'])
+  assert.deepEqual(await notes({ samples: [{ ...list.samples[0], rate: 44100 }] }), ['Your own sounds: Recordings of the wrong length or rate: “kick”.'])
+})
+
+test('the audio of plugins is checked without being held in memory', async () => {
+  const data = new Uint8Array(3 << 20)
+  data.set(new TextEncoder().encode('fLaC'))
+  const plugins = [{ key: 'a'.repeat(64), seconds: 10, gain: 1, rate: 48000, frames: 480000, bits: 24, scale: 'pow2', data }]
+  const file = await packProject(saved('Night', [1]), new Map([[1, tone(1)]]), plugins)
+  assert.equal((await unpackProject(file)).plugins[0].data.length, data.length)
+  // Each byte is read once, for its checksum, and little more.
+  let most = 0
+  const watched = (blob) => ({ size: blob.size, name: 'x.bloodline', slice: (a, b) => { const part = blob.slice(a, b); return { arrayBuffer: () => { most += part.size; return part.arrayBuffer() } } } })
+  const { good } = await checkBackup([watched(file)], { open })
+  assert.ok(good && most < file.size + 200_000, `${most} of ${file.size}`)
+})
+
 test('a recording that was never there is named, and the song can still be brought in', async () => {
   const { good, songs: rows } = await checkBackup([named(await backup([['Night', [1, 2, 3, 4, 5], [1]]]))], { open })
   assert.deepEqual([good, rows[0].faults, !!rows[0].song], [false, ['Missing recordings: “take 2”, “take 3”, “take 4” and 1 more'], true])
