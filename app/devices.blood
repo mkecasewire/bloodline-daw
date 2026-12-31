@@ -1123,9 +1123,10 @@ pub fn Model.choices(m: Model, index: u32) -> f64 {
     if m.setting(d.device, index) is .Some((p, _)) { p.max - p.min + 1.0 } else { 0.0 }
 }
 
-/// How many of them stand below each other in the menu, which gets another column where the window ends.
+/// How many of them stand below each other in the menu, which gets another column after 21 choices or where the window ends.
 pub fn Model.choice_rows(m: Model, index: u32) -> u64 {
-    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, std.num.max(1, m.choices(index).to_u64()))
+    let count = std.num.max(1, m.choices(index).to_u64())
+    std.num.clamp(std.f64.floor((m.h - 20.0) / ITEM_H).to_u64(), 1, if count > 21 { (count + 1) / 2 } else { count })
 }
 
 /// The width and height of that menu.

@@ -17,6 +17,12 @@ priv fn sampler_of(r: Rig) -> session.Device {
     x
 }
 
+// What was asked of the finder. The picture of the recording and the meters ask for things of their own.
+priv fn loops_asked(mut r: Rig) -> str {
+    for part in asked(mut r).split(" ") { if part.starts_with("265:") { return part.clone() } }
+    ""
+}
+
 // Loop, loop start, end, crossfade and start.
 priv fn set_in(r: Rig) -> Vec<f64> {
     let x = sampler_of(r)
@@ -28,16 +34,16 @@ test "the button sets the best loop and then the next one, each as one undo step
     let before = r.m.song.save()
     let id = sampler_of(r).id
     r.press_button("Find loop")
-    assert asked(mut r) == "265:$id" && r.m.song.save() == before
+    assert loops_asked(mut r) == "265:$id" && r.m.song.save() == before
     // A second press while the host listens changes nothing.
     r.press_button("Find loop")
-    assert asked(mut r) == ""
+    assert loops_asked(mut r) == ""
     assert r.m.take_loops(id, [0.2, 0.7, 0.02, 0.9, 0.3, 0.6, 0.0, 0.6])
     assert set_in(r) == [1.0, 0.2, 0.7, 0.02, 0.05] && r.m.notice.contains("Loop 1 of 2")
     let first = r.m.song.save()
     r.redraw()
     r.press_button("Find loop")
-    assert asked(mut r) == "" && set_in(r) == [1.0, 0.3, 0.6, 0.0, 0.05] && r.m.notice.contains("Loop 2 of 2")
+    assert loops_asked(mut r) == "" && set_in(r) == [1.0, 0.3, 0.6, 0.0, 0.05] && r.m.notice.contains("Loop 2 of 2")
     r.key(CTRL, 122.0)
     assert r.m.song.save() == first
     r.key(CTRL, 122.0)
@@ -60,7 +66,7 @@ test "a sound without a loop, a failure and bad or late answers leave the sample
         r.m.effects.clear()
         r.redraw()
         r.press_button("Find loop")
-        assert asked(mut r) == "265:$id"
+        assert loops_asked(mut r) == "265:$id"
         assert r.m.song.set_device_param(id, catalog.SAMPLER_START, 0.1)
         assert !r.m.take_loops(id, [0.2, 0.7, 0.0, 0.9])
     }
@@ -73,8 +79,8 @@ test "the search starts it too, and says what is missing" {
     assert all.view_of().any({ c => c.name == "Find a loop for the Sampler" && c.msg is .FindLoop })
     assert r.m.song.set_device_param(id, catalog.SAMPLER_REVERSE, 1.0)
     r.m.find_loop()
-    assert r.m.notice.contains("Reverse") && asked(mut r) == ""
+    assert r.m.notice.contains("Reverse") && loops_asked(mut r) == ""
     r.m.dock = .None
     r.m.find_loop()
-    assert r.m.notice.contains("Open a Sampler") && asked(mut r) == ""
+    assert r.m.notice.contains("Open a Sampler") && loops_asked(mut r) == ""
 }
