@@ -224,6 +224,11 @@ export function collectSite(folder) {
     }
   }
 
+  if (existsSync(join(folder, 'synthin'))) {
+    cpSync(join(folder, 'synthin', 'NOTICE'), join(dist, 'synthin', 'NOTICE.txt'))
+    paths.push('synthin/NOTICE.txt')
+  }
+
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
   // The page tells how much of the app has come.

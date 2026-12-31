@@ -9,6 +9,7 @@ Package {
         Dep { name: "strings", caps: [.Fs] },
         Dep { name: "bloodsynth", caps: [.Fs] },
         Dep { name: "drip", caps: [.Fs] },
+        Dep { name: "synthin", caps: [] },
         Dep { name: "granular", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]

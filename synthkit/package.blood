@@ -1,0 +1,5 @@
+/// What every synth of Synthin has in common: keys, an engine, building blocks of sound and effects. See ../NOTICE.
+Package {
+    name: "synthkit"
+    deps: [Dep { name: "catalog", caps: [] }]
+}

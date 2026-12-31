@@ -63,7 +63,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         REEDBOX => if index < preset_count(REEDBOX) { "Winds" } else { "" }
         KICK => kick_group(index)
         DRUMS | DRUM_SYNTH | ACOUSTIC_KIT => "Drums"
-        _ => ""
+        _ => synthin_group(kind, index)
     }
     for g in SOUND_GROUPS { if g == group { return group } }
     "More"

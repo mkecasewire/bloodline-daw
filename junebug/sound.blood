@@ -1,0 +1,86 @@
+/// How junebug makes its sound: eight voices, one LFO for all, and a high-pass after them.
+/// Adapted from Synthin, https://github.com/binpas/synthin at commit 4644f23. See ../NOTICE.
+namespace junebug
+
+pub struct Voices {
+    priv rate: f32, priv bank: Bank, priv hiss: Vec<f32>, priv lfo: f32 = 0.0, priv lfo_phase: f32 = 0.0
+    /// Seconds since the first key went down: the LFO comes in late.
+    priv since: f32 = 0.0, priv late: f32 = 1.0
+    /// The bass of both channels, and how much of it goes away or comes on top.
+    priv bass_l: f32 = 0.0, priv bass_r: f32 = 0.0, priv share: f32 = 0.0
+}
+pub fn Voices.new(rate: f32) -> Voices { Voices { rate, bank: Bank.new(), hiss: synthkit.white(65536, 77) } }
+pub fn engine(rate: f32) -> synthkit.Engine<Voices> { synthkit.engine(rate, Voices.new(rate), catalog.params(catalog.JUNEBUG), 8) }
+
+impl synthkit.Voices for Voices {
+    fn at_rate(v: Voices, rate: f32) -> Voices { Voices.new(rate) }
+    fn habits(v: Voices, value: [f32]) -> synthkit.Habits {
+        let climb = value[ARP_MODE].to_u64()
+        synthkit.Habits {
+            assign: match value[ASSIGN].to_u64() { 0 => .Poly, 1 => .Reuse, _ => .Unison }, turns: true
+            portamento: if lit(value[PORTA_ON]) { value[PORTAMENTO] } else { 0.0 }
+            arpeggio: if climb == 0 { 0.0 } else { value[ARP_RATE] }, octaves: value[ARP_RANGE].to_u64() + 1
+            climb: match climb { 2 => .Down, 3 => .Both, 4 => .Random, _ => .Up }
+        }
+    }
+    fn settings(v: Voices, value: [f32]) -> synthkit.Settings {
+        // Two speeds with the chains against each other. The two buttons of the older Juno-60 together gave
+        // a fast tremble, the same on both sides.
+        let (kind, speed, depth) = match value[CHORUS].to_u64() { 0 => (0u64, 0.5f32, 0.0f32), 1 => (4u64, 0.513f32, 1.0f32), 2 => (4u64, 0.863f32, 1.0f32), _ => (5u64, 9.75f32, 0.108f32) }
+        synthkit.Settings {
+            drive: value[DRIVE], chorus: kind, chorus_speed: speed, chorus_depth: depth
+            delay_time: value[DELAY_TIME], delay_feed: value[DELAY_FEED], delay_mix: value[DELAY_MIX]
+            reverb_time: value[REVERB_TIME], reverb_damp: value[REVERB_DAMP], reverb_mix: value[REVERB_MIX], volume: value[VOLUME]
+        }
+    }
+    fn level(v: Voices, lane: u64) -> f32 { v.bank.loud[lane] }
+    fn alive(v: Voices, lane: u64) -> bool { v.bank.alive(lane) }
+    fn quench(mut v: Voices, lane: u64) { v.bank.quench(lane) }
+    fn pressed(mut v: Voices) {}
+    fn strike(mut v: Voices, lane: u64, value: [f32]) { v.bank.strike(lane) }
+    fn begin(mut v: Voices, value: [f32], mut keys: synthkit.Keys, dt: f32) {
+        v.lfo_phase = (v.lfo_phase + value[LFO_RATE] * dt).fract()
+        v.lfo = 1.0 - (v.lfo_phase * 4.0 - 2.0).abs()
+        // It waits again only after all keys were up.
+        let held = false
+        for i in 0..8u64 { if keys.key[i].gate() { held = true } }
+        v.since = if held { v.since + dt } else { 0.0 }
+        let wait = value[LFO_DELAY]
+        v.late = if wait <= 0.0011 { 1.0 } else { std.f32.clamp((v.since - wait * 0.5) / (wait * 0.5), 0.0, 1.0) }
+    }
+    fn play(mut e: Voices, v: [f32], h: synthkit.Habits, mut keys: synthkit.Keys, mut left: [f32; 32], mut right: [f32; 32]) {
+        let a: Aim = Aim { lfo: e.lfo, late: e.lfo * e.late }
+        let side: [f32; 8] = [0.5; 8]
+        let unison = h.assign == .Unison
+        let apart = v[DETUNE] * v[DETUNE] * 0.5
+        for i in 0..8u64 {
+            let k = keys.key[i]
+            let fan = (i.to_f32() - 3.5) / 3.5 * (if i % 2 == 0 { 1.0 } else { -1.0 })
+            side[i] = 0.5 + 0.5 * fan * v[SPREAD] * 0.8
+            // The bender pushed away, or a finger, lets in the LFO without its delay.
+            let hand = std.f32.min(keys.wheel(i) * v[BEND_LFO] + k.touch * v[TOUCH_LFO], 1.0)
+            a.pitch[i] = k.pitch + keys.bent(i) + v[TUNE] / 100.0 + e.lfo * hand * hand * 2.0 + (if unison { fan * apart } else { 0.0 })
+            a.bright[i] = (k.velocity - 0.7) * v[VEL_FILTER] * 4.0 + k.touch * v[TOUCH_FILTER] * 3.0 + keys.timbre(i) * 2.0 + keys.wheel_bend(i) * 0.5 * v[BEND_VCF] * 5.0
+            a.gain[i] = 1.4 * k.fade * (if unison { 0.45 } else { 1.0 }) * (1.0 - v[VEL_LEVEL] + v[VEL_LEVEL] * k.velocity * k.velocity * 1.35)
+            a.gate[i] = k.gate()
+        }
+        e.bank.aim(v, a, e.rate)
+        keys.seed = synthkit.random(keys.seed)
+        e.bank.play(e.hiss, (keys.seed >> 12).to_u64() % 60000, std.simd.f32x8.from_array(side), mut left, mut right)
+    }
+    /// The high-pass has four places: more bass, all as it is, and two that take the bass away.
+    fn after(mut v: Voices, value: [f32], mut left: [f32; 16], mut right: [f32; 16]) {
+        let (hz, share) = match value[HPF].to_u64() { 0 => (100.0f32, 1.3f32), 1 => (100.0f32, 0.0f32), 2 => (240.0f32, -1.0f32), _ => (720.0f32, -1.0f32) }
+        let g = synthkit.warp(hz, v.rate)
+        let k = g / (1.0 + g)
+        for i in 0..synthkit.TICK {
+            v.share += (share - v.share) * 0.01
+            let l = (left[i] - v.bass_l) * k
+            let r = (right[i] - v.bass_r) * k
+            left[i] += (v.bass_l + l) * v.share
+            right[i] += (v.bass_r + r) * v.share
+            v.bass_l += l * 2.0
+            v.bass_r += r * 2.0
+        }
+    }
+}

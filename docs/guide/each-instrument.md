@@ -191,6 +191,21 @@ Drip Synth by Dotan J. Nahum: [Drip Synth](https://github.com/jondot/dripsynth),
 [MIT licence](https://github.com/jondot/dripsynth/blob/04e031d39167e6fae307fef2d22359f8c652bde0/LICENSE), with a part under the Apache
 licence 2.0. **Licence**, **Notice** and **Apache licence** in the panel show them too, also without the internet.
 
+## Junebug
+
+Choose **Junebug** and hold a chord. Step through its 64 sounds with **Next**: strings, brass, basses, keys, leads, pads and effects.
+
+- **Chorus** makes the difference between a plain sound and a wide, moving one. Try **Slow** first.
+- **Cutoff** takes the high part away, and **Filter envelope** opens it again with each note.
+- **Pulse**, **Saw**, **Sub** and **Noise** choose what goes into the filter. Use several at once for a fuller sound.
+- **Voices** on **Unison** puts all eight voices on one note, for basses and leads. **Unison spread** sets how far they are apart.
+- **Arpeggio** plays the keys you hold one after the other.
+
+**More** goes on to the other settings, with echo and reverb at the end.
+
+Junebug comes from [Synthin](https://github.com/binpas/synthin) by binpas, with permission. **Notice** in the panel says so too, also without
+the internet.
+
 ## Four sounds: glide between them
 
 Choose **Four sounds** and hold a chord. Drag the point in the square on the left: in a corner you hear only the sound of that corner,

@@ -1,0 +1,27 @@
+/// That notes, wheels, fingers and Stop reach the synths of Synthin. Their sounds have tests of their own in `synthin/`.
+namespace synth
+
+priv fn synthin_kinds() -> Vec<u32> { [k for k in KINDS if catalog.is_synthin(k)] }
+
+test "written and played keys of Synthin each follow their own wheels" {
+    for kind in synthin_kinds() {
+        for live in [false, true] {
+            let (still, bent, other) = (make(kind, 48_000.0), make(kind, 48_000.0), make(kind, 48_000.0))
+            assert still.start_note(57, 0.8, live) && bent.start_note(57, 0.8, live) && other.start_note(57, 0.8, live)
+            assert if live { bent.wheels(1.0, 0.0, 0.0) && other.song_wheels(1.0, 0.0, 0.0) } else { bent.song_wheels(1.0, 0.0, 0.0) && other.wheels(1.0, 0.0, 0.0) }
+            let plain = play_stereo(mut still, [], 4800)
+            assert peak(plain.0) > 0.01 && play_stereo(mut other, [], 4800) == plain && play_stereo(mut bent, [], 4800) != plain
+        }
+    }
+}
+
+test "one key of Synthin bends on its own, and Stop ends everything" {
+    for kind in synthin_kinds() {
+        let (still, bent) = (make(kind, 48_000.0), make(kind, 48_000.0))
+        assert still.note_on(57, 0.8) && bent.note_on(57, 0.8) && bent.touch(57, false, Finger { bend: 3.0 })
+        assert play_stereo(mut still, [], 4800) != play_stereo(mut bent, [], 4800)
+        still.silence()
+        let _ = play_stereo(mut still, [], 480)
+        assert !still.active() && still.voices() == 0
+    }
+}
