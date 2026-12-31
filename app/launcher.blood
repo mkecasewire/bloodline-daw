@@ -13,7 +13,7 @@ pub struct Place { pub row: u32, pub track: u32 }
 
 /// What can be put into a cell. A file of a known tempo follows the song; 0 is for one that does not.
 @derive(Copy, Eq)
-pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Song { clip: u32 }, Copy { from: Place }, Move { from: Place } }
+pub enum Filling { Stop, File { sample: u32, bpm: f64 }, Notes, Phrase { index: u64 }, Song { clip: u32 }, Copy { from: Place }, Move { from: Place } }
 
 /// What was copied. A clip is found by its id, so moving it does no harm.
 @derive(Copy, Eq)
@@ -432,6 +432,7 @@ priv fn Model.fill_cell(mut m: Model, what: Filling, to: Place) {
         .Stop => m.song.set_cell_stop(to.row, to.track)
         .Notes => false
         .File { sample, bpm } => m.put_file(to, sample, bpm)
+        .Phrase { index } => m.phrase_in_cell(index, to)
         .Song { clip } => m.song.set_cell_clip(to.row, to.track, clip).is_some()
         .Copy { from } => m.song.copy_cell(from.row, from.track, to.row, to.track)
         .Move { from } => m.song.move_cell(from.row, from.track, to.row, to.track)
@@ -450,7 +451,7 @@ priv fn Model.put_file(mut m: Model, to: Place, sample: u32, bpm: f64) -> bool {
 }
 
 // Brings the cursor to a cell just filled, so that L launches it.
-priv fn Model.select_cell(mut m: Model, to: Place) {
+pub fn Model.select_cell(mut m: Model, to: Place) {
     m.launch.shown = .None
     m.list_grid()
     let row = m.launch.grid.rows.find_index({ r => r.id == to.row })
@@ -593,7 +594,7 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn Model.new_row(mut m: Model) -> Option<u32> {
+pub fn Model.new_row(mut m: Model) -> Option<u32> {
     let id = m.song.add_row("Row ${m.song.project().rows.len() + 1}")
     if id.is_none() { m.notice = "A project holds up to ${session.MAX_ROWS} rows." }
     id

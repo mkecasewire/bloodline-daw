@@ -768,6 +768,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.builtin.parked.clear()
     m.builtin.known.clear()
     m.builtin.fit.forget()
+    m.builtin.phrases = PhraseList {}
     m.render = .None
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
