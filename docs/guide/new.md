@@ -65,6 +65,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   Read more in [Automation](automation.md).
 - **Paste a folk tune and hear it.** Copy a tune in ABC notation from the web and press Ctrl+V in an empty song, or drop an `.abc` file.
   Its chords can play along. [Paste a tune in ABC notation…](app) Read more in [Files and formats](files.md).
+- **Keep your choices for printed notes.** Tablature, drum notes, chord names and the paper stay with the song, and more
+  staves fit on a page. Read more in [Notes](notes.md).
 - **Catch an idea on the phone.** Tap **Record an idea**, add layers with headphones and take the song to the computer.
   Read more in [Tablets, pens and phones](touch.md).
 - **Do what most tracks need in one effect.** **Channel strip** has a low cut, a gate, a compressor with one setting, four bands of tone,

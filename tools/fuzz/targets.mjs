@@ -735,6 +735,7 @@ const CALLS = {
     app_vital_read: ['text', 'vital', 'out8'],
     app_vital_open: ['h', 'said', 'f32', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
+    app_sheet_paper: ['h', 'channel'],
     app_lyrics_open: ['h', 'lyricsname', 'lyrics'],
     app_lyrics_file: ['h', 'out8'],
     app_song_sheet: ['h', 'channel', 'id', 'channel', 'out8'],

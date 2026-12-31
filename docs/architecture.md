@@ -359,6 +359,8 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   all before that, they repeat there too, from each change to the next (`macro_cycles`).
   Plugins and hardware synths repeat in the same way (`round_lanes`); a freeze, and what a lane does to notes and layers, gets lanes
   with an end (`macro_end`, `live_end`).
+- The choices for printed notes (`session/sheet.blood`, since version 112) are the staff and strings of each track, the track with the
+  lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
   where the fader is and its curve. The outermost group with a side has the say over all in it (`side_of_group`), so nothing
@@ -1515,6 +1517,7 @@ app_score_open(h, name: [u8], file: [u8], x: f32, y: f32) -> bool      shows wha
 app_vital_read(name: [u8], file: [u8], mut out: [u8]) -> u32           the length of a JSON text in 4 bytes, that text about a sound made for Vital, and the waves of its tables as f32; `web/vital-worker.js` calls it, away from the page
 app_vital_open(h, sounds: [u8], waves: [f32], x: f32, y: f32) -> bool   shows a JSON list of those, at most 32, and the waves of all, before Import puts them on tracks
 app_sheet_file(h, mut out: [u8]) -> u32          the latest MusicXML (168) or staff JSON (252); bytes needed, writes only if `out` is large enough
+app_sheet_paper(h, letter: bool) -> bool         keeps US Letter or A4 for the pages with the song, as an undo step; false during a take
 app_lyrics_open(h, name: [u8], file: [u8]) -> bool        replaces the lyrics with those of an .lrc, .srt or ChordPro file; false and no change if it cannot be read
 app_lyrics_file(h, mut out: [u8]) -> u32         the lyrics file made last; bytes needed, writes only if `out` is large enough
 app_song_sheet(h, shift: i32, capo: u32, kind: u32, mut out: [u8]) -> u32    words with chords as JSON (kind 0) or ChordPro (1), `shift` semitones higher (−11 to 11) and shaped for a capo (0 to 11); bytes needed, writes only if `out` is large enough
