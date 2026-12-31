@@ -498,6 +498,11 @@ number `notefx.SONG_HARMONY`. Its points hold a `Harmony` each, which lasts unti
 `app_note_effects`, and a plan through `through_effects`. A cell has no place in the song, so it gets the key only. A change of the chords or
 the key makes a new plan where a track has this effect, and has such a track that is frozen play live again (`key_mark`).
 
+Canon (214, `notefx/canon.blood`) starts up to three voices for each key, which lag behind it as the repeats of an echo do. Where each goes is
+settled when the key goes down, from the key of the song and, for `CANON_FIT`, the chord at the time the voice will play. It gets both as
+Follow the chords does (`catalog.hears_song`). A line begins with the first key and after two beats without any; the mirror and the half
+tempo count from there. `Engine.stop` ends the voices also while nothing plays, through `Effect.let_go`.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places
@@ -1781,7 +1786,8 @@ What is deleted, and what never is:
   `songs/N.versions/K.bloodline`, `K` counted from 1 without a gap. That file has only the recordings that neither the song nor a
   version before it has. `shared` lists the others as `[sample, place, other]`: what `other` is in version `place`, or in the song
   for 0. The format is still 1: a Bloodline from before them passes over these entries.
-- `store.versionsOf` lists the versions of a song with the bytes that each adds, and `store.audio` reads their recordings, one
+- `store.versionsOf` lists the versions of a song with the bytes that each adds (one that cannot be read comes without `json`, and the
+  summary of the backup counts it), and `store.audio` reads their recordings, one
   version at a time. `store.addVersion` stores one in a transaction of its own and never deletes anything to make room. Its `since` is the time
   it came back, from which its age counts. If one is missing at the end, the song that was to be replaced stays.
 - `personal` names the settings that may go in and out. Never add `companionKey` or a device: they belong to one computer.
@@ -2595,15 +2601,23 @@ frames. The new recording starts at offset zero and the clip keeps its position 
 tune_open(rate: f64) -> u64
 tune_feed(job: u64, left: [f32], right: [f32]) -> bool
 tune_find(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32    start, end, pitch sung and target of each note
-tune_correct(job: u64, strength: f64, glide: f64, vibrato: f64, left, right, mut out_left, mut out_right) -> bool
+tune_hear(job: u64, seconds: f64) -> f64           ends the feeding and listens to the next seconds; how much is done, up to 1, or -1
+tune_first(job: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32   the notes found so far, as tune_find writes them
+tune_start(job: u64, strength: f64, glide: f64, vibrato: f64) -> bool            begins to correct, after tune_find
+tune_change(job: u64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32   the same audio again, and the next frames of the result; how many
 tune_close(job: u64) -> bool
 ```
 
-`steps` has a bit for each semitone above `root`. `own` has a number for each note, or none: 0 for the nearest note of the
+`steps` has a bit for each semitone above `root`. `own` has a number for each of the first notes, or none: 0 for the nearest note of the
 scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `tune_find` returns 0 unless it hears one voice.
-The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
-reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
-are not in `stretch/`, because those would also end up in the engine.
+`tune_hear` settles what lies before a moment without any pitch, so the notes of `tune_first` are the first of those that
+`tune_find` gives in the end. `stretch.Tuner` holds back only a few periods of a voiced part, however long it is.
+
+The job is registered as one that works in pieces: `web/clip-job.js` fills the worker's memory with the part of the recording
+that it asks for in `need`, takes a part of the result from `made`, and sends the same memory back. So neither side copies a long
+recording at once. The worker sends `found` while it listens and `notes` with the end of its result. The host hands both
+over with `app_tune_notes(handle, clip, rows)`, the last before it reports the result. The panel keeps them, with the
+choices made by hand, while a change starts the job again. The exports are not in `stretch/`, because those would also end up in the engine.
 
 ### Backing voices
 
