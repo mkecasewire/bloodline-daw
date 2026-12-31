@@ -392,7 +392,12 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         }
         blend_button(mut v, m, d, x)
         original_button(mut v, m, x)
-        button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        // At the large size the row is full, and "More" at its end must stay in the window.
+        if m.w < 1010.0 {
+            value_button(mut v, "remove", "Remove instrument", "Remove", .Plain, 66.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .Remove })
+        } else {
+            button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        }
         teach_title(mut v, m, .RemoveInstrument, 0, "")
         if pages > 1 { setting_pages(mut v, m, page, pages) }
     }
