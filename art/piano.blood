@@ -1,13 +1,11 @@
 /// The pictures of the window of the Piano, one unit for 100 pixels of the face. `part` says which: 0 the open grand from above with
-/// its lid in five steps, 1 the keyboard, 2 a white key that is down, 3 a black one, 4 a brass knob in 64 steps, 5 a black key that is up.
+/// its lid in five steps, 1 the keyboard, 2 a white key that is down, 3 a black one, 4 a black key that is up.
 /// `app/face_piano.blood` repeats the places of the strings and of the lid.
 namespace bloodshot.piano
 
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
-priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
 
 priv const LIDS: f32 = 5.0
-priv const KNOBS: f32 = 64.0
 // The width of a white key, the left edge of the lowest one, and where the lid is hinged.
 priv const WHITE: f32 = 8.16 / 52.0
 priv const LEFT: f32 = 0.22
@@ -130,19 +128,6 @@ priv fn keyboard(mut g: bloodshot.Geometry3D, mut pieces: Vec<Piece>, lit: bool)
     pieces.push(Piece { mesh: g.add(move case), look: lacquer(v(0.012, 0.011, 0.012)) })
 }
 
-priv fn knob(mut g: bloodshot.Geometry3D, mut pieces: Vec<Piece>, mut moving: Vec<Piece>) {
-    let brass = metal(v(0.84, 0.50, 0.15), 0.24)
-    let grip = [p(0.0, 0.0), p(1.0, 0.0), p(1.0, 0.12), p(0.985, 0.42), p(0.95, 0.5), p(0.87, 0.54), p(0.80, 0.54)]
-    moving.push(Piece { mesh: g.add(bloodshot.Mesh3D.lathe_scalloped(grip, [0.0, 0.0, 0.012, 0.018, 0.018, 0.008, 0.0], bloodshot.ScallopOptions { segments: 384u32, flutes: 48u32 })), look: brass.clone() })
-    moving.push(Piece { mesh: g.add(bloodshot.Mesh3D.lathe([p(0.82, 0.50), p(0.82, 0.58), p(0.79, 0.61), p(0.74, 0.60), p(0.70, 0.575), p(0.5, 0.63), p(0.25, 0.665), p(0.0, 0.675)], 144)), look: brass })
-    let line = bloodshot.Mesh3D {}
-    line.push_beveled_aabb(v(-0.05, 0.5, -0.80), v(0.05, 0.665, -0.30), 0.015, 3)
-    moving.push(Piece { mesh: g.add(move line), look: plain(v(0.012, 0.008, 0.006), 0.6) })
-    let ground = bloodshot.Mesh3D {}
-    ground.push_box(v(-6.0, -0.2, -6.0), v(6.0, 0.0, 6.0), 1.0)
-    pieces.push(Piece { mesh: g.add(move ground), look: plain(v(0.02, 0.014, 0.012), 0.6) })
-}
-
 impl bloodshot.Painter for Bench {
     fn draw(r: Bench, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v2: ui.View<bloodshot.PreviewMsg>) {
         v2.stack("piano", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
@@ -152,8 +137,7 @@ impl bloodshot.Painter for Bench {
                 0 => (4.3, 1.25, 60.0, 2.5)
                 1 => (4.3, 0.35, 40.0, 0.7)
                 2 => (LEFT + WHITE * 14.5, 0.35, 40.0, 0.7)
-                3 | 5 => (LEFT + WHITE * 17.0, 0.225, 40.0, 0.45)
-                _ => (0.0, 0.0, 14.0, 2.4)
+                _ => (LEFT + WHITE * 17.0, 0.225, 40.0, 0.45)
             }
             let cam = bloodshot.Camera3D.photograph(v(x, far, z), v(x, 0.0, z), far, high, far, 0.0).with_up(v(0.0, 0.0, -1.0))
             stage.scene3d.begin_shutter(cam, cam, bloodshot.Trace3D {
@@ -161,12 +145,10 @@ impl bloodshot.Painter for Bench {
                 environment: if r.part == 0 { v(0.10, 0.095, 0.09) } else { v(0.2, 0.19, 0.18) }, exposure: 1.0
             })
             for piece in r.pieces { stage.scene3d.instance(piece.mesh, bloodshot.Transform3D {}, piece.look) }
-            let pose = if r.part == 0 {
-                // Each step shows as much more of the strings.
-                let c = 1.0 - std.f32.min(step, LIDS - 1.0) / (LIDS - 1.0)
-                let s = std.f32.sqrt(1.0 - c * c)
-                bloodshot.Transform3D { x: v(c, s, 0.0), y: v(-s, c, 0.0), z: v(0.0, 0.0, 1.0), origin: v(HINGE, RIM, 0.0) }
-            } else { bloodshot.Transform3D {}.yaw((135.0 - 270.0 * step / (KNOBS - 1.0)) * std.f32.PI / 180.0) }
+            // Each step shows as much more of the strings.
+            let c = 1.0 - std.f32.min(step, LIDS - 1.0) / (LIDS - 1.0)
+            let s = std.f32.sqrt(1.0 - c * c)
+            let pose = bloodshot.Transform3D { x: v(c, s, 0.0), y: v(-s, c, 0.0), z: v(0.0, 0.0, 1.0), origin: v(HINGE, RIM, 0.0) }
             for piece in r.moving { stage.scene3d.instance(piece.mesh, pose, piece.look) }
             let up = v(0.0, 0.0, -1.0)
             if r.part == 0 {
@@ -175,7 +157,7 @@ impl bloodshot.Painter for Bench {
                 // A window far above, which only the lacquer shows.
                 stage.scene3d.area_light(r.card, v(1.5, 130.0, 1.0), v(1.5, 0.0, 1.0), v(0.5, 0.0, -1.0), 7.0, 30.0, v(1300.0, 1400.0, 1600.0))
             } else {
-                stage.scene3d.area_light(r.card, v(x - 2.6, 5.2, z - 3.4), v(x, 0.0, z), up, if r.part == 4 { 2.6 } else { 9.0 }, 2.0, if r.part == 4 { v(230.0, 214.0, 190.0) } else { v(520.0, 490.0, 440.0) })
+                stage.scene3d.area_light(r.card, v(x - 2.6, 5.2, z - 3.4), v(x, 0.0, z), up, 9.0, 2.0, v(520.0, 490.0, 440.0))
                 stage.scene3d.area_light(r.card, v(x + 4.0, 3.0, z + 2.4), v(x, 0.4, z), up, 0.8, 3.0, v(60.0, 72.0, 92.0))
             }
         }
@@ -187,9 +169,8 @@ priv fn film(part: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
     let (pieces, moving): (Vec<Piece>, Vec<Piece>) = ([], [])
     match part {
         0 => grand(mut g, mut pieces, mut moving)
-        1 | 5 => keyboard(mut g, mut pieces, false)
-        2 | 3 => keyboard(mut g, mut pieces, true)
-        _ => knob(mut g, mut pieces, mut moving)
+        1 | 4 => keyboard(mut g, mut pieces, false)
+        _ => keyboard(mut g, mut pieces, true)
     }
     let card = g.add(bloodshot.Mesh3D.panel())
     let seq = bloodshot.Seq.new()
@@ -198,7 +179,7 @@ priv fn film(part: u64) -> bloodshot.Scene<Bench> fails { bloodshot.Error } {
 }
 
 priv fn settings(mut params: bloodshot.FilmParams) -> u64 fails { bloodshot.Error } {
-    params.float(bloodshot.FloatParam { name: "part", domain: .Look, initial: 0.0, min: 0.0, max: 5.0, help: "0 grand, 1 keyboard, 2 white key down, 3 black key down, 4 knob, 5 black key up" })?.to_u64()
+    params.float(bloodshot.FloatParam { name: "part", domain: .Look, initial: 0.0, min: 0.0, max: 4.0, help: "0 grand, 1 keyboard, 2 white key down, 3 black key down, 4 black key up" })?.to_u64()
 }
 priv fn bind(mut p: bloodshot.FilmParams) -> Result<u64, bloodshot.Error> { try { .Ok(settings(mut p)?) } catch { e => .Err(e) } }
 priv fn build(part: u64) -> Result<bloodshot.Scene<Bench>, bloodshot.Error> { try { .Ok(film(part)?) } catch { e => .Err(e) } }
