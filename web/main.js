@@ -235,6 +235,7 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  playKey: 234,
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
@@ -338,12 +339,12 @@ document.documentElement.lang = language.tag()
 const guide = document.getElementById('guide')
 // Keep the news line available at startup. Only build the search index when it is used.
 let guideReady
-function openGuide(page) {
+function openGuide(page, heading) {
   guideReady ??= loadGuide().catch(error => {
     guideReady = null
     throw error
   })
-  return settle(guideReady.then(open => open(page)))
+  return settle(guideReady.then(open => open(page, heading)))
 }
 
 async function loadGuide() {
@@ -1297,6 +1298,15 @@ const livePlay = createLivePlay({
     const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
     return { playing: songPlaying, beat, bpm }
   },
+  surface: {
+    element: surface,
+    at(event, row) {
+      if (!ui || appFailed) return null
+      const [x, y] = surfacePoint(event)
+      const [pitch, place, velocity, snap, modulation] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_surface_at(ui.handle, x, y, row ?? y, ...out), 5)
+      return pitch === undefined ? null : { pitch, place, velocity, snap: !!snap, modulation: !!modulation, x, y }
+    },
+  },
   taken: (device, data) => onStage() || controls.takes(device, data),
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
@@ -1502,6 +1512,7 @@ try {
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   const instrumentHeight = settings.get('instrumentHeight')
   if (Number.isFinite(instrumentHeight)) opened.exports.app_instrument_height(opened.handle, instrumentHeight)
+  opened.exports.app_panel_keys(opened.handle, settings.get('panelKeys') === false ? 0 : 1)
   const ruler = settings.get('ruler')
   if (ruler === 0 || ruler === 1 || ruler === 2) opened.exports.app_ruler_mode(opened.handle, ruler)
   const tours = settings.get('tours')
@@ -1583,6 +1594,19 @@ function selectPreview() {
   clipJobs.select(audio.preview, listening.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
+/** Tells the keys which track they play, and returns the revision of the song. */
+function aimKeys() {
+  const track = ui.exports.app_live_track(ui.handle)
+  // The notes on the track before end first, through its own effects.
+  livePlay.useSurface(ui.exports.app_surface_keys(ui.handle))
+  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
+  const now = ui.exports.app_revision(ui.handle)
+  // Their lanes can be long, so they are read only when they may have changed.
+  if (notesSeen !== `${track}:${now}`) changeNotes(track)
+  notesSeen = `${track}:${now}`
+  return now
+}
+
 function update() {
   if (restoring) return
   if (!songPlaying) controls.sync()
@@ -1590,13 +1614,7 @@ function update() {
   spectrum(ui)
   painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
-  const track = ui.exports.app_live_track(ui.handle)
-  // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
-  const now = ui.exports.app_revision(ui.handle)
-  // Their lanes can be long, so they are read only when they may have changed.
-  if (notesSeen !== `${track}:${now}`) changeNotes(track)
-  notesSeen = `${track}:${now}`
+  const now = aimKeys()
   if (now === revision) return
   problems.step('edit')
   revision = now
@@ -1928,6 +1946,9 @@ function perform(effect, argument) {
     case EFFECT.listenLevels: return levelCheck.start()
     case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.playKey:
+      aimKeys()
+      return livePlay.press(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.repeat: return livePlay.repeat(argument)
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.keyNames: return openKeyNames(ui, download)
@@ -1945,7 +1966,7 @@ function perform(effect, argument) {
     case EFFECT.fingers:
       settings.set(FINGERS_KEY, argument)
       return livePlay.setFingers(FINGER_MODES[argument])
-    case EFFECT.guide: return openGuide()
+    case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
@@ -2565,6 +2586,7 @@ function saveBeforeLeaving() {
   settings.set('explain', !!exports.app_explain(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
+  settings.set('panelKeys', !!exports.app_panel_keys(handle, 2))
   settings.set('ruler', exports.app_ruler_mode(handle, 3))
   settings.set('tours', exports.app_tours(handle, 32))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
