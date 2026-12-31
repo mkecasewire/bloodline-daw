@@ -63,7 +63,7 @@ target_link_libraries(sdk PUBLIC ${system_libraries})
 
 list(TRANSFORM system_sources PREPEND src/${SYSTEM}/)
 add_executable(BloodlineCompanion ${program_kind} src/companion.cpp src/server.cpp src/children.cpp src/plugin.cpp src/clap.cpp src/sound.cpp src/common.cpp
-  ${system_sources})
+  src/driver.cpp $<$<NOT:$<BOOL:${has_drivers}>>:src/no_driver.cpp> ${system_sources})
 target_link_libraries(BloodlineCompanion PRIVATE sdk)
 target_include_directories(BloodlineCompanion SYSTEM PRIVATE ${CLAP}/include)
 if(MSVC)

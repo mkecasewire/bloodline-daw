@@ -64,6 +64,9 @@ a file for download or of a function, there is no logo, and the guide and the co
 - `src/driver.h` says what the companion needs from a driver, without a name of one system. Windows implements it in `src/windows/`. Elsewhere the companion
   answers `hello` without `drivers`, and the page does not offer it.
 - Sample forms: 16, 24 and 32 bits and 32-bit float, all little-endian. 64-bit float and 32-bit forms with fewer bits too. Any other is refused by name.
+- `src/driver.cpp` has the process and the ring with the margin, for every system. A request without an answer for 5 seconds, or a started driver without
+  sound for as long, ends the process. A driver that asked for a restart is loaded anew by the next `driver start`; what it offers may be different then, so
+  a page does better to open it again.
 - One page at a time has the driver. When its connection ends, the driver is closed.
 
 ## Asking first

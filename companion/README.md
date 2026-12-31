@@ -6,7 +6,7 @@ in [docs/design/companion.md](../docs/design/companion.md).
 ## Build
 
 You need CMake 3.20 and a C++17 compiler. CMake downloads the parts of Steinberg's VST3 kit it needs, and the headers of
-[CLAP](https://github.com/free-audio/clap), each at a fixed version.
+[CLAP](https://github.com/free-audio/clap), each at a fixed version. For Windows it also downloads [cwASIO](https://github.com/s13n/cwASIO), which is written in C.
 
 ```sh
 cmake -S companion -B out/companion                      # on Windows, with Visual Studio; on a Mac, with the command line tools of Xcode
@@ -55,6 +55,9 @@ VST3 kit and how its programs are linked, so that `CMakeLists.txt` stays as it i
 `plugin.cpp` runs VST3 plugins, and `clap_system` of each system loads them. The one for macOS has never been built. `check.mjs` does the same with `test/windows.mjs`, `test/linux.mjs`
 and `test/mac.mjs`.
 
+`driver.h` is what the companion needs from a [driver for sound](../docs/design/sound-driver.md), and `driver.cpp` the process that holds one. Only Windows
+has drivers, in `src/windows/driver.cpp`. The other systems get `no_driver.cpp`.
+
 ## Try it
 
 Start `BloodlineCompanion.exe` (or `out/companion/BloodlineCompanion` on Linux, where `--log` prints the code for pairing too). Serve the repository's folder, for example with `python -m http.server 4173 --bind 127.0.0.1`,
@@ -71,6 +74,10 @@ side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run 
 `test/clap.mjs` tests CLAP plugins with some of its own, which it copies to where the companion looks and takes away again:
 `node companion/test/clap.mjs <path to BloodlineCompanion.exe> <path to RudeClap.clap>`. Under Wine it needs `openbox` and `xdotool` too.
 On Windows and on a Mac themselves it leaves out the window of the plugin.
+
+On Windows, `-DTEST_PLUGIN=ON` also builds `DriverTest.exe` and a made-up driver, `MadeUpDriver.dll`, which must stay beside it. Run `DriverTest.exe` as an
+administrator: it registers that driver with Windows, tries all sample forms and faults in 15 seconds and takes it out again. Under Wine, `wine DriverTest.exe` is enough.
+The made-up driver is for tests only and does not belong in a release.
 
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
 `node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. It gets a made-up
@@ -113,8 +120,8 @@ file `running` that shows a second start where the first is. Each start
 also puts `bloodline-companion.desktop` right in the folder `applications` beside it, and names it in `~/.config/mimeapps.list`, so that the address
 opens this program, with `bloodline-companion.png` as its icon if that lies beside the program. To take that back, delete the first and the lines with `bloodline-companion` in the second.
 Nothing else is written, and nothing is installed. The VST3 kit's licence is in [LICENSE-vst3sdk.txt](LICENSE-vst3sdk.txt), that of the headers of CLAP in
-[LICENSE-clap.txt](LICENSE-clap.txt). VST is a registered trademark of Steinberg
-Media Technologies GmbH.
+[LICENSE-clap.txt](LICENSE-clap.txt), and that of cwASIO in [LICENSE-cwasio.txt](LICENSE-cwasio.txt). VST is a registered trademark of Steinberg
+Media Technologies GmbH. ASIO is a trademark of Steinberg Media Technologies GmbH.
 
 On Linux the window is made with GTK 3 (LGPL 2.1 or later), which most desktops have already. It is not part of the program, which opens
 the one of the system (`libgtk-3.so.0`) when it starts, and only for its own window: `src/linux/window.cpp` says why.
