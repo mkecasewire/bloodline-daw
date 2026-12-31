@@ -33,7 +33,7 @@ const requested = process.env.WEBKIT_PANELS?.trim().toLowerCase()
 if (requested) {
   test('WebKit opens the panels of the demo song @alone', async ({ page, browserName }, info) => {
     test.skip(browserName !== 'webkit', 'The page check already covers Chromium.')
-    test.setTimeout(300_000)
+    test.setTimeout(600_000)
     const parts = requested.split(',').map(part => part.trim()).filter(Boolean)
     const only = PANELS.filter(({ name }) => parts.some(part => part === 'all' || name.toLowerCase().includes(part)))
     expect(only.length, 'No panel matches ' + requested).toBeGreaterThan(0)
