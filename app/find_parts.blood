@@ -379,7 +379,7 @@ priv fn draw_found(mut v: ui.View<Msg>, m: Model, c: session.Clip, w: f64) {
     for (i, _, from, to) in shown {
         let letter = x.found[i].letter
         block(mut v, from, 0.0, to - from, 16.0, if x.marks[i] == 0 { pale(letter) } else { track_colour(letter) })
-        if i > 0 { block(mut v, from, 0.0, 1.0, top + PARTS_WAVE_H, rgb(RED).with_alpha(if x.marks[i] == 0 { 0.35 } else { 1.0 })) }
+        if i > 0 { block(mut v, from, 0.0, 2.0, top + PARTS_WAVE_H, rgb(RED).with_alpha(if x.marks[i] == 0 { 0.35 } else { 1.0 })) }
     }
     let free = 0.0f64
     for (i, name, from, to) in shown {
