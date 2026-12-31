@@ -68,6 +68,9 @@ export function createLayerChains(engine, sound) {
     /** The tracks that play what comes out of the effects. */
     tracks: () => chains.flatMap((chain) => chain.layers.tracks()),
 
+    /** Whether effects may still make notes without another key, those of the played track too. */
+    waits: () => !!x.bl_hand_waits(handle) || chains.some((chain) => inHand(chain, () => x.bl_hand_waits(handle))),
+
     /** Plays what the effects make in the next `frames`. */
     turn(frames) {
       for (const chain of chains) for (const [pitch, velocity] of inHand(chain, () => engine.keys(frames))) give(chain, pitch, velocity)

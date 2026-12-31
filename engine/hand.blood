@@ -129,6 +129,17 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     count.to_u32()
 }
 
+/// Whether the effects of the chosen hand may still make notes without another key, as an echo does.
+pub fn Engine.hand_waits(e: Engine) -> bool { !e.hand.waiting.is_empty() || e.hand.chain.view_of().any({ x => x.is_busy() }) }
+
+/// `Engine.hand_waits` for a handle.
+@export("bl_hand_waits")
+pub fn bl_hand_waits(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.hand_waits()
+}
+
 /// `Engine.choose_hand` for a handle.
 @export("bl_hand")
 pub fn bl_hand(handle: u64, index: u32) -> bool {

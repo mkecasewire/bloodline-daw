@@ -613,7 +613,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
 - MIDI and DAWproject files write what a layer plays on its own track (`app/midi.blood`, `app/dawproject.blood`). Sheet music writes the
   source only and says so (`layers_not_written`).
 - A frozen layer plays live while there is something to play it with: `layers_at_hand` in `app` decides and `wake_for` has the plan do it.
-  One with a plugin keeps its frozen sound in the plan, because the companion plays the hand.
+  One with a plugin keeps its frozen sound in the plan. If the plugin is the instrument, the companion plays the hand. If it is an effect,
+  the plan has the built-in instrument beside the frozen sound, without any effects.
 - `prune_layers` in `finish` clears links to tracks that are gone. Circles are refused by `set_layer`, and a file with one does not load.
 - A follower without a cell in a row of the launcher gets one in the plan, with an id from `LAYER_CELL` on. `layer_cells` names them for a cell that is
   launched by itself. They are not in the project.
@@ -778,6 +779,7 @@ bl_repeat_key(h, key: u32, velocity: f64, on: bool) -> bool   holds such a key o
 bl_repeat_press(h, key: u32, pressure: f64) -> bool   how hard it is pressed, for its next hits
 bl_repeat_hits(h, frames: u32, mut out: [f64]) -> u32   what they do in the next frames, as rows of frame, key and velocity, 0 for an end; once before each `bl_render`
 bl_hand(h, index: u32) -> bool                   which of 16 sets of effects on notes `bl_note_effects`, `bl_note_key` and `bl_note_keys` work on; 0 is that of the played track
+bl_hand_waits(h) -> bool                         whether the effects of the chosen set may still make notes without another key, as an echo does
 bl_live_at(h, frame: u32, track: u32, key: u32, velocity: f64, on: bool) -> bool   `bl_live` from a frame of the next `bl_render` on, in order of time
 bl_outlet(h, number: u32, source: u32, place: u32, later: u32) -> bool   hands out the sound of a track, or of Main for 0, beside the mix: place 0 off, 1 before its level, 2 after it; `later` frames after it is heard
 bl_outlet_read(h, number: u32, mut left: [f32], mut right: [f32]) -> bool   what it gave in the last `bl_render`, of the same length; silence and false if it is off
@@ -964,7 +966,7 @@ A VST3 instrument plays through the companion instead, together with the plugins
   sends. A stand-in on a group, a return or Main would hide what is played, so all is mixed live until playback starts again, with
   the plugins there as below.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
-  processing ahead of playback.
+  processing ahead of playback. No stream ends while effects on notes may still make notes (`bl_hand_waits`).
 - While the song plays, the lanes of these plugins go along at the place in the song where each block is heard. The page sends
   changed ones, and what a hand writes, with `audio.streamLanes`, also for plugins on groups.
 - The wheels go along as moves of the settings `BEND`, `MODULATION` and `PRESSURE` (`web/played-stream.js`), in a straight line through each block.

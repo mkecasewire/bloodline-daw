@@ -11,6 +11,7 @@ const RATE = 48000
 const BLOCK = 128
 const LEVEL = 0.1
 const PITCH = 207
+const ECHO = 204
 const ID = '72C4DB717A4D459AB97E51745D84B39D'
 const load = (name) => readFile(new URL(`../dist/${name}.wasm`, import.meta.url))
 const [app, engine] = await Promise.all([load('app'), load('engine')])
@@ -79,7 +80,7 @@ function madeUp() {
 }
 
 /** The app with these tracks and a cell on the first one, the audio thread, and between them what web/main.js does. */
-async function studio(tracks) {
+async function studio(tracks, samples = []) {
   posted = []
   const x = instantiate(new WebAssembly.Module(app))
   const h = x.open_surface(1440, 900, 0)
@@ -87,6 +88,7 @@ async function studio(tracks) {
   const text = (bytes) => new TextDecoder().decode(bytes)
   const song = JSON.parse(text(read('app_save', Uint8Array)))
   song.notes = [{ id: 1, notes: [[0, 1, 60, 0.5, 0], [0, 1, 64, 0.75, 0], [0, 1, 48, 1, 0]].flat() }]
+  song.samples.push(...samples)
   Object.assign(song.project, { tracks, clips: [], rows: [{ id: 20, name: 'A' }], cells: [{ row: 20, track: 1, clip: cell }], next_id: 60 })
   assert.ok(lend(x, [new TextEncoder().encode(JSON.stringify(song))], (ptr, length) => x.app_load(h, ptr, length)))
   let now = 0n
@@ -95,8 +97,13 @@ async function studio(tracks) {
     lend(x, [new Uint32Array(32)], (ptr, length) => x.step_surface(h, now, kind, 0, 300 * 16, 150 * 16, ptr, length))
   }
   assert.equal(x.app_live_track(h), 1)
+  assert.ok(lend(x, [new TextEncoder().encode('Keyboard')], (ptr, length) => x.app_live_midi(h, ptr, length)))
 
   const p = new Player({ processorOptions: { wasm: engine } })
+  for (const { id, frames } of samples) {
+    assert.ok(p.engine.begin(id, 1, frames))
+    for (const { at, parts } of chunks([new Float32Array(frames)])) p.engine.write(id, at, parts)
+  }
   const send = (data) => p.port.onmessage({ data })
   const none = () => true
   // The track of each stream; the audio thread names the stream that has ended.
@@ -146,6 +153,7 @@ async function studio(tracks) {
   const layers = [words, ...chains.map((chain) => chain.layers)].flatMap(tracksOf)
   return {
     send, companion, chains, layers,
+    streams: () => p.played.size,
     key(pitch, velocity) {
       if (velocity) plugins.join(layers)
       if (!plugins.play(1, pitch, velocity, velocity > 0)) audio.live(1, pitch, velocity, velocity > 0)
@@ -238,6 +246,32 @@ test('effects on notes of a layer change its keys, and its own layers get what c
   s.key(61, 0)
   s.render(2)
   assert.deepEqual([one.held.size, two.held.size], [0, 0])
+})
+
+test('an echo on a layer with a plugin comes after a longer silence, and then its stream ends', async () => {
+  const echo = { id: 40, kind: ECHO, on: true, params: [0, 0, 1, 0.5], samples: [] }
+  const s = await studio([track(1, synth(11)), track(2, plugin(12), { of: 1, low: 0, high: 127, soft: 1, loud: 127, transpose: 0 }, [echo])])
+  const [{ pressed }] = s.companion.plugins.values()
+  s.key(60, 0.5)
+  s.render(20)
+  s.key(60, 0)
+  // Four beats at 120 BPM are two seconds.
+  s.render(700)
+  assert.deepEqual(pressed, [60])
+  assert.ok(s.render(60).peaks[1] > 0.01)
+  assert.deepEqual(pressed, [60, 60])
+  s.render(400)
+  assert.equal(s.streams(), 0)
+})
+
+test('a frozen layer of ours with a plugin effect sounds by hand beside its frozen sound', async () => {
+  const layer = { ...track(2, synth(12), { of: 1, low: 0, high: 127, soft: 1, loud: 127, transpose: 0 }, [plugin(13)]), frozen: { sample: 2, seconds: 1, bpm: 120 } }
+  const s = await studio([track(1, synth(11)), layer], [{ id: 2, name: 'Frozen', channels: 1, frames: RATE, rate: RATE, bpm: 0, peaks: btoa('\0'.repeat(2 * Math.ceil(RATE / 256))) }])
+  s.key(60, 0.5)
+  assert.ok(s.render(20).peaks[1] > 0.02)
+  s.key(60, 0)
+  s.render(1200)
+  assert.ok(s.render(20).peaks[1] < 0.001)
 })
 
 test('the keys of a held note end where they began', () => {

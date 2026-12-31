@@ -473,8 +473,9 @@ class Player extends AudioWorkletProcessor {
       this.turn(left.length)
       if (this.played.size) {
         const at = this.engine.x.bl_playing(this.engine.handle) ? Math.round(this.made() * sampleRate) : undefined
+        const waits = this.chains.waits()
         for (const [track, { stream }] of this.played) {
-          const on = stream.pull(left, right, at)
+          const on = stream.pull(left, right, at, waits)
           this.engine.played(track, left, right)
           if (!on) this.endPlayed(track)
         }
