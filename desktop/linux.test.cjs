@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { dataFolder, systemEnv, watchShutdown, reveal, missing } = require('./linux.cjs')
+const { startOnX11, dataFolder, systemEnv, watchShutdown, reveal, missing } = require('./linux.cjs')
 
 test('only an absolute XDG_DATA_HOME can move the song folder', () => {
   for (const base of [undefined, '', 'relative']) {
@@ -41,4 +41,29 @@ test('a file manager without ShowItems opens the song folder', async () => {
 test('a system without sound, MIDI or graphics gets one notice', () => {
   const app = { getGPUFeatureStatus: () => ({ gpu_compositing: 'disabled_software' }) }
   assert.match(missing(app, {}, () => false), /PulseAudio.*MIDI.*graphics\.$/)
+})
+
+test('the desktop knows the files of other programs by their ending, so a double click offers Bloodline', () => {
+  // Ubuntu has a name for sound and MIDI. It takes these four for a plain archive or text.
+  const { fileAssociations } = require('./builder.linux.json').linux
+  const kinds = Object.fromEntries(fileAssociations.map(({ ext, mimeType }) => [ext, mimeType]))
+  assert.equal(kinds.als, 'application/x-ableton-live-set')
+  assert.equal(kinds.rpp, 'application/x-reaper-project')
+  assert.equal(kinds.dawproject, 'application/x-dawproject')
+  assert.equal(kinds.flp, 'application/x-fl-studio-project')
+})
+
+test('on Wayland the program starts itself once more, with X11 chosen before Electron begins', () => {
+  const started = []
+  const start = (env, ...words) => startOnX11(env, ['/opt/Bloodline/bloodline', ...words], (...how) => started.push(how))
+  const wayland = { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }
+  assert.equal(start(wayland, '/songs/my song.bloodline'), true)
+  assert.deepEqual(started[0].slice(0, 2), [process.execPath, ['--ozone-platform=x11', '/songs/my song.bloodline']])
+  assert.equal(start(wayland, ...started[0][1]), false, 'only once')
+  assert.equal(start({ XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' }), false)
+  assert.equal(start({ WAYLAND_DISPLAY: 'wayland-0' }), false, 'a desktop without X11')
+  assert.equal(started.length, 1)
+  start({ ...wayland, APPIMAGE: '/apps/Bloodline.AppImage', APPDIR: '/tmp/.mount', LD_LIBRARY_PATH: '/tmp/.mount/usr/lib' })
+  assert.equal(started[1][0], '/apps/Bloodline.AppImage')
+  assert.equal(started[1][2].env.LD_LIBRARY_PATH, undefined)
 })
