@@ -360,3 +360,30 @@ pub fn read_tracker(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Checks what the Renoise reader returns: numbers that can be used, and parts that name what exists. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_renoise")
+pub fn read_renoise(data: [u8]) -> u32 {
+    let s = renoise.read(data) catch { dawproject.Refused { .. } => return 2 }
+    let p: view dawproject.Project = s.project
+    if !time(p.bpm) || p.bpm == 0.0 || p.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if p.tracks.len() != s.parts.len() { return BAD_OUTPUT + 1 }
+    for t in p.tracks {
+        if !time(t.gain) || !(t.pan.abs() <= 1.0) || t.parent is .Some(k) && k >= p.tracks.len() { return BAD_OUTPUT + 1 }
+        for c in t.note_clips {
+            if !time(c.start) || !time(c.dur) { return BAD_OUTPUT + 2 }
+            for n in c.notes { if !time(n.time) || !time(n.duration) || n.duration == 0.0 || n.key > 127 || !(n.vel > 0.0 && n.vel <= 1.0) { return BAD_OUTPUT + 2 } }
+        }
+    }
+    // A song may name an instrument that it does not have; the import leaves its notes without a sound.
+    for x in s.parts {
+        if x.source >= s.parts.len() || x.volume.any({ y => !time(y.0) || !time(y.1) }) || x.pan.any({ y => !time(y.0) || !(y.1.abs() <= 1.0) }) { return BAD_OUTPUT + 3 }
+    }
+    for zones in s.instruments {
+        for z in zones {
+            if z.file >= s.files.len() || z.low > z.high || z.soft > z.loud || z.high > 127 || z.loud > 127 || !time(z.root) { return BAD_OUTPUT + 4 }
+            if z.loop_part is .Some((from, to)) && from >= to { return BAD_OUTPUT + 4 }
+        }
+    }
+    0
+}

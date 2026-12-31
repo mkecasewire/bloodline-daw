@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<RenoiseSong doc_version="1">
+  <GlobalSongData><BeatsPerMin>120</BeatsPerMin><LinesPerBeat>4</LinesPerBeat><TicksPerLine>12</TicksPerLine><SongName>Made up</SongName></GlobalSongData>
+  <Tracks>
+    <SequencerTrack><Name>Hits</Name><Color>255,0,16</Color><GroupNestingLevel>1</GroupNestingLevel><FilterDevices><Devices>
+      <TrackMixerDevice><Volume><Value>0.8</Value></Volume><Panning><Value>0.25</Value></Panning></TrackMixerDevice><DelayDevice/>
+    </Devices></FilterDevices></SequencerTrack>
+    <SequencerGroupTrack><Name>Group</Name></SequencerGroupTrack>
+    <SequencerMasterTrack><Name>Master</Name></SequencerMasterTrack>
+  </Tracks>
+  <Instruments>
+    <Instrument><SampleGenerator><Samples>
+      <Sample><LoopMode>PingPong</LoopMode><LoopRelease>true</LoopRelease><LoopStart>16</LoopStart><LoopEnd>400</LoopEnd><Mapping><BaseNote>48</BaseNote><NoteEnd>47</NoteEnd></Mapping></Sample>
+      <Sample><LoopMode>Forward</LoopMode><LoopStart>0</LoopStart><LoopEnd>64</LoopEnd><Mapping><NoteStart>48</NoteStart><VelocityStart>10</VelocityStart><VelocityEnd>127</VelocityEnd></Mapping></Sample>
+    </Samples></SampleGenerator></Instrument>
+    <Instrument><SampleGenerator><Samples><Sample><LoopMode>Off</LoopMode></Sample></Samples></SampleGenerator></Instrument>
+  </Instruments>
+  <PatternPool><Patterns><Pattern><NumberOfLines>16</NumberOfLines><Tracks>
+    <PatternTrack><Lines>
+      <Line index="0"><NoteColumns><NoteColumn><Note>C-4</Note><Instrument>00</Instrument><Volume>40</Volume><Delay>80</Delay></NoteColumn><NoteColumn><Note>E-5</Note><Instrument>01</Instrument></NoteColumn></NoteColumns></Line>
+      <Line index="4"><NoteColumns><NoteColumn><Note>OFF</Note></NoteColumn></NoteColumns><EffectColumns><EffectColumn><Number>ZT</Number><Amount>90</Amount></EffectColumn></EffectColumns></Line>
+      <Line index="6"><NoteColumns><NoteColumn><Note>G#3</Note><Instrument>00</Instrument><EffectNumber>0R</EffectNumber><EffectAmount>03</EffectAmount></NoteColumn></NoteColumns></Line>
+      <Line index="9"><NoteColumns><NoteColumn><Note>A-4</Note><EffectNumber>0S</EffectNumber><EffectAmount>20</EffectAmount></NoteColumn></NoteColumns><EffectColumns><EffectColumn><Number>ZL</Number><Amount>08</Amount></EffectColumn></EffectColumns></Line>
+    </Lines><Automations><Envelopes><Envelope><DeviceIndex>0</DeviceIndex><ParameterIndex>2</ParameterIndex><Envelope><Points><Point>0,0.5</Point><Point>2048,0.9</Point></Points></Envelope></Envelope></Envelopes></Automations></PatternTrack>
+    <PatternGroupTrack/><PatternMasterTrack/>
+  </Tracks></Pattern></Patterns></PatternPool>
+  <PatternSequence><SequenceEntries><SequenceEntry><Pattern>0</Pattern></SequenceEntry><SequenceEntry><Pattern>0</Pattern></SequenceEntry></SequenceEntries></PatternSequence>
+</RenoiseSong>

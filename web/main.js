@@ -3591,12 +3591,15 @@ async function buildDawproject(pending) {
   const { exports, handle } = ui
   const { blob, entries, paths, abort } = pending
   const ids = new Uint32Array(paths.length)
+  const rates = new Float64Array(paths.length)
   const samples = new Map()
   try {
+    const renoise = isRenoise(blob) && (await import('./renoise.js'))
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
       const name = entries.get(path).path.split('/').at(-1)
       const file = new File([bytes], name, { type: /\.flac$/i.test(name) ? 'audio/flac' : 'audio/wav' })
+      if (renoise) rates[index] = renoise.renoiseRate(bytes)
       ids[index] = await strays.add(samples, path, await audio.decode(file))
     }, {
       signal: abort.signal,
@@ -3606,6 +3609,7 @@ async function buildDawproject(pending) {
     })
     if (pending !== dawprojectSet || abort.signal.aborted) return
     status('')
+    if (renoise) lend(exports, [rates], (p, n) => exports.app_renoise_rates(handle, p, n))
     const ok = await buildSong(samples, () => lend(exports, [new Uint8Array(ids.buffer)], (p, n) => exports.app_dawproject_build(handle, p, n >> 2)))
     if (!ok) inform('The project did not fit.')
     dawprojectSet = null

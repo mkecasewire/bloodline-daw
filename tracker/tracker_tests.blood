@@ -242,6 +242,32 @@ test "an XM file gives an instrument of two samples with an envelope" {
     assert two[0..6] == [0.125, 0.25, 0.375, 0.375, 0.25, 0.25]
 }
 
+// Bytes of the first pattern of `xm_file` replaced by other cells.
+priv fn xm_with_cells(cells: [u64]) -> Vec<u8> {
+    let whole = xm_file()
+    let out = whole[0..345].to_vec()
+    put(mut out, 343, 2, cells.len())
+    for x in cells { put(mut out, out.len(), 1, x) }
+    for b in whole[360..] { out.push(b) }
+    out
+}
+
+test "a slide in the effect and one in the volume column of a row leave the volume moves in order" {
+    // Down by 4 and up by 1 in each of the five ticks after the first, from 64.
+    let m = read(xm_with_cells([0x9F, 49, 1, 0x40, 10, 0x04, 0x80, 0x86, 0x71, 10, 0x80]))?
+    let levels = m.lines[0].levels.clone()
+    for k in 1..levels.len() { assert levels[k].beat >= levels[k - 1].beat }
+    let reached = levels.any({ x => std.f64.abs(x.value - 49.0 / 64.0) < 0.0001 })
+    assert reached
+}
+
+test "a note that fades as soon as it begins, under another, is long enough for a song" {
+    // Two channels play the same instrument, and the first lets its key go in the first tick: K00.
+    let m = read(xm_with_cells([0x9B, 49, 1, 20, 0, 0x83, 53, 1]))?
+    assert m.lines[0].notes.len() == 2
+    for n in m.lines[0].notes { assert n.length >= 1.0 / 960.0 }
+}
+
 priv fn it_file(form: u64) -> Vec<u8> {
     let out: Vec<u8> = []
     put_word(mut out, 0, "IMPMfirst")

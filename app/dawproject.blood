@@ -15,6 +15,8 @@ pub struct DawprojectImport {
     pub found: Vec<bool>
     pub parts: Vec<renoise.Part> = []
     pub instruments: Vec<Vec<renoise.Zone>> = []
+    /// Frames per second of each recording as it was in a Renoise file; 0 or none if not known.
+    pub rates: Vec<f64> = []
     pub page: u64 = 0
     pub importing: bool = false
 }
@@ -102,7 +104,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
 pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import a project"); return false }
-    if name.ends_with(".xrns") { return m.open_renoise(name, data) }
+    if name.lower().ends_with(".xrns") { return m.open_renoise(name, data) }
     let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
         m.notice = "Cannot import $name. $reason."
         return false

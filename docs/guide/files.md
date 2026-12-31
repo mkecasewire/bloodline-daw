@@ -328,7 +328,7 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser.
+WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
-on note lines come across, but slides, plugin sounds, effects and sample loops do not.
+on note lines come across, but slides, plugin sounds and effects do not.

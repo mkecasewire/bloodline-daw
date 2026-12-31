@@ -20,6 +20,21 @@ pub fn Model.open_renoise(mut m: Model, name: str, data: [u8]) -> bool {
     true
 }
 
+/// Takes the frames per second that the recordings have in the file, before they were made to fit the sound output.
+/// The places of loops count in these. One for each path; false without a preview of as many.
+pub fn Model.renoise_rates(mut m: Model, rates: [f64]) -> bool {
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return false }
+    let ok = rates.len() == x.files.len()
+    if ok { x.rates = rates.to_vec() }
+    m.dawproject = .Some(x)
+    ok
+}
+
+// The rate of a recording in the file, or what it has now if that is not known.
+priv fn renoise_rate(x: DawprojectImport, file: u64, now: f64) -> f64 {
+    if file < x.rates.len() && x.rates[file] >= 1.0 && x.rates[file] <= 10_000_000.0 { x.rates[file] } else { now }
+}
+
 /// Adds the sample player and mixer envelopes for one expanded pattern track.
 pub fn place_renoise(mut m: Model, x: DawprojectImport, i: u64, track: u32, ids: [u32]) {
     if i >= x.parts.len() { return }
@@ -43,6 +58,16 @@ pub fn place_renoise(mut m: Model, x: DawprojectImport, i: u64, track: u32, ids:
         let _ = m.song.set_device_sample(device, 0, id)
         let _ = m.song.set_device_param(device, catalog.SAMPLER_ROOT, zones[0].root)
         let _ = m.song.set_device_param(device, catalog.SAMPLER_START, start)
+        if zones[0].loop_part is .Some((from, to)) && m.song.sample(id) is .Some(sample) {
+            let long = sample.frames.to_f64() / sample.rate * renoise_rate(x, zones[0].file, sample.rate)
+            let (again, end) = (from.to_f64() / long, std.f64.min(to.to_f64() / long, 1.0))
+            // A note that begins behind the loop never comes to it.
+            if again < end && start < end {
+                for (index, value) in [(catalog.SAMPLER_LOOP, 1.0f64), (catalog.SAMPLER_LOOP_START, again), (catalog.SAMPLER_END, end), (catalog.SAMPLER_CROSSFADE, 0.0)] {
+                    let _ = m.song.set_device_param(device, index, value)
+                }
+            }
+        }
         return
     }
     let samples: Vec<u32> = []
@@ -52,10 +77,27 @@ pub fn place_renoise(mut m: Model, x: DawprojectImport, i: u64, track: u32, ids:
         let .Some(sample) = m.song.sample(id) else { continue }
         let at = samples.find_index({ k => k == id }) ?? samples.len()
         if at == samples.len() { samples.push(id) }
-        multisample.push_zone(mut words, multisample.Zone {
-            recording: at, root: z.root, key_low: z.low, key_high: z.high
-            velocity_low: z.soft, velocity_high: z.loud, start: (sample.frames.to_f64() * start).to_u64()
-        }, sample.rate, .None)
+        let rate = renoise_rate(x, z.file, sample.rate)
+        let long = sample.frames.to_f64() / sample.rate * rate
+        let first = (long * start).to_u64()
+        let zone = multisample.Zone {
+            recording: at, root: z.root, key_low: z.low, key_high: z.high, velocity_low: z.soft, velocity_high: z.loud, start: first
+        }
+        if z.loop_part is .Some((from, to)) && first < to && from.to_f64() < long {
+            zone.loop_kind = .Always
+            zone.loop_start = .Some(from)
+            zone.loop_end = .Some(to)
+            zone.loop_fade = 0.0
+        }
+        multisample.push_zone(mut words, zone, rate, .None)
     }
     if !samples.is_empty() { let _ = m.song.set_sampled(track, words, samples) }
+}
+
+/// Takes the frames per second of each recording in a Renoise file: one for each path of the preview, 0 if not known.
+@export("app_renoise_rates")
+pub fn app_renoise_rates(handle: u64, rates: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.renoise_rates(rates)
 }
