@@ -198,7 +198,7 @@ Keep the page open and press [Save a copy](app) first. The file in your download
 ## My song is quieter than other songs
 
 Finished songs are made louder at the end. Open [Finish for release…](app), choose **Streaming** or **Loud**, press **Start** and compare
-**Hear before** with **Hear after**. **Save WAV** makes the louder file, and your song stays as it was.
+**Hear before** with **Hear after**. **Save WAV** makes the louder file, or an MP3 if you choose that **Format**, and your song stays as it was.
 
 If the export says that it turned the song down, a few loud hits use up the room. Turn those down, or put a **Limiter** on **Main**.
 

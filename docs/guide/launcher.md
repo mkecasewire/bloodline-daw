@@ -155,8 +155,12 @@ With the keyboard, **Shift+Down** launches the row below and **Shift+Up** the on
 set. **Page Down** and **Page Up** move through the rows without launching. A cell or a row that plays cannot be cleared or deleted
 by a wrong key: stop it first. **Move the start marker to the beginning** leaves cells that play alone while the launcher is open.
 
-Moving the playhead or stopping returns every track to the song. An export contains the song
-without the launcher.
+**Space** stops the music and remembers it. The cells that ran show **Next** and wait. Press **Space** again and they start together
+from their beginning, at the start marker. Tracks that you had stopped stay silent, and a row that had brought its tempo brings it
+again. To leave a cell out, click its **Next**. **Stop grid** ends the waiting, and so does launching something else. A cell that
+plays only while you hold it does not wait.
+
+Moving the playhead returns every track to the song. An export contains the song without the launcher.
 
 ## Listen before the audience does
 
@@ -305,11 +309,12 @@ An export contains the crossfader. A frozen track is still faded by it.
 
 ## Capture a performance
 
-**Capture** turns what you launch into ordinary clips in the song.
+**Capture** turns what you launch and what you play into ordinary clips in the song.
 
-1. Turn off the loop, and press **All back** if a track still plays a cell.
-2. Click **Capture** at the top left of the grid, then **Go** or **Play**. Launch, stop and bring
-   back tracks as you like.
+1. Click **Capture** at the top left of the grid, then **Go** or **Play**. You can also click it while cells play already: they are
+   written from that place on. If the loop of the song is on, it is turned off, so that the performance goes straight on.
+2. Launch, stop and bring back tracks as you like. To play along, [arm](recording.md) an instrument track first: the notes you
+   play on it are written too.
 3. Click **Capture** or **Stop** to end. The capture also ends if you move the playhead, change
    the tempo, turn on the loop or remove a cell that is playing.
 
@@ -319,8 +324,12 @@ is not saved with the project.
 
 Moves of the crossfader go into its automation lane, without turning on **Write**.
 
-What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
-song, on the same beats. The bottom line says so when you start.
+What cells and rows did by themselves is written down too. The tempo that a row brought becomes a change of the song's tempo, and
+after it the song has its own tempo again. If something in the song cannot follow such a tempo, the clips come at that of the song, on
+the same beats, and the bottom line says so.
+
+Notes that you played over a cell of notes join its clips, and end where those end. Elsewhere on the track they get a clip of their
+own. The wheels are not written: record them into a cell or into the song.
 
 Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is

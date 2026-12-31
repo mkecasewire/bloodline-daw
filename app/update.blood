@@ -45,7 +45,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -290,6 +290,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
+        .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }
+        .RunOn { msg: asked } => if m.drag.is_none() { m.on_run_on(asked) }
         .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Changes { msg: asked } => m.on_changes(asked)
@@ -374,6 +376,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_find_parts()
     check_idea(mut m)
     m.check_capture()
+    m.check_waiting()
     check_builtin(mut m)
     m.check_watch()
     m.check_mix_view()
@@ -448,7 +451,7 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.ask(SEEK, 0.0)
             }
         }
-        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.loops()) }
         .LoopSelection => loop_selection(mut m)
         .NewThrow => {
             let done = m.song.new_throw()
@@ -534,7 +537,8 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Motion { of, x, y }
         }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
-        .UseTempo { bpm } => m.use_tempo(bpm)
+        .UseTempo { bpm } => if m.fitted_to_video() { m.menu = .UseTempo { bpm } } else { m.use_tempo(bpm) }
+        .UseTempoNow { bpm } => { m.menu = .None; m.use_tempo(bpm) }
         .Follow { clip } => m.toggle_follow(clip)
         .StretchMode { mode } => choose_stretch(mut m, mode)
         .ChooseTake { clip, take } => { let all = m.whole(clip); let _ = m.song.choose_take_together(all, take) }
@@ -952,7 +956,7 @@ priv fn loop_selection(mut m: Model) {
         return
     }
     if m.picked.is_empty() {
-        m.song.set_loop_on(!m.song.project().loop_on)
+        m.song.set_loop_on(!m.song.loops())
         return
     }
     let from = std.f64.INFINITY

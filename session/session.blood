@@ -267,6 +267,9 @@ pub struct Session {
     priv rev: u64
     priv material: u64 = 1
     priv take: Option<Take> = .None
+    // Whether another machine leads, and whether somebody chose the loop since; see `set_led`. Neither saved nor undone.
+    priv led: bool = false
+    priv loop_woken: bool = false
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
     // What stays of each recording in a copy that is given away; see `give_away.blood`.
@@ -353,6 +356,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.at_hand = []
     s.held.clear()
     s.quieter = 1.0
+    s.loop_woken = false
     s.wrote = 0
     s.notepad = ""
     sweep(mut s)
@@ -1360,9 +1364,11 @@ pub fn Session.undo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
     let held = s.pressed()
     apply_step_undo(mut s.p, mut u)
     s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.redos.push(move u)
     sweep_stretches(mut s)
     true
@@ -1376,9 +1382,11 @@ pub fn Session.redo(mut s: Session) -> bool {
     s.wrote = 0
     s.rev += 1
     if u.material { new_material(mut s) }
+    let looped = s.p.loop_on
     let held = s.pressed()
     apply_step_redo(mut s.p, mut u)
     s.keep_pressed(held)
+    if s.p.loop_on != looped { wake_loop(mut s) }
     s.history_weight += u.weight
     s.undos.push(move u)
     sweep_stretches(mut s)
@@ -1431,6 +1439,7 @@ pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
     let before = s.p.clone()
     s.p.loop_start = start
     s.p.loop_end = end
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1439,6 +1448,7 @@ pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
     if s.take.is_some() { return false }
     let before = s.p.clone()
     s.p.loop_on = on
+    wake_loop(mut s)
     finish(mut s, move before)
 }
 
@@ -1460,6 +1470,12 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
+    let need = s.plan_as_saved(posted, mut out)
+    if s.loop_rests() && out.len() >= need { out[4] = 0.0 }
+    need
+}
+
+priv fn Session.plan_as_saved(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
     if s.held.is_empty() && s.tried.is_empty() && s.adding.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.at_hand.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.curves, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, s.at_hand, mut out) }
     let (added, known) = with_added(s, turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))))

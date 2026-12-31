@@ -1,0 +1,101 @@
+/// Cells that ran when the song stopped wait, and start together with it from their beginning.
+namespace app;
+
+/// What a track plays again: a cell, or -1 for silence, as in `Playing`.
+@derive(Copy)
+pub struct Waiting { pub track: u32, pub source: f64 }
+
+/// Whether cells wait for the song to start.
+pub fn Model.cells_wait(m: Model) -> bool { !m.clock.playing && !m.launch.waiting.is_empty() }
+
+/// What a track waits for, as the grid and the pads show a launch.
+fn Model.waiting_on(m: Model, track: u32) -> Playing {
+    let none = Playing { track: track.to_f64(), now: 0.0, progress: 0.0, seq: 0.0, next: 0.0, beat: 0.0 }
+    for w in m.launch.waiting { if w.track == track { return Playing { seq: 1.0, next: w.source, ..none } } }
+    none
+}
+
+/// The song stops: remembers what plays, unless there is no cell among it. One that only plays while it is held is over.
+pub fn Model.keep_cells(mut m: Model) {
+    let held: Vec<u32> = []
+    for g in m.launch.gates { held.append_move(m.following_layers(g.1)) }
+    m.launch.gates.clear()
+    m.launch.waiting = [Waiting { track: p.track.to_u32(), source: p.now } for p in m.launch.playing if p.now != 0.0 && !held.contains(p.track.to_u32())]
+    m.check_waiting()
+    if !m.launch.waiting.is_empty() { m.launch.lead = m.row_to_lead() }
+    m.launch.turns.clear()
+}
+
+/// The song starts, with the cells or without them.
+pub fn Model.forget_cells(mut m: Model) { m.launch.waiting.clear() }
+
+/// Drops cells and tracks that are gone. Silence alone does not wait.
+pub fn Model.check_waiting(mut m: Model) {
+    if m.launch.waiting.is_empty() { return }
+    m.launch.waiting = [w for w in m.launch.waiting if m.song.track(w.track).is_some() && m.can_wait(w.source)]
+    if !m.launch.waiting.view_of().any({ w => w.source > 0.0 }) { m.launch.waiting.clear() }
+}
+
+// The cells that layers borrow are not in the project.
+priv fn Model.can_wait(m: Model, source: f64) -> bool { source < 0.0 || source >= session.LAYER_CELL.to_f64() || m.song.cell_of(source.to_u32()).is_some() }
+
+// Whether any or all of the cells of a row wait.
+priv fn Model.row_waits(m: Model, row: u32, all: bool) -> bool {
+    let own = [m.launch.waiting.view_of().any({ w => c.clip is .Some(x) && w.source == x.id.to_f64() }) for c in m.song.project().cells if c.row == row && c.clip.is_some()]
+    if all { !own.is_empty() && own.all({ x => x }) } else { own.any({ x => x }) }
+}
+
+// The row that has to start as a whole, because it brings the tempo or another row follows it; 0 for none.
+priv fn Model.row_to_lead(m: Model) -> u32 {
+    let p = m.song.project()
+    let lead: u32 = 0
+    if p.rows.find({ r => r.id == m.launch.lead }) is .Some(r) && r.then.is_some() {
+        lead = if m.row_waits(r.id, false) { r.id } else if p.rows.find({ r => m.row_waits(r.id, true) }) is .Some(x) { x.id } else { 0 }
+    }
+    if m.launch.tempo == 0.0 { return lead }
+    let paced = [r.id for r in p.rows if r.tempo == m.launch.tempo]
+    if paced.contains(lead) || paced.is_empty() { return lead }
+    for id in paced { if m.row_waits(id, false) { return id } }
+    paced[0]
+}
+
+/// Something is launched or stopped while cells wait. True if that was only about those.
+fn Model.end_wait(mut m: Model, action: f64, id: f64) -> bool {
+    m.stale = true
+    if action == GO || action == GO_ROW { m.forget_cells(); return false }
+    if action == STOP_ALL || action == BACK_ALL { m.forget_cells(); return true }
+    if m.waiting_on(id.to_u32()).seq == 0.0 { return false }
+    m.launch.waiting.retain { w => w.track.to_f64() != id }
+    m.check_waiting()
+    true
+}
+
+/// Starts the song at a second, with the cells that wait. The host hands these launches to the engine at once, so that all begin on
+/// one frame. They wait on if the engine cannot start any.
+pub fn Model.play_again(mut m: Model, at: f64) {
+    if !m.cells_wait() { play(mut m, at); return }
+    if m.launch.asked > 0 { return }
+    m.loading.waits = .None
+    m.stop_step_notes()
+    if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
+    m.follow_paused = false
+    m.notice = ""
+    let waiting = m.launch.waiting.clone()
+    let lead = m.launch.lead
+    if lead != 0 { m.push_launch(GO_ROW, lead.to_f64(), 0.0, 0.0, at) }
+    // Only a cell can start a song, so the silent tracks come after.
+    for w in waiting { if w.source > 0.0 { m.push_launch(GO, w.source, 0.0, 0.0, at) } }
+    for w in waiting { if w.source < 0.0 { m.push_launch(STOP_TRACK, w.track.to_f64(), 0.0, 0.0, at) } }
+    // The row brings only what ran.
+    let rest = [c.track for c in m.song.project().cells if lead != 0 && c.row == lead && !waiting.view_of().any({ w => w.track == c.track })]
+    for track in rest { m.push_launch(BACK, track.to_f64(), 0.0, 0.0, at) }
+}
+
+/// What the status bar says while cells wait.
+pub fn Model.wait_hint(m: Model) -> Option<str> {
+    if !m.cells_wait() { return .None }
+    let count = [w for w in m.launch.waiting if w.source > 0.0 && w.source < session.LAYER_CELL.to_f64()].len()
+    let (cells, them) = if count == 1 { ("1 cell waits", "it") } else { ("$count cells wait", "them together") }
+    .Some("$cells. ${m.key_or("Space", "Play")} starts $them from the beginning. Stop grid ends the waiting.")
+}

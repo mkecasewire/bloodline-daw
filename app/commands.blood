@@ -42,9 +42,17 @@ pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, Fi
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
 
+// What the search can find, with its texts in small letters: `name`, `whole` with the side and a space before each, and `also`
+// for other words.
+priv struct Findable { found: Found, name: str, whole: str, also: str }
+
 /// The state of the search. What was used stays while the window is open, the last first.
 pub struct Finder {
     pub field: ui.TextField = ui.TextField {}
+    // Made when the search opens, and again only if the song has changed since.
+    all: Vec<Findable> = []
+    made_at: u64 = 0
+    made_files: u64 = 0
     pub found: Vec<Found> = []
     pub at: u64 = 0
     pub top: u64 = 0
@@ -375,6 +383,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Scroll to earlier in the song", keys: "Page Up", msg: .View { action: .Previous }, lanes: true },
         Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
         Command { name: "Name this part", keys: "Shift+M", msg: .Part { msg: .Add }, lanes: true },
+        Command { name: "Name a part at the nearest sentence", msg: .Part { msg: .AddSentence }, lanes: true, words: "chapter podcast" },
         Command { name: "Loop this part", msg: .Part { msg: .Loop { beat: .None } }, lanes: true },
         Command { name: "Order of the parts…", msg: .PartOrder { msg: .Open }, lanes: true },
         Command { name: "Fit to a length…", msg: .FitLength { msg: .Open }, lanes: true },
@@ -654,6 +663,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Even out the track…", msg: .Ride { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
         Command { name: "Support the track with a sound…", msg: .Support { msg: .Open { track: id } }, needs: .Plain, lanes: true, track: true },
+        Command { name: "Let the track run on when time is removed", msg: .RunOn { msg: .Mark { track: id } }, needs: .Track, track: true, words: "runs music podcast" },
         Command { name: "Edit tracks together", msg: .Together { msg: .Turn { track: id } }, needs: .Track, track: true },
         Command { name: "Find hits on this track", msg: .Together { msg: .Hits { track: id } }, needs: .Plain, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
@@ -793,7 +803,8 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
         }
         .Typed { change } => if m.menu is .Find {
             let _ = m.find.field.apply_change(change)
-            m.look_up()
+            if m.find.made_at != m.song.revision() || m.find.made_files != m.complete_files() { m.gather_findable() }
+            m.rank_findable()
         }
         .Step { by } => if m.menu is .Find && !m.find.found.is_empty() {
             m.find.at = std.num.clamp(m.find.at.to_i64() + by, 0, m.find.found.len().to_i64() - 1).to_u64()
@@ -929,40 +940,69 @@ pub fn Model.show_track(mut m: Model, id: u32) {
     m.track = held
 }
 
-/// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
-/// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, the rest, and effects
-/// and instruments that people also call so, each in the order of the table and the project. Sounds stand below these, and other
-/// questions of the guide come last.
+/// Collects what there is to find now and lists what fits the typed words.
 pub fn Model.look_up(mut m: Model) {
+    m.gather_findable()
+    m.rank_findable()
+}
+
+priv fn Model.complete_files(m: Model) -> u64 {
+    let count: u64 = 0
+    for s in m.song.samples() { if s.complete() { count += 1 } }
+    count
+}
+
+priv fn Model.gather_findable(mut m: Model) {
+    let all: Vec<Findable> = []
+    for found in move findable(m) {
+        let name = std.text.lower(found.name)
+        let whole = " $name ${std.text.lower(found.side)}"
+        let also = " ${found.words}"
+        all.push(Findable { found: move found, name, whole, also })
+    }
+    m.find.all = move all
+    m.find.made_at = m.song.revision()
+    m.find.made_files = m.complete_files()
+}
+
+// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
+// those that begin with it, questions of the guide that name the fault, those where every typed word begins one, the rest, and effects
+// and instruments that people also call so, each in the order of the table and the project. Sounds stand below these, and other
+// questions of the guide come last.
+priv fn Model.rank_findable(mut m: Model) {
     let raw = m.find.field.value.trim()
     let text = std.text.lower(raw)
     let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
-    let ranked: Vec<(u64, Found)> = []
+    let starts = [" $w" for w in words]
+    // Places in `all`, and after those the questions.
+    let ranked: Vec<(u64, u64)> = []
     let jump_hit: Option<Found> = if parse_jump_query(raw, m.bpm(), m.bars()) is .Some(beat) {
         .Some(Found { target: .Jump { text: raw.clone() }, name: jump_summary(beat, m.bpm(), m.bars()), side: "Jump", why: "" })
     } else { .None }
-    for f in move findable(m) {
-        let name = std.text.lower(f.name)
-        let whole = "$name ${std.text.lower(f.side)}"
-        let named = words.all({ w => whole.contains(w) })
-        let also = " ${f.words}"
-        if !named && !words.all({ w => whole.contains(w) || also.contains(" $w") }) { continue }
-        let rank = if name == text { 0 }
-            else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
-            else if whole.starts_with(text) { USED_KEPT + 1 }
-            else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 3 }
+    let whole_text = " $text"
+    let count = m.find.all.len()
+    for i in 0..count {
+        let f: view Findable = m.find.all[i]
+        let named = words.all({ w => f.whole.contains(w) })
+        if !named && !starts.view_of().all({ w => f.whole.contains(w[1..w.len()]) || f.also.contains(w) }) { continue }
+        let rank = if f.name == text { 0 }
+            else if m.find.used.find_index({ x => x == f.found.target }) is .Some(k) { 1 + k }
+            else if f.whole.starts_with(whole_text) { USED_KEPT + 1 }
+            else if starts.view_of().all({ w => f.whole.contains(w) }) { USED_KEPT + 3 }
             else if named { USED_KEPT + 4 }
             else { USED_KEPT + 5 }
-        ranked.push((rank, move f))
+        ranked.push((rank, i))
     }
-    for (at, named) in find_questions(raw) {
-        ranked.push((if named { USED_KEPT + 2 } else { LOOSE_QUESTION }, Found { target: .Question { at }, name: QUESTIONS[at].title.clone(), side: "Answer in the guide", why: "" }))
-    }
+    for (at, named) in find_questions(raw) { ranked.push((if named { USED_KEPT + 2 } else { LOOSE_QUESTION }, count + at)) }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
     m.find.found.clear()
     if jump_hit is .Some(hit) { m.find.found.push(move hit) }
     let last: Vec<Found> = []
-    for (rank, f) in move ranked { if rank == LOOSE_QUESTION { last.push(move f) } else { m.find.found.push(move f) } }
+    for (rank, i) in ranked {
+        if i < count { m.find.found.push(m.find.all[i].found.clone()); continue }
+        let f = Found { target: .Question { at: i - count }, name: QUESTIONS[i - count].title.clone(), side: "Answer in the guide", why: "" }
+        if rank == LOOSE_QUESTION { last.push(move f) } else { m.find.found.push(move f) }
+    }
     if !words.is_empty() {
         let sounds = m.sounds_with(words, FIND_SOUNDS)
         if !sounds.is_empty() {
@@ -991,12 +1031,14 @@ pub fn Model.find_again(mut m: Model) {
 priv fn findable(m: Model) -> Vec<Found> {
     let p = m.song.project()
     let all: Vec<Found> = []
-    let paths = menu_paths()
+    // The first place that a command has.
+    let paths: Map<str, str> = Map.new()
+    for (name, place) in move menu_paths() { if !paths.contains_str(name) { paths.put(move name, move place) } }
     for c in commands(m) {
         let why = missing(m, c.needs)
         let keys = m.keys_of(c)
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: if paths.find_index({ x => x.0 == c.name }) is .Some(i) { paths[i].1.clone() } else { "" } })
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone() })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }

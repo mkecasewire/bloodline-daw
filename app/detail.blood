@@ -121,8 +121,8 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     if same { return true }
     let bar = m.bars()
     match field {
-        .Start => if session.parse_position(text, bar) is .Some(at) { { let all = if m.is_boxed(id) { m.with_twins([id]) } else { m.whole(id) }; m.song.move_clips(all, at - start, 0) } } else { false }
-        .End => if session.parse_position(text, bar) is .Some(at) && at > start { { let all = m.twins_of(id); m.song.trim_together(id, all, true, at) } } else { false }
+        .Start => if m.parse_place(text) is .Some(at) { { let all = if m.is_boxed(id) { m.with_twins([id]) } else { m.whole(id) }; m.song.move_clips(all, at - start, 0) } } else { false }
+        .End => if m.parse_place(text) is .Some(at) && at > start { { let all = m.twins_of(id); m.song.trim_together(id, all, true, at) } } else { false }
         .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { { let all = m.twins_of(id); m.song.trim_together(id, all, true, start + by) } } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
         .FadeIn | .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { set_fades_seconds(mut m, id, field is .FadeOut, s) } else { false }
@@ -142,7 +142,7 @@ priv fn parse_sound(field: ClipField, text: str) -> Option<f64> {
 /// How to write a field's value, for someone who got it wrong.
 pub fn ClipField.help(f: ClipField) -> str {
     match f {
-        .Start | .End => "Type a position as bar.beat.sixteenth, such as 17.3.1. A clip ends after it starts."
+        .Start | .End => "Type a bar such as 17.3.1, a time such as 2:14.5 or 134 s, or frames such as 00:02:14:12. A clip ends after it starts."
         .Length => "Type a length as bars.beats.sixteenths, such as 8.0.0."
         .Gain => "Type a gain in decibels, such as -1.5."
         .FadeIn | .FadeOut => "Type a fade in seconds, such as 0.5."

@@ -15,7 +15,8 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
 - To place a sound by hand, drop a file on a track or below the tracks to make a new one.
-  Drop several files together on an existing track to put them end to end.
+  Drop several files together on an existing track to put them end to end. If their names or equal lengths say that they are microphones of one talk, the line at
+  the bottom offers **Put each on a track of its own**, all beginning together.
   Dropping a clip over another can replace the part it covers.
 - To collect sounds first, drop a whole folder, or choose **Import › Import a folder…** in the menu beside
   the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
@@ -99,6 +100,7 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
   Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
+- With a video, the button **Use … BPM** of a clip asks before it changes a tempo that was set or fitted.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music

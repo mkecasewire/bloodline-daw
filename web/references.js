@@ -1,6 +1,6 @@
 // Files are structured-cloned as blobs in a library separate from projects and backups.
 // Only the current file is decoded. Marks and profiles are small enough to keep for all eight.
-async function library(songs) {
+export async function library(songs) {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('bloodline-references', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('songs')
