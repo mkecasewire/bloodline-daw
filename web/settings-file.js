@@ -1,6 +1,6 @@
 // A person's settings in one file, to take along to another computer: a tar archive like that of a backup. What is in it comes
 // from anybody. See "A file of settings" in docs/architecture.md.
-import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES } from './appearance.js'
+import { isOwnTheme, MOTION, READY_OWN_KEYS, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { NOTE_CHOICES } from './note-names.js'
 import { header, padded, tarEntry } from './backup.js'
 import { crcUpdate } from './bundle.js'
@@ -97,6 +97,7 @@ export const PARTS = [
   { id: 'keys', name: 'Shortcuts', values: { shortcuts: ['the keys', (value) => (isText(value, MAX_TEXT) ? value : undefined)] } },
   { id: 'look', name: 'Colours, size and language', values: {
     theme: ['the theme', oneOf(THEMES)], ownTheme: ['your own colours', (value) => (value === '' || isOwnTheme(value) ? value : undefined)],
+    trackColours: ['the track colours', oneOf(TRACK_SETS)],
     size: ['the size', oneOf(SIZES)], motion: ['movement', oneOf(MOTION)], language: ['the language', oneOf(LANGUAGES.map(({ code }) => code))],
     notes: ['the names of notes', oneOf(NOTE_CHOICES)],
   } },
@@ -326,6 +327,7 @@ export function collectSettings({ settings, storage, controls }) {
     shortcuts: settings.get('shortcuts') || undefined,
     theme: settings.get('theme') ?? 'light',
     ownTheme: settings.get('ownTheme') ?? '',
+    trackColours: settings.get('trackColours') ?? 'usual',
     size: settings.get('size') ?? 100,
     motion: settings.get('motion') ?? 'computer',
     language: settings.get('language') ?? 0,
@@ -363,6 +365,7 @@ export function bringSettings(parts, host) {
       if (READY_OWN_KEYS.includes(text)) appearance.useTheme(THEMES.length + READY_OWN_KEYS.indexOf(text))
       else return appearance.setOwnTheme(text)
     },
+    trackColours: (name) => appearance.useTrackColours(TRACK_SETS.indexOf(name)),
     size: (percent) => appearance.useSize(percent),
     motion: (name) => appearance.useMotion(MOTION.indexOf(name)),
     language: (code) => host.useLanguage(code),

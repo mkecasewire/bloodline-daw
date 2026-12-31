@@ -215,8 +215,10 @@ function oklab(rgb) {
 }
 
 test('all pairs of track colours stay apart with common colour blindness', (t) => {
-  const palettes = [['theme.blood', 'TRACK_COLOURS'], ['themes.blood', 'DARK_TRACKS'], ['themes.blood', 'CONTRAST_TRACKS']]
-  palettes.forEach(([file, name], theme) => {
+  const palettes = [['theme.blood', 'TRACK_COLOURS'], ['themes.blood', 'DARK_TRACKS'], ['themes.blood', 'CONTRAST_TRACKS'],
+    ['theme.blood', 'APART_LIGHT'], ['themes.blood', 'APART_DARK'], ['themes.blood', 'APART_CONTRAST']]
+  palettes.forEach(([file, name], place) => {
+    const second = place > 2
     const colours = read('../app/' + file).match(new RegExp(`${name}: [^=]+= \\[([^\\]]+)\\]`))[1].match(/0x\w{6}/g).map((x) => x.slice(2))
     assert.equal(colours.length, 12)
     for (const [kind, matrix] of Object.entries(BLINDNESS)) {
@@ -228,11 +230,47 @@ test('all pairs of track colours stay apart with common colour blindness', (t) =
         for (let j = i + 1; j < 12; j++) pairs.push([apart(i, j), i, j])
       }
       const [closest, i, j] = pairs.sort((a, b) => a[0] - b[0])[0]
-      const detail = `${THEMES[theme]}, ${kind}: closest track colours ${i} and ${j} are ${closest.toFixed(2)} apart`
-      assert(closest >= 4, detail)
+      const detail = `${name}, ${kind}: closest track colours ${i} and ${j} are ${closest.toFixed(2)} apart`
+      assert(closest >= (second ? 6 : 4), detail)
+      // In the second set one colour is also clearly lighter than the next, so that it takes no hue at all.
+      if (second) seen.forEach(([light], at) => assert(100 * Math.abs(light - seen[(at + 1) % 12][0]) >= 9, `${name}, ${kind}: ${at} and the next are alike in brightness`))
       t.diagnostic(detail)
     }
   })
+})
+
+// Two states of one thing. Those that come out closer than 10 in some theme have a shape, letter or line as well, as all others here
+// should: the tests in app/themes_tests.blood look at those. OKLab times 100, where about 2 is the smallest difference people see.
+// For muted hits the stronger signal is the line through the hit (TEXT on OFF_TEXT). The two fills alone
+// can be closer, especially in high contrast.
+const STATES = [
+  ['RED', 'BUTTON', 5], ['MUTE', 'BUTTON', 10], ['ON', 'BUTTON', 10], // R, M and S, on and off
+  ['METER_PEAK', 'METER', 10], ['METER_PEAK', 'METER_LEVEL', 10], ['METER_LEVEL', 'METER', 10], // the line at 0 dB and the level
+  ['SIGNAL', 'METER_PEAK', 10], ['ON_LINK', 'LINK', 10], ['ON_LINK', 'SIGNAL', 10], ['LINK', 'FILL', 7], // a peak; the marks in a slider
+  ['LINK', 'OFF_TEXT', 5], ['TEXT', 'OFF_TEXT', 10], ['SIGNAL', 'LINK', 10], ['METER_OTHER', 'METER_PEAK', 10], // a muted hit; cuts; two sounds in one picture
+]
+
+test('states that belong together stay apart with each kind of colour blindness', () => {
+  const rows = table('SHADES')
+  for (const [a, b, least] of STATES) {
+    for (const [theme] of THEMES.slice(0, 3).entries()) {
+      for (const [kind, matrix] of Object.entries(BLINDNESS)) {
+        const [x, y] = [a, b].map((name) => oklab(times(matrix, linear(rows[name][theme])).map((v) => Math.min(1, Math.max(0, v)))))
+        const apart = 100 * Math.hypot(...x.map((v, i) => v - y[i]))
+        assert(apart >= least, `${a} and ${b}, ${THEMES[theme]}, ${kind}: ${apart.toFixed(1)}`)
+      }
+    }
+  }
+})
+
+test('the second track colours are kept, and other choices leave them', () => {
+  const store = disk()
+  const { appearance, told } = page(store)
+  assert.equal(appearance.trackColours(), 0)
+  appearance.useTrackColours(1)
+  appearance.useTheme(1)
+  assert.equal(told(), 2)
+  assert.equal(page(store).appearance.trackColours(), 1)
 })
 
 test('the sizes are those the preferences offer', () => {

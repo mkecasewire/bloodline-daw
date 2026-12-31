@@ -232,6 +232,11 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     true
 }
 
+/// Whether nothing holds a sample any more but steps that were taken back.
+pub fn Session.sample_undone(s: Session, id: u32) -> bool {
+    !uses(s.p, id) && !s.undos.view_of().any({ u => step_uses(u, id) }) && !(s.base is .Some(b) && uses(b, id))
+}
+
 // Now or in the undo history.
 priv fn in_use(s: Session, id: u32) -> bool {
     uses(s.p, id) || s.undos.view_of().any({ u => step_uses(u, id) }) || s.redos.view_of().any({ u => step_uses(u, id) })

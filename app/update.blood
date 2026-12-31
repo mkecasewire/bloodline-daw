@@ -91,6 +91,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .ManyFiles { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_many_files(asked, mut cmds) }
         .Builtin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -408,6 +409,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sound_written()
     m.sync_autos()
     m.check_takes()
+    m.check_folded()
     m.focus_notes(mut cmds)
     // The effects and the instrument have their own track, which they reveal themselves.
     if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
@@ -594,6 +596,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .TogglePreview => m.preview_play(!m.preview.playing)
         .ToggleAuto => m.preview.auto = !m.preview.auto
         .RemoveUnused => m.remove_unused()
+        .Gap { later } => m.step_gap(later)
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => m.colour_tracks(id, colour)
@@ -865,6 +868,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Plugins }
             if code_number(m.prefs.code.value) is .Some(code) { m.ask(ENTER_CODE, code) } else { m.prefs.refused = "The code has six digits." }
         }
+        .PluginList => { m.menu = .Preferences { page: .Plugins }; m.ask(SCAN_PLUGINS, 1.0) }
         .ScanPlugins => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(SCAN_PLUGINS, 0.0)
@@ -1034,6 +1038,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Link { id } => if m.link(id) is .Some(l) { l.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
+            else if m.is_chosen_cell(id) { let shown = m.cells_text(field); if shown == DIFFERENT { "" } else { shown } }
             else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { m.cell_text(x, field) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }

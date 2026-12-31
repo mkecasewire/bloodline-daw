@@ -40,6 +40,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         PITCHER => pick(PITCHER_TEXTS, i)
         SHIFTER => pick(SHIFTER_TEXTS, i)
         RESONATORS => if i < RESON_FIRST { pick(RESONATORS_TEXTS, i) } else { pick(RESONATOR_TEXTS, (i - RESON_FIRST) % RESON_EACH) }
+        BADLINE => pick(LINE_TEXTS, i)
         WORN => pick(WORN_TEXTS, i)
         STEP_FX => pick(STEP_FX_TEXTS, if index < STEP_LEVELS { i } else if index < STEP_WAYS { 14 } else if index < STEP_TIES { 15 } else { 16 })
         ECHO => pick(ECHO_TEXTS, i)
@@ -62,6 +63,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         AROUND => pick(AROUND_TEXTS, i)
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         AMPCAP => pick(AMP_CAPTURE_TEXTS, i)
+        DEEP => pick(DEEP_END_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
@@ -193,6 +195,7 @@ pub fn search_words(kind: u32) -> str {
         SHIFTER => "robot metal frequency weird alien ring"
         RESONATORS => "ring strings chord metallic tuned"
         TREMOLO => "wobble pulse left right autopan panning"
+        BADLINE => "phone call radio digital lofi codec static dropout"
         WORN => "old lo-fi lofi cassette crackle hiss wow flutter record"
         STEP_FX => "rhythm chop trance gate pattern stutter"
         WARMTH => "deeper low highs brighter exciter warm sub"
@@ -213,6 +216,7 @@ pub fn search_words(kind: u32) -> str {
         SURROUND_WIDTH => "wider wide stereo narrow mono spread"
         VOLUME_SHAPE => "sidechain pump pumping duck rhythm lfo chop"
         BODY => "acoustic guitar violin wood resonance piezo"
+        DEEP => "sub bass subbass octave low kick 808 subharmonic club"
         LEVELLER => "even loudness automatic voice vocals rider quieter louder"
         STRIP => "eq compressor gate console mixer desk voice"
         AROUND => "3d headphones binaural behind surround space"
@@ -319,6 +323,17 @@ priv const SCALE_TEXT: str = "Which notes belong together. Major sounds bright a
 priv const LOW_KEY_TEXT: str = "Notes below this one are left out. Raise it to keep only the high part of what you play."
 priv const HIGH_KEY_TEXT: str = "Notes above this one are left out. Lower it to keep only the low part of what you play."
 
+priv const DEEP_END_TEXTS: [str; 9] = [
+    "What the sound is. For a bass the new tone follows its notes, one octave lower or at the same pitch. For kicks it follows each hit."
+    "How strong the new tone is beside the lows of the sound. More of it feels heavier in a club and leaves less room for the rest. 60 % is a good start."
+    "How long the new tone rings on after the sound has died away. Short stays tight, long gives a kick a tail."
+    "The note that the new tone of a kick ends on. While the kick itself is loud, the tone keeps to its pitch, so that both add up."
+    "The new tone is left out where it would lie below this. Few speakers play anything below 30 Hz."
+    "The new tone is left out where it would lie above this. Up to 80 Hz it is felt more than heard."
+    "Quieter sounds get no new tone. Turn it up until only the hits or notes you mean get one."
+    "Plays only the new tone, to check its notes. Use headphones or large speakers. Turn it off again afterwards."
+    "How much of the effect is heard. At 0 % the sound stays exactly as it was."
+]
 priv const STEADY_LEVEL_TEXTS: [str; 7] = [
     "How loud the voice should be in the end. Up is louder; start at -20, or at -16 for a stream.",
     "How far quiet words may come up. More evens out better but also brings up the room; start at 12 dB.",
@@ -1124,6 +1139,16 @@ priv const RESONATOR_TEXTS: [str; 4] = [
     "Where this one sits between the left and right speaker. Spread them out for a wide sound.",
 ]
 
+priv const LINE_TEXTS: [str; 7] = [
+    "Choose a tiny file, a broken phone call or a two-way radio."
+    "Turn up to lose more detail in a file, squeeze a call harder or push the radio into a rough buzz."
+    "Turn down to bring back the original sound. At zero the signal passes unchanged."
+    "How often the call breaks up, in losses per second. Set to zero for a clear connection."
+    "How many milliseconds each missing piece of a call lasts."
+    "Leave a hole in the call or play the last short piece over again."
+    "Turn up the hiss in the pauses and the click when the speaker lets go of the radio button."
+]
+
 priv const WORN_TEXTS: [str; 15] = [
     "What the sound seems to be played from, from a good studio tape to a cheap sampler. Start with the cassette.",
     "How old it is: it turns all the faults up or down together. 100 % is as you set them, 0 % is like new.",
@@ -1216,7 +1241,7 @@ priv const DISTORTION_TEXTS: [str; 13] = [
     MIX_TEXT,
     "Takes away the deepest bass before the sound gets rough. Up is tighter and less muddy; start at 20 Hz.",
     "Lets the result go in again, until it howls. Raise it slowly with your speakers turned down; start at 0 %.",
-    "How high the howling is. Set it to a note of the song; 220 Hz is an A.",
+    "How high the howling is. Set it to a note of the song; 220 Hz is A3.",
     "Where the low part ends and the next begins. Put it above the bass to keep that clean; start at 150 Hz.",
     "Where the high part begins. Down puts more of a voice or guitar into it; start at 2.5 kHz.",
 ]
@@ -1665,7 +1690,7 @@ priv const FOLLOW_CHORDS_TEXTS: [str; 5] = [
     "What happens to notes outside the song's chord: snap to the chord, snap to its scale, or stay and play softer.",
     "How hard notes outside the chord play when Notes go to is set to stay and play softer. At 0 % they are left out.",
     "Keys below this pitch jump to the bass note of the current chord. Set to 0 to turn it off.",
-    "On, treats what you play as if it were over C and shifts it to follow each chord's root automatically.",
+    "On, treats what you play as if it were over the note C and shifts it to follow each chord's root automatically.",
     "On, a held note whose pitch changes stops and begins fresh on the new note, with a new start instead of a bend. Off lets it keep ringing; ignored when Notes go to is stay and play softer.",
 ]
 
