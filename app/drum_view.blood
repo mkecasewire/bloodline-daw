@@ -345,10 +345,11 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
             block(mut v, 5.0, h - 9.0, w - 10.0, 4.0, rgb(if lit { MUTE } else if chosen { ON_EDGE } else { TROUGH }))
             if group > 0 { block(mut v, w - 22.0, 4.0, 18.0, 14.0, track_colour(group - 1)) }
             if group > 0 { write(mut v, "$group", w - 22.0, 4.0, 18.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
-            write(mut v, "$key", 6.0, 4.0, 24.0, 14.0, ink, ui.Font.sized(11.0, 0))
+            // A small pad has room for its lock or its key.
+            if !(narrow_pads(m) && m.pad_locked(x.id, pad)) { write(mut v, "$key", 6.0, 4.0, 24.0, 14.0, ink, ui.Font.sized(11.0, 0)) }
             write(mut v, name, 3.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 6.0, 14.0, ink, name_font(name, w - 6.0, ui.FACE_SEMIBOLD))
         }
-        draw_pad_lock(mut v, m, x.id, pad, if narrow_pads(m) { (w - 18.0) / 2.0 } else { w - 42.0 }, narrow_pads(m), ink)
+        draw_pad_lock(mut v, m, x.id, pad, if narrow_pads(m) { 2.0 } else { w - 42.0 }, narrow_pads(m), ink)
         if m.edit is .Some(e) && e.what is .Pad { pad: k, .. } && k == pad {
             v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => edit_field(mut v, e, "Name of pad ${pad + 1}", w - 4.0, 20.0) }
         }

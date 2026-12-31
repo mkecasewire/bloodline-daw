@@ -434,13 +434,12 @@ priv fn Model.tidy_kits(mut m: Model) {
 pub fn Model.place_folder_kit(mut m: Model) {
     let .Some(w) = m.kits.work else { return }
     if !w.ready || m.drag.is_some() || m.taking() || !(m.menu is .None) { return }
-    let (step, device) = (w.step, w.device)
+    let (step, device, order) = (w.step, w.device, w.order.clone())
     let .Some((k, c)) = m.kit_choice() else { m.end_kit(""); return }
     if device != 0 && m.song.device(device).is_none() { m.end_kit(""); return }
     // Undo may have changed what is needed. Then it is asked for anew.
     if c.hear.is_some() || !c.on.view_of().all({ x => if x is .Some(i) { m.has_recording(m.kits.all[k].files[i].sample) } else { true } }) {
-        m.kits.work = .None
-        m.throw_kit(k)
+        m.begin_kit(k, step, order)
         return
     }
     m.kits.work = .None
@@ -502,6 +501,7 @@ priv fn kit_part_index(p: KitPart) -> u64 {
 // Listening
 
 /// What is heard in one drum sound. The shares are those of its power below 200 Hz, up to 900 Hz and above 5 kHz.
+@derive(Copy)
 priv struct KitHeard {
     loud: f64 = 0.0
     peak: f64 = 0.0
@@ -622,7 +622,7 @@ pub fn draw_pad_lock(mut v: ui.View<Msg>, m: Model, device: u32, pad: u32, x: f6
                         if !locked && y > 10.0 && y < 13.0 { continue }
                         c.line(ui.canvas.Pt.new(4.5, y), ui.canvas.Pt.new(13.5, y), line)
                     }
-                    if !locked { for x in [5.0f32, 13.0] { c.line(ui.canvas.Pt.new(x, 9.0), ui.canvas.Pt.new(x, 14.5), line) } }
+                    if !locked { for side in [5.0f32, 13.0] { c.line(ui.canvas.Pt.new(side, 9.0), ui.canvas.Pt.new(side, 14.5), line) } }
                 })
             }
             if small { return }

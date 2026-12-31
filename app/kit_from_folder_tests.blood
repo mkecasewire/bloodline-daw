@@ -170,6 +170,26 @@ test "the arrow keys on a pad go through the sounds of its kind, also when press
     for pad in 0..16u64 { if pad != 3 { assert new[pad] == old[pad] } }
 }
 
+test "a sound that waits for a menu to close is asked for again if undo changed the pad meanwhile" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.take_kit_files(id, 0, sixty_told())
+    let _ = read_kit(mut r, EAR_KINDS)
+    let old = pad_files(r, id)
+    for _ in 0..2 {
+        send(mut r, .FolderKit { msg: .Step { pad: 3, later: true } })
+        // The second one finds a menu open.
+        if pad_files(r, id)[3] != 2 { r.m.menu = .Heavy }
+        let _ = read_kit(mut r, EAR_KINDS)
+    }
+    assert pad_files(r, id)[3] == 11 && r.m.song.undo()
+    r.m.menu = .None
+    r.redraw()
+    let _ = read_kit(mut r, EAR_KINDS)
+    assert pad_files(r, id)[3] == 11
+    for pad in 0..16u64 { if pad != 3 { assert pad_files(r, id)[pad] == old[pad] } }
+}
+
 test "a quiet and a loud recording come close to each other" {
     let r = pads_rig(1280.0, 720.0)
     let id = pads_device(r).id
