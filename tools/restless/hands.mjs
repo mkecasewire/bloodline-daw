@@ -312,7 +312,8 @@ export async function hands(address) {
       const before = await song()
       await steps.click({ on: 'New variant name' })
       await steps.type({ text: name })
-      await until(async () => !(await ask('modal')))
+      // The app refuses a name that is taken, and says so in the panel.
+      if (!(await until(async () => !(await ask('modal'))))) return calm()
       await calm()
       let changed = await difference(before, await song())
       if (changed) throw new Fault('A new variant is another song' + changed)

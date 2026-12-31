@@ -100,7 +100,7 @@ export class Whims {
       () => [find('Launcher: Cell automation…'), click(r.pick(['Next control', 'Previous control', 'Automation length'])), { do: 'drag', ...lane, dx: r.below(300) - 150, dy: r.below(60) - 30 }, { do: 'click', ...lane, count: 2 }],
       () => [...CELL, find(r.pick(['Launcher: Launch the cell', 'Launcher: Copy to the song', 'Launcher: What follows the cell…']))],
       () => [...LAYER, this.device()],
-      () => [{ do: 'variant', name: r.pick(['Slower', 'ä 🎹', 'x'.repeat(100)]) }],
+      () => [{ do: 'variant', name: r.below(1000) + r.pick([' Slower', ' ä 🎹', 'x'.repeat(100)]) }],
       () => [...PAIR, ...(r.chance(0.5) ? PLUGIN_TONE : PLUGIN_GAIN)],
       () => [{ do: 'companion', act: 'turn', value: r.below(101) / 100 }, ...(r.chance(0.5) ? [{ do: 'wait', ms: 700 }] : [])],
       () => [{ do: 'companion', act: r.pick(['crash', 'off', 'on']) }],
