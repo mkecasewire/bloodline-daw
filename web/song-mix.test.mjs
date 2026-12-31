@@ -115,7 +115,7 @@ test('after the slide of the tempo a tone with drums is the original below -100 
     const [made, usual] = [heard, own].map((data) => bend(data.subarray(around - RATE / 20, around + RATE / 20)))
     const loud = own.subarray(around - RATE / 20, around + RATE / 20).reduce((most, v) => Math.max(most, Math.abs(v)), 0)
     const [level, before] = [heard, own].map((data) => data.subarray(around - RATE / 100, around + RATE / 100).reduce((sum, v) => sum + v * v, 0))
-    console.log(`${bpm}${drums ? ' with drums' : ''}: ${off.toFixed(1)} dB from the original after the slide; at the seam a bend of ${made.toFixed(5)}, in the song ${usual.toFixed(5)}, and the blend ${(10 * Math.log10(level / before)).toFixed(1)} dB louder than the song`)
+    console.log(`${bpm}${drums ? ' with drums' : ''}: ${off.toFixed(1)} dB from the original after the slide; at the seam a bend of ${made.toFixed(5)}, in the song ${usual.toFixed(5)}, and the level of the blend ${(10 * Math.log10(level / before)).toFixed(1)} dB from it`)
     assert.ok(made < usual + 2 * loud / 960, `${bpm}: bends by ${made} at the seam, and by ${usual} in the song`)
     // Only the way there is stretched: up to 8 seconds of the song more than the join and the slide.
     const stretched = [...planPlaces(set.plan).keys()].filter((id) => !set.samples.has(id))
