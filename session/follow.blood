@@ -17,6 +17,29 @@ pub const LAST: u32 = 5
 /// Any other of the block.
 pub const OTHER: u32 = 6
 
+/// Start the same cell or row again, including a cell which plays only once.
+pub const AGAIN: u32 = 8
+/// The first of 64 choices of a row by its position, including rows outside the block.
+pub const JUMP_ROW: u32 = 9
+
+/// A direct launch. Timing is grid, now, sixteenth, eighth, beat, half note, one, two, four or eight bars.
+/// Mode is trigger, gate, toggle or repeat. Legato keeps elapsed time within the previous loop.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CellLaunch {
+    pub timing: u32 = 0
+    pub mode: u32 = 0
+    pub legato: bool = false
+}
+
+fn CellLaunch.valid(x: CellLaunch) -> bool { x.mode <= 3 && x.timing <= 9 }
+
+/// Sets the direct launch of a cell. Launching its row still uses the grid.
+pub fn Session.set_cell_launch(mut s: Session, row: u32, track: u32, x: CellLaunch) -> bool {
+    x.valid() && edit_cell(mut s, row, track, { mut c => c.launch = if x.mode == 0 && x.timing == 0 && !x.legato { .None } else { .Some(x) } })
+}
+
+priv fn valid_step(step: u32) -> bool { step <= OTHER || (step >= AGAIN && step < JUMP_ROW + 64) }
+
 /// Most beats or rounds before something follows.
 pub const MAX_AFTER: f64 = 10000.0
 /// Fewest beats before something follows.
@@ -36,7 +59,7 @@ pub struct Then {
 
 /// Whether the launcher can do this.
 pub fn Then.is_valid(t: Then) -> bool {
-    t.first <= OTHER && t.second <= OTHER && within(t.chance, 0.0, 1.0)
+    valid_step(t.first) && valid_step(t.second) && within(t.chance, 0.0, 1.0)
         && within(t.after, if t.rounds { 1.0 } else { MIN_AFTER }, MAX_AFTER) && (!t.rounds || std.f64.floor(t.after) == t.after)
 }
 

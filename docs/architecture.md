@@ -254,9 +254,10 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 80, and those below still open. The number must rise with every new stored field, because
+- Saved files have version 85, and those below still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
+- Since version 72 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
   pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
@@ -986,6 +987,8 @@ each ordinary track, before its instrument's effects and fader.
 
 `bl_launch` takes `seq`, a number that rises with every launch, and `action`: 0 launch cell `id`, 1 row `id`, 2 stop track `id`,
 3 back to the song on track `id`, 4 stop all, 5 all back, 6 take back what track `id` waits for if that is launch `expected`.
+For direct Go and Stop, `expected` instead holds the timing code in its low four bits (see `CellLaunch`), 16 for repeat
+and 32 for legato. Row launches keep their own timing.
 `grid` is 0 now, 1 next beat, 2 next bar; the start of the next block counts, and so does the wrap of a loop. A cell or a row
 also starts a song at rest, at `at_s` and at once. A count-in starts them on the first frame after it. `out` gets the
 frames until the switch and the beat of the song there. The codes: 1 bad handle, 2 ask again before the next block, because a

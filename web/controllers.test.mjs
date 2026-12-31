@@ -481,3 +481,18 @@ test('late motor echoes cannot undo edits and releasing at the right position ne
   advance(10)
   assert.deepEqual(sent, [])
 })
+
+test('two launcher pads release independently on note-off and zero velocity', async () => {
+  const f = await knobs([1, 2].map((number) => ({
+    input: 'in', type: 'note', channel: 0, number, parameter: `pad.cell.0.${number}`, mode: 'button',
+  })))
+  f.program.release = (key) => f.calls.push(['release', key])
+  f.send(0x90, 1, 100)
+  f.send(0x90, 2, 100)
+  f.send(0x80, 2, 40)
+  f.send(0x90, 1, 0)
+  assert.deepEqual(f.calls, [
+    ['press', 'pad.cell.0.1'], ['press', 'pad.cell.0.2'], ['release', 'pad.cell.0.2'], ['release', 'pad.cell.0.1'],
+  ])
+  f.close()
+})
