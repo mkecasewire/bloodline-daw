@@ -399,6 +399,14 @@ const keyCode = key => key === 'Enter' ? 13
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
   : 0
 
+// Each frame owns its control rectangles. Compare the fields mirrored on buttons,
+// including focus for the tab stop of an unselected clip.
+function sameButton(a, b) {
+  return a === b || (a && a.name === b.name && a.value === b.value && a.role === b.role &&
+    a.flags === b.flags && a.rect[0] === b.rect[0] && a.rect[1] === b.rect[1] &&
+    a.rect[2] === b.rect[2] && a.rect[3] === b.rect[3])
+}
+
 // The DOM is a keyboard and accessibility surface split between base (`#access`) and overlay
 // (`#access-overlay`) containers. Pointer hits are resolved inside Window.input, even when
 // controls cross in the middle of a spring.
@@ -407,6 +415,9 @@ export function semantics(
 ) {
   const containers = accessOverlay ? [access, accessOverlay] : [access]
   const nodes = new Map()
+  // A modal can temporarily remove the entire arrangement. Keep only detached
+  // buttons, by ID so their handlers still target the same control. Never cache editors.
+  const spare = new Map()
   const pendingMoves = new Map()
   const pendingBlurDrops = new Map()
   const parked = new Set()
@@ -511,6 +522,10 @@ export function semantics(
     if (unverifiedPointerFocus === b) unverifiedPointerFocus = null
     if (nodes.get(id) === b) nodes.delete(id)
     b.remove()
+    if (!isInputElement(b)) {
+      spare.set(id, b)
+      if (spare.size > 1280) spare.delete(spare.keys().next().value)
+    }
   }
   const scheduleBlurDrop = (id, b) => {
     if (!inAccess(b)) {
@@ -763,14 +778,28 @@ export function semantics(
         const input = c.role === ROLE.textField
         let b = nodes.get(c.id)
         if (b && input !== isInputElement(b)) { dropNode(c.id, b); b = null }
+        if (!b && !input && spare.has(c.id)) {
+          b = spare.get(c.id)
+          nodes.set(c.id, b)
+        }
+        if (!b || !b.parentNode) spare.delete(c.id)
         b ??= create(c.id, input)
         if (parked.delete(c.id)) {
           clearBlurDrop(b)
           unparkNode(b)
         }
-        // Bloodline: a clip as it was (see settle.js).
-        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
-        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
+        const clipTab = !input && isClip(c) && c.id === nextFocus
+        if (!input && b.clipTab === clipTab && sameButton(b.control, c)) {
+          if (host.children[idx] === b) continue
+          if (!b.parentNode) {
+            host.insertBefore(b, host.children[idx] ?? null)
+            continue
+          }
+        }
+        if (!input) {
+          b.control = c
+          b.clipTab = clipTab
+        }
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
@@ -1001,6 +1030,7 @@ export function semantics(
     parked.clear()
     pendingMoves.clear()
     nodes.clear()
+    spare.clear()
   }
   return sync
 }
