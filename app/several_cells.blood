@@ -198,8 +198,7 @@ fn Model.copy_block(mut m: Model) {
     if out.is_empty() { m.notice = "These cells are empty."; return }
     let corner = m.chosen_corner()
     m.launch.block = [(x.0 - corner.row, x.1 - corner.col, x.2) for x in out]
-    m.launch.copied = .Block
-    m.desk.held.clear()
+    m.hold_cell(.Block)
     m.notice = "Copied ${counted(out.len(), "cell")}."
 }
 

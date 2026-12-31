@@ -11,13 +11,15 @@ const OFFER_X: f64 = 12.0 + PUT_PLACE_W + CLOSE_W + 8.0
 
 /// The times of the files, which `web/store.js` keeps beside their audio, and which files came in since the offer was last answered.
 pub struct Recorded {
+    /// Loop sample ids, with an alternative measured BPM or zero.
+    pub loops: Map<u32, f64> = Map.new()
     pub at: Map<u32, f64> = Map.new()
     pub fresh: Vec<u32> = []
 }
 
 /// What to put where it was recorded: the selected clips, all files, or those of the offer, which `Dismiss` closes.
 @derive(Copy, Eq)
-pub enum RecordedAct { Picked, All, Fresh, Dismiss }
+pub enum RecordedAct { Picked, All, Fresh, Dismiss, Measured, KeepFile }
 
 /// Notes the time in seconds where a recording began, as its file says, and offers to put it there if it is `new`. False for an unknown sample or an impossible time.
 @export("app_import_recorded")
@@ -49,6 +51,17 @@ pub fn Model.on_recorded(mut m: Model, act: RecordedAct) {
     let clips: Vec<session.Clip> = []
     let files: Vec<u32> = []
     match act {
+        .KeepFile | .Measured => {
+            if m.other_tempo() is .Some((clip, sample, bpm)) {
+                if act is .Measured {
+                    if !m.song.set_clip_tempo(clip, bpm) { m.notice = "The song's tempo is too far from that of the clip."; return }
+                    let _ = m.song.set_sample_bpm(sample, bpm)
+                    m.notice = "Using the measured tempo of ${tempo_text(bpm)}."
+                }
+                m.recorded.loops.insert(sample, 0.0)
+            }
+            return
+        }
         .Dismiss => { m.recorded.fresh.clear(); return }
         .Picked => {
             clips = [c.clone() for c in m.song.project().clips if m.is_picked(c.id) && recorded_at(m, c.sample).is_some()]
@@ -146,5 +159,23 @@ pub fn offer_buttons(mut v: ui.View<Msg>, m: Model, take: str, leave: str, move 
     v.row("offer", ui.Box { w: px(OFFER_X), h: px(h), pad: ui.Insets { left: 12.0, top: ((h - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         button(mut v, "take", take, .Plain, PUT_PLACE_W, 20.0, false, move yes)
         value_button(mut v, "close", leave, "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), move no)
+    }
+}
+
+/// Tempo only for explicit loops, never for ordinary tempo recognition.
+pub fn Model.file_loop_bpm(m: Model, sample: u32) -> f64 {
+    if m.recorded.loops.contains(sample) && m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
+}
+
+pub fn Model.other_tempo(m: Model) -> Option<(u32, u32, f64)> {
+    if m.picked.len() != 1 || m.drag.is_some() || m.taking() { return .None }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return .None }
+    let other = m.recorded.loops.get(c.sample) ?? 0.0
+    if other > 0.0 { .Some((c.id, c.sample, other)) } else { .None }
+}
+
+pub fn tempo_offer(mut v: ui.View<Msg>, m: Model) {
+    if m.other_tempo() is .Some((_, _, other)) {
+        offer_buttons(mut v, m, "Use measured ${tempo_text(other)}", "Keep the tempo from the file", Msg.Recorded { act: .Measured }, Msg.Recorded { act: .KeepFile })
     }
 }
