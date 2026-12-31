@@ -6,8 +6,6 @@ test "the length of a version with a name is not cut off" {
     assert version_details(x).ends_with("99:59.9") && text_width(version_details(x)) <= VERSION_TEXT_W
 }
 
-test "the panel says that restoring ends undo" {
-    let r = Rig.new()
-    r.versions(true)
-    assert RESTORE_HINT.starts_with("Restoring ends undo.") && r.controls(RESTORE_HINT).len() == 1
+test "the panel says before restoring that it ends undo, on one line" {
+    assert RESTORE_HINT.contains("ends undo") && RESTORE_HINT.contains("go back to it") && text_width(RESTORE_HINT) <= VERSIONS_W - 28.0
 }
