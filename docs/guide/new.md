@@ -890,6 +890,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Send a song to shops with all they ask for.** Click **Details…** in the export for the composer, year, genre, ISRC and more. They stay with
+  the song, go into the files, and can be copied as text for a form. [Export song or tracks as WAV…](app) Read more in [Export](export.md).
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).

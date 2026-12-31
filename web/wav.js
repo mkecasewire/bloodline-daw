@@ -802,10 +802,14 @@ export function loadExportPrefs(storage = globalThis.localStorage) {
   }
 }
 
-/** Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. */
+/**
+ * Saves export dialog settings JSON to browser storage, ignoring quota or privacy-mode errors. The words of the song may be
+ * long, and like the sheet of its details they are not a choice to remember.
+ */
 export function saveExportPrefs(json, storage = globalThis.localStorage) {
   try {
-    storage?.setItem?.(PREFS_KEY, typeof json === 'string' ? json : new TextDecoder().decode(json))
+    const settings = JSON.parse(typeof json === 'string' ? json : new TextDecoder().decode(json))
+    storage?.setItem?.(PREFS_KEY, JSON.stringify({ ...settings, lyrics: undefined, sheet: undefined }))
     return true
   } catch {
     return false
@@ -838,12 +842,16 @@ function pieceOf({ blocks, peak }, from, to) {
 /** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
 export function tagsOf(settings, picture, piece, track, tracks) {
   const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  const whole = !piece && (settings.range ?? 'song') === 'song'
   return {
-    ...(!piece && settings.episode && { episode: settings.episode }),
-    ...(!piece && (settings.range ?? 'song') === 'song' && settings.parts?.length && { chapters: settings.parts }),
+    ...(!piece && (settings.episode ? { episode: settings.episode } : settings.number && { track: settings.number })),
+    // An ISRC stands for one recording of the whole song.
+    ...(whole && !settings.film && { isrc: settings.isrc, lyrics: settings.lyrics }),
+    composer: settings.composer, lyricist: settings.lyricist, genre: settings.genre, language: settings.language,
+    copyright: settings.copyright, explicit: settings.explicit,
+    ...(whole && settings.parts?.length && { chapters: settings.parts }),
     title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
     artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
-    composer: settings.composer, isrc: settings.isrc,
     bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
   }
 }

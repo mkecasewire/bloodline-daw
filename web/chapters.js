@@ -15,12 +15,19 @@ export function chapterText(parts) {
 export async function copyChapters(parts, download, inform) {
   const text = chapterText(parts)
   if (!text) return inform('Name the parts with Shift+M first.')
+  return copyText(text, ['Chapter times copied.', 'times', 'Chapters.txt'], download, inform)
+}
+
+/** Copies the details of the song for the form of a distributor. */
+export const copyDetails = (text, download, inform) => copyText(text, ['Details copied.', 'details', 'Details.txt'], download, inform)
+
+async function copyText(text, [copied, what, file], download, inform) {
   try {
     await navigator.clipboard.writeText(text)
-    inform('Chapter times copied.')
+    inform(copied)
   } catch {
-    download(new Blob([text], { type: 'text/plain' }), 'Chapters.txt')
-    inform('The browser could not copy the times. Find Chapters.txt in your downloads.')
+    download(new Blob([text], { type: 'text/plain' }), file)
+    inform(`The browser could not copy the ${what}. Find ${file} in your downloads.`)
   }
 }
 

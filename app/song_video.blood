@@ -25,7 +25,7 @@ pub fn Model.song_video_info(m: Model) -> str {
     let words = m.song.lyrics()
     std.json.encode(SongVideoInfo {
         name: if p.name == "Untitled" { "" } else { p.name.clone() }
-        artist: m.known_artist()
+        artist: typed_or(m.export_ui.artist.value, m.known_artist())
         seconds: session.beats_to_seconds(p.length(), p.bpm)
         at: session.beats_to_seconds(m.marker, p.bpm)
         lines: [VideoLine { from: session.beats_to_seconds(x.1, p.bpm), to: session.beats_to_seconds(x.2, p.bpm), text: words[x.0].text.trim().clone() } for x in m.song.lyric_spans()]

@@ -177,6 +177,7 @@ export const PANELS = [
   panel('listening page', 'A page to listen…'),
   panel('comparison with a version', 'Compare with an earlier version…', { click: 'Version name' }, { type: 'First mix' }, { click: 'Keep this version' }, { click: 'What changed' }),
   panel('export', 'Export song or tracks as WAV…'),
+  { name: 'export details', open: ['Export song or tracks as WAV…', { click: 'Details…' }, { click: 'Yes' }], after: [undo] },
   panel('export as MP3', 'Export song or tracks as WAV…', { click: 'MP3' }),
   panel('export as DAWproject', 'Export song or tracks as WAV…', { click: 'DAWproject' }),
   { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },

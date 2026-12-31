@@ -1115,6 +1115,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone(), tempo: m.launch.tempo }
     m.chords = ChordLine { shown: !m.song.chords().is_empty() }
     m.lyrics = LyricsView.of(m.song)
+    m.export_ui.words = false
+    m.fill_details()
     m.to_do = ToDoView {}
     m.picked.clear()
     m.range = .None

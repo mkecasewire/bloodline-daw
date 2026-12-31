@@ -57,7 +57,7 @@ pub struct Finish {
 priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, ever: f.ever } }
 
 // A format that this browser cannot write falls back to WAV.
-priv fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.format, m.export_ui.formats_mask) { m.finish.format } else { .Wav } }
+fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.format, m.export_ui.formats_mask) { m.finish.format } else { .Wav } }
 
 priv fn is_lossy(format: ExportFormat) -> bool { format is .Mp3 | .Opus | .Aac }
 
@@ -80,7 +80,7 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
         .Open => if m.song.project().clips.is_empty() && stage is .Settings {
             m.menu = .None
             m.notice = "There is nothing to finish yet."
-        } else { m.fill_details() }
+        } else { m.begin_details() }
         .Target { index } => if stage is .Settings && index.to_u64() < TARGETS.len() { m.finish.target = index }
         .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 { m.finish.percent = percent }
         .Start if stage is .Settings => {
@@ -184,8 +184,15 @@ priv struct FinishedFile {
     year: str
     key: str
     episode: u32
+    number: u32
     composer: str
+    lyricist: str
+    genre: str
+    language: str
+    copyright: str
     isrc: str
+    explicit: str
+    lyrics: str
     bpm: f64
 }
 
@@ -196,8 +203,10 @@ pub fn Model.finished_file_json(m: Model) -> str {
     std.json.encode(FinishedFile {
         format: format_name(m.finish_format()), bitrate: m.finish_bitrate(), name: m.song.project().name.clone()
         parts: if same { m.timed_parts() } else { [] }
-        title: e.title.value.clone(), artist: e.artist.value.clone(), album: e.album.value.clone(), year: export_year(e), key: export_key(e)
-        episode: episode_number(e), composer: m.song.credits().composer(), isrc: m.song.credits().isrc_code()
+        title: e.title.value.clone(), artist: m.detail_artist(), album: e.album.value.clone(), year: export_year(e), key: export_key(e)
+        episode: episode_number(e), number: song_number(e), composer: m.detail_composer(), lyricist: session.detail_words(e.lyricist.value)
+        genre: session.detail_words(e.genre.value), language: language_code(e.language.value), copyright: session.detail_words(e.copyright.value)
+        isrc: m.detail_isrc(), explicit: explicit_word(e.explicit).lower(), lyrics: m.export_words()
         bpm: if same { steady_bpm(m, 0.0, m.song.project().length()) } else { 0.0 }
     })
 }
