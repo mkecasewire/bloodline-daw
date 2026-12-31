@@ -1,7 +1,7 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
 import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
 import { clockIn, clockOf, toldBeats } from './plugin-clock.js'
-import { breathe, chunks, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
+import { breathe, chunks, firstMovedClip, planActiveAt, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
 export const STATUS = { offline: 0, working: 1, ready: 2, missing: 3, stopped: 4, refused: 5, stored: 6 }
@@ -221,7 +221,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   /** A track has to be processed again. What is under way starts again if it is about the same sound, or can be heard. */
-  function wake(track) {
+  function wake(track, from = 0) {
+    track.from = batch.includes(track) ? 0 : track.dirty ? Math.min(track.from ?? 0, from) : from
     track.dirty = true
     if (!track.live && hold(track)) return
     if (watched.includes(track)) quit = true
@@ -273,7 +274,13 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         await freed
         continue
       }
-      for (const track of batch) track.dirty = false
+      // Groups and Main must start with the earliest change among their inputs.
+      const first = Math.min(...batch.filter((track) => track.dirty).map((track) => track.from ?? 0))
+      for (const track of batch) {
+        track.reuseUntil = first
+        track.from = 0 // an interrupted pass must be redone
+        track.dirty = false
+      }
       try {
         if (using) await process(batch)
         else for (const track of batch) await recallAlone(track)
@@ -1021,10 +1028,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         for (const [place, stage] of track.stages.entries()) await ready(stage, place, frames)
       })
     }
+    // A moved clip leaves the part before both starts alone. Warm up the chain through
+    // the same history as the tail of a whole render. Blend only over unchanged frames.
+    const first = Math.min(...list.map((track) => track.reuseUntil))
+    const reuse = !fresh && !follow && (!playing || first >= position) && first > TAIL_S && Number.isFinite(first) &&
+      parts.every(({ chain }) => chain.every((stage) => !stage.latency && !stage.side && !stage.instrument &&
+        !(stage.engine && stage.engine.x.bl_latency(stage.engine.handle))))
+    const cut = reuse ? Math.floor(first * rate) - BLEND : 0
     // What comes next first. Then all up to there once more from the start, and on for as long as an earlier sound may ring.
-    const settled = await stretch(parts, from, Infinity, !fresh, follow)
+    const settled = cut > 0
+      ? await stretch(parts, cut, Infinity, true, false, TAIL_S)
+      : await stretch(parts, from, Infinity, !fresh, follow)
     if (settled === undefined) return
-    if (settled && (await stretch(parts, 0, settled + TAIL_S * rate, !fresh)) === undefined) return
+    if (!cut && settled && (await stretch(parts, 0, settled + TAIL_S * rate, !fresh)) === undefined) return
 
     for (const { track, sound, frames } of parts) {
       let end = frames
@@ -1061,9 +1077,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
    * then. Resolves to the frame from which the sounds have the settings of now, or to nothing if something changed on the
    * way, once some of it is done.
    */
-  async function stretch(parts, from, limit, live, follow = false) {
+  async function stretch(parts, from, limit, live, follow = false, history = SETTLE_S) {
     const rate = audio.sampleRate()
-    const begin = Math.max(0, from - Math.round(SETTLE_S * rate))
+    const begin = Math.max(0, from - Math.round(history * rate))
     if (follow) lead = Math.max(LEAD_S, lead - LEAD_STEP_S)
     for (const part of parts) {
       const { track, chain } = part
@@ -1352,6 +1368,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (!track) tracks.set(id, (track = { stages: [], sound: null, dirty: false }))
       let changed = list.length !== track.stages.length
       let moved = false
+      let first = Infinity
       let other = false
       let laned = false
       const chain = list.map((row, place) => {
@@ -1369,6 +1386,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         changed ||= track.stages[place] !== stage
         const words = app.input(row.device)
         if (!sameWords(stage.words, words)) {
+          first = Math.min(first, firstMovedClip(stage.words, words))
           const samples = planSamples(words)
           // Processing that follows the playhead takes over a moved fader as it goes, but neither other notes nor
           // anything that must be loaded.
@@ -1380,6 +1398,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         }
         const heard = row.key ? app.keyInput(row.device) : undefined
         if (heard ? !sameWords(stage.side?.words, heard) : stage.side) {
+          first = 0
           const samples = heard ? planSamples(heard) : []
           if (stage.side?.planned && heard && samples.every((sample) => stage.side.loaded.has(sample))) moved = true
           else changed = true
@@ -1403,16 +1422,16 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       track.muted = list[0].muted
       track.level = list[0].level
       track.bus = list[0].bus
-      if (track.end !== list[0].end) changed = true
+      if (track.end !== list[0].end && !(moved && first > 0)) changed = true
       track.end = list[0].end
       if (changed || moved) track.fits = false
-      if (moved) {
+      if (moved && !first) {
         // One change alone is no turn.
         const now = Date.now()
         if (now - track.moved < TURN_MS) track.turned = now
         track.moved = now
       }
-      if (changed || (moved && !followed(track))) wake(track)
+      if (changed || (moved && (first > 0 || !followed(track)))) wake(track, !changed && Number.isFinite(first) ? first : 0)
       // Opening a project forgets which sounds there are.
       else if (track.sound && !track.dirty && !batch.includes(track) && list.at(-1).sound !== track.sound.id) app.sound(track.sound.device, track.sound.id, track.sound.seconds)
       if (other) wakeCells(track)

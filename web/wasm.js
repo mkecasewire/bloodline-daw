@@ -128,6 +128,20 @@ export function samplesSoon(plan, at, seconds) {
   return ids
 }
 
+/** Earliest old or new start when only clips moved. Any other change can affect the entire song. */
+export function firstMovedClip(old, plan) {
+  if (!old || old.length !== plan.length) return 0
+  const start = clipsAt(plan) + 2
+  const end = start + plan[15] * CLIP_WORDS
+  let first = Infinity
+  for (let i = 0; i < plan.length; i++) {
+    if (old[i] === plan[i] || i === 13) continue // the material number follows the edit
+    if (i < start || i >= end || (i - start) % CLIP_WORDS) return 0
+    first = Math.min(first, old[i], plan[i])
+  }
+  return Number.isFinite(first) ? first : 0
+}
+
 /** The same plan with other sample ids in its clips. */
 export function renameClips(plan, name) {
   const words = plan.slice()
