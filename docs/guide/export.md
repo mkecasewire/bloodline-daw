@@ -133,6 +133,8 @@ Check the mix in Live. The set leaves out clip level lines and crossfades, so a 
 level line may play louder. Volume and pan automation lanes carry over, but motions you set with
 **Move by itself** do not.
 
+Several instruments [on the same notes](instruments.md) become one track each, in a group, with the notes that each of them plays.
+
 If you transposed a recording with **Follow tempo** off, check its timing in Live. When the tempo changes
 during the clip, sounds within it may drift. To keep the original timing, choose **Every track on its own**
 for a ZIP of WAV files.
@@ -338,7 +340,8 @@ can pull the ends of a clip out again.
 
 An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrument and frozen tracks always become one long clip of
 finished sound, and so do clips that follow the tempo or play at another pitch, one by one. The window says what becomes sound and
-what stays behind, such as sends, groups, mute and solo. Turn **Tracks with effects** off to keep the clips of such a track, without
+what stays behind, such as sends, groups, mute and solo. Several instruments [on the same notes](instruments.md) become one track each,
+and a muted one among them stays silent. Turn **Tracks with effects** off to keep the clips of such a track, without
 its effects.
 
 Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
@@ -362,7 +365,8 @@ Instruments and effects cannot move to another program, so their tracks can be s
 - **Tracks with effects** does the same for audio tracks with effects.
 
 The rendered audio is on the track. What it is made from is on a muted track below with **(original)** after its name, so you can
-still change the notes there.
+still change the notes there. Several instruments [on the same notes](instruments.md) become one track each, in a folder, with the
+notes that each of them plays.
 
 The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
 rendered: choose **Every track on its own** in the export dialog if you want them. The notes of the REAPER project have the same

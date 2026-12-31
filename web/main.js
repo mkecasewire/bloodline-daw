@@ -4295,7 +4295,9 @@ async function exportAbleton(withSound) {
       module: await WebAssembly.compile(await loadEngine()), rate: audio.sampleRate(), plan, saved, sample, signal,
     })
     const progress = (p) => sendExportState(1, p, -200, -200, 0, 'Packing Live set…')
-    const { name, blob } = await abletonArchive({ saved, sample, render, signal, progress })
+    const { exports, handle } = ui
+    const apart = JSON.parse(new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_save_layers(handle, ptr, length))))
+    const { name, blob } = await abletonArchive({ saved: apart, sample, render, signal, progress })
     signal.throwIfAborted()
     download(blob, name)
     sendExportState(2, 1, -200, -200, blob.size, 'Saved the Live set and its recordings.')

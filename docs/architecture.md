@@ -1560,6 +1560,7 @@ app_similar_found(h, turn: u32, words: [f64]) -> bool    news of a search; false
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_save_apart(h, mut out: [u8]) -> u32          the same with keys for very long settings of plugins, see “Several songs”; `app_load` refuses it if it has any
+app_save_layers(h, mut out: [u8]) -> u32         the same for a program without layers: each is a track with notes of its own, in a group with their source
 app_setting(h, key: [u8], mut out: [u8]) -> u32  the settings for such a key; bytes needed, 0 for no such key
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
