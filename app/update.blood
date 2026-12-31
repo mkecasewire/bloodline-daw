@@ -204,7 +204,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_chain(asked, mut cmds)
             m.prune()
         }
-        .Grid { msg: asked } => if m.drag.is_none() { m.on_launcher(move asked) }
+        .Grid { msg: asked } => if m.drag.is_none() {
+            m.on_launcher(move asked)
+            if std.mem.replace(mut m.launch.grid.action, .None) is .Escape { return on(mut m, .Escape, move cmds) }
+        }
         .LiveSets { msg: asked } => if m.drag.is_none() { m.on_live_sets(move asked, mut cmds) }
         .Plugin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
@@ -613,6 +616,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Aaf { msg: action } => aaf_command(mut m, action)
         .Tracker { msg: action } => tracker_command(mut m, action)
         .ReaperSave { msg: action } => m.on_reaper_save(action)
+        .AafSave { msg: action } => m.on_aaf_save(action)
         .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Lmms { msg: action } => lmms_command(mut m, action)
         .Hydrogen { msg: action } => hydrogen_command(mut m, action)
@@ -714,6 +718,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
         .Crossfader { msg: asked } => m.on_crossfader(asked)
+        .Second { msg: asked } => m.on_second(asked)
         .Link { msg: asked } => m.on_link(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()

@@ -30,6 +30,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
+| `sysex/` | pure Blood package | reading voices of the DX7 from System Exclusive files |
 | `abc/` | pure Blood package | reading tunes in ABC notation into the song of `midi/`, with their chords and words |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
@@ -72,7 +73,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
-| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, see [the design](design/companion.md) |
+| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, and CLAP plugins on Linux, see [the design](design/companion.md) |
 
 ## Rules
 
@@ -235,7 +236,8 @@ other motions than the one before. [The design](design/modulators.md) has the re
 
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
 to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. One in branch `b`
-of a Split has `65536 b` added to its role, with `b` from 1 to 4. Such devices stand directly behind their Split (kind 55), branch by
+of a Split has `65536 b` added to its role, with `b` from 1 to 4. The whole number below 0 says that no one may hear track `k`
+itself, as in an export without tracks marked **Listen first**: **Listen to sidechain** then does nothing. Devices in a branch stand directly behind their Split (kind 55), branch by
 branch, and can be neither a Split nor an instrument. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
@@ -877,6 +879,8 @@ bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came b
 bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
 bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
 bl_click(h, level: f64, sound: u32, parts: u32, song: bool) -> bool   how the metronome sounds, from the next click on
+bl_second(h, what: u32, marks: [u32]) -> bool   opens a second output: 0 off, 1 the metronome and the tracks and cells with these ids, 2 Main with them; Main has none of them
+bl_second_read(h, mut left: [f32], mut right: [f32]) -> bool   what it had in the last `bl_render`, of the same length; silence and false if it is off
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out effects whose delay is felt
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -950,6 +954,7 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+Motions, and effects that go with the song's beat, go on from where they were, which is ahead of that by the delay.
 
 The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
 earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
@@ -1541,6 +1546,8 @@ app_compare_file(h, name: [u8], json: [u8]) -> bool   shows what differs between
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_news(h, text: [u8])                          what an update added, shown in the status bar while nothing plays; empty for nothing
 app_run(h, name: [u8]) -> bool                   runs the command with this name in the search, for buttons in the guide; false if there is none
+app_seconds(h, chosen: u32, whole: bool, names: [u8]) -> bool   what can be the second output, one name a line; chosen from 1, 0 none
+app_second(h, mut out: [u32]) -> u32   1 if it has the whole mix, else 0, then the ids marked Listen first; numbers needed
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_appearance(h, wanted: u32, theme: u32, percent: u32, motion: u32, calm: bool) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_language(h, code: u32) -> u32                                     gets or sets the interface language: 0 English, 1 German, 2 Spanish, 6 Dutch; other values query without changing
@@ -1658,6 +1665,7 @@ app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON,
 app_reaper_backwards(h, mut out: [u8]) -> u32    1 for each path that is played backwards, of which the host stages a turned copy
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
+app_fm_bank_open(h, name: [u8], data: [u8], x: f32, y: f32) -> bool  shows the voices of a DX7 in a file dropped there; false after a notice if there are none
 app_lmms_open(h, name: [u8], data: [u8]) -> bool  preview an unpacked UTF-8 LMMS project without changing the song
 app_lmms_needs(h, mut out: [u8]) -> u32          the paths of its recordings as JSON, same size convention as app_live_needs
 app_lmms_found(h, found: [u8]) -> bool           one flag per recording
@@ -1675,6 +1683,11 @@ app_reaper_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one o
 app_reaper_save_rendered(h, place: u32, seconds: f64) -> bool  how long its audio has become
 app_reaper_save_text(h, mut out: [u8]) -> u32    the `.rpp` file; bytes needed
 app_reaper_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
+app_aaf_save_plan(h, rate: f64, mut out: [u8]) -> u32    takes down the song for "Save as AAF session", in frames at `rate`, and gives its recordings and what to render as JSON; 0 unless saving
+app_aaf_save_input(h, place: u32, mut out: [f64]) -> u32    the plan of one of those renders; 0 after a notice if it cannot be made
+app_aaf_save_made(h, facts: [f64]) -> bool       year, month, day, hour, minute, second, two numbers by chance, and of each file its frames (0 if missing), channels and how much louder it has to be played; then writes what lies around the files, false after a notice
+app_aaf_save_file(h, tail: bool, mut out: [u8]) -> u32    what lies before the files, or behind them; bytes needed
+app_aaf_save_state(h, state: u32, progress: f64, note: [u8])    0 stopped, 1 at work, 2 done, 3 failed, for the panel
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
 app_dawproject_needs(h, mut out: [u8]) -> u32    requested archive audio paths as JSON
 app_dawproject_found(h, found: [u8]) -> bool     one flag per requested archive audio path
@@ -1748,7 +1761,7 @@ Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choos
 choose the folder with its audio (arg 0) or take the files that have only the right name (1), `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `225` hide and check the song’s video on opening Export (0, answered with `app_export_film`) or restore its window on closing (−1), `226` choose the picture for exports (0) or remove it (1), `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
-devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
+devices, `42` play through device arg (0 is the default), `301` use the output at place arg of `app_seconds` as the second one (0 none), `302` read `app_second` again, `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `91` use motion arg (0 system, 1 less, 2 full), `280` lend the piece of the recording with id arg that `app_sample_wanted` names, `234` play the key below an instrument (see [Keys below an instrument](#keys-below-an-instrument)), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
 `138` choose MIDI files (0) or sheet music (1) (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `252` display the pages from `app_sheet_file`, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `288` choose a lyrics file, `289` save the lyrics file of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text), `169` turn the computer keys into notes (1) or shortcuts (0), `253` have held keys repeat every arg beats (0 for not at all), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), and 2 more if they join the clips that are there, `172` the next take goes round the loop, which ends at arg seconds, `246` and `247` the next take is only what lies between arg of the first and arg of the second, in seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg, or with -1 those of the copied devices, into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
@@ -1812,6 +1825,10 @@ joins them after decoding.
 
 "Save as REAPER project" uses `287` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
 renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
+"Save as AAF session" uses `335` to save (arg 0) or stop (-1). `web/aaf-export.js` calls the `app_aaf_save_*` functions and makes a WAV
+file of 24 bits of every recording and render, all at the rate of the engine. `aaf/write.blood` writes only what lies before and behind
+them, and the page puts them between, each from a multiple of 4096 bytes on. So the audio never passes through the memory of the app.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
@@ -3388,7 +3405,8 @@ part of the song do not wait.
 
 ## Plugins on tracks
 
-A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
+What is said here of VST3 plugins holds for CLAP plugins too: their ids begin with `434C4150`, which `plugin_format` tells from
+those of VST3 classes. A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
 tracks here. A VST3 instrument is one in `Track.instrument` and comes first. The engine never sees it: the page processes the track ahead of playback with the [companion
 app](design/companion.md) and gives the engine the result as a sample.
 
@@ -3626,6 +3644,13 @@ in a sampled instrument on a new track. The song does not change until the last 
 the same `Score`, the song as it is written. `write_out` writes its repeats, jumps, trills and swing out and gives a `midi.Song`, so `app/guitarpro_import.blood`
 shares tracks, instruments, mixer, tempos and named parts with MIDI files (`place_song`). A track has one wheel for all strings.
 
+## Sounds of a DX7
+
+`sysex/` reads the messages of a `.syx` file into voices with all numbers in range. `app/fm_voices.blood` makes a device for our
+FM synth from each: it weighs every operator by what it adds to the sound, takes the best of our four ways to join four of them, and
+lists what is left out. `app/fm_banks.blood` shows them in the state of an open file of own sounds (`SoundOffer`), so listening and
+keeping go the same way. The page has no recordings to hold for it (`offered` in `web/my-sounds.js`).
+
 ## MIDI files
 
 `app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.
@@ -3656,6 +3681,21 @@ Settings belong to the person and this browser, not to the project: they are not
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
 [companion app](design/companion.md) and its key. It first connects when the Plugins page is opened, because a browser may
 ask the user for permission then. While the companion is not running it looks again every three seconds.
+
+### The second output
+
+`engine/second.blood` takes what is marked out of a track after its effects, before its fader and sends, and brings it to the second
+output in the frame in which Main would have it. A marked cell takes its track there while it plays. The track changes sides on one
+frame, and only its last value from before dies away where it was. When another source follows a marked cell, that cell ends and
+the instrument and effects of the track are emptied, so none of it is ever in Main. The engine is told only while
+a second output is chosen; without one there is a check for each track. With a marked track nothing stands in for
+groups and Main, as when a cell plays. The marks are in the app, not in the project or the plan, so frozen tracks and undo do
+not know them. An export mutes the marked tracks in its own plan (`withoutTracks`), and refuses if a plugin on a bus already has them.
+
+The worklet gives it as a third output. `web/second-output.js` connects that to other channels of the same context, in the same block as
+Main, or sends it to an AudioContext on another device. There `ClockFollower` plays it 40 ms later, bends its speed by at most 0.2%
+to keep that distance, and fades where sound is missing. While the chosen output is not there, Main still goes without what is marked, so
+nothing comes out of the wrong speakers.
 
 ### What is new
 

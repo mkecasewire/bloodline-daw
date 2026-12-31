@@ -256,6 +256,29 @@ Choose **DAWproject** in the export dialog to save a `.dawproject` archive that 
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
 - Anything that cannot be taken along (such as controls set with **Move by itself**, missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
 
+## Save as an AAF session
+
+Pro Tools, Media Composer, DaVinci Resolve and other film and studio programs open AAF files.
+
+1. Open the project menu and choose **Save and send › AAF session…**, or search the commands for **Save as AAF session…**.
+2. Choose whether tracks with effects become finished sound, then click **Save**.
+3. Open the `.aaf` file in the other program. The audio is inside, so there is nothing to keep beside it.
+
+It holds the audio tracks with their names, volume and pan, volume that moves, the clips with their names, places, fades, crossfades,
+gain and level lines, and the parts of the song as markers. Clips stay on the exact frame. Each recording comes along whole, so you
+can pull the ends of a clip out again.
+
+An AAF file knows neither notes nor Bloodline's effects. Tracks with an instrument and frozen tracks always become one long clip of
+finished sound, and so do clips that follow the tempo or play at another pitch, one by one. The window says what becomes sound and
+what stays behind, such as sends, groups, mute and solo. Turn **Tracks with effects** off to keep the clips of such a track, without
+its effects.
+
+Fades become straight lines. AAF has no tempo, so set the tempo in the other program by hand if you need its grid. A file holds up
+to 2 GB of audio.
+
+Bloodline opens these files again and finds the same clips. It has not been tried with Pro Tools, Media Composer or Resolve yet, so
+open the file there once before you rely on it. If it does not work, export the stems instead.
+
 ## Save as a REAPER project
 
 1. Open the project menu and choose **Save and send › REAPER project…**, or search the commands for **Save as REAPER project…**.
