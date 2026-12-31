@@ -1,7 +1,11 @@
 // The page's side of the companion app that runs VST3 plugins. The protocol is in docs/design/companion.md.
+import { desktop } from './desktop.js'
 import { CompanionSocket } from './companion-socket.js'
 
 export const COMPANION_URL = 'ws://127.0.0.1:47813/'
+
+/** Shared by the plugin connection and the second connection for a sound driver. Never persist the desktop key. */
+export const companionAddress = (key, host = desktop) => host ? host.ask('companion') : { url: COMPANION_URL, key }
 
 const HEAD = 48
 // Of a note, and of a point of a setting's course.
@@ -17,10 +21,10 @@ const GONE = 'The companion app has stopped.'
  * Connects to the companion. Resolves to null if it is not running, or if the browser blocks it: the two look the same.
  * `key` is what an earlier `enterCode` returned. `onEvent` gets the events of the protocol, `onClose` is called once at the end.
  */
-export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, Socket = CompanionSocket } = {}) {
+export async function connectCompanion({ key, url = COMPANION_URL, onEvent = () => {}, onClose = () => {}, Socket = CompanionSocket } = {}) {
   let socket
   try {
-    socket = new Socket(COMPANION_URL)
+    socket = new Socket(url)
   } catch {
     return null
   }

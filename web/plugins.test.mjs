@@ -129,3 +129,22 @@ test('plugin preset requests distinguish Keep from the last place in My sounds',
   assert.deepEqual(called, [[777, null], [777, plugin]])
   await assert.rejects(plugins.preset(2 ** 32 + 777, sounds, tracks), /no longer/)
 })
+
+test('the installed program uses its own address and key, without storing a browser pairing or falling back', async () => {
+  const address = { key: '1'.repeat(64), url: 'ws://127.0.0.1:51904/' }
+  const states = []
+  const tried = []
+  const settings = { get: assert.fail, set: assert.fail }
+  const setup = value => createPlugins({
+    host: { on() {}, ask: name => { assert.equal(name, 'companion'); return value } },
+    settings, onChange: ({ state }) => states.push(state),
+    connect: async ({ url, key }) => { tried.push({ url, key }); return { paired: true, list: async () => LIST } },
+  })
+  const installed = setup(address)
+  assert.ok(installed.known())
+  await installed.find()
+  assert.equal(states.at(-1), 8 + COMPANION.ready)
+  await setup(null).find()
+  assert.equal(states.at(-1), 8 + COMPANION.missing)
+  assert.deepEqual(tried, [address])
+})

@@ -194,7 +194,7 @@ uint64_t changed_at (const std::string& plugin) {
 
 static int plug (Socket socket) { return static_cast<int> (socket); }
 
-Socket listen_at (int port) {
+Socket listen_at (int& port) {
 	int door = socket (AF_INET, SOCK_STREAM, 0);
 	if (door < 0) return NO_SOCKET;
 	sockaddr_in address {};
@@ -208,6 +208,9 @@ Socket listen_at (int port) {
 		close (door);
 		return NO_SOCKET;
 	}
+	socklen_t size = sizeof address;
+	if (::getsockname (door, reinterpret_cast<sockaddr*> (&address), &size)) { ::close (door); return NO_SOCKET; }
+	port = ntohs (address.sin_port);
 	return door;
 }
 Socket accept_from (Socket door) {

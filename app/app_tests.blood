@@ -2143,6 +2143,18 @@ test "the bar launches the companion, and shows the way to the download" {
     }
 }
 
+test "the installed program needs no download or launch button" {
+    let r = Rig.new()
+    assert r.m.set_system(1) && r.m.set_companion(9, 0, "")
+    r.m.menu = .Preferences { page: .Plugins }
+    r.redraw()
+    assert r.controls("Download…").is_empty() && r.controls("Launch companion").is_empty()
+    assert r.m.set_companion(12, 2, "") && r.m.companion_here()
+    r.m.menu = .None
+    r.redraw()
+    assert r.controls("Companion on").is_empty()
+}
+
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
     assert r.m.set_system(1)

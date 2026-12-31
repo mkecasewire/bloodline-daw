@@ -6,7 +6,7 @@
 struct Status { int pages, plugins; bool scanning; std::string code; bool sets, asks_for_sets; int folders; bool asks_for_folder; };
 
 /** Starts listening. `changed` is called on any thread whenever `status` would answer something new. */
-bool start_server (Scanner& scanner, const std::string& folder, std::function<void ()> changed);
+bool start_server (Scanner& scanner, const std::string& folder, std::function<void ()> changed, const std::string& key, int& port);
 Status status ();
 /** Every page has to pair again. */
 void forget_pages ();

@@ -331,7 +331,7 @@ static void register_address () {
 	if (now) (gtk.g_object_unref) (now);
 }
 
-int run_companion (bool log) {
+int run_companion (bool log, const char* app_folder, int port) {
 	if (!gtk.open ()) {
 		fputs ("Bloodline Companion needs GTK 3 (libgtk-3.so.0), which is not installed.\n", stderr);
 		return 1;
@@ -346,16 +346,19 @@ int run_companion (bool log) {
 		fputs ("Bloodline Companion needs a screen for its window, and there is none here.\n", stderr);
 		return 1;
 	}
-	if (!is_first ()) return 0;
+	if (!app_folder && !is_first ()) return 0;
 	start_main ();
 	make_window ();
 	work_in_loop ();
-	if (!start_companion (log)) {
+	if (!start_companion (log, app_folder ? app_folder : "", port)) {
+		if (app_folder) return 1;
 		tell_user ("Another program is using the connection that Bloodline needs (port 47813).");
 		return 1;
 	}
-	register_address ();
-	gtk.gtk_widget_show_all (window);
+	if (!app_folder) {
+		register_address ();
+		gtk.gtk_widget_show_all (window);
+	}
 	gtk.gtk_main ();
 	return 0;
 }
