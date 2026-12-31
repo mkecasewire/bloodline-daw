@@ -43,7 +43,7 @@ std::string failure (const std::string& re, const std::string& why);
 
 /** Messages through a pair of pipes between the companion and one of its processes. */
 struct Pipe {
-	enum Type : uint32_t { TEXT = 1, BINARY = 2, REFUSED = 3 /* text, and the process is about to end */ };
+	enum Type : uint32_t { TEXT = 1, BINARY = 2, REFUSED = 3 /* text, and the process is about to end */, BROKEN = 4 /* the same, as the file cannot be opened: only why */ };
 	Stream in {NO_STREAM}, out {NO_STREAM};
 	std::mutex lock;
 

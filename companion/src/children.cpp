@@ -117,18 +117,18 @@ static std::vector<std::string> split (const std::string& line, char at) {
 	return parts;
 }
 
-/** One line for each plugin: id, name, vendor, version, instrument. */
+/** One line for each plugin: id, name, vendor, version, instrument, kinds. */
 static std::vector<Found> read_plugins (const std::string& text, const std::string& path) {
 	std::vector<Found> plugins;
 	for (auto& line : split (text, '\n')) {
 		auto part = split (line, '\t');
-		if (part.size () == 5) plugins.push_back ({part[0], part[1], part[2], part[3], part[4] == "1", path});
+		if (part.size () == 5 || part.size () == 6) plugins.push_back ({part[0], part[1], part[2], part[3], part[4] == "1", path, part.size () == 6 ? part[5] : ""});
 	}
 	return plugins;
 }
 static std::string write_plugins (const std::vector<Found>& plugins) {
 	std::string text;
-	for (auto& p : plugins) text += p.id + "\t" + p.name + "\t" + p.vendor + "\t" + p.version + "\t" + (p.instrument ? "1" : "0") + "\n";
+	for (auto& p : plugins) text += p.id + "\t" + p.name + "\t" + p.vendor + "\t" + p.version + "\t" + (p.instrument ? "1" : "0") + "\t" + p.kind + "\n";
 	return text;
 }
 
@@ -147,10 +147,10 @@ static uint64_t scan_stamp (const std::string& path) {
 	return (stamp * 1099511628211ull + size) * 1099511628211ull + static_cast<uint64_t> (time.time_since_epoch ().count ());
 }
 
-/** Opens a file in its own process. Returns why that failed, or nothing. */
-static std::string look_inside (const std::string& path, std::vector<Found>& plugins) {
+/** Looks at a file in its own process, and opens it if there is no description or `failed`. Returns why that failed, or nothing. */
+static std::string look_inside (const std::string& path, bool failed, std::vector<Found>& plugins) {
 	Pipe pipe;
-	auto process = Process::start ({"scan", path}, pipe.in, pipe.out);
+	auto process = Process::start ({failed ? "try" : "scan", path}, pipe.in, pipe.out);
 	if (!process) return std::string (SYSTEM) + " could not start a process for it";
 	std::string text, why = "It crashed";
 	std::thread reader ([&] {
@@ -171,7 +171,7 @@ static std::string look_inside (const std::string& path, std::vector<Found>& plu
 }
 
 void Scanner::start (const std::string& folder, std::function<void ()> on_done) {
-	cache = folder + "/plugins.txt";
+	cache = folder + "/plugins-kinds.txt";
 	done = std::move (on_done);
 	load ();
 	scan (false);
@@ -190,7 +190,7 @@ void Scanner::run (bool failed) {
 		std::lock_guard<std::mutex> guard (lock);
 		for (auto& file : files) before.emplace (file.path, file);
 	}
-	struct Job { size_t slot; File file; bool late; };
+	struct Job { size_t slot; File file; bool late, failed; };
 	std::vector<Job> jobs;
 	std::vector<File> now;
 	for (auto& path : plugin_paths ()) {
@@ -200,7 +200,8 @@ void Scanner::run (bool failed) {
 			now.push_back (std::move (old->second));
 			continue;
 		}
-		jobs.push_back ({now.size (), {path, changed, "", {}}, old != before.end () && old->second.why == TIMEOUT});
+		jobs.push_back ({now.size (), {path, changed, "", {}}, old != before.end () && old->second.why == TIMEOUT,
+			old != before.end () && old->second.changed == changed});
 		// Keep discovery order and the names of known failures until their retries finish.
 		if (old != before.end () && old->second.changed == changed) now.push_back (std::move (old->second));
 		else now.emplace_back ();
@@ -219,7 +220,7 @@ void Scanner::run (bool failed) {
 			auto i = next.fetch_add (1);
 			if (i >= jobs.size ()) return;
 			auto& job = jobs[i];
-			job.file.why = look_inside (job.file.path, job.file.plugins);
+			job.file.why = look_inside (job.file.path, job.failed, job.file.plugins);
 			{
 				std::lock_guard<std::mutex> guard (lock);
 				files[job.slot] = std::move (job.file);
@@ -266,7 +267,19 @@ void Scanner::load () {
 		files.push_back (std::move (file));
 	}
 }
+void Scanner::failed (const std::string& path, const std::string& why) {
+	{
+		std::lock_guard<std::mutex> guard (lock);
+		auto file = std::find_if (files.begin (), files.end (), [&] (const File& f) { return f.path == path; });
+		if (file == files.end ()) return;
+		file->why = why;
+		file->plugins.clear ();
+	}
+	save ();
+	done ();
+}
 void Scanner::save () {
+	std::lock_guard<std::mutex> only (saving);
 	std::string text;
 	{
 		std::lock_guard<std::mutex> guard (lock);
@@ -293,7 +306,7 @@ std::string Scanner::list () {
 			failed += (failed.empty () ? "" : ",") + ("{\"file\":" + ::quoted (last_name (file.path))) + ",\"why\":" + ::quoted (file.why) + "}";
 		for (auto& p : file.plugins)
 			plugins += (plugins.empty () ? "" : ",") + ("{\"id\":" + ::quoted (p.id)) + ",\"name\":" + ::quoted (p.name) + ",\"vendor\":" + ::quoted (p.vendor) +
-				",\"version\":" + ::quoted (p.version) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
+				",\"version\":" + ::quoted (p.version) + ",\"kind\":" + ::quoted (p.kind) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
 	}
 	return std::string (",\"scanning\":") + (scanning ? "true" : "false") + ",\"plugins\":[" + plugins + "],\"failed\":[" + failed + "]}";
 }

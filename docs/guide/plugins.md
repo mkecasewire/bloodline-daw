@@ -63,12 +63,26 @@ Without the companion nothing is waited for.
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
-2. Type part of the name or maker to narrow the list. Use **More** and **Back**
+2. Type part of the name, maker, kind or a tag to narrow the list. Use **More** and **Back**
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
    the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
    the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
+
+## Find and organise plugins
+
+Open **FX** from a track or its mixer strip, or use **Ctrl+K** and search for **Add effect: VST3 plugin…**.
+For a missing plugin, select **Choose…**, then **Browse VST3…**. For an instrument, open the list from its instrument panel.
+
+- Type one or more words, such as a maker and **delay**. Use the up and down arrows in the search field and press **Enter** to choose.
+- Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
+  To see the kinds that plugins report, update the companion.
+- Use **Star** to add a plugin to **Favourites**. Click **Starred** to take it off the list. **Last ten** shows recent choices.
+- Click **Tags…**, type your own words and press **Enter**. Clear the field and save to remove them.
+- Use **Hide** to shorten the list. To bring a plugin back, click **Hidden**, then **Show**.
+
+These choices belong to your browser. A new scan keeps them. They travel with your settings in a backup.
 
 ## Let a plugin listen to another track (sidechain)
 
