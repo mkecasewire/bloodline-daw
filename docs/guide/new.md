@@ -16,11 +16,19 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   warmth and level, with sounds to start from for eight kinds of tracks. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
+  grows and ends where the clip begins. [Swell before…](app) Read more in [Arrangement](arrangement.md).
+- **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb and
+  chords. [Train your ears…](app) Read more in [Practise along](practice.md).
 - **Choose the sound of a synth on your desk by its name.** Type names or open a list, and change the program within the song.
   [Programs of the hardware synth…](app) Read more in [Choose an instrument](instruments.md).
 - **Edit the microphones of a drum kit as one.** Select the tracks and choose **Tracks together › Edit together** in the
   menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at the same moments.
   Read more in [The arrangement](arrangement.md).
+- **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer and keep the last
+  three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). Read more in [Saving and backups](storage.md).
+- **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or a
+  murmuring crowd, forty in all. See [Files](files.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.
@@ -34,6 +42,11 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what makes an instrument special, and drag it.** Harmonics shows its tones as bars, Transitions the path of the sweep to its
   beat, Phase synth its bent waves, Drone its slow layers, Accordion its reeds and Chip its wave to draw in. Their settings stand
   in titled groups. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Select time over folded tracks.** Drag from the lower part of a folded clip, below its name. Drag the name to move the clip.
+  Read more in [The arrangement](arrangement.md).
+- **Mix your songs into one long set.** Put saved songs and finished files in order and choose how each runs into the next, bar on bar.
+  Open the set as a new song, or download it with a list of titles and times. [Mix songs into a set…](app) Read more in
+  [Put together an album](album.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

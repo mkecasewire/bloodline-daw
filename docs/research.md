@@ -43,6 +43,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
 | Body, click | set the start marker there and clear the selection |
 | Body or empty lane, drag | select a time range, across tracks if dragged vertically |
 | Top corners of the body | drag to set fade length |
+| Folded clip | click selects it as the header does; a drag from the upper part, with the name, moves it and one from the lower part selects time; Ctrl+drag copies from both, and a finger moves it from both |
 
 - **Commands act on the selection.** With clips selected, they affect those clips. With a range selected, they affect only the
   part inside it, splitting clips at its edges.

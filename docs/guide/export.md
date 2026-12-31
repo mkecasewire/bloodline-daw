@@ -40,7 +40,7 @@ Open the project menu and choose **Finish and share › Credits…**. Everything
 
 Files you export carry the artist, those who wrote as composer, and the ISRC. The ISRC belongs to the whole recording, so a loop, a part or a
 video goes without it. [A page to listen…](app) and **Save a copy** leave the credits out unless you tick them. Sent tracks and
-templates never hold them. A backup of all songs does.
+templates never hold them. A backup of all songs and the copies in a folder you chose do.
 
 ## Podcasts and audiobooks
 
@@ -146,9 +146,10 @@ You get one ZIP with a WAV file for each track you can hear. All files start tog
 place them all at the same position.
 
 - Each track has its instrument, effects, automation, level and pan, and what the effects of its groups do to it.
-- A return, such as a reverb that several tracks share, gets a file of its own.
+- A return, such as a reverb that several tracks share, gets a file of its own. A return that takes the whole sound of a
+  track or group, as the chains of an imported rack do, is in the files of its tracks instead.
 - Played together, the files are your mix before the volume and effects of **Main**. That isn't exact if a group
-  of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
+  or chain of several tracks has an effect such as a compressor, which works on all of them together. The dialog and
   the text file in the ZIP tell you which groups.
 - A track that ducks another through a sidechain does so in the files too, without being heard there.
 - A VST3 plugin on a group is only in the file of that group, so turn on **Groups too** to get it.
@@ -207,9 +208,10 @@ tracks can share a channel and overlapping notes of the same pitch may be shorte
 Choose **DAWproject** in the export dialog to save a `.dawproject` archive that Bitwig Studio, Studio One, and Cubase can open. It includes tracks, groups, returns, sends, automation, equalisers, compressors, gates, limiters, audio and note clips, tempo and time signature changes, and markers.
 
 - Tick **Also as sound** to render each instrument track to a 32-bit float recording that sits beside its notes on a second, muted track. Tick **Replace notes** to put that recording in place of the notes instead.
+- The recording goes on until its effects have died away. The second track has the same automation of volume, pan and sends.
 - Frozen tracks use their frozen sound. Clips that follow the tempo or change pitch are written as they sound.
 - Bloodline writes one track at a time with progress, so large songs stay within memory. Click **Stop** to cancel.
-- Anything that cannot be taken along (such as missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
+- Anything that cannot be taken along (such as controls set with **Move by itself**, missing recordings, outdated frozen tracks, or unrendered instruments) is named in the message when the export finishes.
 
 ## Save as a REAPER project
 

@@ -1,0 +1,77 @@
+/// Tests for the places. `web/places.test.mjs` checks how fast the built engine makes them.
+namespace sounds
+
+/// Mean square of both sides and of their sum in mono, from `from` to `to`.
+priv fn place_power(a: Audio, from: u64, to: u64) -> (f64, f64) {
+    let (both, mono): (f64, f64) = (0.0, 0.0)
+    for i in from..to {
+        let (l, r) = (a.left[i].to_f64(), a.right[i].to_f64())
+        both += (l * l + r * r) / 2.0
+        mono += (l + r) * (l + r) / 4.0
+    }
+    (both / (to - from).to_f64(), mono / (to - from).to_f64())
+}
+
+priv fn place_db(x: f64) -> f64 { 10.0 * std.f64.log10(std.num.max(x, 1.0e-12)) }
+
+/// Ten of the places: the audio is clean and has no seam, equally loud, wide but whole in mono, and even all along.
+priv fn assert_places(from: u64) needs { std.test.Asserts } {
+    let places = [i for i in 0..SOUNDS.len() if SOUNDS[i].category == .Place]
+    assert places.len() == 40
+    let wrong = ""
+    for at in from..from + 10 {
+        let s = SOUNDS[places[at]].clone()
+        if s.seconds < 20.0 || s.seconds > 40.0 { wrong = "${wrong}${s.id}: ${s.seconds} s; " }
+        let a = assert_sound(places[at], 120.0, 48_000.0)
+        let data: Vec<f32> = []
+        for i in 0..a.left.len() { data.push(a.left[i]); data.push(a.right[i]) }
+        let loud = audio.measure_lufs(data, 48_000).integrated_lufs
+        // So any two are within 3 dB.
+        if (loud + 32.0).abs() > 1.5 { wrong = "${wrong}${s.id}: ${loud} LUFS; " }
+        let (both, mono) = place_power(a, 0, a.left.len())
+        let narrow = place_db(mono) - place_db(both)
+        if narrow < -3.0 || narrow > -0.02 { wrong = "${wrong}${s.id}: ${narrow} dB in mono; " }
+        // The loudest second, also across the seam, is not far above the rest.
+        let most: f64 = 0.0
+        for k in 0..a.left.len() / 48_000 { most = std.num.max(most, place_power(a, k * 48_000, (k + 1) * 48_000).0) }
+        let over = place_db(most) - place_db(both)
+        if over > 6.0 { wrong = "${wrong}${s.id}: a second is ${over} dB louder; " }
+    }
+    if wrong != "" { std.test.fail_msg(wrong) }
+}
+
+@timeout(ms: 300000)
+test "places repeat without a seam or an event, equally loud, 1 of 4" { assert_places(0) }
+@timeout(ms: 300000)
+test "places repeat without a seam or an event, equally loud, 2 of 4" { assert_places(10) }
+@timeout(ms: 300000)
+test "places repeat without a seam or an event, equally loud, 3 of 4" { assert_places(20) }
+@timeout(ms: 300000)
+test "places repeat without a seam or an event, equally loud, 4 of 4" { assert_places(30) }
+
+test "a place keeps its length and its sound at every tempo, and has a length at every rate" {
+    let .Some(slow) = render("place-fan", 60.0, 48_000.0) else { assert false; return }
+    let .Some(fast) = render_shifted("place-fan", 180.0, 48_000.0, 5) else { assert false; return }
+    assert slow.left.len() == 960_000 && slow.left == fast.left && slow.right == fast.right
+    assert frames("place-fan", 97.3, 44_100.0) == 882_000
+}
+
+test "a place at another rate keeps its pitch and level, across the seam too" {
+    let turn = 2.0 * std.f64.PI * 500.0
+    for frames in [22_050u64, 48_000, 8_000] {
+        let b = Bus.new(24_000, true)
+        for i in 0..b.frames {
+            let x = turn * i.to_f64() / 24_000.0
+            b.add(i, (0.5 * std.f64.sin(x)).to_f32(), (0.5 * std.f64.cos(x)).to_f32())
+        }
+        b.place_resample(frames)
+        assert b.frames == frames && b.data.len() == frames * 2
+        let worst: f64 = 0.0
+        for i in 0..frames {
+            let x = turn * i.to_f64() / frames.to_f64()
+            worst = std.num.max(worst, (b.data[i * 2].to_f64() - 0.5 * std.f64.sin(x)).abs())
+            worst = std.num.max(worst, (b.data[i * 2 + 1].to_f64() - 0.5 * std.f64.cos(x)).abs())
+        }
+        if worst > 0.001 { std.test.fail_msg("${frames}: off by ${worst}") }
+    }
+}
