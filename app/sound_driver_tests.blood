@@ -57,3 +57,11 @@ test "what the host says of drivers is taken whole or not at all" {
     bad[0] = 0
     assert !app_driver_runs(h, bad, []) && app_driver_runs(h, good, std.bytes.of_str("Out 1, Out 2"))
 }
+
+test "below the choice of a driver the page still says why the browser lists no outputs" {
+    let r = driver_rig(0, 384)
+    r.m.prefs.outputs = .Hidden
+    r.m.driver = SoundDriver { names: ["One"] }
+    r.redraw()
+    assert driver_page_says(r, tr(.En, "prefs.audio.hidden_1")) && driver_page_says(r, tr(.En, "prefs.audio.hidden_3"))
+}

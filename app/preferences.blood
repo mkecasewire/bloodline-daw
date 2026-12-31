@@ -173,10 +173,8 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
 priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
-    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
-    if d.chosen != 0 { return }
     let down = driver_list_h(d)
-    match p.outputs {
+    if d.chosen == 0 { match p.outputs {
         .Fixed => {
             note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0 + down)
             note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0 + down)
@@ -195,7 +193,9 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver) {
                 choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
             } }
         }
-    }
+    } }
+    // After the texts, which are not painted behind a control.
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
 }
 
 priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
