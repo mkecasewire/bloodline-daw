@@ -181,12 +181,13 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
     let .Some(c) = m.song.clip(id) else { return }
     let .Some(t) = m.song.track(c.track) else { return }
     let hue = track_colour(c.colour ?? t.colour)
+    let inks = ClipInks.of(hue, c.mute.is_some())
     let bg = fill(mut v, PANEL)
     v.col("detail", ui.Box { h: px(DETAIL_H), style: bg }) { mut v =>
         let rule = fill(mut v, DETAIL_RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
         v.row("parts", ui.Box { h: .Fill }) { mut v =>
-            draw_info(mut v, m, c, t.name, hue)
+            draw_info(mut v, m, c, t.name, inks.head)
             v.col("fields", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 7.0, pad: ui.Insets { left: 12.0, top: 9.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
                 let fields: [(str, ClipField); 6] = [("Start", .Start), ("End", .End), ("Length", .Length), ("Gain", .Gain), ("Fade in", .FadeIn), ("Fade out", .FadeOut)]
@@ -215,8 +216,8 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
             v.stack("wave", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 let h = mix(mix(mix(if m.lyrics.lane { 2 } else { 1 }, m.song.revision()), id.to_u64()), m.w.to_bits())
                 if v.begin_memo("wave", mix(h, if m.beat_marks { 1 } else { m.marker.to_bits() })) is .Some(memo) {
-                    let body = v.style(ui.Style { bg: .Some(ClipInks.of(hue, false).body), clip_children: true })
-                    v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
+                    let body = v.style(ui.Style { bg: .Some(inks.body), clip_children: true })
+                    v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue, if c.mute.is_some() { inks.wave } else { detail_ink(hue) }) }
                     v.end_memo(move memo)
                 }
                 let clear = invisible(mut v)
@@ -239,7 +240,9 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
         let moved = m.moved_text(c.sample, c.pitch)
         if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved, c.pitch == 0.0) }
-        if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
+        if m.gaps.view_of().any({ g => g.sample == c.sample && g.at < c.offset + c.dur && g.at + g.long > c.offset }) && c.takes.is_none() {
+            button(mut v, "repair", "Repair gaps", .Plain, 119.0, 22.0, false, Msg.EditSound { edit: .Repair })
+        } else if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
             v.row("tempo", ui.Box { h: px(22.0), gap: 6.0 }) { mut v =>
@@ -307,9 +310,9 @@ pub fn draw_field(mut v: ui.View<Msg>, m: Model, id: u32, text: str, i: u64, nam
     }
 }
 
-priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Color) {
+priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Color, ink: ui.Color) {
     let w = m.detail_w()
-    if m.beat_marks && paint_marks(mut v, m, c.id, detail_ink(hue)) { return }
+    if m.beat_marks && paint_marks(mut v, m, c.id, ink) { return }
     let h = DETAIL_H - 1.0
     let body = h - DETAIL_RULER_H - 1.0
     let top = DETAIL_RULER_H + 1.0
@@ -328,8 +331,9 @@ priv fn paint_detail(mut v: ui.View<Msg>, m: Model, c: session.Clip, hue: ui.Col
     block(mut v, 0.0, std.f64.floor(mid), w, 1.0, bar_ink)
     block(mut v, 0.0, DETAIL_RULER_H, w, 1.0, rgb(RULE))
     let peaks: Vec<session.Peak> = []
-    paint_faded(mut v, m, c, fades_of(m, c, blends_of(m, c)), 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, detail_ink(hue), mut peaks)
-    paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, detail_ink(hue))
+    paint_faded(mut v, m, c, fades_of(m, c, blends_of(m, c)), 0.0, w.to_u64(), c.start, zoom, mid, body / 2.0 - 2.0, ink, mut peaks)
+    paint_notes(mut v, m, c, (0.0, w), c.start, zoom, top + 2.0, body - 4.0, ink)
+    paint_detail_gaps(mut v, m, c, c.start, zoom, w, top, body)
     paint_dashes(mut v, (m.marker - c.start) * zoom, w, DETAIL_RULER_H, h)
     let lines = detail_fades(m, c, w, top + 1.0, h)
     v.canvas_static("fades", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>

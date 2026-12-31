@@ -111,6 +111,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        EKEYS => pick(EKEYS_TEXTS, i)
         PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
@@ -134,6 +135,7 @@ pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
         WAVETABLE if (across, up) == (WT_CUTOFF, WT_RESONANCE) => FILTER_PAIR
         KICK if up == across + 1 && (across == KICK_PITCH || across == KICK_PITCH + 2) => KICK_FALL_PAIR
         KICK if up == across + 1 && (across == KICK_SHAPE || across == KICK_SHAPE + 2) => KICK_LEVEL_PAIR
+        EKEYS if (across, up) == (EK_GAP, EK_HEIGHT) => PICKUP_PAIR
         CHIP if (across, up) == (CHIP_DECAY, CHIP_SUSTAIN) => NOTE_PAIR
         _ => ""
     }
@@ -165,6 +167,7 @@ priv const VOLUME_STEP_PAIR: str = "Sideways, how long this step takes; up, how 
 priv const BRIGHT_STEP_PAIR: str = "Sideways, how long this step takes; up, how bright both tones are at its end. Start high, and let the later steps fall."
 priv const PITCH_STEP_PAIR: str = "Sideways, how long this step takes; up, how far the note is above its pitch at its end, and down, below it. Start on the line, where it is in tune."
 priv const KICK_FALL_PAIR: str = "One point of the falling pitch. Sideways, when it comes; up, how high the pitch still is. Start left and low for a snappy kick."
+priv const PICKUP_PAIR: str = "Sideways, how far the pickup is from the tip: left is close, for a stronger bark. Up and down, from its centre, for more of the octave. Start left of the middle, a little high."
 priv const KICK_LEVEL_PAIR: str = "One point of the fading level. Sideways, when it comes; up, how loud the kick still is. Keep the first one high for a solid body."
 
 /// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
@@ -268,6 +271,7 @@ pub fn search_words(kind: u32) -> str {
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
+        EKEYS => "electric piano keyboard tine reed plucked string pickup tremolo"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
         ENDLESS => "shepard risset barberpole barber pole riser tension climb build up infinite illusion"
@@ -1029,6 +1033,25 @@ priv const STRUCK_TEXTS: [str; 16] = [
     "Blends from the first body to the second. In the middle lies one that does not exist; start at 0%.",
     "How large the body is. Up moves the overtones closer together and down spreads them; the note stays the same. Start at 100%.",
     LEVEL_TEXT,
+]
+
+priv const EKEYS_TEXTS: [str; 16] = [
+    "A struck metal tine, a flat reed, or a plucked string that damps quickly when you lift the key."
+    "Harder strikes bring out more of the high ringing tones, especially on loud notes."
+    "Move the pickup closer for a stronger bark when you play hard."
+    "Move the pickup above or below the centre of the vibrating tip to change its octave tone."
+    "How long a note takes to fade by 60 dB with the key down."
+    "How quickly the damper quiets a released note. The plucked string stops sooner."
+    "How much of the little mechanical knock you hear when a key comes back up."
+    "How far individual keys can stray from the tuning of the song, in cents."
+    "Make the sound swing between the two speakers."
+    "How many times each second the sound travels from side to side."
+    "How far the tremolo moves the sound to either side."
+    "Round off peaks in the amplifier, especially when several notes sound together."
+    "How hard the keys push the amplifier with Drive on."
+    "Roll off the deep bass and high treble like a small speaker."
+    "How much a harder strike raises the volume of a note."
+    "How loud the keys are before the track effects."
 ]
 
 priv const PIANOFORTE_TEXTS: [str; 18] = [

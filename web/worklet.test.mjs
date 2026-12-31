@@ -277,6 +277,22 @@ test('without a count-in the song begins at the next frame', () => {
   assert.deepEqual([...left.subarray(0, 3)], [0, 0.5, 0.5])
 })
 
+test('a counted song says how long the count goes on, and stops where it was asked to', () => {
+  const p = loaded()
+  globalThis.currentFrame = 0
+  p.send({ type: 'count', at: 0, beats: 1, until: 0.25, seq: 7 })
+  p.render(1)
+  assert.equal(posted.at(-1).wait, 0.5)
+  for (let i = 1; i < (0.9 * RATE) / BLOCK; i++) {
+    globalThis.currentFrame = i * BLOCK
+    p.render(1)
+  }
+  const states = posted.filter((m) => m.type === 'state')
+  assert.ok(states.some((m) => m.playing && !m.wait && m.position > 0.1))
+  const end = states.find((m) => !m.playing)
+  assert.ok(end && end.position > 0.23 && end.position <= 0.25 && !states.at(-1).playing)
+})
+
 test('a stop before the next process cancels the pending count', () => {
   const p = loaded()
   p.send({ type: 'count', at: 0, beats: 4, seq: 1 })
@@ -1039,4 +1055,56 @@ test('the stream of a plugin gets the notes of the song on the beat in each roun
     [2 * loop + 4800, 60, 0.5], [2 * loop + 9600, 60, 0], [2 * loop + 14400, 62, 0.25], [last[0], 62, 0],
   ])
   assert.ok(last[0] >= 420 * BLOCK && last[0] <= 424 * BLOCK)
+})
+
+test('worklet routes paged sample messages through the incoming queue with exact ABI args', () => {
+  const p = player()
+  const calls = []
+  const origX = p.made.engine.x
+  const handle = p.made.engine.handle
+  p.made.engine.x = {
+    ...origX,
+    bl_playing: () => 0,
+    bl_position: () => 0,
+    bl_latency: () => 0,
+    bl_sample_begin_paged: (h, id, channels, frames, pieceFrames) => {
+      calls.push(['beginPaged', h === handle, id, channels, frames, pieceFrames])
+      return 1
+    },
+    bl_sample_write_piece: (h, id, channel, piece, at, ptr, len) => {
+      const data = new Float32Array(origX.memory.buffer, ptr, len).slice()
+      calls.push(['writePiece', h === handle, id, channel, piece, at, data[0], len])
+      return 1
+    },
+    bl_sample_piece_ready: (h, id, piece) => {
+      calls.push(['readyPiece', h === handle, id, piece])
+      return 1
+    },
+    bl_sample_drop_piece: (h, id, piece) => {
+      calls.push(['dropPiece', h === handle, id, piece])
+      return 1
+    },
+  }
+  p.made.failed = false
+  posted = []
+
+  p.send({ type: 'beginPaged', id: 7, channels: 2, frames: 1_000_000, pieceFrames: 262_144 })
+  p.send({ type: 'writePiece', id: 7, piece: 3, at: 128, parts: [new Float32Array([0.25, 0.5]), new Float32Array([-0.25, -0.5])] })
+  p.send({ type: 'readyPiece', id: 7, piece: 3 })
+  p.send({ type: 'dropPiece', id: 7, piece: 3 })
+
+  assert.deepEqual(calls, [
+    ['beginPaged', true, 7, 2, 1_000_000, 262_144],
+    ['writePiece', true, 7, 0, 3, 128, 0.25, 2],
+    ['writePiece', true, 7, 1, 3, 128, -0.25, 2],
+    ['readyPiece', true, 7, 3],
+    ['dropPiece', true, 7, 3],
+  ])
+  assert.deepEqual(posted.map((m) => [m.type, m.ok]), [
+    ['answer', true],
+    ['answer', true],
+    ['answer', true],
+    ['answer', true],
+  ])
+  assert.equal(typeof posted[1].position, 'number')
 })

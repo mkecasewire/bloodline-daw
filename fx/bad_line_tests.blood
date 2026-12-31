@@ -67,3 +67,24 @@ test "bad line stuttering packet repeat avoids hard wrap clicks on a sustained t
     assert max_step < 0.35
 }
 
+
+test "a tiny file has no steps in the wave of a sustained tone" {
+    let input = sine(48_000, 330.0, 0.35, 48_000.0)
+    let d = device(BADLINE, 48_000.0, [(0, 0.0), (1, 96.0), (2, 100.0), (3, 0.0)])
+    let (l, _) = both(mut d, input)
+    // At twice the level the tone itself has corners of 0.0013.
+    assert sharpest(l[4800..]) < 0.01 && power(l[4800..]) > 0.0
+}
+
+test "a broken call lifts a voice by less than 6 dB" {
+    let input = noise(96_000, 0.5, 7)
+    // Words and gaps, as dull as a voice.
+    let soft = 0.0f32
+    for i in 0..input.len() {
+        soft += 0.12 * (input[i] - soft)
+        input[i] = soft * if i / 9600 % 2 == 0 { 2.0 } else { 0.7 }
+    }
+    let d = device(BADLINE, 48_000.0, [(0, 1.0), (1, 80.0), (2, 100.0), (3, 0.0)])
+    let (l, _) = both(mut d, input)
+    assert db(std.f64.sqrt(power(l) / power(input))) < 5.0
+}

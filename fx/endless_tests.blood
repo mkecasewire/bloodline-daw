@@ -130,3 +130,17 @@ test "faster copies fold nothing down" {
         assert db(spectrum_at(l[48_000..], hz, 48_000.0) / 24_000.0 / 0.5) < -60.0
     }
 }
+
+test "the opening filter keeps the loudness of a mix with much bass" {
+    let hiss = noise(384_000, 0.5, 4)
+    let input: Vec<f32> = Vec.with_capacity(hiss.len())
+    let low: f64 = 0.0
+    let lower: f64 = 0.0
+    for x in hiss { low += 0.03 * (x.to_f64() - low); lower += 0.03 * (low - lower); input.push((4.0 * lower).to_f32()) }
+    let .Some(sound) = catalog.preset(ENDLESS, 2) else { assert false; return }
+    assert sound.name == "Filter that keeps opening"
+    let d = device(ENDLESS, RATE, [])
+    for i in 0..sound.values.len() { assert d.set(i.to_u32(), sound.values[i]) }
+    let (l, _) = both(mut d, input)
+    assert std.f64.abs(endless_level(l) - endless_level(input)) < 6.0
+}

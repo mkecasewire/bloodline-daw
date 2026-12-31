@@ -345,3 +345,68 @@ test('every truncation and 10,000 seeded damaged files return safe fields', asyn
     await verify(data)
   }
 })
+
+test('loop metadata reads our exported WAV after its audio and distinguishes one-shots', async () => {
+  const { wavPlace } = await import('./wav-place.js')
+  const { wavTags } = await import('./file-tags.js')
+  const wav = (loop) => {
+    const chunks = [...bytes('WAVEdata'), ...le(2), 0, 0, ...wavTags({ key: 'Am' }),
+      ...wavPlace({ rate: 48000, frames: 96000, start: 0, bpm: 118, loop, key: 'Am' })]
+    return file([...bytes('RIFF'), ...le(chunks.length), ...chunks])
+  }
+  const tag = await readTags(wav(true))
+  assert.equal(tag.loopBpm, 118)
+  assert.deepEqual(tag.key, am)
+  const shot = await readTags(wav(false))
+  assert.equal(shot.oneShot, true)
+  assert.equal(shot.loopBpm, undefined)
+})
+
+test('loop metadata reads basc from AIFF and CAF and uses the decoded length', async () => {
+  const basic = (scale, type) => [...u32(1), ...u32(4), 0, 69, 0, scale, 0, 4, 0, 4, 0, type, ...zero(66)]
+  const aiff = b => file([...bytes('FORM'), ...u32(12 + b.length), ...bytes('AIFFbasc'), ...u32(b.length), ...b])
+  const caf = b => file([...bytes('caff'), 0, 1, 0, 0, ...bytes('basc'), ...zero(4), ...u32(b.length), ...b])
+  for (const wrap of [aiff, caf]) {
+    const blob = wrap(basic(1, 0))
+    const tags = await readTags(blob, { seconds: 2 })
+    assert.equal(tags.loopBpm, 120)
+    assert.deepEqual(tags.key, am)
+    assert.deepEqual(await readTags(blob, { seconds: 0.01 }), {})
+    const major = Object.assign(wrap(basic(2, 0)), { name: 'Am 90 BPM.aif' })
+    assert.deepEqual((await readTags(major, { seconds: 2 })).key, { tonic: 9, minor: false })
+    assert.deepEqual(await readTags(wrap(basic(1, 1)), { seconds: 2 }), { oneShot: true })
+    assert.deepEqual(await readTags(wrap(basic(1, 2)), { seconds: 2 }), {})
+  }
+})
+
+test('loop metadata reads the Apple CAF UUID and ignores damaged sizes and tempos', async () => {
+  const info = [...Buffer.from('29819273b5bf4aefb78d62d1ef90bb2c', 'hex'), ...u32(3),
+    ...bytes('Beat Count\x008\0Key Signature\0A\0Key Type\0minor\0')]
+  const caf = file([...bytes('caff'), 0, 1, 0, 0, ...bytes('uuid'), ...zero(4), ...u32(info.length), ...info])
+  assert.deepEqual(await readTags(caf, { seconds: 4 }), { loopBpm: 120, bpm: 120, key: am })
+  for (const blob of [caf.slice(0, -1), file([...bytes('FORM'), ...u32(32), ...bytes('AIFFbasc'), ...u32(20), ...zero(19)]),
+    file([...bytes('RIFF'), ...le(36), ...bytes('WAVEacid'), ...le(24), ...zero(20), ...le(0x7f800000)])]) {
+    assert.deepEqual(await readTags(blob, { seconds: 4 }), {})
+  }
+})
+
+test('Sounds sends an embedded A major loop key despite an Am filename', async () => {
+  const { createSampleFolders } = await import('./sample-folders.js')
+  const basic = [...u32(1), ...u32(4), 0, 69, 0, 2, 0, 4, 0, 4, 0, 0, ...zero(66)]
+  const loop = file([...bytes('FORM'), ...u32(12 + basic.length), ...bytes('AIFFbasc'), ...u32(basic.length), ...basic])
+  Object.assign(loop, { name: 'Am 90 BPM.aif', webkitRelativePath: 'Packs/Am 90 BPM.aif' })
+  const keys = []
+  const sounds = createSampleFolders({
+    app: {
+      news: () => true, key: (...args) => keys.push(args), unkeyed: () => false,
+      heard: () => 120, shift: () => 0,
+    },
+    storage: { all: async () => new Map(), put: async () => {} },
+    decode: async () => ({ rate: 8000, channels: [new Float32Array(16000)] }),
+    pickFiles: async () => [loop], report: message => assert.fail(message),
+  })
+  await sounds.open(0)
+  await sounds.make({ file: 0, place: false })
+  assert.equal((await sounds.make({ file: 0, place: true })).bpm, 120)
+  assert.deepEqual(keys, [[0, 9, false, 1, -2], [0, 9, false, 1, -2]])
+})

@@ -94,8 +94,10 @@ priv fn tiny_file(mut c: LineChannel, poles: [f64], x: f64, amount: f64, level: 
         let band = width * mid
         b.level = std.f64.max(band.abs(), b.level * release)
         let mask = amount * amount * level * (0.02 + 0.16 * worn_unit(bits >> (j * 5)) + 0.01 * j.to_f64())
-        b.gain += (if b.level > mask { 1.0 - b.gain } else { -b.gain }) * (1.0 - release) * 15.0
-        sum += b.gain * std.f64.round(band / step) * step
+        // The level of a band goes in coarse steps, not its wave: steps in the wave are clicks.
+        let kept = if b.level > mask { std.f64.round(b.level / step) * step / b.level } else { 0.0 }
+        b.gain += (kept - b.gain) * (1.0 - release) * 15.0
+        sum += b.gain * band
         c.bands[j] = b
     }
     let made_up = sum * (1.0 + 0.85 * amount)
@@ -134,8 +136,9 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         let a = line_voice(mut u.left, l, u.hp, u.lp)
         let b = line_voice(mut u.right, r, u.hp, u.lp)
         let gain = 1.0 + amount * 2.0 / (0.25 + u.level)
-        let call_l = line_drive(a * gain)
-        let call_r = line_drive(b * gain)
+        // The drive lifts soft words, so all of it comes down a little.
+        let call_l = line_drive(a * gain) * (1.0 - 0.25 * amount)
+        let call_r = line_drive(b * gain) * (1.0 - 0.25 * amount)
         let (prev_l, prev_r) = u.packet[u.pos]
         let ramp = 1000.0 / u.rate
         if u.missing > 0 {
