@@ -1,0 +1,176 @@
+/// Every line of `catalog/waits.blood`: a setting is silent while the other one is not as it must be, and heard when it is.
+namespace engine
+
+priv const WAIT_RATE: u64 = 48_000
+/// The other setting changes at the first, and the setting itself at the second, when nothing glides any more.
+priv const WAIT_TURN: u64 = 9_600
+priv const WAIT_CHANGE: u64 = 19_200
+priv const WAIT_END: u64 = 33_600
+priv const WAIT_BLOCK: u64 = 480
+
+// Kicks, chords and noise, loud and soft.
+priv fn wait_sound() -> (Vec<f32>, Vec<f32>) {
+    let (left, right): (Vec<f32>, Vec<f32>) = ([], [])
+    let seed = 77u64
+    let levels = [0.9f64, 0.08, 0.5, 0.0, 0.7, 0.2, 0.6]
+    for i in 0..WAIT_END {
+        let t = i.to_f64() / WAIT_RATE.to_f64()
+        let kick = std.f64.exp(-(i % 12_000).to_f64() / 2400.0) * std.f64.sin(t * 350.0)
+        let tone = 0.3 * std.f64.sin(t * 691.0) + 0.2 * std.f64.sin(t * 2080.0) + 0.15 * std.f64.sin(t * 13_886.0) + 0.1 * std.f64.sin(t * 44_045.0)
+        let (a, b) = (audio.rng_bipolar(mut seed).to_f64(), audio.rng_bipolar(mut seed).to_f64())
+        let level = levels[i / 4800]
+        left.push((0.5 * kick + level * (tone + 0.15 * a)).to_f32())
+        right.push((0.5 * kick + level * (0.7 * tone + 0.15 * b)).to_f32())
+    }
+    (left, right)
+}
+
+priv fn wait_set(mut effects: Vec<fx.Device>, mut players: Vec<synth.Instrument>, index: u32, value: f64) {
+    for d in mut effects { let _ = d.set(index, value) }
+    for d in mut players { let _ = d.set(index, value) }
+}
+
+// Both sides of what a device makes with some settings, which change at two times.
+priv fn wait_render(kind: u32, values: [f64], turn: Option<(u32, f64)>, change: Option<(u32, f64)>, sound: ([f32], [f32])) -> Vec<f32> {
+    let left = sound.0.to_vec()
+    let right = sound.1.to_vec()
+    let effects: Vec<fx.Device> = []
+    let players: Vec<synth.Instrument> = []
+    if move fx.Device.new(kind, WAIT_RATE.to_f32()) is .Some(d) { effects.push(move d) }
+    if move synth.Instrument.new(kind, WAIT_RATE.to_f32()) is .Some(d) { players.push(move d) }
+    for i in 0..values.len() { wait_set(mut effects, mut players, i.to_u32(), values[i]) }
+    let keys = if catalog.has_pads(kind) { [36u32, 36, 36] } else { [48u32, 55, 60] }
+    for at in 0..WAIT_END / WAIT_BLOCK {
+        let from = at * WAIT_BLOCK
+        let to = from + WAIT_BLOCK
+        if from == WAIT_TURN && turn is .Some((i, x)) { wait_set(mut effects, mut players, i, x) }
+        if from == WAIT_CHANGE && change is .Some((i, x)) { wait_set(mut effects, mut players, i, x) }
+        for d in mut effects {
+            if catalog.takes_key(kind) {
+                let key = [sound.1[(i + 9600) % WAIT_END] for i in from..to]
+                d.process_keyed(mut left[from..to], mut right[from..to], key, key)
+            } else { d.process_at(mut left[from..to], mut right[from..to], from.to_f64() / 24_000.0, 120.0) }
+        }
+        for d in mut players {
+            if at == 0 { let _ = d.note_on(keys[0], 0.9) }
+            if at == 14 { let _ = d.note_on(keys[1], 0.4) }
+            if at == 18 { let _ = d.song_wheels(0.2, 0.7, 0.6) }
+            if at == 44 { d.note_off(keys[0]); let _ = d.note_on(keys[2], 0.7) }
+            if at == 55 { d.note_off(keys[1]); d.note_off(keys[2]) }
+            let _ = d.render(mut left[from..to], mut right[from..to], sound.0[0..14_400], [])
+        }
+    }
+    for x in right { left.push(x) }
+    left
+}
+
+// Another value of a setting, far enough from the old one to be heard.
+priv fn wait_other(p: catalog.Param, old: f64, mut seed: u64) -> f64 {
+    for _ in 0..50 {
+        let part = 0.5 + 0.5 * audio.rng_bipolar(mut seed).to_f64()
+        if p.whole {
+            let x = std.f64.min(p.max, p.min + std.f64.floor(part * (p.max - p.min + 1.0)))
+            if x != old { return x }
+        } else if std.f64.abs(part - p.slider().travel(old)) > 0.2 { return std.f64.clamp(p.slider().at(part), p.min, p.max) }
+    }
+    if old == p.min { p.max } else { p.min }
+}
+
+// Settings by chance. What silences all the others stays as it was.
+priv fn wait_values(ps: [catalog.Param], mut seed: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for p in ps {
+        let part = 0.5 + 0.5 * audio.rng_bipolar(mut seed).to_f64()
+        out.push(if p.name is "Mix" | "Level" | "Output" || part < 0.4 { p.default } else if part < 0.5 { p.min } else if part < 0.6 { p.max } else { wait_other(p, p.default, mut seed) })
+    }
+    out
+}
+
+// Gives a setting all that it waits for, and those the same.
+priv fn wait_meet(kind: u32, ps: [catalog.Param], mut values: Vec<f64>, index: u32, deep: u32, mut seed: u64) {
+    // Two can wait for each other.
+    if deep == 0 { return }
+    for (other, need) in catalog.waits(kind, index) {
+        let i = other.to_u64()
+        if !need.met(values[i]) {
+            match need {
+                .Is(x) | .Least(x) => values[i] = x
+                .Not(x) => { while !need.met(values[i]) { values[i] = wait_other(ps[i], x, mut seed) } }
+            }
+        }
+        wait_meet(kind, ps, mut values, other, deep - 1, mut seed)
+    }
+}
+
+priv fn wait_apart(a: [f32], b: [f32]) -> f32 {
+    let most = 0.0f32
+    for i in 0..a.len() { most = std.num.max(most, (a[i] - b[i]).abs()) }
+    most
+}
+
+// What is wrong with the lines of these kinds. Those with the numbers 1 and 2 stand for the others, but not
+// for the operators of the FM synth.
+priv fn wait_faults(kinds: [u32], tries: u64) -> str {
+    let sound = wait_sound()
+    let faults: Vec<str> = []
+    for kind in kinds {
+        let ps = catalog.params(kind)
+        for k in 0..ps.len() {
+            let index = k.to_u32()
+            if catalog.has_pads(kind) && index >= catalog.pad_params(kind) { break }
+            let waits = catalog.waits(kind, index)
+            if waits.is_empty() { continue }
+            let digits = [d for d in 0..10 if ps[k].name.contains("$d")]
+            if digits.len() > 1 || ps[k].name.contains("11") || ps[k].name.contains("22") || (digits.len() == 1 && digits[0] != 1 && digits[0] != 2 && kind != catalog.FM) { continue }
+            for (other, need) in waits {
+                let o = other.to_u64()
+                if o >= ps.len() { faults.push("$kind ${ps[k].name} waits for nothing"); continue }
+                let seed = kind.to_u64() * 7919 + k * 31 + o
+                let heard = false
+                for _ in 0..tries {
+                    let values = wait_values(ps, mut seed)
+                    wait_meet(kind, ps, mut values, index, 3, mut seed)
+                    let bad = values[o]
+                    while need.met(bad) { bad = match need { .Is(_) => wait_other(ps[o], bad, mut seed), .Not(x) => x, .Least(_) => ps[o].min } }
+                    // What is held or frozen goes on sounding, so there has to be something first.
+                    let keeps = ps[o].name is "Freeze" | "Hold"
+                    if !keeps { values[o] = bad }
+                    let to = wait_other(ps[k], values[k], mut seed)
+                    let turn: Option<(u32, f64)> = if keeps { .Some((other, bad)) } else { .None }
+                    let still = wait_render(kind, values, turn, .None, (sound.0, sound.1))
+                    // The two settings from the start: to move one lets a compressor or a level match listen anew for a moment.
+                    let change: Option<(u32, f64)> = if keeps { .Some((index, to)) } else { .None }
+                    if !keeps { values[k] = to }
+                    let gap = wait_apart(still, wait_render(kind, values, turn, change, (sound.0, sound.1)))
+                    if gap != 0.0 { faults.push("$kind ${ps[k].name} is heard with ${ps[o].name} at $bad: $gap"); break }
+                }
+                for n in 0..40 {
+                    let values = wait_values(ps, mut seed)
+                    wait_meet(kind, ps, mut values, index, 3, mut seed)
+                    let to = wait_other(ps[k], values[k], mut seed)
+                    let was = wait_render(kind, values, .None, .None, (sound.0, sound.1))
+                    // From the start, or while it plays.
+                    let change: Option<(u32, f64)> = if n % 2 == 0 { .Some((index, to)) } else { .None }
+                    values[k] = if n % 2 == 0 { values[k] } else { to }
+                    if wait_apart(was, wait_render(kind, values, .None, change, (sound.0, sound.1))) > 0.0001 { heard = true; break }
+                }
+                if !heard { faults.push("$kind ${ps[k].name} is never heard, ${ps[o].name}") }
+            }
+        }
+    }
+    std.text.join(faults, "\n")
+}
+
+test "a setting of an effect that waits for another is silent until then" {
+    let list: Vec<u32> = []
+    for k in catalog.EFFECTS { list.push(k) }
+    let faults = wait_faults(list, 3)
+    assert faults == ""
+}
+
+test "a setting of an instrument that waits for another is silent until then" {
+    let list: Vec<u32> = []
+    for k in catalog.INSTRUMENTS { list.push(k) }
+    let faults = wait_faults(list, 3)
+    assert faults == ""
+}

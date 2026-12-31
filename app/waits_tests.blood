@@ -1,0 +1,54 @@
+namespace app
+
+priv fn waiting_ink(r: Rig, id: u32, index: u32) -> u32 { if r.m.song.device(id) is .Some(x) { r.m.name_ink(x.to_owned(), index) } else { 0 } }
+
+priv fn waiting_why(r: Rig, id: u32, index: u32) -> str { if r.m.song.device(id) is .Some(x) { r.m.waiting(x.to_owned(), index) ?? "" } else { "" } }
+
+test "a setting that waits for another is paler, says why and still moves" {
+    let r = effects_rig()
+    r.m.explain.on = true
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    let plain = catalog.explain(catalog.VOWEL, catalog.VOW_VOWEL) ?? ""
+    rest_on(mut r, "Vowel")
+    assert shown_text(r) == plain && waiting_ink(r, id, catalog.VOW_VOWEL) == TEXT
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 1.0)
+    r.redraw()
+    assert shown_text(r) == "Does nothing while Movement is In time. $plain" && waiting_ink(r, id, catalog.VOW_VOWEL) == OFF_TEXT
+    r.tab_to("Vowel")
+    let before = if r.m.setting(id, catalog.VOW_VOWEL) is .Some((_, x)) { x } else { -1.0 }
+    r.key(0, 39.0)
+    assert r.m.setting(id, catalog.VOW_VOWEL) is .Some((_, now)) && now > before
+    assert waiting_why(r, id, catalog.VOW_ATTACK) == "Does nothing while Movement is In time." && waiting_why(r, id, catalog.VOW_TIME) == ""
+    // Movement can be different in the next moment.
+    assert r.m.song.set_lane_points(r.m.setting_control(id, catalog.VOW_MOVEMENT), [session.Point { beat: 0.0, value: 1.0 }])
+    assert waiting_why(r, id, catalog.VOW_ATTACK) == ""
+}
+
+test "the reason and the explanation fit into two lines of a window of 1,024" {
+    let r = effects_rig()
+    let room = 1024.0 - 12.0 - 188.0 - SWITCH_ROOM
+    let kinds: Vec<u32> = []
+    for k in catalog.EFFECTS { kinds.push(k) }
+    for k in catalog.INSTRUMENTS { kinds.push(k) }
+    let long: Vec<str> = []
+    for kind in kinds {
+        for i in 0..catalog.param_count(kind) {
+            for (other, need) in catalog.waits(kind, i) {
+                let values = [p.default for p in catalog.params(kind)]
+                let .Some(p) = catalog.param(kind, other) else { continue }
+                for n in 0..13 {
+                    let v = std.f64.min(p.max, p.min + n.to_f64())
+                    if !need.met(v) { values[other.to_u64()] = v }
+                }
+                if !need.met(0.0) && p.accepts(0.0) { values[other.to_u64()] = 0.0 }
+                let x = session.Device { id: 9_999_999, kind, on: true, params: values.clone() }
+                let why = r.m.waiting(x, i) ?? ""
+                let text = "$why ${catalog.explain(kind, i) ?? ""}"
+                if why.is_empty() || in_lines(text, room).len() > 2 { long.push("$kind $i $text") }
+            }
+        }
+    }
+    let list = std.text.join(long, "\n")
+    assert list == ""
+}

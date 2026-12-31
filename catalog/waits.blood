@@ -1,0 +1,199 @@
+/// Which settings do nothing until another one has a certain value. The panels draw them paler and say why.
+namespace catalog
+
+/// What the other setting must be.
+@derive(Copy)
+pub enum Need {
+    Is(f64)
+    Not(f64)
+    Least(f64)
+}
+
+/// Whether a value will do.
+pub fn Need.met(need: Need, value: f64) -> bool {
+    match need {
+        .Is(x) => value == x
+        .Not(x) => value != x
+        .Least(x) => value >= x
+    }
+}
+
+// `settings` are names with commas between them. `#` is any number, and the same one in `other`. A setting in several lines needs
+// them all. One that needs this or that is not here, nor are those that a mix or a level of 0 silences with all the others.
+// `engine/waits_tests.blood` proves every line.
+priv struct Line {
+    kind: u32
+    settings: str
+    other: str
+    need: Need
+}
+
+priv const LINES: [Line; 137] = [
+    Line { kind: EQUALISER, settings: "Band # shape, Band # frequency, Band # gain, Band # Q", other: "Band # on", need: .Is(1.0) }
+    Line { kind: LARGE_EQ, settings: "Band # shape, Band # frequency, Band # gain, Band # Q, Band # slope, Band # channel", other: "Band # on", need: .Is(1.0) }
+    Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Gain limit, Band # Q, Band # Threshold, Band # Ratio, Band # Attack, Band # Release", other: "Band # On", need: .Is(1.0) }
+    Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Q, Band # Threshold, Band # Ratio, Band # Attack, Band # Release", other: "Band # Gain limit", need: .Not(0.0) }
+    Line { kind: DYNAMIC_EQ, settings: "Band # Shape, Band # Frequency, Band # Gain limit, Band # Q, Band # Threshold, Band # Attack, Band # Release", other: "Band # Ratio", need: .Not(1.0) }
+    Line { kind: COMPRESSOR, settings: "Threshold, Attack, Release, Knee", other: "Ratio", need: .Not(1.0) }
+    Line { kind: COMPRESSOR, settings: "Threshold, Ratio, Attack, Release, Knee, Makeup, Mix", other: "Listen to sidechain", need: .Is(0.0) }
+    Line { kind: CHORUS, settings: "Sync, Rate, Beats, Spread", other: "Depth", need: .Not(0.0) }
+    Line { kind: FLANGER, settings: "Sync, Rate, Beats, Spread", other: "Depth", need: .Not(0.0) }
+    Line { kind: PHASER, settings: "Sync, Rate, Beats, Spread", other: "Depth", need: .Not(0.0) }
+    Line { kind: CHORUS, settings: "Rate", other: "Sync", need: .Is(0.0) }
+    Line { kind: FLANGER, settings: "Rate", other: "Sync", need: .Is(0.0) }
+    Line { kind: PHASER, settings: "Rate", other: "Sync", need: .Is(0.0) }
+    Line { kind: CHORUS, settings: "Beats", other: "Sync", need: .Is(1.0) }
+    Line { kind: FLANGER, settings: "Beats", other: "Sync", need: .Is(1.0) }
+    Line { kind: PHASER, settings: "Beats", other: "Sync", need: .Is(1.0) }
+    Line { kind: DELAY, settings: "Low cut, High cut", other: "Feedback", need: .Not(0.0) }
+    Line { kind: GATE, settings: "Threshold, Floor, Attack, Hold, Release, Hysteresis", other: "Ratio", need: .Not(1.0) }
+    Line { kind: GATE, settings: "Threshold, Ratio, Attack, Hold, Release, Hysteresis", other: "Floor", need: .Not(0.0) }
+    Line { kind: DE_ESSER, settings: "Frequency, Threshold", other: "Range", need: .Not(0.0) }
+    Line { kind: GLITCH, settings: "Division", other: "Mode", need: .Is(1.0) }
+    Line { kind: GLITCH, settings: "Stop, Tape time", other: "Mode", need: .Is(3.0) }
+    Line { kind: GLITCH, settings: "Gate pattern, Swing", other: "Mode", need: .Is(4.0) }
+    Line { kind: GLITCH, settings: "Sweep period, Start cutoff, End cutoff", other: "Mode", need: .Least(5.0) }
+    Line { kind: GLITCH, settings: "Mix", other: "Mode", need: .Not(0.0) }
+    Line { kind: AMP, settings: "Gate level", other: "Gate", need: .Is(1.0) }
+    Line { kind: AMP, settings: "Microphone", other: "Cabinet", need: .Not(0.0) }
+    Line { kind: MULTIBAND, settings: "# Threshold, # Ratio, # Attack, # Release, # Knee, # Gain, # Upwards, # Max lift", other: "# On", need: .Is(1.0) }
+    Line { kind: MULTIBAND, settings: "# Threshold, # Attack, # Release, # Knee, # Upwards, # Max lift", other: "# Ratio", need: .Not(1.0) }
+    Line { kind: MULTIBAND, settings: "# Max lift", other: "# Upwards", need: .Is(1.0) }
+    Line { kind: DUCKER, settings: "Every, Hold, Recover, Shape", other: "Depth", need: .Not(0.0) }
+    Line { kind: VOCODER, settings: "Root, Chord", other: "Built-in synth", need: .Is(1.0) }
+    Line { kind: VOCODER, settings: "Attack, Release", other: "Hold", need: .Is(0.0) }
+    Line { kind: FILTER, settings: "Morph", other: "Type", need: .Is(4.0) }
+    Line { kind: FILTER, settings: "LFO shape, LFO sync, LFO rate, LFO time, Stereo phase", other: "LFO amount", need: .Not(0.0) }
+    Line { kind: FILTER, settings: "LFO rate", other: "LFO sync", need: .Is(0.0) }
+    Line { kind: FILTER, settings: "LFO time", other: "LFO sync", need: .Is(1.0) }
+    Line { kind: FILTER, settings: "Env attack, Env release", other: "Env amount", need: .Not(0.0) }
+    Line { kind: ECHO, settings: "Time left, Time right", other: "Sync", need: .Is(0.0) }
+    Line { kind: ECHO, settings: "Note L, Note R", other: "Sync", need: .Is(1.0) }
+    Line { kind: ECHO, settings: "Feedback, Low cut, High cut, Blur, Soften, Noise, Saturation", other: "Freeze", need: .Is(0.0) }
+    Line { kind: ECHO, settings: "Low cut, High cut, Blur, Soften, Saturation", other: "Feedback", need: .Not(0.0) }
+    Line { kind: ECHO, settings: "Wow, Flutter", other: "Reverse", need: .Is(0.0) }
+    Line { kind: SPACE, settings: "Damp highs, Damp lows, Shimmer, Pitch, Tail, Tail length", other: "Freeze", need: .Is(0.0) }
+    Line { kind: SPACE, settings: "Shimmer, Pitch", other: "Tail", need: .Is(0.0) }
+    Line { kind: SPACE, settings: "Pitch", other: "Shimmer", need: .Not(0.0) }
+    Line { kind: SPACE, settings: "Tail length", other: "Tail", need: .Not(0.0) }
+    Line { kind: SPACE, settings: "Pre-delay", other: "Delay in", need: .Is(0.0) }
+    Line { kind: SPACE, settings: "Add sound", other: "Freeze", need: .Is(1.0) }
+    Line { kind: PITCHER, settings: "Voice #, Steps #, Fine #, Pan #, Delay #", other: "Level #", need: .Not(0.0) }
+    Line { kind: PITCHER, settings: "Key, Scale", other: "In key", need: .Is(1.0) }
+    Line { kind: SHIFTER, settings: "Shift, Fine, Direction", other: "Ring", need: .Is(0.0) }
+    Line { kind: SHIFTER, settings: "Ring at, Ring wave", other: "Ring", need: .Is(1.0) }
+    Line { kind: SHIFTER, settings: "Delay", other: "Feedback", need: .Not(0.0) }
+    Line { kind: SHIFTER, settings: "Amount", other: "Follow", need: .Not(0.0) }
+    Line { kind: SHIFTER, settings: "LFO rate, Sync, Rhythm", other: "Follow", need: .Is(1.0) }
+    Line { kind: SHIFTER, settings: "LFO rate, Sync, Rhythm", other: "Amount", need: .Not(0.0) }
+    Line { kind: SHIFTER, settings: "LFO rate", other: "Sync", need: .Is(0.0) }
+    Line { kind: SHIFTER, settings: "Rhythm", other: "Sync", need: .Not(0.0) }
+    Line { kind: RESONATORS, settings: "Root, Spread", other: "Chord", need: .Not(0.0) }
+    Line { kind: RESONATORS, settings: "Note #", other: "Chord", need: .Is(0.0) }
+    Line { kind: RESONATORS, settings: "Note #, Fine #, Pan #", other: "Level #", need: .Not(0.0) }
+    Line { kind: TREMOLO, settings: "Mode, Sync, Rate, Division, Shape, Hardness, Offset, Harmonic, Dynamics", other: "Depth", need: .Not(0.0) }
+    Line { kind: TREMOLO, settings: "Rate", other: "Sync", need: .Is(0.0) }
+    Line { kind: TREMOLO, settings: "Division", other: "Sync", need: .Is(1.0) }
+    Line { kind: TREMOLO, settings: "Hardness", other: "Shape", need: .Is(5.0) }
+    Line { kind: TREMOLO, settings: "Offset, Harmonic", other: "Mode", need: .Not(1.0) }
+    Line { kind: VOWEL, settings: "Vowel", other: "Movement", need: .Is(0.0) }
+    Line { kind: VOWEL, settings: "From, To", other: "Movement", need: .Not(0.0) }
+    Line { kind: VOWEL, settings: "Time, Path", other: "Movement", need: .Is(1.0) }
+    Line { kind: VOWEL, settings: "Loud at, Attack, Release", other: "Movement", need: .Is(2.0) }
+    Line { kind: WORN, settings: "Kind, Wow, Flutter, Saturation, Loss of highs, Crackle, Hiss, Hum, Dropouts, Narrowing", other: "Wear", need: .Not(0.0) }
+    Line { kind: STEP_FX, settings: "Attack, Hold, Release, Step # level", other: "Depth", need: .Not(0.0) }
+    Line { kind: STEP_FX, settings: "Range, Step # move", other: "Moves", need: .Not(0.0) }
+    Line { kind: STEP_FX, settings: "Cutoff, Resonance", other: "Moves", need: .Is(1.0) }
+    Line { kind: STEP_FX, settings: "Echo gap, Repeats", other: "Moves", need: .Is(4.0) }
+    Line { kind: WARMTH, settings: "Air above, Edge, Spare S sounds", other: "Air", need: .Not(0.0) }
+    Line { kind: DRUM_BUS, settings: "Character", other: "Drive", need: .Not(0.0) }
+    Line { kind: DRUM_BUS, settings: "Boom note, Boom decay", other: "Boom", need: .Not(0.0) }
+    Line { kind: GRAINS, settings: "Density, Timing spread", other: "In time", need: .Is(0.0) }
+    Line { kind: DISTORTION, settings: "# Kind, # Drive, # Level", other: "# On", need: .Is(1.0) }
+    Line { kind: DISTORTION, settings: "Feedback pitch", other: "Feedback", need: .Not(0.0) }
+    Line { kind: LIVE_TUNE, settings: "Scale, Speed, Leave alone, Keep vibrato, Key", other: "Amount", need: .Not(0.0) }
+    Line { kind: LIVE_TUNE, settings: "Key", other: "Scale", need: .Not(12.0) }
+    Line { kind: LIVE_TUNE, settings: "Key", other: "Scale", need: .Not(13.0) }
+    Line { kind: ROTARY, settings: "Horn slow, Drum slow", other: "Speed", need: .Is(0.0) }
+    Line { kind: ROTARY, settings: "Horn fast, Drum fast", other: "Speed", need: .Is(1.0) }
+    Line { kind: SPECTRAL, settings: "Strongest tones", other: "Tones to keep", need: .Not(0.0) }
+    Line { kind: MAKE_ROOM, settings: "Threshold, Attack, Release, From, To, Mid only", other: "Amount", need: .Not(0.0) }
+    Line { kind: LIVE_CLEAN, settings: "Follow, Care, Floor", other: "Amount", need: .Not(0.0) }
+    Line { kind: LIVE_CLEAN, settings: "Tones", other: "Hum", need: .Not(0.0) }
+    Line { kind: DOUBLER, settings: "Speed", other: "Wander", need: .Not(0.0) }
+    Line { kind: CLIPPER, settings: "Mix", other: "Hear cut", need: .Is(0.0) }
+    Line { kind: SOFTEN, settings: "Sticks out by, Widest peak, Works from, Works up to, Lows, Mids, Highs, Attack, Release", other: "Strength", need: .Not(0.0) }
+    Line { kind: SURROUND_WIDTH, settings: "Pitch difference", other: "Wide by pitch", need: .Not(0.0) }
+    Line { kind: SURROUND_WIDTH, settings: "Time difference", other: "Wide by time", need: .Not(0.0) }
+    Line { kind: VOLUME_SHAPE, settings: "Every, Curve, Smooth, Part, Split at, Hits, Hit level, Points, Place #, Level #", other: "Amount", need: .Not(0.0) }
+    Line { kind: VOLUME_SHAPE, settings: "Split at", other: "Part", need: .Not(0.0) }
+    Line { kind: VOLUME_SHAPE, settings: "Hit level", other: "Hits", need: .Is(1.0) }
+    Line { kind: VOLUME_SHAPE, settings: "Points, Place #, Level #", other: "Curve", need: .Is(12.0) }
+    Line { kind: SYNTH, settings: "Filter attack, Filter decay, Filter sustain, Filter release", other: "Filter envelope", need: .Not(0.0) }
+    Line { kind: SAMPLER, settings: "Filter attack, Filter decay, Filter sustain, Filter release", other: "Filter envelope", need: .Not(0.0) }
+    Line { kind: SYNTH, settings: "Pitch attack, Pitch decay, Pitch sustain, Pitch release", other: "Pitch envelope", need: .Not(0.0) }
+    Line { kind: SAMPLER, settings: "Pitch attack, Pitch decay, Pitch sustain, Pitch release", other: "Pitch envelope", need: .Not(0.0) }
+    Line { kind: FM, settings: "Pitch attack, Pitch decay, Pitch sustain, Pitch release", other: "Pitch envelope", need: .Not(0.0) }
+    Line { kind: SAMPLER, settings: "Loop, Filter release, Pitch release", other: "One-shot", need: .Is(0.0) }
+    Line { kind: FM, settings: "LFO rate", other: "LFO sync", need: .Is(0.0) }
+    Line { kind: FM, settings: "LFO 2 rate", other: "LFO 2 sync", need: .Is(0.0) }
+    Line { kind: FM, settings: "LFO to filter, LFO 2 to filter", other: "Filter", need: .Not(0.0) }
+    Line { kind: FM, settings: "Feedback, LFO to modulation, LFO 2 to modulation", other: "Routing", need: .Not(3.0) }
+    Line { kind: FM, settings: "Op 1 ratio", other: "Op 1 level", need: .Not(0.0) }
+    Line { kind: FM, settings: "Op 2 ratio, Op 2 attack, Op 2 decay, Op 2 sustain", other: "Op 2 level", need: .Not(0.0) }
+    Line { kind: FM, settings: "Op 3 ratio, Op 3 attack, Op 3 decay, Op 3 sustain", other: "Op 3 level", need: .Not(0.0) }
+    Line { kind: FM, settings: "Op 4 ratio, Op 4 attack, Op 4 decay, Op 4 sustain", other: "Op 4 level", need: .Not(0.0) }
+    Line { kind: ORGAN, settings: "Rotor speed, Spin time", other: "Rotor depth", need: .Not(0.0) }
+    Line { kind: PIANO, settings: "Tremolo rate", other: "Tremolo depth", need: .Not(0.0) }
+    Line { kind: STRINGS, settings: "Pluck position", other: "Model", need: .Is(0.0) }
+    Line { kind: STRINGS, settings: "Pickup position", other: "Model", need: .Not(1.0) }
+    Line { kind: STRINGS, settings: "Material", other: "Model", need: .Is(1.0) }
+    Line { kind: GRANULAR, settings: "Loop start, Loop end", other: "Loop", need: .Is(1.0) }
+    Line { kind: ACID, settings: "Accent over", other: "Accent", need: .Not(0.0) }
+    Line { kind: CHOIR, settings: "Vibrato rate, Vibrato delay", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: WINDS, settings: "Vibrato delay, Vibrato speed", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: WINDS, settings: "Slur", other: "Voices", need: .Is(1.0) }
+    Line { kind: WINDS, settings: "Width", other: "Voices", need: .Not(1.0) }
+    Line { kind: ADDITIVE, settings: "Speed", other: "Movement", need: .Not(0.0) }
+    Line { kind: CHIP, settings: "Vibrato speed, Vibrato delay", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: STRUCK, settings: "Release", other: "Damp", need: .Is(1.0) }
+    Line { kind: STRUCK, settings: "Shape B", other: "Morph", need: .Not(0.0) }
+    Line { kind: PHASEBEND, settings: "Wave A", other: "Bend A", need: .Not(0.0) }
+    Line { kind: PHASEBEND, settings: "Wave B", other: "Bend B", need: .Not(0.0) }
+    Line { kind: PHASEBEND, settings: "Vibrato rate", other: "Vibrato", need: .Not(0.0) }
+    Line { kind: REEDBOX, settings: "Per beat", other: "Shake", need: .Not(0.0) }
+    Line { kind: ACOUSTIC_KIT, settings: "Room length", other: "Room", need: .Not(0.0) }
+    Line { kind: WAVETABLE, settings: "Tempo", other: "Song tempo", need: .Is(0.0) }
+    Line { kind: WAVETABLE, settings: "LFO # rate", other: "LFO # sync", need: .Is(0.0) }
+    Line { kind: WAVETABLE, settings: "Mod # source, Mod # destination", other: "Mod # amount", need: .Not(0.0) }
+]
+
+// The first number in a name, or nothing.
+priv fn number_in(name: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(name) {
+        if b >= 48 && b <= 57 { out = "$out${b - 48}" } else if !out.is_empty() { return out }
+    }
+    out
+}
+
+/// What a setting waits for: the numbers of other settings and what they must be. Empty for most.
+pub fn waits(kind: u32, index: u32) -> Vec<(u32, Need)> {
+    let out: Vec<(u32, Need)> = []
+    let name = if param(kind, index) is .Some(p) { p.name.clone() } else { return out }
+    let number = number_in(name)
+    let any = if number.is_empty() { name.clone() } else { name.replace(number, "#") }
+    // Every pad has the same names.
+    let first = if has_pads(kind) { index - index % pad_params(kind) } else { 0 }
+    for line in LINES {
+        if line.kind != kind { continue }
+        for s in line.settings.split(", ") {
+            if s != name && s != any { continue }
+            let other = line.other.replace("#", number)
+            let i = first
+            while param(kind, i) is .Some(p) && p.name != other { i += 1 }
+            out.push((i, line.need))
+        }
+    }
+    out
+}

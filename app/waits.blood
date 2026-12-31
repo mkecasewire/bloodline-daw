@@ -1,0 +1,28 @@
+/// Settings that do nothing until another one changes: they are paler, still move, and the status bar says why.
+namespace app;
+
+/// Why a setting does nothing at the moment, or `.None` if it does something. What the song moves by itself is left out,
+/// because it can be different in the next moment.
+pub fn Model.waiting(m: Model, x: session.Device, index: u32) -> Option<str> {
+    for (other, need) in catalog.waits(x.kind, index) {
+        let of = m.setting_control(x.id, other)
+        if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { continue }
+        let value = x.params[other.to_u64()]
+        if !need.met(value) && catalog.param(x.kind, other) is .Some(p) { return .Some("Does nothing while ${waited_name(p.name)} is ${waited_value(x, other, p, value)}.") }
+    }
+    .None
+}
+
+// A band goes by its number, and its switch by its band.
+priv fn waited_name(name: str) -> str {
+    let first = std.bytes.of_str(name)[0]
+    let whole = if first >= 48 && first <= 57 { "Band $name" } else { name.clone() }
+    if std.text.lower(whole).ends_with(" on") { whole.replace(" on", "").replace(" On", "") } else { whole }
+}
+
+priv fn waited_value(x: session.Device, index: u32, p: catalog.Param, value: f64) -> str {
+    if p.whole && p.max == 1.0 { return if value == 0.0 { "off" } else { "on" } }
+    if !is_chosen(p) { return setting_text(p, value) }
+    let word = choice_text(x.kind, index, value)
+    if word == "Off" { "off" } else { word }
+}
