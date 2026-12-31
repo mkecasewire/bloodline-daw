@@ -102,7 +102,7 @@ function cellPlan(seconds, rounds, notes = []) {
 
 function rig({ rows, portable, cells = [], most, openMs, flushMs, settings, fault, kept = memory(), playhead = { position: 0, playing: false }, recording = noise }) {
   const states = new Map()
-  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
+  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], sung: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
     list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, bus: row.track === 0, key: 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
@@ -152,6 +152,7 @@ function rig({ rows, portable, cells = [], most, openMs, flushMs, settings, faul
     dropSample: (id) => log.dropped.push(id),
     playStream: (stream) => log.live.push(stream),
     live: (...note) => log.live.push(note),
+    streamNotes: (...song) => log.sung.push(song),
     blocks: () => 4,
     reach: (list) => log.buses.push(list),
     openBus: ({ device, lead, port, moves }) => log.buses.push(['open', device, lead, port, moves.length]),
@@ -1928,4 +1929,39 @@ test('a lane with a round goes on without an end and without a jump', () => {
   assert.deepEqual(at(10005, 1), at(25, 1))
   assert.deepEqual(at(2e6 + 28, 5), [[0, 0.2], [1, 0.1], [2, 0], [4, 0.2]])
   assert.deepEqual(at(0, 12), movesIn([{ setting: 9, points: row.points }], 0, 12, 10).map((x) => [x.at, Math.round(x.value * 1e6) / 1e6]))
+})
+
+test('while a take adds notes its instrument gets those of the song, and after it the track is processed again', async () => {
+  const row = { device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]) }
+  const { tracks, log, heard } = rig({ rows: [row] })
+  tracks.use({ ...fakeKeys(100), stream: () => 'port' }, list)
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.sung, [])
+  row.adds = [0, 2]
+  tracks.sync()
+  assert.equal(log.live.length, 1)
+  const press = (at, key, velocity) => ({ at, key, velocity })
+  const first = [press(0, 60, 0.5), press(RATE, 60, 0)]
+  const told = ([track, { presses, ...rest }]) => [track, presses.map(({ at, key, velocity }) => press(at, key, velocity)), rest]
+  const rest = { loop: { start: 0, end: 2 * RATE }, early: 100 }
+  assert.deepEqual(log.sung.splice(0).map(told), [[1, first, rest]])
+  // The same again needs no word, one note more does.
+  tracks.sync()
+  assert.deepEqual(log.sung, [])
+  row.words = song([[0, 1, 60, 0.5], [1, 1.5, 62, 0.25]])
+  tracks.sync()
+  assert.deepEqual(log.sung.splice(0).map(told), [[1, [...first, press(RATE, 62, 0.25), press(1.5 * RATE, 62, 0)], rest]])
+  // The companion stalls, which ends the stream. The next change opens another one.
+  tracks.played(1)
+  tracks.sync()
+  assert.equal(log.live.length, 2)
+  assert.equal(log.sung.splice(0).length, 1)
+  delete row.adds
+  tracks.sync()
+  assert.deepEqual(log.sung, [[1, null]])
+  tracks.played(1)
+  await tracks.settled()
+  close(heard(5)[1.2 * RATE], noise[1.2 * RATE] + 0.25)
+  assert.equal(log.live.length, 2)
 })

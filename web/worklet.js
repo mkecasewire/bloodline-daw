@@ -192,6 +192,9 @@ class Player extends AudioWorkletProcessor {
         if (played) played.lanes = lanes
         return
       }
+      case 'streamNotes':
+        this.played.get(message.track)?.stream.sing(message.song)
+        return
       case 'closeBus':
         this.closeBus(message.device)
         return
@@ -478,9 +481,10 @@ class Player extends AudioWorkletProcessor {
       this.turn(left.length)
       if (this.played.size) {
         const at = this.engine.x.bl_playing(this.engine.handle) ? Math.round(this.made() * sampleRate) : undefined
+        const here = this.engine.x.bl_position(this.engine.handle) * sampleRate
         const waits = this.chains.waits()
         for (const [track, { stream }] of this.played) {
-          const on = stream.pull(left, right, at, waits)
+          const on = stream.pull(left, right, at, waits, here)
           this.engine.played(track, left, right)
           if (!on) this.endPlayed(track)
         }

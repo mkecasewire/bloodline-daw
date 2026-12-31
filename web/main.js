@@ -349,6 +349,7 @@ const EFFECT = {
   soundFile: 176,
   space: 254,
   folderKit: 305,
+  takeBack: 446,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53, compare: 54, name: 58 }
@@ -2103,6 +2104,8 @@ function perform(effect, argument) {
       if (argument) return download(new Blob([pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_file(ui.handle, ptr, length))], { type: 'text/plain' }), 'Bloodline keys.txt')
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
+    case EFFECT.takeBack:
+      return liveTake.back(argument)
     case EFFECT.copyImport: {
       const list = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_import_text(ui.handle, ptr, length)))
       return navigator.clipboard.writeText(list).then(

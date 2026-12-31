@@ -644,6 +644,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'streamLanes', ...change })
     },
 
+    /** Has the stream of `playStream` on a track play the notes of the song too, as in `PlayedStream.sing`, or no longer with null. */
+    streamNotes(track, song) {
+      sendLive({ type: 'streamNotes', track, song })
+    },
+
     closeBus(device) {
       port?.postMessage({ type: 'closeBus', device })
     },

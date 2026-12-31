@@ -1560,6 +1560,32 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     stage.held = undefined
     const chain = track.stages.filter(usable)
     audio.playStream({ track: id, ...liveInputs(chain), port: companion.stream(chain.map((one) => one.number)), bpm, beatsPerBar, clock: companion.sides ? stage.clock : undefined, held, wheels: companion.wheels ? [...stage.wheeled] : undefined, lanes: lanesByHand(track) })
+    track.singing = null
+    sing(track)
+  }
+
+  /**
+   * While a take adds notes to a track, its instrument also plays those of the song live, as there is no time to process them
+   * ahead of playback.
+   */
+  function sing(track) {
+    if (track.lent || !(track.adds || track.singing)) return
+    if (!track.live) {
+      track.singing = null
+      if (!track.adds) return
+      mixByHand()
+      // This comes back here.
+      return reachFor(track.id)
+    }
+    const [{ words }] = track.stages
+    const early = track.stages.filter(usable).reduce((sum, stage) => sum + stage.latency, 0)
+    const text = track.adds ? `${track.adds} ${early}` : ''
+    if (track.singing?.words === words && track.singing.text === text) return
+    track.singing = text ? { words, text } : null
+    if (!text) return audio.streamNotes(track.byHand, null)
+    const rate = audio.sampleRate()
+    const [start, end] = track.adds.map((x) => Math.round(x * rate))
+    audio.streamNotes(track.byHand, { presses: pressesOf(words, rate), loop: end > start ? { start, end } : null, early })
   }
 
   /** Something is played by hand now, so groups, returns and the main track are mixed live. */
@@ -1841,6 +1867,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       } else if (laned) relane(track)
       track.muted = list[0].muted
       track.level = list[0].level
+      track.adds = list[0].adds
       track.bus = list[0].bus
       if (track.end !== list[0].end && !(moved && first > 0)) changed = true
       track.end = list[0].end
@@ -1863,6 +1890,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
     }
     syncCells()
     arrange()
+    for (const track of tracks.values()) sing(track)
     return rows.length > 0
   }
 
@@ -1965,6 +1993,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
       const track = tracks.get(id)
       if (!track?.live) return
       track.live = false
+      track.singing = null
       if (track.dirty) wake(track)
     },
 
