@@ -307,6 +307,8 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     }
     for (_, id, k) in done {
         let unused = [l.name.clone() for l in x.sounds[k].loaded.left_out]
+        // After an undo the next instrument can have the same id.
+        m.sampled.left_out.retain({ l => l.device != id })
         if !unused.is_empty() || !said[k].is_empty() { m.sampled.left_out.push(LeftOutOf { device: id, text: std.text.join(unused, ", "), roots: said[k].clone() }) }
     }
     if !x.goals.is_empty() {

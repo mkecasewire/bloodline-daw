@@ -99,7 +99,7 @@ test "key groups become an instrument in the Sampler" {
 test "a key group without a root key takes the one inside its recording" {
     let m = Model.new(1440.0, 900.0)
     let keys = MPC_KEYS.replace("<RootNote>49</RootNote>", "").replace("<RootNote>73</RootNote>", "")
-    for (roots, first, second, named, said) in [([55.0f64, 72.0], 55.0f64, 72.0f64, false, "low G3, high C5"), ([-1.0, 72.0], 60.0, 72.0, true, "high C5"), ([60.0, 60.0], 60.0, 60.0, false, "C4 in all 2, perhaps only a default")] {
+    for (roots, first, second, named, said) in [([55.0f64, 72.0], 55.0f64, 72.0f64, false, "low.wav G3, high.wav C5"), ([-1.0, 72.0], 60.0, 72.0, true, "high.wav C5"), ([60.0, 60.0], 60.0, 60.0, false, "C4 in all 2, perhaps only a default")] {
         assert m.open_sampled(1, "Pack", mpc_folder(keys.replace("<LowNote>0<", "<LowNote>60<").replace("<HighNote>60<", "<HighNote>70<").replace("<LowNote>61<", "<LowNote>71<"), ["low.wav", "high.wav"]), 0)
         mpc_import(mut m)
         let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100)]
@@ -108,7 +108,7 @@ test "a key group without a root key takes the one inside its recording" {
         let .Some((zones, _)) = multisample.read_zones(d.zones()) else { assert false; return }
         assert zones[0].zone.root == first && zones[1].zone.root == second
         assert m.sampled.left_out.view_of().any({ l => l.device == d.id && l.text.contains(multisample.NO_ROOT) }) == named
-        assert m.sampled.left_out.view_of().any({ l => l.device == d.id && l.roots == said })
+        assert [l.roots.clone() for l in m.sampled.left_out if l.device == d.id] == [said.clone()]
         assert m.song.undo()
     }
 }
