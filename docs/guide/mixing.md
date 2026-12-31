@@ -308,6 +308,7 @@ In a narrow window some of the numbers are left out.
 
 | Effect | What to try |
 | --- | --- |
+| **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. |
 | **Equaliser** | Select one of four bands. Drag a point sideways for frequency or vertically for gain. **Band on** toggles the band. **Reset** restores that band. |
 | **Compressor** | Turn down loud moments. Lower **Threshold** to catch more of them. Raise **Ratio** for a stronger change. **Makeup** restores level. |
 | **Delay** | Add echoes. **Time** sets the gap. **Feedback** adds repeats. **Ping-pong** bounces them between speakers. |
@@ -434,6 +435,23 @@ To correct single notes of a finished recording, use **Correct pitch…** in the
 In **Equaliser**, choose **Bell** to change a narrow area. Higher **Q** narrows it.
 **Low shelf** and **High shelf** change everything towards one end of the range.
 **Low cut** takes out bass. **High cut** takes out treble. Cuts have no gain control.
+
+## Eight bands and separate channels
+
+Add **Equaliser 8** under **Loudness**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
+The same four bands keep their settings and automation. Four more start switched off. Undo reverses the change.
+
+Choose a numbered band and click **Band off** to turn it on. Drag its point left or right to move the frequency.
+For a bell, shelf or tilt, drag up or down to change the gain. The curve combines the band shapes before routing.
+**Tilt** lifts one end of the spectrum and lowers the other. **Notch** removes a narrow tone.
+For **Low cut** or **High cut**, choose **Slope** from 6 to 48 dB per octave. At 12 dB, **Q** also adjusts the peak at the cut.
+
+Try **Bass in the middle** from the sound list. It cuts the low notes only where the two channels differ.
+**Channel** also lets you choose the middle, left, right or both. Choose a band under **Listen** to hear the
+difference that band makes. Choose **All** to return to the full sound. **Match level** follows the input
+level to help compare settings. **Mix** blends the processed and original sound.
+
+## Dynamic EQ
 
 For a boomy voice, try **Dynamic EQ**. Turn on one of the six bands, choose
 **Bell** and try 145 Hz. Lower **Threshold** until the louder syllables lose

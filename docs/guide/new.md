@@ -13,6 +13,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [What is heavy?](app) Read more in [Sound problems](sound.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with
+  [Turn into Equaliser 8](app). Try a steep cut, a notch or a tilt. Read more in [Mixing](mixing.md).
 
 ## 30 December 2026
 
