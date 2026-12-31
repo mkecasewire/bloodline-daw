@@ -1,8 +1,8 @@
 /// Every entry. Ids are permanent: add new ones, but never rename or reuse one.
 namespace sounds
 
-/// The whole library: one-shots by category, then loops by set.
-pub const SOUNDS: [Sound; 79] = [
+/// The whole library: one-shots by category, loops by set, then the one-shots for the drum kits.
+pub const SOUNDS: [Sound; 122] = [
     Sound { id: "kick-round", name: "Round Kick", category: .Kick, tags: "deep soft warm", stereo: false, recipe: .Shot(.KickRound) },
     Sound { id: "kick-punch", name: "Punch Kick", category: .Kick, tags: "house club solid", stereo: false, recipe: .Shot(.KickPunch) },
     Sound { id: "kick-dust", name: "Dusty Kick", category: .Kick, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.KickDust) },
@@ -154,4 +154,48 @@ pub const SOUNDS: [Sound; 79] = [
         id: "courtyard-texture", name: "Courtyard Texture", category: .Texture, tags: "afro latin sunny mallet rain soft", stereo: true, root: .Some(41)
         timing: .Some(Loop { set: "Courtyard", tempo: 100.0, beats: 16, key: "F major" }), recipe: .Loop(.Courtyard, .Texture)
     },
+    // One-shots that came later, for the kits of the drum machine. They stand last, so that no other sound moves.
+    Sound { id: "kick-deep", name: "Deep Kick", category: .Kick, tags: "house soft sub warm", stereo: false, recipe: .Shot(.KickDeep) },
+    Sound { id: "kick-rumble", name: "Rumble Kick", category: .Kick, tags: "techno distorted room long", stereo: false, recipe: .Shot(.KickRumble) },
+    Sound { id: "kick-slam", name: "Slam Kick", category: .Kick, tags: "drill trap sub hard", stereo: false, recipe: .Shot(.KickSlam) },
+    Sound { id: "kick-knock", name: "Knock Kick", category: .Kick, tags: "hiphop boombap heavy", stereo: false, recipe: .Shot(.KickKnock) },
+    Sound { id: "kick-live", name: "Live Kick", category: .Kick, tags: "rock acoustic beater", stereo: false, recipe: .Shot(.KickLive) },
+    Sound { id: "kick-felt", name: "Felt Kick", category: .Kick, tags: "jazz acoustic soft quiet", stereo: false, recipe: .Shot(.KickFelt) },
+    Sound { id: "kick-dry", name: "Dry Kick", category: .Kick, tags: "disco acoustic short", stereo: false, recipe: .Shot(.KickDry) },
+    Sound { id: "kick-bounce", name: "Bounce Kick", category: .Kick, tags: "garage bouncy club", stereo: false, recipe: .Shot(.KickBounce) },
+    Sound { id: "kick-gated", name: "Gated Kick", category: .Kick, tags: "eighties room big", stereo: true, recipe: .Shot(.KickGated) },
+    Sound { id: "snare-knock", name: "Knock Snare", category: .Snare, tags: "hiphop boombap heavy", stereo: false, recipe: .Shot(.SnareKnock) },
+    Sound { id: "snare-live", name: "Live Snare", category: .Snare, tags: "rock acoustic room", stereo: false, recipe: .Shot(.SnareLive) },
+    Sound { id: "snare-dry", name: "Dry Snare", category: .Snare, tags: "disco acoustic short", stereo: false, recipe: .Shot(.SnareDry) },
+    Sound { id: "snare-short", name: "Short Snare", category: .Snare, tags: "garage tight bright", stereo: false, recipe: .Shot(.SnareShort) },
+    Sound { id: "snare-break", name: "Break Snare", category: .Snare, tags: "breaks jungle ringing", stereo: false, recipe: .Shot(.SnareBreak) },
+    Sound { id: "snare-steel", name: "Steel Snare", category: .Snare, tags: "drill metal sharp", stereo: false, recipe: .Shot(.SnareSteel) },
+    Sound { id: "snare-noise", name: "Noise Snare", category: .Snare, tags: "techno distorted", stereo: false, recipe: .Shot(.SnareNoise) },
+    Sound { id: "snare-sweep", name: "Brush Sweep", category: .Snare, tags: "soft jazz quiet swell", stereo: false, recipe: .Shot(.SnareSweep) },
+    Sound { id: "clap-stack", name: "Stack Clap", category: .Clap, tags: "eighties big gated", stereo: true, recipe: .Shot(.ClapStack) },
+    Sound { id: "clap-dust", name: "Dusty Clap", category: .Clap, tags: "lofi hiphop vintage", stereo: false, recipe: .Shot(.ClapDust) },
+    Sound { id: "clap-hard", name: "Hard Clap", category: .Clap, tags: "techno distorted loud", stereo: false, recipe: .Shot(.ClapHard) },
+    Sound { id: "hat-air", name: "Air Hat", category: .Hat, tags: "house thin closed cymbal", stereo: false, recipe: .Shot(.HatAir) },
+    Sound { id: "hat-air-open", name: "Open Air Hat", category: .Hat, tags: "house thin cymbal", stereo: true, recipe: .Shot(.HatAirOpen) },
+    Sound { id: "hat-steel", name: "Steel Hat", category: .Hat, tags: "techno metal closed cymbal", stereo: false, recipe: .Shot(.HatSteel) },
+    Sound { id: "hat-steel-open", name: "Open Steel Hat", category: .Hat, tags: "techno metal cymbal", stereo: true, recipe: .Shot(.HatSteelOpen) },
+    Sound { id: "hat-live", name: "Live Hat", category: .Hat, tags: "rock jazz acoustic closed cymbal", stereo: false, recipe: .Shot(.HatLive) },
+    Sound { id: "hat-live-foot", name: "Live Foot Hat", category: .Hat, tags: "rock jazz acoustic pedal cymbal", stereo: false, recipe: .Shot(.HatLiveFoot) },
+    Sound { id: "hat-live-open", name: "Open Live Hat", category: .Hat, tags: "rock jazz acoustic cymbal", stereo: true, recipe: .Shot(.HatLiveOpen) },
+    Sound { id: "hat-dust-open", name: "Open Dusty Hat", category: .Hat, tags: "lofi hiphop vintage cymbal", stereo: false, recipe: .Shot(.HatDustOpen) },
+    Sound { id: "hat-tight-open", name: "Open Tight Hat", category: .Hat, tags: "trap short thin cymbal", stereo: true, recipe: .Shot(.HatTightOpen) },
+    Sound { id: "ride-dark", name: "Dark Ride", category: .Hat, tags: "jazz soft metal cymbal", stereo: true, recipe: .Shot(.RideDark) },
+    Sound { id: "crash-dark", name: "Dark Crash", category: .Hat, tags: "lofi jazz soft cymbal", stereo: true, recipe: .Shot(.CrashDark) },
+    Sound { id: "crash-short", name: "Short Crash", category: .Hat, tags: "bright splash cymbal", stereo: true, recipe: .Shot(.CrashShort) },
+    Sound { id: "tom-live-low", name: "Low Live Tom", category: .Tom, tags: "rock acoustic deep fill", stereo: false, recipe: .Shot(.TomLiveLow) },
+    Sound { id: "tom-live-high", name: "High Live Tom", category: .Tom, tags: "rock acoustic fill", stereo: false, recipe: .Shot(.TomLiveHigh) },
+    Sound { id: "tom-synth", name: "Synth Tom", category: .Tom, tags: "eighties electronic falling", stereo: false, recipe: .Shot(.TomSynth) },
+    Sound { id: "stick-cross", name: "Cross Stick", category: .Percussion, tags: "rim wood acoustic", stereo: false, recipe: .Shot(.StickCross) },
+    Sound { id: "bongo-low", name: "Low Bongo", category: .Percussion, tags: "hand skin latin", stereo: false, recipe: .Shot(.BongoLow) },
+    Sound { id: "bongo-high", name: "High Bongo", category: .Percussion, tags: "hand skin latin", stereo: false, recipe: .Shot(.BongoHigh) },
+    Sound { id: "agogo", name: "Agogo", category: .Percussion, tags: "metal bell latin", stereo: false, recipe: .Shot(.Agogo) },
+    Sound { id: "timbale", name: "Timbale", category: .Percussion, tags: "metal skin latin", stereo: false, recipe: .Shot(.Timbale) },
+    Sound { id: "maracas", name: "Maracas", category: .Percussion, tags: "shaker short hand latin", stereo: false, recipe: .Shot(.Maracas) },
+    Sound { id: "hand-drum", name: "Hand Drum", category: .Tom, tags: "deep skin wood", stereo: false, recipe: .Shot(.HandDrum) },
+    Sound { id: "guiro", name: "Guiro", category: .Percussion, tags: "scrape wood latin", stereo: false, recipe: .Shot(.Guiro) },
 ]

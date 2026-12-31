@@ -107,9 +107,13 @@ priv struct WaveOsc {
     speed: f64 = 0.0
     amp: [f32; 16] = [0.0; 16]
     step: [f32; 16] = [0.0; 16]
+    /// Number of active partials (1 + highest index with non-zero amp or step). 0 is silent.
+    top: u64 = 0
+    /// Whether any active partial has a non-zero step this tick.
+    moving: bool = false
 }
 
-priv fn aim_wave(mut o: WaveOsc, bank: WaveBank, table: f64, position: f64, warp: f64, speed: f64, jump: bool) {
+priv fn osc_spectrum(bank: WaveBank, table: f64, position: f64, warp: f64) -> [f32; 16] {
     let a = std.num.min(table.to_u64(), RECORDED - 1)
     let b = std.num.min((3.0 * position).to_u64(), 2)
     let u = (table - a.to_f64()).to_f32()
@@ -118,6 +122,7 @@ priv fn aim_wave(mut o: WaveOsc, bank: WaveBank, table: f64, position: f64, warp
     let odd = (1.0 - (warp - 1.0).abs()).to_f32()
     let octave = std.num.max(warp - 1.0, 0.0).to_f32()
     let mix: [f32; 16] = [0.0; 16]
+    let spec: [f32; 16] = [0.0; 16]
     for h in 0..PARTIALS {
         mix[h] = weights[0] * bank.cycles[a][b][h] + weights[1] * bank.cycles[a][b + 1][h]
             + weights[2] * bank.cycles[a + 1][b][h] + weights[3] * bank.cycles[a + 1][b + 1][h]
@@ -126,31 +131,60 @@ priv fn aim_wave(mut o: WaveOsc, bank: WaveBank, table: f64, position: f64, warp
         let even = h % 2 == 1
         let shifted = if even { mix[h / 2] } else { 0.0 }
         let keep = 1.0 - 0.7 * octave - if even { odd } else { 0.0 }
-        let amplitude = mix[h] * keep + 0.7 * octave * shifted
+        spec[h] = mix[h] * keep + 0.7 * octave * shifted
+    }
+    spec
+}
+
+priv fn aim_wave(mut o: WaveOsc, spec: [f32; 16], speed: f64, jump: bool) {
+    let top: u64 = 0
+    let moving = false
+    for h in 0..PARTIALS {
         // Fade from 90% of Nyquist to silence before the harmonic can fold back.
         let band = std.num.clamp((0.5 - speed * (h + 1).to_f64()) * 20.0, 0.0, 1.0).to_f32()
-        let target = amplitude * band
+        let target = spec[h] * band
         // A sudden pitch jump must not carry old harmonics past Nyquist even for a tick.
         if jump || band == 0.0 { o.amp[h] = target }
-        o.step[h] = (target - o.amp[h]) / TICK.to_f32()
+        let st = (target - o.amp[h]) / TICK.to_f32()
+        o.step[h] = st
+        if o.amp[h] != 0.0 || st != 0.0 {
+            top = h + 1
+            if st != 0.0 { moving = true }
+        }
     }
+    o.top = top
+    o.moving = moving
     o.speed = speed
 }
 
 // Clenshaw's recurrence evaluates the entire sine series with one sine and cosine.
 @inline
 priv fn next_wave(mut o: WaveOsc) -> f32 {
+    let top = o.top
+    if top == 0 {
+        o.phase = std.f64.fract(o.phase + o.speed)
+        return 0.0
+    }
     let phase = o.phase.to_f32()
     o.phase = std.f64.fract(o.phase + o.speed)
     let twice = 2.0 * audio.fast_sin01(phase + 0.25)
     let p: f32 = 0.0
     let q: f32 = 0.0
-    for k in 0..PARTIALS {
-        let h = PARTIALS - 1 - k
-        let x = o.amp[h] + twice * p - q
-        o.amp[h] += o.step[h]
-        q = p
-        p = x
+    if o.moving {
+        for k in 0..top {
+            let h = top - 1 - k
+            let x = o.amp[h] + twice * p - q
+            o.amp[h] += o.step[h]
+            q = p
+            p = x
+        }
+    } else {
+        for k in 0..top {
+            let h = top - 1 - k
+            let x = o.amp[h] + twice * p - q
+            q = p
+            p = x
+        }
     }
     p * audio.fast_sin01(phase)
 }
@@ -205,6 +239,10 @@ priv struct WaveVoice {
     level: WaveGain = WaveGain {}
     low: Tone4 = Tone4 {}
     high: [audio.CytomicSvf; 2] = [audio.CytomicSvf {}; 2]
+    low_hz: f32 = 0.0
+    low_q: f32 = 0.0
+    high_hz: f32 = 0.0
+    high_q: f32 = 0.0
     // Note owns the first envelope, so stealing also sees its current level.
     env: [Envelope; 2] = [Envelope {}; 2]
     phase: [f64; 3] = [0.0; 3]
@@ -260,12 +298,8 @@ priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
 
 /// Read all sources before applying any connection. Feedback into a source takes effect on the next tick.
 priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values, n: Note) -> [f64; 39] {
-    let source = [
-        n.envelope.level, v.env[0].level, v.env[1].level,
-        audio.fast_sin01(v.phase[0].to_f32()).to_f64(),
-        audio.fast_sin01(v.phase[1].to_f32()).to_f64(),
-        audio.fast_sin01(v.phase[2].to_f32()).to_f64(),
-    ]
+    let source = [n.envelope.level, v.env[0].level, v.env[1].level, 0.0, 0.0, 0.0]
+    let lfo_ready = [false; 3]
     let p: [f64; 39] = [0.0; 39]
     for k in 0..catalog.WT_SOURCE.to_u64() { p[k] = values.all[k].now }
     let copies = p[catalog.WT_UNISON.to_u64()]
@@ -274,6 +308,10 @@ priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values,
         let amount = values.all[base + 2].now
         if amount == 0.0 { continue }
         let from = values.all[base].target.to_u64()
+        if from >= 3 && !lfo_ready[from - 3] {
+            source[from] = audio.fast_sin01(v.phase[from - 3].to_f32()).to_f64()
+            lfo_ready[from - 3] = true
+        }
         let to = values.all[base + 1].target.to_u64()
         p[to] += source[from] * amount * (ranges[to].high - ranges[to].low)
     }
@@ -302,6 +340,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
         let base = 4 * o
         let first = COPIES * o
         let part = if o == 0 { 1.0 - mix } else { mix }
+        let spec = osc_spectrum(bank, p[base], p[base + 1], p[base + 2])
         for lane in 0..COPIES {
             let k = first + lane
             let share = std.f64.clamp(copies - lane.to_f64(), 0.0, 1.0) / copies
@@ -314,7 +353,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
             if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
             let offset = away * p[catalog.WT_DETUNE.to_u64()]
             let speed = hz * std.f64.exp2((p[base + 3] + offset) / 1200.0) / rate
-            aim_wave(mut v.lanes[k], bank, p[base], p[base + 1], p[base + 2], speed, jump || silent)
+            aim_wave(mut v.lanes[k], spec, speed, jump || silent)
         }
     }
     v.sub_step = hz * 0.5 / rate
@@ -323,10 +362,20 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
     let gain = n.target_gain(p[catalog.WT_VELOCITY.to_u64()], p[catalog.WT_LEVEL.to_u64()]) * n.louder(values)
     v.level.aim(gain.to_f32(), jump)
     let cutoff = catalog.WT_CUTOFF.to_u64()
-    let low = std.f64.exp2(std.f64.min(ranges[cutoff].high, p[cutoff] + n.brighter(values))).to_f32()
-    let high = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
-    v.low.aim(low, (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32(), rate.to_f32(), v.wide)
-    for s in 0..2 { v.high[s].set_params_at_sr(high, (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32(), rate.to_f32()) }
+    let low_hz = std.f64.exp2(std.f64.min(ranges[cutoff].high, p[cutoff] + n.brighter(values))).to_f32()
+    let low_q = (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32()
+    if jump || low_hz != v.low_hz || low_q != v.low_q {
+        v.low.aim(low_hz, low_q, rate.to_f32(), v.wide)
+        v.low_hz = low_hz
+        v.low_q = low_q
+    }
+    let high_hz = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
+    let high_q = (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32()
+    if jump || high_hz != v.high_hz || high_q != v.high_q {
+        for s in 0..2 { v.high[s].set_params_at_sr(high_hz, high_q, rate.to_f32()) }
+        v.high_hz = high_hz
+        v.high_q = high_q
+    }
     let amp = catalog.WT_ATTACK.to_u64()
     v.amp = Rates.new(p[amp], p[amp + 1], p[amp + 3], rate)
     v.sustain = p[amp + 2]
@@ -357,15 +406,16 @@ priv fn wavetable_render(mut w: Wavetable, mut notes: Notes, mut left: [f32], mu
 
 priv fn WaveVoice.add(mut v: WaveVoice, mut n: Note, fade: f64, mut left: [f32], mut right: [f32]) {
     let bus: [[f32; 8]; 2] = [[0.0; 8]; 2]
+    let frames = left.len()
     for k in 0..v.lanes.len() {
         if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
-        for j in 0..left.len() {
+        for j in 0..frames {
             let x = next_wave(mut v.lanes[k])
             bus[0][j] += x * v.gains[k].at(v.frame + j)
             if v.wide { bus[1][j] += x * v.gains_r[k].at(v.frame + j) }
         }
     }
-    for j in 0..left.len() {
+    for j in 0..frames {
         let sub = audio.fast_sin01(v.sub.to_f32()) * v.sub_gain.at(v.frame)
         v.sub = std.f64.fract(v.sub + v.sub_step)
         let level = v.level.at(v.frame)

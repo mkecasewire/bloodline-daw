@@ -1,0 +1,356 @@
+/// Sixteen kits for the drum machine, made of the one-shots of `sounds`. Each has the drums of the first kit on the same pads:
+/// kick, side stick, snare, clap, second snare, six toms from low to high, closed, foot and open hat, crash and ride. So a beat
+/// written for one works on all.
+namespace catalog
+
+/// How many kits there are besides those that the drum machine makes itself.
+pub const KIT_COUNT: u32 = 16
+
+/// A sound by its id in `sounds`, then the pitch, pan and level of the pad. The levels bring drums with the same job to the same
+/// loudness in every kit, and a beat to the same as a whole; engine/kits_tests.blood measures both.
+priv struct Kit {
+    name: str
+    low_pass: f64
+    pads: [(str, f64, f64, f64); 16]
+}
+
+priv const KITS: [Kit; 16] = [
+    Kit { name: "House", low_pass: 18000.0, pads: [
+        ("kick-punch", 0.0, 0.0, 0.63),
+        ("rim", 0.0, -0.2, 0.44),
+        ("snare-crisp", 0.0, 0.0, 0.55),
+        ("clap-room", 0.0, 0.1, 0.55),
+        ("snare-short", 0.0, 0.0, 0.45),
+        ("conga-low", -5.0, 0.4, 0.92),
+        ("hat-closed", 0.0, -0.25, 0.46),
+        ("conga-low", -2.0, 0.25, 0.91),
+        ("hat-tight", 0.0, -0.25, 0.38),
+        ("conga-low", 0.0, 0.1, 0.89),
+        ("hat-open", 0.0, -0.25, 0.62),
+        ("conga-high", -3.0, -0.05, 0.81),
+        ("conga-high", 0.0, -0.2, 0.95),
+        ("crash-short", 0.0, 0.3, 0.89),
+        ("conga-high", 4.0, -0.35, 1.0),
+        ("ride", 0.0, -0.35, 0.52),
+    ] },
+    Kit { name: "Deep house", low_pass: 14000.0, pads: [
+        ("kick-deep", 0.0, 0.0, 0.64),
+        ("stick-cross", 0.0, -0.2, 0.47),
+        ("snare-short", -3.0, 0.0, 0.58),
+        ("clap-tight", 0.0, 0.1, 0.56),
+        ("snap", 0.0, 0.0, 0.5),
+        ("bongo-low", -6.0, 0.4, 0.89),
+        ("hat-air", 0.0, -0.25, 0.53),
+        ("bongo-low", -3.0, 0.25, 0.91),
+        ("maracas", 0.0, -0.25, 0.37),
+        ("bongo-low", 0.0, 0.1, 0.92),
+        ("hat-air-open", 0.0, -0.25, 0.71),
+        ("bongo-high", -3.0, -0.05, 0.83),
+        ("bongo-high", 0.0, -0.2, 0.98),
+        ("crash-dark", 0.0, 0.3, 0.86),
+        ("bongo-high", 4.0, -0.35, 1.0),
+        ("ride-dark", 0.0, -0.35, 0.54),
+    ] },
+    Kit { name: "Techno", low_pass: 18000.0, pads: [
+        ("kick-hard", 0.0, 0.0, 0.63),
+        ("rim", 0.0, -0.2, 0.44),
+        ("snare-noise", 0.0, 0.0, 0.51),
+        ("clap-tight", 0.0, 0.1, 0.54),
+        ("snare-noise", 5.0, 0.0, 0.5),
+        ("tom-drop", -7.0, 0.4, 0.58),
+        ("hat-steel", 0.0, -0.25, 0.43),
+        ("tom-drop", -4.0, 0.25, 0.56),
+        ("hat-tight", 0.0, -0.25, 0.38),
+        ("tom-drop", -1.0, 0.1, 0.55),
+        ("hat-steel-open", 0.0, -0.25, 0.6),
+        ("tom-drop", 2.0, -0.05, 0.57),
+        ("tom-drop", 5.0, -0.2, 0.65),
+        ("crash-short", 0.0, 0.3, 0.89),
+        ("tom-drop", 9.0, -0.35, 0.77),
+        ("ride", 0.0, -0.35, 0.52),
+    ] },
+    Kit { name: "Hard techno", low_pass: 18000.0, pads: [
+        ("kick-rumble", 0.0, 0.0, 0.64),
+        ("rim", -4.0, -0.2, 0.4),
+        ("snare-noise", -4.0, 0.0, 0.49),
+        ("clap-hard", 0.0, 0.1, 0.55),
+        ("snare-steel", 0.0, 0.0, 0.45),
+        ("tom-synth", -9.0, 0.4, 0.58),
+        ("hat-steel", -3.0, -0.25, 0.44),
+        ("tom-synth", -6.0, 0.25, 0.55),
+        ("hat-air", -2.0, -0.25, 0.48),
+        ("tom-synth", -3.0, 0.1, 0.53),
+        ("hat-steel-open", -3.0, -0.25, 0.63),
+        ("tom-synth", 0.0, -0.05, 0.55),
+        ("tom-synth", 4.0, -0.2, 0.64),
+        ("crash-short", -4.0, 0.3, 1.0),
+        ("tom-synth", 8.0, -0.35, 0.76),
+        ("ride", 3.0, -0.35, 0.6),
+    ] },
+    Kit { name: "Trap", low_pass: 18000.0, pads: [
+        ("kick-long", 0.0, 0.0, 0.56),
+        ("rim", 3.0, -0.2, 0.43),
+        ("snare-crisp", 0.0, 0.0, 0.48),
+        ("clap-tight", 0.0, 0.1, 0.48),
+        ("snap", 0.0, 0.0, 0.42),
+        ("tom-drop", -5.0, 0.4, 0.53),
+        ("hat-tight", 0.0, -0.25, 0.42),
+        ("tom-drop", -2.0, 0.25, 0.51),
+        ("hat-tight", -4.0, -0.25, 0.38),
+        ("tom-drop", 1.0, 0.1, 0.5),
+        ("hat-tight-open", 0.0, -0.25, 0.55),
+        ("tom-drop", 4.0, -0.05, 0.52),
+        ("tom-drop", 7.0, -0.2, 0.6),
+        ("impact-crash", 0.0, 0.3, 0.43),
+        ("tom-drop", 11.0, -0.35, 0.71),
+        ("bell-block", 0.0, -0.35, 0.44),
+    ] },
+    Kit { name: "Drill", low_pass: 18000.0, pads: [
+        ("kick-slam", 0.0, 0.0, 0.62),
+        ("woodblock", 0.0, -0.2, 0.43),
+        ("snare-steel", 0.0, 0.0, 0.51),
+        ("clap-hard", 0.0, 0.1, 0.53),
+        ("snare-short", 2.0, 0.0, 0.53),
+        ("tom-synth", -6.0, 0.4, 0.57),
+        ("hat-tight", 2.0, -0.25, 0.7),
+        ("tom-synth", -3.0, 0.25, 0.55),
+        ("hat-air", 0.0, -0.25, 0.36),
+        ("tom-synth", 0.0, 0.1, 0.54),
+        ("hat-tight-open", 2.0, -0.25, 0.87),
+        ("tom-synth", 3.0, -0.05, 0.56),
+        ("tom-synth", 6.0, -0.2, 0.65),
+        ("crash-dark", 0.0, 0.3, 0.8),
+        ("tom-synth", 10.0, -0.35, 0.78),
+        ("ride", -2.0, -0.35, 0.53),
+    ] },
+    Kit { name: "Boom bap", low_pass: 15000.0, pads: [
+        ("kick-knock", 0.0, 0.0, 0.65),
+        ("stick-cross", -2.0, -0.2, 0.45),
+        ("snare-knock", 0.0, 0.0, 0.53),
+        ("clap-dust", 0.0, 0.1, 0.56),
+        ("snare-fat", 3.0, 0.0, 0.55),
+        ("tom-low", -3.0, 0.4, 0.65),
+        ("hat-dust", 0.0, -0.25, 0.45),
+        ("tom-low", 0.0, 0.25, 0.62),
+        ("hat-pedal", 0.0, -0.25, 0.39),
+        ("tom-mid", -2.0, 0.1, 0.56),
+        ("hat-dust-open", 0.0, -0.25, 0.63),
+        ("tom-mid", 1.0, -0.05, 0.57),
+        ("tom-high", -2.0, -0.2, 0.58),
+        ("crash-dark", 0.0, 0.3, 0.86),
+        ("tom-high", 1.0, -0.35, 0.67),
+        ("ride-dark", 0.0, -0.35, 0.54),
+    ] },
+    Kit { name: "Lo-fi", low_pass: 6000.0, pads: [
+        ("kick-dust", 0.0, 0.0, 0.64),
+        ("stick-cross", -4.0, -0.2, 0.42),
+        ("snare-dust", 0.0, 0.0, 0.56),
+        ("clap-dust", -2.0, 0.1, 0.57),
+        ("snare-brush", 0.0, 0.0, 0.55),
+        ("tom-low", -5.0, 0.4, 0.65),
+        ("hat-dust", -2.0, -0.25, 0.58),
+        ("tom-low", -2.0, 0.25, 0.61),
+        ("shaker", 0.0, -0.25, 0.49),
+        ("tom-mid", -4.0, 0.1, 0.54),
+        ("hat-dust-open", -2.0, -0.25, 0.81),
+        ("tom-mid", -1.0, -0.05, 0.55),
+        ("tom-high", -4.0, -0.2, 0.55),
+        ("crash-dark", -3.0, 0.3, 1.0),
+        ("tom-high", -1.0, -0.35, 0.63),
+        ("ride-dark", -3.0, -0.35, 0.6),
+    ] },
+    Kit { name: "Drum and bass", low_pass: 18000.0, pads: [
+        ("kick-tight", 0.0, 0.0, 0.66),
+        ("rim", 0.0, -0.2, 0.46),
+        ("snare-crack", 0.0, 0.0, 0.56),
+        ("clap-tight", 0.0, 0.1, 0.57),
+        ("snare-break", 2.0, 0.0, 0.49),
+        ("tom-live-low", -1.0, 0.4, 0.67),
+        ("hat-closed", 0.0, -0.25, 0.48),
+        ("tom-live-low", 2.0, 0.25, 0.64),
+        ("hat-pedal", 0.0, -0.25, 0.37),
+        ("tom-live-low", 5.0, 0.1, 0.62),
+        ("hat-open", 0.0, -0.25, 0.64),
+        ("tom-live-high", -1.0, -0.05, 0.56),
+        ("tom-live-high", 2.0, -0.2, 0.64),
+        ("crash-short", 0.0, 0.3, 0.93),
+        ("tom-live-high", 6.0, -0.35, 0.77),
+        ("ride", 0.0, -0.35, 0.55),
+    ] },
+    Kit { name: "Breaks", low_pass: 16000.0, pads: [
+        ("kick-knock", 2.0, 0.0, 0.66),
+        ("stick-cross", 0.0, -0.2, 0.47),
+        ("snare-break", 0.0, 0.0, 0.53),
+        ("clap-dust", 0.0, 0.1, 0.55),
+        ("snare-dry", 0.0, 0.0, 0.44),
+        ("tom-live-low", -2.0, 0.4, 0.65),
+        ("hat-live", 0.0, -0.25, 0.49),
+        ("tom-live-low", 1.0, 0.25, 0.62),
+        ("hat-live-foot", 0.0, -0.25, 0.37),
+        ("tom-live-low", 4.0, 0.1, 0.6),
+        ("hat-live-open", 0.0, -0.25, 0.66),
+        ("tom-live-high", -2.0, -0.05, 0.54),
+        ("tom-live-high", 1.0, -0.2, 0.62),
+        ("impact-crash", 0.0, 0.3, 0.52),
+        ("tom-live-high", 4.0, -0.35, 0.71),
+        ("ride-dark", 0.0, -0.35, 0.53),
+    ] },
+    Kit { name: "Garage", low_pass: 18000.0, pads: [
+        ("kick-bounce", 0.0, 0.0, 0.65),
+        ("woodblock", 0.0, -0.2, 0.46),
+        ("snare-short", 0.0, 0.0, 0.56),
+        ("clap-tight", 2.0, 0.1, 0.6),
+        ("snap", 0.0, 0.0, 0.5),
+        ("conga-high", -5.0, 0.4, 0.93),
+        ("hat-air", 2.0, -0.25, 0.73),
+        ("conga-high", -2.0, 0.25, 0.95),
+        ("shaker", 0.0, -0.25, 0.35),
+        ("conga-high", 1.0, 0.1, 0.96),
+        ("hat-air-open", 2.0, -0.25, 0.95),
+        ("bongo-high", -3.0, -0.05, 0.85),
+        ("bongo-high", 0.0, -0.2, 0.99),
+        ("crash-short", 0.0, 0.3, 0.93),
+        ("bongo-high", 3.0, -0.35, 1.0),
+        ("ride", 0.0, -0.35, 0.54),
+    ] },
+    Kit { name: "Disco", low_pass: 16000.0, pads: [
+        ("kick-dry", 0.0, 0.0, 0.63),
+        ("stick-cross", 0.0, -0.2, 0.46),
+        ("snare-dry", 0.0, 0.0, 0.51),
+        ("clap-room", 0.0, 0.1, 0.55),
+        ("snare-live", 0.0, 0.0, 0.46),
+        ("conga-low", -4.0, 0.4, 0.93),
+        ("hat-live", 0.0, -0.25, 0.48),
+        ("conga-low", -1.0, 0.25, 0.93),
+        ("tambourine", 0.0, -0.25, 0.36),
+        ("conga-low", 2.0, 0.1, 0.93),
+        ("hat-live-open", 0.0, -0.25, 0.64),
+        ("conga-high", -2.0, -0.05, 0.83),
+        ("conga-high", 1.0, -0.2, 0.97),
+        ("crash-short", 0.0, 0.3, 0.93),
+        ("timbale", 4.0, -0.35, 1.0),
+        ("agogo", 0.0, -0.35, 0.5),
+    ] },
+    Kit { name: "Eighties", low_pass: 18000.0, pads: [
+        ("kick-gated", 0.0, 0.0, 0.61),
+        ("rim", 0.0, -0.2, 0.43),
+        ("snare-gated", 0.0, 0.0, 0.52),
+        ("clap-stack", 0.0, 0.1, 0.54),
+        ("snare-crisp", -3.0, 0.0, 0.46),
+        ("tom-synth", -7.0, 0.4, 0.56),
+        ("hat-closed", 0.0, -0.25, 0.44),
+        ("tom-synth", -4.0, 0.25, 0.55),
+        ("hat-pedal", 0.0, -0.25, 0.34),
+        ("tom-synth", -1.0, 0.1, 0.53),
+        ("hat-open", 0.0, -0.25, 0.6),
+        ("tom-synth", 2.0, -0.05, 0.55),
+        ("tom-synth", 5.0, -0.2, 0.64),
+        ("impact-crash", 0.0, 0.3, 0.48),
+        ("tom-synth", 9.0, -0.35, 0.76),
+        ("bell-block", 0.0, -0.35, 0.49),
+    ] },
+    Kit { name: "Rock", low_pass: 18000.0, pads: [
+        ("kick-live", 0.0, 0.0, 0.61),
+        ("stick-cross", 0.0, -0.2, 0.44),
+        ("snare-live", 0.0, 0.0, 0.52),
+        ("clap-wide", 0.0, 0.1, 0.56),
+        ("snare-fat", 0.0, 0.0, 0.43),
+        ("tom-live-low", -3.0, 0.4, 0.62),
+        ("hat-live", 0.0, -0.25, 0.45),
+        ("tom-live-low", 0.0, 0.25, 0.58),
+        ("hat-live-foot", 0.0, -0.25, 0.34),
+        ("tom-live-low", 3.0, 0.1, 0.56),
+        ("hat-live-open", 0.0, -0.25, 0.6),
+        ("tom-live-high", -3.0, -0.05, 0.5),
+        ("tom-live-high", 0.0, -0.2, 0.57),
+        ("impact-crash", 0.0, 0.3, 0.48),
+        ("tom-live-high", 3.0, -0.35, 0.66),
+        ("ride", 0.0, -0.35, 0.51),
+    ] },
+    Kit { name: "Brushes", low_pass: 11000.0, pads: [
+        ("kick-felt", 0.0, 0.0, 0.61),
+        ("stick-cross", -1.0, -0.2, 0.44),
+        ("snare-brush", 0.0, 0.0, 0.54),
+        ("snare-sweep", 0.0, 0.1, 0.54),
+        ("snare-brush", 4.0, 0.0, 0.54),
+        ("tom-low", -2.0, 0.4, 0.62),
+        ("hat-live", -1.0, -0.25, 0.65),
+        ("tom-low", 1.0, 0.25, 0.6),
+        ("hat-live-foot", 0.0, -0.25, 0.4),
+        ("tom-mid", -1.0, 0.1, 0.54),
+        ("hat-live-open", -1.0, -0.25, 0.86),
+        ("tom-mid", 2.0, -0.05, 0.56),
+        ("tom-high", -1.0, -0.2, 0.57),
+        ("crash-dark", 0.0, 0.3, 0.86),
+        ("tom-high", 2.0, -0.35, 0.65),
+        ("ride-dark", 0.0, -0.35, 0.53),
+    ] },
+    Kit { name: "Percussion", low_pass: 18000.0, pads: [
+        ("hand-drum", 0.0, 0.0, 0.72),
+        ("clave", 0.0, -0.2, 0.46),
+        ("timbale", 0.0, 0.0, 0.81),
+        ("guiro", 0.0, 0.1, 0.85),
+        ("timbale", 5.0, 0.0, 0.78),
+        ("conga-low", -3.0, 0.4, 0.97),
+        ("shaker", 0.0, -0.25, 0.43),
+        ("conga-low", 0.0, 0.25, 0.97),
+        ("maracas", 0.0, -0.25, 0.34),
+        ("conga-high", -3.0, 0.1, 0.84),
+        ("tambourine", 0.0, -0.25, 0.63),
+        ("conga-high", 0.0, -0.05, 0.89),
+        ("bongo-low", 0.0, -0.2, 0.96),
+        ("triangle", 0.0, 0.3, 0.82),
+        ("bongo-high", 0.0, -0.35, 1.0),
+        ("agogo", 0.0, -0.35, 0.51),
+    ] },
+]
+
+// What the pads call the sounds. Only a few letters fit on a pad.
+priv const PAD_NAMES: [(str, str); 27] = [
+    ("kick-", "Kick"), ("snare-brush", "Brush"), ("snare-sweep", "Sweep"), ("snare-", "Snare"), ("clap-", "Clap"), ("snap", "Snap")
+    ("hat-pedal", "Foot"), ("hat-live-foot", "Foot"), ("hat-open", "Open"), ("hat-air-open", "Open"), ("hat-steel-open", "Open")
+    ("hat-live-open", "Open"), ("hat-dust-open", "Open"), ("hat-tight-open", "Open"), ("hat-", "Hat"), ("tom-", "Tom")
+    ("crash-", "Crash"), ("impact-crash", "Crash"), ("ride", "Ride"), ("rim", "Rim"), ("stick-cross", "Stick"), ("conga-", "Conga")
+    ("bongo-", "Bongo"), ("tambourine", "Tamb"), ("woodblock", "Block"), ("bell-block", "Bell"), ("hand-drum", "Drum")
+]
+
+/// The name of a kit, empty beyond the last.
+pub fn kit_name(kit: u32) -> str { if kit < KIT_COUNT { KITS[kit.to_u64()].name.clone() } else { "" } }
+
+/// The id in `sounds` of what a pad of a kit plays.
+pub fn kit_sound(kit: u32, pad: u32) -> str { KITS[kit.to_u64()].pads[pad.to_u64()].0.clone() }
+
+/// What a kit gives a setting of the drum machine.
+pub fn kit_value(kit: u32, index: u32) -> f64 {
+    let pad = index / PAD_PARAMS
+    let (id, pitch, pan, level) = KITS[kit.to_u64()].pads[pad.to_u64()]
+    let control = index % PAD_PARAMS
+    match control {
+        0 => PAD_SAMPLE.to_f64()
+        1 => pitch
+        // Long enough for every sound to play as it is.
+        4 => 8.0
+        5 => pan
+        6 => level
+        7 => KITS[kit.to_u64()].low_pass
+        // The hats cut each other off, and a kick the one before it.
+        9 => if id.starts_with("hat-") { 1.0 } else { 0.0 }
+        10 => if pad == 0 { 1.0 } else { 0.0 }
+        _ => PAD_SETTINGS[control.to_u64()].default
+    }
+}
+
+/// The kit that all these settings belong to.
+pub fn kit_of(values: [f64]) -> Option<u32> {
+    if values.len() != (DRUM_PADS * PAD_PARAMS).to_u64() { return .None }
+    for kit in 0..KIT_COUNT {
+        if for i in 0..values.len() { if values[i] != kit_value(kit, i.to_u32()) { break false } } else { true } { return .Some(kit) }
+    }
+    .None
+}
+
+/// A short name for a sound of a kit, by its id, such as "Open" for an open hat.
+pub fn pad_name(id: str) -> Option<str> {
+    for (start, name) in PAD_NAMES { if id.starts_with(start) { return .Some(name.clone()) } }
+    .None
+}
