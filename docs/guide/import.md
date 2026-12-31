@@ -152,6 +152,7 @@ Recordings come in where they are heard, also from clips inside clips, as Bitwig
 - Crossfades stay crossfades: the two clips touch in the middle of them. Linked clips stay linked and change together.
 - Clips that are switched off come in muted. Select one and press **Alt+M** to hear it. One that lies over a clip you hear is left out.
 - If a song has more than 10,000 clips or 200,000 notes, the tracks that fit bring theirs. The preview names the tracks that stay empty.
+  If a track alone fills the song, its first 10,000 clips stay and the preview tells you how many more there were.
 
 Tracks with notes play our Synth; choose other instruments afterwards. Other effects and plugins are left out, and the preview says how many. **Save as DAWproject** writes the same things;
 curves become short straight lines, and the message at the end counts what was left out.

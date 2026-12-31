@@ -31,7 +31,7 @@ priv fn MuseSpan.has(s: MuseSpan, bar: u64, at: f64) -> bool {
 // The place in a voice, and how much shorter the tuplets around it make a note.
 priv struct MuseClock { at: f64 = 0.0, tuplets: Vec<f64> = [] }
 
-priv struct MuseWriter { out: str = "", instruments: u64 = 0, copies: u64 = 0, silent: u64 = 0 }
+priv struct MuseWriter { turns: Map<u32, str> = Map.new<u32, str>(), out: str = "", instruments: u64 = 0, copies: u64 = 0, silent: u64 = 0 }
 
 priv fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
 
@@ -273,7 +273,7 @@ priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, shar
     let late = ""
     let held = false
     // The strokes of a tremolo that goes on in the next chord.
-    let turns = ""
+    let turns = w.turns.get_cloned(voice) ?? ""
     let c = d.first(voice)
     while c != 0 {
         let at = k.at
@@ -292,6 +292,13 @@ priv fn muse_voice(d: Doc, p: MusePart, s: MuseStaff, bar: u64, voice: u32, shar
         else if share != .Notes { muse_sign(d, p, c, mut held, mut w) }
         if d.is(c, "MeasureRepeat") && share == .All { w.copies += 1 }
         c = d.next(c)
+    }
+    if !turns.is_empty() && share == .All && bar + 1 < s.bars.len() {
+        let voices = d.all(s.bars[bar], "voice")
+        let following = d.all(s.bars[bar + 1], "voice")
+        if voices.find_index({ x => x == voice }) is .Some(k) && k < following.len() {
+            let _ = w.turns.insert(following[k], turns)
+        }
     }
     if held { w.out.push("<barline><fermata/></barline>") }
     if k.at > 0.0 { w.out.push("<backup><duration>${k.at}</duration></backup>") }

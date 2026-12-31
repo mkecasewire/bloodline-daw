@@ -118,9 +118,9 @@ notes takes its feel.
 
 ## Plugins
 
-Cells play through the VST3 plugins of their track, instruments included. Bloodline prepares them
+Cells play through the plugins of their track, instruments included. Bloodline prepares them
 ahead, so a cell launches without a wait. Until then it says **Not ready**: a recording plays without
-the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
+the plugins, and notes for a plugin instrument are silent. Changing a knob prepares the cells again.
 Prepared cells are kept in this browser and also play without the companion app.
 
 Plugins on groups, returns and the main track are heard with cells too, if the companion app runs. The sound then goes
@@ -182,9 +182,13 @@ such as 3 and 4, or in Chrome and Edge another device. The metronome then plays 
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out** and play there without their sends. You can also mark a return, or a group with all its tracks: these then
-play without the effects and the volume of the group. The top line and the large view for the stage say how many are marked. When a cell that is not marked takes over on the same track, the notes and echoes
-of the marked one end at once, so that nobody else hears them.
+**2nd out**. The top line and the large view for the stage say how many are marked.
+
+- Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
+  group go to your headphones through any returns they have to themselves.
+- If the audience also uses a return, only their sends go through it. You hear your group without that return's effects.
+- A track marked on its own plays without its sends. You can also mark a return. When a cell that is not marked takes over
+  on the same track, the notes and echoes of the marked one end at once, so that nobody else hears them.
 
 With **The whole mix with them** you also hear Main in your headphones. Other channels of the same device are exactly in time.
 Another device is a little late, so use it for listening and not for exact timing. If it goes away, Main plays on without
@@ -291,7 +295,7 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+Bloodline prepares cells with plugins at the tempo of the row and at changes in the song. The plugin receives that tempo too.
 While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
 Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 

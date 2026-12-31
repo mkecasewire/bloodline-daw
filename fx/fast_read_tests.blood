@@ -1,0 +1,60 @@
+namespace fx
+
+/// Largest sine amplitude in dBFS below 10 kHz, with a Hann window. At half speed 7500 Hz is the intended note.
+priv fn fast_residue(name: str, xs: [f32], half: bool) -> f64 {
+    let n = 4096u64
+    let re = Vec.from_fn(n) { i => xs[i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() }
+    let im = silence(n)
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let most: f64 = 0.0
+    for k in 0..n / 2 {
+        let hz = k.to_f64() * 38_400.0 / n.to_f64()
+        if hz >= 10_000.0 { break }
+        if half && std.f64.abs(hz - 7500.0) <= 20.0 { continue }
+        most = std.f64.max(most, re[k].to_f64() * re[k].to_f64() + im[k].to_f64() * im[k].to_f64())
+    }
+    let level = db(std.f64.sqrt(most) * 4.0 / n.to_f64() + 1.0e-12)
+    let _ = dbg("$name $level dBFS")
+    level
+}
+
+test "fast reads keep the fold of 15 kHz out of the low band" {
+    // At this rate, double speed folds to 8400 Hz, exactly on a bin.
+    let rate = 38_400.0f64
+    let dry = sine(38_400, 15_000.0, 0.5, rate)
+    let wet = dry.clone()
+    let d = stopper(rate, [(catalog.STOPPER_STOP_TIME, 0.25), (catalog.STOPPER_AFTER, 2.0), (catalog.STOPPER_CATCH, 2.0)])
+    stopper_part(mut d, mut wet, 0, 4800, 128)
+    assert wet[..4800] == dry[..4800]
+    assert d.set(catalog.STOPPER_STOP, 1.0)
+    stopper_part(mut d, mut wet, 4800, 19_200, 128)
+    assert d.set(catalog.STOPPER_STOP, 0.0)
+    stopper_part(mut d, mut wet, 19_200, 38_400, 128)
+    assert fast_residue("Catch up", wet[20_000..], false) < -60.0
+    assert wet[37_000..] == dry[37_000..]
+
+    let v = voices(rate.to_f32(), [(catalog.PITCHER_VOICE_1, 12.0)])
+    let (high, _) = both(mut v, dry)
+    assert fast_residue("Pitch and harmony", high[30_000..], false) < -50.0
+    let g = cloud(rate.to_f32(), [(catalog.GRAINS_LENGTH, 200.0), (catalog.GRAINS_DENSITY, 10.0), (catalog.GRAINS_PITCH, 12.0)])
+    let (grains, _) = both(mut g, dry)
+    assert fast_residue("Grain cloud", grains[30_000..], false) < -50.0
+    let w = worn(rate.to_f32(), 0, [(WORN_WOW, 40.0), (WORN_FLUTTER, 10.0)])
+    let (tape, _) = both(mut w, dry)
+    assert fast_residue("Worn tape", tape[30_000..], false) < -50.0
+    let effect = device(GLITCH, rate.to_f32(), [])
+    let _ = both(mut effect, dry)
+    assert effect.set(glitch.MODE, 2.0)
+    let (reversed, _) = both(mut effect, dry)
+    assert peak(reversed[8000..12_096]) > 0.1
+    assert fast_residue("Glitch reverse", reversed[8000..], false) < -50.0
+    for half in [false, true] {
+        let looped = looper(rate, [(catalog.LOOP_HALF.to_u64(), if half { 1.0 } else { 0.0 }), (catalog.LOOP_BACK.to_u64(), 1.0)])
+        step_on(mut looped, catalog.LOOP_PEDAL)
+        let _ = pass(mut looped, dry, 128)
+        step_on(mut looped, catalog.LOOP_PEDAL)
+        let result = pass(mut looped, silence(16_384), 128)
+        assert peak(result[8000..12_096]) > 0.1
+        assert fast_residue(if half { "Loop half backwards" } else { "Loop backwards" }, result[8000..], half) < -50.0
+    }
+}
