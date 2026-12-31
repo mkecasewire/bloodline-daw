@@ -620,6 +620,7 @@ const CALLS = {
     bl_flac_header: ['encoder', 'out8'],
     bl_flac_close: ['encoder'],
     bl_flac_fdec_open: ['header'],
+    bl_flac_fdec_seek: ['reader', 'channel'],
     bl_flac_fdec_frame_f32: ['reader', 'bytes', 'channel', 'out'],
     bl_flac_fdec_close: ['reader'],
     bl_dither_open: ['rate', 'bits', 'channel', 'revision'],

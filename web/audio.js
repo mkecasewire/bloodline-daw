@@ -246,11 +246,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let loop = null
   const uploads = createUploads({
     loop: () => loop,
-    // Only the stored PCM at the engine rate has a direct mapping from song seconds to stored frames.
+    // Only a recording at the engine rate has a direct mapping from song seconds to stored frames.
     async info(id) {
       if (id <= 0 || id >= FIRST_RENDER || !store.sampleRange || processed(id)) return
       const meta = await store.sampleInfo?.(id)
-      if (meta && !meta.format && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
+      if (meta && (!meta.format || meta.indexed) && meta.rate === context?.sampleRate && meta.channels <= 2) return meta
     },
     readRange: (id, from, count) => store.sampleRange(id, from, count),
     load: (id) => load(id, context.sampleRate),

@@ -482,6 +482,29 @@ test('mixture of old raw entries (legacy numeric and v2) and new FLAC entries (s
   reopened.close()
 })
 
+test('a part of a compressed recording is read without decoding all of it', async () => {
+  const sound = musicalPcm(100_000, { bits: 16 })
+  const { data, ...head } = compressAndVerify(engineX, sound)
+  const piece = 10_000
+  const samples = new Map([[1, { ...head, data }], [2, { ...head, bytes: data.byteLength, piece }]])
+  for (let at = 0; at < data.byteLength; at += piece) samples.set(asKey([2, 'flac', at]), data.slice(at, at + piece))
+  const env = fakeBrowser({ project: new Map([['current', song('long', [{ id: 1 }, { id: 2 }])]]), samples })
+  env.manualIdle = true
+  const flac = env.flac()
+  const asked = []
+  const s = await env.open({ ...flac, decode: (record) => (asked.push(record.frames), flac.decode(record)) })
+  for (const id of [1, 2]) {
+    assert.equal((await s.sampleInfo(id)).indexed, true)
+    for (const [from, count] of [[0, 5000], [4095, 2], [40_000, 9000], [98_000, 9000], [100_000, 10]]) {
+      asked.length = 0
+      const expected = { rate: 48000, channels: sound.channels.map((one) => one.slice(from, from + count)) }
+      assert.ok(sameFloatBits(await s.sampleRange(id, from, count), expected), `${id} from ${from}`)
+      assert.ok(asked[0] <= count + 2 * 4096, `${asked[0]} frames were decoded for ${count}`)
+    }
+  }
+  s.close()
+})
+
 test('multi-piece raw sample swaps atomically to FLAC and removes all raw piece keys', async () => {
   const env = fakeBrowser()
   const frames = (1 << 19) + 4096 // 2 raw pieces

@@ -73,6 +73,8 @@ pub fn controller_key(of: session.Control) -> Option<str> {
 
 /// Handles a controller message from the preferences page or a slider menu.
 pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
+    // Choosing the ports takes several clicks, and an error is said on this page.
+    if msg is .PickIn | .PickOut | .Pair | .Unpair { m.menu = .Preferences { page: .Controllers } }
     match msg {
         .Connect => {
             m.menu = .Preferences { page: .Controllers }

@@ -290,6 +290,7 @@ function decodeFlacIndexed(x, record, parts) {
     x.blood_free(hdrPtr, 42)
     hdrPtr = 0
     if (!handle) throw Error('Could not open frame-indexed FLAC decoder')
+    if (record.first && !x.bl_flac_fdec_seek(handle, record.first)) throw Error('Could not start inside the FLAC audio')
     pktPtr = alloc(x, maxPacket)
     outPtr = alloc(x, outCap * 4)
 

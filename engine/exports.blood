@@ -680,6 +680,17 @@ pub fn bl_flac_fdec_open(header: [u8]) -> u64 {
     })
 }
 
+/// Starts at frame `frame` of a stream whose blocks are equally long, to decode only a part. False once a frame was decoded.
+@export("bl_flac_fdec_seek")
+pub fn bl_flac_fdec_seek(handle: u64, frame: u32) -> bool {
+    let .Some(d) = std.hot.try_box_take<FlacFrameDecState>(handle) else { return false }
+    defer { std.hot.box_put<FlacFrameDecState>(handle, move d) }
+    if d.failed || d.count != 0 { return false }
+    d.count = frame.to_u64()
+    d.frames = d.count * d.min_block
+    true
+}
+
 /// Decodes one known-length FLAC frame directly to interleaved f32 (scale 0 pow2, 1 asym 16-bit); returns sample count or -1.
 @export("bl_flac_fdec_frame_f32")
 pub fn bl_flac_fdec_frame_f32(handle: u64, packet: [u8], scale: u32, mut out: [f32]) -> i32 {

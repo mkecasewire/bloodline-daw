@@ -261,7 +261,7 @@ test('one worker decodes file after file, and by a new one after a failure', asy
   }
 })
 
-test('one live plan streams long PCM through advancing reports and seek, but launcher audio stays whole', async t => {
+for (const kept of [{}, { format: 'flac', indexed: true }]) test(`one live plan streams long ${kept.format ?? 'PCM'} through advancing reports and seek, but launcher audio stays whole`, async t => {
   const saved = { AudioContext: globalThis.AudioContext, AudioWorkletNode: globalThis.AudioWorkletNode, fetch: globalThis.fetch }
   t.after(() => Object.assign(globalThis, saved))
   const ready = [], loaded = [], errors = []
@@ -291,7 +291,7 @@ test('one live plan streams long PCM through advancing reports and seek, but lau
   const clip = id => [0, id, 0, 0, 3600, 1, 0, 0, 1]
   const audio = createAudio({
     store: {
-      sampleInfo: async id => ({ rate, channels: 1, frames: 3600 * rate, format: id === 3 ? 'flac' : undefined }),
+      sampleInfo: async id => ({ rate, channels: 1, frames: 3600 * rate, ...(id === 3 ? { format: 'flac' } : kept) }),
       sampleRange: async (id, from, count) => {
         assert.equal(id, 1)
         return { rate, channels: [new Float32Array(count)] }

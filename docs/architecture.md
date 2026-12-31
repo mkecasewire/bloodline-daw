@@ -1051,6 +1051,7 @@ bl_flac_dec_info(h, mut out: [u32]) -> u32                         5 once STREAM
 bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved signed samples waiting; copies and clears if `out` holds them
 bl_flac_dec_close(h) -> bool
 bl_flac_fdec_open(header: [u8]) -> u64                             frame-indexed FLAC decoder from a 42-byte header (16 or 24 bits), 0 on failure
+bl_flac_fdec_seek(h, frame: u32) -> bool                            starts at a later frame of a stream with equal blocks; only before the first is decoded
 bl_flac_fdec_frame_f32(h, packet: [u8], scale: u32, mut out: [f32]) -> i32   decodes one known-length frame to interleaved f32 (0 pow2, 1 asym), -1 on failure
 bl_flac_fdec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
@@ -4368,7 +4369,7 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 over five minutes at the output rate uses 262,144-frame pieces. Transport reports, seeks and loop changes refresh the
 window even without a new plan. The uploader targets 64 MiB across these recordings. Playing pieces have first claim
 on that space across all recordings, then lookahead, the loop and other clip starts. Sources used by cells (including
-row-tempo variants) or devices, processed samples, FLAC and audio requiring conversion are uploaded whole, as are
+row-tempo variants) or devices, processed samples, FLAC without `frameSizes` and audio requiring conversion are uploaded whole, as are
 offline exports. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
@@ -4385,7 +4386,7 @@ is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-sto
 full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
 bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
 on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
-workers, while `web/uploads.js` reads upcoming samples ahead. Older FLAC entries without `frameSizes` fall
+workers, while `web/uploads.js` reads upcoming samples ahead. `sampleRange` reads and decodes just the frames of its range. Older FLAC entries without `frameSizes` fall
 back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
 converted when idle.
 

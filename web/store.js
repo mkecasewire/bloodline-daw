@@ -315,15 +315,54 @@ function sliceSample(sample, from, count) {
   return { rate: sample.rate, channels: sample.channels.map((data) => data.slice(start, end)) }
 }
 
+/**
+ * A record of only the FLAC frames that cover `[from, from + count)`: `first` is the number of the first frame and `skip` says how far
+ * the range begins inside it. `whole()` is asked if the blocks are not equally long, so that nobody knows where a frame is.
+ */
+function getFlacRange(samples, key, head, from, count, found, whole) {
+  const { frames, frameSizes, data, bytes, piece, ...rest } = head
+  const read = (at, done) => {
+    if (data) return done(data)
+    samples.get([key, 'flac', at]).onsuccess = ({ target }) => {
+      if (target.result) done(target.result)
+      else found.result = undefined
+    }
+  }
+  read(0, (stored) => {
+    // STREAMINFO has the shortest and the longest block, and the number of all frames, which is unknown for a part.
+    const block = (stored[10] << 8) | stored[11]
+    if (!block || ((stored[8] << 8) | stored[9]) !== block || frameSizes.length !== Math.ceil(frames / block)) return whole()
+    const start = Math.max(0, Math.min(frames - 1, Math.floor(from) || 0))
+    const first = Math.floor(start / block)
+    const end = Math.max(first + 1, Math.ceil(Math.min(frames, start + Math.max(0, count || 0)) / block))
+    const sizes = frameSizes.slice(first, end)
+    const sum = (list) => list.reduce((all, size) => all + size, 0)
+    const at = 42 + sum(frameSizes.subarray(0, first))
+    const until = at + sum(sizes)
+    const part = new Uint8Array(42 + until - at)
+    part.set(stored.subarray(0, 42))
+    part[21] &= 0xf0
+    part.fill(0, 22, 26)
+    const step = data ? data.byteLength : piece
+    for (let place = Math.floor(at / step) * step; place < until; place += step) {
+      read(place, (source) => {
+        const begin = Math.max(at, place)
+        part.set(source.subarray(begin - place, Math.min(until, place + step) - place), 42 + begin - at)
+      })
+    }
+    found.result = { ...rest, frames: Math.min(frames, end * block) - first * block, frameSizes: sizes, data: part, first, skip: start - first * block }
+  })
+}
+
 /** Reads only the stored pieces covering `[from, from + count)`, or the FLAC record to decode. */
-function getSampleRange(samples, key, from, count) {
-  const found = {}
+function getSampleRange(samples, key, from, count, found = {}, wholeFlac = false) {
   samples.get(key).onsuccess = ({ target: { result: head } }) => {
     if (!head) {
       found.result = undefined
       return
     }
     if (head.format === 'flac') {
+      if (head.frameSizes && !wholeFlac) return getFlacRange(samples, key, head, from, count, found, () => getSampleRange(samples, key, from, count, found, true))
       if (!head.bytes || !head.piece) {
         found.result = head
         return
@@ -1666,7 +1705,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       if (key === undefined) return
       const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
       const info = sampleInfoOf(head)
-      return info ? { ...info, key } : undefined
+      // An indexed recording can be decoded in parts.
+      return info ? { ...info, ...(head.frameSizes && { indexed: true }), key } : undefined
     }),
 
     /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
@@ -1682,7 +1722,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       })
       if (!record || record.format !== 'flac') return record
       if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
-      return sliceSample(await flac.decode(record), from, count)
+      return sliceSample(await flac.decode(record), record.skip ?? from, count)
     },
 
     /** Whether there is audio for an id in the active project, without reading it. */
