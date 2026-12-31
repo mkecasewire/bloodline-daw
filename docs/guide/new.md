@@ -185,6 +185,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
   long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
+- **Give the headphones their own outputs of an ASIO interface.** Choose another pair of the driver for the click and what you mark **Listen
+  first**, exactly in time with Main. [Second output…](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
@@ -463,6 +465,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the song. [Programs of the hardware synth…](app) See [Synths and drum machines on your desk](hardware.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected device. The
   sustain pedal works there too. See [Synths and drum machines on your desk](hardware.md).
+- **Hear the room and the effects of a Decent Sampler instrument.** Its reverb, delay, room recording and other effects
+  come onto the track, and its knobs for them become macros. See [SF2, SFZ and other sampled instruments](soundfonts.md).
+- **Move the knobs of Decent Sampler instruments.** Knobs of the file are sliders in the instrument panel, menus that
+  switch groups are playing styles, and vibrato and the modulation wheel work. See [SF2, SFZ and other sampled
+  instruments](soundfonts.md).
 - **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound. [Open a
   Decent Sampler instrument…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine
@@ -476,6 +483,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
+  more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
+  [Keyboard and mouse shortcuts](shortcuts.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -1003,6 +1013,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep the effect racks of Ableton Live in one place.** A rack with two to four chains of effects becomes a **Split** on the same track,
+  with the level, pan, mute and solo of each chain, and its macros. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
   notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click
@@ -1210,6 +1222,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
   at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
+  shortcuts](shortcuts.md).
+- **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
+  undo takes back all of it, and five are there to start with. [My chains…](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or
   REAPER, and see first what changes. [Preferences: Keyboard](app) See [Keyboard and mouse shortcuts](shortcuts.md).

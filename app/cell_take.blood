@@ -219,7 +219,7 @@ priv fn Model.keep_cell_wheels(mut m: Model, i: u64) {
 /// The notes of one track, for a cell of `dur` beats. Without `held`, those that are still down are left out.
 priv fn taken_notes(m: Model, t: CellHand, dur: f64, held: bool) -> Vec<notes.Note> {
     let bpm = m.cell_take.bpm
-    let step = if m.rec.on_grid { m.fine_lines().step(0.0) } else { 0.0 }
+    let step = if m.rec.on_grid { m.played_lines().step(0.0) } else { 0.0 }
     let out = t.base.clone()
     for p in t.played {
         if p.to.is_none() && !held { continue }

@@ -58,6 +58,30 @@ test "a loop becomes a clip on a new track as one undo step, and one that was no
     assert r.m.notice.contains("is gone")
 }
 
+test "the kept loop of a track that only the player hears is not heard by the room" {
+    let (r, id) = metered("Looper")
+    let own = [t.id for t in r.m.song.project().tracks if t.effects.view_of().any({ x => x.id == id })][0]
+    r.m.second.chosen = 1
+    r.m.second.marks = [own]
+    assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5, 1.0, 0.0])
+    let samples = [quiet_sample(mut r, "Layer 1"), quiet_sample(mut r, "Layer 2")]
+    let _ = asked(mut r)
+    assert r.m.loop_kept(id, samples) && asked(mut r).contains("302:0")
+    let made = [c.track for c in r.m.song.project().clips if r.m.picked.contains(c.id)]
+    assert made.len() == 2 && r.m.listens_first(made[0]) && r.m.listens_first(made[1])
+    // Redo brings the marks back, and a new track that gets the number of one that undo took away is not marked.
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    assert r.m.second.marks == [own]
+    let _ = on(mut r.m, .Redo, ui.Cmds.new<Msg>())
+    assert r.m.second.marks.len() == 3 && r.m.listens_first(made[0]) && r.m.listens_first(made[1])
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    let choir = r.m.song.add_track("Choir") ?? own
+    assert made.contains(choir) && !r.m.listens_first(choir)
+    let _ = on(mut r.m, .Undo, ui.Cmds.new<Msg>())
+    let _ = on(mut r.m, .Redo, ui.Cmds.new<Msg>())
+    assert !r.m.listens_first(choir) && r.m.second.marks == [own]
+}
+
 priv fn quiet_sample(mut r: Rig, name: str) -> u32 {
     let sample = r.m.song.begin_sample(name, 48000.0, 2, 96_000) ?? 0
     let part = Vec.filled<f32>(96_000, 0.25)

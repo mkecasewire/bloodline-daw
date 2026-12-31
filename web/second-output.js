@@ -195,12 +195,18 @@ async function openDevice(context, id, audio, newContext, onLost) {
   return { context, close, resume, talk: output.talk }
 }
 
+/** Another pair of the driver that plays. Its worker already has the sound of the engine, on the same clock. */
+const driverPair = (context) => ({
+  context, close() {}, resume() {},
+  talk() { throw Error('Talking does not work through an ASIO driver yet.') },
+})
+
 /**
- * `audio` has `context()`, `connectSecond(node)` and `second({ what, marks })`. `onChange({ names, chosen, whole })` hears about the list:
+ * `driver` has `running()` and `second()` of `web/sound-driver.js`. `audio` has `context()`, `connectSecond(node)` and `second({ what, marks })`. `onChange({ names, chosen, whole })` hears about the list:
  * `chosen` is 0 for no second output, otherwise a place in `names` counted from 1. `missing(text)` says that the chosen one is not there, until
  * it gets an empty text.
  */
-export function createSecondOutput({ audio, media, settings, onChange, missing, onLeave = () => {}, newContext = (options) => new AudioContext(options) }) {
+export function createSecondOutput({ audio, driver, media, settings, onChange, missing, onLeave = () => {}, newContext = (options) => new AudioContext(options) }) {
   let choices = []
   let open = null
   let marks = []
@@ -224,7 +230,9 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
     open = null
   }
 
-  async function list(context) {
+  async function list(context, running) {
+    // The engine is with the driver then, and not in the context, so no other device can have it.
+    if (running) return running.pairs.map(({ at, name }) => ({ kind: 'driver', id: running.id, at, name })).slice(0, MOST - 1)
     const all = media?.enumerateDevices ? (await media.enumerateDevices()).filter(({ kind }) => kind === 'audiooutput') : []
     const used = all.find(({ deviceId }) => deviceId === (context.sinkId || 'default'))
     // The computer's default is in the list twice, the first time with a word before its name.
@@ -244,23 +252,29 @@ export function createSecondOutput({ audio, media, settings, onChange, missing, 
   function find(wanted) {
     if (!wanted) return
     if (wanted.kind === 'pair') return choices.find(({ kind, at, main }) => kind === 'pair' && at === wanted.at && main === wanted.main)
+    if (wanted.kind === 'driver') return choices.find(({ kind, id, at }) => kind === 'driver' && id === wanted.id && at === wanted.at)
     const devices = choices.filter(({ kind }) => kind === 'device')
     // A browser may give a device a new id.
     return devices.find(({ id }) => id === wanted.id) ?? devices.find(({ name }) => name === wanted.name)
   }
 
   async function update() {
+    let running = driver?.running()
+    // It says so when it is done.
+    if (running === 'opening') return tell()
+    // Before the driver opens again, what only the player may hear leaves the main sound.
+    tell()
+    await driver?.second()
+    running = driver?.running()
     const context = audio.context()
-    choices = await list(context)
+    choices = await list(context, running)
     const wanted = settings.get('second')
     const found = find(wanted)
-    const key = found && (found.kind === 'pair' ? `pair ${found.at}` : `device ${found.id}`)
+    const key = found && (found.kind === 'device' ? `device ${found.id}` : `${found.kind} ${found.at}`)
     if (open && (open.context !== context || open.key !== key)) close()
-    // What only the player may hear leaves the main sound before anything else.
-    tell()
     if (found && !open && ended !== key) {
       try {
-        open = found.kind === 'pair'
+        open = found.kind === 'driver' ? driverPair(context) : found.kind === 'pair'
           ? openPair(context, found.at, audio)
           : await openDevice(context, found.id, audio, newContext, () => {
             onLeave()

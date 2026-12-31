@@ -7,6 +7,7 @@ const FEED = 'https://github.com/mkecasewire/bloodline-daw/releases/download/app
 function packageKind(packaged, platform = process.platform, resources = process.resourcesPath, image = process.env.APPIMAGE) {
   if (!packaged) return null
   if (platform === 'win32') return 'windows'
+  if (platform === 'darwin') return 'mac'
   if (platform !== 'linux') return null
   const type = join(resources, 'package-type')
   if (existsSync(type) && readFileSync(type, 'utf8').trim() === 'deb') return 'deb'
@@ -31,8 +32,8 @@ function updates(answer, app, window, ipcMain) {
     answer('checkUpdate', () => ({ unavailable: true }))
     return
   }
-  const { AppImageUpdater, DebUpdater, NsisUpdater } = require('electron-updater')
-  const autoUpdater = kind === 'image' ? new AppImageUpdater() : kind === 'deb' ? new DebUpdater() : new NsisUpdater()
+  const { AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater } = require('electron-updater')
+  const autoUpdater = kind === 'image' ? new AppImageUpdater() : kind === 'deb' ? new DebUpdater() : kind === 'mac' ? new MacUpdater() : new NsisUpdater()
   // Older unsigned packages lack the builder's app-update.yml. Their package.json supplies the cache name.
   if (!existsSync(join(process.resourcesPath, 'app-update.yml'))) {
     autoUpdater.updateConfigPath = join(__dirname, 'package.json')
@@ -60,7 +61,8 @@ function configure(answer, updater, url = FEED, kind = 'windows', openPage) {
   // This release goes to everyone. Do not send the updater's installation identifier.
   updater.requestHeaders = { 'x-user-staging-id': '' }
   updater.setFeedURL({ provider: 'generic', url })
-  const pageOnly = () => kind === 'deb' ? 'deb' : kind === 'image' && !writable() ? 'readOnly' : null
+  // On a Mac the updater replaces only a program that a known maker signed. Until then a person does it.
+  const pageOnly = () => kind === 'deb' || kind === 'mac' ? kind : kind === 'image' && !writable() ? 'readOnly' : null
   let offered, page, downloading, ready
   answer('checkUpdate', async () => {
     if (ready) return { ready }
@@ -69,11 +71,12 @@ function configure(answer, updater, url = FEED, kind = 'windows', openPage) {
     offered = undefined
     if (!result?.isUpdateAvailable) return {}
     const { version, files } = result.updateInfo
-    // Both Linux packages read latest-linux.yml. Only the AppImage belongs in that manifest.
+    // Both Linux packages read latest-linux.yml. Only the AppImage belongs in that manifest,
+    // and only the one .dmg in latest-mac.yml.
     const file = Array.isArray(files) && files.length === 1 && files[0]
     if (!file || !/^[A-Za-z0-9+/]{86}==$/.test(file.sha512)) throw Error('Incomplete release')
     const expected = kind === 'windows' ? /^[\w. -]+\.exe$/i.test(file.url)
-      : /^\d+\.\d+\.\d+$/.test(version) && file.url === `Bloodline-${version}-x86_64.AppImage`
+      : /^\d+\.\d+\.\d+$/.test(version) && file.url === `Bloodline-${version}-${kind === 'mac' ? 'mac.dmg' : 'x86_64.AppImage'}`
     if (!expected) throw Error('Unexpected update file')
     offered = version
     page = pageOnly()
