@@ -133,7 +133,8 @@ pub fn sync_page(mut v: ui.View<Msg>, s: Sync) {
     placed(mut v, "sync-toggle", TEXT_X, y) { mut v =>
         button(mut v, "press", toggle_label, toggle_look, 90.0, 24.0, false, Msg.Sync { msg: .ToggleOn })
     }
-    draw_timecode(mut v, s.code, TEXT_X, y)
+    // A container of its own: text is painted before the controls of its container.
+    v.stack("timecode", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_timecode(mut v, s.code, TEXT_X, y) }
     placed(mut v, "sync-inputs", PAGES_W + 4.0, rows_y + 16.0) { mut v =>
         let w = W - PAGES_W - 20.0
         let none_on = !s.inputs.view_of().any({ p => p.on })
