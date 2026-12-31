@@ -36,7 +36,7 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
 - Click a sound to hear it. It plays a short phrase that suits its group, or the first seconds of the note clip
   you selected on the track. While the song plays, the track changes to the sound at once.
 - **Up** and **Down** go to the next sound and play it.
-- **Enter** or **Use sound** keeps the sound. All tries together are one step for **Undo**. **Escape**, or a click beside
+- **Enter**, a double-click or **Use sound** keeps the sound. A track that you have not named takes its name. All tries together are one step for **Undo**. **Escape**, or a click beside
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.

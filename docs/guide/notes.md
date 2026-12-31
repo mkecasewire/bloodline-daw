@@ -23,7 +23,7 @@ An audio track gets a synth if it needs one. Below the last track this adds a tr
 too. Groups and returns can't hold clips.
 
 For a different length, drag across the time you want, then right-click inside it
-and choose **Notes › New note clip**. This replaces anything in that stretch of the first
+and choose **New note clip**, at the top or under **Notes**. This replaces anything in that stretch of the first
 selected track. **Ctrl+Z** undoes the change.
 
 ## Turn a recording into notes
@@ -116,7 +116,7 @@ Open the notes of a clip on a track with a drum machine or a sampled drum kit, a
 editor. Each row is a pad and each square a step. **Notes** goes back. Both show the same notes, so you can change
 between them at any time. In the launcher, you can do this while the clip plays.
 
-- Click a square to set a hit and drag up or down for its strength. Right-click clears it. A click on a step that is set
+- Click a square to set a hit and drag up or down for its strength. Drag along the row to fill its empty steps. Right-click clears it. A click on a step that is set
   only chooses it.
 - The panel on the left changes the chosen step: **Strength**, **Chance**, **Timing** (earlier or later) and **Hits**, which makes
   a roll of 2, 3, 4 or 6. Each hit of a roll plays by chance on its own.
@@ -426,7 +426,7 @@ it to write a bass line against the chords. You cannot select or change them by 
 
 ## Edit several clips together
 
-A chord part and its bass line often belong together. Shift+click the name strips of several note clips, on one track or on
+A chord part and its bass line often belong together. Ctrl+click the name strips of several note clips, on one track or on
 several, and press **Enter** or right-click and choose **Notes › Edit notes**. All of them open, each in its own colour, at
 their place in the song.
 

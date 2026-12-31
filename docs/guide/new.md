@@ -8,6 +8,12 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Make a beat in fewer clicks.** In **Steps**, drag along a row to fill it. Every row in view now takes clicks.
+  Read more in [Notes](notes.md).
+- **Find what is what in a big song.** Tracks without a name of their own take that of the sound you choose, returns that of their
+  first effect, and recordings that of their track. Read more in [Choose an instrument](instruments.md).
+- **Select many clips at once.** Shift+click a clip's name strip to take all clips up to it. Ctrl+click adds only one.
+  Read more in [Shortcuts](shortcuts.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

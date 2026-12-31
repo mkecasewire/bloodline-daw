@@ -112,7 +112,6 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "", "Paste", "Paste")
     (.Clip, "", "Duplicate", "Duplicate the selection")
     (.Clip, "", "Delete", "Delete the selection")
-    (.Clip, "", "New note clip", "New note clip")
     (.Clip, "Edit", "Rename", "Rename clip")
     (.Clip, "Edit", "Duplicate linked", "Duplicate linked")
     (.Clip, "Edit", "Make independent", "Make linked clips independent")
@@ -165,6 +164,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Stretch", "Voice", "Stretch: Voice")
     (.Clip, "Stretch", "Tape", "Stretch: Tape")
     (.Clip, "Stretch", "Fit to the song", "Fit to the song")
+    (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
     (.Clip, "Notes", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "Check the notes…", "Check the notes…")
@@ -301,12 +301,23 @@ pub fn entries(m: Model) -> Vec<Entry> {
             break
         }
     }
+    // Selected time without a clip is mostly there for a new one, and has nothing to stretch.
+    if kind is .Clip && m.empty_range() && out.find_index({ e => e.label == "New note clip" }) is .Some(i) {
+        let first: Vec<Entry> = [Entry { group: "", ..out[i].clone() }]
+        for e in out { if e.group != "Stretch" && e.label != "New note clip" { first.push(e.clone()) } }
+        out = first
+    }
     // With the lanes in sight there are quicker ways to another take, and a long list is easier there.
     if kind is .Clip && !(m.takes_track() is .Some(id) && m.shows_takes(id)) { for (clip, take, name) in other_takes(m) {
         if members(out, "Takes").len() == MOST_LINES { break }
         out.push(Entry { group: "Takes", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
     } }
     out
+}
+
+priv fn Model.empty_range(m: Model) -> bool {
+    let .Some(r) = m.range else { return false }
+    !m.song.project().clips.view_of().any({ c => r.tracks.contains(c.track) && c.start < r.to && c.end(m.bpm()) > r.from })
 }
 
 priv const NOTHING_HELD: str = "Copy the sound of a track, an instrument or an effect first."

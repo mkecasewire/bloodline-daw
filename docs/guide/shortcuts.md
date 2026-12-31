@@ -105,7 +105,7 @@ again. This browser remembers your view when you reload the page.
 
 | Shortcut | What happens |
 | --- | --- |
-| Shift+click or Ctrl+click a clip's name strip | Add it to the selection or remove it. |
+| Shift+click or Ctrl+click a clip's name strip | Add all clips up to that one, on its track and those between, or only that one. Again removes it. |
 | Ctrl+drag a name strip | Copy the selected clips. |
 | Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |

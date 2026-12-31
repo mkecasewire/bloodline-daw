@@ -326,16 +326,15 @@ test "a double click keeps a sound, and a track that nobody has named takes its 
     assert r.m.menu is .None && !r.m.song.in_gesture() && r.m.sound_label(synth(r)) == "Wide saw lead"
     assert r.m.song.track(track) is .Some(t) && t.name == "Wide saw lead"
     // Another sound renames it, but not a name of one's own.
-    r.press_button("Wide saw lead")
+    let _ = on(mut r.m, .Browse { msg: .Open }, ui.Cmds.new())
     search_for(mut r, "whistling")
-    r.key(0, 13.0)
-    r.key(0, 13.0)
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
     assert r.m.song.track(track) is .Some(t) && t.name == "Whistling lead"
     let _ = r.m.name_track(track, "Solo")
-    r.redraw()
-    r.press_button("Whistling lead")
+    let _ = on(mut r.m, .Browse { msg: .Open }, ui.Cmds.new())
     search_for(mut r, "wide saw")
-    r.key(0, 13.0)
-    r.key(0, 13.0)
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
+    let _ = on(mut r.m, .Browse { msg: .Enter }, ui.Cmds.new())
     assert r.m.sound_label(synth(r)) == "Wide saw lead" && r.m.song.track(track) is .Some(t) && t.name == "Solo"
 }
