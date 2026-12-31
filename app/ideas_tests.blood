@@ -170,3 +170,20 @@ test "the notes added are those that were heard, and another part changes only i
     let last = [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked]
     assert last[0..3] == first[0..3] && last[3] != first[3]
 }
+
+test "a song in 7/8 has the styles in seven first, and their beats go into it as whole bars" {
+    let r = idea_rig()
+    assert r.m.song.put_signature(session.Signature { beat: 0.0, beats: 7, value: 8 })
+    r.redraw()
+    r.press_button("Style of the idea")
+    // From the top down, and then the next column.
+    let ((x, first, _, _), (left, second, _, _), (right, last, _, _)) = (r.control("Seven up front (7/8)"), r.control("Seven from the back (7/8)"), r.control("Backbeat (4/4)"))
+    assert x == left && first < second && (last > second || right > x)
+    r.press_button("Seven up front (7/8)")
+    r.press_button("Add to song")
+    for id in r.m.picked {
+        assert r.m.song.clip(id) is .Some(c) && c.dur == 14.0
+        let xs = r.m.song.clip_notes(id) ?? []
+        assert !xs.is_empty() && xs.all({ n => n.start >= 0.0 && n.start < 14.0 })
+    }
+}

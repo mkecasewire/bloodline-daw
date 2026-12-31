@@ -1,0 +1,341 @@
+/// Fifty beats in 5/4, 6/8, 7/8 and 12/8, written for this list. Each has a quiet version, a full one and a fill of its own.
+namespace patterns
+
+/// A beat of one bar. A version is a list of drums between slashes: a letter, and one sign for each sixteenth.
+///
+/// K is the kick, S the snare, R the stick, H, O and P the closed, open and foot hat, D the ride, C the crash, and T, M, L and F
+/// the toms from high to low. X is an accent, x a hit and o a softer one, + a ghost note and ~ a hit that is left out at times.
+/// The gaps only show how the bar is counted. A fill has as many signs as it needs and ends with the bar.
+priv struct MeterBeat {
+    name: str
+    top: u32
+    bottom: u32
+    // How late every second sixteenth is, in 64ths of it, and every second eighth of a quarter, in 256ths of a beat.
+    swing: u64 = 0
+    eighths: u64 = 0
+    // How far the snare and the stick lie behind, in 256ths of a beat.
+    late: u64 = 0
+    quiet: str
+    full: str
+    fill: str
+}
+
+/// How many beats there are.
+const METER_BEAT_COUNT: u32 = 50
+
+priv const METER_BEATS: [MeterBeat; 50] = [
+    // 5/4: rock counts three and two, with the backbeat on two and four.
+    MeterBeat { name: "Straight five", top: 5, bottom: 4, late: 3
+        quiet: "K X--- ---- x--- ---- ---- / R ---- x--- ---- x--- ---- / H o-o- o-o- o-o- o-o- o-o-"
+        full: "K X--- --x- x--- --~- ---- / S ---- X--- ---- X--- --+- / H X-x- X-x- X-x- X-x- X-x-"
+        fill: "K X--- X--- / S X-xx --x- / T ---- x--- / F ---- --xx" }
+    MeterBeat { name: "Heavy five", top: 5, bottom: 4, late: 6
+        quiet: "K X--- ---- --x- ---- ---- / S ---- ---- ---- x--- ---- / H x--- o--- x--- o--- o---"
+        full: "K X--x ---- --x- ---- x-x- / S ---- ---- ---- X--- ---- / D X--- x--- X--- x--- X---"
+        fill: "K x--x --x- x--- / T X-X- ---- ---- / M ---- X-X- ---- / F ---- ---- X-Xx" }
+    MeterBeat { name: "Swing in five", top: 5, bottom: 4, eighths: 43
+        quiet: "K o--- ---- ---- ---- ---- / P ---- o--- ---- o--- ---- / D x--- x-o- x--- x--- x-o-"
+        full: "K x--- ---- --~- x--- ---- / S ---- --+- ---- --x- --+- / P ---- x--- ---- x--- ---- / D X--- x-o- X--- X--- x-o-"
+        fill: "K ---- --x- / S x-x- ---- / T ---- x--- / P ---- x--- / F ---- --X-" }
+    MeterBeat { name: "Slow song in five", top: 5, bottom: 4, late: 8
+        quiet: "K X--- ---- ---- o--- ---- / R ---- ---- x--- ---- ---- / H o--- o--- o--- o--- o---"
+        full: "K X--- ---- ---x x--- ---- / S ---- ---- X--- ---- --+- / D x-o- x-o- x-o- x-o- x-o-"
+        fill: "S x--- ---- / M --x- x--- / F ---- --X- / K ---- x---" }
+    MeterBeat { name: "Afrobeat in five", top: 5, bottom: 4, swing: 6
+        quiet: "K X--- ---- --x- ---- ---- / R --o- -o-- o--- --o- -o-- / H o-oo o-oo o-oo o-oo o-oo"
+        full: "K X--x ---- --x- -x-- ~--- / S --+- x--+ --x- --+- x--+ / H X-xx x--x X-xx x-xx x--x / O ---- --x- ---- ---- --x-"
+        fill: "K X--- --x- / S x-xx ---- / M ---- xx-- / F ---- --xX" }
+    MeterBeat { name: "Folk stomp in five", top: 5, bottom: 4
+        quiet: "K X--- ---- ---- X--- ---- / R ---- o--- o--- ---- o---"
+        full: "K X--- ---- ---- X--- ---- / S ---- x-xx X--- ---- X-x- / P ---- x--- x--- ---- x---"
+        fill: "K X--- X--- X--- / S X-xx X-xx X-X- / F ---- ---- ---X" }
+    // Ten eighths as three, three, two and two.
+    MeterBeat { name: "Interlocking five", top: 5, bottom: 4
+        quiet: "K X--- --x- ---- x--- ---- / R ---- x--- --x- ---- x--- / H o-o- o-o- o-o- o-o- o-o-"
+        full: "K X--x --X- -x-- X--- ---x / S ---- X--- --X- ---- X--- / D X-x- x-X- x-x- X-x- X-x- / P ---- x--- ---- x--- ----"
+        fill: "K X-- X-- X- X- / S -xx --- -x -- / T --- -xx -- -- / F --- --- -- -x" }
+    MeterBeat { name: "Dance floor in five", top: 5, bottom: 4
+        quiet: "K X--- X--- X--- X--- X--- / H --x- --x- --x- --x- --x-"
+        full: "K X--- X--- X--- X--- X--- / S ---- X--- ---- X--- ---x / O --X- --X- --X- --X- --X- / H x--o x--o x--o x--o x--o"
+        fill: "K X--- ---- / S x-x- xxxX" }
+    MeterBeat { name: "Broken five", top: 5, bottom: 4, late: 3
+        quiet: "K X--- ---- --x- ---- ---- / S ---- x--- ---- ---- x--- / H o-o- o-o- o-o- o-o- o-o-"
+        full: "K X-x- ---- --x- -x-- ---- / S ---- X--+ -+-- --X- X--+ / D X-x- X-x- X-x- X-x- X-x-"
+        fill: "K x--- --x- / S -xX- x--X / F ---x -x--" }
+    MeterBeat { name: "Soul in five", top: 5, bottom: 4, swing: 9, late: 7
+        quiet: "K X--- ---- ---x ---- ---- / R ---- x--- ---- x--- ---- / H o-oo o-oo o-oo o-oo o-oo"
+        full: "K X--~ --x- ---x x--- --x- / S ---- X--+ -+-- X--+ ---+ / H X-xo x-xo X-xo x-xo x-x- / O ---- ---- ---- ---- ---x"
+        fill: "S X--x x--X / K --x- --x- / L -x-- ---- / F ---- -x--" }
+    MeterBeat { name: "Clave in five", top: 5, bottom: 4
+        quiet: "K X--- ---- x--- ---- ---- / R x--x --x- ---- x-x- ---- / P ---- o--- ---- o--- o---"
+        full: "K X--x ---- x--x ---- x--- / R X--x --X- ---- X-x- --~- / D x-xx x-xx x-xx x-xx x-xx / P ---- x--- ---- x--- ----"
+        fill: "R X--x ---- / T ---- X--- / M ---- -xx- / F ---- ---X / K X--- x---" }
+    MeterBeat { name: "March in five", top: 5, bottom: 4
+        quiet: "K X--- ---- ---- x--- ---- / S o-oo o--- o-oo o--- o-o-"
+        full: "K X--- ---- x--- X--- ---- / S X-xx x-+- X-xx X-x- x+x+ / P ---- x--- ---- ---- x---"
+        fill: "K X--- X--- / S Xxxx X-X- / C ---- ---x" }
+
+    // 6/8: two long beats of three eighths.
+    MeterBeat { name: "Rocking six", top: 6, bottom: 8, late: 5
+        quiet: "K X----- ------ / R ------ x----- / H o-o-o- o-o-o-"
+        full: "K X---x- ----~- / S ------ X----- / H X-x-x- X-x-x-"
+        fill: "K X----- / S X-xx-- / F ----Xx" }
+    MeterBeat { name: "Jig", top: 6, bottom: 8
+        quiet: "K X----- x----- / R ----o- ----o- / H o--o-- o--o--"
+        full: "K X----- X----- / S x-+-X- x-+-X- / P ----x- ----x-"
+        fill: "S X-x-xx X-x-x- / K X----- X---x-" }
+    MeterBeat { name: "Jazz waltz in six", top: 6, bottom: 8, swing: 4
+        quiet: "K o----- ------ / P --o--- --o--- / D x-x-o- x-x-o-"
+        full: "K x----- --~--- / S ----+- --x--- / P --x--- --x--- / D X-x-o- X-x-o-"
+        fill: "K ------ ----x- / S x-x--- ------ / T ----x- x----- / F ------ --x-X-" }
+    MeterBeat { name: "Afro six", top: 6, bottom: 8
+        quiet: "K X----- x----- / R x-x--x --x--- / H --o--- o---o-"
+        full: "K X---x- --x--- / S ----+- X----+ / D X-x-xx -x-x-x / P ------ x-----"
+        fill: "K X----- x----- / T X-x--- ------ / M ----xx ------ / F ------ X-xx-X" }
+    // Three against two: the ride counts quarters and the kick the long beats.
+    MeterBeat { name: "Three over two", top: 6, bottom: 8
+        quiet: "K X----- X----- / R ----x- --x---"
+        full: "K X---x- X----x / S ----X- --X--- / D X---X- --X--- / P x----- x-----"
+        fill: "S X--x-- X--x-- / F -x---x -x---X / K --x--- --x---" }
+    MeterBeat { name: "Lullaby", top: 6, bottom: 8, late: 8
+        quiet: "K x----- ------ / H o---o- o---o- / R ------ o-----"
+        full: "K X----- ----o- / R ------ x----- / D x-o-o- x-o-o-"
+        fill: "R x----- ------ / T ----o- ------ / M ------ o----- / F ------ ----x-" }
+    MeterBeat { name: "Soul in six", top: 6, bottom: 8, swing: 10, late: 8
+        quiet: "K X----- ----x- / R ------ x----- / H o-oo-o o-oo-o"
+        full: "K X--x-- --x-x- / S ---+-- X--+-+ / H X-x-xo X-x-x-"
+        fill: "K X----- ---x-- / S -xx-x- X----- / T ------ -xx--- / F ------ ----xX" }
+    MeterBeat { name: "Dance floor in six", top: 6, bottom: 8
+        quiet: "K X--X-- X--X-- / H -o--o- -o--o-"
+        full: "K X--X-- X--X-- / S ------ X----- / O --x--x --x--x / H x---x- ----x-"
+        fill: "K X----- X----- / S x-x-x- xxxxxX" }
+    MeterBeat { name: "Tarantella", top: 6, bottom: 8
+        quiet: "K X----- X----- / R --o-o- --o-o- / P ------ o-----"
+        full: "K X----- X----- / S --x-X- --x-Xx / H X-x-x- X-x-x-"
+        fill: "K X----- X----- / S X-X-X- XxXxX-" }
+    MeterBeat { name: "Half-time six", top: 6, bottom: 8, late: 7
+        quiet: "K X----- ------ / S ------ --x--- / H o--o-- o--o--"
+        full: "K X-x--- -----~ / S ---+-- --X--+ / D X--x-- X--x--"
+        fill: "T X--x-- ------ / M ------ X--x-- / F ------ ----Xx / K X----- X-----" }
+    // The bass drum leans on the end of the bar, against a hand that counts in three.
+    MeterBeat { name: "Pampas six", top: 6, bottom: 8
+        quiet: "K x----- x---x- / R x---x- --x--- / H o-o-o- o-o-o-"
+        full: "K x---X- --X-x- / R X--x-- X--x-- / F ------ ----x- / P ----x- --x---"
+        fill: "K X----- X----- / R xx-x-- ------ / F ----X- X-X-X-" }
+    MeterBeat { name: "March in six", top: 6, bottom: 8
+        quiet: "K X----- x----- / S o---o- o---oo"
+        full: "K X----- X----- / S X-xxx- X---xx / P ------ x-----"
+        fill: "K X----- X----- / S Xxxxxx X---X- / C ------ ----x-" }
+    MeterBeat { name: "Blues in six", top: 6, bottom: 8, swing: 14, late: 6
+        quiet: "K X----- ------ / S ------ o----- / D o-o-o- o-o-oo / P ------ o-----"
+        full: "K X----x --x--- / S ----+- X---+- / D X-x-xo X-x-xo / P ------ x-----"
+        fill: "K X----- ------ / S X-x-x- ------ / T ------ X-x--- / F ------ ----X-" }
+
+    // 7/8: two, two and three eighths, or three, two and two.
+    MeterBeat { name: "Seven up front", top: 7, bottom: 8, late: 3
+        quiet: "K X--- ---- x----- / R ---- x--- ----x- / H o-o- o-o- o-o-o-"
+        full: "K X-x- ---- X---~- / S ---- X--- ----X- / H X-x- X-x- X-x-x-"
+        fill: "K X--- X----- / S x-xx x----- / T ---- --x--- / F ---- ----Xx" }
+    MeterBeat { name: "Seven from the back", top: 7, bottom: 8, late: 4
+        quiet: "K X----- x--- ---- / S ------ ---- x--- / H o-o-o- o-o- o-o-"
+        full: "K X---x- --x- ---- / S ------ X--- --X- / D X-x-x- X-x- X-x-"
+        fill: "S X-xx-- ---- ---- / T ----X- xx-- ---- / F ------ --X- X-X- / K X----- X--- X---" }
+    MeterBeat { name: "Swing in seven", top: 7, bottom: 8, swing: 5
+        quiet: "K o--- ---- ------ / P --o- --o- ----o- / D x-x- x-x- x-x-o-"
+        full: "K x--- ---- --x--- / S ---+ --x- ----+- / P --x- --x- ----x- / D X-x- X-xo X-x-xo"
+        fill: "S x-xx ---- / T ---- x-x- / K ---- ---x / F ---- ---X" }
+    MeterBeat { name: "Village dance", top: 7, bottom: 8
+        quiet: "K X----- x--- x--- / R ----o- --o- --o-"
+        full: "K X----- X--- X--- / S --xxX- -xX- -xX- / P ----x- --x- --x-"
+        fill: "K X----- X--- X--- / F X-xxX- ---- ---- / S ------ XxX- XxXx" }
+    MeterBeat { name: "Afrobeat in seven", top: 7, bottom: 8, swing: 7
+        quiet: "K X--- ---- x----- / R ---o --o- ---o-- / H o-oo o-oo o-oo-o"
+        full: "K X--x ---- --x-x- / S --+- x--+ x--+-x / H X-xx X-x- X-xx-- / O ---- ---x ------"
+        fill: "K X--- --x--- / S xx-x ------ / M ---- xx---- / F ---- ---xX-" }
+    MeterBeat { name: "Clockwork seven", top: 7, bottom: 8
+        quiet: "K X--x --x- ------ / R ---- ---- x----- / H oooo oooo oooooo"
+        full: "K X--x --x- -x--x- / S ---- X--- --X--x / H XxxX xxXx xXxxXx"
+        fill: "K X--X --X- -X---- / S -xx- xx-x x----- / F ---- ---- --xxxX" }
+    MeterBeat { name: "Heavy seven", top: 7, bottom: 8, late: 5
+        quiet: "K X--- ---- x----- / S ---- ---- ----x- / H x--- o--- x---o-"
+        full: "K X-xx ---- X-x--- / S ---- X--- ----X- / C X--- ---- ------ / D ---- x--- X---x-"
+        fill: "K X-X- --X-X- / F --xx ------ / S X--- X--X-- / T ---- -x---- / M ---- ----x- / L ---- -----x" }
+    MeterBeat { name: "Slow song in seven", top: 7, bottom: 8, late: 9
+        quiet: "K X--- ---- ------ / R ---- ---- x----- / H o-o- o-o- o-o-o-"
+        full: "K X--- --x- ----o- / S ---- ---- X----- / D x-o- x-o- x-o-o- / P ---- ---- x-----"
+        fill: "T x--- ------ / M --x- ------ / L ---- x----- / F ---- --x-X- / K ---- x-----" }
+    MeterBeat { name: "Dance floor in seven", top: 7, bottom: 8
+        quiet: "K X--- X--- X--X-- / H --x- --x- -x--x-"
+        full: "K X--- X--- X--X-- / S ---- X--- ----X- / O --x- --x- -x---x / H x--- ---x --x---"
+        fill: "K X--- X----- / S x-xx xxxxxX" }
+    MeterBeat { name: "Funk in seven", top: 7, bottom: 8, swing: 8, late: 4
+        quiet: "K X--- ---- -x---- / R ---- x--- ----x- / H o-oo o-oo o-oo-o"
+        full: "K X-x- ---x --x--~ / S -+-- X--+ -+--X- / H X-xx x-x- X-xx-- / O ---- ---- -----x"
+        fill: "S X-+x -xx--X / K --x- x---x- / F ---- ---x--" }
+    MeterBeat { name: "Broken seven", top: 7, bottom: 8, late: 2
+        quiet: "K X--- ---- --x--- / S ---- x--- -----x / H o-o- o-o- o-o-o-"
+        full: "K X-x- ---- -x-x-- / S ---- X--+ +-X--X / D X-x- X-x- X-x-x-"
+        fill: "S X--X --X--x / K --x- -x--x- / T ---- x----- / F ---- ---x--" }
+    MeterBeat { name: "Clave in seven", top: 7, bottom: 8
+        quiet: "K X--- --x- ------ / R x--x ---- x--x-- / P ---- o--- ----o-"
+        full: "K X--- --x- x----x / R X--x --X- x--X-- / D x-xx x-xx x-xx-x / P ---- x--- ----x-"
+        fill: "R X-x- ------ / T ---- Xx---- / M ---- --xx-- / F ---- ----X- / K X--- X-----" }
+
+    // 12/8: four long beats of three eighths.
+    MeterBeat { name: "Slow blues", top: 12, bottom: 8, late: 7
+        quiet: "K X----- ------ x----- ------ / R ------ x----- ------ x----- / H o-o-o- o-o-o- o-o-o- o-o-o-"
+        full: "K X----- ----x- X---x- ------ / S ------ X----- ------ X---+- / D X-x-x- X-x-x- X-x-x- X-x-x- / P ------ x----- ------ x-----"
+        fill: "K X----- ------ / S X-x-x- ------ / T ------ X-x--- / F ------ ----X-" }
+    MeterBeat { name: "Gospel", top: 12, bottom: 8, swing: 6, late: 5
+        quiet: "K X----- ------ x---x- ------ / R ------ x----- ------ x----- / H o-o-o- o-o-oo o-o-o- o-o-oo"
+        full: "K X---xx ----x- --x-x- ----x- / S ----+- X---+x ----+- X--+-- / H X-x-x- X-x-x- X-x-x- X-x--- / O ------ ------ ------ ----x-"
+        fill: "K X----- X----- X---x- / S -xx-x- ------ -xx--- / T ------ -xx--- ------ / M ------ ----x- ------ / F ------ ------ ----xX" }
+    MeterBeat { name: "Soul ballad", top: 12, bottom: 8, late: 10
+        quiet: "K X----- ------ ----o- ------ / R ------ x----- ------ x----- / D o---o- o---o- o---o- o---o-"
+        full: "K X----- ----o- x---x- ------ / S ------ X----- ------ X----- / H x-o-o- x-o-o- x-o-o- x-o-o- / P ------ x----- ------ x-----"
+        fill: "S x----- ------ / M --x-x- ------ / F ------ x---X- / K ------ --x---" }
+    MeterBeat { name: "Afrobeat in twelve", top: 12, bottom: 8
+        quiet: "K X----- ----x- ------ x----- / R --o--- o----- --o--- o---o- / H o-o-o- o-o-o- o-o-o- o-o-o-"
+        full: "K X---x- ----x- --x--- x----- / S --+-x- --+--- x---+- --x--+ / H X-x-xx X-x-x- X-xxx- X-x--- / O ------ ------ ------ ----x-"
+        fill: "K X----- X----- / S xx-x-- ------ / M ----xx ------ / F ------ Xx-xX-" }
+    // The bell with seven strokes in twelve.
+    MeterBeat { name: "Bell in twelve", top: 12, bottom: 8
+        quiet: "K X----- ------ x----- ------ / D x---x- x---x- --x--- x---x- / P ------ o----- ------ o-----"
+        full: "K X----- ----x- X----- --x--- / D X---x- X-x--- x---X- --x-x- / S ------ ----+- ------ X----- / M ----x- ------ ----xx ------ / P x----- x----- x----- x-----"
+        fill: "D X---x- x----- / M --xx-- ------ / F ------ X-xx-X / K X----- X-----" }
+    MeterBeat { name: "Rock shuffle", top: 12, bottom: 8, late: 2
+        quiet: "K X----- ------ X----- ------ / S ------ x----- ------ x----- / H x---o- x---o- x---o- x---o-"
+        full: "K X---x- ----x- X---x- ----~- / S ------ X----- ------ X----- / H X---x- X---x- X---x- X---x-"
+        fill: "K X----- X----- / S X-xxX- ------ / T ------ X-x--- / F ------ ----Xx" }
+    MeterBeat { name: "Half-time shuffle", top: 12, bottom: 8, late: 5
+        quiet: "K X----- ------ ------ ----x- / S --+--- --+--- X-+--- --+--- / H o---o- o---o- o---o- o---o-"
+        full: "K X----- ----x- ------ x---x- / S --o--- --o--- X-o--- --o--- / H X---x- X---x- X---x- X---x-"
+        fill: "K X---x- ------ / S --o-X- X-x--- / F ------ ----X- / L ------ -----x" }
+    MeterBeat { name: "Swing in twelve", top: 12, bottom: 8
+        quiet: "K o----- ------ o----- ------ / D x----- x---o- x----- x---o- / P ------ o----- ------ o-----"
+        full: "K x----- ----~- x----- ------ / S ------ ----+- ----x- ----+- / D X----- X---x- X----- X---x- / P ------ x----- ------ x-----"
+        fill: "S X-x-x- ------ / T ------ x-x--- / F ------ ----X- / K ----x- ------ / P ------ x-----" }
+    MeterBeat { name: "Dance floor in twelve", top: 12, bottom: 8
+        quiet: "K X----- X----- X----- X----- / H --o-o- --o-o- --o-o- --o-o-"
+        full: "K X----- X----- X----- X----- / S ------ X----- ------ X----- / O ----x- ----x- ----x- ----x- / H x-x--- x-x--- x-x--- x-x---"
+        fill: "K X----- ------ / S x-x-x- xxxxxX" }
+    MeterBeat { name: "Slip jig and back", top: 12, bottom: 8
+        quiet: "K X----- x----- X----- x----- / R ----o- ----o- ----o- --o-o-"
+        full: "K X----- X----- X----- X----- / S x-+-X- x-+-x- x-+-X- x-x-xx / P ----x- ----x- ----x- ----x-"
+        fill: "K X----- X----- / S X-xxX- ------ / F ------ X-xxX-" }
+    // Five and seven eighths.
+    MeterBeat { name: "Five and seven", top: 12, bottom: 8
+        quiet: "K X----- ----x- ------ ------ / R ------ x----- ----x- --x--- / H o-o-o- o-o-o- o-o-o- o-o-o-"
+        full: "K X----x ----X- -x---- ----x- / S ------ X----- --X--- X----- / D X-x-x- x-x-X- x-x-X- x-X-x- / P ------ x----- --x--- x-----"
+        fill: "K X----- X----- / T X--X-- ------ / L -x--x- ------ / S ------ X--X-- / F ------ -x--xX" }
+    MeterBeat { name: "Power ballad", top: 12, bottom: 8, late: 8
+        quiet: "K X----- ------ x---x- ------ / R ------ x----- ------ x----- / H x-o-o- x-o-o- x-o-o- x-o-o-"
+        full: "K X----- ----X- X---x- ----x- / S ------ X----- ------ X----- / C X----- ------ ------ ------ / D ----x- X-x-x- X-x-x- X-x-x-"
+        fill: "K X----- X----- X----- / T X-xxX- ------ ------ / M ------ X-xxX- ------ / F ------ ------ X-xxXx" }
+    MeterBeat { name: "One drop in twelve", top: 12, bottom: 8, late: 6
+        quiet: "K o----- ------ X----- ------ / R ------ ------ x----- ------ / H o---x- o---x- o---x- o---x-"
+        full: "K o----- ------ X----- ------ / R ----~- ------ X----- ----+- / H X---x- x---X- X---x- x----- / O ------ ------ ------ ----x-"
+        fill: "S X---x- ------ / T ----X- x----- / F ------ ----X- / K ------ X-----" }
+]
+
+// The key of a drum, and whether it is played with a hand.
+priv fn meter_drum(letter: u8) -> (i32, bool) {
+    match letter {
+        'K' => (36, false), 'P' => (44, false), 'R' => (37, true), 'S' => (38, true), 'H' => (42, true), 'O' => (46, true), 'D' => (51, true)
+        'C' => (49, true), 'T' => (50, true), 'M' => (47, true), 'L' => (45, true), _ => (41, true)
+    }
+}
+
+// The signs of a version with the letter of their drum, without the gaps.
+priv fn meter_lanes(version: str) -> Vec<(u8, str)> {
+    let out: Vec<(u8, str)> = []
+    for part in version.split("/") {
+        let lane = part.replace(" ", "")
+        let letter = lane.byte(0)
+        out.push((letter, lane[1..lane.len()].clone()))
+    }
+    out
+}
+
+// All signs of one drum, or rests.
+priv fn meter_lane(version: str, letter: u8, steps: u64) -> str {
+    let signs: Vec<u8> = Vec.filled(steps, '-')
+    for (l, lane) in meter_lanes(version) { if l == letter { for i in 0..lane.len() { if lane.byte(i) != '-' { signs[i] = lane.byte(i) } } } }
+    str.from_utf8(signs) ?? ""
+}
+
+/// What the other parts of an idea know of a beat: its name and meter, and where its kick and snare lie.
+fn meter_style(index: u32) -> Option<Style> {
+    if index >= METER_BEAT_COUNT { return .None }
+    let b: view MeterBeat = METER_BEATS[index.to_u64()]
+    let steps = b.top.to_u64() * 16 / b.bottom.to_u64()
+    let snare = meter_lane(b.full, 'S', steps)
+    if !snare.contains("X") && !snare.contains("x") { snare = meter_lane(b.full, 'R', steps) }
+    let g = groove(b.name, b.top, b.bottom, b.swing, meter_lane(b.full, 'K', steps), snare, meter_lane(b.full, 'H', steps))
+    g.eighths = b.eighths
+    .Some(g)
+}
+
+// The strength of a sign, 0 where it is left out.
+priv fn meter_strength(sign: u8, s: Settings, seed: u64, i: u64) -> i32 {
+    match sign {
+        'X' => 112
+        'x' => 95
+        'o' => 77
+        '~' => if draw(seed, i, 100) < 30 + s.density.to_u64() / 2 { 84 } else { 0 }
+        '+' => if draw(seed, i, 100) < 35 + s.complexity.to_u64() / 2 { 49 } else { 0 }
+        _ => 0
+    }
+}
+
+/// Plays a beat: the quiet version below the middle of the density, and otherwise the full one. Its fill ends every fourth
+/// bar and the last one, and a crash follows. The bass, if asked for, goes with the kick.
+fn meter_line(index: u32, s: Settings, seed: u64, variation: u64, bass: bool) -> Vec<Note> {
+    let b: view MeterBeat = METER_BEATS[index.to_u64()]
+    let (g, quiet) = (meter_style(index) ?? return [], s.density < 50)
+    let steps = bar_steps(g)
+    let (lanes, fill) = (if quiet { meter_lanes(b.quiet) } else { meter_lanes(b.full) }, meter_lanes(b.fill))
+    let long = fill[0].1.len()
+    let tones = intervals(s.mode)
+    let out: Vec<Note> = []
+    for bar in 0..s.bars.to_u64() {
+        let filled = (bar + 1) % 4 == 0 || bar + 1 == s.bars.to_u64()
+        let chord = triad(tones, s.tonic, progression(s, seed, bar))
+        let base = bar * steps * 64
+        let end = base + steps * 64
+        for step in 0..steps {
+            let ending = filled && step >= steps - long
+            for (letter, lane) in if ending { fill.view_of() } else { lanes.view_of() } {
+                let kick = letter == 'K'
+                if bass && !kick { continue }
+                let sign = lane.byte(if ending { step + long - steps } else { step })
+                let i = 40_000 + ((bar * 32 + step) * 128 + letter.to_u64()) * 4
+                // The kick is the same for all parts and tries.
+                let power = meter_strength(sign, s, if kick { seed } else { variation }, i)
+                if power == 0 { continue }
+                let lag = if letter == 'S' || letter == 'R' { b.late } else { 0 }
+                let tick = std.num.min(onset(base + swung(g, step) + lag, base, if kick { seed } else { variation }, i + 1, s.humanise), end - 40)
+                if bass {
+                    let root = step == 0 || draw(variation, i + 2, 200) >= s.complexity.to_u64()
+                    let length = std.num.min(end - tick, 80 + draw(variation, i + 3, 220))
+                    let n = note(36 + if root { chord[0] } else { chord[2] }, tick, length, power - 6, variation, i + 2, s.humanise)
+                    if !out.is_empty() {
+                        let last = out.len() - 1
+                        out[last].length = std.f64.min(out[last].length, n.start - out[last].start)
+                    }
+                    out.push(n)
+                    continue
+                }
+                let drum = meter_drum(letter).0
+                // After a fill the crash takes the place of the hat or the ride.
+                if !quiet && step == 0 && bar > 0 && bar % 4 == 0 && (letter == 'H' || letter == 'D' || letter == 'O' || letter == 'C') { continue }
+                let level = power - if quiet { 14 } else { 0 } - if letter == 'H' || letter == 'D' || letter == 'P' { 18 } else { 0 }
+                out.push(note(drum, tick, 32, level, variation, i + 2, s.humanise))
+            }
+            if !bass && !quiet && step == 0 && bar > 0 && bar % 4 == 0 { out.push(note(49, base, 32, 104, variation, 39_000 + bar, s.humanise)) }
+        }
+    }
+    // The snare lies a little behind the others.
+    out.sort_by { a, b => a.start.cmp(b.start).then(a.pitch.cmp(b.pitch)) }
+    out
+}

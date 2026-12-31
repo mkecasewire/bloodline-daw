@@ -2584,6 +2584,8 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   the drum machine, whose sounds differ from those in the loop.
 - Where the song has chords at the start marker, `app/ideas_over_chords.blood` moves the notes of `patterns` to them. The app
   then sends each part but the drums as `notes` with the values of its `sound`, and the host has `lab_notes` play them.
+- The list of styles starts with those in the time signature at the start marker. Beats from `patterns/meter_beats.blood` are written
+  out bar by bar, unlike the others, which grow from the accents of a style.
 
 ## Drummer
 
