@@ -63,6 +63,17 @@ test('all songs come back equal, with own sounds and only the settings that belo
   }
 })
 
+test('a backup with folders goes out and in, and one without them opens', async () => {
+  const { rows, read } = makeSongs(80)
+  const { files, open } = shelf()
+  for (const [i, row] of rows.entries()) Object.assign(row, i % 4 && { folder: `Film ${i % 4}` }, i % 3 && { state: i % 3 })
+  await writeBackup({ songs: rows, read, sounds: null, settings, open })
+  await writeBackup({ songs: rows.map(({ folder, state, ...row }) => row), read, sounds: null, settings, open })
+  const [now, before] = await Promise.all(files.map(readBackup))
+  assert.deepEqual(now.songs.map((x) => [x.name, x.folder, x.state]), rows.map((x) => [x.name, x.folder, x.state]))
+  assert.deepEqual([before.complete, before.songs.length, before.songs.some((x) => 'folder' in x || 'state' in x)], [true, 80, false])
+})
+
 test('tar can take a backup apart without this app', async (t) => {
   const { rows, read } = makeSongs(2)
   const { files, open } = shelf()

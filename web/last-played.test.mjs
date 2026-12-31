@@ -92,6 +92,19 @@ test('each track has its own notes, and only of the last five minutes', () => {
   assert.equal(x.last.offer().track, 1)
 })
 
+test('a player can rejoin after five minutes on a shared track without stopping the song', () => {
+  const x = memory()
+  x.song(0, 0)
+  x.key(0)
+  x.song(301, 301)
+  x.last.note({ type: 'on', pitch: 65, velocity: 0.8, time: 301, track: 1, by: 1 })
+  x.off(301.5, 65)
+  x.key(302)
+  assert.deepEqual(x.keys(), [301, 302])
+  x.last.forget()
+  assert.equal(x.last.offer(), null)
+})
+
 test('how hard the keys were pressed is kept, also from before the first note', () => {
   const x = memory()
   x.last.wheels({ bend: 0, modulation: 0, pressure: 0.4, time: 1 })

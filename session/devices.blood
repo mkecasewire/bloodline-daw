@@ -36,7 +36,7 @@ pub struct Device {
     @std.Json(omit_empty)
     pub pad_names: Vec<str> = []
     /// At which strengths the layers of the pads play, as in `catalog.valid_pad_borders`; none while all share them evenly.
-    /// Since version 140 the level, place and tuning of each layer can follow, once one of them is set.
+    /// Since version 141 the level, place and tuning of each layer can follow, once one of them is set.
     @std.Json(omit_empty)
     pub pad_borders: Vec<f64> = []
     /// Names given to the keys of an instrument, in order; see `key_names.blood`.

@@ -140,15 +140,39 @@ test "a second controller plays another track, with an octave of its own" {
     choose_track(mut r.m, first)
     assert r.m.second_gamepad_track() == kit && r.m.gamepad_drums(1) && !r.m.gamepad_drums(0)
     r.m.gamepad.players[1].connected = 1
+    assert take_players(mut r.m, "1\t0\t\tPad\n2\t0\t\tPad (2)")
     r.redraw()
     let (x, y, _, _) = r.control("Another track")
     r.click(0, x + 5.0, y + 5.0)
     assert r.m.second_gamepad_track() == bass
     let _ = r.m.press_gamepad(1, RIGHT_SHOULDER, 1)
     assert r.m.press_gamepad(1, 13, 1) == r.m.press_gamepad(0, 13, 1) + 12.0
-    // Never the track of the first.
+    // Once it was given a track it stays there. Without one, it never has that of the first.
     choose_track(mut r.m, bass)
+    assert r.m.second_gamepad_track() == bass
+    r.m.tie_player(1, 0)
     assert r.m.second_gamepad_track() == first
+}
+
+test "the panel shows the controller that was touched last" {
+    let r = gamepad_rig(catalog.SYNTH)
+    let first = r.m.live_track()
+    let kit = gamepad_track(mut r, "Kit", catalog.DRUMS)
+    choose_track(mut r.m, first)
+    r.m.gamepad.players[0].connected = 1
+    r.m.gamepad.players[1].connected = 1
+    r.redraw()
+    assert r.control("Bottom button").2 > 0.0 && r.m.gamepad_short(13, []) == "C4"
+    let _ = r.m.press_gamepad(1, 13, 1)
+    assert r.m.gamepad.shown == 1 && r.m.gamepad_short(13, []) == "Pad 1" && r.m.second_gamepad_track() == kit
+    r.redraw()
+    // Its switches are its own.
+    r.m.on_gamepad(.Drums)
+    assert !r.m.gamepad_drums(1) && r.m.gamepad_choices(1) == 0 && r.m.gamepad_choices(0) == 2
+    let _ = r.m.press_gamepad(1, 13, 0)
+    assert r.m.gamepad.shown == 1
+    let _ = r.m.press_gamepad(0, 13, 1)
+    assert r.m.gamepad.shown == 0
 }
 
 test "the panel names what a stick has learned and forgets it" {
