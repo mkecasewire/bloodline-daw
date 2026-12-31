@@ -1723,6 +1723,7 @@ function perform(effect, argument) {
       if (!raw.length) return
       const settings = JSON.parse(new TextDecoder().decode(raw))
       if (argument === 1) return copyChapters(settings.parts, download, inform)
+      if (argument === 2) return startVersions(settings)
       saveExportPrefs(raw)
       return startExport(settings)
     }
@@ -4403,6 +4404,131 @@ function stemsNote({ count, gain, missing, uneven, bare, plugins, frozen }) {
   return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
 }
 
+/** Has a worker make the files of `settings` from a plan. `job` holds the worker, and its controller stops it. */
+async function renderExport(job, plan, settings, progress) {
+  const projectRate = audio.sampleRate()
+  const wasm = await loadEngine()
+  job.controller.signal.throwIfAborted()
+  const { stems } = settings
+  const saved = stems ? projectJson(ui.handle) : null
+  // Copied, so that audio the store still holds is never detached by the transfer.
+  const copy = async (id) => {
+    const sample = pluginTracks.sample(id) ?? (await store.sample(id))
+    return sample && { id, rate: sample.rate, channels: sample.channels.map((data) => data.slice()) }
+  }
+  const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
+  const samples = []
+  // Every track on its own asks for its audio when its turn comes.
+  for (const id of stems ? [] : planSamples(mixPlan(plan))) {
+    job.controller.signal.throwIfAborted()
+    const sample = await copy(id)
+    if (sample) samples.push(sample)
+  }
+  job.controller.signal.throwIfAborted()
+
+  const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
+  job.worker = worker
+  worker.postMessage({ type: 'playing', playing: songPlaying && fewCores })
+  const onAbort = () => {
+    try {
+      worker.postMessage({ type: 'cancel' })
+    } finally {
+      worker.terminate()
+    }
+  }
+  job.controller.signal.addEventListener('abort', onAbort, { once: true })
+
+  let room = workersFor(songPlaying)
+  const answer = await new Promise((resolve, reject) => {
+    const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
+    job.controller.signal.addEventListener('abort', stop, { once: true })
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress') {
+        progress(data.value, data.stage)
+        if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
+      } else if (data.type === 'need') {
+        copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
+      } else if (data.type === 'done' || data.type === 'stems') {
+        resolve(data)
+      } else if (data.type === 'cancelled') {
+        reject(new DOMException('Export stopped.', 'AbortError'))
+      } else if (data.type === 'error') {
+        reject(Error(data.message || 'Export failed'))
+      }
+    }
+    worker.onerror = (event) => {
+      if (job.controller.signal.aborted) stop()
+      else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
+    }
+    worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
+  })
+
+  worker.terminate()
+  job.worker = null
+  job.controller.signal.throwIfAborted()
+  return answer
+}
+
+/** Encodes what the worker had to leave to the page. */
+async function finishFiles(files, signal, progress) {
+  for (const [i, file] of files.entries()) {
+    if (!file.deferred) continue
+    const report = (p) => progress((i + p) / files.length, file.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…')
+    report(0)
+    file.blob = await encode(file.mix, file.rate, { format: file.format, bitrate: file.bitrate, tags: file.tags }, report, signal)
+    file.mix = null
+  }
+}
+
+/** Exports the versions of the song that the app has listed; see `song-versions.js`. */
+async function startVersions(settings) {
+  activeExport?.controller.abort()
+  const controller = new AbortController()
+  const { signal } = controller
+  const job = { controller, worker: null }
+  activeExport = job
+  problems.step('export')
+  problems.playing(false)
+  const { exports, handle } = ui
+  const tell = (p, stage) => { if (!signal.aborted) sendExportState(1, p, -200, -200, 0, stage) }
+  try {
+    const { exportVersions } = await import('./song-versions.js')
+    await exportVersions({
+      job: () => new TextDecoder().decode(pull(exports, Uint8Array, (ptr, length) => exports.app_versions_job(handle, ptr, length))),
+      show: (place) => { const shown = exports.app_versions_show(handle, place); ui.wake(); return !!shown },
+      done: () => { exports.app_versions_done(handle); ui.wake() },
+      plan: finishedPlan,
+      progress: tell,
+      async render(plan, each, report) {
+        signal.throwIfAborted()
+        const answer = await renderExport(job, plan, each, (p) => report(p * 0.9))
+        await finishFiles(answer.files, signal, (p) => report(0.9 + p * 0.1))
+        const files = answer.files.map(({ format, blob }) => ({ blob, extension: exportFilename('', format).split('.').pop() }))
+        return { ...answer, files, peak: answer.loudest, frames: answer.longest, seconds: answer.longest / audio.sampleRate() }
+      },
+      async film({ sound, words, title, seconds }, report) {
+        const [{ singAlong }, { filmFile }] = await Promise.all([import('./sing-along.js'), import('./film-export.js')])
+        const { file, film: read } = await singAlong({ words, title, seconds, signal }, report)
+        return filmFile({ file, film: read, sound, start: 0, whole: false, tags: tagsOf({ ...settings, title: `${title} (Sing-along)`, parts: [] }, exportPicture), signal })
+      },
+      zip: (files) => zipFiles(files, () => {}, signal),
+      download: (file, name) => { signal.throwIfAborted(); download(file, name) },
+      finished({ peakDb, lufs, missing }, size, note, peak) {
+        const quieter = settings.normalize || (settings.bits === 32 && settings.format === 'wav') ? 0 : 20 * Math.log10(Math.max(1, peak))
+        sendExportState(2, 1, peakDb, lufs, size, `${note} ${exportNote(quieter, missing)}`.trim())
+      },
+    }, settings)
+  } catch (error) {
+    if (error?.name === 'AbortError' || signal.aborted) sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    else sendExportState(3, 0, -200, -200, 0, error?.message || 'Export failed.')
+  } finally {
+    exports.app_versions_done(handle)
+    ui.wake()
+    job.worker?.terminate()
+    if (activeExport === job) activeExport = null
+  }
+}
+
 async function startExport(settings, progress = null) {
   activeExport?.controller.abort()
   const controller = new AbortController()
@@ -4417,67 +4543,8 @@ async function startExport(settings, progress = null) {
     if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
     const plan = await finishedPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
-    const projectRate = audio.sampleRate()
-    const wasm = await loadEngine()
-    controller.signal.throwIfAborted()
     const { stems } = settings
-    const saved = stems ? projectJson(ui.handle) : null
-    // Copied, so that audio the store still holds is never detached by the transfer.
-    const copy = async (id) => {
-      const sample = pluginTracks.sample(id) ?? (await store.sample(id))
-      return sample && { id, rate: sample.rate, channels: sample.channels.map((data) => data.slice()) }
-    }
-    const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
-    const samples = []
-    // Every track on its own asks for its audio when its turn comes.
-    for (const id of stems ? [] : planSamples(mixPlan(plan))) {
-      controller.signal.throwIfAborted()
-      const sample = await copy(id)
-      if (sample) samples.push(sample)
-    }
-    controller.signal.throwIfAborted()
-
-    const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
-    job.worker = worker
-    worker.postMessage({ type: 'playing', playing: songPlaying && fewCores })
-    const onAbort = () => {
-      try {
-        worker.postMessage({ type: 'cancel' })
-      } finally {
-        worker.terminate()
-      }
-    }
-    controller.signal.addEventListener('abort', onAbort, { once: true })
-
-    let room = workersFor(songPlaying)
-    const answer = await new Promise((resolve, reject) => {
-      const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
-      controller.signal.addEventListener('abort', stop, { once: true })
-      worker.onmessage = ({ data }) => {
-        if (data.type === 'progress') {
-          if (progress) return progress(data.value, data.stage)
-          sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
-          if (stems && room !== workersFor(songPlaying)) worker.postMessage({ type: 'room', room: (room = workersFor(songPlaying)) })
-        } else if (data.type === 'need') {
-          copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
-        } else if (data.type === 'done' || data.type === 'stems') {
-          resolve(data)
-        } else if (data.type === 'cancelled') {
-          reject(new DOMException('Export stopped.', 'AbortError'))
-        } else if (data.type === 'error') {
-          reject(Error(data.message || 'Export failed'))
-        }
-      }
-      worker.onerror = (event) => {
-        if (controller.signal.aborted) stop()
-        else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
-      }
-      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture, room, budget: STEMS_BYTES }, samples.flatMap(buffers))
-    })
-
-    worker.terminate()
-    job.worker = null
-    controller.signal.throwIfAborted()
+    const answer = await renderExport(job, plan, settings, progress ?? ((value, stage) => sendExportState(1, value * 0.95, -200, -200, 0, stage || 'Exporting…')))
 
     if (settings.listening) {
       const name = exportFilename(settings.name, 'wav').slice(0, -4)
@@ -4491,14 +4558,7 @@ async function startExport(settings, progress = null) {
     }
 
     const { files, peakDb, lufs, clippedDb, missing } = answer
-    for (const [i, file] of files.entries()) {
-      if (!file.deferred) continue
-      const stage = file.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
-      const report = (p) => sendExportState(1, 0.65 + ((i + p) / files.length) * 0.3, -200, -200, 0, stage)
-      report(0)
-      file.blob = await encode(file.mix, file.rate, { format: file.format, bitrate: file.bitrate, tags: file.tags }, report, controller.signal)
-      file.mix = null
-    }
+    await finishFiles(files, controller.signal, (p, stage) => sendExportState(1, 0.65 + p * 0.3, -200, -200, 0, stage))
 
     const song = exportFilename(settings.name, 'wav').slice(0, -4)
     let [{ blob }] = files

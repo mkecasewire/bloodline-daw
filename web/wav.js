@@ -806,6 +806,9 @@ export function tagsOf(settings, picture, piece, track, tracks) {
  * { name, start_s, end_s, bpm }, becomes a file of its own: cut from the mix of the whole song where they meet, or with
  * `settings.rings` played on its own until its effects have died away.
  *
+ * `settings.least_frames` (at the rate of the project) and `settings.least_peak` make a mix longer and quieter, so that it fits
+ * others. `longest` and `loudest` of the result are what it has.
+ *
  * With `settings.place` WAV and AIFF files say where they belong, with `settings.markers` { name, s } among it.
  *
  * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
@@ -895,6 +898,15 @@ export async function exportFiles({
       }))
       played += to - from
     }
+    // Versions of a song get the length of the longest and the gain of the loudest.
+    const longest = rendered.reduce((most, { frames }) => Math.max(most, frames), 0)
+    for (const mix of rendered) {
+      for (let left = (settings.least_frames ?? 0) - mix.frames; left > 0; left -= BLOCK) {
+        const size = Math.min(BLOCK, left)
+        mix.blocks.push([new Float32Array(size), new Float32Array(size)])
+        mix.frames += size
+      }
+    }
 
     // The files at one rate. Formats that share it share the audio.
     const rates = [...new Set(formats.map((format) => rateOf(format, requestedRate)))]
@@ -912,7 +924,7 @@ export async function exportFiles({
         made.push(await resampleMix(mix, projectRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
       }
       // One gain for all, or the parts of a song would not be as loud as in it.
-      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), 0)
+      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), settings.least_peak ?? 0)
       mixes.set(rate, { peak, made: made.map((mix) => ({ ...mix, peak })) })
     }
 
@@ -985,7 +997,7 @@ export async function exportFiles({
     }
     for (const file of files) if (file.parts) file.bytes = file.parts.reduce((sum, part) => sum + part.byteLength, 0)
     onProgress(1, 'Done')
-    return { files, ...measured, clippedDb, missing }
+    return { files, ...measured, clippedDb, missing, loudest, longest: Math.max(longest, settings.least_frames ?? 0) }
   } finally {
     engine.x.bl_close(engine.handle)
   }

@@ -164,6 +164,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "A page to listen…", msg: .ExportAct { act: .Listening } },
         Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
+        Command { name: "Export versions: instrumental, voices…", msg: .ExportAct { act: .Versions { msg: .Open } } },
         Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Save as REAPER project…", msg: .ReaperSave { msg: .Open } },
         Command { name: "Pack of loops to give away…", msg: .LoopPack { msg: .Open } },

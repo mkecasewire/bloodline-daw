@@ -822,6 +822,7 @@ pub struct Model {
     pub shortcuts: Shortcuts = Shortcuts {}
     pub grouped: Grouped = Grouped {}
     pub point_keys: LineKeys = LineKeys {}
+    pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
