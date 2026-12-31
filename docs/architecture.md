@@ -969,6 +969,11 @@ bl_room_step(h) -> bool                         prepare part of a room, true whi
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
+bl_sample_begin_paged(h, id: u32, channels: u32, frames: u32, piece_frames: u32) -> bool     a long recording in pieces; a missing one is silent
+bl_sample_write_piece(h, id: u32, channel: u32, piece: u32, at: u32, data: [f32]) -> bool
+bl_sample_piece_ready(h, id: u32, piece: u32) -> bool      it sounds from here on, and fades in if the clip was already waiting
+bl_sample_drop_piece(h, id: u32, piece: u32) -> bool
+bl_sample_missed(h) -> bool                      whether a clip of the plan was silent for lack of a piece
 bl_sample_drop(h, id: u32) -> bool
 bl_sample_release(h, id: u32) -> bool            drops it unless it still sounds: false then, and the host asks again
 bl_play(h, at_s: f64) -> bool
@@ -1048,6 +1053,7 @@ bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved s
 bl_flac_dec_close(h) -> bool
 bl_flac_fdec_open(header: [u8]) -> u64                             frame-indexed FLAC decoder from a 42-byte header (16 or 24 bits), 0 on failure
 bl_flac_fdec_frame_f32(h, packet: [u8], scale: u32, mut out: [f32]) -> i32   decodes one known-length frame to interleaved f32 (0 pow2, 1 asym), -1 on failure
+bl_flac_fdec_from(h, frame: u32) -> bool                           goes on with that frame of the file; only before the first one is decoded
 bl_flac_fdec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
@@ -4322,8 +4328,12 @@ the song" exports to memory and measures those bytes on the main thread. Audio d
 over five minutes at the output rate uses 262,144-frame pieces. Transport reports, seeks and loop changes refresh the
 window even without a new plan. The uploader targets 64 MiB across these recordings. Playing pieces have first claim
 on that space across all recordings, then lookahead, the loop and other clip starts. Sources used by cells (including
-row-tempo variants) or devices, processed samples, FLAC and audio requiring conversion are uploaded whole, as are
-offline exports. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
+row-tempo variants) or devices, processed samples, more than two channels and FLAC without `frameSizes` are uploaded whole. `store.sampleRange`
+reads only the FLAC blocks that hold a piece. A piece of a recording at another rate is converted by itself: `partNeeded` in `web/wav.js` starts it
+where both rates share a frame, so it is, to the bit, that part of the whole recording converted.
+An export reads such recordings in the same pieces (`web/render-pieces.js`). The page keeps them and answers the `part` questions of
+`web/export-worker.js`. Every block waits for its pieces, and the export fails if `bl_sample_missed` says that one was not there. Stems, a page to
+listen, the trial of Finer and other renders outside playback still take whole recordings. Whole samples are written from their start on, and about 128 MB of decoded samples wait on the page. A recording that no plan has used for 30
 seconds is dropped from the audio thread at the next plan, so what was deleted does not pile up; undo has it read again.
 The worklet lets go of a dropped sample only when nothing sounds with it any more, asking `bl_sample_release` ten times a second:
 a cell whose recording was replaced finishes its round, and a deleted clip its fade. If the engine has no room for
