@@ -1,0 +1,107 @@
+/// Hold: keeps notes after their keys went up, until the next chord or until the same key is pressed again, or has a bass
+/// note sound along with the keys. `Voice.by` is the choice of `HOLD_WAY` under which a voice sounds. Keys that play
+/// freely are `.Aside`.
+namespace notefx
+
+/// Stands for the key of the bass note, which has none.
+priv const HOLD_BASS_KEY: u32 = 129
+priv const HOLD_NEXT: u32 = 0
+priv const HOLD_AGAIN: u32 = 1
+priv const HOLD_ALONG: u32 = 2
+
+fn Effect.press_hold(mut e: Effect, v: Voice, frame: u64) {
+    let key = v.key.to_u64()
+    let way = e.value(catalog.HOLD_WAY).to_u32()
+    // Whether the key is one that hold keeps, which ends now.
+    let kept = false
+    for i in 0..VOICES {
+        let x = e.voices[i]
+        if !x.used || x.key != v.key { continue }
+        if x.place == .Held { kept = true }
+        e.stop_voice(i, frame)
+    }
+    let below = e.value(catalog.HOLD_BELOW)
+    if v.key.to_f64() >= below && below < 127.0 { e.add(Voice { place: .Aside, ..v }, frame); return }
+    if way == HOLD_NEXT && !(e.down.any { d => d }) {
+        for i in 0..VOICES { if e.voices[i].used && e.voices[i].place == .Held { e.stop_voice(i, frame) } }
+    }
+    e.down[key] = true
+    if way == HOLD_AGAIN && kept { return }
+    e.add(Voice { by: way, ..v }, frame)
+    if way != HOLD_ALONG || !e.hold_along() || e.voices.any({ x => x.used && x.key == HOLD_BASS_KEY }) { return }
+    let bass = e.value(catalog.HOLD_BASS).to_u32()
+    let along = Voice { key: HOLD_BASS_KEY, pitch: bass, by: NO_KEY, ..v }
+    if e.sharing[bass.to_u64()] == 0 { e.add(along, frame); return }
+    // It sounds already, so it does not start again.
+    let .Some(i) = e.voices.find_index({ x => !x.used }) else { return }
+    e.voices[i] = Voice { used: true, sounding: true, ..along }
+    e.sharing[bass.to_u64()] += 1
+}
+
+// Whether a key is down with which the bass note sounds.
+priv fn Effect.hold_along(e: Effect) -> bool { e.voices.any { x => x.used && x.by == HOLD_ALONG } }
+
+// The settings of the moment when a key goes up say whether its note stays.
+fn Effect.release_hold(mut e: Effect, pitch: u32, frame: u64) {
+    let time = e.clock + frame.to_f64() * e.speed
+    e.refresh(time)
+    e.down[pitch.to_u64()] = false
+    let way = e.value(catalog.HOLD_WAY).to_u32()
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || v.key != pitch || v.place == .Held { continue }
+        let end = e.hold_ends(way, pitch, time)
+        if v.place == .Through && way != HOLD_ALONG && end > time {
+            e.voices[i].place = .Held
+            e.voices[i].by = way
+            e.voices[i].end = end
+        } else { e.stop_voice(i, frame) }
+    }
+    if e.hold_along() { return }
+    for i in 0..VOICES { if e.voices[i].used && e.voices[i].key == HOLD_BASS_KEY { e.stop_voice(i, frame) } }
+}
+
+// Finds anew when the settings end what is held, because they or the place in the song may have changed.
+fn Effect.time_hold(mut e: Effect) {
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if v.used && v.place == .Held { e.voices[i].end = e.hold_ends(v.by, v.key, e.clock) }
+    }
+}
+
+// Ends what is held. Keys that are down go on, but nothing of them stays.
+fn Effect.end_hold(mut e: Effect) {
+    for v in mut e.voices {
+        if !v.used { continue }
+        if v.place == .Held { v.end = e.clock }
+        if v.key != HOLD_BASS_KEY { v.place = .Aside }
+    }
+}
+
+// The first time from `from` on at which the settings no longer hold a key in this way.
+priv fn Effect.hold_ends(e: Effect, way: u32, key: u32, from: f64) -> f64 {
+    let w = way.to_f64()
+    let above = std.f64.min(key.to_f64() + 0.5, 126.5)
+    std.f64.min(e.hold_leaves(catalog.HOLD_WAY, w - 0.5, w + 0.5, from), e.hold_leaves(catalog.HOLD_BELOW, above, 128.0, from))
+}
+
+// The first time from `from` on at which a setting is below `low` or not below `high`. Only the present block counts.
+priv fn Effect.hold_leaves(e: Effect, param: u32, low: f64, high: f64, from: f64) -> f64 {
+    let now = if e.course(param) is .Some(i) { e.value_of(i, from) } else { e.value(param) }
+    if now < low || now >= high { return from }
+    let .Some(i) = e.course(param) else { return std.f64.INFINITY }
+    let xs = e.courses[i].points.view_of()
+    for k in 0..xs.len() {
+        let (beat, value) = xs[k]
+        if beat - e.origin <= from + NEAR { continue }
+        if k > 0 && xs[k - 1].0 - e.origin > e.clock + MAX_BLOCK.to_f64() * e.speed { break }
+        if value >= low && value < high { continue }
+        // A line crosses the edge on its way to this point.
+        let edge = if value < low { low } else { high }
+        if k > 0 && xs[k - 1].0 < beat && xs[k - 1].1 != value {
+            beat = xs[k - 1].0 + (beat - xs[k - 1].0) * std.f64.clamp((edge - xs[k - 1].1) / (value - xs[k - 1].1), 0.0, 1.0)
+        }
+        return std.f64.max(from, beat - e.origin)
+    }
+    std.f64.INFINITY
+}

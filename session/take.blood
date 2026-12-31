@@ -95,7 +95,7 @@ priv fn place_take(mut s: Session, track: u32, beat: f64, sample: u32, offset: f
     let length = s.samples[k].seconds()
     let dur = length - from
     if dur < MIN_CLIP_S || start > MAX_BEATS { return .None }
-    let name = s.samples[k].name.clone()
+    let name = if s.track(track) is .Some(t) { t.name.clone() } else { s.samples[k].name.clone() }
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let whole = Clip { id, track, sample, name, start, offset: from, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }
