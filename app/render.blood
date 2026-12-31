@@ -42,6 +42,10 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
             if ids.is_empty() {
                 m.notice = m.refuse_outside(id)
                 if !m.notice.is_empty() { return }
+                if m.song.track(id) is .Some(t) && t.levels_played() {
+                    m.notice = "Not frozen: what you play moves the volume, pan or a send of ${t.name}, and frozen audio has no notes. Stop that movement first."
+                    return
+                }
                 m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on. Clips in the launcher are not frozen."
                 return
             }
