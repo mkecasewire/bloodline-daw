@@ -1,0 +1,55 @@
+/// Tunes in ABC notation in the app. What the reader makes of the text is tested in `abc/`.
+namespace app;
+
+priv const TUNES: str = "X:1\nT:First\nK:D\nD|\n\nX:2\nT:The Lantern Jig\nM:6/8\nL:1/8\nQ:3/8=100\nK:Edor\nB|:\"Em\"GBd gdB|1 \"D7#9\"cAF DFA:|2 \"D/F#\"c3 {d}A3|]\nw:one two three\nw:four five six\n"
+
+test "a tune from a list becomes a melody, chords, lyrics and an accompaniment in one undo step" {
+    let r = Rig.empty()
+    assert r.m.waits_for_tune() && r.m.open_abc("", std.bytes.of_str(TUNES), -1.0, -1.0) && !r.m.waits_for_tune()
+    r.redraw()
+    assert control_names(r).contains("The Lantern Jig") && r.m.song.project().tracks.is_empty()
+    r.click_on(0, "The Lantern Jig")
+    r.click_on(0, "Play the chords too")
+    assert r.m.song.project().tracks.is_empty()
+    r.click_on(0, "Import")
+    let p = r.m.song.project()
+    assert track_names(r) == "Melody Chords Bass" && r.m.notice.contains("1 group of grace notes")
+    assert r.m.bars().change(0.0).beats == 6 && r.m.bpm().start() == 150.0 && r.m.song.song_key() == .Some(session.SongKey { tonic: 4, scale: 4 })
+    assert [(c.beat, c.text()) for c in r.m.song.chords()] == [(3.0, "Em"), (6.0, "D"), (9.0, "Em"), (12.0, "D/F#")]
+    assert [(l.text.clone(), l.beat ?? -1.0) for l in r.m.song.lyrics()] == [("one two three", 2.5), ("four five six", -1.0)]
+    let bass = r.m.song.clip_notes(p.clips[2].id) ?? []
+    assert !bass.is_empty() && bass[0].pitch % 12 == 4
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && r.m.song.chords().is_empty() && r.m.song.lyrics().is_empty()
+}
+
+test "text that is not ABC changes nothing and says why" {
+    let r = Rig.empty()
+    assert !r.m.open_abc("", std.bytes.of_str("Dear all, here is a tune."), -1.0, -1.0)
+    assert r.m.notice.starts_with("Nothing was imported from the pasted text. It is not ABC") && r.m.menu is .None
+    r.m.song.add_track("One")
+    assert r.m.waits_for_tune()
+}
+
+test "the panel for a tune has the keyboard, so that a text can be pasted at once" {
+    let r = Rig.empty()
+    r.find("Paste a tune in ABC notation")
+    r.key(0, 13.0)
+    r.redraw()
+    assert r.m.menu is .Abc && r.s.win.focused() == abc_field_id()
+}
+
+test "the preview of a tune names the tempo, meter and key that a song with clips keeps from it" {
+    let r = Rig.empty()
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Base\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nCDEF|\n"), -1.0, -1.0)
+    r.redraw()
+    r.click_on(0, "Import")
+    assert r.m.song.project().clips.len() == 1
+    assert r.m.open_abc("", std.bytes.of_str("X:1\nT:Waltz\nM:3/4\nL:1/4\nQ:1/4=90\nK:G\nGAB|\n"), -1.0, -1.0)
+    let .Some(a) = r.m.abc else { assert false; return }
+    let .Some(t) = a.tune else { assert false; return }
+    let lost = [x.1.clone() for x in abc_rows(r.m, a, t) if x.0 == "Left out"]
+    assert lost == ["its key of ${key_words(session.SongKey { tonic: 7, scale: 0 })}", "its tempo of 90 BPM", "its meter of 3/4"]
+    r.redraw()
+    r.click_on(0, "Import")
+    for x in lost { assert r.m.notice.contains(x) }
+}

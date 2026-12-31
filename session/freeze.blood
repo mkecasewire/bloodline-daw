@@ -46,7 +46,7 @@ priv fn stand_in(t: Track, bpm: Tempo, ready: Vec<Render>) -> Option<(Render, u6
 }
 
 /// The tracks that `freeze` can turn into audio: the ordinary ones in a group, or the track itself, that have clips and a
-/// device in use, and no render that fits. Cells in the launcher are not part of a render.
+/// device in use, and no render that fits. What is played may not move their levels. Cells in the launcher are not part of a render.
 pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
     let ids = family(s.p, id)
     [t.id for t in s.p.tracks if has(ids, t.id) && freezes(s, t)]
@@ -54,7 +54,7 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 
 priv fn freezes(s: Session, t: Track) -> bool {
     // For a hardware instrument the host supplies the recorded return instead of an offline render.
-    t.kind == TRACK && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
+    t.kind == TRACK && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t) && !t.levels_played()
         && !heard_part(s, Part.Track { id: t.id }).is_empty()
 }
 

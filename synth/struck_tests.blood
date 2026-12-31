@@ -222,3 +222,40 @@ test "struck fades the quietest body over five milliseconds when all sixteen pla
     let _ = struck_test_render(mut inst, 2)
     assert inst.voices() == 16
 }
+
+test "a struck body begins from rest, without a jump that clicks" {
+    for index in 0..catalog.preset_count(STRUCK) {
+        let .Some(p) = catalog.preset(STRUCK, index) else { assert false; return }
+        let i = make(STRUCK, 48_000.0)
+        for k in 0..p.values.len() { assert i.set(k.to_u32(), p.values[k]) }
+        assert i.note_on(60, 0.8)
+        let xs = play(mut i, [], 4800)
+        assert peak(xs) > 0.05 && xs[0].abs() < 0.7 * peak(xs)
+    }
+}
+
+test "the level of Struck jumps without a click" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.note_on(48, 0.8)
+    let (before, _) = struck_test_render(mut inst, 9600)
+    assert inst.set(15, 0.0)
+    let (after, _) = struck_test_render(mut inst, 960)
+    before.append_copy(after)
+    let usual = 0.0f32
+    for i in 9000u64..9600 { usual = std.num.max(usual, (before[i] - before[i - 1]).abs()) }
+    for i in 9600u64..10_560 { assert (before[i] - before[i - 1]).abs() < 1.5 * usual }
+    assert struck_test_peak(before[10_200..]) == 0.0
+}
+
+test "a note of Struck after a silence starts at the new level" {
+    let cut = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert cut.note_on(48, 0.8)
+    let _ = struck_test_render(mut cut, 960)
+    assert cut.set(15, 20.0)
+    let _ = struck_test_render(mut cut, 128)
+    cut.silence()
+    let fresh = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert fresh.set(15, 20.0)
+    assert cut.note_on(48, 0.8) && fresh.note_on(48, 0.8)
+    assert struck_test_render(mut cut, 960) == struck_test_render(mut fresh, 960)
+}
