@@ -145,6 +145,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Edit", "Put into a box", "Put clips into a box, or take it away")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
     (.Clip, "Sound", "Clean up…", "Clean up the clip…")
+    (.Clip, "Sound", "Replace everywhere…", "Replace a recording everywhere…")
     (.Clip, "Sound", "Even out…", "Even out…")
     (.Clip, "Sound", "Even out the speakers…", "Even out the speakers…")
     (.Clip, "Sound", "Add backing voices…", "Add backing voices…")

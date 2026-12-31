@@ -496,6 +496,7 @@ without new project fields or a new plan version.
 | 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 129 | Piano | Size, hammer, felt, lid, distance, width, out of tune, pedal, soft pedal, ring along, key noise, soundboard, strike at, ring, dampers, stretch, velocity, level |
 | 131 | String section | Way of playing, players, group (0 by key), divide, bow, brightness, vibrato, its rate and delay, detune, timing, slide, one line, what chooses the way, length of short notes, ring of plucked ones, strokes a second, rosin, body, width, attack, release, velocity, level |
+| 133 | Patchwork | Level, attack, release, velocity, pressure, then sixteen boxes of thirteen settings each: kind, six knobs from 0 to 1, where its three cables come from, and how much of each it takes; see [Patchwork](#patchwork) |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -513,6 +514,12 @@ Generation, shaping, normalisation and preparation of the partitioned transforms
 The old response continues until the new one is ready. Switching takes 20 ms. If a third response
 arrives during the fade, the most recent one waits for the exact frame when that fade ends.
 Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
+
+A browser prepares a function when it first runs, so the first block after Play would be the slowest. While nothing sounds, the
+worklet calls `bl_warm_step` once before each render. It lets a copy of one device of each kind in the plan run on the side for
+4,096 frames, 256 at a time, and then throws it away, so nothing in the song changes. An instrument waits until its recordings
+are there. Last, it takes and gives back as much memory as a new plan needs. During playback it only does this for what a waiting
+plan brings. An export never calls it (`engine/warm.blood`).
 
 Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
 as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
@@ -1013,6 +1020,7 @@ Slices cross as pointer and length; the host allocates with the built-in `blood_
 bl_open(sample_rate: f32) -> u64                 0 if the rate is not in 8000..=192000
 bl_close(h) -> bool
 bl_room_step(h) -> bool                         prepare part of a room, true while more work remains
+bl_warm_step(h) -> bool                         let a copy of an effect or instrument of the song run a little, true while more work remains
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool
@@ -1270,7 +1278,7 @@ tracks resets them all.
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers the range of the track
 either way, two semitones unless `Track.bend_range` says otherwise (`Session.set_bend_range`; a layer has that of its source). The engine takes
 it from the plan, and a change of it takes 10 ms too. Zones of a sampled instrument with a range of their own keep it while the track has the usual one. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds and the Bass line
+sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds, Patchwork and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds and Accordion take it as more air.
 The String section takes the modulation wheel and the pressure as a stronger bow, without vibrato.
@@ -1365,7 +1373,7 @@ selected track. A message of a device goes to one of them. `createSharedKeys` ke
 - `Model.rec.keys` is the first armed track with notes, for whoever has no track of their own. Others can be armed beside it only if they have a player
   (`notes_fit`), and are in `rec.more`. A take has a `Hand` for each. `app_note_tracks` names them, and the exports that take notes say for which one.
 - `end_takes` gets the notes of the others too, so all is one undo step. A piece that comes back after a crash is one step for each track.
-- Only the first track can erase. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
+- Keys erase on the track that their keyboard plays. Request `446` with -1 takes back the last round of the one track, and -2 minus the round that of all.
 - `web/last-played.js` keeps parts for each player. What sounded at the same time as the last part goes with it to `app_keep_played`.
 
 ### Playing on a surface
@@ -1474,7 +1482,9 @@ it fills and turns the keys into notes; `web/cell-take.js` counts the frames. `a
   recorder has so far (`soFar`), `app_cell_loop` makes the cells, the plan goes out at once, and the cells are launched on that line.
   The rest of the sound arrives while the beginning of the cell plays and goes into the same sample with `patch`; then
   `app_import_again` has the waveform drawn anew. The engine asks `sample` for recordings that are not stored yet.
-- Notes added to a cell are only in the plan until the end (`try_notes`), so all rounds are one undo step.
+- Each track armed for notes has a `CellHand`. Cells that are added to are launched together, before the stops of the other tracks. If each
+  already plays, nothing is launched and the recording joins them.
+- Notes added to a cell are only in the plan until the end (`try_notes_of`), so all rounds are one undo step.
 - If the song stops, the cells are made up to the next possible end and nothing is launched. A lost input ends it on the bar with what there is.
 
 ### Keeping what was just played
@@ -1789,6 +1799,9 @@ app_capture_made(h, id: u32, mut out: [f32]) -> u32    numbers of the capture th
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
+app_swap_pair(h, mut out: [u32]) -> bool          the old and the new recording of "Replace a recording everywhere…"; see “Another recording in all places”
+app_swap_file(h, sample: u32) -> bool             the sample of the chosen file, 0 for none
+app_swap_shift(h, old: u32, new: u32, from: f64, flipped: bool) -> bool   the second of the old one at which the new one begins; not a number if unknown
 app_swell_request(h, mut out: [u8]) -> u32        JSON bytes needed, 0 while the panel for a swell before clips is closed
 app_swell(h, progress: f64, samples: [u32]) -> bool   progress of the swells; see “A swell before a clip”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
@@ -1973,7 +1986,7 @@ app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_capture_key(h, track: u32, at: f64, ahead: f64, pitch: u32, velocity: f64, on: bool) -> bool    a key that was heard `ahead` seconds after the song was at second `at`
 app_practice_key(h, track: u32, at: f64, ahead: f64, pitch: u32) -> bool    the same while practising; `ahead` is negative before the end of a count-in
-app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers, see `cell_request` in app/cell_take.blood; 0 if none
+app_cell_take(h, mut out: [f64]) -> u32          a recording into cells to begin, 11 numbers and 3 for each further track of notes, see `cell_request` in app/cell_take.blood; 0 if none
 app_cell_began(h, joined: bool) -> bool          its first beat has come; joined if its notes go into a cell that plays already
 app_cell_loop(h, samples: [u32], seconds: f64) -> bool    makes the cells, a sample for each track that records sound
 app_cell_ids(h, mut out: [u32]) -> u32           the cells just made, to launch
@@ -3726,6 +3739,19 @@ the second of the first bar, how loud each beat of each part is and how loud tho
 they are not lost. The app chooses pitch, tempo and starts in `plan_voice`. A negative
 progress means a failure. The recordings are strays, and trying a start works as for a swell.
 
+### Another recording in all places
+
+`Session.swap_recording` puts one recording in the place of another in clips, cells, devices, the settings that wait in `others` and
+those of kept mixes, as one undo step, and `swap_report` says before what it would do. Windows, lines, zones and the start, end and loop
+of samplers count in seconds of the recording; `from` is where the new one begins in the old one. A clip or cell with nothing
+of the new one in its window keeps the old one. Takes stay only with a recording that is as long and not shifted, because their marks count
+in it. A frozen track with the old recording in its sound is thawed in the same step. Tables of waves and captures are refused.
+
+`app/swap_recording.blood` holds "Replace a recording everywhere…" and `web/swap-recording.js` the work on the page. Effect `979` ends at 0,
+asks for a file at 1, whose sample goes to `app_swap_file` (0 for none), and at 2 to compare the two of `app_swap_pair` with
+`align_line_up`; `app_swap_shift` takes the answer. Samples from files are strays until the panel closes, and listening works as for a
+voice over other music.
+
 ### Web effects on a clip
 
 `app/plugins.blood` lists the five approved DaisySP effects for one audio clip. These use the clip tool
@@ -4250,9 +4276,25 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 - `synth/string_section.blood` works out at most four players of a note. The others are three echoes of the whole instrument that wander, so
   their cost does not grow with the notes. The bodies belong to the four groups, one lane each. Keys 12 to 15 choose the way of playing through
   `Instrument.is_switch`, like the playing styles of a sampled instrument, so a song that starts in the middle finds the right one.
+- `app/patchwork.blood` is the panel of Patchwork, also through `newer_sections`. `Area.Cable` is a socket: 1 to 20 give something, numbered as in the
+  saved cables, and those from 32 on take something, three for each box. While a cable is dragged the song already has it, so it is heard at once.
 - `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
   operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
+
+## Patchwork
+
+`catalog/patchwork.blood` says what each kind of box has: its knobs with their ranges, its sockets, and the sounds. A knob is saved as its way from 0 to 1,
+so a setting keeps one range whatever its box is. A cable is the number of what it comes from: 1 to 16 for a box, 17 to 20 for the height of the
+key, its strength, the wheel and the pressure. On a cable, 1 is full level for a sound, four octaves for a pitch and six for a cutoff.
+
+`synth/patchwork.blood` works out one box after the other for eight frames. `catalog.patch_order` puts each box behind those it hears. A loop is opened
+at its lowest box: the cables that lead back there bring what their box gave one step earlier, which is 8 frames at 44.1 and 48 kHz and as long
+at higher rates. All others have no delay. Each box stays within a fixed level and nothing that is not finite gets past one, so no loop can run away; the
+sum of all voices bends from 0.7 on and never passes full level. A cable, a kind or a choice that changes fades out for 5 ms, changes, and fades in.
+All memory, also that of the four delays of each voice, is made with the instrument.
+
+A file whose numbers are no patch (`catalog.is_patch`) opens with an empty one, and `Session.emptied_patches` names the tracks for the message.
 
 ## Freezing and bouncing
 

@@ -245,6 +245,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
+- **Record several players into the launcher.** The round button fills a cell in the row for every armed track, each from its own keyboard
+  or input, all of one length. While you add notes to a song, **Delete** erases on the track of the key you hold. See [Launching
+  loops](launcher.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).
@@ -297,6 +300,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   among the groups. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
 - **Play a pipe organ.** Choose **Pipe organ** and try one of sixteen sounds. Split the keyboard between the pedals and two
   manuals, or join the stops with **Coupled**. See [Each instrument in detail](each-instrument.md).
+- **Build an instrument from boxes and cables.** Choose **Patchwork** on an instrument track. Start from one of eight small patches that say
+  what to try, or from one of twelve finished sounds, and draw a cable from the right side of a box to the left side of another. Read more
+  in [Choose an instrument](instruments.md).
 - **Play a piano that you can change.** Choose **Piano** on an instrument track. Eighteen sounds go from a concert grand to an old upright with felt,
   and the pedal lets the other strings ring along. Open the lid, sit further away or let it go out of tune. Read more in
   [Each instrument in detail](each-instrument.md).
@@ -599,6 +605,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   See [Change and repair recordings](repair.md).
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app). Compare the result with
   the original in **Clean up**. See [Change and repair recordings](repair.md).
+- **Replace a recording everywhere at once.** Give all clips, cells, pads and zones that play a recording a better one, from a file or
+  from the song. The panel says before which clips do not fit, plays it in the song and lines the two up. [Replace a recording
+  everywhere…](app) See [Files and formats](files.md).
 - **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. See [Change and repair recordings](repair.md).
 - **Repair clipped peaks.** Clean up can now rebuild recordings that were too loud, under [**Peaks**](words.md#peak), and lowers the

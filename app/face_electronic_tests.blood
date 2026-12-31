@@ -1,0 +1,55 @@
+namespace app;
+
+priv fn electronic_level(h: u64, id: u32, index: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return -1.0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    if s.model.song.device(id) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "electronic faces expose the step and envelope controls and turn the song level" {
+    for kind in [catalog.CHIP, catalog.PHASEBEND] {
+        let h = open_surface(1280.0, 720.0, false)
+        let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+        let track = s.model.song.add_track("Keys") ?? 0
+        let id = s.model.song.set_instrument(track, kind) ?? 0
+        let chip = kind == catalog.CHIP
+        if chip {
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_WAVE, 3.0)
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_LIST, 13.0)
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_ONE_VOICE, 1.0)
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_BACK, 0.0)
+            assert s.model.song.device(id) is .Some(d) && pocket_steps(d) == [0.0, 4.0, 7.0, 12.0]
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_BACK, 3.0)
+            assert s.model.song.device(id) is .Some(d) && pocket_steps(d) == [0.0, 4.0, 7.0, 12.0]
+            let _ = s.model.song.set_device_param(id, catalog.CHIP_OWN_STEPS, 16.0)
+        }
+        std.hot.box_put<State>(h, move s)
+        let (w, height) = face_size(kind)
+        assert app_face_open(h, id, w.to_f32(), height.to_f32(), true) && app_face_front(h, 1)
+        let header = [0u32; 32]
+        let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+        let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+        let names = Vec.filled<u8>(20000, 0)
+        let count = read_surface_controls(h, mut nodes).to_u64()
+        let _ = read_surface_names(h, mut names)
+        let labels = [std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? "" for n in nodes[0..count]]
+        if chip {
+            for label in catalog.CHIP_WAVES { assert labels.contains(label) }
+            for label in catalog.CHIP_PULSES { assert labels.contains(label) }
+            for label in catalog.CHIP_LISTS { assert labels.contains(label) }
+        }
+        // Includes the final column in each step lane and all 32 drawn samples.
+        for i in (if chip { 3u32 } else { 0u32 })..catalog.param_count(kind) {
+            assert catalog.param(kind, i) is .Some(p) && labels.contains(p.name)
+        }
+        let level = if chip { catalog.CHIP_LEVEL } else { catalog.PHASE_LEVEL }
+        let before = electronic_level(h, id, level)
+        let x: i32 = (if chip { 510 } else { 1032 }) * 16
+        let y: i32 = (if chip { 297 } else { 279 }) * 16
+        let _ = step_surface(h, 2, 4, 0, x, y, mut header)
+        let _ = step_surface(h, 3, 3, 0, x, y - 640, mut header)
+        let _ = step_surface(h, 4, 5, 0, x, y - 640, mut header)
+        assert electronic_level(h, id, level) > before && app_face_waits(h)
+        assert app_face_front(h, 0) && app_face_close(h) && close_surface(h)
+    }
+}
