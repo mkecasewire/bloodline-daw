@@ -50,6 +50,11 @@ The whole `Bloodline Companion.app` lies inside the program, because its helpers
 
 Bloodline has one window, and the song plays in it. Closing it ends the program, as on Windows, after the same questions. Hiding it with **Cmd+H** does not: the song plays on.
 
+`desktop/mac.cjs` has what only a Mac needs. The page gets every key first, and the menu bar what the page left alone. Cmd with Q, H, M, W and the comma, Option+Cmd+H and Ctrl+Cmd+F never reach the page.
+An entry of the menu sends the page the name of a command that exists already (`menu` in `preload.cjs`).
+
+The number of the program goes to the companion as `BLOODLINE_APP`. The window of a plugin then lies above Bloodline while one of them is used, and goes when Bloodline is hidden. Without it, as in the separate companion, nothing changes.
+
 ## Who can check what
 
 | | |
