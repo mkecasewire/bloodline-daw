@@ -57,7 +57,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Drag chords, bass lines and melodies into a song.** The Sounds list has 127 phrases as notes, by kind and mood.
   Drag one to a track or the launcher, and it fits the key of the song. [Phrases: chords, bass lines, melodies and
   drums](app) See [Ideas, drummer and drum steps](ideas.md).
-- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Turn into drums…**. Listen to
+- **Beatbox a drum part.** Record "boom ts ka ts", right-click the clip and choose **Edit audio › Turn into drums…**. Listen to
   each sound and choose its drum. See [Ideas, drummer and drum steps](ideas.md).
 - **Play hand percussion.** Choose from eight drum kits and 40 strokes, each in three strengths. [Percussion
   beats](app) adds a rhythm as notes you can edit. See [Drums](drums.md).
@@ -429,7 +429,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the menu of a track. Cuts, moves, fades and takes then change all of them, and hits go to the grid on every track at
   the same moments. See [The arrangement](arrangement.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose
-  **Colour…**. Ableton sets bring theirs. [Colour of the clips…](app) See [The arrangement](arrangement.md).
+  **Edit › Colour…**. Ableton sets bring theirs. [Colour of the clips…](app) See [The arrangement](arrangement.md).
 - **Shape the level inside a clip.** Turn down a single word with a line over the waveform. Select the clip first.
   [Level line over selected clips on or off](app) See [The arrangement](arrangement.md).
 - **Cut a loop at its hits.** Then mute, move or repeat each piece. [Cut at hits…](app) See [The
@@ -459,7 +459,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   signature changes…](app) See [Time and tempo](time.md).
 - **Move loops across a change of tempo.** Audio that follows the tempo plays through jumps and slides in one piece,
   on the beat and at its own pitch. For a slide, right-click the ruler and choose **Tempo and time signature…**, then
-  **Glide to…**. See [Time and tempo](time.md).
+  **Glide to** with the new tempo. See [Time and tempo](time.md).
 - **Move one hit in a recording.** Double-click the large waveform and drag the mark, or move clear hits towards the
   grid. [Edit beat marks](app) See [Time and tempo](time.md).
 - **Choose the grid for hits.** [Edit beat marks](app) has a button for it beside **50%** and **100%**. See [Time and

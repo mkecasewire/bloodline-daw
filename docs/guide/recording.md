@@ -127,8 +127,7 @@ Microphones and the song can be recorded in the same take, on different tracks.
    is behind the loop, it starts there and does not go round. The Recording panel says where it will begin.
 3. Each armed track gets one clip as long as the loop. It plays the last take that you finished.
 
-To hear another take, right-click the clip and choose **Takes › Play take 2 of 5**, or close the
-Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
+To hear another take, close the Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
 ## Repair one line
 

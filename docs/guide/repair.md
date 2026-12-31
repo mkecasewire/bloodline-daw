@@ -162,8 +162,8 @@ Chords, drums and several voices at once cannot be corrected. Bloodline says so 
 A singer moves, and some words disappear while others jump out. **Even out…** rides the level for you, phrase by phrase, and
 sounds less squeezed than a hard compressor.
 
-1. Select the clips of the voice and choose **Even out…** under **Sound** in the right-click menu. For all clips of a track use
-   the same entry in the track menu.
+1. Select the clips of the voice and choose **Sound › Even out…** in the right-click menu. For all clips of a track use
+   the same entry under **Sound and layers** in the track menu.
 2. The new line shows over the clips. Slide until it looks right: **Closeness** is how much of the difference goes away,
    **New level every** is how long a part of a long phrase may be, and **At most** limits every step.
 3. Click **Apply**. **Ctrl+Z** takes it all back in one step.
@@ -199,7 +199,7 @@ A verse from today and a chorus from last week rarely match: the singer stood cl
 
 1. Select the clips to change. They must lie on one track. On tracks that are [edited together](arrangement.md), **Alt+click** a clip to
    select it without the others. The new track is then edited together with them too.
-2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
+2. Right-click the clip that sounds right and choose **Takes › Sound like this one…**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
 4. With several clips, the list shows how much the level of each changes. **Leave out** keeps one as it is and compares the others again.
 5. Click **Apply**. **Ctrl+Z** takes it all back in one step.
@@ -257,7 +257,7 @@ wobble, sing odd notes or are not found at all. Put reverb on the track instead 
 
 ## Listen to the four parts
 
-Right-click an audio clip, open **Split into parts…** and choose **Drums, bass, voice, rest**.
+Right-click an audio clip, choose **Sound › Split into parts…**, then **Drums, bass, voice, rest**.
 Bloodline looks for short attacks, one low line and a changing sound in the middle. A lead instrument
 can come through as a voice, especially in mono. Some of a kick can come through in the bass.
 

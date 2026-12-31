@@ -10,7 +10,7 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 ![In the project menu, Import audio is the first item under Import.](files.png)
 
 - To line up several recordings, stop playback. Click the numbered ruler where they should
-  start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
+  start. Choose **Import › Import audio** and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
