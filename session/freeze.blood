@@ -201,7 +201,7 @@ pub fn Session.wider(s: Session, c: Clip, early: f64, late: f64) -> Clip {
 pub fn Session.dry_input(s: Session, clips: Vec<Clip>, mut out: [f64]) -> u64 {
     if clips.is_empty() { return 0 }
     let made = alone(s.p, plain_track(clips[0].track, TRACK, []), clips.clone(), [])
-    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, mut out)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, [], 1.0, true, Take {}, 0.0, false, [], mut out)
 }
 
 // Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
