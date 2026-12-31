@@ -463,6 +463,11 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   the song. [Programs of the hardware synth…](app) See [Synths and drum machines on your desk](hardware.md).
 - **Play a hardware synth through note effects.** Hold a chord to hear an arpeggio on the connected device. The
   sustain pedal works there too. See [Synths and drum machines on your desk](hardware.md).
+- **Hear the room and the effects of a Decent Sampler instrument.** Its reverb, delay, room recording and other effects
+  come onto the track, and its knobs for them become macros. See [SF2, SFZ and other sampled instruments](soundfonts.md).
+- **Move the knobs of Decent Sampler instruments.** Knobs of the file are sliders in the instrument panel, menus that
+  switch groups are playing styles, and vibrato and the modulation wheel work. See [SF2, SFZ and other sampled
+  instruments](soundfonts.md).
 - **Play Decent Sampler instruments.** Drop the folder of a preset or a library file and choose a sound. [Open a
   Decent Sampler instrument…](app) See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Open MPC programs with their samples.** Drop the folder of a pack with `.xpm` files. Pads go on a drum machine
@@ -476,6 +481,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Arrange clips and parts
 
+- **Change all selected clips or tracks without a panel.** Press **Ctrl+K** for louder, quieter, fades, pitch, reverse, colours and
+  more, or do what **Clean up**, **Correct pitch** and **Even out** did last once more. See
+  [Keyboard and mouse shortcuts](shortcuts.md).
 - **Lock what is finished.** A locked clip or track plays and can be copied, but a wrong drag no longer moves it. The line at the bottom says why, with
   **Unlock**. [Lock clips against changes, or unlock them](app) Read more in [The arrangement](arrangement.md).
 - **Edit a podcast without cutting its music.** Take time out and the music under the voices can run on, hear **Cut out pauses…** before you
@@ -1003,6 +1011,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Open songs from Ableton Live
 
+- **Keep the effect racks of Ableton Live in one place.** A rack with two to four chains of effects becomes a **Split** on the same track,
+  with the level, pan, mute and solo of each chain, and its macros. [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **Keep wide bends from Live and REAPER.** A bend of an octave now stays an octave when you import a set or a project, and so do bends of single
   notes. They also go to REAPER and Ableton Live when you save for those. Read more in [Ableton Live sets](ableton.md).
 - **Find the missing audio of all imports at once.** Every Ableton set or clip that you add to a song now has a list of its own. Click

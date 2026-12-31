@@ -337,6 +337,7 @@ pub enum Msg {
     Slices { msg: SliceMsg }
     /// For the panel that cuts out silent pauses; see `on_cut_pauses`.
     CutPauses { msg: CutPausesMsg }
+    Quick { msg: QuickMsg }
     /// For the parts of a recording; see `on_find_parts`.
     FindParts { msg: FindPartsMsg }
     Tune { edit: TuneEdit }
@@ -884,6 +885,7 @@ pub struct Model {
     /// The clip of the cell whose tool panel is open, or 0; see `tool_clip`.
     pub tool_cell: u32 = 0
     pub tool_parts: ToolParts = ToolParts {}
+    quick: QuickWork = QuickWork {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub beating: Beating = Beating {}
     pub aligning: AlignState = AlignState {}

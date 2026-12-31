@@ -16,6 +16,9 @@ them. **Keys** hides or shows them.
 **Own window** lets you put the instrument on a second screen. Allow pop-ups for Bloodline if needed.
 **In the song** brings it back. Escape closes the open menu first, then the window.
 
+The window of Drip Synth has three looks. Press one of the three round buttons beside its name to change it: your
+browser remembers it for all songs. The small animal dances while the song plays. **All sounds** opens the list.
+
 ## Synth, FM synth and Wavetable: wide sounds and movement
 
 The Synth, FM synth and Wavetable share some settings. In the Synth they are under **Movement** and
