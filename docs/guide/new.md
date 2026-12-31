@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Change a loop in the launcher while it plays.** Right-click a cell of notes and open **Notes**: add a fill, quantise, vary, strum, make
+  chords, change the octave, reverse, or play it twice as fast or slow. It does not stop for that. Read more in [Launching loops](launcher.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes round.
   Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the clip**.
   Read more in [Recording](recording.md).
