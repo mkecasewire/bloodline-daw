@@ -249,7 +249,8 @@ async function mix() {
   await click('Add an effect to Return 1')
   await click('Reverb')
   await click('Close')
-  const send = await box('Melody to Return 1')
+  // The return has the name of its first effect now.
+  const send = await box('Melody to Reverb')
   await drag(send.x + 2, send.y + send.h / 2, send.x + send.w / 2, send.y + send.h / 2)
   await click('Add an effect to Drum machine')
   await click('Compressor')
