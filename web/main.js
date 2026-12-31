@@ -75,7 +75,8 @@ import { createSecondOutput } from './second-output.js'
 import { createListenFirst } from './listen-first.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
-import { createPluginTracks } from './plugin-tracks.js'
+import { acceptedState, presetPlugin, readPreset, writePreset } from './plugin-presets.js'
+import { createPluginTracks, fromBase64, toBase64 } from './plugin-tracks.js'
 import { handOver, ideaName } from './idea.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders, openSongs } from './render-store.js'
@@ -2580,6 +2581,7 @@ function perform(effect, argument) {
     case EFFECT.scanPlugins:
       return settle(plugins.scan())
     case EFFECT.pluginPreset:
+      if (argument < 0) return settle(savePluginPreset(-argument))
       return settle(plugins.preset(argument, mySounds, pluginTracks))
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
@@ -2720,6 +2722,48 @@ function sendMatch(state, values, text = '') {
 
 async function newEngine() {
   return new Engine(await WebAssembly.compile(await loadEngine()), audio.sampleRate())
+}
+
+async function openPluginPreset(file, track, song) {
+  if (track === 0xffffffff) throw Error('Drop a plugin sound on a track.')
+  if (file.size > 32 * 1024 * 1024) throw Error('This preset file is larger than 32 MB.')
+  const preset = readPreset(new Uint8Array(await file.arrayBuffer()), file.name)
+  const companion = liveCompanion
+  if (!companion) throw Error('Start Bloodline Companion to load the sound for plugin ' + preset.id + '.')
+  const plugin = presetPlugin(preset.id, pickerNames(livePlugins))
+  const { id, name } = plugin
+  const app = pluginCalls()
+  const existing = app.list().find(row => row.track === track && row.plugin === id)
+  const revision = ui.exports.app_revision(ui.handle)
+  if (song !== store.song()) throw Error('The song changed. Drop the file again.')
+  if (!existing) {
+    const action = plugin.instrument ? 'Use ' + name + ' in place of any instrument on this track' : 'Add ' + name + ' to this track'
+    if (!confirm(action + ' and load “' + preset.name + '”?')) return
+  }
+  const bytes = existing && preset.id.length === 32 ? preset.state : await acceptedState(companion, plugin, preset, audio.sampleRate())
+  if (companion !== liveCompanion || song !== store.song() || revision !== ui.exports.app_revision(ui.handle)) {
+    throw Error('The project or companion changed. Drop the file again.')
+  }
+  const state = toBase64(bytes)
+  if (existing) await pluginTracks.preset(existing.device, { id, name, state })
+  else {
+    const encode = new TextEncoder()
+    const ok = lend(ui.exports, [encode.encode(id), encode.encode(state)], (...args) =>
+      ui.exports.app_add_plugin_preset(ui.handle, track, ...args))
+    if (!ok) throw Error('This track cannot take ' + name + '. Try an empty, unfrozen track.')
+    ui.wake()
+  }
+}
+
+async function savePluginPreset(device) {
+  const app = pluginCalls()
+  const row = app.list().find(item => item.device === device)
+  if (!row || !liveCompanion) throw Error('Open the VST3 plugin in Bloodline Companion before saving its sound.')
+  const song = store.song()
+  await pluginTracks.preset(device, null)
+  if (store.song() !== song || !app.list().some(item => item.device === device && item.plugin === row.plugin)) return
+  const bytes = writePreset(row.plugin, fromBase64(app.state(device)))
+  download(new Blob([bytes]), fileTitle(row.name) + '.vstpreset')
 }
 
 /** The functions of the app for plugins on tracks. Texts and lists are read and written whole. */
@@ -6178,6 +6222,11 @@ addEventListener('drop', (event) => {
   const entries = [...(event.dataTransfer.items ?? [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean)
   const files = [...event.dataTransfer.files]
   if (convertFiles.takes()) return settle(convertFiles.add(event.dataTransfer))
+  if (files.length === 1 && /\.(fxp|fxb|vstpreset)$/i.test(files[0].name)) {
+    const track = ui.exports.app_preset_track(ui.handle, ...surfacePoint(event)) >>> 0
+    const song = store.song()
+    return enqueue(() => openPluginPreset(files[0], track, song))
+  }
   const kit = folderKits.drop(event.dataTransfer, entries, files, surfacePoint(event))
   if (kit) return void settle(kit)
   if (ownTables.takes(files, surfacePoint(event))) return enqueue(() => ownTables.open(files[0]))
