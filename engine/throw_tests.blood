@@ -1,0 +1,25 @@
+namespace engine
+
+test "throw stays awake through a two-second pause and a twelve-second echo with no room" {
+    let e = open()
+    let tone = Vec.from_fn(800u64) { i => (0.5 * std.f64.sin(std.f64.TAU * 200.0 * i.to_f64() / RATE)).to_f32() }
+    assert e.begin_sample(1, 1, 800) && e.write_sample(1, 0, 0, tone)
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 800.0)]), [(2.0, 0.0, catalog.THROW)])
+    words[1] = 20.0
+    let at = settings_at(1)
+    words[at + catalog.THROW_ECHO_TIME.to_u64()] = 7.0
+    words[at + catalog.THROW_FEEDBACK.to_u64()] = 0.0
+    words[at + catalog.THROW_ROOM.to_u64()] = 0.0
+    words[at + catalog.THROW_DUCK.to_u64()] = 0.0
+    words[at + catalog.THROW_MIX.to_u64()] = 100.0
+    words[at + catalog.THROW_AUTO.to_u64()] = 1.0
+    words[at + catalog.THROW_PAUSE.to_u64()] = 2.0
+    words[at + catalog.THROW_WAIT.to_u64()] = 0.2
+    words[at + catalog.THROW_THRESHOLD.to_u64()] = -36.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    // 15 seconds: 0.1 s burst, 2.0 s pause, 12.0 s echo delay, plus the 0.1 s echo.
+    let (left, _) = render(mut e, 120_000, 512)
+    assert loudest(left[0..800]) > 0.1
+    assert silent(left[1000..104_000])
+    assert loudest(left[108_000..120_000]) > 0.1
+}

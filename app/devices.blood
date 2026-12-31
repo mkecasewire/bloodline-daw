@@ -585,6 +585,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.STOPPER { catalog.stopper_choices(index) }
         else if kind == catalog.ENDLESS { catalog.endless_choices(index) }
         else if kind == catalog.CROWD { catalog.crowd_choices(index) }
+        else if kind == catalog.THROW { catalog.throw_choices(index) }
         else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.TAPS { catalog.taps_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
@@ -961,6 +962,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if x.kind == catalog.DEEP { deep_button(mut v, m, x) }
+        if x.kind == catalog.THROW { throw_button(mut v, m) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
         if m.played_open() { draw_notes_from(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, m, x) }

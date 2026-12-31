@@ -124,8 +124,10 @@ pub const PHASEFIT: u32 = 53
 pub const SINGBACK: u32 = 58
 /// Lost packets, radio and very low quality audio.
 pub const BADLINE: u32 = 60
+/// Echo and room in one effect fed only by a held word or the end of a phrase.
+pub const THROW: u32 = 63
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 62] = [
+pub const EFFECTS: [u32; 63] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -134,7 +136,7 @@ pub const EFFECTS: [u32; 62] = [
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE, BODY,
     LEVELLER,
-    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD,
+    STRIP, AROUND, TAPS, PHASEFIT, LOOPER, SPLIT, AMPCAP, STOPPER, SINGBACK, DEEP, BADLINE, ENDLESS, CROWD, THROW,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -306,6 +308,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DEEP => .Some("Deep end")
         ENDLESS => .Some("Endless")
         CROWD => .Some("Crowd")
+        THROW => .Some("Throw")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -428,6 +431,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DEEP => deep_end_param(index)
         ENDLESS => endless_param(index)
         CROWD => crowd_param(index)
+        THROW => throw_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_ORNAMENTS | NOTE_SMOOTH | NOTE_BASSPLAYER => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -498,7 +502,7 @@ pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER || kind == PHASEFIT }
 
 /// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
-pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER || kind == STOPPER }
+pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER || kind == STOPPER || kind == THROW }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

@@ -458,6 +458,7 @@ priv fn Model.send_gesture(mut m: Model, op: u32, kind: u32, track: u32, value: 
 /// Applies a gesture or button press from a MIDI controller. False when refused; never traps.
 pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    if op == 4 && kind == 17 { return m.press_pad(kind, track_id, value) }
     // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
     if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
     if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
