@@ -1,0 +1,172 @@
+/// Everything that Drip Synth repeats or moves falls on the beat of the song.
+namespace drip
+
+const TIMED_RATE: f64 = 48000.0
+
+fn timed_open(sound: f64, arpeggio: f64) -> Instrument {
+    let .Some(i) = move Instrument.new(TIMED_RATE.to_f32()) else { assert false; return timed_open(sound, arpeggio) }
+    assert i.set(catalog.DRIP_SOUND, sound) && i.set(catalog.DRIP_ARPEGGIO, arpeggio)
+    move i
+}
+
+// Plays the song on from `song` and writes down the beat at which each note begins, and the note.
+fn timed_play(mut i: Instrument, mut song: f64, bpm: f64, beats: f64, mut heard: Vec<(f64, i32)>) {
+    let frames = std.f64.round(beats * 60.0 / bpm * TIMED_RATE).to_u64()
+    let l = [0.0f32; 7]
+    let r = [0.0f32; 7]
+    let at = 0u64
+    while at < frames {
+        let n = std.num.min(7, frames - at)
+        let beat = song + at.to_f64() * bpm / 60.0 / TIMED_RATE
+        i.follow(bpm, true, beat)
+        let notes = i.e.clock
+        assert i.render(mut l[0..n], mut r[0..n])
+        if i.e.clock != notes { heard.push((beat, i.e.arp_note)) }
+        at += n
+    }
+    song += beats
+}
+
+// Whether the notes begin on `first` and every sixteenth after it, within a millisecond.
+fn timed_even(heard: [(f64, i32)], first: f64, bpm: f64) -> bool {
+    for k in 0..heard.len() { if (heard[k].0 - first - k.to_f64() * 0.25).abs() * 60.0 / bpm > 0.001 { return false } }
+    true
+}
+
+test "a Drip Synth arpeggio started at beat 3.3 falls on the next sixteenth and stays there in a new tempo" {
+    let i = timed_open(0.0, 2.0)
+    let song = 3.0f64
+    let heard: Vec<(f64, i32)> = []
+    timed_play(mut i, mut song, 97.0, 0.3, mut heard)
+    assert heard.is_empty() && i.press(60, 60.0, 0.8, false) && i.press(64, 64.0, 0.8, false)
+    timed_play(mut i, mut song, 97.0, 0.8, mut heard)
+    assert heard.len() == 3 && timed_even(heard, 3.5, 97.0)
+    timed_play(mut i, mut song, 150.0, 0.8, mut heard)
+    assert heard.len() == 6 && timed_even(heard[3..6], 4.25, 150.0)
+    assert [h.1 for h in heard] == [60, 64, 72, 76, 60, 64]
+}
+
+test "a random Drip Synth arpeggio from beat 32 is the same after other notes" {
+    let i = timed_open(0.0, 4.0)
+    let other = timed_open(0.0, 4.0)
+    let song = 5.1f64
+    let before: Vec<(f64, i32)> = []
+    assert other.press(50, 50.0, 0.8, false)
+    timed_play(mut other, mut song, 120.0, 1.7, mut before)
+    let first: Vec<(f64, i32)> = []
+    let second: Vec<(f64, i32)> = []
+    for key in [60u32, 64, 67] { assert i.press(key, key.to_f64(), 0.8, false) }
+    song = 32.0
+    timed_play(mut i, mut song, 120.0, 4.0, mut first)
+    other.release_all()
+    for key in [60u32, 64, 67] { assert other.press(key, key.to_f64(), 0.8, false) }
+    song = 32.0
+    timed_play(mut other, mut song, 120.0, 4.0, mut second)
+    assert first == second && first.len() == 16 && timed_even(first, 32.0, 120.0)
+    // Not a simple round through the six notes.
+    let kinds = [first.filter({ h => h.1 == note }).len() for note in [60i32, 64, 67, 72, 76, 79]]
+    assert kinds.any({ n => n != kinds[0] }) && kinds.all({ n => n < 9 })
+}
+
+test "a held Drip Synth arpeggio plays every round of a loop alike" {
+    let i = timed_open(0.0, 3.0)
+    for key in [60u32, 63, 67, 70] { assert i.press(key, key.to_f64(), 0.8, true) }
+    let rounds: Vec<Vec<i32>> = []
+    for _ in 0..3 {
+        let song = 0.0f64
+        let heard: Vec<(f64, i32)> = []
+        // This is not a whole number of frames.
+        timed_play(mut i, mut song, 131.0, 3.0, mut heard)
+        assert heard.len() == 12 && timed_even(heard, 0.0, 131.0)
+        rounds.push([h.1 for h in heard])
+    }
+    assert rounds[0] == rounds[1] && rounds[1] == rounds[2] && rounds[0][0..5] == [60, 63, 67, 70, 72]
+}
+
+test "a Drip Synth arpeggio begins with the first key while the song stands still" {
+    let i = timed_open(0.0, 2.0)
+    let l = [0.0f32; 8]
+    let r = [0.0f32; 8]
+    let starts: Vec<u64> = []
+    for block in 0..3000u64 {
+        if block == 100 || block == 2200 { assert i.press(60, 60.0, 0.8, true) }
+        if block == 2100 { i.note_off(60) }
+        i.follow(150.0, false, 7.77)
+        let notes = i.e.clock
+        assert i.render(mut l, mut r)
+        if i.e.clock != notes { starts.push(block) }
+    }
+    // A sixteenth has 600 blocks here.
+    assert starts == [100u64, 700, 1300, 1900, 2200, 2800]
+}
+
+test "the Drip Synth echo of a dotted eighth is in time from the first note" {
+    for (bpm, frames) in [(90.0f64, 24000u64), (150.0, 14400)] {
+        let dry = timed_open(0.0, 1.0)
+        let wet = timed_open(0.0, 1.0)
+        for s in [catalog.DRIP_SPACE, catalog.DRIP_WOBBLE] { assert dry.set(s, -1.0) && wet.set(s, -1.0) }
+        assert dry.set(catalog.DRIP_ECHO, -1.0)
+        dry.follow(bpm, true, 0.0)
+        wet.follow(bpm, true, 0.0)
+        assert dry.press(60, 60.0, 0.8, false) && wet.press(60, 60.0, 0.8, false)
+        let note: Option<u64> = .None
+        let echo: Option<u64> = .None
+        for block in 0..7u64 {
+            let l = [0.0f32; 4096]
+            let r = [0.0f32; 4096]
+            let wet_l = [0.0f32; 4096]
+            let wet_r = [0.0f32; 4096]
+            assert dry.render(mut l, mut r) && wet.render(mut wet_l, mut wet_r)
+            for k in 0..4096u64 {
+                if note is .None && l[k].abs() > 0.0001 { note = .Some(block * 4096 + k) }
+                if echo is .None && (wet_l[k] - l[k]).abs() > 0.0001 { echo = .Some(block * 4096 + k) }
+            }
+        }
+        let .Some(from) = note else { assert false; return }
+        let .Some(to) = echo else { assert false; return }
+        assert to >= from + frames - 48 && to <= from + frames + 48
+    }
+}
+
+test "Drip Synth trills, repeated layers and filter waves keep to the beat in a new tempo" {
+    let none: Vec<(f64, i32)> = []
+    for s in catalog.DRIP_SOUNDS {
+        if s.name != "Slow arp" && s.name != "Rain on koto" && s.name != "Goldfish" { continue }
+        let i = timed_open(s.number.to_f64(), 1.0)
+        let song = 8.0f64
+        assert i.press(60, 60.0, 0.8, false)
+        timed_play(mut i, mut song, 90.0, 0.7, mut none)
+        timed_play(mut i, mut song, 150.0, 1.3, mut none)
+        let v = i.e.voices[0]
+        let turns = if s.name == "Slow arp" { v.steps } else if s.name == "Goldfish" { i.e.lfo.to_f64() } else { v.waves.strands[0].wait }
+        assert (turns - std.f64.round(turns)).abs() < 0.01
+        assert s.name != "Slow arp" || turns > 7.99
+        assert s.name != "Rain on koto" || v.waves.strands[0].strikes >= 8u32
+    }
+}
+
+test "Drip Synth movement in steps and ducking follow the song around a loop of one beat" {
+    let i = timed_open(0.0, 1.0)
+    // A saw of one beat turns the volume, and every beat ducks.
+    for (id, value) in [(M_WAVE, 0.34f32), (M_WAVE + 2, 8.0 / 14.0), (M_SLOT + 1, 2.0 / 39.0), (M_SLOT + 2, 0.7), (D_STUDIO + S_DUCK, 1.0)] {
+        i.e.go_deep(id.to_i32(), value)
+    }
+    assert i.press(60, 60.0, 0.8, false)
+    let none: Vec<(f64, i32)> = []
+    for _ in 0..3 {
+        let song = 2.0f64
+        timed_play(mut i, mut song, 120.0, 0.01, mut none)
+        assert i.e.motion.turn[0] < 0.011 && i.e.fx.pull > 0.9
+        timed_play(mut i, mut song, 120.0, 0.99, mut none)
+        assert i.e.motion.turn[0] > 0.99 && i.e.fx.pull < 0.5
+    }
+    // Landing between two beats does not duck.
+    let song = 6.3f64
+    timed_play(mut i, mut song, 120.0, 0.01, mut none)
+    assert (i.e.motion.turn[0] - 0.31).abs() < 0.002 && i.e.fx.pull < 0.5
+}
+
+test "a Drip Synth trill gets the closest speed that goes evenly into the beat" {
+    for (free, even) in [(0.3f32, 1.0f32 / 3.0), (0.26, 0.25), (0.7, 2.0 / 3.0), (1.1, 1.0)] { assert (even_length(free, true) - even).abs() < 0.0001 }
+    assert even_length(0.7, false) == 0.5 && even_length(59.0, false) == 64.0
+}
