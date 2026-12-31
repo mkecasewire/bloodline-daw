@@ -253,7 +253,20 @@ fn Tempo.rippled(t: Tempo, edit: Ripple, from: f64, to: f64) -> Tempo {
             t.lay(mut out, to, end, long, arrives)
         }
     }
-    // Without the points that change nothing.
+    spare(out)
+}
+
+// These pieces of the song one after the other, each with how far it moves.
+fn Tempo.pieced(t: Tempo, pieces: [(f64, f64, f64)]) -> Tempo {
+    if t.is_steady() { return t.clone() }
+    let out: Vec<TempoPoint> = []
+    let arrives: Option<(f64, f64)> = .None
+    for (from, to, by) in pieces { arrives = t.lay(mut out, from, to, by, arrives) }
+    spare(out)
+}
+
+// A tempo from these points, without those that change nothing.
+priv fn spare(out: Vec<TempoPoint>) -> Tempo {
     let kept: Vec<TempoPoint> = [out[0]]
     for i in 1..out.len() {
         let leads = i + 1 < out.len() && out[i + 1].ramp && out[i + 1].bpm != out[i].bpm

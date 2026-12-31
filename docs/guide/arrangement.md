@@ -120,6 +120,23 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Try another order of the parts
+
+Once your parts have names, right-click the numbered ruler and choose **Order of the parts…**. It is also under
+**Project › Play and write**. Each part is a block with its name, colour and length. What comes before the first name is
+called **Start**.
+
+1. Drag a block to another place. Drag with **Ctrl** (**Cmd** on a Mac) or press **Copy** to have it twice, and press **Leave out** for a
+   part you don't want.
+2. Click a block and press **Listen** to hear the new order from there. The song itself stays as it is, and you can go on changing the
+   order while it plays.
+3. Press **Apply**. Clips on all tracks, automation, chords, names, tempo and time signatures go along. One **Undo** brings the old
+   order back.
+
+A clip that goes on into the next part stays whole while the two parts stay together. Otherwise it is cut at the border, with a very
+short fade. A video stays where it is, and frozen tracks that this changes play live again. With the keyboard, **Up** and **Down** move
+the chosen block and **Delete** leaves it out.
+
 ## Shape the level inside a clip
 
 For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
