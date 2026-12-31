@@ -346,7 +346,7 @@ test "make room asks for the track that needs it, and shows how far it turns dow
     let bytes = Vec.filled(65536, 0u8)
     let n = r.s.copy_text(mut bytes).to_u64()
     assert std.text.from_utf8_slice(bytes[..n])?.contains("Choose the track that needs room")
-    press_on(mut r, "Track to follow", 0)
+    press_on(mut r, "Sidechain track", 0)
     press_on(mut r, "B", r.controls("B").len() - 1)
     assert r.m.song.device(id) is .Some(d) && d.kind == 40 && d.key == b
     let left = r.s.copy_text(mut bytes).to_u64()

@@ -237,7 +237,7 @@ had. After a change of your own the button says **Modified**.
 - Settings that you save with **Save sound…** stand first in the list.
 - **Eighths**, **Dotted eighth** and the other named echoes fit the tempo at the start of the song. Choose them again after you
   change the tempo.
-- **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
+- **Make room for a track** needs that track under **Sidechain**. It keeps the track that you chose before.
 - **For a return** plays only the room, for a reverb that several tracks share.
 
 ## Compare two settings
@@ -534,7 +534,7 @@ When guitars cover the voice, turning them down makes the song small. **Make roo
 and only while it has them.
 
 1. Open the **Effects** panel of the guitars, or of a group with all the instruments, and add **Make room**.
-2. Choose the voice’s track under **Follows**. Until you do, the sound passes unchanged.
+2. Choose the voice’s track under **Sidechain**. Until you do, the sound passes unchanged.
 3. **Amount** is the most that any frequency goes down. Lower **Threshold** until **Turns down** moves while somebody sings.
 4. Switch on **Listen** to hear only what is taken away. Switch it off again afterwards.
 

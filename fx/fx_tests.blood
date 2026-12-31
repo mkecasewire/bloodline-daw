@@ -313,7 +313,7 @@ test "blocks that differ in length or are too long are left alone" {
         assert a == long
         assert b == long
         d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK])
-        // Without a voice the vocoder and the live tuning let the sound through.
+        // Without a voice the vocoder, the live tuning and Make room let the sound through.
         assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM)
     }
 }
