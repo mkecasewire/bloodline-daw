@@ -601,6 +601,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, t
     if (relays.has(track) || away.has(track) || (open && !group && track !== hush && row[4] !== RETURN)) return 0
     return group ? place.get(group) : tracks.length
   }
+  // Below 0 for a track that may not be heard through the effect.
   const roleOf = ({ row, key }) => (key ? roleFor(row, place.get(key)) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && !through.has(track) && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))

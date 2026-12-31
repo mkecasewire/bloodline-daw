@@ -691,7 +691,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .LargeEq(move u)
         }
         .Compressor(u) => {
-            compressor_process(mut u, mut left, mut right, .None)
+            compressor_process(mut u, mut left, mut right, .None, true)
             d.unit = .Compressor(move u)
         }
         .Delay(u) => {
@@ -923,7 +923,8 @@ pub fn Device.play_keys(mut d: Device, keys: [PlayedKey]) {
 /// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
 /// the shape of the key, Make room turns down what the key has, and Steady level stays above it. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
-pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
+/// Unless `open`, the other sound may only control the effect: "Listen to sidechain" then does nothing.
+pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32], open: bool) {
     let n = left.len()
     if key_left.len() != n || key_right.len() != n { return }
     if !catalog.takes_key(d.kind) { d.process(mut left, mut right); return }
@@ -935,7 +936,7 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
     }
     match move d.unit {
         .Compressor(u) => {
-            compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)), open)
             d.unit = .Compressor(move u)
         }
         .BusGlue(u) => {

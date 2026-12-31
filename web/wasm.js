@@ -120,6 +120,33 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
+/**
+ * The plan with these tracks muted, for an export. Effects of the others still follow them, but may not let them through. Fails where a plugin on a group, a return or the main track was applied before,
+ * because its sound already has them.
+ */
+export function withoutTracks(plan, ids) {
+  const words = plan.slice()
+  const count = plan[8]
+  let some = false
+  for (let i = 0; i < count; i++) {
+    const at = HEADER_WORDS + i * TRACK_WORDS
+    if (!ids.includes(plan[at]) || !plan[at + 3]) continue
+    words[at + 3] = 0
+    some = true
+  }
+  for (let i = 0, at = HEADER_WORDS + count * TRACK_WORDS; i < plan[9]; i++, at += DEVICE_WORDS) {
+    // Above the role is the branch of a Split that the device is in.
+    const row = Math.floor((plan[at + 2] % 65536 - 2) / 2)
+    if (row >= 0 && row < count && ids.includes(plan[HEADER_WORDS + row * TRACK_WORDS])) words[at + 2] = -plan[at + 2]
+  }
+  for (let i = 0, at = clipsAt(plan); some && i < plan[15]; i++, at += CLIP_WORDS) {
+    if (plan[at] === count || plan[HEADER_WORDS + plan[at] * TRACK_WORDS + 4]) {
+      throw Error('A plugin on a group, a return or Main already has the tracks marked Listen first in its sound. Take the marks away to export.')
+    }
+  }
+  return words
+}
+
 /** Where the tuning begins, which ends a plan of version 3. */
 const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
 
@@ -308,14 +335,16 @@ export const followsChords = (row) => isPlayed(row) && row[2] % KEEPS === CHORDS
 
 /** The row of the track that a device follows, by its sound or its notes, or -1. */
 export function followedRow(row) {
-  const role = row[2] % (isPlayed(row) ? KEEPS : BRANCH)
+  // Below 0 for a track that no one may hear.
+  const role = Math.abs(row[2]) % (isPlayed(row) ? KEEPS : BRANCH)
   return role < 2 || followsChords(row) ? -1 : Math.floor((role - 2) / 2)
 }
 
 /** The role of a device whose track to follow has moved to row `to`. */
 export function roleFor(row, to) {
   const played = isPlayed(row)
-  return row[2] - (row[2] % (played ? KEEPS : BRANCH)) + 2 + 2 * to + (played ? 0 : row[2] % 2)
+  const place = Math.abs(row[2])
+  return Math.sign(row[2]) * (place - (place % (played ? KEEPS : BRANCH)) + 2 + 2 * to + (played ? 0 : place % 2))
 }
 
 let resting = false
