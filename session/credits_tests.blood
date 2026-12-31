@@ -1,0 +1,74 @@
+/// The credits of a song.
+namespace session
+
+priv fn credited() -> Credits {
+    Credits {
+        artist: "The Band", isrc: "nl-a1b-26-00001", iswc: "T-034.524.680-1", copyright: "\u{a9} 2026 Zoë"
+        people: [
+            Credit { name: "Zoë", wrote: true, sang: true, share: .Some(60.0) }, Credit { name: "Bo", wrote: true, played: "Bass", share: .Some(30.0) }
+            Credit { name: "Zoë", wrote: true }, Credit { played: "Drums" }
+        ]
+        samples: [SampleCredit { name: "Break.wav", licence: "CC0" }]
+    }
+}
+
+test "credits are saved, opened, undone and redone, also when their shares do not add up" {
+    let s = Session.new()
+    let empty = s.save()
+    assert !empty.contains("credits")
+    assert s.set_credits(credited())
+    assert s.credits() == credited() && s.next_step(true) is .Some(x) && x.name == "Change the credits"
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.credits() == credited() && copy.save() == saved
+    // The same again is no step, and clearing them is one.
+    assert s.set_credits(credited()) && s.set_credits(Credits {}) && s.credits().is_empty()
+    assert s.undo() && s.credits() == credited()
+    assert s.undo() && s.credits().is_empty() && !s.can_undo()
+    assert s.redo() && s.credits() == credited()
+}
+
+test "a song from before there were credits opens without any" {
+    let s = Session.new()
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":101")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(old))?
+    assert copy.credits().is_empty() && copy.save() == s.save()
+}
+
+test "typed credits are tidied and damaged ones refused" {
+    let s = Session.new()
+    assert s.set_credits(Credits { artist: " A\nB ", people: [Credit { name: "  " }, Credit { name: "Bo\t" }], copyright: std.text.repeat("é", 200) })
+    assert s.credits().artist == "A B" && s.credits().people == [Credit { name: "Bo" }] && s.credits().copyright.len() == MAX_CREDIT
+    for share in [-1.0f64, 100.5, std.f64.NAN] { assert !s.set_credits(Credits { people: [Credit { name: "Bo", share: .Some(share) }] }) }
+    assert !s.set_credits(Credits { people: Vec.filled(MAX_CREDITS + 1, Credit { name: "Bo" }) })
+    assert s.set_credits(credited())
+    let saved = s.save()
+    for (good, bad) in [("60.0", "160.0"), ("\"Bo\"", "\"B\\no\""), ("\"CC0\"", "\"${std.text.repeat("x", 301)}\""), ("\"CC0\"", "null")] {
+        let damaged = saved.replace(good, bad)
+        assert damaged != saved
+        let refused = try { s.load(std.bytes.of_str(damaged))?; false } catch { LoadError { .. } => true }
+        assert refused && s.credits() == credited()
+    }
+}
+
+test "names stay out of templates and sent tracks, and a copy keeps them unless they shall stay out" {
+    let s = Session.new()
+    let track = s.add_track("Bass") ?? 0
+    assert s.set_credits(credited())
+    assert !(s.export_tracks([track]) ?? "Zoë").contains("Zoë")
+    let made = Session.new()
+    made.load(std.bytes.of_str(s.save()))?
+    assert made.make_template("Start", true) && !made.save().contains("Zoë")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert !copy.leave_credits() && copy.credits().people.len() == 4
+    assert copy.set_credits(Credits { in_copies: false, ..credited() }) && copy.leave_credits()
+    assert !copy.save().contains("Zoë") && !copy.leave_credits()
+}
+
+test "the tags get each composer once, and only a whole ISRC" {
+    assert credited().composer() == "Zoë, Bo" && credited().isrc_code() == "NLA1B2600001"
+    for wrong in ["", "NLA1B260000", "NLA1B26000012", "1LA1B2600001", "NLA1B26O0001", "NLé1B260001"] { assert (Credits { isrc: wrong.clone() }).isrc_code().is_empty() }
+}

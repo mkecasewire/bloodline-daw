@@ -78,3 +78,13 @@ test "two stretches change places in two steps, and an edit in between starts ag
     r.run("Fill the selected time")
     assert clips(r) == "0:0+4 0:8+4 0:12+4 0:16+4 1:4+4"
 }
+
+test "chosen clips go to the start marker and keep their distance" {
+    let r = Rig.new()
+    r.m.picked = [c.id for c in r.m.song.project().clips if c.start >= 4.0]
+    // A place between two grid lines, such as a frame of a video.
+    r.m.marker = 5.37
+    r.run("To the start marker")
+    assert [c.start for c in r.m.song.project().clips if c.start >= 4.0].view_of().all({ x => (x - 5.37).abs() < 0.000001 || (x - 9.37).abs() < 0.000001 })
+    assert r.m.song.undo()
+}
