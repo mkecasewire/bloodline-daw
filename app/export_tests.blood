@@ -322,3 +322,28 @@ test "MP3 starts at 192 kbps, and who chose another keeps it" {
         assert r.m.export_ui.bitrate == 192000 && r.m.load_export_prefs(std.bytes.of_str(json)) && r.m.export_ui.bitrate == want
     }
 }
+
+test "export omissions name marked, muted and soloed tracks and muted clips without changing the song" {
+    let r = dialog()
+    let clip = r.m.song.project().clips[0].id
+    let first = r.m.song.project().tracks[0].id
+    let cue = r.m.song.add_track("Cue") ?? 0
+    let mute = r.m.song.add_track("Drums") ?? 0
+    let bass = r.m.song.add_track("Bass") ?? 0
+    assert r.m.song.rename_clip(clip, "Intro") && r.m.song.set_clip_mute([clip], true)
+    assert r.m.song.set_track_mute(mute, true) && r.m.song.set_track_solo(first, true) && r.m.song.set_track_solo(cue, true)
+    r.m.second.marks = [cue]
+    assert r.m.export_omissions().marked == ""
+    r.m.second.chosen = 1
+    let why = r.m.export_omissions()
+    assert why.marked == "Cue" && why.others.contains("Muted tracks: Drums") && why.others.contains("Muted clips: Intro")
+    assert why.others[2].contains("Bass") && bass != 0
+    let rev = r.m.song.revision()
+    r.m.open_export()
+    r.m.on_export(.IncludeMarked)
+    assert r.m.export_settings_json().contains("\"include_marked\":true")
+    r.m.on_finish(.Open)
+    r.m.on_finish(.IncludeMarked)
+    assert r.m.export_settings_json().contains("\"finish_marked\":true")
+    assert r.m.song.revision() == rev && r.m.second.marks == [cue]
+}
