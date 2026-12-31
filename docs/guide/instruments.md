@@ -41,7 +41,10 @@ silent until you choose an instrument again.
 - **Phase synth** makes glassy keys, whistling leads and hollow basses by bending a sine. See below.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
-  mixes the four directly. Try changing one operator’s ratio for a different tone.
+  mixes the four directly. The panel shows them as boxes: those at the bottom are heard, and each line goes to the operator that is
+  changed. A thicker line changes it more. Click a box for its ratio, level and envelope. On the left are the wave and the first 32
+  overtones, for a note near the middle of the keyboard as it begins, struck as hard as possible. The filter and **Sub** are not in
+  these pictures. Try changing one operator’s ratio for a different tone. **More** has the filter, voices, pitch envelope and LFOs.
   It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
   two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
   **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
@@ -172,7 +175,7 @@ Press **More** for the other settings:
 ## Make a synth wide or let it move
 
 The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
-The others show the ten most useful first, and **More** has the rest.
+The FM synth has a section for each, on the pages of **More**. Wavetable shows the ten most useful first, and **More** has the rest.
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
