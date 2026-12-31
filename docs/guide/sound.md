@@ -79,6 +79,18 @@ browser can't switch outputs, use your computer's sound settings instead.
 Not every browser lets a page choose the output. Preferences says so then, and the sound goes to the device
 chosen in your computer's sound settings.
 
+## Play hand percussion
+
+Open **Play and write** in the project menu and choose [Percussion beats](app). Type a name or use the arrow keys, then press **Enter**. Bloodline adds a track with a drum kit and one cycle of notes at the start marker. **Undo** takes the track back out.
+
+- Try **Maqsum**, **Saidi** or **Malfuf** for the contrast between low and high strokes on a darbuka. **Samai thaqil** and **Curcuna** use ten eighth notes.
+- Try **Dadra**, **Rupak** or **Teentaal** for tabla. Each counted pulse takes one eighth note here. Listen for the low drum dropping away in the lighter groups.
+- **Son clave** and **Rumba clave** run for two bars. In 3-2 the three strokes come first. In 2-3 they come second. **Agbadza bell** has seven strokes over twelve pulses.
+
+At the beginning of an empty arrangement the song takes the beat’s meter. In an existing arrangement the notes keep their timing and your bar lines stay where they are. Repeat the clip to hear how the end leads into the next cycle.
+
+To play your own part, search for **Use drum kit** with **Ctrl+K**. The new kits include **Djembe and dunun**, **Tabla pair**, **Gankogui and axatse** and **Claves and wood**. In **Built-in sounds**, search for an instrument like **conga**. The soft, regular and strong hits have different tone and attack. Put them on separate pads or layers.
+
 ## Save your own sounds
 
 Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in

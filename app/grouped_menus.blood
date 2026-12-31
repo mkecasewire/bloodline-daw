@@ -66,6 +66,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Play and write", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Play and write", "Chord pads", "Chord pads")
     (.Project, "Play and write", "Drum steps", "Drum steps")
+    (.Project, "Play and write", "Percussion beats", "Percussion beats")
     (.Project, "Play and write", "Chord track", "Show or hide the chord track")
     (.Project, "Play and write", "Order of the parts…", "Order of the parts…")
     (.Project, "Play and write", "Tuner", "Tuner")
