@@ -1000,6 +1000,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
+- **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list
+  says for each part what is there now and what will come. [Preferences: Files](app) See [Saving and
+  backups](storage.md).
 - **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer
   and keep the last three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). See [Saving and
   backups](storage.md).

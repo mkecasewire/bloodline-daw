@@ -83,7 +83,8 @@ import { createAppearance, editColours, MOTION, SIZES, THEMES } from './appearan
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { openSettings } from './settings.js'
-import { bringSettings, collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
+import { createWayBack, timeOf } from './settings-before.js'
+import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, nearlyFull, total, weighLibrary } from './song-space.js'
 import { openTrackViews } from './track-views.js'
@@ -1210,6 +1211,8 @@ const mySounds = createMySounds({
     open: (json) => giveSounds('app_sounds_open', json),
     add() {
       const added = ui.exports.app_settings_sounds(ui.handle)
+      // At once, so that they are being stored when this returns.
+      for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
       ui.wake()
       return added
     },
@@ -1232,6 +1235,13 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
   storage: squeezed(openSoundStore(), 'write'),
+})
+const wayBack = createWayBack({
+  host: settingsHost, templates: ownTemplates, sounds: mySounds,
+  changed(kept) {
+    ui.exports.app_settings_kept(ui.handle, kept ? 1 : 0)
+    ui.wake()
+  },
 })
 const copied = createCopied({
   app: {
@@ -1802,6 +1812,7 @@ try {
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(ownTemplates.start())
+  settle(wayBack.tell())
   settle(tellBackup(true))
   settle(startCopies())
   settle(watchSpace())
@@ -2342,7 +2353,7 @@ function perform(effect, argument) {
       return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return argument ? openGuide('questions', argument) : openGuide()
     case EFFECT.backup: return settle(backUp())
-    case EFFECT.settingsFile: return argument ? settingsPicker.click() : enqueue(saveSettings, 0)
+    case EFFECT.settingsFile: return argument === 1 ? settingsPicker.click() : enqueue(argument ? openWayBack : saveSettings, 0)
     case EFFECT.ownTemplate: return ownTemplates.perform()
     case EFFECT.news:
       settings.set('news', listNews(guide))
@@ -6464,7 +6475,7 @@ async function saveSettings() {
   let done = ''
   try {
     keepChoices()
-    const values = collectSettings({ settings, storage: localStorage, controls })
+    const values = collectSettings(settingsHost())
     const left = []
     const templates = []
     const rows = await ownTemplates.rows().catch((error) => void left.push(`Your templates could not be read: ${error.message}.`))
@@ -6498,11 +6509,15 @@ async function openSettingsOf(file) {
   try {
     const { made, parts, sounds, templates, left } = await readSettings(file)
     keepChoices()
-    const rows = compare(parts, collectSettings({ settings, storage: localStorage, controls }))
+    const rows = compare(parts, collectSettings(settingsHost()))
     const keys = parts.find(({ id }) => id === 'keys')?.values.shortcuts
     if (keys) left.push(...lostKeys(ui.exports, ui.handle, keys).slice(0, 50).map((name) => `the keys of ${name.slice(0, 120)}`))
     const own = sounds && await mySounds.read(sounds).catch((error) => void left.push(`your own sounds (${error.message.replace(/\.$/, '')})`))
-    if (own?.count) rows.push({ id: 'own', name: 'Your own sounds and chains', text: `${own.count}, added to those here`, ticked: true })
+    const number = (n) => `${n} ${n === 1 ? 'sound' : 'sounds'}`
+    if (own?.count) {
+      const here = (await mySounds.list()).length
+      rows.push({ id: 'own', name: 'Your own sounds and chains', now: here ? number(here) : '', comes: `${number(own.count)}, added to those here`, ticked: true })
+    }
     const good = []
     for (const template of templates) {
       try {
@@ -6512,19 +6527,26 @@ async function openSettingsOf(file) {
         left.push(`the template “${template.name}”`)
       }
     }
-    if (good.length) rows.push({ id: 'templates', name: 'Your own templates', text: `${good.map(({ name }) => name).join(', ')}, added to those here`, ticked: true })
+    if (good.length) {
+      const names = (list) => list.map(({ name }) => name).join(', ')
+      rows.push({ id: 'templates', name: 'Your own templates', now: names(await ownTemplates.rows().catch(() => [])), comes: `${names(good)}, added to those here`, ticked: true })
+    }
     openSettingsFile({
-      name: file.name, made, rows, left,
+      title: 'Bring in settings', action: 'Bring in', working: 'Bringing it in…', coming: 'Will come', choose: true, rows, left,
+      about: `${file.name}${made ? `, saved on ${new Date(made).toLocaleDateString([], { dateStyle: 'long' })}` : ''}. Choose what to take. Nothing else changes, and you can go back.`,
       closed: () => surface.focus({ preventScroll: true }),
-      bring: (ids) => new Promise((resolve, reject) => enqueue(() => takeSettings(ids, parts, own, good).then(resolve, reject))),
+      run: (ids) => inTurn(() => takeSettings(parts.filter(({ id }) => ids.includes(id)), ids.includes('templates') ? good : [], ids.includes('own') ? own : null)),
     })
   } finally {
     status('')
   }
 }
 
-async function takeSettings(ids, parts, own, templates) {
-  const problems = bringSettings(parts.filter(({ id }) => ids.includes(id)), {
+/** Runs a job after those that wait, and resolves to what it gives. */
+const inTurn = (job) => new Promise((resolve, reject) => enqueue(() => job().then(resolve, reject)))
+
+function settingsHost() {
+  return {
     settings, storage: localStorage, controls, appearance, useLanguage, listenForKeys,
     x: ui.exports, handle: ui.handle,
     usePluginTags: (tags) => usePluginTags(ui, tags),
@@ -6533,14 +6555,34 @@ async function takeSettings(ids, parts, own, templates) {
       settings.set(FINGERS_KEY, mode)
       livePlay.setFingers(FINGER_MODES[mode])
     },
-  })
-  if (ids.includes('templates')) problems.push(...await ownTemplates.bringAll(templates))
-  if (ids.includes('own')) {
-    const added = await own.add()
-    if (added < 0) problems.push('Your own sounds could not be added. You may have too many already.')
   }
+}
+
+async function takeSettings(parts, templates, own) {
+  keepChoices()
+  const problems = await wayBack.bring(parts, templates, own)
   ui.wake()
-  return ['Done.', ...problems].join(' ')
+  return ['Done.', ...problems, 'To undo this, choose Go back to how it was… in Preferences, Files.'].join(' ')
+}
+
+/** Shows what going back to the settings from before a file would change. */
+async function openWayBack() {
+  keepChoices()
+  const last = await wayBack.look()
+  if (!last) {
+    await wayBack.tell()
+    return inform('There are no settings to go back to any more.')
+  }
+  openSettingsFile({
+    title: 'Go back to how it was', action: 'Go back', working: 'Going back…', coming: 'Comes back', choose: false, rows: last.rows, left: last.left,
+    about: `Your settings from ${timeOf(last.made)}, right before you brought in a file. What you have changed in these parts since is replaced. Your own new sounds, templates, grooves and names of keys stay.`,
+    closed: () => surface.focus({ preventScroll: true }),
+    run: () => inTurn(async () => {
+      const said = await wayBack.back(last.id)
+      ui.wake()
+      return said
+    }),
+  })
 }
 
 // Backups of all songs.
