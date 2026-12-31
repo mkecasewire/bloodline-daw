@@ -460,7 +460,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
-        .UseOutput { .. } => "change the output"
+        .UseOutput { .. } | .Second { msg: .Use { .. } } => "change the output"
         .Arm { .. } | .ArmMore { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => CHANGE_INPUT
         _ => return .None
     }
