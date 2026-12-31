@@ -136,6 +136,39 @@ test "a Decent Sampler file with 40 knobs keeps 32 and names the others" {
     assert d.instrument.zones[39].gain == 0.5 && d.instrument.zones[39].routes.is_empty()
 }
 
+test "the slider Tone of a Decent Sampler file moves the cutoff beside other knobs" {
+    let d = ds_preset("<ui><labeled-knob label='Tone' value='1200'/><labeled-knob label='Air' value='0.25'><binding type='amp' level='instrument' parameter='AMP_VOLUME'/></labeled-knob></ui>", ">", ">")
+    assert std.text.join([s.name.clone() for s in d.instrument.choices.sliders], ",") == "Air,Tone" && d.left_out.is_empty()
+    let start = d.instrument.choices.sliders[1].start
+    for z in d.instrument.zones {
+        assert z.routes.len() == 2 && z.routes[0].source == 1 && z.routes[0].target == .Amplitude
+        let r = z.routes[1]
+        let .Some(f) = z.filter else { assert false; return }
+        assert r.source == 2 && r.target == .Cutoff
+        assert ds_near(f.cutoff * std.f64.exp2(r.moved(start, d.instrument.choices.curves) / 1200.0), 1200.0, 0.01)
+    }
+}
+
+test "a Decent Sampler file with 32 other sliders keeps the cutoff of Tone fixed and names it" {
+    for count in [31u64, 32] {
+        let ui = "<ui><labeled-knob label='Tone' value='1200'/>"
+        let groups = "<group><effects><effect type='highpass' frequency='420'/></effects><sample path='a.wav'/></group>"
+        for i in 0..count {
+            ui.push("<labeled-knob label='Knob' value='0.5'><binding type='amp' level='group' position='${i + 1}' parameter='AMP_VOLUME'/></labeled-knob>")
+            groups.push("<group><sample path='a.wav'/></group>")
+        }
+        let .Ok(d) = read_decent("", "<DecentSampler>$ui</ui><groups>$groups</groups></DecentSampler>") else { assert false; return }
+        let zones = d.instrument.zones
+        assert d.instrument.choices.sliders.len() == 32 && zones[0].filter is .Some(own) && own.cutoff == 420.0 && zones[0].routes.is_empty()
+        for z in zones[1..] {
+            let .Some(f) = z.filter else { assert false; return }
+            if count == 32 { assert f.cutoff == 1200.0 && z.routes.len() == 1 && z.routes[0].target == .Amplitude }
+            else { assert f.cutoff == 20.0 && z.routes[1].source == 32 && z.routes[1].target == .Cutoff }
+        }
+        assert uses(d, "Tone") == (if count == 32 { 1u64 } else { 0 })
+    }
+}
+
 test "tags of a Decent Sampler file in odd places do no harm" {
     for bad in ["<binding/>", "<midi><knob><binding/></knob><cc><binding/></cc></midi>", "<option><binding/></option>", "<menu/><menu><option/></menu>", "<ui><button value='9'/><menu value='-3'><option/></menu></ui>",
         "<lfo><binding/></lfo>", "<modulators><lfo frequency='x'><binding parameter='PITCH' translation='table' translationTable='1;2'/></lfo></modulators>", "<x><state><binding/></state></x>", "<effects><effect type='lowpass' frequency='-1'/></effects>"] {
