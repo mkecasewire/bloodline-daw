@@ -706,7 +706,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Selected => (some, "Select clips or drag across audio first.")
         .Chosen => (some || m.has_chords() || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
         .Clip => (m.picked.len() == 1, "Select one clip first.")
-        .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), if m.sole_clip().is_some() && m.picked.len() > 1 { "Hold Alt and click one clip first: this changes one alone." } else { "Select one audio clip first." })
+        .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), if m.sole_clip().is_some() && m.picked.len() > 1 { "Hold Alt and click one clip first: this changes one alone." } else if m.picks_pieces() { "Choose Edit › Bounce in place first: it makes one recording of these pieces." } else { "Select one audio clip first." })
         .AudioClips => (!picked_audio_clips(m).is_empty(), "Select audio clips first.")
         .Recording => (m.picks_recording(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
@@ -734,6 +734,12 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
         .Sender => (kind.is_some() && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN && t.id != id }), "Select a track first, and add a return.")
     }
     if met { "" } else { why }
+}
+
+/// Whether several recordings of one track are selected, such as the parts of the best take.
+priv fn Model.picks_pieces(m: Model) -> bool {
+    let tracks = [c.track for c in m.song.project().clips if m.is_picked(c.id) && m.song.sample(c.sample).is_some()]
+    tracks.len() > 1 && tracks.len() == m.picked.len() && tracks.view_of().all({ t => t == tracks[0] })
 }
 
 /// Handles a message of the search.

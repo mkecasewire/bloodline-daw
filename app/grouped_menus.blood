@@ -403,7 +403,8 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Listen first" => e.on = m.listens_first(id)
         "Edit together" => { e.label = "Edit together$all"; e.on = m.is_together(id) }
         "Find hits here" => { e.on = m.finds_hits(id); if m.song.joined_tracks(id).is_empty() { e.why = "Choose “Edit together” for this track and others first." } }
-        "Put hits on the grid" => if m.detail_clip().is_none() { e.why = "Select a clip first." }
+        // Opening this menu selects the track instead of its clips.
+        "Put hits on the grid" => { e.msg = .Together { msg: .Grid { track: id } }; e.why = if m.joined_clips(id).is_empty() { "Choose “Edit together” for this track and others first." } else { "" } }
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.has_pads(d.kind)) {
             // Audio has no drums to split, but may be a voice. The menu has no room for both.
             if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) { e.label = "Even out…"; e.msg = .Ride { msg: .Open { track: id } }; e.why = "" }
