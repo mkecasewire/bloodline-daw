@@ -54,24 +54,34 @@ std::shared_ptr<Child> Child::start (const std::vector<std::string>& arguments, 
 bool Child::send (Pipe::Type type, Bytes data) {
 	std::lock_guard<std::mutex> guard (lock);
 	if (stopping || waiting.size () >= 32) return false;
-	Head head {};
-	if (type == Pipe::BINARY && data.size () >= sizeof head) memcpy (&head, data.data (), sizeof head);
-	asked.push_back (head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO);
+	Limit limit {60};
+	if (type == Pipe::BINARY) {
+		Head head {};
+		if (data.size () >= sizeof head) memcpy (&head, data.data (), sizeof head);
+		limit = head.kind == AUDIO || head.kind == SIDE_AUDIO || head.kind == PAIR_AUDIO ? Limit (8) : PATIENT;
+	} else {
+		std::istringstream words (std::string (data.begin (), data.end ()));
+		std::string re, word;
+		words >> re >> word;
+		if (word == "show") limit = PATIENT;
+	}
+	asked.push_back (limit);
 	waiting.push_back ({type, std::move (data)});
 	progress.notify_one ();
 	more.notify_one ();
 	return true;
 }
 
-// Neither waiting for a blocked pipe nor a steady stream of meter events can hide audio that hangs.
-// Everything else may take as long as it likes: opening can show a licence dialog, and settings can load a whole library.
+// Neither waiting for a blocked pipe nor a steady stream of meter events can hide a request that hangs. A crash can look like that
+// too: Windows may hide a fault in work that came as a message, and then nobody answers. Ending the process tells the page.
 void Child::watch () {
 	std::unique_lock<std::mutex> guard (lock);
 	for (;;) {
-		progress.wait (guard, [this] { return stopping || (!asked.empty () && asked.front ()); });
+		progress.wait (guard, [this] { return stopping || !asked.empty (); });
 		if (stopping) return;
 		auto before = answers;
-		if (!progress.wait_for (guard, std::chrono::seconds (8), [this, before] { return stopping || answers != before; })) {
+		auto limit = asked.front ();
+		if (!progress.wait_for (guard, limit, [this, before] { return stopping || answers != before; })) {
 			process->kill ();
 			return;
 		}

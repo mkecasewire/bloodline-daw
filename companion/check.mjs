@@ -7,6 +7,7 @@ import { connect } from 'node:net'
 import { dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 import { clockIn, clockOf } from '../web/plugin-clock.js'
+import { codesOf, inTime } from './test/waiting.mjs'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
 const system = await import(`./test/${process.env.WINE ? 'windows' : ({ win32: 'windows', darwin: 'mac' }[process.platform] ?? 'linux')}.mjs`)
@@ -15,8 +16,7 @@ assert.ok(system.start, 'the companion cannot be checked on this system yet')
 for (const kept of ['sets.txt', 'folders.txt']) rmSync(join(system.data, kept), { force: true })
 const app = system.start(exe)
 process.on('exit', () => app.kill())
-let codes = []
-app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
+const codes = codesOf(app.stdout)
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const until = async (what, limit = 40_000) => {
   for (const end = Date.now() + limit; Date.now() < end; await pause(50)) {
@@ -69,7 +69,7 @@ assert.equal(companion.paired, false)
 for (const refused of [companion.list(), companion.scan(), companion.open('x', 48000), companion.state(1)]) await assert.rejects(refused, /not paired/)
 await assert.rejects(companion.enterCode('000000'), /not right/)
 await companion.showCode()
-const code = (await until(() => codes.at(-1)))[1]
+const code = await until(() => codes().at(-1))
 await assert.rejects(companion.enterCode(code === '123456' ? '654321' : '123456'), /not right/)
 const other = await connectCompanion({ Socket: page })
 await assert.rejects(other.enterCode(code), /not right/, 'a code belongs to one page')
@@ -287,6 +287,8 @@ if (rude) {
   await until(() => events.some((e) => e.event === 'gone' && e.plugin === crash))
   await assert.rejects(say('load'), /crashed/)
   await assert.rejects(companion.state(await say('save')), /crashed/)
+  // A system may hide the first of these from the companion. The second never answers, which looks the same.
+  for (const word of ['fault', 'stall']) await inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)
   const window = await say('window')
   await until(() => events.some(e => e.event === 'gone' && e.plugin === window))
   const silent = await say('silent')
@@ -543,7 +545,7 @@ companion.end()
 // ---- Guessing
 const guesser = await connectCompanion({ Socket: page })
 await guesser.showCode()
-const right = await until(() => codes.length > 1 && codes.at(-1)[1])
+const right = await until(() => codes().length > 1 && codes().at(-1))
 const wrong = right === '111111' ? '222222' : '111111'
 for (let i = 0; i < 5; i++) await assert.rejects(guesser.enterCode(wrong), /not right/)
 await assert.rejects(guesser.enterCode(right), /not right/)

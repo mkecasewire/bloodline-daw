@@ -25,7 +25,9 @@ page ──WebSocket on 127.0.0.1:47813── companion ──pipes── one pr
 ```
 
 The companion itself never loads a plugin. A plugin that crashes or hangs takes only its own process with it, and the page
-is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
+is told. Every request to a plugin has an answer or an error within a time: 8 s for sound, ten minutes for opening it, showing its window
+and loading settings, which can ask for a licence or read a whole library, and a minute for the rest. A plugin that takes longer
+is ended like one that crashed. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks. If the maker describes the plugin in `moduleinfo.json`, scanning takes that and does not open the
 file. Should it then fail to open when it is first used, it counts as failed from there on.
 

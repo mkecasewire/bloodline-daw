@@ -93,6 +93,7 @@ xvfb-run -a sh -c 'openbox & node companion/test/clap.mjs out/companion/Bloodlin
 They need `xvfb`, `openbox`, `xdotool`, `xdg-utils`, `imagemagick`, `x11-utils` and `weston`. The companion gets a made-up home folder with the plugins of `~/.vst3`, and the check
 does not start while a companion is running. The keyboard is pressed for real, so on a desktop of your own leave it alone meanwhile. The second drags, resizes and closes the window of the test plugin.
 The third needs nothing installed: it uses CLAP plugins of its own in a made-up home folder.
+The first and the third wait a minute for a plugin that never answers. `node --test companion/test/waiting.test.mjs` tests how they read the code for pairing.
 
 ## The search for Live sets
 

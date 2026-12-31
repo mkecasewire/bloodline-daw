@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { connectCompanion } from '../../web/companion.js'
 import { clockIn, clockOf } from '../../web/plugin-clock.js'
+import { codesOf, inTime } from './waiting.mjs'
 
 const [exe, file, picture] = process.argv.slice(2)
 const { WINE } = process.env
@@ -71,8 +72,7 @@ async function use(app) {
     }
     throw new Error(`Waited too long: ${what}`)
   }
-  let out = ''
-  app.stdout.on('data', (text) => (out += text))
+  const codes = codesOf(app.stdout)
   const events = []
   const Socket = class extends WebSocket {
     constructor(url) {
@@ -81,7 +81,7 @@ async function use(app) {
   }
   const companion = await until(() => connectCompanion({ Socket, onEvent: (event) => events.push(event) }))
   await companion.showCode()
-  await companion.enterCode((await until(() => out.match(/code (\d{6})/)))[1])
+  await companion.enterCode(await until(() => codes().at(-1)))
 
   // ---- The list
   if (kind) await companion.scan()
@@ -225,6 +225,8 @@ async function use(app) {
   await assert.rejects(play(crash), /crashed/)
   await until(() => told('gone', crash).length)
   await assert.rejects(companion.state(await say('save')), /crashed/)
+  // A system may hide the first of these from the companion. The second never answers, which looks the same.
+  for (const word of ['fault', 'stall']) await inTime(assert.rejects(companion.state(await say(word)), /crashed/), word)
   const hang = await say('hang')
   const never = assert.rejects(play(hang), /closed/)
   await play(rude.plugin)
@@ -233,7 +235,7 @@ async function use(app) {
   await play(rude.plugin)
   for (const one of [rude, again, keys]) await companion.close(one.plugin)
   await pause(500)
-  assert.deepEqual(events.filter((e) => e.event === 'gone').length, 2, 'none crashes on the way out')
+  assert.deepEqual(events.filter((e) => e.event === 'gone').length, 4, 'none crashes on the way out')
   companion.end()
   step('a plugin that crashes or hangs does not disturb the others')
 }

@@ -1,6 +1,6 @@
 // CLAP plugins for testing the companion. On a Mac they have no window. "Rude CLAP" multiplies the sound by its first setting, which goes from 0 to 2.
 // It misbehaves when its settings hold one of these words: "crash" and "hang" at the next audio, "edit" soon after it reads them, "save" on
-// writing settings, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
+// writing settings, "fault" and "stall" are a wrong address and no end there, "refuse" on reading them, "late" gives it a delay of 64 frames, and "turned" makes it list its settings backwards.
 // Its setting Mode makes it take its second input away (1), or say the tempo and the beat within the bar (2).
 // "Keys CLAP" plays a steady level for its keys on two stereo outputs. A third plugin only makes notes, so it is not listed.
 // A copy of this file named Crash.clap crashes when it is opened.
@@ -11,6 +11,7 @@
 #include <X11/Xlib.h>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -165,6 +166,9 @@ const clap_plugin_params_t params {
 const clap_plugin_state_t state {
 	[] (const clap_plugin_t* p, const clap_ostream_t* to) {
 		if (of (p).word == "save") abort ();
+		int* volatile nowhere = nullptr;
+		if (of (p).word == "fault") *nowhere = 1;
+		while (of (p).word == "stall") std::this_thread::sleep_for (std::chrono::seconds (1));
 		char text[100];
 		int size = snprintf (text, sizeof text, "%.17g %.17g %.17g ", of (p).knob, of (p).mode, of (p).large);
 		return to->write (to, text, size) == size;
