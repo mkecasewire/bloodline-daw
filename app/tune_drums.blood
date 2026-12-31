@@ -1,0 +1,508 @@
+/// "Tune to the song…": says which pitch each drum of an instrument rings on and moves it to the nearest note of the key, by the
+/// setting that the instrument has for it. The song holds the change in an open gesture while the panel is open, as with
+/// `start_levels.blood`. Of a loop it only says what the kick rings on.
+namespace app;
+
+@derive(Copy)
+pub enum TuneDrumsMsg {
+    /// The drums of a track.
+    Open { track: u32 }
+    /// The kick of the chosen clip.
+    OpenLoop
+    /// A click inside the panel.
+    Ignore
+    Again
+    /// Leaves a drum as it is, or not any more.
+    Leave { row: u64 }
+    /// Plays the song with the change, or as it was.
+    Hear { after: bool }
+    /// Plays only the drums and the bass, or all tracks.
+    Alone
+    Page { next: bool }
+    Apply
+}
+
+// Where an instrument keeps the pitch of a drum.
+@derive(Copy)
+priv enum RingSetting { Param { index: u32 }, Zones }
+
+priv struct RungDrum { name: str, key: u32, kick: bool, setting: RingSetting, hz: Option<f64> = .None, leave: bool = false }
+
+priv fn RungDrum.rank(d: RungDrum) -> u32 { if d.hz.is_none() { 2 } else if d.kick { 0 } else { 1 } }
+
+// What is proposed for a drum: how many semitones it moves, if it does, and that in words.
+priv struct DrumPlan { by: f64 = 0.0, says: str = "" }
+
+/// The panel, and what was heard for one state of the song.
+pub struct TuneDrums {
+    track: u32 = 0
+    device: u32 = 0
+    /// The clip whose kick was asked for, or 0.
+    clip: u32 = 0
+    running: bool = false
+    problem: str = ""
+    revision: u64 = 0
+    /// The track alone, where the host has each drum played.
+    source: Option<session.Session> = .None
+    rows: Vec<RungDrum> = []
+    /// Which drums were heard, or how many hits of the kick.
+    heard: u64 = 0
+    hits: Vec<f64> = []
+    plans: Vec<DrumPlan> = []
+    trial: bool = false
+    after: bool = true
+    alone: bool = false
+    bass: u32 = 0
+    first: u64 = 0
+}
+
+@derive(std.Json)
+priv struct RingRequest { clip: u32, keys: Vec<u32>, seconds: f64 }
+
+// Starts listening with 1 and stops with 0.
+priv const RING_DRUMS: u32 = 370
+priv const RING_LEAD_S: f64 = 0.1
+priv const RING_SECONDS: f64 = 1.7
+// No drum moves further.
+priv const RING_FARTHEST: f64 = 3.0
+// Nobody hears a smaller step.
+priv const RING_IN_TUNE: f64 = 0.03
+priv const RING_W: f64 = 640.0
+priv const RING_PAGE: u64 = 10
+priv const RING_ROW: f64 = 24.0
+
+/// Whether the song holds a tuning that is only being tried.
+pub fn Model.trying_drums(m: Model) -> bool { m.tune_drums.trial && m.menu is .TuneDrums && m.song.in_gesture() }
+
+/// Comes before every message, as `end_levels`. True if closing was all the message had to do.
+pub fn Model.end_drums(mut m: Model, msg: Msg) -> bool {
+    if !m.tune_drums.trial || msg is .TuneDrums { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    m.close_drums()
+    msg is .Escape | .Undo
+}
+
+/// Takes the tuning that is being tried out of the song and closes the panel.
+pub fn Model.close_drums(mut m: Model) {
+    if !m.tune_drums.trial { return }
+    m.tune_drums.trial = false
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.menu is .TuneDrums { m.menu = .None }
+    m.stale = true
+}
+
+// Something else may have closed the panel or the gesture.
+fn Model.check_drums(mut m: Model) {
+    if m.tune_drums.trial && !m.trying_drums() { m.close_drums() }
+    if m.tune_drums.running && !(m.menu is .TuneDrums) { m.stop_ringing() }
+}
+
+priv fn Model.stop_ringing(mut m: Model) {
+    if m.tune_drums.running { m.ask(RING_DRUMS, 0.0) }
+    m.tune_drums.running = false
+    m.tune_drums.source = .None
+}
+
+/// Forgets everything before another project comes.
+pub fn Model.forget_drums(mut m: Model) {
+    m.stop_ringing()
+    m.tune_drums = TuneDrums {}
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_tune_drums(mut m: Model, msg: TuneDrumsMsg) {
+    match msg {
+        .Open { track } => { m.open_drum_tuning(track); return }
+        .OpenLoop => { m.open_kick_pitch(); return }
+        _ => ()
+    }
+    if !(m.menu is .TuneDrums) { return }
+    if msg is .Again {
+        let (track, clip) = (m.tune_drums.track, m.tune_drums.clip)
+        m.close_drums()
+        if clip != 0 { m.open_kick_pitch() } else { m.open_drum_tuning(track) }
+        return
+    }
+    if msg is .Page { next } {
+        let first = m.tune_drums.first
+        if !next { m.tune_drums.first = std.u64.saturating_sub(first, RING_PAGE) }
+        else if first + RING_PAGE < m.tune_drums.rows.len() { m.tune_drums.first = first + RING_PAGE }
+        return
+    }
+    if !m.trying_drums() { return }
+    match msg {
+        .Leave { row } => { if row >= m.tune_drums.rows.len() { return }; m.tune_drums.rows[row].leave = !m.tune_drums.rows[row].leave }
+        .Hear { after } => m.tune_drums.after = after
+        .Alone => m.tune_drums.alone = !m.tune_drums.alone
+        .Apply => { m.keep_drums(); return }
+        _ => return
+    }
+    m.try_drums()
+}
+
+priv fn Model.open_drum_tuning(mut m: Model, track: u32) {
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("tune the drums"); return }
+    let .Some(t) = m.song.track(track) else { m.notice = NO_DRUMS_TO_TUNE; return }
+    let .Some(d) = t.instrument else { m.notice = NO_DRUMS_TO_TUNE; return }
+    let x = d.clone()
+    let rows = m.drums_to_tune(x)
+    if rows.is_empty() { m.notice = NO_DRUMS_TO_TUNE; return }
+    if t.frozen.is_some() { m.notice = "Unfreeze the track first, then tune its drums."; return }
+    let .Some(source) = m.song.source_of(track, false) else { m.notice = "Switch the instrument on first, then tune its drums."; return }
+    m.stop_ringing()
+    m.tune_drums = TuneDrums { track, device: x.id, running: true, revision: m.song.revision(), source: .Some(move source), rows }
+    m.menu = .TuneDrums
+    m.ask(RING_DRUMS, 1.0)
+}
+
+priv const NO_DRUMS_TO_TUNE: str = "Choose a track with a drum machine, a drum kit or sampled drums first."
+
+priv fn Model.open_kick_pitch(mut m: Model) {
+    m.menu = .None
+    if m.taking() { m.notice = stop_first("listen to the kick"); return }
+    if m.picked.len() != 1 || !(m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some()) { m.notice = "Select one audio clip first."; return }
+    m.stop_ringing()
+    m.tune_drums = TuneDrums { clip: m.picked[0], running: true, revision: m.song.revision() }
+    m.menu = .TuneDrums
+    m.ask(RING_DRUMS, 1.0)
+}
+
+// The drums of an instrument, or none if it is not one for drums. The pieces of the acoustic kit have one tuning for all toms.
+priv fn Model.drums_to_tune(m: Model, x: session.Device) -> Vec<RungDrum> {
+    let out: Vec<RungDrum> = []
+    if x.kind == catalog.ACOUSTIC_KIT {
+        let index = catalog.AK_PIECES
+        for (name, key) in [("Kick", 36u32), ("Snare", 38), ("All toms", 45), ("Hats", 46), ("Ride", 51), ("Crash", 49)] {
+            out.push(RungDrum { name: name.clone(), key, kick: index == catalog.AK_PIECES, setting: .Param { index } })
+            index += 3
+        }
+        return out
+    }
+    let machine = catalog.has_pads(x.kind)
+    if !machine && x.kind != catalog.SAMPLED { return out }
+    let (first, names) = if machine { (catalog.DRUM_FIRST.to_i32(), m.pad_names(x)) } else { m.kit_names(x) }
+    for i in 0..names.len() {
+        if names[i].is_empty() || machine && (names[i] == "Empty" || names[i] == "Silent") { continue }
+        let key = first.to_u32() + i.to_u32()
+        let named = kind_of_name(names[i])
+        // Without a name that tells, General MIDI has the kick on these two.
+        let kick = if named is .Some((_, what)) { what == "Kick" } else { key == 35 || key == 36 }
+        // The pitch is the second setting of a pad in both machines.
+        out.push(RungDrum { name: names[i].clone(), key, kick, setting: if machine { .Param { index: i.to_u32() * catalog.pad_params(x.kind) + catalog.PAD_PITCH } } else { .Zones } })
+    }
+    out
+}
+
+// Listening
+
+/// What the host should play, as JSON: a clip, or the keys of the drums.
+pub fn Model.ring_request(m: Model) -> str {
+    let s = m.tune_drums
+    if !s.running { return "" }
+    std.json.encode(RingRequest { clip: s.clip, keys: [d.key for d in s.rows], seconds: RING_LEAD_S + RING_SECONDS })
+}
+
+/// The plan of one hit on a key, on the track alone. The length it needs, 0 if there is none.
+pub fn Model.ring_input(mut m: Model, key: u32, mut out: [f64]) -> u64 {
+    if !m.tune_drums.running || key > 127 { return 0 }
+    let held = std.mem.replace(mut m.tune_drums.source, .None)
+    let .Some(source) = move held else { return 0 }
+    let hit = notes.Note { start: RING_LEAD_S, length: RING_SECONDS, pitch: key.to_i32(), velocity: 100.0 / 127.0 }
+    let size = if source.play_notes([hit], RING_LEAD_S + RING_SECONDS) { source.render_input(.Track { id: m.tune_drums.track }, mut out) } else { 0 }
+    m.tune_drums.source = .Some(move source)
+    size
+}
+
+/// Takes the sound of the drum in row `place`, or of the next kick of a loop.
+pub fn Model.ring_heard(mut m: Model, place: u64, rate: f64, left: [f32], right: [f32]) -> bool {
+    let looped = m.tune_drums.clip != 0
+    if !m.tune_drums.running || !looped && place >= m.tune_drums.rows.len() || m.tune_drums.heard >= 128 { return false }
+    // Some cymbals ring long on one of their many tones. That is not a note.
+    let metal = !looped && kind_of_name(m.tune_drums.rows[place].name) is .Some((_, "Hats" | "Cymbals"))
+    let hz = if metal { Option<f64>.None } else { ring_pitch(left, right, rate, looped) }
+    if looped { m.tune_drums.hits.push(hz ?? 0.0) } else { m.tune_drums.rows[place].hz = hz }
+    m.tune_drums.heard += 1
+    m.stale = true
+    true
+}
+
+/// Ends the listening, with a reason if it failed.
+pub fn Model.ring_done(mut m: Model, problem: str) -> bool {
+    if !m.tune_drums.running { return false }
+    m.tune_drums.running = false
+    m.tune_drums.source = .None
+    m.stale = true
+    if !problem.is_empty() { m.tune_drums.problem = "The drums could not be heard: $problem."; return true }
+    if m.song.revision() != m.tune_drums.revision || m.song.in_gesture() {
+        m.tune_drums.problem = "The song has changed in the meantime. Listen again."
+        return true
+    }
+    if m.tune_drums.clip != 0 { return true }
+    // Those with a pitch come first, the kick before all.
+    let old = std.mem.replace(mut m.tune_drums.rows, [])
+    for rank in 0..3u32 { for d in old { if d.rank() == rank { m.tune_drums.rows.push(d.clone()) } } }
+    m.tune_drums.bass = m.bass_track(m.tune_drums.track)
+    m.tune_drums.alone = m.tune_drums.bass != 0
+    m.plan_drums()
+    if m.menu is .TuneDrums && m.song.song_key().is_some() {
+        m.tune_drums.trial = true
+        m.song.begin()
+        m.try_drums()
+    }
+    true
+}
+
+// The first track that is a bass by its name, its instrument or its notes, or 0.
+priv fn Model.bass_track(m: Model, drums: u32) -> u32 {
+    for t in m.song.project().tracks {
+        if t.id != drums && t.kind == session.TRACK && m.kind_of_track(t) is .Some((.Bass, _)) { return t.id }
+    }
+    0
+}
+
+// The proposal
+
+priv fn hz_pitch(hz: f64) -> f64 { 69.0 + 12.0 * std.f64.log2(hz / 440.0) }
+
+/// The note of a key that is nearest to a pitch, and how far it is. A kick only goes to the first or the fifth of the key.
+pub fn drum_goal(hz: f64, kick: bool, key: session.SongKey) -> Option<(i32, f64)> {
+    let pitch = hz_pitch(hz)
+    let steps = session.SONG_SCALES[key.scale.to_u64()].intervals()
+    let best: Option<(i32, f64)> = .None
+    let near = std.f64.round(pitch).to_i32()
+    for note in near - 3..near + 4 {
+        let step = std.i64.rem_floor(note.to_i64() - key.tonic.to_i64(), 12).to_i32()
+        if !steps.contains(step) || kick && step != 0 && step != 7 { continue }
+        let by = note.to_f64() - pitch
+        if by.abs() > RING_FARTHEST || best is .Some((_, x)) && x.abs() <= by.abs() { continue }
+        best = .Some((note, by))
+    }
+    best
+}
+
+// Works out all proposals from the song as it was.
+priv fn Model.plan_drums(mut m: Model) {
+    m.tune_drums.plans = [m.drum_plan(d) for d in m.tune_drums.rows]
+}
+
+priv fn Model.drum_plan(m: Model, d: RungDrum) -> DrumPlan {
+    let .Some(key) = m.song.song_key() else { return DrumPlan {} }
+    let .Some(hz) = d.hz else { return DrumPlan { says: "Stays" } }
+    if d.leave { return DrumPlan { says: "Left as it is" } }
+    let .Some((note, by)) = drum_goal(hz, d.kick, key) else { return DrumPlan { says: "No fitting note is near, stays" } }
+    if by.abs() < RING_IN_TUNE { return DrumPlan { says: "${pitch_text(note)}, fits already" } }
+    if d.setting is .Param { index } && m.song.device(m.tune_drums.device) is .Some(x) && catalog.param(x.kind, index) is .Some(p) {
+        let to = x.params[index.to_u64()] + by
+        if to < p.min || to > p.max { return DrumPlan { says: "${pitch_text(note)} is beyond its setting, stays" } }
+    }
+    DrumPlan { by, says: "${pitch_text(note)}, ${short_number(by.abs(), 2)} semitones ${if by > 0.0 { "up" } else { "down" }}" }
+}
+
+// Puts what is heard into the song, always from how it was.
+priv fn Model.try_drums(mut m: Model) {
+    let _ = m.song.restart()
+    m.plan_drums()
+    if m.tune_drums.after { m.put_drums() }
+    if m.tune_drums.alone {
+        let (drums, bass) = (m.tune_drums.track, m.tune_drums.bass)
+        for (id, solo) in [(t.id, t.solo) for t in m.song.project().tracks] {
+            if solo != (id == drums || id == bass) { let _ = m.song.set_track_solo(id, !solo) }
+        }
+    }
+    m.stale = true
+}
+
+priv fn Model.put_drums(mut m: Model) {
+    let device = m.tune_drums.device
+    let .Some(d) = m.song.device(device) else { return }
+    let (params, words, samples) = (d.params.clone(), d.zones().to_vec(), d.samples.clone())
+    let keys: Vec<(u32, f64)> = []
+    for i in 0..m.tune_drums.plans.len() {
+        let by = m.tune_drums.plans[i].by
+        if by == 0.0 { continue }
+        match m.tune_drums.rows[i].setting {
+            .Param { index } => { let _ = m.song.set_device_param(device, index, std.f64.round(100.0 * (params[index.to_u64()] + by)) / 100.0) }
+            .Zones => keys.push((m.tune_drums.rows[i].key, by))
+        }
+    }
+    if keys.is_empty() { return }
+    let .Some((zones, choices)) = multisample.read_zones(words) else { return }
+    for z in mut zones { for (key, by) in keys { if z.zone.key_low.to_u32() == key { z.zone.tune += std.f64.round(100.0 * by) } } }
+    let _ = m.song.set_zones(device, multisample.write_zones(zones, choices), samples)
+}
+
+priv fn Model.keep_drums(mut m: Model) {
+    let _ = m.song.restart()
+    let before = m.song.revision()
+    m.plan_drums()
+    m.put_drums()
+    let changed = m.song.revision() != before
+    m.song.commit()
+    m.tune_drums.trial = false
+    m.menu = .None
+    m.stale = true
+    let count = [0u8 for p in m.tune_drums.plans if p.by != 0.0].len()
+    m.notice = if changed { "${counted(count, "drum")} tuned to ${m.song_key_text()}. Undo takes it back." } else { "Nothing had to change." }
+}
+
+// The kick of the loop, as the clip sounds in the song.
+fn Model.kick_words(m: Model) -> (str, str) {
+    let hits = [hz for hz in m.tune_drums.hits if hz > 0.0]
+    if m.tune_drums.hits.is_empty() { return ("No kick was found in this clip.", "") }
+    hits.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let unclear = ("The kick has no clear pitch.", "It is short or noisy, or other sounds cover it.")
+    if hits.is_empty() { return unclear }
+    let hz = hits[hits.len() / 2]
+    // More than half of the kicks have to agree, or something else was heard.
+    if 2 * [0u8 for x in hits if (12.0 * std.f64.log2(x / hz)).abs() < 0.7].len() <= m.tune_drums.hits.len() { return unclear }
+    let .Some(c) = m.song.clip(m.tune_drums.clip) else { return ("", "") }
+    hz *= if c.stretch_mode == session.STRETCH_TAPE { c.speed(m.song.project().bpm) } else { std.f64.exp2(c.pitch / 12.0) }
+    let says = "The kick rings on ${ring_text(hz)}."
+    let .Some(key) = m.song.song_key() else { return (says, "") }
+    let fits = drum_goal(hz, true, key) is .Some((_, by)) && by.abs() < 0.3
+    (says, "That is ${if fits { "the first or the fifth" } else { "not the first or the fifth" }} of ${key_words(key)}. The loop stays as it is.")
+}
+
+// Drawing
+
+// Such as "A#1, 8 cents low, 58 Hz".
+priv fn ring_text(hz: f64) -> str {
+    let pitch = hz_pitch(hz)
+    let note = std.f64.round(pitch)
+    let cents = std.f64.round(100.0 * (pitch - note))
+    let off = if cents == 0.0 { "" } else { ", ${short_number(cents.abs(), 0)} cents ${if cents > 0.0 { "high" } else { "low" }}" }
+    "${pitch_text(note.to_i32())}$off, ${short_number(hz, 0)} Hz"
+}
+
+priv fn ask_drums(msg: TuneDrumsMsg) -> Msg { Msg.TuneDrums { msg } }
+
+/// Draws the panel.
+pub fn draw_tune_drums(mut v: ui.View<Msg>, m: Model) {
+    let s = m.tune_drums
+    let w = std.f64.min(RING_W, m.w - 24.0)
+    let listed = !s.running && s.problem.is_empty() && s.clip == 0
+    let h = if listed { 150.0 + RING_ROW * std.num.min(RING_PAGE, s.rows.len()).to_f64() } else { 134.0 }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(ask_drums(.Ignore))
+            v.decorative()
+            v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+                whole_line(mut v, "title", if s.clip == 0 { "Tune to the song" } else { "Pitch of the kick" }, 14.0, ui.FACE_SEMIBOLD, TEXT)
+                if listed { drum_result(mut v, m, w - 28.0) } else { drum_waiting(mut v, m) }
+            }
+        }
+    }
+}
+
+priv fn drum_waiting(mut v: ui.View<Msg>, m: Model) {
+    let s = m.tune_drums
+    if s.running {
+        whole_line(mut v, "state", if s.clip != 0 { "Listening to the clip…" } else { "Listening to drum ${std.num.min(s.heard + 1, s.rows.len())} of ${s.rows.len()}…" }, 11.0, 0, TEXT)
+    } else if !s.problem.is_empty() {
+        whole_line(mut v, "state", s.problem, 11.0, 0, RED)
+    } else {
+        let (says, more) = m.kick_words()
+        whole_line(mut v, "state", says, 12.0, 0, TEXT)
+        whole_line(mut v, "more", more, 11.0, 0, DIM_TEXT)
+    }
+    v.space()
+    v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        v.space()
+        button(mut v, "close", if s.running { "Stop" } else { "Close" }, .Plain, 74.0, 26.0, false, Msg.Escape)
+        if !s.running && !s.problem.is_empty() { button(mut v, "again", "Listen again", .On, 100.0, 26.0, false, ask_drums(.Again)) }
+    }
+}
+
+priv fn drum_result(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let s = m.tune_drums
+    let key = m.song_key_text()
+    whole_line(mut v, "about", if key.is_empty() { "The song has no key yet. Choose one, then open this again to tune the drums to it." }
+        else { "In $key. A kick goes to the first or the fifth, the others to the nearest note, at most three semitones." }, 11.0, 0, DIM_TEXT)
+    let end = std.num.min(s.first + RING_PAGE, s.rows.len())
+    v.col("rows", ui.Box { h: px(std.num.min(RING_PAGE, s.rows.len()).to_f64() * RING_ROW) }) { mut v =>
+        for i in s.first..end { v.row_ix(i, ui.Box { h: px(RING_ROW), gap: 6.0, align: .Center }) { mut v => drum_line(mut v, m, i, w) } }
+    }
+    v.row("listen", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        if s.trial {
+            button(mut v, "play", if m.clock.playing { "Stop playing" } else { "Play" }, .Plain, 92.0, 24.0, false, Msg.PlayStop)
+            group(mut v, "which") { mut v =>
+                for (label, after) in [("Before", false), ("After", true)] {
+                    button(mut v, label, label, if s.after == after { .On } else { .Plain }, 70.0, 24.0, false, ask_drums(.Hear { after }))
+                    v.describe(if s.after == after { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+            button(mut v, "alone", if s.bass == 0 { "Only the drums" } else { "Only drums and bass" }, if s.alone { .On } else { .Plain }, 140.0, 24.0, false, ask_drums(.Alone))
+            v.describe(if s.alone { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if m.song.track(s.bass) is .Some(t) { "Bass: ${t.name}" } else { "" })
+        }
+        v.space()
+        if s.first > 0 { button(mut v, "back", "Previous", .Plain, 74.0, 22.0, false, ask_drums(.Page { next: false })) }
+        if end < s.rows.len() { button(mut v, "more", "More drums", .Plain, 84.0, 22.0, false, ask_drums(.Page { next: true })) }
+    }
+    v.space()
+    v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        v.space()
+        if s.trial {
+            button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            button(mut v, "apply", "Apply", .On, 90.0, 26.0, false, ask_drums(.Apply))
+        } else {
+            button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+            button(mut v, "key", "Key of the song…", .On, 130.0, 26.0, false, Msg.SongKey { msg: .Open })
+        }
+    }
+}
+
+priv fn drum_line(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
+    let d = m.tune_drums.rows[i]
+    let small = ui.Font.sized(11.0, 0)
+    let named = std.f64.max(90.0, w - 478.0)
+    let wide = std.f64.min(200.0, (w - named - 78.0) / 2.0)
+    v.stack("name", ui.Box { w: px(named), h: px(16.0) }) { mut v => write(mut v, d.name, 0.0, 1.0, named, 14.0, TEXT, small) }
+    v.stack("rings", ui.Box { w: px(wide), h: px(16.0) }) { mut v =>
+        write(mut v, if d.hz is .Some(hz) { ring_text(hz) } else { "no clear pitch" }, 0.0, 1.0, wide, 14.0, if d.hz.is_some() { TEXT } else { DIM_TEXT }, small)
+    }
+    let plan = m.tune_drums.plans[i]
+    v.stack("goes", ui.Box { w: px(wide), h: px(16.0) }) { mut v => write(mut v, plan.says, 0.0, 1.0, wide, 14.0, if plan.by != 0.0 { TEXT } else { DIM_TEXT }, small) }
+    if !m.tune_drums.trial || d.hz.is_none() { return }
+    v.space()
+    value_button(mut v, "leave", "Leave ${d.name} as it is", "Leave", if d.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_drums(.Leave { row: i }))
+    v.describe(if d.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// For the host; see "Tuning drums" in docs/architecture.md.
+
+/// Writes what to listen to as JSON, `{ clip, keys, seconds }`; returns the bytes it needs, 0 for nothing.
+@export("app_drum_ring_request")
+pub fn app_drum_ring_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.ring_request(), mut out[0..len])
+}
+
+/// Writes the engine plan of one hit on this key if `out` is long enough; returns the words it needs, 0 if there is none.
+@export("app_drum_ring_input")
+pub fn app_drum_ring_input(handle: u64, key: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.ring_input(key, mut out[0..len]).to_u32()
+}
+
+/// Takes the sound of one drum, or of one kick of the clip, and finds its pitch.
+@export("app_drum_ring_heard")
+pub fn app_drum_ring_heard(handle: u64, place: u32, rate: f64, left: [f32], right: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.ring_heard(place.to_u64(), rate, left, right)
+}
+
+/// Ends the listening: without a text when all was heard, else with the reason.
+@export("app_drum_ring_done")
+pub fn app_drum_ring_done(handle: u64, problem: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if problem.len() > 1024 { return false }
+    let text = try { std.text.from_utf8_slice(problem)? } catch { std.Malformed => return false }
+    s.model.ring_done(text)
+}

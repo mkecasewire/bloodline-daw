@@ -71,13 +71,17 @@ pub fn Model.silent_tracks(m: Model) -> Vec<str> {
 /// Those names in one line that fits the export dialog.
 pub fn Model.silence_note(m: Model) -> str {
     let names = m.silent_tracks()
-    if names.is_empty() { return "" }
+    if names.is_empty() { "" } else { short_names("Silent until you record it: ", names) }
+}
+
+/// Names in one line that fits the export dialog, after what they are about. There must be one.
+fn short_names(about: str, names: [str]) -> str {
     let text = names[0].clone()
     let shown: u64 = 1
     while shown < names.len() && text.len() + names[shown].len() < 40 { text.push(", ${names[shown]}"); shown += 1 }
     if text.len() > 48 { text = "${text[0..text.floor_char_boundary(48)]}…" }
     if shown < names.len() { text.push(" and ${names.len() - shown} more") }
-    "Silent until you record it: $text"
+    "$about$text"
 }
 
 /// Why a track or a group cannot be turned into audio, empty if hardware synths are not the reason.
