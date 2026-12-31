@@ -219,6 +219,8 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair gaps in a recording.** Red marks stay in saved songs, rescued takes and launcher cells. [Repair gaps](recording.md) from the large waveform.
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
+- **Record two players at once.** Give each keyboard and game controller a track of its own. All of them record together, and one undo
+  takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **Sing word by word.** Karaoke files and `.lrc` files with a time for each word keep those times, and the words change colour as they are
   sung: in the large view, in videos and on the page to listen. Two singers come in with their names, and old Japanese files are
   readable. Read more in [Lyrics](lyrics.md).
