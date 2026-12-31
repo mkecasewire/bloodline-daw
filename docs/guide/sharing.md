@@ -42,7 +42,7 @@ Into a song without clips, the key and the tuning come along too, if yours has n
 
 Until you add the tracks, **Cancel** or **Esc** leaves the song as it was.
 
-The same window opens when you take tracks from another song of yours in **Songs…**, and when you bring back a track
+The same window opens when you take tracks with **Songs… › Take from this song…**, and when you bring back a track
 in **What changed**. A track that comes back joins the group it was in, if that group is still there under the same name and not frozen.
 
 ## If the parts do not fit

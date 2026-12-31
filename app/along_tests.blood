@@ -40,10 +40,10 @@ test "what a song has already stays unless the tick says otherwise" {
     let json = friend.export_tracks_along([friend.project().tracks[0].id], ALONG_ALL) ?? ""
     assert r.m.open_tracks("a", std.bytes.of_str(json), [])
     r.redraw()
-    assert along_line(r) == "Stays behind: parts, lyrics, and anything in the launcher, on Main or in To do of the other song."
+    assert along_line(r) == "Stays behind: parts, lyrics, and any launcher, Main or to-dos."
     r.press_button("Lyrics, instead of yours")
     r.press_button("Chords")
-    assert along_line(r) == "Stays behind: parts, chords, and anything in the launcher, on Main or in To do of the other song."
+    assert along_line(r) == "Stays behind: parts, chords, and any launcher, Main or to-dos."
     r.press_button("Add to song")
     assert r.m.add_tracks(std.bytes.of_str(r.m.swap.json), [])
     let p = r.m.song.project()

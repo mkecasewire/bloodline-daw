@@ -49,13 +49,12 @@ pub fn along_behind(file: session.Project, song: session.Session, a: session.Alo
     if file.key.is_some() && file.key != p.key && !(empty && p.key.is_none()) { out.push("key") }
     if file.tuning.is_some() && file.tuning != p.tuning && !(empty && p.tuning.is_none()) { out.push("tuning") }
     if left is .Some(more) { for x in more { out.push(x.clone()) } }
-    else { return "Stays behind: ${if out.is_empty() { "" } else { "${std.text.join(out, ", ")}, and " }}anything in the launcher, on Main or in To do of the other song." }
+    else { return "Stays behind: ${if out.is_empty() { "" } else { "${std.text.join(out, ", ")}, and " }}any launcher, Main or to-dos." }
     if out.is_empty() { "" } else { "Stays behind: ${std.text.join(out, ", ")}." }
 }
 
-/// Draws the ticks at a height of the panel.
+/// Draws the ticks below their heading at a height of the panel, which writes that before any button: text behind one gets lost.
 pub fn draw_along(mut v: ui.View<Msg>, file: session.Project, song: session.Project, a: session.Along, y: f64) {
-    write(mut v, "Bring along from the other song:", 16.0, y, 400.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
     placed(mut v, "along", 16.0, y + 18.0) { mut v =>
         v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
             for k in along_kinds(file) {
