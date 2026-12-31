@@ -1,4 +1,5 @@
-/// The chords of the song, on one line for all tracks. They change no sound: they tell the places that write notes what suits.
+/// The chords of the song, on one line for all tracks. They change no sound by themselves: they tell the places
+/// that write notes what suits, and the effect Follow the chords where notes go.
 namespace session
 
 /// Most chords in a project.

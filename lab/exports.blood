@@ -34,7 +34,8 @@ pub fn lab_part(part: u32, style: u32, mode: u32, tonic: u32, bars: u32, density
 }
 
 /// Starts any notes: start, length, pitch and velocity (0 to 1) for each, in quarter notes. The sound is a value for each
-/// synth parameter, or the numbered preset if `settings` is empty. Preset u32.MAX plays the drums. 0 if anything is out of range.
+/// synth parameter, or the numbered preset if `settings` is empty. There u32.MAX plays the drums of a pattern, and
+/// `synth.DRUMS` is the drum machine as it comes. 0 if anything is out of range.
 @export("lab_notes")
 pub fn lab_notes(notes: [f64], preset: u32, settings: [f64], beats: f64, bpm: f64, rate: f64) -> u64 {
     if notes.len() % 4 != 0 || notes.len() / 4 > MAX_NOTES { return 0 }
@@ -46,6 +47,7 @@ pub fn lab_notes(notes: [f64], preset: u32, settings: [f64], beats: f64, bpm: f6
     }
     let timing = Timing { rate, bpm, beats }
     if settings.is_empty() && preset == std.u32.MAX { return keep(drum_job(list, timing)) }
+    if settings.is_empty() && preset == synth.DRUMS { return keep(kit_job(list, timing)) }
     keep(if settings.is_empty() { synth_job(list, timing, preset_values(preset)) } else { synth_job(list, timing, settings) })
 }
 

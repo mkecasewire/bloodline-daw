@@ -41,7 +41,7 @@ pub struct PartOrder {
     trial: bool = false
 }
 
-priv const ORDER_W: f64 = 420.0
+priv const PART_ORDER_W: f64 = 420.0
 priv const ORDER_H: f64 = 424.0
 priv const BLOCKS: u64 = 10
 priv const BLOCK_H: f64 = 28.0
@@ -223,7 +223,7 @@ priv fn order_panel(mut v: ui.View<Msg>, m: Model) {
     let x = m.part_order
     if x.parts.is_empty() { return }
     let count = x.blocks.len()
-    panel(mut v, m, std.f64.floor((m.w - ORDER_W) / 2.0), std.f64.floor((m.h - ORDER_H) / 2.0), ORDER_W, ORDER_H) { mut v =>
+    panel(mut v, m, std.f64.floor((m.w - PART_ORDER_W) / 2.0), std.f64.floor((m.h - ORDER_H) / 2.0), PART_ORDER_W, ORDER_H) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(order(.Ignore))
