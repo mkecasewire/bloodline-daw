@@ -267,7 +267,7 @@ priv fn bass_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
         v.row("pages", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
             for (key, name, page, on) in [("settings", "Settings", 0u64, !steps), ("steps", "Steps", BASS_STEPS_PAGE.to_u64(), steps)] {
                 button(mut v, key, name, if on { .On } else { .Plain }, 94.0, 23.0, false, Msg.Instrument { msg: .Page { page } })
-                v.describe(if on { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, name)
+                teach_title(mut v, m, if page == 0 { .BassSettings } else { .BassSteps }, if on { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, name)
             }
         }
         button(mut v, "another", "Another pattern", .Plain, 192.0, 23.0, false, Msg.Bass { msg: .Another })

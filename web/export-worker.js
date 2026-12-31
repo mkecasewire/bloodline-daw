@@ -4,6 +4,7 @@ import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
 import { exportFiles, rateOf } from './wav.js'
+import { arrive } from './late.js'
 
 let active = null
 // What waits for a recording, in the order of the questions. Stems ask when their turn comes, because all of them may not fit in memory.
@@ -106,7 +107,7 @@ globalThis.onmessage = async ({ data }) => {
       return
     }
     // What a video of the song draws of it.
-    const video = settings.look && await import('./song-video.js')
+    const video = settings.look && await arrive(() => import('./song-video.js'))
     let look
     const { files, ...result } = await exportFiles({
       module,

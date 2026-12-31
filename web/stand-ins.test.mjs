@@ -7,6 +7,7 @@ import { A11Y, STRIDE } from './blood-ui/abi.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
 import { measureAudio, renderMix } from './wav.js'
+import { LIMITS, list, loudness, openPlayer, parts } from '../tools/sound_levels.mjs'
 
 const RATE = 48000
 const wasm = async (name) => new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)))
@@ -65,4 +66,19 @@ test('what stands in is as loud as a usual instrument, and the fader is as the p
     assert.equal(fader, 0.5, name)
     assert(Math.abs(lufs + 18) <= 2, `${name}: ${lufs.toFixed(1)} LUFS`)
   }
+})
+
+// These play recordings, and the drum machines have the level of the kits.
+const WITHOUT = [102, 103, 110, 114, 118]
+
+test('every kind of instrument that stands in has a level in `stand_in_params`', async () => {
+  const play = openPlayer()
+  const off = []
+  for (const sound of list().stand_ins) {
+    if (WITHOUT.includes(sound.kind)) continue
+    const lufs = loudness(await play(sound, parts('Keys').phrase, { most: 4 }))
+    console.log(sound.instrument, lufs.toFixed(1))
+    if (!(Math.abs(lufs - LIMITS.level) <= LIMITS.around)) off.push(`${sound.instrument}: ${lufs.toFixed(1)} LUFS`)
+  }
+  assert.deepEqual(off, [])
 })

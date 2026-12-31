@@ -1,5 +1,6 @@
 // "Open as the tracks of one song…": listens to several recordings together for their beats and their key, and joins two mono
 // files that are the left and right side of one track.
+import { workerFault } from './late.js'
 
 // More of a song tells nothing new.
 const MOST_S = 600
@@ -50,7 +51,7 @@ export function beatsOfParts(signal) {
     const stop = () => resolve([])
     if (signal.aborted) return stop()
     signal.addEventListener('abort', stop, { once: true })
-    worker.onerror = (event) => reject(Error(event.message || 'The search for beats failed'))
+    worker.onerror = (event) => reject(Error(workerFault(event)))
     worker.onmessage = ({ data }) => {
       signal.removeEventListener('abort', stop)
       if (data.error) reject(Error(data.error))
