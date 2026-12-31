@@ -288,6 +288,16 @@ test('a sound of an open file is played at the rate of the output, and one that 
   assert.deepEqual([at.sounds.onPreview(5, false), at.sounds.onPreview(id, false), at.messages, at.sounds.playing()], [false, true, ['ended'], 0])
 })
 
+test('a plan without recordings is heard while no file is open', async () => {
+  fakeDisk()
+  const at = page()
+  at.plan = new Float64Array(200)
+  await at.sounds.hear()
+  assert.deepEqual([at.made.length, at.made[0]?.samples, at.played.at(-1)], [1, [], 'play'])
+  at.sounds.hush()
+  assert.equal(at.sounds.playing(), 0)
+})
+
 test('library details survive a stale window and a file round trip with the original recording', async () => {
   fakeDisk()
   const first = await withBell()

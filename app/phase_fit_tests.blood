@@ -65,6 +65,7 @@ test "fitting changes nothing when it is stopped, the effect sits on the later t
     assert !r.m.fitting.on
     fit_to_b(mut r)
     for x in late { assert r.m.measured_effect(id, x) }
+    r.redraw()
     assert !r.m.fitting.on && r.m.notice.contains("later one") && r.m.song.device(id) is .Some(x) && x.params == plain
     // The other track says something else in every report.
     fit_to_b(mut r)
