@@ -1,0 +1,562 @@
+/// Six more sets of loops, each with a calmer version of its drums and bass, and the single sounds that their styles need.
+namespace sounds
+
+/// Repeats one bar's figure over each bar's root, as (step, length in steps, semitones above the root, velocity).
+fn Bus.riff(mut b: Bus, g: Grid, voice: Voice, roots: [f32; 4], figure: [(f64, f64, f32, f32)]) {
+    for bar in 0..4u64 {
+        for h in 0..figure.len() {
+            let (step, len, up, vel) = figure[h]
+            b.note(g.at(bar.to_f64() * 16.0 + step), g.frames(len), voice, roots[bar] + up, vel, 0.0, 100)
+        }
+    }
+}
+
+/// How a note is sung.
+@derive(Copy)
+struct Sung {
+    from: audio.Vowel = audio.Vowel.A
+    to: audio.Vowel = audio.Vowel.A
+    attack_ms: f32 = 8.0
+    release_ms: f32 = 90.0
+    breath: f32 = 0.15
+    bright: f32 = 0.5
+    vibrato: f32 = 0.0
+    // Semitones the voice moves by, over so many milliseconds.
+    glide: f32 = 0.0
+    glide_ms: f32 = 0.0
+}
+
+/// Sings one note at `at`, held for `held` frames.
+fn Bus.sing(mut b: Bus, at: u64, held: u64, s: Sung, written: f32, vel: f32, pan: f32, seed: u64) {
+    let v = audio.VocalVoice.new()
+    v.trigger(
+        audio.midi_to_hz(written + b.shift), held, vel, pan, s.from, s.to, 1.0, s.attack_ms, s.release_ms, s.breath, s.bright,
+        s.vibrato, 5.2, 6.0, s.glide, s.glide_ms, 0.0, seed,
+    )
+    for i in 0..held + 96_000 {
+        let (l, r) = v.step()
+        // It is exactly silent once the note has died away.
+        if i > held && l == 0.0 && r == 0.0 { break }
+        b.add(at + i, l, r)
+    }
+}
+
+/// Sung notes as (step, length in steps, MIDI note, velocity), from side to side.
+fn Bus.voices(mut b: Bus, g: Grid, s: Sung, notes: [(f64, f64, f32, f32)]) {
+    for i in 0..notes.len() {
+        let (step, len, midi, vel) = notes[i]
+        b.sing(g.at(step), g.frames(len), s, midi, vel, if i % 2 == 0 { -0.35 } else { 0.35 }, 700 + i)
+    }
+}
+
+/// Lets the level rise and fall `times` times over the loop, like waves.
+fn Bus.tide(mut b: Bus, times: u32, depth: f32) {
+    for i in 0..b.frames {
+        let x = i.to_f64() * times.to_f64() / b.frames.to_f64()
+        let g = 1.0 - depth * (0.5 + 0.5 * std.f64.cos(2.0 * std.f64.PI * x)).to_f32()
+        b.data[i * 2] *= g
+        b.data[i * 2 + 1] *= g
+    }
+}
+
+priv fn more_swing(set: Set) -> f64 {
+    match set {
+        .Foundry => 0.50
+        .Stairwell => 0.59
+        .Lagoon => 0.52
+        .Skyline => 0.50
+        .Glacier => 0.50
+        _ => 0.53
+    }
+}
+
+priv fn more_drums(set: Set, calm: bool, mut b: Bus, g: Grid) {
+    match (set, calm) {
+        // Techno: four on the floor, and metal that comes round every three sixteenths.
+        (.Foundry, false) => {
+            b.lane(g, .KickHard, "9...9...9...9...", gain: 1.0)
+            b.lane(g, .ClapTight, "....7.......7...|....7.......7..3", gain: 0.42, pan: 0.05)
+            b.lane(g, .HatOpen, "..8...8...8...8.", gain: 0.7, pan: 0.12, cut: 1.2)
+            b.lane(g, .HatTight, "4353435343534353", gain: 0.6, pan: -0.2)
+            b.lane(g, .Anvil, "...6..4..6..4..6|..4..6..4..6.45.", gain: 0.35, pan: 0.4)
+            b.lane(g, .Rim, ".......5........|.......5..5.....", gain: 0.4, pan: -0.45)
+            b.drive(0.4, 0.3)
+        }
+        (.Foundry, true) => {
+            b.lane(g, .KickRound, "9...8...9...8...", gain: 1.0)
+            b.lane(g, .HatPedal, "..7...7...7...7.", gain: 0.9, pan: 0.15)
+            b.lane(g, .Shaker, "4.5.4.5.4.5.4.5.", gain: 0.7, pan: -0.3)
+            b.lane(g, .Rim, "...5..4.........|...5..4......4..", gain: 0.6, pan: -0.4)
+            b.lane(g, .Anvil, "................|..........4.....", gain: 0.4, pan: 0.45)
+        }
+        // Garage: the kick leaves out the third beat, and everything between swings.
+        (.Stairwell, false) => {
+            b.lane(g, .KickTight, "9.........8.....|9..5......8..4..", gain: 1.0)
+            b.lane(g, .SnareCrisp, "....9.......9...", gain: 0.6)
+            b.lane(g, .ClapRoom, "....7.......8...", gain: 0.45, pan: 0.1)
+            b.lane(g, .HatTight, "6.36.636.636.63.|6.36.636.63.6636", gain: 0.5, pan: 0.18)
+            b.lane(g, .HatOpen, "..6.......6.....|..6...........6.", gain: 0.42, pan: -0.2, cut: 1.3)
+            b.lane(g, .Rim, ".......4.3.....4|.......4.3..4...", gain: 0.42, pan: -0.35)
+            b.lane(g, .Woodblock, "...........5....|.....4.....5....", gain: 0.3, pan: 0.45)
+            b.drive(0.25, 0.3)
+        }
+        (.Stairwell, true) => {
+            b.lane(g, .KickRound, "9.........7.....", gain: 1.0)
+            b.lane(g, .Rim, "....8.......8...|....8.......8..3", gain: 0.7)
+            b.lane(g, .HatPedal, "..6...6...6...6.", gain: 0.85, pan: 0.2)
+            b.lane(g, .Shekere, "...4...4...4...4", gain: 0.7, pan: -0.35)
+            b.lane(g, .Woodblock, "................|.......4........", gain: 0.3, pan: 0.4)
+        }
+        // Afro and dancehall: the snare answers the kick on three, six and eight of every half bar.
+        (.Lagoon, false) => {
+            b.lane(g, .KickRound, "9...7...9...7...", gain: 1.0)
+            b.lane(g, .SnareCrack, "...8..7....8..7.|...8..7....8..75", gain: 0.6, cut: 1.5)
+            b.lane(g, .Shekere, "6353635363536353", gain: 0.6, pan: -0.4)
+            b.lane(g, .BellBlock, "5..5..5...5.5...", gain: 0.3, pan: 0.45)
+            b.lane(g, .Djembe, "..........4.5...|....4.4...4.5.57", gain: 0.6, pan: 0.25)
+            b.lane(g, .TalkingDrum, "........6.......|..............6.", gain: 0.5, pan: -0.2)
+            b.drive(0.25, 0.4)
+        }
+        (.Lagoon, true) => {
+            b.lane(g, .KickRound, "9.......8.......|9.......8.....4.", gain: 1.0)
+            b.lane(g, .Rim, "...7..6....7..6.", gain: 0.75, pan: -0.15)
+            b.lane(g, .Shaker, "6.4.6.4.6.4.6.4.", gain: 0.8, pan: 0.4)
+            b.lane(g, .Djembe, "................|..........4.3...", gain: 0.5, pan: 0.25)
+        }
+        // Synthwave: a straight driving beat with electronic toms that fall into the next bar.
+        (.Skyline, false) => {
+            b.lane(g, .KickPunch, "9.....7.9.......|9.....7.9...7...", gain: 0.95)
+            b.lane(g, .SnareGated, "....9.......9...", gain: 0.8)
+            b.lane(g, .HatClosed, "8.5.8.5.8.5.8.5.|8.5.8.5.8.5.8.55", gain: 0.42, pan: 0.2)
+            b.lane(g, .HatTight, ".4.4.4.4.4.4.4.4", gain: 0.36, pan: -0.25)
+            b.lane(g, .TomDrop, "................|..........7..86.", gain: 0.6, pan: -0.3)
+            b.lane(g, .Tambourine, "................|....6...........", gain: 0.3, pan: 0.4)
+        }
+        (.Skyline, true) => {
+            b.lane(g, .KickPunch, "9.........7.....", gain: 0.95)
+            b.lane(g, .SnareGated, "........8.......", gain: 0.75)
+            b.lane(g, .HatClosed, "6...4...6...4...|6...4...6...4.3.", gain: 0.45, pan: 0.2)
+            b.lane(g, .TomDrop, "................|..............6.", gain: 0.45, pan: -0.3)
+        }
+        // Ambient and cinematic: great drums in a hall, four bars long.
+        (.Glacier, false) => {
+            b.lane(g, .GreatDrum, "9...............|......6.7.......|9...............|....5.6...6.7.8.", gain: 1.0)
+            b.lane(g, .TomLow, "..........6.5...|................|......5...6.5...|........5.5.6.67", gain: 0.8, pan: -0.35)
+            b.lane(g, .TomMid, "................|...........5....|................|.............5.6", gain: 0.8, pan: 0.4)
+            b.lane(g, .SnareBrush, "....5.......5...", gain: 0.9, pan: 0.2)
+            b.lane(g, .Anvil, "................|............4...", gain: 0.3, pan: 0.5)
+            b.reverb(2.2, 0.5, 0.35)
+        }
+        (.Glacier, true) => {
+            // Two soft beats of a heart in every bar.
+            b.lane(g, .KickRound, "7..5............", gain: 1.0)
+            b.lane(g, .SnareBrush, "........5.......|........5.....4.", gain: 1.0, pan: 0.25)
+            b.lane(g, .Shekere, "....4.......4...", gain: 0.8, pan: -0.4)
+            b.lane(g, .Triangle, "................|..........5.....|................|................", gain: 0.5, pan: 0.5)
+            b.reverb(2.2, 0.5, 0.3)
+        }
+        // Funk and disco: open hats between the beats and ghosts beside the snare.
+        (_, false) => {
+            b.lane(g, .KickPunch, "9...8...9...8...|9...8...9...8.4.", gain: 1.0)
+            b.lane(g, .SnareFat, "....9.......9...|....9..2.2..9..3", gain: 0.75)
+            b.lane(g, .HatOpen, "..8...8...8...8.", gain: 0.5, pan: 0.2, cut: 1.5)
+            b.lane(g, .HatClosed, "64.464.464.464.4", gain: 0.42, pan: 0.2)
+            b.lane(g, .Tambourine, "3.5.3.5.3.5.3.5.", gain: 0.24, pan: -0.35)
+            b.lane(g, .CongaHigh, "......5..5......|......5..5...56.", gain: 0.42, pan: -0.45)
+            b.lane(g, .CongaLow, "...........6....", gain: 0.42, pan: -0.25)
+            b.drive(0.25, 0.4)
+        }
+        (_, true) => {
+            b.lane(g, .KickTight, "9.....6...7.....|9.....6...7....4", gain: 1.0)
+            b.lane(g, .SnareDust, "....8.......8...|....8..2....8..2", gain: 0.7)
+            b.lane(g, .HatClosed, "6.4.6.4.6.4.6.4.", gain: 0.42, pan: 0.2)
+            b.lane(g, .Shaker, "..3...3...3...3.", gain: 0.3, pan: -0.35)
+            b.lane(g, .CongaLow, "................|.........5.4....", gain: 0.4, pan: -0.3)
+        }
+    }
+}
+
+// The note under each bar's chord.
+priv const FOUNDRY_ROOTS: [f32; 4] = [30.0, 30.0, 38.0, 37.0]
+priv const STAIRWELL_ROOTS: [f32; 4] = [34.0, 39.0, 30.0, 29.0]
+priv const LAGOON_ROOTS: [f32; 4] = [33.0, 29.0, 38.0, 28.0]
+priv const SKYLINE_ROOTS: [f32; 4] = [37.0, 30.0, 33.0, 35.0]
+priv const GLACIER_ROOTS: [f32; 4] = [38.0, 31.0, 35.0, 33.0]
+priv const MIRROR_ROOTS: [f32; 4] = [35.0, 28.0, 33.0, 30.0]
+
+priv const RUMBLE: Saw = Saw { detune: 0.0, sub: 0.6, cut: 130.0, open: 1.6, open_ms: 120.0, res: 0.1, drive: 1.6, attack_ms: 6.0, release_ms: 110.0 }
+priv const NEON: Saw = Saw { detune: 0.0, sub: 0.2, cut: 380.0, open: 2.2, open_ms: 160.0, res: 0.25, drive: 1.7, release_ms: 60.0 }
+priv const ORGAN_BASS: Fm = Fm { algo: .Additive4, bright: 0.3, tight: 0.15, warm: 0.5, decay: 3.0, release_ms: 45.0 }
+
+priv fn more_bass(set: Set, calm: bool, mut b: Bus, g: Grid) {
+    match (set, calm) {
+        // F#m, F#m, D, C#m. An acid line that opens before the second and the last beat.
+        (.Foundry, false) => {
+            b.line(g, .Saw(SQUELCH), [
+                (0.0, 0.8, 30.0, 0.6), (2.0, 0.8, 42.0, 0.8), (3.0, 0.8, 30.0, 0.6), (5.0, 0.8, 33.0, 0.7), (6.0, 1.7, 30.0, 0.9),
+                (9.0, 0.8, 33.0, 0.6), (10.0, 0.8, 30.0, 0.8), (11.0, 0.8, 42.0, 0.6), (13.0, 0.8, 40.0, 0.7), (14.0, 1.7, 30.0, 0.9),
+                (16.0, 0.8, 30.0, 0.6), (18.0, 0.8, 42.0, 0.8), (19.0, 0.8, 30.0, 0.6), (21.0, 0.8, 33.0, 0.7), (22.0, 1.7, 30.0, 0.9),
+                (25.0, 0.8, 33.0, 0.6), (26.0, 0.8, 37.0, 0.8), (27.0, 0.8, 30.0, 0.6), (29.0, 0.8, 32.0, 0.7), (30.0, 1.7, 30.0, 0.9),
+                (32.0, 0.8, 38.0, 0.6), (34.0, 0.8, 26.0, 0.8), (35.0, 0.8, 38.0, 0.6), (37.0, 0.8, 33.0, 0.7), (38.0, 1.7, 38.0, 0.9),
+                (41.0, 0.8, 33.0, 0.6), (42.0, 0.8, 42.0, 0.8), (43.0, 0.8, 38.0, 0.6), (45.0, 0.8, 33.0, 0.7), (46.0, 1.7, 38.0, 0.9),
+                (48.0, 0.8, 37.0, 0.6), (50.0, 0.8, 25.0, 0.8), (51.0, 0.8, 37.0, 0.6), (53.0, 0.8, 32.0, 0.7), (54.0, 1.7, 37.0, 0.9),
+                (57.0, 0.8, 32.0, 0.6), (58.0, 0.8, 40.0, 0.8), (59.0, 0.8, 37.0, 0.6), (61.0, 0.8, 40.0, 0.7), (62.0, 1.7, 32.0, 0.9),
+            ])
+        }
+        // A low rumble in the gaps between the kicks.
+        (.Foundry, true) => b.riff(g, .Saw(RUMBLE), FOUNDRY_ROOTS, [
+            (2.0, 1.5, 0.0, 0.9), (6.0, 1.5, 0.0, 0.9), (10.0, 1.5, 0.0, 0.9), (13.0, 0.8, 0.0, 0.5), (14.0, 1.5, 0.0, 0.9),
+        ])
+        // Bbm, Ebm, Gb, Fm.
+        (.Stairwell, false) => {
+            b.line(g, .Fm(ORGAN_BASS), [
+                (0.0, 1.6, 34.0, 0.9), (3.0, 0.9, 46.0, 0.7), (7.0, 1.4, 34.0, 0.8), (9.0, 0.7, 41.0, 0.6), (11.0, 1.0, 44.0, 0.7), (14.0, 1.6, 41.0, 0.8),
+                (16.0, 1.6, 39.0, 0.9), (19.0, 0.9, 51.0, 0.7), (23.0, 1.4, 39.0, 0.8), (25.0, 0.7, 46.0, 0.6), (27.0, 1.0, 49.0, 0.7), (30.0, 1.6, 41.0, 0.8),
+                (32.0, 1.6, 42.0, 0.9), (35.0, 0.9, 42.0, 0.7), (39.0, 1.4, 30.0, 0.8), (41.0, 0.7, 37.0, 0.6), (43.0, 1.0, 41.0, 0.7), (46.0, 1.6, 42.0, 0.8),
+                (48.0, 1.6, 41.0, 0.9), (51.0, 0.9, 41.0, 0.7), (55.0, 1.4, 29.0, 0.8), (57.0, 0.7, 36.0, 0.6), (59.0, 1.0, 39.0, 0.7), (62.0, 1.6, 32.0, 0.8),
+            ])
+            b.riff(g, .Sub(0.2, 0.0, 0.0), STAIRWELL_ROOTS, [(0.0, 1.8, 0.0, 0.7), (7.0, 1.6, 0.0, 0.6)])
+        }
+        (.Stairwell, true) => b.riff(g, .Sub(0.25, 0.1, 0.0), STAIRWELL_ROOTS, [(0.0, 6.5, 0.0, 0.9), (10.0, 3.6, 0.0, 0.8), (14.0, 1.5, 7.0, 0.5)])
+        // Am, F, Dm, Em, on a log drum.
+        (.Lagoon, false) => {
+            b.riff(g, .Sub(0.7, 0.55, 0.0), LAGOON_ROOTS, [
+                (0.0, 1.6, 0.0, 0.8), (3.0, 1.4, 0.0, 0.9), (6.0, 1.2, 7.0, 0.7), (7.0, 1.0, 0.0, 0.5), (10.0, 1.2, 12.0, 0.8), (11.0, 1.4, 7.0, 0.7),
+            ])
+            b.line(g, .Sub(0.7, 0.4, 5.0), [(14.0, 1.7, 36.0, 0.8), (30.0, 1.7, 33.0, 0.8), (46.0, 1.7, 33.0, 0.8), (62.0, 1.7, 31.0, 0.8)])
+            b.drive(0.4, 0.4)
+        }
+        (.Lagoon, true) => b.riff(g, .Sub(0.35, 0.08, 0.0), LAGOON_ROOTS, [(0.0, 5.4, 0.0, 0.9), (6.0, 1.6, 7.0, 0.6), (8.0, 5.4, 0.0, 0.8)])
+        // C#m, F#m, A, B, at a gallop.
+        (.Skyline, false) => b.riff(g, .Saw(NEON), SKYLINE_ROOTS, [
+            (0.0, 1.5, 0.0, 0.9), (2.0, 0.8, 0.0, 0.6), (3.0, 0.8, 0.0, 0.7), (4.0, 1.5, 0.0, 0.9), (6.0, 0.8, 12.0, 0.7), (7.0, 0.8, 0.0, 0.6),
+            (8.0, 1.5, 0.0, 0.9), (10.0, 0.8, 0.0, 0.6), (11.0, 0.8, 0.0, 0.7), (12.0, 1.5, 0.0, 0.9), (14.0, 0.8, 12.0, 0.7), (15.0, 0.8, 7.0, 0.7),
+        ])
+        (.Skyline, true) => b.riff(g, .Saw(Saw { detune: 6.0, width: 0.3, sub: 0.3, cut: 260.0, open: 1.6, open_ms: 900.0, res: 0.2, attack_ms: 12.0, release_ms: 160.0 }), SKYLINE_ROOTS, [
+            (0.0, 7.4, 0.0, 0.9), (8.0, 5.4, 0.0, 0.8), (14.0, 1.6, 7.0, 0.6),
+        ])
+        // D, G, Bm, A, bowed.
+        (.Glacier, false) => {
+            let bow = Saw { detune: 10.0, width: 0.5, sub: 0.5, cut: 240.0, open: 1.2, open_ms: 2600.0, res: 0.1, attack_ms: 420.0, release_ms: 900.0 }
+            b.riff(g, .Saw(bow), GLACIER_ROOTS, [(0.0, 14.5, 0.0, 0.9), (8.0, 6.5, 7.0, 0.45)])
+        }
+        (.Glacier, true) => {
+            let deep = Saw { detune: 0.0, sub: 1.0, cut: 90.0, open: 0.4, open_ms: 1500.0, res: 0.0, attack_ms: 600.0, release_ms: 900.0 }
+            b.riff(g, .Saw(deep), GLACIER_ROOTS, [(0.0, 14.0, 0.0, 0.8)])
+        }
+        // Bm, Em, A, F#7: octaves that walk to the next chord.
+        (_, false) => {
+            b.line(g, .Pluck(0.35, 0.18, 0.32), [
+                (0.0, 1.6, 35.0, 0.9), (2.0, 1.2, 47.0, 0.7), (4.0, 1.6, 35.0, 0.8), (6.0, 1.2, 47.0, 0.7), (7.0, 0.8, 42.0, 0.5), (8.0, 1.6, 35.0, 0.9), (10.0, 1.2, 47.0, 0.7), (12.0, 1.6, 38.0, 0.8), (14.0, 1.6, 37.0, 0.8),
+                (16.0, 1.6, 40.0, 0.9), (18.0, 1.2, 52.0, 0.7), (20.0, 1.6, 40.0, 0.8), (22.0, 1.2, 52.0, 0.7), (23.0, 0.8, 47.0, 0.5), (24.0, 1.6, 40.0, 0.9), (26.0, 1.2, 52.0, 0.7), (28.0, 1.6, 43.0, 0.8), (30.0, 1.6, 35.0, 0.8),
+                (32.0, 1.6, 33.0, 0.9), (34.0, 1.2, 45.0, 0.7), (36.0, 1.6, 33.0, 0.8), (38.0, 1.2, 45.0, 0.7), (39.0, 0.8, 40.0, 0.5), (40.0, 1.6, 33.0, 0.9), (42.0, 1.2, 45.0, 0.7), (44.0, 1.6, 37.0, 0.8), (46.0, 1.6, 31.0, 0.8),
+                (48.0, 1.6, 30.0, 0.9), (50.0, 1.2, 42.0, 0.7), (52.0, 1.6, 30.0, 0.8), (54.0, 1.2, 42.0, 0.7), (55.0, 0.8, 37.0, 0.5), (56.0, 1.6, 30.0, 0.9), (58.0, 1.2, 42.0, 0.7), (60.0, 1.6, 40.0, 0.8), (62.0, 1.6, 34.0, 0.8),
+            ])
+            b.filter(.LowPass, 2400.0)
+        }
+        (_, true) => {
+            b.line(g, UPRIGHT, [
+                (0.0, 3.0, 35.0, 0.9), (6.0, 0.8, 35.0, 0.5), (7.0, 2.0, 47.0, 0.7), (10.0, 3.0, 42.0, 0.7), (14.0, 1.6, 38.0, 0.6),
+                (16.0, 3.0, 40.0, 0.9), (22.0, 0.8, 40.0, 0.5), (23.0, 2.0, 52.0, 0.7), (26.0, 3.0, 47.0, 0.7), (30.0, 1.6, 43.0, 0.6),
+                (32.0, 3.0, 33.0, 0.9), (38.0, 0.8, 33.0, 0.5), (39.0, 2.0, 45.0, 0.7), (42.0, 3.0, 40.0, 0.7), (46.0, 1.6, 37.0, 0.6),
+                (48.0, 3.0, 30.0, 0.9), (54.0, 0.8, 30.0, 0.5), (55.0, 2.0, 42.0, 0.7), (58.0, 3.0, 37.0, 0.7), (62.0, 1.6, 34.0, 0.6),
+            ])
+            b.filter(.LowPass, 1300.0)
+        }
+    }
+}
+
+priv const FOUNDRY_CHORDS: [[f32; 4]; 4] = [[57.0, 61.0, 64.0, 68.0], [57.0, 61.0, 64.0, 68.0], [57.0, 61.0, 64.0, 66.0], [56.0, 59.0, 61.0, 64.0]]
+priv const STAIRWELL_CHORDS: [[f32; 4]; 4] = [[56.0, 61.0, 65.0, 72.0], [54.0, 61.0, 65.0, 70.0], [53.0, 58.0, 61.0, 68.0], [56.0, 60.0, 63.0, 67.0]]
+priv const LAGOON_CHORDS: [[f32; 4]; 4] = [[55.0, 60.0, 64.0, 69.0], [57.0, 60.0, 64.0, 65.0], [57.0, 60.0, 62.0, 65.0], [55.0, 59.0, 62.0, 64.0]]
+priv const SKYLINE_CHORDS: [[f32; 4]; 4] = [[56.0, 59.0, 61.0, 64.0], [57.0, 61.0, 64.0, 66.0], [56.0, 61.0, 64.0, 69.0], [54.0, 59.0, 63.0, 66.0]]
+priv const GLACIER_CHORDS: [[f32; 4]; 4] = [[57.0, 62.0, 64.0, 66.0], [57.0, 59.0, 62.0, 66.0], [54.0, 59.0, 62.0, 69.0], [57.0, 59.0, 62.0, 64.0]]
+priv const MIRROR_CHORDS: [[f32; 4]; 4] = [[57.0, 61.0, 62.0, 66.0], [55.0, 59.0, 62.0, 66.0], [55.0, 59.0, 61.0, 66.0], [52.0, 58.0, 61.0, 66.0]]
+
+priv fn more_chords(set: Set, mut b: Bus, g: Grid) {
+    match set {
+        .Foundry => {
+            let dub = Saw { detune: 11.0, cut: 420.0, open: 2.3, open_ms: 140.0, res: 0.35, drive: 1.6, attack_ms: 2.0, release_ms: 180.0 }
+            b.comp(g, .Saw(dub), FOUNDRY_CHORDS, [(3.0, 1.0, 0.9), (10.0, 1.0, 0.55)], 0)
+            b.echo(g.frames(3.0), 0.5)
+            b.filter(.HighPass, 180.0)
+            b.reverb(1.8, 0.5, 0.25)
+        }
+        .Stairwell => {
+            let organ = Fm { algo: .Additive4, bright: 0.4, tight: 0.35, warm: 0.3, release_ms: 50.0 }
+            b.comp(g, .Fm(organ), STAIRWELL_CHORDS, [(2.0, 1.1, 0.8), (5.0, 0.7, 0.55), (7.0, 1.1, 0.85), (10.0, 0.7, 0.6), (13.0, 1.3, 0.75)], 0)
+            // Cut-up voices answer in every second bar.
+            b.voices(g, Sung { from: .O, to: .A, breath: 0.2, release_ms: 60.0 }, [
+                (24.0, 0.8, 70.0, 0.22), (26.0, 0.8, 73.0, 0.22), (27.0, 1.6, 70.0, 0.25), (56.0, 0.8, 72.0, 0.22), (59.0, 0.8, 68.0, 0.22), (61.0, 1.8, 65.0, 0.25),
+            ])
+            b.echo(g.frames(3.0), 0.22)
+            b.reverb(1.0, 0.4, 0.18)
+        }
+        .Lagoon => {
+            // The organ plays between the beats, the guitar in threes across them.
+            let organ = Fm { algo: .Additive4, bright: 0.2, tight: 0.5, warm: 0.4, release_ms: 40.0 }
+            b.comp(g, .Fm(organ), LAGOON_CHORDS, [(2.0, 0.9, 0.5), (6.0, 0.9, 0.6), (10.0, 0.9, 0.5), (14.0, 0.9, 0.6)], 0)
+            b.arp(g, .Pluck(0.35, 0.2, 0.5), LAGOON_CHORDS, [(0.0, 3, 0.8), (3.0, 2, 0.6), (6.0, 1, 0.65), (8.0, 3, 0.75), (11.0, 1, 0.55), (14.0, 2, 0.6)], 2.4, 0.0)
+            b.reverb(0.9, 0.4, 0.2)
+        }
+        .Skyline => {
+            let brass = Saw { detune: 13.0, width: 0.8, cut: 520.0, open: 2.4, open_ms: 700.0, res: 0.15, drive: 1.4, attack_ms: 14.0, release_ms: 260.0 }
+            b.comp(g, .Saw(brass), SKYLINE_CHORDS, [(0.0, 2.4, 0.9), (3.0, 2.4, 0.7), (6.0, 7.0, 0.8)], 0)
+            b.reverb(1.6, 0.35, 0.25)
+        }
+        .Glacier => {
+            let bows = Saw { detune: 15.0, width: 0.95, cut: 800.0, open: 0.9, open_ms: 3000.0, res: 0.05, attack_ms: 700.0, release_ms: 800.0 }
+            // Three notes are bowed, and a soft piano-like voice climbs through all four.
+            b.arp(g, .Saw(bows), GLACIER_CHORDS, [(0.0, 0, 0.45), (0.0, 1, 0.45), (0.0, 3, 0.45)], 13.0, 0.0)
+            b.arp(g, .Fm(Fm { bright: 0.1, tight: 0.0, warm: 0.4, decay: 4.0, release_ms: 300.0 }), GLACIER_CHORDS, [(0.0, 0, 0.5), (4.0, 2, 0.35), (8.0, 1, 0.4), (12.0, 3, 0.3)], 5.0, 12.0)
+            b.reverb(2.4, 0.45, 0.45)
+        }
+        _ => {
+            b.comp(g, .Fm(Fm { bright: 0.2, tight: 0.1, warm: 0.5, decay: 2.5, release_ms: 70.0 }), MIRROR_CHORDS, [(0.0, 2.6, 0.7), (7.0, 1.2, 0.55), (9.0, 2.0, 0.5)], 90)
+            // The guitar's sixteenths, damped by the left hand.
+            let scratch = Bus.new(b.frames, true)
+            scratch.shift = b.shift
+            scratch.comp(g, .Pluck(0.75, 0.16, 0.6), MIRROR_CHORDS, [
+                (2.0, 0.7, 0.8), (3.0, 0.4, 0.5), (5.0, 0.4, 0.5), (6.0, 0.9, 0.9), (10.0, 0.7, 0.8), (11.0, 0.4, 0.5), (13.0, 0.4, 0.6), (14.0, 0.9, 0.9), (15.0, 0.4, 0.5),
+            ], 110)
+            scratch.filter(.HighPass, 420.0)
+            scratch.filter(.LowPass, 4200.0)
+            b.mix(scratch, 0, 0.9, 0.3, scratch.frames)
+            b.reverb(0.8, 0.4, 0.14)
+        }
+    }
+}
+
+priv fn more_texture(set: Set, mut b: Bus, g: Grid) {
+    match set {
+        .Foundry => {
+            b.air(8, 900.0, 0.9, 1.1, 0.4, 71)
+            b.line(g, .Saw(Saw { detune: 20.0, width: 1.0, cut: 380.0, open: 1.4, open_ms: 4000.0, res: 0.35, attack_ms: 500.0, release_ms: 900.0 }), [
+                (0.0, 61.0, 42.0, 0.4), (0.0, 61.0, 49.0, 0.3),
+            ])
+            b.pump(g.step * 4.0, 0.8)
+            b.lane(g, .Anvil, "................|......4.........|................|..........4..3..", gain: 0.16, pan: -0.4)
+            b.echo(g.frames(3.0), 0.45)
+            b.reverb(2.4, 0.5, 0.35)
+        }
+        .Stairwell => {
+            b.voices(g, Sung { from: .U, to: .O, attack_ms: 260.0, release_ms: 500.0, breath: 0.35, bright: 0.3, vibrato: 9.0 }, [
+                (0.0, 14.0, 61.0, 0.5), (0.0, 14.0, 65.0, 0.45), (16.0, 14.0, 61.0, 0.5), (16.0, 14.0, 66.0, 0.45),
+                (32.0, 14.0, 58.0, 0.5), (32.0, 14.0, 65.0, 0.45), (48.0, 14.0, 60.0, 0.5), (48.0, 14.0, 63.0, 0.45),
+            ])
+            b.air(8, 2200.0, 0.5, 0.6, 0.12, 81)
+            b.crackle((b.frames.to_f64() / RATE * 8.0).to_u64(), 0.3, 82)
+            b.filter(.LowPass, 5200.0)
+            b.reverb(2.0, 0.4, 0.4)
+        }
+        .Lagoon => {
+            // Waves on a beach, one every two bars, with a thumb piano far away.
+            b.air(12, 1300.0, 0.4, 0.5, 0.5, 91)
+            b.tide(2, 0.75)
+            b.line(g, .Mallet(700.0), [
+                (3.0, 2.0, 76.0, 0.4), (6.0, 2.0, 79.0, 0.35), (12.0, 2.0, 69.0, 0.35), (19.0, 2.0, 77.0, 0.4), (22.0, 2.0, 76.0, 0.35), (28.0, 2.0, 72.0, 0.35),
+                (35.0, 2.0, 74.0, 0.4), (38.0, 2.0, 77.0, 0.35), (44.0, 2.0, 81.0, 0.35), (51.0, 2.0, 79.0, 0.4), (54.0, 2.0, 74.0, 0.35), (60.0, 2.0, 71.0, 0.35),
+            ])
+            b.reverb(1.8, 0.35, 0.4)
+        }
+        .Skyline => {
+            let climb: [u64; 8] = [0, 1, 2, 3, 2, 3, 1, 2]
+            let pattern: Vec<(f64, u64, f32)> = []
+            for i in 0..16u64 { pattern.push((i.to_f64(), climb[i % 8], if i % 8 == 0 { 0.6 } else { 0.35 })) }
+            b.arp(g, .Fm(Fm { algo: .ThreeToOne, bright: 0.3, tight: 0.4, warm: 0.1, release_ms: 90.0 }), SKYLINE_CHORDS, pattern, 0.7, 24.0)
+            b.air(8, 6000.0, 0.4, 0.6, 0.08, 101)
+            b.tide(1, 0.4)
+            b.echo(g.frames(3.0), 0.4)
+            b.reverb(2.0, 0.25, 0.4)
+        }
+        .Glacier => {
+            b.voices(g, Sung { from: .U, to: .A, attack_ms: 700.0, release_ms: 900.0, breath: 0.4, bright: 0.35, vibrato: 12.0 }, [
+                (0.0, 13.0, 69.0, 0.5), (16.0, 13.0, 66.0, 0.5), (32.0, 13.0, 62.0, 0.5), (48.0, 13.0, 64.0, 0.5),
+                (0.0, 13.0, 62.0, 0.4), (16.0, 13.0, 59.0, 0.4), (32.0, 13.0, 66.0, 0.4), (48.0, 13.0, 69.0, 0.4),
+            ])
+            b.air(8, 3400.0, 0.9, 0.9, 0.25, 111)
+            b.line(g, .Fm(GLASS), [(6.0, 4.0, 81.0, 0.2), (22.0, 4.0, 83.0, 0.2), (38.0, 4.0, 78.0, 0.2), (43.0, 4.0, 85.0, 0.15), (54.0, 4.0, 76.0, 0.2)])
+            b.reverb(3.0, 0.3, 0.7)
+        }
+        _ => {
+            // High strings hold a note of each chord and run up into the next round.
+            b.line(g, .Saw(STRINGS), [
+                (0.0, 14.5, 78.0, 0.5), (16.0, 14.5, 79.0, 0.5), (32.0, 14.5, 78.0, 0.5), (48.0, 7.5, 76.0, 0.5),
+                (56.0, 1.7, 70.0, 0.4), (58.0, 1.7, 73.0, 0.42), (60.0, 1.7, 74.0, 0.46), (62.0, 1.7, 76.0, 0.5),
+            ])
+            b.line(g, .Saw(STRINGS), [(0.0, 14.5, 66.0, 0.4), (16.0, 14.5, 67.0, 0.4), (32.0, 14.5, 66.0, 0.4), (48.0, 14.5, 64.0, 0.4)])
+            b.filter(.HighPass, 300.0)
+            b.lane(g, .Tambourine, "....5.......5...", gain: 0.3, pan: -0.4)
+            b.air(8, 6500.0, 0.4, 0.6, 0.05, 121)
+            b.reverb(1.8, 0.3, 0.4)
+        }
+    }
+}
+
+/// The single sounds of these styles, at 48 kHz, before their level is set.
+priv fn more_shots(shot: Shot, seed: u64) -> Bus {
+    match shot {
+        .Anvil => {
+            let b = hit(seed, Drum { tone: 0.5, hz: 1130.0, tone_ms: 210.0, ratio: 1.483, upper: 0.5, snap: 0.3 })
+            b.drum(0, Drum { tone: 0.35, hz: 2710.0, tone_ms: 130.0, ratio: 1.37, upper: 0.3 }, 1.0, seed)
+            b.drive(0.6, 0.2)
+            b
+        }
+        .Djembe => hit(seed, Drum {
+            tone: 0.8, hz: 236.0, tone_ms: 210.0, sweep: 0.3, sweep_ms: 9.0, ratio: 2.14, upper: 0.45
+            noise: 0.7, noise_ms: 45.0, mode: .BandPass, cut: 2100.0, q: 1.0, snap: 0.25
+        })
+        .TalkingDrum => {
+            let b = Bus.shot(0.6)
+            let phase: f32 = 0.0
+            for i in 0..b.frames {
+                let s = i.to_f32() / RATE_F
+                // The strings are squeezed after the stroke and let go again.
+                let bend = 7.0 * std.f32.exp(-(s - 0.11) * (s - 0.11) * 130.0)
+                let g = std.num.min(s * 700.0, 1.0) * std.f32.exp(-s * 11.0)
+                let x = (audio.fast_sin01(phase) + 0.3 * audio.fast_sin01(audio.wrap01(phase * 2.0)) + 0.12 * audio.fast_sin01(audio.wrap01(phase * 3.0))) * g
+                b.add(i, x, x)
+                phase = audio.wrap01(phase + audio.midi_to_hz(54.0 + bend) / RATE_F)
+            }
+            b.drum(0, Drum { noise: 0.5, noise_ms: 30.0, mode: .BandPass, cut: 1600.0, snap: 0.2 }, 1.0, seed)
+            b
+        }
+        .Shekere => {
+            let b = Bus.shot(0.35)
+            let beads = Drum { noise: 1.0, noise_ms: 60.0, noise_attack_ms: 5.0, mode: .BandPass, cut: 5200.0, q: 1.3 }
+            b.drum(0, beads, 0.5, seed)
+            b.drum(1_700, beads, 1.0, seed + 1)
+            b.drum(3_100, Drum { noise: 0.8, noise_ms: 90.0, noise_attack_ms: 3.0, mode: .BandPass, cut: 7600.0, q: 1.0 }, 0.5, seed + 2)
+            b
+        }
+        .GuitarScratch => {
+            let b = Bus.shot(0.35)
+            for k in 0..5u64 {
+                b.note(k * 130, 1_900, .Pluck(0.8, 0.16, 0.7), [55.0f32, 60.0, 64.0, 67.0, 72.0][k], 0.7, 0.0, seed + k)
+            }
+            b.filter(.HighPass, 450.0)
+            b.filter(.LowPass, 3600.0)
+            b.drum(0, Drum { noise: 0.12, noise_ms: 35.0, mode: .BandPass, cut: 2800.0, q: 1.2 }, 1.0, seed)
+            b
+        }
+        .GreatDrum => {
+            let b = Bus.shot(3.4)
+            b.drum(0, Drum {
+                tone: 1.0, hz: 61.0, tone_ms: 1100.0, sweep: 0.7, sweep_ms: 28.0, ratio: 1.59, upper: 0.4
+                noise: 0.9, noise_ms: 160.0, mode: .LowPass, cut: 700.0, snap: 0.25, wide: 0.6
+            }, 1.0, seed)
+            b.drum(260, Drum { tone: 0.5, hz: 83.0, tone_ms: 700.0, sweep: 0.5, sweep_ms: 22.0, ratio: 2.1, upper: 0.2 }, 1.0, seed + 1)
+            b.reverb(1.7, 0.6, 0.3)
+            b
+        }
+        .LogDrum => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 65.406, tone_ms: 620.0, sweep: 1.1, sweep_ms: 14.0, ratio: 3.0, upper: 0.35, snap: 0.06 })
+            b.drive(0.7, 0.5)
+            b
+        }
+        .RiserSiren => {
+            let b = Bus.shot(4.0)
+            let osc = audio.PolyBlepOsc.new(0.0)
+            let turn: f32 = 0.0
+            for i in 0..b.frames {
+                let u = i.to_f32() / b.frames.to_f32()
+                // The siren turns faster as it climbs an octave.
+                turn = audio.wrap01(turn + (1.5 + 10.0 * u * u) / RATE_F)
+                let x = osc.step(.Pulse, audio.midi_to_hz(60.0 + 12.0 * u + 4.0 * audio.fast_sin01(turn)), 0.4)
+                let g = (0.15 + 0.85 * u) * std.num.min(i.to_f32() / 480.0, 1.0) * std.num.min((b.frames - i).to_f32() / 480.0, 1.0)
+                b.add(i, x * g, x * g)
+            }
+            b.filter(.LowPass, 3200.0)
+            b.reverb(1.2, 0.4, 0.25)
+            b.close(480)
+            b
+        }
+        .RiserChoir => {
+            let b = Bus.shot(4.4)
+            let choir = Sung { from: .U, to: .A, attack_ms: 1300.0, release_ms: 60.0, breath: 0.3, bright: 0.5, vibrato: 10.0, glide: 12.0, glide_ms: 3900.0 }
+            for k in 0..4u64 { b.sing(0, 187_200, choir, [48.0f32, 55.0, 60.0, 63.0][k], 0.5, [-0.6f32, 0.6, -0.2, 0.2][k], seed + k) }
+            b.reverb(1.8, 0.3, 0.4)
+            for i in 0..b.frames {
+                let u = std.num.min(i.to_f32() / 187_200.0, 1.0)
+                b.data[i * 2] *= u
+                b.data[i * 2 + 1] *= u
+            }
+            b
+        }
+        .RiserRoll => {
+            let b = Bus.shot(4.2)
+            let snare = render_shot(.SnareCrack, 1)
+            let at: f64 = 0.0
+            // The gaps shrink from an eighth to a thirty-second at 120 BPM.
+            while at < 3.95 {
+                let u = at / 4.0
+                b.mix(snare, (at * RATE).to_u64(), (0.12 + 0.88 * u * u).to_f32(), 0.0, 6_000)
+                at += 0.25 * std.f64.pow(0.25, u)
+            }
+            b.reverb(0.8, 0.4, 0.2)
+            b.close(4_800)
+            b
+        }
+        .ImpactSub => {
+            let b = Bus.shot(3.0)
+            let phase: f32 = 0.0
+            for i in 0..b.frames {
+                let s = i.to_f32() / RATE_F
+                let x = audio.fast_sin01(phase) * std.num.min(s * 400.0, 1.0) * std.f32.exp(-s * 1.9)
+                b.add(i, x, x)
+                phase = audio.wrap01(phase + (31.0 + 95.0 * std.f32.exp(-s * 2.4)) / RATE_F)
+            }
+            b.drive(0.6, 0.7)
+            b.drum(0, Drum { noise: 0.25, noise_ms: 260.0, mode: .LowPass, cut: 1800.0, snap: 0.2, wide: 1.0 }, 1.0, seed)
+            b.close(9_600)
+            b
+        }
+        .ImpactZap => {
+            let b = Bus.shot(1.6)
+            let osc = audio.PolyBlepOsc.new(0.0)
+            for i in 0..24_000u64 {
+                let s = i.to_f32() / RATE_F
+                let x = osc.step(.Saw, 70.0 + 3400.0 * std.f32.exp(-s * 13.0), 0.5) * std.num.min(s * 1500.0, 1.0) * std.f32.exp(-s * 9.0)
+                b.add(i, x, x)
+            }
+            b.filter(.LowPass, 6500.0)
+            b.echo(7_200, 0.4)
+            b.reverb(0.9, 0.4, 0.2)
+            b.close(4_800)
+            b
+        }
+        .VoxAh => {
+            let b = Bus.shot(1.3)
+            // It slides up to its note.
+            for k in 0..2u64 { b.sing(k * 300, 12_000, Sung { attack_ms: 10.0, release_ms: 140.0, breath: 0.2, bright: 0.85, glide: 2.0, glide_ms: 70.0 }, 58.0, 0.6, [-0.3f32, 0.3][k], seed + k) }
+            b.reverb(0.7, 0.4, 0.2)
+            b
+        }
+        .VoxHey => {
+            let b = Bus.shot(1.2)
+            // Breath first, then a voice that falls.
+            b.drum(0, Drum { noise: 0.35, noise_ms: 90.0, noise_attack_ms: 25.0, mode: .BandPass, cut: 1900.0, q: 0.9, wide: 0.7 }, 1.0, seed)
+            for k in 0..3u64 {
+                b.sing(1_900 + k * 220, 9_600, Sung { from: .E, to: .I, attack_ms: 6.0, release_ms: 90.0, breath: 0.35, bright: 0.8, glide: -5.0, glide_ms: 320.0 }, [60.0f32, 59.8, 60.2][k], 0.6, [0.0f32, -0.5, 0.5][k], seed + k)
+            }
+            b.reverb(0.6, 0.35, 0.18)
+            b
+        }
+        _ => {
+            let b = Bus.shot(2.6)
+            let choir = Sung { from: .A, to: .O, attack_ms: 22.0, release_ms: 220.0, breath: 0.25, bright: 0.5, vibrato: 6.0 }
+            for k in 0..5u64 { b.sing(k * 90, 24_000, choir, [48.0f32, 55.0, 60.0, 63.0, 67.0][k], 0.5, [0.0f32, -0.5, 0.5, -0.25, 0.25][k], seed + k) }
+            b.reverb(1.4, 0.4, 0.3)
+            b
+        }
+    }
+}
+
+/// Fades the last `frames` frames out.
+fn Bus.close(mut b: Bus, frames: u64) {
+    for i in b.frames - frames..b.frames {
+        let g = (b.frames - 1 - i).to_f32() / frames.to_f32()
+        b.data[i * 2] *= g
+        b.data[i * 2 + 1] *= g
+    }
+}
