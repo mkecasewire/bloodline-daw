@@ -21,6 +21,27 @@ priv fn sung_song() -> Rig {
 
 priv fn muted_now(m: Model) -> Vec<str> { [t.name.clone() for t in m.song.project().tracks if t.mute] }
 
+test "export omissions follow the user into Versions and start fresh from command search" {
+    let r = dialog()
+    let track = r.m.song.project().clips[0].track
+    r.m.second.marks = [track]
+    r.m.second.chosen = 1
+    r.click_on(0, "Export\u{2026}")
+    r.press_button("Include them")
+    r.press_button("Versions…")
+    assert r.m.release.open && r.m.export_settings_json().contains("\"include_marked\":true")
+    r.press_button("Format and details…")
+    assert !r.m.release.open && r.m.export_ui.include_marked
+    r.press_button("Close")
+    let _ = on(mut r.m, .ExportAct { act: .Versions { msg: .Open } }, ui.Cmds.new())
+    r.redraw()
+    assert r.m.release.open && !r.m.export_ui.include_marked
+    r.press_button("Include them")
+    r.press_button("Export versions")
+    assert r.m.making_versions() && r.m.export_settings_json().contains("\"include_marked\":true")
+    assert r.m.second.marks == [track]
+}
+
 test "the versions guess the voices, have one pattern for their names, and leave out the right tracks" {
     let r = sung_song()
     assert r.m.chosen_versions() == [VersionKind.Complete, .Instrumental, .Voices]
