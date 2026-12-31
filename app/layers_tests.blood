@@ -149,6 +149,8 @@ test "MIDI and DAWproject files have the notes of a layer on its own track, and 
     r.m.export_sheet(.Song)
     assert r.m.sheet_file.contains("<part-name>A</part-name>") && !r.m.sheet_file.contains("<part-name>B</part-name>")
     assert r.m.notice.contains("Notes that a layer takes from another track are only on that track.")
+    r.m.show_sheet()
+    assert r.m.sheet_file.contains("Notes that a layer takes from another track are only on that track.")
     r.m.export_sheet(.Track { id: b })
     assert r.m.notice == "“B” takes its notes from “A”, and they are only on that track."
 }

@@ -8,6 +8,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Play a plugin as a layer.** VST3 plugins and frozen tracks now sound with the keys you play and with launcher cells, and
+  effects on notes of a layer work live. MIDI and DAWproject files have each layer's notes on its own track.
+  [Add a layer](app) Read more in [Choose an instrument](instruments.md).
 - **Play the 90 instruments of Bloodsynth.** Choose **Bloodsynth** on an instrument track and pick one under **Sound**. The sounds
   are calculated, and come from Bloodsynth by The Emonad Foundation. Read more in [Choose an instrument](instruments.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and

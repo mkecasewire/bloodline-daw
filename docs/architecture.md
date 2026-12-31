@@ -595,6 +595,11 @@ transposition. The follower gets what leaves the source's effects on notes, then
   Code that reads which notes a track plays must take them from there or from the plan, not from the clips of the track.
 - Chance must fall the same way in both, so the copied word of a pitch keeps the odds. Where one track of a set of layers needs its chances
   decided in the plan, because of a plugin, a hardware synth or effects on notes, all of them do.
+- `plugin_cells` lists the cells that a plugin on a layer gets this way, too, so its sound for a cell is made like that of a cell of its own.
+- MIDI and DAWproject files write what a layer plays on its own track (`app/midi.blood`, `app/dawproject.blood`). Sheet music writes the
+  source only and says so (`layers_not_written`).
+- A frozen layer plays live while there is something to play it with: `layers_at_hand` in `app` decides and `wake_for` has the plan do it.
+  One with a plugin keeps its frozen sound in the plan, because the companion plays the hand.
 - `prune_layers` in `finish` clears links to tracks that are gone. Circles are refused by `set_layer`, and a file with one does not load.
 - A follower without a cell in a row of the launcher gets one in the plan, with an id from `LAYER_CELL` on. `layer_cells` names them for a cell that is
   launched by itself. They are not in the project.
@@ -758,6 +763,7 @@ bl_repeat(h, step: f64) -> bool                  has held keys strike every `ste
 bl_repeat_key(h, key: u32, velocity: f64, on: bool) -> bool   holds such a key or lets go of it; true if a hit of it has to end now
 bl_repeat_press(h, key: u32, pressure: f64) -> bool   how hard it is pressed, for its next hits
 bl_repeat_hits(h, frames: u32, mut out: [f64]) -> u32   what they do in the next frames, as rows of frame, key and velocity, 0 for an end; once before each `bl_render`
+bl_hand(h, index: u32) -> bool                   which of 16 sets of effects on notes `bl_note_effects`, `bl_note_key` and `bl_note_keys` work on; 0 is that of the played track
 bl_live_at(h, frame: u32, track: u32, key: u32, velocity: f64, on: bool) -> bool   `bl_live` from a frame of the next `bl_render` on, in order of time
 bl_outlet(h, number: u32, source: u32, place: u32, later: u32) -> bool   hands out the sound of a track, or of Main for 0, beside the mix: place 0 off, 1 before its level, 2 after it; `later` frames after it is heard
 bl_outlet_read(h, number: u32, mut left: [f32], mut right: [f32]) -> bool   what it gave in the last `bl_render`, of the same length; silence and false if it is off
@@ -899,9 +905,13 @@ The page sends the effects on notes of that track (`app_note_effects`) as `{ typ
 Its keys then go through `bl_note_key` and `bl_note_keys`, block by block, before they reach `bl_live` or the companion. `bl_note_effects`
 takes for each effect its kind, the number of settings and the settings, then the number of its lanes, and for each lane the
 setting, the number of points and a beat and a value for each. It keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
-Other tracks that play the notes of that track come as `{ type: 'layers', track, words }`, from `app_layers`: for each its id, lowest and highest
+Other tracks that play the notes of that track come as `{ type: 'layers', track, words, chains }`. `words` is from `app_layers`: for each its id, lowest and highest
 key, softest and loudest strength from 1 to 127, and the semitones to add. The worklet starts them in the same block, and `web/layers.js` remembers
-what each held key started. The page itself plays layers on hardware synths, and all layers of a hardware synth.
+what each held key started. `chains` has the layers with effects on notes of their own, from `app_layer_chain`: the track, the words of its
+effects and the layers behind them. `web/layer-chains.js` runs each through a hand of its own: `bl_hand` chooses which of 16 hands
+`bl_note_effects`, `bl_note_key` and `bl_note_keys` work on, and 0, the hand of the played track, is chosen again after each use.
+The page itself plays layers on hardware synths, and all layers of a hardware synth. It hears of keys that such effects
+made for one as `{ type: 'layerKey', track, pitch, velocity, on }`.
 
 Held keys can repeat (`engine/repeat.blood`, `app/repeat.blood`). Request `253` gives the beats between two hits, 0 for off. Then
 `live-play.js` sends keys as `{ type: 'repeatKey' }` in place of `live`, and pressure as the strength of the pads it belongs to
@@ -935,6 +945,7 @@ A VST3 instrument plays through the companion instead, together with the plugins
   gives the worklet a port to that worker (`audio.playStream`), and later keys go straight to the worklet.
 - `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
   gap and makes the delay one block longer; the next silence takes that back.
+- Each layer with a plugin has a stream of its own (`join` in `web/plugin-tracks.js` opens them), for up to 16 tracks at once.
 - `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
   sends. A stand-in on a group, a return or Main would hide what is played, so all is mixed live until playback starts again, with
   the plugins there as below.
@@ -1369,6 +1380,7 @@ app_press_keys(h, text: [u8]) -> bool            whether the preferences wait fo
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track, for `bl_note_effects`; words needed
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
+app_layer_chain(h, track: u32, mut out: [f64]) -> u32    for a layer with effects on notes: how many words they take, those words, and its own layers as `app_layers` has them; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
