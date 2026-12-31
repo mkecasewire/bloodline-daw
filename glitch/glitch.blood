@@ -51,6 +51,8 @@ pub struct Device {
     /// How far the output moved in the last frame. The old sound runs on in this direction for a moment when the effect changes.
     priv moved: (f32, f32)
     priv drift: (f32, f32)
+    /// The recent peak of the output, which the old sound may not pass.
+    priv peak: (f32, f32)
     priv fade: f64 = 0.0
     /// How much of the fade goes by in a second. A new effect takes longer than the end of a loop, which has to stay crisp.
     priv pace: f64 = LOOP_PACE
@@ -71,6 +73,7 @@ pub fn Device.new(rate: f32) -> Option<Device> {
         from: (0.0, 0.0)
         moved: (0.0, 0.0)
         drift: (0.0, 0.0)
+        peak: (0.0, 0.0)
         history: new_history(hz)
         slice: Loop { lead: (0.0, 0.0), samples: Vec.filled(n, (0.0, 0.0)) }
     }
@@ -90,6 +93,7 @@ pub fn Device.reset(mut d: Device) {
     d.last = (0.0, 0.0)
     d.moved = (0.0, 0.0)
     d.drift = (0.0, 0.0)
+    d.peak = (0.0, 0.0)
     d.slope = (0.0, 0.0)
     d.catching = false
     d.gate = 1.0
@@ -107,6 +111,15 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
 
 priv fn move_gain(x: f64, target: f64, step: f64) -> f64 {
     x + std.f64.clamp(target - x, -step, step)
+}
+
+// What stays of the drift from one frame to the next.
+priv fn drift_keep(rate: f64) -> f32 { std.f64.exp(-2000.0 / rate).to_f32() }
+
+// The first step of the old sound as it runs on: the last one, or less where all steps together would pass the recent peak.
+priv fn run_on(last: f32, moved: f32, peak: f32, rate: f64) -> f32 {
+    let steps = 1.0 / (1.0 - drift_keep(rate))
+    (std.f32.clamp(last + moved * steps, -peak, peak) - last) / steps
 }
 
 priv fn clean(x: f32) -> f32 {
@@ -144,7 +157,7 @@ priv fn Device.begin(mut d: Device, beat: f64, delta: f64) {
             d.from = d.last
             d.fade = 1.0
             d.pace = MODE_PACE
-            d.drift = d.moved
+            d.drift = (run_on(d.last.0, d.moved.0, d.peak.0, d.rate), run_on(d.last.1, d.moved.1, d.peak.1, d.rate))
         }
         d.mode = mode
         d.division = division
@@ -184,7 +197,8 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], beat: f6
     if !(beat.abs() <= 1.0e9 && bpm >= 20.0 && bpm <= 400.0) { return false }
     if left.len() == 0 { return true }
     d.begin(beat, bpm / (60.0 * d.rate))
-    let keep = std.f64.exp(-2000.0 / d.rate).to_f32()
+    let keep = drift_keep(d.rate)
+    let fall = std.f64.exp(-50.0 / d.rate).to_f32()
     for k in 0..left.len() {
         let dry = (clean(left[k]), clean(right[k]))
         // A held loop keeps the slope of the source even if the live input goes silent.
@@ -228,6 +242,7 @@ pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], beat: f6
         right[k] = out.1
         d.moved = (wet.0 - d.last.0, wet.1 - d.last.1)
         d.last = wet
+        d.peak = (std.num.max(wet.0.abs(), d.peak.0 * fall), std.num.max(wet.1.abs(), d.peak.1 * fall))
         d.frame += 1
     }
     true

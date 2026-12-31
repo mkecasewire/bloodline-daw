@@ -208,3 +208,25 @@ test "a new effect comes in without a click" {
         assert corner < 0.002
     }
 }
+
+test "switching on bright sound stays within its peak" {
+    for kind in 0..3u32 {
+        for mode in [1.0f64, 3.0, 4.0] {
+            let d = test_device(48000.0)
+            let noise = 7u64
+            let l: Vec<f32> = []
+            for k in 0..9600u32 {
+                l.push(if kind == 0 { 0.4 * audio.rng_bipolar(mut noise) } else {
+                    (0.4 * std.f64.sin(std.f64.TAU * (if kind == 1 { 3000.0 } else { 8000.0 }) * k.to_f64() / 48000.0 + 0.3)).to_f32()
+                })
+            }
+            let r = l.clone()
+            // On at a frame where the wave is steep, and off again later.
+            for (from, to, now) in [(0u64, 2403u64, 0.0f64), (2403, 6005, mode), (6005, 9600, 0.0)] {
+                assert d.set(MODE, now)
+                assert d.process(mut l[from..to], mut r[from..to], from.to_f64() / 24000.0, 120.0)
+            }
+            for x in l { assert x.abs() <= 0.42 }
+        }
+    }
+}
