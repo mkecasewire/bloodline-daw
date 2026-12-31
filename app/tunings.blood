@@ -124,7 +124,7 @@ pub fn draw_tuning(mut v: ui.View<Msg>, m: Model) {
             }
             if rooted { v.col("roots", ui.Box { w: px(TUNING_ROOT_W), h: .Fill }) { mut v =>
                 for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box {}) { mut v =>
-                    item(mut v, "root", PITCH_NAMES[i.to_u64()], TUNING_ROOT_W, root == i, Msg.Tuning { msg: .Root { root: i } })
+                    item(mut v, "root", m.tone(i.to_i32()), TUNING_ROOT_W, root == i, Msg.Tuning { msg: .Root { root: i } })
                 } }
             } }
         }

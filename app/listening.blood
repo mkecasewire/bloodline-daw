@@ -13,6 +13,7 @@ priv struct ListeningInfo {
     formats: u32
     groups: Vec<ListeningGroup>
     parts: Vec<ListeningPart>
+    lines: Vec<VideoLine>
 }
 
 /// The whole song, regardless of the last range chosen for a file export.
@@ -29,6 +30,7 @@ pub fn Model.listening_info(m: Model) -> str {
         formats: m.export_ui.formats_mask
         groups
         parts: [ListeningPart { at: session.beats_to_seconds(x.beat, m.bpm()), name: x.name.clone() } for x in p.markers if x.beat < end]
+        lines: m.video_lines()
     })
 }
 

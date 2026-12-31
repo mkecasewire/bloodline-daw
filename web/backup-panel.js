@@ -33,7 +33,7 @@ const markup = `
   #backup li small { display: block }
   #backup [data-fault] { font-weight: 600; color: var(--text) }
   #backup input[type=checkbox] { width: 18px; height: 18px; margin: 0; vertical-align: middle }
-  #backup progress { width: 100%; accent-color: var(--on) }
+  #backup progress { width: 100%; accent-color: var(--on-ink) }
 </style>
 <h2 id="backup-title"></h2>
 <div data-body></div>

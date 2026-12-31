@@ -400,7 +400,7 @@ priv fn cover_head(mut v: ui.View<Msg>, title: str, count: u64, top: u64, lyrics
 priv fn cover_row(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) {
     let bg = Option.Some(rgb(if on { ON } else { FIELD }))
     let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-    let style = v.style(ui.Style { bg, hover_bg: hover, pressed_bg: hover, color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
+    let style = v.style(ui.Style { bg, hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
     v.button_box(key, text, .Fill, .Fill, style, move msg)
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
@@ -422,7 +422,7 @@ priv fn cover_picture(mut v: ui.View<Msg>, m: Model) {
                 let (a, b) = (std.f64.max(0.0, (from - p.left) * zoom), std.f64.min(w, (to - p.left) * zoom))
                 if b <= 0.0 || a >= w { continue }
                 let strong = i == p.places.len() || p.chosen == .Some(i)
-                block(mut v, a, 0.0, std.f64.max(1.0, b - a), COVER_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), if strong { 0.55 } else { 0.25 }))
+                picked_span(mut v, (from - p.left) * zoom, (to - p.left) * zoom, 0.0, w, 0.0, COVER_WAVE_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), if strong { 0.55 } else { 0.25 }))
             }
             let peaks: Vec<session.Peak> = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
             paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), p.left, p.span / w, COVER_WAVE_H / 2.0, COVER_WAVE_H / 2.0 - 2.0, rgb(TEXT), mut peaks)

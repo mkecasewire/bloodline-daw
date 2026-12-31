@@ -401,6 +401,7 @@ priv fn Model.end_tries(mut m: Model) {
     m.check_harmony()
     m.check_swells()
     m.check_order()
+    m.check_song_trial()
     m.check_groove()
     m.check_levels()
     m.check_alike()

@@ -35,14 +35,14 @@ test "a sound of live tuning leaves the key alone, and own notes begin with thos
     press_on(mut r, "Hard and instant", 0)
     assert tune_values(r)[..4] == [7.0f64, 0.0, 0.0, 100.0]
     assert r.m.song.device(edited(r)) is .Some(d) && current_sound(d.to_owned()) == .Some(3)
-    // The switch of the effect itself. Single notes only show for a scale of own notes.
-    assert r.controls("On").len() == 1
+    // Single notes only show for a scale of own notes.
+    let f_sharp = switch_of(catalog.LIVE_TUNE, .Some(catalog.TUNE_NOTES + 6))
+    assert r.controls(f_sharp).is_empty()
     press_on(mut r, "Scale", r.controls("Scale").len() - 1)
     press_on(mut r, "Own notes", 0)
     // G major.
     assert tune_values(r)[catalog.TUNE_NOTES.to_u64()..] == [1.0f64, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0]
-    // The effect itself, then C, D, E and F sharp.
-    press_on(mut r, "On", 4)
+    press_on(mut r, f_sharp, 0)
     assert tune_values(r)[14] == 0.0
     r.key(CTRL, 122.0)
     r.key(CTRL, 122.0)

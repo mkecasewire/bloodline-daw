@@ -22,8 +22,12 @@ red bar marks where both are loud, and the text names the frequencies. Turn one 
 **Listen to** changes what you hear: **Mono**, only **Left**, only **Right**, or the **Difference**, which is what
 gets lost in mono.
 
-**As on** plays the mix as other people may hear it: on a **Phone**, a **Laptop** or a **Kitchen radio**, in a **Car** or a
-**Large room**, or with **One ear**. A bass that is gone on the phone needs some sound above 350 Hz, for example from a **Saturator**.
+**As on** plays the mix as other people may hear it: on a **Phone**, a **Laptop** or a **Kitchen radio**, in a **Car**, a
+**Large room** or a **Club**, on **Earphones** or with **One ear**. The line below says what to listen for in each place.
+A bass that is gone on the phone needs some sound above 350 Hz, for example from a **Saturator**.
+
+Press **Shift+Q** to go from one place to the next, and after the last one back to the mix. It also works while **Meters** is closed.
+The small speakers also distort loud sound a little, as real ones do.
 Each is as loud as the mix, so you compare only the sound. They are typical examples, not copies of real devices. Listen on
 headphones or good speakers. Click the button again to hear the mix itself.
 

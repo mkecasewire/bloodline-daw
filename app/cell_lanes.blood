@@ -29,6 +29,7 @@ fn Model.choose_cell_lane(mut m: Model, by: i32) {
     let home = cell_settings_id().child("cell-lane")
     let lane = AutoLane.new(CELL_LANE, home, home, knob_name(m, of), lane_knob(m, of), m.song.control_value(of) ?? 0.0)
     lane.h = 88.0
+    lane.names = m.prefs.notes
     lane.fixed = true
     m.launch.cell_lane = .Some(CellLaneEditor { clip: x.id, of, lane })
     m.sync_cell_lane()
