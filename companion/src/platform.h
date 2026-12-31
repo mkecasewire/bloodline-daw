@@ -145,6 +145,8 @@ struct Shown {
 	std::string code;
 	/** Whether pages may find Live sets, and whether there are folders of sounds to forget. */
 	bool sets, folders;
+	/** Whether pages may hear the inputs of sound drivers. The box for it is only there where there are drivers. */
+	bool inputs;
 };
 void show_status (const Shown& shown);
 /** Asks above all other windows. No is the default. */
