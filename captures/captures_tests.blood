@@ -1,4 +1,5 @@
-/// Tiny networks with made-up weights. `tools/capture_answers.mjs` calculates the same samples in its own plain way.
+/// Tiny networks with made-up weights. `tools/capture_answers.mjs` calculates the same samples in its own plain way, and `forms.mjs` those
+/// of the longer list in `forms_tests.blood`.
 namespace captures;
 
 priv const TINY_IN: [f32; 10] = [0.5, -0.25, 0.8, 0.0, -0.9, 0.3, 0.1, -0.4, 0.7, 0.2]
@@ -96,6 +97,55 @@ test "a tiny WaveNet with groups gives the calculated samples" { check_tiny("Wav
 test "a tiny WaveNet with FiLM at every place gives the calculated samples" { check_tiny("WaveNet", film_shape(), FILM_WEIGHTS, FILM_ANSWER) }
 test "a tiny WaveNet of several sizes, narrower inside than between its layers, gives the calculated samples" { check_tiny("WaveNet", slim_shape(), SLIM_WEIGHTS, SLIM_ANSWER) }
 test "a tiny LSTM gives the calculated samples" { check_tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS, LSTM_ANSWER) }
+
+/// The same made-up numbers as in `forms.mjs`, from -`reach` to `reach` hundredths.
+fn made(mut seed: u64, reach: u64) -> f64 {
+    seed = seed * 16807 % 2_147_483_647
+    ((seed % (2 * reach + 1)).to_f64() - reach.to_f64()) / 100.0
+}
+
+/// `words` with 320 made-up samples sent through in pieces of `step` must give `answer`.
+fn check_form(words: [f32], form: Form, step: u64) needs { std.test.Asserts } {
+    let .Some(net) = move Net.new(words) else {
+        std.test.fail_msg("${form.name}: refused")
+        return
+    }
+    let seed = 827u64
+    let x: Vec<f32> = []
+    for _ in 0..320 { x.push(made(mut seed, 90).to_f32()) }
+    let at = 0u64
+    while at < x.len() {
+        let end = std.num.min(at + step, x.len())
+        net.process(mut x[at..end])
+        at = end
+    }
+    for i in 0..form.answer.len() {
+        let (got, want) = (x[29 * i], form.answer[i])
+        if !((got - want).abs() <= 1.0e-5) { std.test.fail_msg("${form.name} in steps of $step, sample ${29 * i}: $got, not $want") }
+    }
+}
+
+fn form_words(form: Form) -> Vec<f32> {
+    let seed = form.seed
+    let weights = ""
+    for i in 0..form.weights { weights = "$weights${if i == 0 { "" } else { ", " }}${made(mut seed, 60)}" }
+    tiny_read(tiny(form.kind, form.config, weights)).words
+}
+
+test "every form of capture gives the samples that forms.mjs calculates, in pieces of any length" {
+    for form in FORMS { for step in [64u64, 7] { check_form(form_words(form), form, step) } }
+}
+
+test "a capture kept with version 1 of the numbers gives the calculated samples" {
+    let form = FORMS[1]
+    let words = form_words(form)
+    // One part, whose 13 newer numbers stand after its first six.
+    let before = words[0..14].to_vec()
+    before.append_move(words[27..words.len()].to_vec())
+    before[1] = VERSION
+    before[AT_FIRST] -= 13.0
+    check_form(before, form, 64)
+}
 
 test "from a file with several sizes the largest is taken" {
     let (small, large) = (tiny("LSTM", LSTM_SHAPE, LSTM_WEIGHTS), tiny("WaveNet", NEW_SHAPE, NEW_WEIGHTS))

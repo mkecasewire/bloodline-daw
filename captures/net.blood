@@ -304,6 +304,7 @@ priv fn Net.waves(mut net: Net, mut x: [f32], still: bool) {
             layer.films[1].run(x, mut net.b)
             layer.bend(x, mut net.b)
             layer.films[5].run(x, mut net.b)
+            // Without `next` a layer passes on only what it got, as in NeuralAmpModelerCore. The Python package that trains also adds `b` there.
             if !layer.next.is_empty() {
                 layer.next[0].run(net.b, 4 * layer.width, 0, n, mut net.c)
                 layer.films[6].run(x, mut net.c)
