@@ -223,7 +223,7 @@ pub fn read_dawproject(data: [u8]) -> u32 {
             if s.to >= p.tracks.len() || !s.gain.is_finite() { return BAD_OUTPUT }
         }
         for c in t.audio_clips {
-            if !time(c.start) || !time(c.offset) || !time(c.dur) || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() {
+            if !time(c.start) || !time(c.offset) || !time(c.dur) || !time(c.fade_in) || !time(c.fade_out) || !time(c.tempo) || !c.gain.is_finite() {
                 return BAD_OUTPUT
             }
         }
