@@ -60,7 +60,7 @@ priv fn level_table() -> Vec<f32> {
 priv struct Vocoder {
     /// Frames per window; each step moves on by a quarter of it.
     n: i64
-    in_frames: i64
+    path: Path
     grid: Grid
     wrap: bool
     /// Frames before the start that still reach into the output.
@@ -83,8 +83,9 @@ priv struct Vocoder {
     overlap: Overlap
 }
 
-/// Stretches `in_frames` to `out_frames` with frames of `n`.
-pub fn Vocoder.new(in_frames: i64, out_frames: i64, n: u64, wrap: bool) -> Vocoder {
+/// Stretches a sound along `path` with frames of `n`. Only an even path can `wrap`.
+pub fn Vocoder.new(move path: Path, n: u64, wrap: bool) -> Vocoder {
+    let out_frames = path.out_frames
     let grid = Grid.new(out_frames, n / 4)
     let half = (n / 2).to_i64()
     let settled = -Grid.first_from(grid, -half)
@@ -92,7 +93,7 @@ pub fn Vocoder.new(in_frames: i64, out_frames: i64, n: u64, wrap: bool) -> Vocod
     let window = hann(n)
     Vocoder {
         n: n.to_i64()
-        in_frames
+        path: move path
         grid
         wrap
         settled
@@ -112,8 +113,11 @@ pub fn Vocoder.new(in_frames: i64, out_frames: i64, n: u64, wrap: bool) -> Vocod
 }
 
 /// First input frame the next step needs.
-pub fn Vocoder.first(v: Vocoder) -> i64 {
-    v.grid.centre(v.u, v.in_frames) - v.n / 2 - v.hop()
+pub fn Vocoder.first(v: Vocoder) -> i64 { v.source() - v.n / 2 - v.hop() }
+
+// The input frame at the centre of the next step.
+priv fn Vocoder.source(v: Vocoder) -> i64 {
+    if Path.bends(v.path) { Path.source(v.path, v.grid.centre(v.u, v.grid.length)) } else { v.grid.centre(v.u, v.path.frames) }
 }
 
 /// The first output frame.
@@ -125,7 +129,7 @@ priv fn Vocoder.hop(v: Vocoder) -> i64 {
 
 /// Makes one more frame if `input` holds enough. `out` gets every output frame that is complete.
 pub fn Vocoder.advance(mut v: Vocoder, input: Track, mut out: Track) -> bool {
-    let from = v.grid.centre(v.u, v.in_frames) - v.n / 2
+    let from = v.source() - v.n / 2
     if Track.end(input) < from + v.n { return false }
     let n = v.n.to_u64()
     let a = Track.at(input, from)

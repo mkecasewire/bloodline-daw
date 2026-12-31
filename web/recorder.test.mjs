@@ -895,6 +895,54 @@ test('takes are counted by whole rounds and what is worth keeping after them', (
   assert.deepEqual(find(2000), [2.5, 2, 999, 998, 2001500])
 })
 
+test('between marks a round counts once it is past the first and is whole at the second', () => {
+  // Rounds of four seconds, with the marks at one and three.
+  const find = (seconds, loop = { start: 2, end: 6 }) => {
+    const { offset, pass, takes, take, end } = findTakes({ from: 1000, end: 1500 + seconds * 1000, played: 1500, loop, rate: 1000, marks: { start: 1, end: 3 } })
+    return [offset, pass, takes, take, end]
+  }
+  // Stopped in the lead-in: the recording ends where the take starts, which is no take.
+  for (const loop of [null, undefined]) assert.deepEqual(find(0.9, loop), [0.5, 0, 1, 0, 1500])
+  // Stopped in the part, then long after it.
+  for (const loop of [null, undefined]) assert.deepEqual(find(2, loop), [0.5, 0, 1, 0, 3500])
+  assert.deepEqual(find(60, null), [0.5, 0, 1, 0, 5500])
+  // In the second round: in its lead-in, in the part and after the second mark.
+  assert.deepEqual(find(4.5), [0.5, 0, 1, 0, 5500])
+  assert.deepEqual(find(6), [0.5, 4, 2, 0, 9500])
+  assert.deepEqual(find(7.5), [0.5, 4, 2, 1, 9500])
+  // Three rounds and a little of the lead-in of the next.
+  assert.deepEqual(find(12.4), [0.5, 4, 3, 2, 13900])
+  assert.deepEqual(find(4 * 1001), [8.5, 4, 999, 998, 4005500])
+})
+
+for (const delay of [0, 0.03]) {
+  test(`between marks the first and the last sample are those heard there, with a delay of the input of ${delay * 1000} ms`, async () => {
+    // Clicks a beat apart: the song starts at beat 1 and the marks are at beats 3 and 5.
+    const song = engine(RATE)
+    const marks = { start: 2 * FROM, end: 4 * FROM }
+    await recorder.open('', 1)
+    const played = []
+    const late = Math.round(delay * RATE)
+    const loop = () => {
+      globalThis.currentFrame = context.frame
+      played.push(...song.block())
+      return [Float32Array.from({ length: BLOCK }, (_, i) => played[played.length - BLOCK + i - late] ?? 0)]
+    }
+    const take = startTake(recorder, RATE, song.count, () => delay, { marks })
+    render(RATE * 6, loop)
+    await take.started
+    const { channels, offset, takes } = await take.stop()
+    assert.equal(takes, 1)
+    const at = (seconds) => Math.round((offset + seconds) * RATE)
+    // A click begins one frame after its beat, which lies between two frames: at each mark, not earlier and no later.
+    for (const mark of [marks.start, marks.end]) {
+      const click = channels[0].subarray(at(mark) - 100, at(mark) + 100).findIndex(Boolean) - 100
+      assert.ok(click === 0 || click === 1, `the click is ${click} frames after the mark`)
+    }
+    assert.ok(channels[0].length >= at(marks.end + 0.9) && channels[0].length <= at(marks.end + 1.1))
+  })
+}
+
 // --- The song itself as what is recorded, with the real engine
 
 // `LIMITER` in catalog/catalog.blood, and its settings as they are at first.

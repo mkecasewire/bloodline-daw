@@ -168,7 +168,8 @@ function explainMidiUnavailable() {
   return NO_MIDI
 }
 
-function isTextTarget(node) {
+/** Whether what is typed there is text. */
+export function isTextTarget(node) {
   if (!node) return false
   const tag = node.tagName?.toUpperCase?.()
   if (tag === 'TEXTAREA' || tag === 'SELECT') return true

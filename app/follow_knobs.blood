@@ -1,0 +1,329 @@
+/// Knobs of a MIDI controller that follow what is open: the most important settings of the chosen instrument or effect.
+/// `web/follow-knobs.js` knows the knobs themselves, and this says what each of them moves now.
+namespace app;
+
+// What request 92 has the host do.
+priv const LEARN_KNOBS: f64 = 4.0
+priv const END_KNOBS: f64 = 5.0
+priv const FORGET_KNOBS: f64 = 6.0
+// With 1 added for the second choice.
+priv const TAKE_OVER: f64 = 7.0
+priv const MACROS_FIRST: f64 = 9.0
+
+/// The height of the lines in the preferences.
+priv const KNOBS_H: f64 = 156.0
+
+/// What comes first on the knobs where that is not what comes first in the panel.
+priv const SAMPLER_KNOBS: [u32; 12] = [
+    catalog.SAMPLER_TUNE, catalog.SAMPLER_START, catalog.SAMPLER_END, catalog.SAMPLER_ATTACK, catalog.SAMPLER_DECAY, catalog.SAMPLER_SUSTAIN
+    catalog.SAMPLER_RELEASE, catalog.SAMPLER_LEVEL, catalog.SAMPLER_CUTOFF, catalog.SAMPLER_RESONANCE, catalog.SAMPLER_FILTER_AMOUNT, catalog.SAMPLER_FILTER
+]
+
+/// The knobs that follow. The host keeps the choices, and none of it is in the project.
+@derive(Copy)
+pub struct FollowKnobs {
+    /// How many there are, 0 before they were turned for the first time.
+    pub count: u64 = 0
+    /// A knob moves a value from where it is, instead of waiting until it gets there.
+    pub from_here: bool = false
+    pub macros_first: bool = false
+    priv page: u64 = 0
+    // The track and the device whose page that is.
+    priv track: u32 = 0
+    priv device: u32 = 0
+    // An undo step is open for what is being turned.
+    priv turning: bool = false
+}
+
+/// What the preferences and the search ask for.
+@derive(Copy, Eq)
+pub enum KnobsMsg {
+    Learn
+    /// Goes on with the knobs that were turned so far.
+    Done
+    Forget
+    TakeOver { from_here: bool }
+    MacrosFirst { on: bool }
+    /// The next settings, or those before.
+    Turn { on: bool }
+    /// Waits for the button that does that.
+    LearnTurn { on: bool }
+}
+
+/// Handles a message about the knobs.
+pub fn Model.on_knobs(mut m: Model, msg: KnobsMsg) {
+    if !(msg is .Turn { .. }) { m.menu = .Preferences { page: .Controllers } }
+    match msg {
+        .Learn => {
+            m.controllers.learn_key = "knobs"
+            m.ask(CONTROLLERS, LEARN_KNOBS)
+        }
+        .Done => m.ask(CONTROLLERS, END_KNOBS)
+        .Forget => m.ask(CONTROLLERS, FORGET_KNOBS)
+        .TakeOver { from_here } => m.ask(CONTROLLERS, TAKE_OVER + if from_here { 1.0 } else { 0.0 })
+        .MacrosFirst { on } => m.ask(CONTROLLERS, MACROS_FIRST + if on { 1.0 } else { 0.0 })
+        .Turn { on } => if m.knobs.count == 0 { m.notice = "No knobs follow the open panel yet. Preferences, Controllers sets them up." } else { m.turn_page(on) }
+        .LearnTurn { on } => {
+            m.controllers.learn_key = if on { "pad.knobsOn" } else { "pad.knobsBack" }
+            m.controllers.learning = if on { "the next settings" } else { "the previous settings" }
+            m.controllers.state = .Learning
+            m.ask(CONTROLLER_LEARN, 0.0)
+        }
+    }
+}
+
+/// Takes the host's line about the knobs: how many, and the two choices. False changes nothing.
+pub fn Model.set_follow_knobs(mut m: Model, line: str) -> bool {
+    let words = [w.clone() for w in line.split(" ")]
+    if words.len() != 3 { return false }
+    let count = std.num.parse_u32(words[0]) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+    if count > 8 { return false }
+    m.knobs.count = count.to_u64()
+    m.knobs.from_here = words[1] == "1"
+    m.knobs.macros_first = words[2] == "1"
+    true
+}
+
+// What they move
+
+// The track and the device in front of the person: those of the open panel, or else the instrument of the track, which the keys
+// play too. So it is with a panel that has no effects yet, as after a click on another track.
+priv fn Model.in_front(m: Model) -> Option<(u32, u32)> {
+    if m.dock is .Some(d) && d.device != 0 { return .Some((d.track, d.device)) }
+    let track = if m.dock is .Some(d) { d.track } else { chosen_track(m) ?? return .None }
+    let device: u32 = if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { x.id } else { 0 }
+    .Some((track, device))
+}
+
+// Knobs are best at what slides, so switches and choices come after that.
+priv fn sliding_first(kind: u32, settings: [u32]) -> Vec<u32> {
+    let out = [i for i in settings if slides(kind, i)]
+    for i in settings { if !slides(kind, i) { out.push(i) } }
+    out
+}
+
+priv fn slides(kind: u32, index: u32) -> bool { catalog.param(kind, index) is .Some(p) && !p.whole }
+
+// The settings of a device, the most important ones first.
+priv fn Model.knob_settings(m: Model, x: session.Device) -> Vec<u32> {
+    if x.kind == session.PLUGIN { return [] }
+    if x.kind == catalog.HARDWARE {
+        return [catalog.HARDWARE_VALUES + i for i in 0..catalog.HARDWARE_CONTROLLERS if x.params[(catalog.HARDWARE_NUMBERS + i).to_u64()] > 0.0]
+    }
+    if x.kind == catalog.SAMPLED { return sampled_settings(x) }
+    if x.kind == catalog.DRUMS {
+        let pad = if m.dock is .Some(d) && d.device == x.id { d.pad } else { 0 }
+        return sliding_first(x.kind, [pad * catalog.PAD_PARAMS + i for i in 0..catalog.PAD_PARAMS])
+    }
+    if x.kind == catalog.EQUALISER {
+        // The frequency and gain of each band, and then the rest.
+        let out: Vec<u32> = []
+        for parts in [[catalog.BAND_FREQ, catalog.BAND_GAIN], [catalog.BAND_Q, catalog.BAND_Q], [catalog.BAND_SHAPE, catalog.BAND_ON]] {
+            for band in 0..catalog.BANDS { for part in parts {
+                let i = (band * catalog.BAND_PARAMS + part).to_u32()
+                if !out.contains(i) { out.push(i) }
+            } }
+        }
+        return out
+    }
+    if catalog.is_instrument(x.kind) {
+        // The settings that come first are sorted among themselves.
+        let all = if x.kind == catalog.SAMPLER { SAMPLER_KNOBS.to_vec() } else { paged_settings(x.kind) }
+        let first: u64 = if x.kind == catalog.SAMPLER { all.len() } else if x.kind == catalog.SYNTH || x.kind == catalog.FM || x.kind == catalog.WAVETABLE { 10 } else { 0 }
+        let out = sliding_first(x.kind, all[0..first])
+        let rest = [i for i in 0..catalog.param_count(x.kind) if !out.contains(i)]
+        for i in sliding_first(x.kind, rest) { out.push(i) }
+        return out
+    }
+    let d = m.dock ?? Dock { track: 0, device: x.id }
+    sliding_first(x.kind, [i for i in m.shown_settings(d, x) if i.to_u64() < x.params.len()])
+}
+
+// Everything that the knobs reach here, page after page.
+fn Model.knob_controls(m: Model) -> Vec<session.Control> {
+    let out: Vec<session.Control> = []
+    let (track, device) = m.in_front() ?? return out
+    if m.knobs.macros_first { for x in m.song.macros(track) { out.push(macro_control(track, x.slot)) } }
+    if m.song.device(device) is .Some(x) { for param in m.knob_settings(x) { out.push(session.Control { track, target: device, param }) } }
+    out
+}
+
+priv fn Model.knob_page(m: Model) -> u64 { if m.in_front() == .Some((m.knobs.track, m.knobs.device)) { m.knobs.page } else { 0 } }
+
+/// What each knob moves now, the first knob first.
+pub fn Model.followed(m: Model) -> Vec<session.Control> {
+    if m.knobs.count == 0 { return [] }
+    let all = m.knob_controls()
+    let from = std.num.min(m.knob_page() * m.knobs.count, all.len())
+    all[from..std.num.min(all.len(), from + m.knobs.count)].to_vec()
+}
+
+/// The number of the knob that moves a control now, counted from 1.
+pub fn Model.knob_of(m: Model, of: session.Control) -> Option<u64> {
+    if m.knobs.count == 0 || !(m.controllers.state is .Connected | .Learning) { return .None }
+    if m.followed().find_index({ x => x == of }) is .Some(i) { .Some(i + 1) } else { .None }
+}
+
+/// Writes the number of its knob beside a control.
+pub fn draw_knob(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
+    if m.knob_of(of) is .Some(n) { write(mut v, "$n", x, y, 9.0, 13.0, LINK, ui.Font.sized(10.0, ui.FACE_BOLD)) }
+}
+
+/// What a screen reader says about a value, with the number of its knob.
+pub fn Model.with_knob(m: Model, text: str, of: session.Control) -> str {
+    if m.knob_of(of) is .Some(n) { "$text, knob $n" } else { text.clone() }
+}
+
+// The next settings, or those before.
+priv fn Model.turn_page(mut m: Model, on: bool) {
+    let all = m.knob_controls()
+    if all.is_empty() { m.notice = NOTHING; return }
+    let old = m.knob_page()
+    let last = (all.len() - 1) / m.knobs.count
+    let page = if on { std.num.min(old + 1, last) } else { std.u64.saturating_sub(std.num.min(old, last), 1) }
+    m.knobs.page = page
+    let (track, device) = m.in_front() ?? (0, 0)
+    m.knobs.track = track
+    m.knobs.device = device
+    let names = std.text.join([control_name(m, of).1.clone() for of in m.followed()], ", ")
+    m.notice = "Knobs ${page + 1} of ${last + 1}: $names"
+}
+
+priv const NOTHING: str = "The knobs find nothing to move here. Open an instrument or an effect."
+
+// Turning
+
+// A control's place on its slider, its text there, and the steps between its choices, 0 for one that slides.
+priv fn Model.knob_at(m: Model, of: session.Control, place: Option<f64>) -> Option<(f64, str, u32)> {
+    if of.is_macro() {
+        let x = m.song.macro_at(of) ?? return .None
+        let at = place ?? m.led(of) ?? x.value
+        return .Some((at, "${short_number(at * 100.0, 0)} %", 0))
+    }
+    let d = m.song.device(of.target) ?? return .None
+    let p = catalog.param(d.kind, of.param) ?? return .None
+    let value = if place is .Some(at) { value_at(p, at) } else { m.led(of) ?? d.params[of.param.to_u64()] }
+    let choices: u32 = if p.whole && p.max - p.min <= 20.0 { (p.max - p.min).to_u32() } else { 0 }
+    let text = if p.max == 1.0 && p.whole { if value == 0.0 { "Off" } else { "On" } }
+        else if choices > 0 { note_choice(d, of.param, value) ?? choice_text(d.kind, of.param, value) } else { setting_text(p, value) }
+    .Some((travel_of(p, value), text, choices))
+}
+
+/// The lines of the snapshot for the knobs that follow: which control each moves, where that is and the steps of a choice.
+pub fn Model.knob_lines(m: Model) -> str {
+    let out: str = ""
+    for of in m.followed() {
+        let (at, _, choices) = m.knob_at(of, .None) ?? (0.0, "", 0)
+        out.push("\nF\t${of.track}.${of.target}.${of.param}\t$at\t$choices")
+    }
+    out
+}
+
+/// Does what the knobs ask for: 5 turns one to a place from 0 to 1, 6 ends that, 7 says that one is not at the value yet and
+/// 8 goes to other settings. False changes nothing.
+pub fn Model.follow_gesture(mut m: Model, op: u32, kind: u32, place: f64) -> bool {
+    if op == 6 {
+        // A drag that began meanwhile has a step of its own.
+        if m.knobs.turning && m.drag.is_none() { m.song.commit() }
+        m.knobs.turning = false
+        m.stale = true
+        return true
+    }
+    if op == 8 && kind <= 1 && m.knobs.count > 0 {
+        m.turn_page(kind == 1)
+        m.stale = true
+        return true
+    }
+    if (op != 5 && op != 7) || !(place >= 0.0 && place <= 1.0) || m.drag.is_some() { return false }
+    let of = m.followed().get_cloned(kind.to_u64()) ?? return false
+    let name = knob_name(m, of)
+    let (_, text, _) = m.knob_at(of, if op == 5 { .Some(place) } else { .None }) ?? return false
+    m.stale = true
+    if op == 7 {
+        let (_, there, _) = m.knob_at(of, .Some(place)) ?? return false
+        m.notice = "$name is at $text and the knob at $there. Turn it to there to take over."
+        return true
+    }
+    let ok = m.turn_to(of, place)
+    if ok { m.notice = "$name: $text" }
+    else if m.song.track(of.track) is .Some(t) && t.frozen.is_some() { m.notice = "“${t.name}” is frozen, so its settings stay as they are." }
+    ok
+}
+
+// Moves a control as a hand on its slider does. False if it stays where it is, with the reason in the notice where there is one.
+priv fn Model.turn_to(mut m: Model, of: session.Control, place: f64) -> bool {
+    let value = if of.is_macro() { place } else {
+        let d = m.song.device(of.target) ?? return false
+        value_at(catalog.param(d.kind, of.param) ?? return false, place)
+    }
+    if m.write_value(of, value) { return true }
+    if m.refuse_led(of) { return false }
+    if !m.song.in_gesture() {
+        m.song.begin()
+        m.knobs.turning = true
+    }
+    if of.is_macro() { m.song.set_macro(of, value) }
+    else { start_own_scale(mut m, of.target, of.param, value) || write_setting(mut m, of.target, of.param, value) }
+}
+
+// Preferences
+
+/// How high the lines about the knobs are.
+pub fn knobs_h(m: Model) -> f64 { if m.controllers.state is .Connected | .Learning { KNOBS_H } else { 0.0 } }
+
+/// The button that ends learning before all eight were turned.
+pub fn draw_knobs_done(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    if m.controllers.learn_key != "knobs" || m.controllers.learning == FIRST_KNOB { return }
+    placed(mut v, "done", x, y) { mut v => button(mut v, "press", "That is all", .On, 90.0, 24.0, false, knobs_msg(.Done)) }
+}
+
+priv const FIRST_KNOB: str = "knob 1 of 8"
+
+/// What to do while the knobs are learned.
+pub fn learning_text(c: Controllers, target: str) -> str {
+    if c.learn_key == "knobs" { "Turn $target a little to the right. Nothing in the song changes yet." }
+    else if c.learn_key.starts_with("pad.") { "Press the button for ${target}." }
+    else { "Move a knob or fader for ${target}. Nothing changes yet." }
+}
+
+priv fn knobs_msg(msg: KnobsMsg) -> Msg { Msg.Controllers { msg: .Knobs { msg } } }
+
+/// Draws the lines about the knobs in the preferences.
+pub fn draw_knobs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
+    let k = m.knobs
+    let small = ui.Font.sized(11.0, 0)
+    write(mut v, "Knobs follow the open panel", x, y, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    let text = if k.count == 0 { "Turn up to eight knobs once. They then move what is open." }
+        else if k.count == 1 { "One knob moves the instrument or effect that is open." }
+        else { "${k.count} knobs move the instrument or effect that is open." }
+    write(mut v, text, x, y + 18.0, w, 14.0, DIM_TEXT, small)
+    let titles = ["A knob takes over", "First on the knobs", "Other settings"]
+    // Text painted after a control does not show.
+    if k.count > 0 { for i in 0..3u64 { write(mut v, titles[i], x, y + 74.0 + 28.0 * i.to_f64(), 110.0, 14.0, TEXT, small) } }
+    placed(mut v, "knobs", x, y + 38.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+            button(mut v, "learn", if k.count == 0 { "Turn them now" } else { "Turn them again" }, if k.count == 0 { .On } else { .Plain }, 110.0, 24.0, false, knobs_msg(.Learn))
+            if k.count > 0 { button(mut v, "forget", "Forget them", .Plain, 90.0, 24.0, false, knobs_msg(.Forget)) }
+        }
+    }
+    if k.count == 0 { return }
+    let choices: [(str, str, str, bool, KnobsMsg, KnobsMsg); 2] = [
+        ("over", "At the present value", "From where it is", k.from_here, .TakeOver { from_here: false }, .TakeOver { from_here: true })
+        ("first", "Settings", "Macros of the track", k.macros_first, .MacrosFirst { on: false }, .MacrosFirst { on: true })
+    ]
+    for i in 0..2u64 {
+        let (key, one, other, second, take_one, take_other) = choices[i]
+        placed(mut v, key, x + 116.0, y + 69.0 + 28.0 * i.to_f64()) { mut v => group(mut v, "choice") { mut v =>
+            button(mut v, "one", one, if second { .Plain } else { .On }, 124.0, 22.0, true, knobs_msg(take_one))
+            v.describe(if second { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, titles[i])
+            button(mut v, "other", other, if second { .On } else { .Plain }, 124.0, 22.0, true, knobs_msg(take_other))
+            v.describe(if second { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, titles[i])
+        } }
+    }
+    placed(mut v, "turns", x + 116.0, y + 125.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+            button(mut v, "back", "Button for previous…", .Plain, 124.0, 24.0, false, knobs_msg(.LearnTurn { on: false }))
+            button(mut v, "on", "Button for next…", .Plain, 124.0, 24.0, false, knobs_msg(.LearnTurn { on: true }))
+        }
+    }
+}
