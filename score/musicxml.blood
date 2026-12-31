@@ -248,7 +248,7 @@ priv fn put_octaves(mut out: std.bytes.Bytes, octaves: i8, start: bool, staff: u
 priv fn put_measure(mut out: std.bytes.Bytes, score: Score, p: u64, b: u64, mut marks: Marks) {
     let part = score.parts[p]
     let bar = score.bars[b]
-    out.push_str("<measure number=\"${b + 1}\">\n")
+    out.push_str("<measure number=\"${score.first + b.to_i64()}\">\n")
     put_attributes(mut out, score, part, b)
     if p == 0 && b == 0 && score.swing {
         put_direction(mut out, true, "<words>Swing</words>", 0, 1

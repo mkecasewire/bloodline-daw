@@ -1,0 +1,17 @@
+/// Tests for the settings of Ornaments as the app shows them.
+namespace app
+
+test "ornaments and the notes that get one have names in the panel and in its menus" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_ORNAMENTS, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    for (index, name, value) in [(catalog.ORNAMENT_KIND, "Grace note", 0.0f64), (catalog.ORNAMENT_WHEN, "With a switch key", 3.0), (catalog.ORNAMENT_SPEED, "1/16 triplet", 4.0)] {
+        r.redraw()
+        r.m.menu = .Choice { index, x: 300.0, y: 300.0 }
+        r.redraw()
+        press_on(mut r, name, 0)
+        assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == value
+    }
+}

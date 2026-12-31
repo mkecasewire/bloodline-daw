@@ -17,7 +17,7 @@ pub enum NotepadMsg {
     Enter
     Backspace
     Step { down: bool }
-    JumpBar { bar: u64 }
+    JumpBar { bar: i64 }
 }
 
 /// State of the Notes panel. The text itself lives on `Session`, separate from song undo.
@@ -195,14 +195,13 @@ pub fn on_notepad(mut m: Model, move msg: NotepadMsg, move cmds: ui.Cmds<Msg>) -
     cmds
 }
 
-/// Jumps the start marker (and playhead when playing) to the beginning of `bar` (1-based).
-pub fn jump_to_bar(mut m: Model, bar: u64) {
-    if bar == 0 {
-        m.notice = "Bar numbers start at 1."
+/// Jumps the start marker (and playhead when playing) to the beginning of the bar with this number.
+pub fn jump_to_bar(mut m: Model, bar: i64) {
+    if bar < m.bars().number(0) {
+        m.notice = "Bar numbers start at ${m.bars().number(0)}."
         return
     }
-    let beat = m.bars().beat_of((bar - 1).to_f64())
-    if !beat.is_finite() || beat > session.MAX_BEATS {
+    let .Some(beat) = m.bars().numbered(bar) else {
         m.notice = "Bar $bar is past the project limit."
         return
     }
@@ -221,9 +220,9 @@ pub fn jump_to_bar(mut m: Model, bar: u64) {
     }
 }
 
-/// Finds unique valid bar numbers referenced in `text` as case-insensitive `"bar <N>"`.
-pub fn find_bar_refs(text: str) -> Vec<u64> {
-    let out: Vec<u64> = []
+/// Finds unique bar numbers from `first` on that `text` mentions as case-insensitive `"bar <N>"`.
+pub fn find_bar_refs(text: str, first: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
     let n = text.len()
     let i: u64 = 0
     while i + 4 <= n {
@@ -235,12 +234,15 @@ pub fn find_bar_refs(text: str) -> Vec<u64> {
         {
             let j = i + 4
             while j < n && std.text.is_ascii_space(text.byte(j)) { j += 1 }
+            let below = j < n && text.byte(j) == 45 // '-'
+            if below { j += 1 }
             let start = j
             while j < n && std.text.is_ascii_digit(text.byte(j)) { j += 1 }
             if j > start && (j == n || !is_word_byte(text.byte(j))) {
                 let digits = slice_utf8(text, start, j)
-                if parse_positive_bar(digits) is .Some(bar) {
-                    if !out.contains(bar) { out.push(bar) }
+                if parse_bar_digits(digits) is .Some(count) {
+                    let bar = if below { -count } else { count }
+                    if bar >= first && !out.contains(bar) { out.push(bar) }
                 }
             }
             i = j
@@ -255,7 +257,7 @@ priv fn is_word_byte(b: u8) -> bool {
     std.text.is_ascii_alnum(b) || b == 95 // '_'
 }
 
-priv fn parse_positive_bar(digits: str) -> Option<u64> {
+priv fn parse_bar_digits(digits: str) -> Option<i64> {
     let val: u64 = 0
     let max_bar: u64 = (session.MAX_BEATS.to_u64()) + 1
     for k in 0..digits.len() {
@@ -263,7 +265,7 @@ priv fn parse_positive_bar(digits: str) -> Option<u64> {
         if val > (max_bar - d) / 10 { return .None }
         val = val * 10 + d
     }
-    if val == 0 { .None } else { .Some(val) }
+    .Some(val.to_i64())
 }
 
 priv fn split_lines(text: str) -> Vec<str> {
@@ -375,7 +377,7 @@ priv fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
             }
         }
         // Clickable "bar N" jump links found across the notes.
-        let refs = find_bar_refs(full)
+        let refs = find_bar_refs(full, m.bars().number(0))
         if !refs.is_empty() {
             let shown = std.num.min(refs.len(), MAX_BAR_CHIPS)
             v.row("bars", ui.Box { h: px(22.0), gap: 4.0 }) { mut v =>

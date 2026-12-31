@@ -553,7 +553,7 @@ priv fn draw_copy_choices(mut v: ui.View<Msg>, m: Model) {
 priv fn copy_input(mut v: ui.View<Msg>, m: Model) {
     let r = m.rec
     v.row("input", ui.Box { h: px(23.0), align: .Center, gap: 6.0 }) { mut v =>
-        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
+        let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "Default input" }
         write(mut v, "Input: ${if r.input == INPUT_OPEN { name } else if r.input == INPUT_OPENING { "waiting for permission" } else { "closed" }}", 0.0, 4.0, 218.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         v.space()
         let all = m.copy_channels()

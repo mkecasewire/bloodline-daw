@@ -133,7 +133,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
         }
         return Step { name: name.clone(), place: .Some((at, at)) }
     }
-    if a.beats_per_bar != b.beats_per_bar { return step("Change the time signature") }
+    if a.beats_per_bar != b.beats_per_bar { return step(if a.beats_per_bar.list == b.beats_per_bar.list { "Call another bar 1" } else { "Change the time signature" }) }
     if a.loop_start != b.loop_start || a.loop_end != b.loop_end { return Step { name: "Move the loop", place: .Some((b.loop_start, b.loop_end)) } }
     if a.loop_on != b.loop_on { return Step { name: if b.loop_on { "Turn the loop on" } else { "Turn the loop off" }, place: .Some((b.loop_start, b.loop_end)) } }
     if a.metronome != b.metronome { return step(if b.metronome { "Turn the metronome on" } else { "Turn the metronome off" }) }
@@ -144,7 +144,7 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.key != b.key { return step("Change the key of the song") }
     if a.throws != b.throws { return step("Throw chance notes anew") }
     if a.video != b.video {
-        return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
+        return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else if a.video is .Some(x) && b.video is .Some(y) && x.clock != y.clock { "Change the time of the video" } else { "Move the video" })
     }
     if a.sheet != b.sheet { return step("Change the printed notes") }
     if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }

@@ -166,6 +166,7 @@ priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
         v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
             button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })
+            if m.move_songs == .Bring { button(mut v, "bring", m.move_songs.label(), .Plain, 214.0, 24.0, false, Msg.Song { action: .MoveSongs }) }
         }
     }
 }
@@ -189,7 +190,7 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w() + m.room_w() + m.explain_w()
         if m.explaining() is .Some(text) { write_explanation(mut v, text, left, m.w - right - left) }
-        else { write(mut v, if steps { m.taking_text() } else if beside { m.run_on_text() } else if talk { m.microphones_text() } else if song { m.song_files_text() } else if offers { m.recorded_text() } else if alternative { m.notice.clone() } else if !locked && m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font) }
+        else { write(mut v, m.with_own_keys(if steps { m.taking_text() } else if beside { m.run_on_text() } else if talk { m.microphones_text() } else if song { m.song_files_text() } else if offers { m.recorded_text() } else if alternative { m.notice.clone() } else if !locked && m.shows_news() { "New: ${m.news}" } else { status_text(m) }), left, mid, m.w - right - left, 15.0, DARK, font) }
         if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         draw_keys_for_fingers(mut v, m, taken)
@@ -207,12 +208,15 @@ priv fn sound_text(h: Host) -> str {
 }
 
 /// The left side of the status bar: a message, or what the pointer can do here.
-pub fn status_text(m: Model) -> str {
+pub fn status_text(m: Model) -> str { m.with_own_keys(status_words(m)) }
+
+priv fn status_words(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
     if !m.finger_hint.is_empty() && !m.taking() && !m.cell_taking() { return m.finger_hint.clone() }
     if m.step_hint() is .Some(text) { return text }
     if m.taking() { return m.take_text() }
     if m.cell_taking() { return m.cell_take_text() }
+    if !m.ring_text().is_empty() { return m.ring_text() }
     if !m.sync.following.is_empty() { return "Following ${m.sync.following}" }
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) {
         if m.shows_steps() { return STEPS_HINT.clone() }
@@ -318,6 +322,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Tempo => row.child("transport").child("tempo")
         .Position => row.child("transport")
         .Signature { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("other")
+        .FilmClock => ui.Id.root().child("root").child("menu").child("place").child("box").child("clock")
         .Row { .. } => page.child("middle").child("launcher").child("title")
         .RowTempo { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("following").child("settings").child("tempo").child("field")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")

@@ -2,24 +2,24 @@
 
 [First song and guide index](README.md) · [Effects](effects.md) · [Mixing](mixing.md)
 
-Open **FX** on a track, click **+ Add** and pick the effect. [Effects](effects.md) lists all of them and explains what they share, such
+Open **FX** on a [track](words.md#track), click **+ Add** and pick the [effect](words.md#effect). [Effects](effects.md) lists all of them and explains what they share, such
 as ready settings and the meters. First come the effects for tone and loudness, then those for voices, for colour and for space.
 
 ## Equaliser: shape the tone
 
 In **Equaliser**, choose **Bell** to change a narrow area. Higher **Q** narrows it.
 **Low shelf** and **High shelf** change everything towards one end of the range.
-**Low cut** takes out bass. **High cut** takes out treble. Cuts have no gain control.
+**Low cut** takes out bass. **High cut** takes out treble. Cuts have no [gain](words.md#gain) control.
 
 ## Equaliser 8: eight bands and separate channels
 
 Add **Equaliser 8** under **Loudness and tone**, or open a four-band Equaliser and choose **Turn into Equaliser 8**.
-The same four bands keep their settings and automation. Four more start switched off. Undo reverses the change.
+The same four bands keep their settings and [automation](words.md#automation). Four more start switched off. Undo reverses the change.
 
-Choose a numbered band and click **Band off** to turn it on. Drag its point left or right to move the frequency.
+Choose a numbered band and click **Band off** to turn it on. Drag its point left or right to move the [frequency](words.md#frequency).
 For a bell, shelf or tilt, drag up or down to change the gain. The curve combines the band shapes before routing.
 **Tilt** lifts one end of the spectrum and lowers the other. **Notch** removes a narrow tone.
-For **Low cut** or **High cut**, choose **Slope** from 6 to 48 dB per octave. At 12 dB, **Q** also adjusts the peak at the cut.
+For **Low cut** or **High cut**, choose **Slope** from 6 to 48 [dB](words.md#db) per [octave](words.md#octave). At 12 dB, **Q** also adjusts the [peak](words.md#peak) at the cut.
 
 Try **Bass in the middle** from the sound list. It cuts the low notes only where the two channels differ.
 **Channel** also lets you choose the middle, left, right or both. Choose a band under **Listen** to hear the
@@ -29,9 +29,9 @@ level to help compare settings. **Mix** blends the processed and original sound.
 ## Dynamic EQ: change the tone only when it is loud
 
 For a boomy voice, try **Dynamic EQ**. Turn on one of the six bands, choose
-**Bell** and try 145 Hz. Lower **Threshold** until the louder syllables lose
+**Bell** and try 145 [Hz](words.md#hz). Lower [**Threshold**](words.md#threshold) until the louder syllables lose
 some bass. A **Gain limit** of `-6` caps the cut at 6 dB. A positive limit boosts
-the band. **Attack** sets how quickly it changes. **Release** sets how long
+the band. [**Attack**](words.md#attack) sets how quickly it changes. [**Release**](words.md#release) sets how long
 it takes to recover.
 
 ## Channel strip: all a track usually needs
@@ -44,16 +44,16 @@ it takes to recover.
 4. Set **Level** so that the track is as loud as before, or press **Match level**.
 
 The other settings have a switch for each part, to hear what it does, and the frequencies of the four bands. With **Tone first** the
-compressor hears the changed tone. The sounds to start from fit a voice, guitar, bass, kick, snare, overheads, piano and
+[compressor](words.md#compressor) hears the changed tone. The sounds to start from fit a voice, guitar, bass, kick, snare, overheads, piano and
 strings; set **Gate below** again for your recording. A part that is off costs no computing power. For finer work, use the single effects.
 
 ## Multiband compressor: control the bass alone
 
 Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
 **Choose sound**. Each column controls one band, from low on the left to high on the
-right. With **Mix** at 100%, turn on **Solo** in band 1 and adjust **Low border** to
+right. With **Mix** at 100%, turn on [**Solo**](words.md#solo) in band 1 and adjust **Low border** to
 hear which notes it covers. Turn **Solo** off, then lower the band's **Threshold**
-until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alone.
+until the loud bass notes sit in the mix. A [**Ratio**](words.md#ratio) of 1 leaves the level alone.
 
 **Bands** switches between two, three and four bands. The hidden bands keep their
 settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
@@ -88,7 +88,7 @@ When guitars cover the voice, turning them down makes the song small. **Make roo
 and only while it has them.
 
 1. Open the **Effects** panel of the guitars, or of a group with all the instruments, and add **Make room**.
-2. Choose the voice’s track under **Sidechain**. Until you do, the sound passes unchanged.
+2. Choose the voice’s track under [**Sidechain**](words.md#sidechain). Until you do, the sound passes unchanged.
 3. **Amount** is the most that any frequency goes down. Lower **Threshold** until **Turns down** moves while somebody sings.
 4. Switch on **Listen** to hear only what is taken away. Switch it off again afterwards.
 
@@ -109,14 +109,14 @@ microphone later, and the amp turns low notes differently from high ones, so som
 other and 100 that every wave adds up. You can also set it by hand:
 
 - **Upside down** flips the wave. Try it first.
-- **Delay** makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
+- [**Delay**](words.md#delay) makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
 - **Turn** changes low and high notes by different amounts. **Turn at** is the frequency where half of the turn is reached, and
   **Sharpness** says how narrow a **Full turn** is.
 
 If this track is the later one, Bloodline says so and changes nothing. Put the effect on the other track then. Leave **Mix** at 100 %, as in
 between the sound cancels part of itself.
 
-**Line up** or **Phase fit**? Use **Line up** for whole recordings of the same moment that start at different places: it moves the clips. If
+**Line up** or **Phase fit**? Use **Line up** for whole recordings of the same moment that start at different places: it moves the [clips](words.md#clip). If
 they lie right but sound thin together, use **Phase fit**, which moves no clip and can treat low and high notes differently.
 
 ## Volume shape: draw the volume of every beat
@@ -126,7 +126,7 @@ curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth*
 
 - **Part** moves only the lows or only the highs, with the border at **Split at**. With **Lows** and **Short dip** the bass makes room
   for the kick and the rest stays.
-- **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
+- **Hits** begins the curve when the track itself is louder than **Hit level**, not with the [beat](words.md#beat). It then runs once.
 - Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
   are; each has a place in the curve and a level.
 
@@ -138,7 +138,7 @@ Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choo
 - **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
   middles and highs only and leaves the kick alone.
 - **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
-- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
+- **Boom** adds a low note to every kick. **Boom note** is its [pitch](words.md#pitch) and **Boom decay** how long it rings. **Boom in A**, or
   whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
 - **Damp** takes off the highs. All the way right it is off.
 - **Squeeze** evens out loud and quiet hits.
@@ -162,8 +162,8 @@ A recording stays as it came in, so you can change all of this later.
 
 ## Live tuning: correct a voice while singing
 
-1. Add **Live tuning** to the track with the voice, before the reverb. It begins with the
-   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and **Scale**.
+1. Add **Live tuning** to the track with the voice, before the [reverb](words.md#reverb). It begins with the
+   [key of the song](notes.md) if you have set one. Otherwise choose **Key** and [**Scale**](words.md#scale).
    **Use …** goes back to the key of the song.
 2. For single notes, set **Scale** to **Own notes** and turn each note from C to B on or off.
 3. Set **Speed**. `0` is hard and instant, an effect of its own. From about `100` nobody hears it work.
@@ -182,7 +182,7 @@ To correct single notes of a finished recording, use **Stretch › Correct pitch
 
 1. Open the **Effects** panel of the track, choose **+ Add**, then **Pitch and harmony** under **Space and voice**.
 2. Pick a starting point with **Choose sound**, such as **Bass an octave down** or **Wide doubles for guitars**.
-3. Set **Voice 1** and **Voice 2** in semitones, and how loud each one is. **Mix** blends them with the original.
+3. Set **Voice 1** and **Voice 2** in [semitones](words.md#semitone), and how loud each one is. **Mix** blends them with the original.
 
 For a harmony that fits the melody, turn on **In key**. The voices then move by steps of the scale: **Steps 1** at 2 is a
 third above, at -2 a third below. The effect starts in the key of the song. If that changes later, press **Use the song’s key**.
@@ -190,7 +190,7 @@ In key needs one note at a time, such as a singer, a bass or a lead.
 
 - **Keep natural** keeps the character of a voice when its pitch changes. It also needs one note at a time.
 - **Double** adds copies that wander a little, so that one singer sounds like several.
-- **Smooth** suits chords and deep notes. Turned off, the effect delays the sound less, which helps while you play or sing.
+- **Smooth** suits [chords](words.md#chord) and deep notes. Turned off, the effect delays the sound less, which helps while you play or sing.
   Other tracks wait for the effect, so the song stays in time either way.
 
 Each voice also has fine tuning in cents, a place between left and right, and up to 100 ms of delay. Automation can move
@@ -198,13 +198,13 @@ everything but **Smooth**.
 
 ## Vocoder: make a synth speak with a voice
 
-A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
+A **Vocoder** gives a [synth](words.md#synthesiser) or any other sound the shape of a voice, so that the synth seems to talk or sing.
 
 1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
 2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Sidechain**.
    Until you do, the synth plays unchanged.
-3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
-   fader down.
+3. [Mute](words.md#mute) the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
+   [fader](words.md#fader) down.
 4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
    s, f and t. **Shift** makes the voice sound smaller or larger.
 
@@ -230,10 +230,10 @@ clearer and more electric. If it is too much, turn down **Mix**.
 
 Open **FX**, click **+ Add** and pick **Amp**. Click **Choose sound** above the controls.
 Try **Clear chords** for a clean guitar or **Growling bass** for a driven bass.
-Raise **Gain** for more distortion and trim **Output** to compare at the same volume.
+Raise **Gain** for more [distortion](words.md#distortion) and trim **Output** to compare at the same volume.
 **Character** changes the amplifier. **Cabinet** changes the speaker sound. Pick **Off**
 to use another speaker effect later in the chain. If you hear hiss between notes,
-turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
+turn on [**Gate**](words.md#gate) and raise **Gate level** until the hiss stops. Check that quiet notes
 still ring out.
 
 ## Amp capture: play through a real amp
@@ -253,9 +253,25 @@ Older and newer files both work. If a file holds its amp in several sizes, the l
 it is, or how strong the signal was on the way in and out, Bloodline evens that out, so that you can compare two amps at about the same
 volume. A few files use parts that Bloodline does not know. It then says which part and leaves the song as it was.
 
-The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a stereo track becomes
-mono. The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
-to play live, freeze the track once it sounds right.
+The song keeps the capture like a recording, so it comes along when you send the song. An amp has one input: a [stereo](words.md#stereo) track becomes
+[mono](words.md#mono). The effect is under a millisecond late, so you can play through it. If the panel says that a capture is too heavy
+to play live, [freeze](words.md#freeze) the track once it sounds right.
+
+## Sing back: let a note hold and turn into feedback
+
+In front of a loud amp a guitar note holds by itself and turns into its overtone. **Sing back**, under **Split, buses and more**,
+does the same with headphones. Put it before **Amp** or **Distortion**, play one note and let it ring.
+
+- **Hold** sets how strongly the note goes on. At 100 % it does not fade.
+- **How soon** is the time until it climbs, and **Which overtone** where it climbs to: the octave, the fifth above the octave, one of
+  them by chance, or nowhere with **Itself**.
+- **Wild** makes the pitch and the tone waver. Above 25 % the note also jumps between overtones.
+- By itself, a note ends when you stop the string, and takes the time of **Fade out** for it.
+- With **Only with pedal** on, notes are held only while **Pedal down** is on, even after the string is silent. Right-click
+  **Pedal down**, choose **Move with a macro…** and assign the macro to your MIDI pedal, or draw the pedal as automation.
+
+It holds one note. From a chord it takes the strongest. Very short notes and noise start nothing. What you play always stays, and the
+sum is never more than 3 dB louder than what you played.
 
 ## Distortion: distort all or a part of the sound
 
@@ -267,7 +283,7 @@ to play live, freeze the track once it sounds right.
    A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
 4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
 5. If the noise between notes gets loud, raise **Gate** from its lowest value, where it is off.
-6. **Feedback** sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.
+6. [**Feedback**](words.md#feedback) sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.
 
 ## Bass and air: hear a bass on small speakers
 
@@ -304,8 +320,8 @@ effect shows how much it adds. Use **Bass and air** if the bass must be heard on
 
 ## Worn tape and vinyl: make it sound old
 
-1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole loop.
-2. Choose the **Kind**: studio tape, cassette, vinyl, old radio or cheap sampler. Each bends, hisses and fails in its own way.
+1. Add **Worn tape and vinyl** and click **Choose sound**. **Lo-fi chords** suits keys and guitars, **Sampled from a record** a whole [loop](words.md#loop).
+2. Choose the **Kind**: studio tape, cassette, vinyl, old radio or cheap [sampler](words.md#sampler). Each bends, hisses and fails in its own way.
 3. Turn **Wear** to make all of it weaker or stronger together. At 100% each fault is as strong as its own setting says.
 
 **Wow** is a slow drift of the pitch and **Flutter** a quick one; 100 cents are a semitone. **Crackle**, **Hiss** and
@@ -330,15 +346,15 @@ in the chord of the song, and noise becomes a melody.
 To have the notes follow the song, choose a track or **Chords of the song** beside **Notes from**.
 See [Play an effect with notes](effects.md).
 
-Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
+Each of the six has its own **Level** and [**Pan**](words.md#pan), and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
 **Chord** to give each its own **Note**. They begin with the notes of the chord.
 
-For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
+For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A [limiter](words.md#limiter) inside
 keeps the ringing below the maximum level when a sound hits the notes exactly.
 
 ## Glitch: repeat, reverse and stop in time
 
-- Let the track play in **Bypass**. Choose a **Division** and switch to
+- Let the track play in [**Bypass**](words.md#bypass). Choose a **Division** and switch to
   **Repeat** for a repeating slice. **Reverse** plays a beat backwards.
   Moving playback, looping back or stopping clears the captured sound.
 - **Tape** slows to a halt with **Stop** on. Turn it off to start up again.
@@ -347,7 +363,7 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
   `21845`, opens every other sixteenth. For a pulse on each quarter note,
   try `4369`. To make your own pattern, give the first step 1, the second 2,
   the third 4 and so on, doubling each time for 16 steps. Add up the steps
-  you want to hear. **Swing** delays the offbeats.
+  you want to hear. [**Swing**](words.md#swing) delays the offbeats.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
@@ -357,7 +373,7 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
 Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under **Choose sound**. Then make it your own.
 
 - Drag across the upper lane to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
-  The pattern keeps to the bars of the song, wherever you start.
+  The pattern keeps to the [bars](words.md#bar) of the song, wherever you start.
 - **Attack**, **Hold** and **Release** follow each other within a step, in percent of its length. With all of it in **Hold** the steps
   are hard, with a long **Attack** and **Release** they flow. **Depth** lets some of the sound through between them.
 - **Tied** joins a step to the one before, so that both are one long step. **Swing** delays every second one.
@@ -379,7 +395,7 @@ sound itself lies at the left edge.
    Double-click it to remove it.
 3. In the lanes below, drag up or down for the place, with right at the top, and for the brightness of the nearest echo.
 
-**Pattern** sets how many beats the lanes show. The echoes snap to the **Grid**; choose **Free** to put them anywhere. **Round again**
+**Pattern** sets how many beats the lanes show. The echoes snap to the [**Grid**](words.md#grid); choose **Free** to put them anywhere. **Round again**
 brings the whole pattern back after its end, quieter each time. A pattern longer than ten seconds, as 8 beats are in a very slow
 song, plays twice as fast, or four times as fast, so that it fits.
 
@@ -393,7 +409,7 @@ nothing; turn it off and it runs up again. There are three ways to do this in ti
   the stop.
 - Set **By itself**, for a stop at the end of every so many beats. It begins early enough to end on the next beat.
 
-**Stop length** and **Start length** follow the tempo. Choose **In seconds** to set the times freely. **Stop like** and **Start like**
+**Stop length** and **Start length** follow the [tempo](words.md#tempo). Choose **In seconds** to set the times freely. **Stop like** and **Start like**
 choose how the speed changes: evenly like a **Tape**, late and suddenly like a **Record** held by hand, or at once and then slowly like
 a **Motor**.
 
@@ -431,7 +447,7 @@ Use a recording of a short, sharp sound and its echoes, up to ten seconds long.
 The name stays in the panel. Without the recording, the original sound passes through.
 
 **Pre-delay** sets the gap before the first reflection. Shorten **Length** and raise **Fade-out**
-to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a cut off.
+to soften the end. **Low cut** and **High cut** [filter](words.md#filter) the echoes. Zero turns a cut off.
 **Match level** keeps a loud recording at the level of your sound. It turns on when you choose one.
 
 While you play, the old room continues until the next one is ready. Longer recordings take
@@ -561,7 +577,7 @@ chain on the left, a line and the number of the branch mark what is inside. Ever
 
 Move an effect with **Up** and **Down**, which lead through the branches, or right-click it for **Move to…** and **Take out of the Split**.
 If a branch is last in the chain, an effect that you drag to the end goes into it. Drag it one row further down to put it behind the Split.
-Switching a Split off or removing it does the same to all that is in it. A plugin or a second Split cannot be in a branch.
+Switching a Split off or removing it does the same to all that is in it. A [plugin](words.md#plugin) or a second Split cannot be in a branch.
 
 ## Grain cloud: dissolve a track into grains
 

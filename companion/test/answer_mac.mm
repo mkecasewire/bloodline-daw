@@ -23,6 +23,7 @@ static bool answer (NSString* what) {
 	NSWindow* own = nil;
 	for (NSWindow* one in NSApp.windows) if ([one.title isEqual:@"Bloodline Companion"]) own = one;
 	if ([what isEqual:@"tick"]) return press (own, @"Let Bloodline find");
+	if ([what isEqual:@"inputs"]) return press (own, @"Let Bloodline hear");
 	if ([what isEqual:@"take"]) return question ? press (question, @"Take Back") : (press (own, @"Forget sound folders"), false);
 	if ([what isEqual:@"yes"]) return press (question, @"Yes");
 	if ([what isEqual:@"no"]) return press (question, @"No");

@@ -51,7 +51,7 @@ is two packet lengths. If the minimum exceeds 40 ms, the page asks for a smaller
 page. The last pull request of the round measures it with a cable and decides whether the guide recommends it.
 
 The margin grows by one buffer when two blocks came late within ten seconds, up to 40 ms, and never shrinks while the song plays. A block that comes late is
-silence, with a fade of 64 frames on either side.
+silence, with a fade of 64 frames on either side. Blocks that come late in the first second and a half after the engine began do not count: it is not ready yet.
 
 ## Licence
 
@@ -83,6 +83,10 @@ An input is a microphone, and the browser's own question is not asked here. So t
 with No as the default, in the way it does for Live sets. The answer is kept in `inputs.txt`, a box in the window shows it and changes it, and **Disconnect all
 pages** takes it back. Without it the driver opens for playing only, and the page is told.
 
+It asks at the first `driver start` that names inputs, not at `driver open`, so that nobody is asked who only wants to play. That start has its answer once
+the user has decided. After a no, it and every later start with inputs is refused in words, and `driver open` says `"listening":false`. If the box is cleared
+while a page hears inputs, its driver is closed with `gone`.
+
 ## Protocol
 
 A second WebSocket to the same port, so that sound never waits behind a plugin's settings. It begins with `hello <key>` like the first. An answer to
@@ -91,7 +95,7 @@ A second WebSocket to the same port, so that sound never waits behind a plugin's
 ```
 1 drivers                     {"re":1,"drivers":[{"id":"<32 hex digits>","name":"Some interface"}]}      only what is installed, nothing is loaded
 2 driver open <id>            {"re":2,"name","inputs":["Mic 1"],"outputs":["Main left"],"rates":[44100,48000],"rate":48000,
-                               "buffers":[64,128,256],"buffer":128,"panel":true,"listening":true}        listening: whether inputs are allowed
+                               "buffers":[64,128,256],"buffer":128,"panel":true,"listening":true}        listening: false once the user refused inputs
 3 driver start <rate> <buffer> <margin> <inputs> <outputs>
                               {"re":3,"rate":48000,"buffer":128,"in":180,"out":196}                       the driver's delays in frames
 4 driver margin <frames>      {"re":4}                       fades, moves, fades
@@ -114,7 +118,10 @@ kind 8   page to driver    the answer, with the same frames and at. count: chann
 ```
 
 One message has at least 128 frames: smaller buffers are sent together. With no inputs chosen, `count` is 0 and the message only says that it is time. The answer to
-frame `n` is heard as frame `n + margin` of the output. Answers come in order, and one that comes too late is dropped.
+frame `n` is heard as frame `n + margin` of the output. Answers come in order, and one that comes too late is dropped. An answer with the wrong number of frames or
+channels is refused with `{"re":<re of its head>,"error"}`, and nothing of it is heard.
+
+A second page that opens a driver is refused after four seconds, which leaves time for a page that is loaded again.
 
 `tools/driver_stand_in.mjs` is a small server that speaks all this without a driver, for the page's side and its tests.
 
