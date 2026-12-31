@@ -76,6 +76,12 @@ test('another phrase, and a double in time already, are left alone', () => {
   const wrong = match(lead, clip(sing(loose.map((t, i) => t + 0.05 * (i % 3)), 4.3, { phrase: other, throat: 1.1, seed: 5 }), 20))
   assert.equal(wrong.channels, undefined)
   assert.ok(wrong.numbers.length > 3)
+  // Two words at the end that are others are two places, and stay where they are.
+  const mixed = clip(sing(loose, 4.3, { phrase: PHRASE.map(([v, hz], i) => i < 6 ? [v, hz] : [(v + 2) % 5, 175]), seed: 2 }), 20)
+  const part = match(lead, mixed)
+  assert.equal(part.numbers.length, 7)
+  assert.ok(Math.abs(part.numbers[3] - 3.22) < 0.05 && Math.abs(part.numbers[5] - 3.75) < 0.05)
+  assert.deepEqual(part.channels[0].subarray(3.3 * RATE, 3.4 * RATE), mixed.channels[0].subarray(3.3 * RATE, 3.4 * RATE))
   const same = match(lead, clip(sing(sung, 4.3, { seed: 3 }), 20))
   assert.equal(same.channels, undefined)
   assert.equal(match(lead, clip(new Float32Array(4 * RATE), 20)).channels, undefined)

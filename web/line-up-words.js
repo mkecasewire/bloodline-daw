@@ -122,7 +122,13 @@ export function moveWords(module, { rate, channels }, rows) {
 export function matchDouble({ align, stretch }, double, { amount, found }) {
   const { rows, furthest } = found.length ? wordsWay(align, found, amount, double.times) : { rows: [], furthest: 0 }
   const others = []
-  for (let i = 0; i < rows.length - 1; i++) if (rows[i].kind === 2) others.push(rows[i].from, rows[i + 1].from)
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (rows[i].kind !== 2) continue
+    // Rows of one place follow each other.
+    if (others.at(-1) === rows[i].from) others.pop()
+    else others.push(rows[i].from)
+    others.push(rows[i + 1].from)
+  }
   // Less than a millisecond is no difference.
   if (furthest < 0.001) return { numbers: [0, 0, 0, ...others] }
   const made = moveWords(stretch, double, rows)

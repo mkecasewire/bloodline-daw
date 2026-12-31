@@ -147,7 +147,7 @@ export const PANELS = [
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
-  panel('match the timing', { press: 'a', modifiers: 2 }, 'Match the timing…'),
+  panel('match the timing', { name: 'Lead', about: 'Clip at' }, 'Select above too', 'Match the timing…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('export for Ableton Live', 'Export for Ableton Live…'),
   panel('clean up', audio, 'Clean up the clip…'),
