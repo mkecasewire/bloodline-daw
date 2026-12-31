@@ -158,14 +158,19 @@ pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let left = 16.0 + i.to_f64() * 274.0
         let first = catalog.WT_ATTACK + i.to_u32() * 4
         wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
+        block(mut v, left + 10.0, 582.0, 242.0, 124.0, rgb(0xe5eef8))
         at_place(mut v, 12 + i, left + 10.0, 582.0) { mut v =>
             envelope_box(mut v, m, x, Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) }, 242.0, 124.0)
         }
     }
     wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
     for r in 0..WAVE_ROUTES {
-        at_place(mut v, 20 + r.to_u64(), 851.0, 580.0 + WAVE_ROUTE_H * r.to_f64()) { mut v =>
-            route_line(mut v, m, x, r)
+        let top = 580.0 + WAVE_ROUTE_H * r.to_f64()
+        let source = catalog.WT_SOURCE + 3 * r
+        wt_select(mut v, m, x, source, 851.0, top, 54.0)
+        at_place(mut v, 20 + r.to_u64(), 907.0, top) { mut v =>
+            choice_button(mut v, m, x, source + 1, .Field, 106.0, 20.0, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Targets { index: source + 1 } } } })
         }
+        at_place(mut v, 30 + r.to_u64(), 1015.0, top) { mut v => amount_box(mut v, m, x, source + 2) }
     }
 }
