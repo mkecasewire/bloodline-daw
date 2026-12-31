@@ -63,6 +63,7 @@ pub fn step_surface(
     }
     // The page moves the clock.
     if !s.model.face.front { s.model.tick(now_ns) }
+    let zoom_wake: Option<ui.Wakeup> = if s.model.face.front { .None } else { s.model.pace_zoom(now_ns) }
     if s.model.stale {
         s.model.stale = false
         s.surface.win.invalidate()
@@ -72,6 +73,7 @@ pub fn step_surface(
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }
     if s.model.face.front { return ui.web.write_header(h, mut header) }
+    if zoom_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
     if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns { h.wakeup = .Now }
     if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }

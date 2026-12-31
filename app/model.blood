@@ -826,6 +826,7 @@ pub struct Model {
     pub follow: bool
     pub centre_playhead: bool = false
     pub before_zoom: Option<Viewport> = .None
+    pub zoom_pace: ZoomPace = ZoomPace {}
     /// Following waits for the next start once the user has scrolled or edited.
     pub follow_paused: bool
     pub levels: Vec<Level>
