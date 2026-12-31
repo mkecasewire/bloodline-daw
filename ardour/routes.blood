@@ -10,7 +10,10 @@ priv fn is_plugin(kind: str) -> bool {
 }
 
 priv fn class_id(id: str) -> bool {
-    for i in 0..id.len() { if !"0123456789abcdefABCDEF".contains(id[i..i + 1]) { return false } }
+    for i in 0..id.len() {
+        let x = id.byte(i)
+        if !(x >= '0' && x <= '9') && !(x >= 'a' && x <= 'f') && !(x >= 'A' && x <= 'F') { return false }
+    }
     id.len() == 32
 }
 

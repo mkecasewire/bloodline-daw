@@ -39,7 +39,7 @@
     <Route id="50" name="Hall" active="1"><PresentationInfo order="4" flags="AudioBus" color="0"/></Route>
     <Route id="60" name="Keys" active="1" midi-playlist="203">
       <PresentationInfo order="5" flags="MidiTrack" color="0"/>
-      <Processor name="Made-up Organ" type="vst3" active="1"/>
+      <Processor name="Made-up Organ" type="vst3" active="1" unique-id="0123456789ABCDEF0123456789ABCDEF"/>
     </Route>
   </Routes>
   <Playlists>

@@ -116,3 +116,8 @@ test "what is not a session is refused" {
         assert refused
     }
 }
+
+test "a plugin id with other letters" {
+    let s = ardour_read(ardour_text("7003", "", "<Route id=\"2\" name=\"P\"><Processor type=\"vst3\" name=\"Organ\" unique-id=\"é123456789abcdef0123456789abcde\"/></Route>", "", ""))?
+    assert s.set.tracks[0].effects.len() == 1
+}
