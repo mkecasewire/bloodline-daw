@@ -20,10 +20,11 @@ const SHORTEST_MS = 150
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
+ * `onErase(on)` is that of `createNoteInput`. `onLift({ pitch, up, time })` hears when nobody holds a key any more whose note goes on by the pedal, and when it is down again.
  * `chord` and `song` are for the chord pads, see `createChordPads`, and `surface` has `element` and `at` of `createPlaySurface`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }), surface }) {
+export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, onErase, onLift = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }), surface }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -32,6 +33,9 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
   const fingers = new Map()
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
+  // The keyboards that hold a pitch only by the pedal, as `pitch holder`, and the pitches that no key holds.
+  const resting = new Set()
+  const lifted = new Set()
   // How hard each was struck, and the beats between two hits while keys repeat, otherwise 0.
   const struck = new Map()
   let step = 0
@@ -118,6 +122,25 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     move(toAudioTime(context))
   }
 
+  // `holder` let go of a key and the pedal keeps its note.
+  function letGo(pitch, holder, time) {
+    if (!held.get(pitch)?.has(holder)) return
+    resting.add(`${pitch} ${holder}`)
+    settle(pitch, time)
+  }
+
+  function settle(pitch, time) {
+    if (lifted.has(pitch) || ![...held.get(pitch)].every((holder) => holder === 'editor' || resting.has(`${pitch} ${holder}`))) return
+    lifted.add(pitch)
+    onLift({ pitch, up: true, time })
+  }
+
+  function lift({ pitch, time, channel, deviceId }) {
+    letGo(pitch, `${deviceId}:${channel}`, time)
+    // The key of a chord pad holds several notes.
+    for (const key of held.keys()) letGo(key, `pads ${deviceId}:${channel}:${pitch}:0`, time)
+  }
+
   function receive({ type, pitch, velocity, time, channel, source, deviceId, finger }) {
     const holder = `${deviceId ?? source}:${channel}`
     const holders = held.get(pitch)
@@ -125,8 +148,11 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (!track) return
       if (holders) holders.add(holder)
       else held.set(pitch, new Set([holder]))
+      if (lifted.delete(pitch)) onLift({ pitch, up: false, time })
     } else {
-      if (!holders?.delete(holder) || holders.size) return
+      if (!holders?.delete(holder)) return
+      resting.delete(`${pitch} ${holder}`)
+      if (holders.size) return settle(pitch, time)
       held.delete(pitch)
       fingers.delete(pitch)
     }
@@ -210,6 +236,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     context,
     onNote: (note) => (note.source === 'midi' && pads.midi(note)) || receive(note),
     onFinger: touch,
+    onLift: lift,
     onControl: control,
     onPressure: press,
     onRelease: release,
@@ -223,6 +250,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       onDevices(now)
     },
     onProblem: report,
+    onErase,
     taken,
   })
 
