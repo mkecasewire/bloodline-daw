@@ -1,0 +1,50 @@
+namespace score
+
+test "tablature spells all open strings and frets, a six note chord and a tie" {
+    for which in 0..5u64 {
+        let open = tuning(which)
+        for string in open { for fret in 0..=24u8 {
+            let pitch = string + fret
+            let g = choose_grip(open, Grip {}, 0, [pitch])
+            let .Some(i) = g.pitches.find_index({ x => x == pitch }) else { assert false; return }
+            assert open[i] <= pitch && pitch - open[i] <= 24
+        } }
+    }
+    let song = song_of(Case { program: 25, notes: "40+47+52+56+59+64 5, 21 1", want: "" })?
+    let .Ok(s) = move build(song, Options {}) else { assert false; return }
+    let open = tuning(0)
+    assert s.parts[0].tablature(open, true) == [21u8]
+    let tab = s.parts[0].staves[1]
+    for b in 0..2u64 {
+        let heads = tab.measures[b].voices[0][0].heads
+        assert heads.len() == 6
+        for i in 0..6u64 {
+            let h = heads[i]
+            assert h.string.to_u64() == 6 - i && h.fret + open[i] == h.pitch
+            assert h.fret <= 4 && h.tied_from == (b == 1)
+        }
+    }
+    s.symbols.push(ChordSymbol { tick: 0, root: 4, bass: 4, suffix: "" })
+    let xml = musicxml(s)
+    assert xml.contains("<staves>2</staves>") && xml.contains("<sign>TAB</sign>")
+    assert xml.contains("<staff-lines>6</staff-lines>") && xml.contains("<string>6</string><fret>0</fret>")
+    assert xml.contains("<root><root-step>E</root-step></root><kind>major</kind>")
+}
+
+test "a fast run stays in position more often than always choosing the lowest fret" {
+    let open = tuning(0)
+    let grip = Grip {}
+    let (before, lowest) = (1i64, 1i64)
+    let (travel, simple) = (0i64, 0i64)
+    for pitch in [72u8, 70, 68, 66, 63, 65, 63, 66, 63, 65, 63, 66, 68, 70] {
+        grip = choose_grip(open, grip, 0, [pitch])
+        let .Some(k) = grip.pitches.find_index({ x => x == pitch }) else { assert false; return }
+        let fret = (pitch - open[k]).to_i64()
+        let low = (pitch - if pitch < 64 { 59 } else { 64 }).to_i64()
+        travel += std.i64.abs(before - fret)
+        simple += std.i64.abs(lowest - low)
+        before = fret
+        lowest = low
+    }
+    assert travel < simple
+}

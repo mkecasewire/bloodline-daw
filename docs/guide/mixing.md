@@ -237,7 +237,7 @@ had. After a change of your own the button says **Modified**.
 - Settings that you save with **Save sound…** stand first in the list.
 - **Eighths**, **Dotted eighth** and the other named echoes fit the tempo at the start of the song. Choose them again after you
   change the tempo.
-- **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
+- **Make room for a track** needs that track under **Sidechain**. It keeps the track that you chose before.
 - **For a return** plays only the room, for a reverb that several tracks share.
 
 ## Compare two settings
@@ -342,6 +342,7 @@ In a narrow window some of the numbers are left out.
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
+| **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -538,6 +539,20 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
 
 The effect needs a moment to listen ahead: about a fifth of a second. Bloodline makes all other tracks wait, so the song
 stays in time, but you hear changes and what you play by hand that much later. While you record, you can leave such effects out.
+
+## Let the voice through
+
+When guitars cover the voice, turning them down makes the song small. **Make room** turns down only the frequencies that the voice has,
+and only while it has them.
+
+1. Open the **Effects** panel of the guitars, or of a group with all the instruments, and add **Make room**.
+2. Choose the voice’s track under **Sidechain**. Until you do, the sound passes unchanged.
+3. **Amount** is the most that any frequency goes down. Lower **Threshold** until **Turns down** moves while somebody sings.
+4. Switch on **Listen** to hear only what is taken away. Switch it off again afterwards.
+
+**Attack** and **Release** set how fast the sound gives way and comes back. **From** and **To** keep the frequencies outside of them as
+they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
+**Bass under a kick** makes room for a kick drum.
 
 ## Make a synth speak
 
@@ -772,6 +787,27 @@ that gets lost in mono. Each line says what you can try.
 
 Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
 change the song, click **Check again**. These are hints. Your ears decide.
+
+## Make a first balance
+
+When all faders stand anywhere, for example after an import, choose **Finish and share › First balance…** in the project
+menu. Bloodline listens to the whole song and to each track, guesses what each track is and proposes a volume for it. It is a
+place to start from, not a mix.
+
+1. Check the word beside each track, such as **Kick** or **Voice**. If it is wrong, change it with **−** and **+**. The guess comes
+   from the name of the track, then from its instrument, then from its sound. A voice, a guitar or keys without a name
+   often count as **Other**.
+2. Click **Leave** for each track that is finished and must stay as it is.
+3. Press **Play** and switch between **Before** and **After**. Both play about equally loud, so that you compare the balance and not
+   the loudness.
+4. Set **How much** of the proposal you want, and click **Apply**. **Undo** takes all of it back in one step. **Cancel** changes nothing.
+
+Besides the volumes, two similar tracks in the middle, such as two guitars, can go a little to the left and right. A voice, a
+guitar, a snare or a pad gets an equaliser with a low cut if there is something below that it does not need. Main goes down if its peaks would
+come above −6 dB. **(most)** beside a volume says that the fader cannot go far enough.
+
+A volume that moves by itself, by automation, a motion or a macro, stays as it is, and the other tracks fit to it. Groups
+and returns also stay as they are, but tracks inside a group take part. **Leave** counts until you open another song or the page again.
 
 ## Compare with a finished song
 

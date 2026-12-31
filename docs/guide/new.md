@@ -4,18 +4,25 @@
 
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
-
 Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
 
 ## 31 December 2026
 
 - **Choose how audio follows the tempo.** Right-click one or more clips and open **Stretch** to choose Full, Drums, Voice or Tape.
   Launcher cells have the same choices in **Details…**. Read more in [Time and tempo](time.md).
+- **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an effect.
+  [What is heavy?](app) Read more in [Sound problems](sound.md).
 - **Bring in parallel effects on groups, returns and Main.** Ableton racks can open with a return for each chain.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 
 ## 30 December 2026
 
+- **Get a first balance with one button.** Bloodline listens to each track, guesses what it is and proposes volumes, a few pans and low
+  cuts. Correct the guesses, compare before and after at the same loudness, and take as much of it as you like. It is a start, not a
+  mix. [First balance…](app) Read more in [Mixing](mixing.md).
+- **Correct automation while you listen.** The arrow beside **Write** offers **Stay**, which goes on with a value until the song stops,
+  and **Trim**, which raises or lowers what is there. Copy automation to another control or track, and move all of a track at once.
+  Moves are written while you record, too. Read more in [Automation](automation.md).
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
 - **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
   **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
@@ -116,6 +123,10 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **End a sweep on the beat.** Choose Transitions for a rise, a fall, an impact or a snare roll.
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Bring more of a synth sound from Live.** Operator brings its LFO and a close match for a drawn wave, Analog its pitch
+  envelope and Wavetable up to six connections. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Write tablature for guitar and bass.** Choose a tuning, drum notation or words for a track in
+  [Sheet music settings…](app). Read more in [Writing notes](notes.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **Take a song to REAPER.** Tracks, groups, clips, notes, tempo, sends and automation of volume and pan go into one ZIP with all
   recordings. [Save as REAPER project…](app) Read more in [Export](export.md).
@@ -213,6 +224,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   adapts to the music. Find it under **Loudness** in **Effects**. Read more in [Mixing](mixing.md).
 - **Correct a voice while singing.** The new effect **Live tuning** brings each note to the key of the song, from hidden help to hard
   and instant. It adds no delay, so you can hear it with **Hear yourself** while you record. Read more in [Mixing](mixing.md).
+- **Let the voice through.** The new effect **Make room** on the guitars, or on all instruments, turns down only the frequencies that
+  the voice has at that moment, and only while somebody sings. Find it under **Loudness** in **Effects**. Read more in
+  [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

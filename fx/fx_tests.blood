@@ -132,6 +132,8 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.BUS_GLUE => [(catalog.GLUE_THRESHOLD, -30.0), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_ATTACK, 2.0), (catalog.GLUE_MAKEUP, 6.0), (catalog.GLUE_MIX, 80.0), (catalog.GLUE_COLOUR, 60.0)]
         catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
         catalog.DISTORTION => [(0, 1.0), (1, 5.0), (2, 20.0), (3, 3.0), (5, 9000.0), (6, -60.0), (9, 80.0), (13, 30.0), (16, 9.0)]
+        // Without a key it takes nothing away, so Listen stays off.
+        catalog.MAKE_ROOM => [(catalog.MAKE_AMOUNT, 18.0), (catalog.MAKE_THRESHOLD, -60.0), (catalog.MAKE_ATTACK, 1.0), (catalog.MAKE_MIX, 80.0)]
         catalog.CLIPPER => [(catalog.CLIP_CEILING.to_u64(), -6.0), (catalog.CLIP_KNEE.to_u64(), 30.0), (catalog.CLIP_DRIVE.to_u64(), 6.0), (catalog.CLIP_MIX.to_u64(), 80.0)]
         catalog.WARMTH => [(WARM_BASS, 70.0), (WARM_OCTAVE, 40.0), (WARM_AIR, 60.0), (WARM_EDGE, 60.0), (WARM_MIX, 80.0)]
         catalog.SPECTRAL => [(catalog.SPEC_BLUR, 0.1), (catalog.SPEC_SMEAR, 5.0), (catalog.SPEC_SHIFT, 30.0), (catalog.SPEC_STRETCH, 110.0), (catalog.SPEC_WINDOW, 0.0), (catalog.SPEC_MIX, 80.0)]
@@ -195,6 +197,7 @@ test "the kinds and their parameters keep their numbers" {
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
         "39 Glue: Threshold dB, Ratio, Attack, Release, Makeup dB, Mix %, At most dB, Less bass Hz, Mid/side, Colour %",
+        "40 Make room: Amount dB, Threshold dB, Attack ms, Release ms, From Hz, To Hz, Mid only, Listen, Mix %",
         "43 Vowels: Vowel vowel, Voice, Movement, From, To, Time, Sharpness %, Head size %, Drive %, Mix %, Path, Loud at dB, Attack ms, Release ms, Output dB",
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
         "45 Harshness: Strength dB, Sticks out by dB, Widest peak oct, Works from Hz, Works up to Hz, Hear what goes, Mix %, Lows %, Mids %, Highs %, Attack ms, Release ms, Middle and sides",
@@ -310,8 +313,8 @@ test "blocks that differ in length or are too long are left alone" {
         assert a == long
         assert b == long
         d.process(mut a[0..MAX_BLOCK], mut b[0..MAX_BLOCK])
-        // Without a voice the vocoder and the live tuning let the sound through.
-        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE)
+        // Without a voice the vocoder, the live tuning and Make room let the sound through.
+        assert (a == long) == (kind == VOCODER || kind == LIVE_TUNE || kind == MAKE_ROOM)
     }
 }
 
@@ -701,6 +704,7 @@ test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTO
 test "long random movement stays bounded: vowels" (seed: u64) { wander(VOWEL, seed) }
 test "long random movement stays bounded: volume shape" (seed: u64) { wander(VOLUME_SHAPE, seed) }
 test "long random movement stays bounded: live tuning" (seed: u64) { wander(LIVE_TUNE, seed) }
+test "long random movement stays bounded: make room" (seed: u64) { wander(MAKE_ROOM, seed) }
 test "long random movement stays bounded: clipper" (seed: u64) { wander(CLIPPER, seed) }
 test "long random movement stays bounded: harshness" (seed: u64) { wander(SOFTEN, seed) }
 test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed) }
