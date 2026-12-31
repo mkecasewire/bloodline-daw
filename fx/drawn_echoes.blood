@@ -1,0 +1,213 @@
+/// Up to sixteen echoes of the last seconds, each with a time, level, place and brightness, and the whole pattern again.
+///
+/// One line keeps the sound. What comes round again is added to it one pattern later, so every echo returns in its place.
+/// It is softly held below twice full level, so the line can never run away.
+namespace fx
+
+/// Frames worked out at once. Shorter than the shortest pattern, so what comes round is always there already.
+priv const TAPS_CHUNK: u64 = 64
+/// The cut of an echo at brightness 0 in Hz, and how many octaves it rises until just before 100, where there is none.
+priv const TAPS_DULL_HZ: f64 = 250.0
+priv const TAPS_OCTAVES: f64 = 6.0
+
+@derive(Copy)
+priv struct EchoHead {
+    time: Tap
+    level: Glide
+    place: Glide
+    /// How far the two filters go to their input with each frame; 1 for no cut.
+    open: Glide
+    l1: f64 = 0.0
+    l2: f64 = 0.0
+    r1: f64 = 0.0
+    r2: f64 = 0.0
+}
+
+priv struct DrawnEchoes {
+    rate: f64
+    values: Vec<f64>
+    bpm: f64 = DEFAULT_BPM
+    line_l: Vec<f32>
+    line_r: Vec<f32>
+    at: u64 = 0
+    frame: u64 = 0
+    heads: [EchoHead; 16]
+    again: Tap
+    round: Glide
+    mix: Glide
+}
+
+priv fn new_drawn_echoes(rate: f64) -> DrawnEchoes {
+    let size = pow2_ring_cap(frames_in(catalog.TAPS_LONGEST_S, rate) + TAPS_CHUNK + 1)
+    let head = EchoHead { time: Tap {}, level: Glide {}, place: Glide {}, open: Glide {} }
+    DrawnEchoes {
+        rate, values: Vec.filled(catalog.TAPS_PARAMS.to_u64(), 0.0), line_l: Vec.filled(size, 0.0), line_r: Vec.filled(size, 0.0)
+        heads: [head; 16], again: Tap {}, round: Glide {}, mix: Glide {}
+    }
+}
+
+priv fn drawn_echoes_set(mut u: DrawnEchoes, index: u64, value: f64, snap: bool) {
+    u.values[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    let i = index.to_u32()
+    if i == catalog.TAPS_ROUND { glide_to(mut u.round, value / 100.0, n) }
+    if i == catalog.TAPS_MIX { glide_to(mut u.mix, value / 100.0, n) }
+    if i < catalog.TAPS_LEVELS { return }
+    let k = ((i - catalog.TAPS_LEVELS) % catalog.TAPS_MOST).to_u64()
+    if i < catalog.TAPS_PLACES {
+        // One that was silent begins afresh where it is now.
+        if echo_silent(u.heads[k]) { echo_rest(mut u.heads[k]) }
+        glide_to(mut u.heads[k].level, value / 100.0, n)
+    } else if i < catalog.TAPS_BRIGHTS { glide_to(mut u.heads[k].place, value / 100.0, n) }
+    else {
+        let hz = TAPS_DULL_HZ * std.f64.exp2(TAPS_OCTAVES * value / 100.0)
+        let open = if value == 100.0 { 1.0 } else { 1.0 - std.f64.exp(-TAU_F64 * std.f64.min(hz / u.rate, 0.45)) }
+        glide_to(mut u.heads[k].open, open, n)
+    }
+}
+
+@inline
+priv fn echo_silent(h: EchoHead) -> bool { h.level.left == 0 && h.level.now == 0.0 }
+
+// Ends all glides, and forgets what the filters heard.
+priv fn echo_rest(mut h: EchoHead) {
+    glide_to(mut h.level, h.level.target, 0)
+    glide_to(mut h.place, h.place.target, 0)
+    glide_to(mut h.open, h.open.target, 0)
+    h.l1 = 0.0
+    h.l2 = 0.0
+    h.r1 = 0.0
+    h.r2 = 0.0
+}
+
+priv fn drawn_echoes_reset(mut u: DrawnEchoes) {
+    std.slice.fill(mut u.line_l, 0.0)
+    std.slice.fill(mut u.line_r, 0.0)
+    u.at = 0
+    u.frame = 0
+    glide_to(mut u.round, u.round.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    for k in 0..u.heads.len() { echo_rest(mut u.heads[k]) }
+}
+
+/// Sets the echoes to where they are at this tempo. A silent one goes there at once, the others blend.
+priv fn DrawnEchoes.place(mut u: DrawnEchoes, fresh: bool) {
+    let span = catalog.TAPS_SPANS[u.values[catalog.TAPS_SPAN.to_u64()].to_u64()]
+    let grid = u.values[catalog.TAPS_GRID.to_u64()].to_u32()
+    let beat = 60.0 / u.bpm
+    while span * beat > catalog.TAPS_LONGEST_S { beat /= 2.0 }
+    tap_to(mut u.again, frames_in(span * beat, u.rate), fresh)
+    for k in 0..u.heads.len() {
+        let at = catalog.taps_beat(u.values[catalog.TAPS_TIMES.to_u64() + k], span, grid)
+        tap_to(mut u.heads[k].time, std.num.max(1, frames_in(at * beat, u.rate)), fresh || u.heads[k].level.now == 0.0)
+    }
+}
+
+/// A blend that begins and ends softly. Many echoes may move at once, and straight ones would add up to a click.
+@inline
+priv fn echo_eased(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
+/// `x` as it is up to 1, then ever closer to 2.
+@inline
+priv fn echo_held(x: f32) -> f32 {
+    let size = x.abs()
+    if size <= 1.0 { x } else if x > 0.0 { 2.0 - 1.0 / size } else { 1.0 / size - 2.0 }
+}
+
+priv fn drawn_echoes_process(mut u: DrawnEchoes, mut left: [f32], mut right: [f32], bpm: f64, fresh: bool) {
+    if std.f64.is_finite(bpm) { u.bpm = std.num.clamp(bpm, MIN_BPM, MAX_BPM) }
+    u.place(fresh)
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(TAPS_CHUNK - u.frame % TAPS_CHUNK, left.len() - at)
+        u.chunk(mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+}
+
+priv fn DrawnEchoes.chunk(mut u: DrawnEchoes, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    let wrap = u.line_l.len() - 1
+    let fade = frames_in(TAP_FADE_S, u.rate)
+    for i in 0..n {
+        let to = (u.at + i) & wrap
+        let blend = echo_eased(tap_blend(mut u.again, fade))
+        let from = (to + wrap + 1 - u.again.now) & wrap
+        let l = u.line_l[from]
+        let r = u.line_r[from]
+        if u.again.left > 0 {
+            let other = (to + wrap + 1 - u.again.next) & wrap
+            l = mixed(l, u.line_l[other], blend)
+            r = mixed(r, u.line_r[other], blend)
+            tap_advance(mut u.again)
+        }
+        let round = glide_next(mut u.round).to_f32()
+        u.line_l[to] = audio.denorm_guard(within(left[i], LOUDEST) + round * echo_held(l))
+        u.line_r[to] = audio.denorm_guard(within(right[i], LOUDEST) + round * echo_held(r))
+    }
+    let wet_l: [f64; 64] = [0.0; 64]
+    let wet_r: [f64; 64] = [0.0; 64]
+    u.frame += n
+    for k in 0..u.heads.len() {
+        if echo_silent(u.heads[k]) { continue }
+        let h = u.heads[k]
+        if h.time.left == 0 && h.time.want == h.time.now && h.level.left == 0 && h.place.left == 0 && h.open.left == 0 {
+            let (ll, lr, rl, rr) = echo_sides(h.place.now)
+            let from = u.at + wrap + 1 - h.time.now
+            let open = h.open.now
+            let level = h.level.now
+            for i in 0..n {
+                let j = (from + i) & wrap
+                h.l1 += open * (u.line_l[j].to_f64() - h.l1)
+                h.l2 += open * (h.l1 - h.l2)
+                h.r1 += open * (u.line_r[j].to_f64() - h.r1)
+                h.r2 += open * (h.r1 - h.r2)
+                wet_l[i] += level * (ll * h.l2 + lr * h.r2)
+                wet_r[i] += level * (rl * h.l2 + rr * h.r2)
+            }
+        } else {
+            for i in 0..n {
+                let to = u.at + i + wrap + 1
+                let blend = echo_eased(tap_blend(mut h.time, fade))
+                let l = u.line_l[(to - h.time.now) & wrap]
+                let r = u.line_r[(to - h.time.now) & wrap]
+                if h.time.left > 0 {
+                    l = mixed(l, u.line_l[(to - h.time.next) & wrap], blend)
+                    r = mixed(r, u.line_r[(to - h.time.next) & wrap], blend)
+                    tap_advance(mut h.time)
+                }
+                let (ll, lr, rl, rr) = echo_sides(glide_next(mut h.place))
+                let open = glide_next(mut h.open)
+                let level = glide_next(mut h.level)
+                h.l1 += open * (l.to_f64() - h.l1)
+                h.l2 += open * (h.l1 - h.l2)
+                h.r1 += open * (r.to_f64() - h.r1)
+                h.r2 += open * (h.r1 - h.r2)
+                wet_l[i] += level * (ll * h.l2 + lr * h.r2)
+                wet_r[i] += level * (rl * h.l2 + rr * h.r2)
+            }
+        }
+        if u.frame % TAPS_CHUNK == 0 {
+            h.l1 = settle_f64(h.l1)
+            h.l2 = settle_f64(h.l2)
+            h.r1 = settle_f64(h.r1)
+            h.r2 = settle_f64(h.r2)
+        }
+        u.heads[k] = h
+    }
+    for i in 0..n {
+        let mix = glide_next(mut u.mix).to_f32()
+        left[i] = mixed(left[i], audio.denorm_guard(wet_l[i].to_f32()), mix)
+        right[i] = mixed(right[i], audio.denorm_guard(wet_r[i].to_f32()), mix)
+    }
+    u.at = (u.at + n) & wrap
+}
+
+// How much of the left and the right go to the left, and then to the right. In the middle the sound stays as it is, and at
+// one side both halves of it come from there.
+@inline
+priv fn echo_sides(place: f64) -> (f64, f64, f64, f64) {
+    let to = std.f64.abs(place)
+    let near = 1.0 - to / 2.0
+    if place < 0.0 { (near, to / 2.0, 0.0, 1.0 - to) } else { (1.0 - to, 0.0, to / 2.0, near) }
+}

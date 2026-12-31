@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -13,4 +13,15 @@ test('every script of the page parses', () => {
     const { status, stderr } = spawnSync(process.execPath, ['--check', name], { cwd: web, encoding: 'utf8' })
     assert.equal(status, 0, stderr)
   }
+})
+
+// A function that a merge renamed parses all the same, and fails only once somebody presses its button.
+test('main.js calls no function that is gone', () => {
+  const text = readFileSync(new URL('./main.js', import.meta.url), 'utf8')
+  const ofBrowser = ['matchMedia', 'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame']
+  const called = new Set(Array.from(text.matchAll(/(?<![.\w$])([a-z][\w$]*)\(/g), ([, name]) => name))
+  const gone = [...called].filter((name) => !(name in globalThis) && !ofBrowser.includes(name) &&
+    // Declared as a function or a method, or named without a call: imported, taken or assigned.
+    !new RegExp(`function\\*? ${name}\\(|^\\s*(async )?${name}\\(.*\\{$|(?<![.\\w$])${name}\\b(?!\\()`, 'm').test(text))
+  assert.deepEqual(gone, [])
 })

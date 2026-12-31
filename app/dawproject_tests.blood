@@ -261,3 +261,23 @@ test "dawproject export plan and xml use frozen audio for frozen tracks" {
     assert(!xml.contains("audio/sample-${s}.wav"))
 }
 
+
+test "a clip of a dawproject that hides its beginning stays at its place, and notes can be heard" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(kept) = test_sample(mut m, "kick.wav", 192000) else { assert(false); return }
+    let xml = std.text.replace(sample_dawproject_xml(), "<Clip time=\"0\" duration=\"4\"", "<Clip time=\"4\" duration=\"4\" playStart=\"0.5\" playStop=\"2.5\"")
+    xml = std.text.replace(xml, "<Clip time=\"1\" duration=\"4\"", "<Clip time=\"1\" duration=\"3\" contentTimeUnit=\"beats\" playStart=\"1\"")
+    assert(m.open_dawproject("Cut", std.bytes.of_str(xml).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([kept]))
+    let p = m.song.project()
+    assert(p.clips.len() == 2)
+    let kick = p.clips[0]
+    assert(kick.start == 4.0 && std.f64.abs(kick.offset - 0.5) < 0.000001 && std.f64.abs(kick.dur - 2.0) < 0.000001)
+    // The second note is one beat into the content, where the clip begins.
+    let lead = p.clips[1]
+    assert(lead.start == 1.0 && lead.offset == 1.0 && lead.dur == 3.0)
+    assert(p.tracks[2].instrument is .Some(d) && d.kind == catalog.SYNTH)
+}

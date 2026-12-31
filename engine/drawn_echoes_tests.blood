@@ -1,0 +1,50 @@
+namespace engine
+
+test "an echo drawn eight seconds after the sound is heard, though the track was silent for so long" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 800.0)]), [(9.0, 0.0, catalog.TAPS)])
+    words[1] = 60.0
+    // One track of six numbers and one device of six come before the settings.
+    let first = 32u64
+    words[first + catalog.TAPS_SPAN.to_u64()] = 4.0
+    words[first + catalog.TAPS_MIX.to_u64()] = 100.0
+    for i in 0..16u64 { words[first + catalog.TAPS_LEVELS.to_u64() + i] = if i == 15 { 100.0 } else { 0.0 } }
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 66_000, 128)
+    assert silent(l[0..64_000]) && near(l[64_400], 0.5)
+}
+
+// Hiss through one echo a fifth of a beat later, behind a limiter or not. Beats last 2,000 frames and 4,000 from beat 2 on, and the loop
+// goes from frame 1,500 to 5,000, so its end is a change of the tempo as well.
+priv fn echo_in_loop(late: bool, block: u64) -> Vec<f32> {
+    let devices: Vec<(f64, f64, u32)> = if late { [(9.0, 0.0, catalog.LIMITER)] } else { [] }
+    devices.push((10.0, 0.0, catalog.TAPS))
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), devices)
+    words[1] = 240.0
+    words[4] = 1.0
+    words[5] = 1500.0 / RATE
+    words[6] = 5000.0 / RATE
+    let first = 26 + 6 * devices.len() + if late { catalog.param_count(catalog.LIMITER).to_u64() } else { 0 }
+    words[first + catalog.TAPS_SPAN.to_u64()] = 0.0
+    words[first + catalog.TAPS_ROUND.to_u64()] = 0.0
+    words[first + catalog.TAPS_MIX.to_u64()] = 100.0
+    words[first + catalog.TAPS_TIMES.to_u64()] = 10.0
+    for i in 1..16u64 { words[first + catalog.TAPS_LEVELS.to_u64() + i] = 0.0 }
+    words.append_copy([1.0, 0.0, 2.0, 120.0, 0.0])
+    words[14] += 5.0
+    let e = open()
+    let hiss: Vec<f32> = [(0.1 * std.f64.sin(0.37 * (i * i % 9973).to_f64())).to_f32() for i in 0..8000u64]
+    assert e.begin_sample(1, 1, 8000) && e.write_sample(1, 0, 0, hiss)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    render(mut e, 6000, block).0
+}
+
+test "drawn echoes change their tempo with the sound that reaches them, after a late effect and around a loop" {
+    let plain = echo_in_loop(false, 128)
+    let late = echo_in_loop(true, 128)
+    let by = limiter_delay()
+    assert !silent(plain[4900..5600])
+    for i in 4900..5600u64 { assert near(late[i + by], plain[i]) }
+    assert echo_in_loop(true, 64) == late
+}

@@ -1,0 +1,138 @@
+/// Invented sounds made for Vital: what our Wavetable makes of them, the preview, and files in strange forms.
+namespace app;
+
+// A cycle of a saw as bright as one of ours, or of a sine.
+priv fn vital_wave(saw: bool) -> str {
+    let bytes: Vec<u8> = []
+    for i in 0..2048u64 {
+        let x = 0.0f64
+        for h in 1..=(if saw { 16u64 } else { 1 }) { x += std.f64.sin(std.f64.TAU * (i * h).to_f64() / 2048.0) / h.to_f64() }
+        let word = x.to_f32().to_bits()
+        for shift in [0u32, 8, 16, 24] { bytes.push(((word >> shift) & 255).to_u8()) }
+    }
+    std.enc.base64_str(bytes, .Standard)
+}
+
+priv fn vital_file(name: str, settings: str, connections: str) -> str {
+    let table = "{\"name\":\"Pair\",\"groups\":[{\"components\":[{\"type\":\"Wave Source\",\"keyframes\":[{\"position\":0,\"wave_data\":\"${vital_wave(false)}\"},{\"position\":256,\"wave_data\":\"${vital_wave(true)}\"}]}]}]}"
+    "{\"preset_name\":\"$name\",\"settings\":{$settings,\"wavetables\":[$table,$table,$table],\"modulations\":[$connections]}}"
+}
+
+priv fn vital_said(file: str) -> VitalSound { vital_sound(std.bytes.of_str("File"), std.bytes.of_str(file)).0 }
+
+fn VitalSound.at(s: VitalSound, index: u32) -> f64 { s.params[index.to_u64()] }
+
+priv fn vital_near(a: f64, b: f64) -> bool { (a - b).abs() <= 0.001 * std.f64.max(1.0, b.abs()) }
+
+test "a sound made for Vital brings its two loudest oscillators, filter, envelopes, LFO and glide" {
+    let s = vital_said(vital_file("Moving bass", "\"osc_1_on\":1,\"osc_1_level\":0.5,\"osc_1_wave_frame\":128,\"osc_1_transpose\":-12,\"osc_1_unison_voices\":5,\"osc_1_unison_detune\":3,\"osc_2_on\":1,\"osc_2_level\":0.2,\"osc_3_on\":1,\"osc_3_level\":1.0,\"osc_3_unison_voices\":3,\"osc_3_unison_detune\":2,\"filter_1_on\":1,\"filter_1_cutoff\":69,\"filter_1_resonance\":0.25,\"filter_1_style\":1,\"osc_3_destination\":3,\"env_1_attack\":0.5,\"env_1_decay\":1,\"env_1_sustain\":0.5,\"env_1_release\":1,\"env_4_attack\":1,\"env_4_decay\":1,\"env_4_sustain\":0,\"env_4_release\":1,\"portamento_time\":-2,\"polyphony\":1,\"lfo_2_sync\":0,\"lfo_2_frequency\":2,\"reverb_on\":1,\"modulation_1_amount\":0.3,\"modulation_2_amount\":0.4,\"modulation_3_amount\":0.5,\"modulation_4_amount\":0.5",
+        "{\"source\":\"env_4\",\"destination\":\"filter_1_cutoff\"},{\"source\":\"lfo_2\",\"destination\":\"osc_1_wave_frame\"},{\"source\":\"macro_control_1\",\"destination\":\"osc_1_level\"},{\"source\":\"lfo_1\",\"destination\":\"chorus_dry_wet\"}"))
+    assert s.name == "Moving bass" && s.params.len() == catalog.WT_COUNT.to_u64()
+    // Oscillator 2 is the quietest. The levels are squares.
+    assert vital_near(s.at(catalog.WT_MIX), 0.8) && s.at(catalog.WT_TUNE_A) == -1200.0 && s.at(catalog.WT_UNISON) == 3.0 && vital_near(s.at(catalog.WT_DETUNE), 8.0)
+    assert vital_near(s.at(catalog.WT_CUTOFF), 440.0) && s.at(catalog.WT_RESONANCE) == 0.25 && s.at(catalog.WT_STEEP) == 1.0
+    assert vital_near(s.at(catalog.WT_ATTACK), 0.0625) && s.at(catalog.WT_SUSTAIN) == 0.5 && s.at(catalog.WT_ATTACK_2) == 1.0 && s.at(catalog.WT_SUSTAIN_2) == 0.0
+    assert s.at(catalog.WT_GLIDE) == 0.25 && s.at(catalog.WT_ONE_VOICE) == 1.0 && s.at(catalog.WT_RATE) == 4.0 && s.at(catalog.WT_SYNC) == 0.0
+    assert s.at(catalog.WT_SOURCE) == 1.0 && s.at(catalog.WT_DESTINATION) == catalog.WT_CUTOFF.to_f64() && vital_near(s.at(catalog.WT_AMOUNT), 0.3 * 1.0703)
+    // An LFO that only goes up from the setting is a sine around a higher one.
+    assert s.at(catalog.WT_SOURCE + 3) == 3.0 && vital_near(s.at(catalog.WT_AMOUNT + 3), 0.2) && vital_near(s.at(catalog.WT_POSITION_A), 0.7)
+    assert s.came == "2 oscillators, 2 tables, filter, 2 connections" && s.tables == [2, 2] && s.at(catalog.WT_TABLE_A) == 20.0 && s.at(catalog.WT_TABLE_B) == 20.0
+    for line in ["oscillator 2, the quietest of three", "effect: reverb", "macro control 1 to osc 1 level", "unison of oscillator 1 on its own", "way of an oscillator around the filter"] { assert s.left_out.contains(line) }
+    assert !s.left_out.any({ x => x.contains("chorus") || x.starts_with("table") })
+}
+
+test "a silent oscillator of a sound for Vital comes in if a connection of ours opens it" {
+    let osc = "\"osc_1_on\":1,\"osc_1_level\":0,\"osc_2_on\":1,\"osc_2_level\":0,\"env_2_attack\":1,\"modulation_7_amount\":0.7"
+    // Six others come first in the file, and their two envelopes would take both places that ours has beside the first.
+    let others = "\"modulation_1_amount\":0.1,\"modulation_2_amount\":0.1,\"modulation_3_amount\":0.1,\"modulation_4_amount\":0.1,\"modulation_5_amount\":0.1,\"modulation_6_amount\":0.1"
+    let one = "{\"source\":\"env_3\",\"destination\":\"osc_1_tune\"},{\"source\":\"env_4\",\"destination\":\"osc_1_tune\"},"
+    let level = "{\"source\":\"env_2\",\"destination\":\"osc_1_level\"}"
+    let s = vital_said(vital_file("Swell", "$osc,$others", "$one$one$one$level"))
+    assert s.came == "1 oscillator, 1 table, 4 connections" && s.at(catalog.WT_LEVEL) == 0.0 && s.at(catalog.WT_ATTACK_2) == 1.0
+    assert s.at(catalog.WT_SOURCE) == 1.0 && s.at(catalog.WT_DESTINATION) == catalog.WT_LEVEL.to_f64()
+    // Open, it is as loud as one that stands at that level.
+    let still = vital_said(vital_file("Still", "\"osc_1_on\":1,\"osc_1_level\":0.7", ""))
+    assert vital_near(s.at(catalog.WT_AMOUNT), still.at(catalog.WT_LEVEL)) && still.at(catalog.WT_LEVEL) > 0.3
+    // The velocity opens it too, by a setting of its own.
+    let hard = vital_said(vital_file("Hard", "\"osc_1_on\":1,\"osc_1_level\":0,\"modulation_1_amount\":0.7", "{\"source\":\"velocity\",\"destination\":\"osc_1_level\"}"))
+    assert hard.at(catalog.WT_LEVEL) == still.at(catalog.WT_LEVEL) && hard.at(catalog.WT_VELOCITY) == 1.0
+    // One that nothing opens stays out, and so does one that is switched off.
+    for (on, more) in [(1u32, "\"modulation_1_amount\":-0.7"), (1, "\"modulation_1_amount\":0.7,\"modulation_1_bypass\":1"), (0, "\"modulation_1_amount\":0.7"), (1, "\"modulation_2_amount\":0.7")] {
+        assert vital_said(vital_file("Off", "\"osc_1_on\":$on,\"osc_1_level\":0,$more", level)).left_out == ["this sound: none of its oscillators is on"]
+    }
+    // Beside one that is heard there is no such connection, and the list says so.
+    let two = vital_said(vital_file("Two", "\"osc_1_on\":1,\"osc_1_level\":0,\"osc_2_on\":1,\"osc_2_level\":0.5,\"modulation_1_amount\":0.7", level))
+    assert two.came == "1 oscillator, 1 table, 0 connections" && two.left_out.contains("oscillator 1, which starts silent") && two.left_out.contains("env 2 to osc 1 level")
+    let r = Rig.empty()
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("Swell", "$osc,$others", "$one$one$one$level")))
+    assert r.m.open_vital(std.bytes.of_str("[${std.json.encode(sound)}]"), waves, -1.0, -1.0)
+    r.redraw()
+    r.press_button("Import")
+    let p = r.m.song.project()
+    assert p.tracks.len() == 1 && p.tracks[0].instrument is .Some(d) && d.params[catalog.WT_DESTINATION.to_u64()] == catalog.WT_LEVEL.to_f64()
+}
+
+test "a table without drawn waves is named, and one of ours takes its place" {
+    let s = vital_said("{\"settings\":{\"osc_1_on\":1,\"osc_1_level\":0.5,\"wavetables\":[{\"name\":\"Grain\",\"groups\":[{\"components\":[{\"type\":\"Audio File Source\"}]}]}]}}")
+    assert s.at(catalog.WT_TABLE_A) == 0.0 && s.tables == [0] && s.came == "1 oscillator, 0 tables, 0 connections"
+    assert s.left_out == ["table “Grain” of oscillator 1, which has no drawn waves: our “${catalog.WT_TABLES[0]}” takes its place"]
+    assert vital.WAVE == synth.OWN_WAVE && vital.MOST_WAVES <= synth.OWN_MOST
+}
+
+test "strange numbers in a sound for Vital stay inside our ranges" {
+    for x in ["1e308", "-1e308", "1e999", "-0", "null", "\"1\"", "5E-324", "[]"] {
+        let settings = "\"osc_1_level\":0.5,\"osc_1_on\":1,\"filter_1_on\":1,\"modulation_1_amount\":1,\"modulation_2_amount\":-1"
+        for name in ["osc_1_wave_frame", "osc_1_transpose", "osc_1_tune", "osc_1_unison_voices", "osc_1_unison_detune", "osc_1_detune_range", "osc_1_destination", "filter_1_cutoff", "filter_1_resonance", "filter_1_blend", "env_1_attack", "env_2_decay", "lfo_1_frequency", "lfo_1_tempo", "lfo_1_sync", "volume", "portamento_time", "polyphony", "velocity_track"] { settings.push(",\"$name\":$x") }
+        let s = vital_said(vital_file("Odd", settings, "{\"source\":\"lfo_1\",\"destination\":\"filter_1_cutoff\"},{\"source\":\"env_2\",\"destination\":\"osc_1_transpose\"}"))
+        assert s.params.len() == catalog.WT_COUNT.to_u64()
+        for i in 0..s.params.len() { if catalog.param(catalog.WAVETABLE, i.to_u32()) is .Some(p) { assert s.params[i] >= p.min && s.params[i] <= p.max } }
+    }
+    assert vital_said("{\"preset_name\":1").left_out == ["this sound: the file is damaged"] && vital_said("[]").params.is_empty()
+    assert vital_said("{\"settings\":{\"osc_1_on\":0}}").left_out == ["this sound: none of its oscillators is on"]
+}
+
+test "sounds for Vital show a preview, and Import is one undo step" {
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7,\"delay_on\":1", "")))
+    let one = std.json.encode(sound)
+    let both = waves.clone()
+    both.append_cloned(waves)
+    let two = std.json.encode(vital_said("{}"))
+    let r = Rig.empty()
+    let before = r.m.song.save()
+    assert r.m.open_vital(std.bytes.of_str("[$one,$two,$one]"), both, -1.0, -1.0) && r.m.menu is .Vital && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    let p = r.m.song.project()
+    assert r.m.menu is .None && [t.name.clone() for t in p.tracks] == ["One", "One"] && r.m.notice == "Imported 2 sounds made for Vital."
+    assert p.tracks[0].instrument is .Some(d) && d.kind == catalog.WAVETABLE && d.params[catalog.WT_ATTACK.to_u64()] < 0.01
+    // Each has its table as a recording of its own, which the host stores.
+    let ids = [if t.instrument is .Some(d) { d.samples[0] } else { 0 } for t in p.tracks]
+    assert ids[0] != 0 && ids[1] != 0 && ids[0] != ids[1]
+    for id in ids {
+        assert r.m.song.sample(id) is .Some(x) && x.rate == 65_535.0 && x.frames == 4096
+        assert r.m.effects.contains((OWN_TABLE, id.to_f64())) && r.m.table.made.any({ x => x.0 == id && x.1 == waves })
+    }
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty() && !r.m.song.can_undo()
+    let before = r.m.song.save()
+    // Cancel changes nothing, and neither does a list that makes no sense.
+    assert r.m.open_vital(std.bytes.of_str("[$one]"), waves, -1.0, -1.0)
+    r.redraw()
+    r.press_button("Cancel")
+    assert r.m.vital.is_none() && r.m.song.save() == before
+    for text in ["", "[]", "{}", "[1]", "[{\"name\":\"a\",\"params\":[1],\"came\":\"\",\"left_out\":[]}]"] { assert !r.m.open_vital(std.bytes.of_str(text), [], -1.0, -1.0) }
+    assert !r.m.open_vital(std.bytes.of_str("[$one]"), waves, std.f64.NAN, 0.0)
+    // Waves that do not belong to the list.
+    assert !r.m.open_vital(std.bytes.of_str("[$one]"), waves[1..], -1.0, -1.0) && !r.m.open_vital(std.bytes.of_str("[$one]"), Vec.filled(waves.len(), std.f32.NAN), -1.0, -1.0)
+}
+
+test "one sound for Vital goes on the instrument track where it was dropped" {
+    let r = Rig.empty()
+    let id = r.m.song.add_track("Keys") ?? 0
+    r.redraw()
+    let (sound, waves) = vital_sound([], std.bytes.of_str(vital_file("One", "\"osc_1_on\":1,\"osc_1_level\":0.7", "")))
+    assert r.m.open_vital(std.bytes.of_str("[${std.json.encode(sound)}]"), waves, r.m.timeline_x() + 5.0, r.m.lanes_y() + 5.0)
+    r.redraw()
+    r.press_button("Import")
+    let p = r.m.song.project()
+    assert p.tracks.len() == 1 && p.tracks[0].id == id && p.tracks[0].name == "Keys" && p.tracks[0].instrument.is_some()
+}
