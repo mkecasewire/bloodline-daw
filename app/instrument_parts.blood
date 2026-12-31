@@ -145,7 +145,10 @@ pub fn knob(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: 
             if idle { return }
             let at = travel_of(p, m.held_value(of) ?? stored)
             let zero = if p.min < 0.0 && p.max > 0.0 { travel_of(p, 0.0) } else { 0.0 }
-            sweep(mut c, middle, 15.0, std.f64.min(at, zero), std.f64.max(at, zero), 5.0, if led.is_some() && m.held_value(of).is_none() { FILL } else { bar })
+            let ink = if led.is_some() && m.held_value(of).is_none() { FILL } else { bar }
+            // Broader while the hand writes it, and with a thin line along it while a lane has the say.
+            sweep(mut c, middle, 15.0, std.f64.min(at, zero), std.f64.max(at, zero), if ink == RED { 8.0 } else { 5.0 }, ink)
+            if ink == ON { sweep(mut c, middle, 15.0, std.f64.min(at, zero), std.f64.max(at, zero), 1.0, CHALK) }
             let (sx, sy) = around(at)
             c.line(ui.canvas.Pt.new((w / 2.0 + 5.0 * sx).to_f32(), (DIAL_Y + 5.0 * sy).to_f32()),
                 ui.canvas.Pt.new((w / 2.0 + 17.0 * sx).to_f32(), (DIAL_Y + 17.0 * sy).to_f32()), ui.canvas.StrokeStyle { width: 2.5, ink: rgb(TEXT) })

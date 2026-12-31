@@ -270,7 +270,7 @@ pub fn draw_cell_keys(mut v: ui.View<Msg>, m: Model) {
             if n.pitch < low || n.pitch > high { continue }
             let a = std.f64.max(0.0, n.start - t.offset)
             let b = std.f64.min(dur, n.start - t.offset + n.length)
-            if b > a { block(mut v, x + a * z, 1.0 + (high - n.pitch).to_f64() * row, (b - a) * z, row - 1.0, rgb(DIM_TEXT)) }
+            if b > a { block(mut v, x + a * z, 1.0 + (high - n.pitch).to_f64() * row, (b - a) * z, std.f64.max(1.0, std.f64.floor((row - 1.0) / 2.0)), rgb(DIM_TEXT)) }
         }
         for p in t.played {
             let a = std.f64.max(0.0, p.from * t.bpm / 60.0) + t.phase

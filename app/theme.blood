@@ -108,6 +108,13 @@ pub const TRACK_COLOURS: [u32; 12] = [
     0xC69F79, 0x8AA5A7, 0x5886EB, 0xC76B8A,
 ]
 
+/// The second set of track colours, which a person can choose. Each keeps roughly its hue, but one next to another also differs in
+/// brightness. It is only another way to show a palette index: songs and exported files keep the usual colours.
+pub const APART_LIGHT: [u32; 12] = [
+    0xA17E72, 0xF6E6B9, 0xB6AA45, 0xB8DA7B, 0x88AC8D, 0x90D1FF, 0x8183A9, 0xE899C5,
+    0xC2742B, 0xA7F4FA, 0x6891E3, 0xF1C0C2,
+]
+
 /// A colour from its hex number.
 pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 

@@ -784,18 +784,18 @@ priv fn pad_rail(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
     let number_y = h - 16.0
     let (from, long): (f64, f64) = if across { (4.0, w - 8.0) } else { (4.0, number_y - 10.0) }
     v.stack_at("slide", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
-        let bar = rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL))
+        let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
         if across {
             let y = 8.0
             block(mut v, from, y, long, 6.0, rgb(RULE))
             block(mut v, from + 1.0, y + 1.0, long - 2.0, 4.0, rgb(TROUGH))
-            block(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
+            moved_bar(mut v, from + long * std.f64.min(at, 0.5), y, long * std.f64.abs(at - 0.5), 6.0, bar)
             block(mut v, std.f64.clamp(std.f64.round(from + long * at) - 1.0, from, from + long - 3.0), y - 3.0, 3.0, 12.0, rgb(TEXT))
         } else {
             let left = std.f64.round(w / 2.0) - 3.0
             block(mut v, left, from, 6.0, long, rgb(RULE))
             block(mut v, left + 1.0, from + 1.0, 4.0, long - 2.0, rgb(TROUGH))
-            block(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
+            moved_bar(mut v, left, from + long * (1.0 - at), 6.0, long * at, bar)
             block(mut v, left - 6.0, std.f64.clamp(std.f64.round(from + long * (1.0 - at)) - 2.0, from, from + long - 4.0), 18.0, 4.0, rgb(TEXT))
         }
         if !(m.edit is .Some(e) && typing_here(e, id, index)) { write(mut v, setting_text(p, value), 0.0, number_y, w, 14.0, pad_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center)) }

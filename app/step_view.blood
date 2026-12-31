@@ -794,6 +794,8 @@ priv fn paint_hit(mut v: ui.View<Msg>, n: notes.Note, x: f64, c: StepCell, l: St
     block(mut v, left, y + 1.0, w, room, ink.with_alpha(0.3 * strong))
     // One that plays by chance is filled only as wide as it is likely.
     block(mut v, left, y + 1.0 + room - high, std.f64.max(1.0, std.f64.round(w * n.chance)), high, ink.with_alpha(strong))
+    // A muted one is struck through.
+    if n.mute { block(mut v, left, y + 1.0 + std.f64.floor(room / 2.0), w, 2.0, rgb(TEXT).with_alpha(strong)) }
 }
 
 priv fn step_keys(mut v: ui.View<Msg>) {

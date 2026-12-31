@@ -259,6 +259,7 @@ priv fn draw_steps(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
             let left = std.f64.round(wide * i.to_f64())
             let size = std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
             block(mut v, left, top, size, std.f64.max(2.0, std.f64.abs(y - STEPS_H / 2.0)), rgb(if !now.notes && part == i.to_f64() { RED } else { LINK }))
+            if !now.notes && part == i.to_f64() { block(mut v, left, STEPS_H - 3.0, size, 3.0, rgb(TEXT)) }
         }
         block(mut v, 0.0, STEPS_H / 2.0, w, 1.0, rgb(DIM_TEXT))
         v.row("press", ui.Box { w: .Fill, h: .Fill }) { mut v =>

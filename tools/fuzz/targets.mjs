@@ -815,6 +815,7 @@ const CALLS = {
     app_caught: ['h', 'text'],
     app_appearance: ['h', 'channel', 'channel', 'percent', 'channel', 'channel'],
     app_own_theme: ['h', 'json'],
+    app_track_colours: ['h', 'channel'],
     app_theme_text: ['h', 'channel', 'out8'],
     app_language: ['h', 'channel'],
     app_template: ['h', 'channel'],

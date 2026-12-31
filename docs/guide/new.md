@@ -1026,6 +1026,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. Choose the size of the
   interface in the preferences instead. [Preferences: Appearance](app) See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Tell tracks apart without relying on hue.** **Track colours: Easy to tell apart** shows neighbouring colours in different
+  brightness, too. Songs stay as they are. Meters have a line where it gets too loud, and muted clips, muted notes and
+  automated sliders are marked with a letter or a line. [Preferences: Appearance](app) See [Your first song](README.md).
 - **Make your own colours.** Choose a light, dark or high contrast theme, one of four ready palettes or your own, and
   a size that suits you. Bloodline adjusts colours to keep text readable. [Preferences: Appearance](app) See [Your
   first song](README.md).
