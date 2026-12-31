@@ -1223,6 +1223,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
+- **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
+  undo takes back all of it, and five are there to start with. [My chains…](app) See [Keyboard and mouse
+  shortcuts](shortcuts.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or
   REAPER, and see first what changes. [Preferences: Keyboard](app) See [Keyboard and mouse shortcuts](shortcuts.md).
 - **Start from your own template.** Keep the tracks, effects and routes of a song under a name, with or without its

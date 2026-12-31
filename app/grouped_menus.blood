@@ -40,6 +40,8 @@ pub struct Entry {
     pub why: str
     pub on: bool
     pub msg: Msg
+    /// Its command, if it is one.
+    pub name: str = ""
 }
 
 // A line of a menu: an entry by its place in the list, or a group by its name.
@@ -367,7 +369,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
             if c.name != name { continue }
             let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
             let why = missing_on(m, c.needs, id)
-            let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
+            let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone(), name: name.clone() }
             match kind {
                 .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Lyrics" => m.lyrics.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, "Chords to play" => m.chord_shapes.open, _ => false }
                 .Clip | .Empty => clip_entry(m, mut e)
@@ -537,15 +539,15 @@ priv fn Model.cell_takes(m: Model, group: str, label: str) -> bool {
 priv fn effect_entries(m: Model) -> Vec<Entry> {
     let out: Vec<Entry> = []
     let groups: [str; 6] = ["", "Loudness", "Colour", "Movement", "Space and voice", "More"]
-    out.push(Entry { group: "", label: "Plugin…", keys: "", why: "", on: false, msg: .Plugin { msg: .Choose } })
+    out.push(Entry { group: "", label: "Plugin…", keys: "", why: "", on: false, msg: .Plugin { msg: .Choose }, name: "Add effect: Plugin…" })
     for group in groups { for kind in catalog.EFFECTS {
-        if effect_group(kind) == group { out.push(Entry { group: group.clone(), label: catalog.kind_name(kind) ?? "", keys: "", why: "", on: false, msg: .Device { msg: .Add { kind } } }) }
+        if effect_group(kind) == group { out.push(Entry { group: group.clone(), label: catalog.kind_name(kind) ?? "", keys: "", why: "", on: false, msg: .Device { msg: .Add { kind } }, name: "Add effect: ${catalog.kind_name(kind) ?? ""}" }) }
     } }
     for kind in catalog.NOTE_EFFECTS {
         let why = if m.note_kinds() > 0 { "" } else { "Open the effects of an instrument track first." }
         // Those that change notes one by one have a group of their own.
         let single = kind == catalog.NOTE_VELOCITY || kind == catalog.NOTE_LENGTH || kind == catalog.NOTE_PITCH || kind == catalog.NOTE_RANDOM
-        out.push(Entry { group: if single { "Single notes" } else { "Notes" }, label: catalog.kind_name(kind) ?? "", keys: "", why, on: false, msg: .Device { msg: .Add { kind } } })
+        out.push(Entry { group: if single { "Single notes" } else { "Notes" }, label: catalog.kind_name(kind) ?? "", keys: "", why, on: false, msg: .Device { msg: .Add { kind } }, name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}" })
     }
     out
 }
@@ -670,7 +672,7 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         let keys = m.with_own_keys(e.keys)
-        entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { e.msg.clone() })
+        entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
