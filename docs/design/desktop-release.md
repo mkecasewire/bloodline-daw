@@ -1,4 +1,4 @@
-# Release the Windows and Linux apps
+# Release the Windows, Linux and Mac apps
 
 Only the maintainer publishes a release. The build and the tests below publish nothing.
 
@@ -77,6 +77,7 @@ Nothing of this is built. Once the owner has the account, these things change to
 - `pageOnly` in `desktop/updates.cjs` no longer names the Mac. The way of Windows takes over: ask, download, check, replace on a quiet close.
 - Copies from before cannot replace themselves and refuse a manifest with two files. Publish one last manifest with the `.dmg`
   alone for the first signed version, so that they still open the page. List the `.zip` from the version after it.
+  Whoever skips that version hears of no later one, so leave time between the two.
 - The address of the page, the `appId` and the data folder stay, or songs are lost.
 
 ## Try it first
