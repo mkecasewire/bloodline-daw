@@ -124,6 +124,6 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             picture_knob(mut v, m, x, index, name, "knob-black-64", if big { 64.0 } else { 42.0 }, 80.0, KICK_INK)
         }
     }
-    at_place(mut v, 20, 20.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_FOLLOW, .Some("Follow the keys"), 156.0) }
-    at_place(mut v, 21, 184.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_STOP, .Some("Stop with the key"), 156.0) }
+    at_place(mut v, 20, 44.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_FOLLOW, .Some("Follow the keys"), 132.0) }
+    at_place(mut v, 21, 208.0, 363.0) { mut v => synth_switch(mut v, m, x, catalog.KICK_STOP, .Some("Stop with the key"), 132.0) }
 }
