@@ -1490,6 +1490,18 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
     finish(mut s, move before)
 }
 
+/// The plan as it would be without some effects of Main, and with Main at 0 dB if `open_main`. The song stays as it is.
+pub fn Session.plan_without(mut s: Session, main_effects: [u32], open_main: bool, posted: f64, mut out: [f64]) -> u64 {
+    let kept = s.p.clone()
+    for i in 0..s.p.main_effects.len() {
+        if main_effects.any({ id => id == s.p.main_effects[i].id }) { s.p.main_effects[i].on = false }
+    }
+    if open_main { s.p.master_gain = 1.0 }
+    let need = s.plan(posted, mut out)
+    s.p = kept
+    need
+}
+
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
