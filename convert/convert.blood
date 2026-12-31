@@ -28,8 +28,8 @@ pub struct Resampler {
     priv settings: Settings
     priv length: u64
     priv filter: Filter
-    priv left: Vec<f32>
-    priv right: Vec<f32>
+    // The last frames that came in, both channels of a frame side by side.
+    priv ring: Vec<f64>
     priv capacity: u64
     priv received: u64
     priv sent: u64 = 0
@@ -51,8 +51,7 @@ pub fn Resampler.new(settings: Settings) -> Option<Resampler> {
     let received = if settings.wrap { 0 } else { filter.before }
     .Some(Resampler {
         settings, length, capacity, received, filter: move filter
-        left: Vec.filled(2 * capacity, 0.0)
-        right: if settings.channels == 2 { Vec.filled(2 * capacity, 0.0) } else { [] }
+        ring: Vec.filled(2 * capacity * settings.channels.to_u64(), 0.0)
         numerator: a / divisor, denominator: b / divisor
     })
 }
@@ -86,13 +85,17 @@ pub fn Resampler.next_frame(s: Resampler) -> Option<u64> {
 }
 
 // Keep the ring twice so every convolution sees a contiguous slice, even across the join.
-priv fn Resampler.push(mut s: Resampler, l: f32, r: f32) {
+@inline
+priv fn Resampler.push(mut s: Resampler, l: f64, r: f64) {
     let at = s.received % s.capacity
-    s.left[at] = l
-    s.left[at + s.capacity] = l
     if s.settings.channels == 2 {
-        s.right[at] = r
-        s.right[at + s.capacity] = r
+        for i in [2 * at, 2 * (at + s.capacity)] {
+            s.ring[i] = l
+            s.ring[i + 1] = r
+        }
+    } else {
+        s.ring[at] = l
+        s.ring[at + s.capacity] = l
     }
     s.received += 1
 }
@@ -113,9 +116,10 @@ pub fn Resampler.feed(mut s: Resampler, left: [f32], right: [f32]) -> u64 {
         let l = left[i]
         let r = if stereo { right[i] } else { 0.0 }
         if s.filter.width == 1 {
-            s.push(l, r)
+            // Only the bits pass through, so that even a number that is none stays as it is.
+            s.push(std.f64.from_bits(l.to_bits().to_u64()), std.f64.from_bits(r.to_bits().to_u64()))
         } else {
-            s.push(if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 })
+            s.push(if l.is_finite() { l.to_f64() } else { 0.0 }, if r.is_finite() { r.to_f64() } else { 0.0 })
         }
     }
     if !s.settings.wrap && at + n == s.settings.frames {
@@ -130,27 +134,54 @@ pub fn Resampler.read(mut s: Resampler, mut left: [f32], mut right: [f32]) -> u6
     if right.len() != (if stereo { left.len() } else { 0 }) { return 0 }
     let want = std.num.min(left.len(), s.length - s.sent)
     let width = s.filter.width
+    // Common rates have a row of weights for every place.
+    let exact = s.filter.phases == s.denominator
     let n = 0u64
     while n < want && s.centre + width <= s.received {
-        let start = s.centre % s.capacity
         if width == 1 {
-            left[n] = s.left[start]
-            if stereo { right[n] = s.right[start] }
-        } else {
-            let phase = s.fraction * s.filter.phases
-            let offset = (phase / s.denominator) * width
-            let blend = (phase % s.denominator).to_f64() / s.denominator.to_f64()
-            let rows = s.filter.weights[offset..offset + 2 * width]
-            left[n] = convolve(s.left[start..start + width], rows, blend)
-            if stereo { right[n] = convolve(s.right[start..start + width], rows, blend) }
+            let at = s.centre % s.capacity
+            if stereo {
+                left[n] = std.f32.from_bits(s.ring[2 * at].to_bits().to_u32())
+                right[n] = std.f32.from_bits(s.ring[2 * at + 1].to_bits().to_u32())
+            } else { left[n] = std.f32.from_bits(s.ring[at].to_bits().to_u32()) }
+            s.advance()
+            n += 1
+            continue
         }
-        s.fraction += s.numerator
-        s.centre += s.fraction / s.denominator
-        s.fraction %= s.denominator
-        n += 1
+        // Several frames at a time: each sum has to be added up in order, and one alone leaves the processor waiting.
+        let places: [Place; 4] = [Place {}; 4]
+        let count = 0u64
+        while count < std.num.min(GROUP, want - n) && s.centre + width <= s.received {
+            let phase = s.fraction * s.filter.phases
+            places[count] = Place {
+                start: s.centre % s.capacity
+                row: phase / s.denominator * width
+                blend: (phase % s.denominator).to_f64() / s.denominator.to_f64()
+            }
+            s.advance()
+            count += 1
+        }
+        let sums: [[f64; 2]; 4] = [[0.0; 2]; 4]
+        if exact && count == GROUP {
+            if stereo { sum_stereo(s.ring, s.filter, places, mut sums) } else { sum_mono(s.ring, s.filter, places, mut sums) }
+        } else {
+            for i in 0..count { sums[i] = sum_one(s.ring, s.filter, places[i], stereo) }
+        }
+        for i in 0..count {
+            left[n + i] = to_sample(sums[i][0])
+            if stereo { right[n + i] = to_sample(sums[i][1]) }
+        }
+        n += count
     }
     s.sent += n
     n
+}
+
+@inline
+priv fn Resampler.advance(mut s: Resampler) {
+    s.fraction += s.numerator
+    s.centre += s.fraction / s.denominator
+    s.fraction %= s.denominator
 }
 
 // Half of the window lies on each side of the sampling instant. No delay is added to the result.
@@ -204,16 +235,74 @@ priv fn kaiser(x: f64) -> f64 {
     sum
 }
 
-priv fn convolve(input: [f32], rows: [f64], blend: f64) -> f32 {
-    let sum = 0.0f64
-    let width = input.len()
-    if blend == 0.0 {
-        for i in 0..width { sum += input[i].to_f64() * rows[i] }
-    } else {
-        for i in 0..width {
-            let weight = rows[i] + blend * (rows[i + width] - rows[i])
-            sum += input[i].to_f64() * weight
-        }
+// How many frames are added up at a time.
+priv const GROUP: u64 = 4
+
+// Where the sum for one frame starts in the ring and in the weights, and how far it lies towards the next row.
+@derive(Copy)
+priv struct Place {
+    start: u64 = 0
+    row: u64 = 0
+    blend: f64 = 0.0
+}
+
+priv fn to_sample(sum: f64) -> f32 { std.f64.clamp(sum, -std.f32.MAX.to_f64(), std.f32.MAX.to_f64()).to_f32() }
+
+priv fn sum_one(ring: [f64], filter: Filter, place: Place, stereo: bool) -> [f64; 2] {
+    let width = filter.width
+    let rows = filter.weights[place.row..place.row + 2 * width]
+    let step = if stereo { 2u64 } else { 1u64 }
+    let input = ring[step * place.start..step * (place.start + width)]
+    let (l, r) = (0.0f64, 0.0f64)
+    for i in 0..width {
+        let weight = if place.blend == 0.0 { rows[i] } else { rows[i] + place.blend * (rows[i + width] - rows[i]) }
+        l += input[step * i] * weight
+        if stereo { r += input[2 * i + 1] * weight }
     }
-    std.f64.clamp(sum, -std.f32.MAX.to_f64(), std.f32.MAX.to_f64()).to_f32()
+    [l, r]
+}
+
+priv fn sum_stereo(ring: [f64], filter: Filter, places: [Place; 4], mut sums: [[f64; 2]; 4]) {
+    let width = filter.width
+    let (a, b, c, d) = (places[0], places[1], places[2], places[3])
+    let ia = ring[2 * a.start..2 * (a.start + width)]
+    let ib = ring[2 * b.start..2 * (b.start + width)]
+    let ic = ring[2 * c.start..2 * (c.start + width)]
+    let id = ring[2 * d.start..2 * (d.start + width)]
+    let wa = filter.weights[a.row..a.row + width]
+    let wb = filter.weights[b.row..b.row + width]
+    let wc = filter.weights[c.row..c.row + width]
+    let wd = filter.weights[d.row..d.row + width]
+    let sa = std.simd.f64x2.splat(0.0)
+    let sb = sa
+    let sc = sa
+    let sd = sa
+    for i in 0..width {
+        sa = sa + std.simd.f64x2.load_slice(ia, 2 * i) * std.simd.f64x2.splat(wa[i])
+        sb = sb + std.simd.f64x2.load_slice(ib, 2 * i) * std.simd.f64x2.splat(wb[i])
+        sc = sc + std.simd.f64x2.load_slice(ic, 2 * i) * std.simd.f64x2.splat(wc[i])
+        sd = sd + std.simd.f64x2.load_slice(id, 2 * i) * std.simd.f64x2.splat(wd[i])
+    }
+    sums = [sa.to_array(), sb.to_array(), sc.to_array(), sd.to_array()]
+}
+
+priv fn sum_mono(ring: [f64], filter: Filter, places: [Place; 4], mut sums: [[f64; 2]; 4]) {
+    let width = filter.width
+    let (a, b, c, d) = (places[0], places[1], places[2], places[3])
+    let ia = ring[a.start..a.start + width]
+    let ib = ring[b.start..b.start + width]
+    let ic = ring[c.start..c.start + width]
+    let id = ring[d.start..d.start + width]
+    let wa = filter.weights[a.row..a.row + width]
+    let wb = filter.weights[b.row..b.row + width]
+    let wc = filter.weights[c.row..c.row + width]
+    let wd = filter.weights[d.row..d.row + width]
+    let (sa, sb, sc, sd) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for i in 0..width {
+        sa += ia[i] * wa[i]
+        sb += ib[i] * wb[i]
+        sc += ic[i] * wc[i]
+        sd += id[i] * wd[i]
+    }
+    sums = [[sa, 0.0], [sb, 0.0], [sc, 0.0], [sd, 0.0]]
 }
