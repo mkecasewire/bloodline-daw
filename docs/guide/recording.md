@@ -127,6 +127,7 @@ as you like, then press **Space** or **Stop**.
 - You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
 - Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
 - Closing the window does not end the waiting. The line at the bottom says what happens.
+- Notes are not recorded meanwhile, also on an armed instrument track. **Keep what I just played** puts them on their tracks afterwards.
 
 ## Record the song itself
 
