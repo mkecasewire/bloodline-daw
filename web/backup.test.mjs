@@ -377,7 +377,7 @@ test('move a multipart browser backup from Downloads twice and name missing file
   }
 })
 
-test('an empty Untitled does not hide a real Untitled, same backup twice doubles nothing, and unbrought songs are named', () => {
+test('an empty Untitled does not hide a real Untitled, same backup twice doubles nothing, including identical rows', () => {
   const emptyHere = [{ id: 1, name: 'Untitled', seconds: 0, changed: 5000 }]
   const realUntitled = { name: 'Untitled', seconds: 42, changed: 1000 }
   const secondUntitled = { name: 'Untitled', seconds: 80, changed: 2000 }
@@ -398,16 +398,29 @@ test('an empty Untitled does not hide a real Untitled, same backup twice doubles
   assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 45, changed: 1000 }), undefined)
   assert.equal(alreadyHere(afterFirst, { name: 'Untitled', seconds: 42, changed: 9999 }), undefined)
 
-  // Closing sentence counts all backup songs and names up to five unbrought ones.
+  const local = [{ id: 2, ...realUntitled }]
+  const backup = [realUntitled, { ...realUntitled }, { ...realUntitled, changed: 1500 }, { ...realUntitled, seconds: 42.005 }]
+  const selected = () => {
+    const matched = new Set()
+    return backup.filter(song => !alreadyHere(local, song, matched))
+  }
+  assert.deepEqual(selected(), backup.slice(1))
+  local.push(...selected().map((song, i) => ({ id: i + 3, ...song })))
+  assert.deepEqual(selected(), [])
+})
+
+test('the restore summary names unchecked songs and those never reached after an error', () => {
+  const all = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(name => ({ name }))
+  const five = all.slice(0, 5)
+  const untitled = { name: 'Untitled' }
   assert.equal(
-    broughtSummary(5, 6, ['Untitled']),
+    broughtSummary([...five, untitled], new Set(five)),
     'Brought back 5 of 6 songs. Not brought: “Untitled”. Find them under Songs… in the project menu.',
   )
   assert.equal(
-    broughtSummary(1, 8, ['A', 'B', 'C', 'D', 'E', 'F', 'G']),
+    broughtSummary(all, new Set([all[7]])),
     'Brought back 1 of 8 songs. Not brought: “A”, “B”, “C”, “D”, “E” and 2 more. Find them under Songs… in the project menu.',
   )
-  assert.equal(broughtSummary(0, 1, ['Untitled']), 'Brought back 0 of 1 songs. Not brought: “Untitled”.')
-  assert.equal(broughtSummary(0, 0, []), 'Done.')
+  assert.equal(broughtSummary(all.slice(0, 3), new Set()), 'Brought back 0 of 3 songs. Not brought: “A”, “B”, “C”.')
+  assert.equal(broughtSummary([], new Set()), 'Done.')
 })
-

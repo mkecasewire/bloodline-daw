@@ -214,8 +214,9 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     status.textContent = found.note
     add(body, 'p', 'The songs are added to the ones here. Choose which.')
     const list = add(body, 'ul')
+    const matched = new Set()
     const rows = found.songs.map((song) => {
-      const same = alreadyHere(songs, song)
+      const same = alreadyHere(songs, song, matched)
       const empty = !(song.seconds > 0)
       const here = same ?? songs.find((mine) => mine.name === song.name && (!(mine.seconds > 0)) === empty)
       const row = add(list, 'li')
@@ -234,7 +235,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
-        skipped: rows.filter(({ box }) => !box.checked).map(({ song }) => song.name),
+        all: found.songs,
         templates: templates?.checked ? found.templates : [],
         sounds: sounds?.checked ? found.sounds : null,
         settings: settings?.checked ? found.settings : null,
@@ -291,7 +292,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
       const state = add(text, 'small', faults.length ? `${faults.join('. ').replace(/\.$/, '')}.` : 'Complete')
       if (faults.length) state.dataset.fault = ''
       if (song) add(row, 'button', 'Bring in', { type: 'button', ariaLabel: `Bring in ${name}`, onclick: async () => {
-        const said = await run('Bringing back song', (progress, signal) => bring({ songs: [{ song, replace: 0 }], templates: [], sounds: null, settings: null }, progress, signal))
+        const said = await run('Bringing back song', (progress, signal) => bring({ songs: [{ song, replace: 0 }], all: [song], templates: [], sounds: null, settings: null }, progress, signal))
         songs = said.now ?? songs
         measured = null
         checked(found, said.text ?? said)

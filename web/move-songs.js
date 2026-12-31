@@ -65,24 +65,22 @@ export async function downloaded(desktop, files, signal) {
 }
 
 const isEmpty = (song) => !(song.seconds > 0)
-const sameLength = (a, b) => Math.abs((a ?? 0) - (b ?? 0)) < 0.01
-const sameTime = (a, b) => !a || !b || Math.abs(a - b) < 1000
-
-/**
- * Matches a backup song to one already here. An empty song here only counts if the backup song is empty too,
- * and non-empty songs must share name, length, and date so a real "Untitled" or a changed version is still ticked.
- */
-export function alreadyHere(rows, song) {
-  return rows.find((row) => row.name === song.name && (
-    isEmpty(song)
-      ? isEmpty(row)
-      : !isEmpty(row) && sameLength(row.seconds, song.seconds) && sameTime(row.changed, song.changed)
+// Each local copy accounts for at most one row of this backup. Timestamps are
+// stored in milliseconds and lengths are written without rounding.
+export function alreadyHere(rows, song, matched = new Set()) {
+  const here = rows.find(row => !matched.has(row) && row.name === song.name && (
+    isEmpty(song) ? isEmpty(row) : row.seconds === song.seconds && row.changed === song.changed
   ))
+  if (here) matched.add(here)
+  return here
 }
 
-/** Formats the closing sentence after bringing back a backup, naming up to five songs that were not brought. */
-export function broughtSummary(added, total, skipped = []) {
+/** Compare with the whole backup, including unchecked rows and those never reached after a failure. */
+export function broughtSummary(all, stored) {
+  const total = all.length
   if (!total) return 'Done.'
+  const skipped = all.filter(song => !stored.has(song)).map(song => song.name)
+  const added = total - skipped.length
   const parts = [`Brought back ${added} of ${total} songs.`]
   if (skipped.length) {
     const shown = skipped.slice(0, 5).map((name) => `“${name}”`).join(', ')

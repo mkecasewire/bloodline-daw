@@ -7361,8 +7361,8 @@ async function bringVersions({ name, versions }, signal, say) {
 }
 
 /** Adds the chosen songs of a backup, each in one step, and leaves the open song open unless it was replaced. */
-async function bringBack({ songs, skipped = [], templates, sounds, settings: values }, progress, signal) {
-  let added = 0
+async function bringBack({ songs, all, templates, sounds, settings: values }, progress, signal) {
+  const added = new Set()
   const problems = []
   if (songs.length) await switchSong(async () => {
     let back = store.song()
@@ -7380,7 +7380,7 @@ async function bringBack({ songs, skipped = [], templates, sounds, settings: val
           problems.push(`“${song.name}” could not be stored.`)
           break
         }
-        added++
+        added.add(song)
         await store.arrange((list) => {
           const entry = list.songs.find((x) => x.id === store.song())
           if (entry && Number.isFinite(song.changed) && song.changed > 0) entry.changed = song.changed
@@ -7424,6 +7424,6 @@ async function bringBack({ songs, skipped = [], templates, sounds, settings: val
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
-  const text = [await broughtSummary(added, songs.length + skipped.length, skipped), ...problems].join(' ')
+  const text = [await broughtSummary(all, added), ...problems].join(' ')
   return { text, now: await store.songs() }
 }
