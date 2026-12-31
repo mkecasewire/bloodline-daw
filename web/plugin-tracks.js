@@ -841,7 +841,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, portab
         if (cell.left) return cell.sound && forgetCell(cell)
         const key = await cellKey(cell)
         // A turn of a knob that is not in the project yet is not in the key either.
-        const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) && (await kept.get(key))
+        const found = key && !chainOf(cell).some((stage) => stage.edited || stage.crashed) ? await kept.get(key) : undefined
         const fits = found?.channels[0].length === cycleOf(cell)
         const channels = fits ? found.channels : await cycle(cell, false)
         if (!channels || !same()) return
