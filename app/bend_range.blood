@@ -1,0 +1,89 @@
+/// How far the pitch wheel bends the instrument of a track: a small panel, opened beside the settings of the instrument, under the notes
+/// and from the menu of the track.
+namespace app;
+
+priv const BEND_PANEL_W: f64 = 372.0
+priv const BEND_PANEL_H: f64 = 158.0
+// What the panel offers with one click.
+priv const BEND_RANGES: [u32; 6] = [2, 3, 5, 7, 12, 24]
+
+@derive(Copy, Eq)
+pub enum BendRangeMsg {
+    /// For a track, or with 0 for that of the open notes.
+    Open { track: u32 }
+    Set { track: u32, semitones: u32 }
+}
+
+pub fn on_bend_range(mut m: Model, msg: BendRangeMsg) {
+    match msg {
+        .Open { track } => {
+            m.finish_edit()
+            m.menu = .None
+            if m.taking() { m.notice = stop_first("choose how far the pitch wheel bends"); return }
+            let id = if track == 0 { m.track_of_notes() } else { track }
+            if m.song.track(id) is .Some(t) && t.kind == session.TRACK { m.menu = .BendRange { track: id } }
+        }
+        // The panel stays open.
+        .Set { track, semitones } => { let _ = m.song.set_bend_range(track, semitones) }
+    }
+}
+
+priv fn Model.track_of_notes(m: Model) -> u32 {
+    let .Some(n) = m.notes else { return 0 }
+    if m.song.clip(n.clip) is .Some(c) { return c.track }
+    if m.song.cell_of(n.clip) is .Some(c) { c.track } else { 0 }
+}
+
+// The track whose range counts: a layer bends as far as the one whose notes it plays.
+priv fn Model.bend_leader(m: Model, id: u32) -> u32 {
+    let at = id
+    while m.song.track(at) is .Some(t) && t.layer is .Some(l) { at = l.of }
+    at
+}
+
+priv fn bend_by(track: u32, semitones: u32) -> Msg { .BendRange { msg: .Set { track, semitones } } }
+
+priv fn bend_words(n: u32) -> str { "$n semitone${if n == 1 { "" } else { "s" }}" }
+
+/// The button beside the settings of an instrument. A narrow window has no room for it, but the menu of the track has it too.
+pub fn draw_bend_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    let .Some(x) = m.song.device(d.device) else { return }
+    if !d.instrument || x.kind == session.PLUGIN || x.kind == catalog.HARDWARE { return }
+    if !m.bend_button_fits(d) { return }
+    let n = m.song.bend_range(d.track)
+    value_button(mut v, "bend", "How far the pitch wheel bends", "Bend $n st", .Plain, 76.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.BendRange { msg: .Open { track: d.track } })
+    v.describe(0, bend_words(n))
+}
+
+/// Draws the panel.
+pub fn draw_bend_range(mut v: ui.View<Msg>, m: Model, track: u32) {
+    let .Some(t) = m.song.track(track) else { return }
+    let lead = m.bend_leader(track)
+    let now = m.song.bend_range(track)
+    let outside = t.instrument is .Some(x) && (x.kind == session.PLUGIN || x.kind == catalog.HARDWARE)
+    panel(mut v, m, (m.w - BEND_PANEL_W) / 2.0, (m.h - BEND_PANEL_H) / 2.0, BEND_PANEL_W, BEND_PANEL_H) { mut v =>
+        v.col("range", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+            whole_line(mut v, "title", "How far the pitch wheel bends", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let about = if outside { "The instrument of “${t.name}” has a range of its own. Set it there." }
+                else if lead != track { "“${t.name}” plays the notes of “${track_name(m, lead)}”, so both bend alike." }
+                else { "Up and down on “${t.name}”, from the hand and from the notes." }
+            whole_line(mut v, "about", about, 11.0, 0, TEXT)
+            v.row("values", ui.Box { w: .Fill, h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+                if outside { return }
+                button(mut v, "less", "\u{2212}1", if now > 1 { .Plain } else { .Off }, 30.0, 22.0, false, bend_by(lead, std.num.max(now, 2) - 1))
+                v.stack("now", ui.Box { w: px(90.0), h: .Fill }) { mut v => write(mut v, bend_words(now), 0.0, 5.0, 90.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+                button(mut v, "more", "+1", if now < session.MAX_BEND_RANGE { .Plain } else { .Off }, 30.0, 22.0, false, bend_by(lead, now + 1))
+                v.space()
+                for n in BEND_RANGES { v.col_ix(n.to_u64(), ui.Box {}) { mut v =>
+                    value_button(mut v, "range", "Bend by ${bend_words(n)}", "$n", if n == now { .On } else { .Plain }, 25.0, 22.0, ui.Font.aligned(11.0, 0, .Center), bend_by(lead, n))
+                    v.describe(if n == now { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                } }
+            }
+            whole_line(mut v, "notes", if outside { "" } else { "Bends that are in its notes already change with it." }, 11.0, 0, DIM_TEXT)
+            v.row("foot", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                v.space()
+                button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

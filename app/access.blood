@@ -145,6 +145,7 @@ pub fn Model.pick_clip_element(mut m: Model, id: u32) {
         return
     }
     if m.song.clip(id).is_none() { return }
+    if m.is_picked(id) && m.open_box(id) { return }
     if m.sole_clip() == .Some(id) && m.song.clip_notes(id).is_some() { m.open_notes(id); return }
     m.arrive(id, false)
 }
@@ -215,7 +216,7 @@ priv fn Model.arrive(mut m: Model, id: u32, add: bool) {
     let (track, start) = (c.track, c.start)
     // Going back over the way takes the last clip out again.
     let all = m.with_twins([id])
-    let last = if m.lead_clip() is .Some(x) { m.whole(x) } else { [] }
+    let last = if m.lead_clip() is .Some(x) { if m.is_boxed(x) { m.with_twins([x]) } else { m.whole(x) } } else { [] }
     let rest = [x for x in m.picked if !last.contains(x)]
     let back = add && !rest.is_empty() && all.contains(rest[rest.len() - 1])
     if back { m.picked = rest } else {
