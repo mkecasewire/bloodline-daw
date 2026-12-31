@@ -10,7 +10,8 @@ import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 import { forgetIndex, indexRows, keepIndex } from './song-search.js'
 import { brokeOver, dropLeftSteps, leaveSteps, leftSteps, sealOf } from './kept-steps.js'
-import { addSteps, bytesOf, readAudio, remakeable, tally, whyNotStored as explain } from './song-space.js'
+import { sameAudio } from './exchange.js'
+import { addSteps, alike, bytesOf, readAudio, remakeable, tally, whyNotStored as explain } from './song-space.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
@@ -1219,7 +1220,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       let size = weighed.get(key)
       if (!size) {
         const head = heads.has(key) ? await readSample(key) : undefined
-        size = { bytes: bytesOf(head), whole: !!head }
+        size = { bytes: bytesOf(head), whole: !!head, look: head?.rate ? Object.values({ ...sampleInfoOf(head), format: '' }).join() : undefined }
         const flac = head?.format === 'flac'
         // Both kinds of long sounds lie in pieces of a known size.
         const [length, step, unit] = String(key).startsWith(RESCUE_KEY) ? [0] : flac ? [head.bytes ?? 0, head.piece, 1] : [head?.frames ?? 0, PIECE, 4 * head?.count]
@@ -1249,7 +1250,38 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
 
   const readProject = (key) => transaction(db, 'readonly', (projects) => projects.get(key))
 
-  /** Deletes the versions without a name, or the stretched audio that can be made again, of any song. See `makeRoom` below. */
+  /** The recordings of a song that could be the same: groups of keys whose sounds are equally long and were recorded at the same time. */
+  const alikeIn = (history, sizes) => alike(usedKeys(history), (key) => sizes.get(key)?.whole && sizes.get(key).look && `${sizes.get(key).look},${history.recorded?.get(key) ?? ''}`)
+
+  /** A sum of all the frames of a stored sound. Only one piece of an uncompressed one is in memory. */
+  async function sumOf(key) {
+    const head = await readSample(key)
+    let sum = ''
+    const add = async (channels) => { for (const data of channels) sum += new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join() }
+    if (head.frames && head.format !== 'flac') {
+      for (let at = 0; at < head.frames; at += PIECE) await add(await readSample([key, at]))
+    } else {
+      const { rate, channels } = await decoded(await transaction(db, 'readonly', (_, samples) => getSample(samples, key)))
+      for (let at = 0; at < channels[0].length; at += PIECE) await add(sliceSample({ rate, channels }, at, PIECE).channels)
+    }
+    return sum
+  }
+
+  /** For each stored sound of a song that is there twice, the one that can take its place: the smaller of the two. */
+  async function doublesOf(history, sizes) {
+    const instead = new Map()
+    for (const group of alikeIn(history, sizes)) {
+      const kept = new Map()
+      for (const key of group.sort((a, b) => sizes.get(a).bytes - sizes.get(b).bytes)) {
+        const sum = await sumOf(key)
+        if (kept.has(sum)) instead.set(key, kept.get(sum))
+        else kept.set(sum, key)
+      }
+    }
+    return instead
+  }
+
+  /** Deletes the versions without a name, or the stretched audio that can be made again, or joins doubles, of any song. See `makeRoom` below. */
   async function clear(id, what) {
     const own = id === song
     if (own && !writable) throw Error(IN_USE)
@@ -1269,6 +1301,19 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         return
       }
       const sizes = await weigh()
+      if (what === 'doubles') {
+        const instead = await doublesOf(old, sizes)
+        if (!instead.size) return
+        const joined = (links) => new Map([...links].map(([x, key]) => [x, instead.get(key) ?? key]))
+        drop = (next, versions, projects) => {
+          for (const one of [next, ...next.versions]) one.links = joined(one.links)
+          next.staged = joined(next.staged)
+          // Undo steps fit the song only with the same links.
+          const place = songKey(STEPS_KEY, id)
+          projects.get(place).onsuccess = ({ target: { result } }) => { if (result) projects.put({ ...result, links: joined(result.links) }, place) }
+        }
+        return
+      }
       const whole = (key) => !!sizes.get(key)?.whole
       // What the open song plays would only be made again at once.
       const playing = new Set(own ? [...old.links.values(), ...old.staged.values()] : [])
@@ -1297,7 +1342,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
         const next = target.result
         if (!drop || next?.revision !== old.revision) return
-        drop(next, versions)
+        drop(next, versions, projects)
         next.revision++
         projects.put(next, songKey(HISTORY_KEY, id))
         collect(projects, samples, otherSongs(list, id), usedKeys(next))
@@ -1586,8 +1631,29 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /** When the audio of the active project was recorded, as `[id, seconds]`, where its files said so. */
     recorded: () => [...history.links, ...history.staged].filter(([, key]) => history.recorded?.has(key)).map(([id, key]) => [id, history.recorded.get(key)]),
 
-    /** An import is staged separately until the matching project is saved. */
-    putSample(id, sample) {
+    /** Whether the open song has just this sound under an id, stored and recorded at the same time. Reads no more of it than it takes to tell. */
+    async isSame(id, sample) {
+      const key = history?.staged.get(id) ?? history?.links.get(id)
+      if (key === undefined || (history.recorded?.get(key) ?? -1) !== (sample.recorded ?? -1)) return false
+      const head = sampleInfoOf(await enqueue(() => readSample(key)))
+      if (!head || head.rate !== sample.rate || head.channels !== sample.channels.length || head.frames !== sample.channels[0].length) return false
+      const read = (work) => enqueue(() => transaction(db, 'readonly', (_, samples) => work(samples)))
+      if (head.format === 'flac' || head.frames <= PIECE) {
+        const stored = await decoded(await read((samples) => getSample(samples, key)))
+        return !!stored && sameAudio(stored, sample)
+      }
+      for (let at = 0; at < head.frames; at += PIECE) {
+        const channels = await read((samples) => samples.get([key, at]))
+        if (!channels || !(await sameAudio({ rate: head.rate, channels }, sliceSample(sample, at, PIECE)))) return false
+      }
+      return true
+    },
+
+    /**
+     * An import is staged separately until the matching project is saved. If the song has the same sound under the id `like`, as `isSame` says,
+     * both ids get the one that is stored, and the result is true. It stays until neither needs it.
+     */
+    putSample(id, sample, like) {
       const mine = turn
       if (swaps) arriving.set(id, sample)
       return enqueue(async () => {
@@ -1597,6 +1663,12 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         unsaved.set(id, sample)
         if (!writable) return
         try {
+          const known = like && (history.staged.get(like) ?? history.links.get(like))
+          if (known !== undefined) {
+            await write((next) => { next.staged.set(id, known) })
+            unsaved.delete(id)
+            return true
+          }
           const key = await write((next, versions, projects, samples) => stage(next, samples, id, sample))
           unsaved.delete(id)
           converter?.schedule([key])
@@ -1921,12 +1993,15 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
         if (audio && steps) addSteps(audio, steps.json, stepsFit(steps, json, history.links))
         songs.push({ id, name, history, audio, versions: await audioOfVersions(id, history) })
       }
-      return { open: song, ...tally(songs, new Map([...sizes].map(([key, { bytes }]) => [key, bytes]))) }
+      const found = tally(songs, new Map([...sizes].map(([key, { bytes }]) => [key, bytes])))
+      for (const [i, row] of found.songs.entries()) row.alike = alikeIn(songs[i].history, sizes).reduce((sum, keys) => sum + keys.length, 0)
+      return { open: song, ...found }
     },
 
     /**
      * Makes room in any song. `what` is `versions`, those without a name with the recordings that nothing else uses, or
-     * `stretched`, the audio that can be made again from recordings that are there. The open song keeps what it plays. Fails
+     * `stretched`, the audio that can be made again from recordings that are there, or
+     * `doubles`, recordings that are stored twice: every id stays and gets the one that is kept. The open song keeps what it plays. Fails
      * with a sentence for the user, changing nothing, if another tab has the song.
      */
     makeRoom: (id, what) => enqueue(() => clear(id, what)),

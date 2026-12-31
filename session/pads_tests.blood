@@ -80,3 +80,51 @@ test "names of pads are saved, and wrong pads change nothing" {
         assert load_reason(mut bad, text) == "a drum machine has invalid names"
     }
 }
+
+test "the borders between the layers of a pad go with it, are saved, and undo as one step" {
+    let (s, id) = kit()
+    let plain = s.save()
+    assert !plain.contains("pad_borders") && s.set_device_param(id, 11, 3.0)
+    let before = s.save()
+    assert !before.contains("pad_borders") && pad_borders(all_of(s, id), 0) == [43, 85]
+    assert s.set_pad_borders(id, 0, [20, 100], true)
+    one_step(mut s, before)
+    let d = all_of(s, id)
+    assert pad_borders(d, 0) == [20, 100] && own_borders(d, 0) && pad_blends(d, 0) && !pad_blends(d, 1)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save()
+    assert s.swap_pads(id, 0, 2) && pad_borders(all_of(s, id), 2) == [20, 100] && s.copy_pad(id, 2, 5) && pad_blends(all_of(s, id), 5)
+    assert s.clear_pad(id, 2) && !pad_blends(all_of(s, id), 2) && s.clear_pad(id, 5) && all_of(s, id).pad_borders.is_empty()
+}
+
+test "borders that do not rise are refused, and another number of layers shares evenly" {
+    let (s, id) = kit()
+    assert s.set_device_param(id, 11, 3.0)
+    for bad in [[1u32, 5], [50, 50], [60, 50], [5, 128]] { assert !s.set_pad_borders(id, 0, bad, false) }
+    assert !s.set_pad_borders(id, 16, [], true) && !s.set_pad_borders(id, 0, [2, 3, 4, 5, 6, 7, 8, 9], false)
+    // The borders of even shares are not stored.
+    assert s.set_pad_borders(id, 0, [43, 85], false) && all_of(s, id).pad_borders.is_empty()
+    assert s.set_pad_borders(id, 0, [43, 90], false) && s.set_device_param(id, 11, 2.0) && pad_borders(all_of(s, id), 0) == [64]
+    assert s.set_device_param(id, 11, 3.0) && pad_borders(all_of(s, id), 0) == [43, 90]
+    let good = s.save()
+    for (from, to) in [("43.0,90.0,", "90.0,43.0,"), ("43.0,90.0,", "0.0,90.0,"), ("43.0,90.0,", "43.0,900.0,"), ("43.0,90.0,", "43.0,")] {
+        let copy = Session.new()
+        assert good.contains(from)
+        let ok = try { copy.load(std.bytes.of_str(good.replace(from, to)))?; true } catch { LoadError { .. } => false }
+        assert !ok
+    }
+}
+
+test "settings A and B each have their own borders" {
+    let (s, id) = kit()
+    assert s.set_device_param(id, 11, 2.0) && s.switch_settings(id) && s.set_pad_borders(id, 0, [100], false)
+    assert s.switch_settings(id) && pad_borders(all_of(s, id), 0) == [64] && s.switch_settings(id) && pad_borders(all_of(s, id), 0) == [100]
+}
+
+test "the plan carries the borders, also when nothing but a setting changes" {
+    let (s, id) = kit()
+    let none: [f64; 0] = []
+    let (whole, short) = (s.plan(0.0, mut none), s.plan(s.material.to_f64(), mut none))
+    assert s.set_pad_borders(id, 0, [], true) && s.plan(0.0, mut none) == whole + 128 && s.plan(s.material.to_f64(), mut none) == short + 128 && short < whole
+}

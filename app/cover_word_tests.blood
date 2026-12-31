@@ -1,0 +1,124 @@
+/// Drives "Cover a word…" with real events. The test plays the host's part.
+namespace app
+
+@derive(std.Json)
+priv struct CoverAsked { from: f64, to: f64, way: u32, fresh: bool }
+@derive(std.Json)
+priv struct CoverOriginal { sample: u32, offset: f64 }
+@derive(std.Json)
+priv struct CoverSettings { name: str, hear: Vec<f64>, places: Vec<CoverAsked>, original: Option<CoverOriginal> = .None }
+@derive(std.Json)
+priv struct CoverRequest { tool: str, clip: u32, settings: CoverSettings }
+
+priv fn cover_asked(r: Rig) -> CoverSettings {
+    let none = CoverRequest { tool: "", clip: 0, settings: CoverSettings { name: "", hear: [], places: [] } }
+    let q = try { std.json.decode_bytes<CoverRequest>(std.bytes.of_str(job_request(r.m)))? } catch { std.json.Bad { .. } => none }
+    assert q.tool == "cover"
+    q.settings.clone()
+}
+
+// The clip at beat 0, 2 seconds long, with the panel open and nothing covered yet.
+priv fn cover_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Cover a word…", 0)
+    assert r.m.menu is .Cover && r.m.tool.idle && job_request(r.m) == ""
+    r
+}
+
+// Draws from one second of the clip to another, with all of it in view.
+priv fn cover_drag(mut r: Rig, from: f64, to: f64) {
+    r.redraw()
+    let (x, y, w, h) = r.control("Waveform of the clip")
+    r.drag(0, (x + w * from / 2.0, y + h / 2.0), (x + w * to / 2.0, y + h / 2.0))
+}
+
+// What the host does once the worker is done and Apply was pressed: the new recording takes the place of the old one.
+priv fn cover_apply(mut r: Rig) -> u32 {
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    let (clip, dur) = (r.m.tool.clip, r.m.tool.dur)
+    let made = sample(mut r.m, "Words covered", dur)
+    assert take_result(mut r.m, clip, made, 0.0, dur)
+    close_tool(mut r.m)
+    r.redraw()
+    made
+}
+
+test "drag over a word, hear it, apply, and undo it in one step" {
+    let r = cover_rig()
+    let clip = r.m.tool.clip
+    let first = r.m.tool.sample
+    r.press_button("Silence")
+    cover_drag(mut r, 0.5, 0.75)
+    let q = cover_asked(r)
+    assert q.places.len() == 1 && q.places[0].way == 0 && q.places[0].fresh && q.original.is_none()
+    assert_near(q.places[0].from, 0.5, 0.01)
+    assert_near(q.places[0].to, 0.75, 0.01)
+    // All two seconds before and after that the clip has.
+    assert q.hear == [0.0, 2.0]
+    assert !take_cover_found(mut r.m, clip, [0.48]) && !take_cover_found(mut r.m, clip, [0.76, 0.48]) && take_cover_found(mut r.m, clip, [0.48, 0.76])
+    r.press_button("Backwards")
+    let again = cover_asked(r)
+    assert again.places[0].way == 2 && again.places[0].from == 0.48 && !again.places[0].fresh
+    let made = cover_apply(mut r)
+    assert r.m.song.clip(clip) is .Some(c) && c.sample == made
+    assert r.m.song.covers(made) == .Some(session.Covers { sample: first, offset: 0.0, places: [session.CoveredPlace { from: 0.48, to: 0.76, way: 2 }] })
+    assert r.m.song.undo() && r.m.song.clip(clip) is .Some(d) && d.sample == first
+    assert !r.m.song.undo() || r.m.song.clip(clip) is .None || r.m.song.covers(first).is_none()
+}
+
+test "the places are there again after opening the song, to change and to take back" {
+    let r = cover_rig()
+    let clip = r.m.tool.clip
+    let first = r.m.tool.sample
+    cover_drag(mut r, 0.5, 0.75)
+    cover_drag(mut r, 1.25, 1.5)
+    assert take_cover_found(mut r.m, clip, [0.5, 0.75, 1.25, 1.5])
+    let made = cover_apply(mut r)
+    let saved = r.m.song.save()
+    r.m.song.load(std.bytes.of_str(saved))?
+    // The first quarter of a second is cut off since.
+    assert r.m.song.trim_start(clip, 0.5)
+    r.m.picked = [clip]
+    on_cover(mut r.m, .Open)
+    r.redraw()
+    assert r.m.cover.places.len() == 2 && r.m.tool.idle && r.controls("Take back 0:00.5").len() == 1
+    press_on(mut r, "Take back 0:00.5", 0)
+    let q = cover_asked(r)
+    assert q.places.len() == 1 && !q.places[0].fresh && q.original is .Some(o) && o.sample == first && o.offset == 0.25
+    assert_near(q.places[0].from, 1.0, 0.0001)
+    // Taking back the last one brings the original itself back, as one step and without the host.
+    press_on(mut r, "Take back 0:01.2", 0)
+    assert cover_asked(r).places.is_empty()
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    press_on(mut r, "Apply", 0)
+    assert r.m.menu is .None && r.m.song.clip(clip) is .Some(c) && c.sample == first && c.offset == 0.25 && c.dur == 1.75
+    assert r.m.song.undo() && r.m.song.clip(clip) is .Some(d) && d.sample == made
+}
+
+test "selected time is covered at once, and lines of the lyrics are shown" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Oh dear", beat: .Some(1.0) }, session.LyricLine { text: "later", beat: .Some(20.0) }])
+    r.m.range = .Some(Range { from: 1.0, to: 2.0, tracks: [track] })
+    on_cover(mut r.m, .Open)
+    r.redraw()
+    let q = cover_asked(r)
+    assert q.places.len() == 1 && q.places[0].from == 0.5 && q.places[0].to == 1.0 && r.m.range.is_none() && r.m.picked.len() == 1
+    assert cover_lines(r.m).len() == 1 && r.controls("0:00.5  Oh dear").len() == 1
+    // Mono has no middle to take out.
+    press_on(mut r, "Music alone", 0)
+    assert r.m.cover.places[0].way == 1
+    press_on(mut r, "Start earlier", 0)
+    assert_near(r.m.cover.places[0].from, 0.49, 0.0001)
+    // Two clips in the selected time: it is not clear which one.
+    let two = Rig.new()
+    two.m.range = .Some(Range { from: 1.0, to: 9.0, tracks: [track] })
+    on_cover(mut two.m, .Open)
+    assert two.m.menu is .None && two.m.notice.starts_with("Drag across a word")
+}

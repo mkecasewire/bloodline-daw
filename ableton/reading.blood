@@ -12,7 +12,8 @@ priv const FOUND: f64 = 0.3
 priv enum Stage { Elements, Main, Song, Tracks { next: u32 }, Returns, Rest, Done }
 
 // The most memory kept free before any of the file is there: its size comes from the file itself, which may be damaged.
-priv const MAX_ROOM: u64 = 33554432
+// The rest grows with what arrives.
+priv const MAX_ROOM: u64 = 1048576
 
 /// A set that is being read.
 pub struct Reading {

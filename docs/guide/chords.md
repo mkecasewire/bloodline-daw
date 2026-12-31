@@ -60,7 +60,7 @@ enough to read from a music stand, and follows the song. While nothing plays, it
 
 ## Play anything, and it fits
 
-Open **FX** on an instrument track, press **+ Add** and choose **Notes: Follow the chords**. From then on every note of the track, from
+Open **FX** on an instrument track, press **+ Add** and choose **Notes › Follow the chords**. From then on every note of the track, from
 a clip or from your hands, fits the chord that the song has there. The clips keep their own notes, and when you change a chord, the
 track follows.
 
