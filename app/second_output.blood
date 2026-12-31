@@ -1,0 +1,130 @@
+/// The second output: which one it is and what is only there. The host keeps the choice of device; marks last until another song opens.
+namespace app
+
+/// Asks the host for the output at a place of its list, and to read `app_second` again.
+priv const USE_SECOND: u32 = 301
+priv const SECOND_HAS: u32 = 302
+
+/// What the host said last, and what the person marked "Listen first".
+pub struct SecondOutput {
+    /// Names of the outputs, and the chosen one counted from 1; 0 is none.
+    pub names: Vec<str> = []
+    pub chosen: u32 = 0
+    /// The whole mix is there too.
+    pub whole: bool = false
+    /// Ids of tracks and of the clips in cells.
+    pub marks: Vec<u32> = []
+}
+
+/// What the page in the preferences and the menus ask for.
+@derive(Copy, Eq)
+pub enum SecondMsg {
+    Use { place: u32 }
+    Whole { on: bool }
+    /// Marks a track or the cell at the grid's cursor, or takes the mark away.
+    Track { id: u32 }
+    Cell
+}
+
+/// Whether only the second output has a track or cell, by its id.
+pub fn Model.listens_first(m: Model, id: u32) -> bool { m.second.chosen != 0 && m.second.marks.contains(id) }
+
+pub fn Model.on_second(mut m: Model, msg: SecondMsg) {
+    m.stale = true
+    let id = match msg {
+        .Use { place } => {
+            m.menu = .Preferences { page: .Second }
+            m.ask(USE_SECOND, place.to_f64())
+            return
+        }
+        .Whole { on } => {
+            m.menu = .Preferences { page: .Second }
+            m.second.whole = on
+            m.ask(SECOND_HAS, 0.0)
+            return
+        }
+        .Track { id } => if m.song.track(id) is .Some(t) && t.kind == session.TRACK { id } else { m.notice = "Select an audio or instrument track first."; return }
+        .Cell => if m.clip_at(m.cursor_place()) is .Some(id) { id } else { m.notice = "There is no clip in this cell."; return }
+    }
+    if m.second.chosen == 0 {
+        m.menu = .Preferences { page: .Second }
+        m.notice = "Choose a second output first, such as your headphones."
+        return
+    }
+    m.menu = .None
+    if m.second.marks.contains(id) { m.second.marks.retain { x => x != id } } else { m.second.marks.push(id) }
+    m.launch.shown = .None
+    m.launch.focus = m.launch.open
+    m.ask(SECOND_HAS, 0.0)
+}
+
+/// Another song has other tracks, perhaps with the same ids.
+pub fn Model.forget_marks(mut m: Model) {
+    if m.second.marks.is_empty() { return }
+    m.second.marks.clear()
+    m.ask(SECOND_HAS, 0.0)
+}
+
+/// How high the page is.
+pub fn second_page_h(m: Model) -> f64 { 250.0 + ITEM_H * (m.second.names.len() + 1).to_f64() }
+
+/// The page of the preferences. `x` is where its text begins and `w` how wide that may be.
+pub fn draw_second_page(mut v: ui.View<Msg>, s: SecondOutput, x: f64, w: f64) {
+    let small = ui.Font.sized(11.0, 0)
+    let end = 40.0 + ITEM_H * (s.names.len() + 1).to_f64()
+    write(mut v, "Second output, for example for headphones", x, 12.0, w - 110.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    let lines: Vec<str> = if s.names.is_empty() {
+        ["No other output was found. It needs a device with more than two", "channels, or another device whose name the browser shows. For", "that, press Show my devices under Main output."]
+    } else {
+        ["Main has neither the click nor what is marked Listen first in", "the menu of a track or cell. Marked tracks play without sends.", "Channels of the main device are exactly in time. Another device", "is a little late: it is for listening, not for exact timing."]
+    }
+    for i in 0..lines.len() { write(mut v, lines[i], x, end + 8.0 + 16.0 * i.to_f64(), w, 14.0, DIM_TEXT, small) }
+    if s.chosen != 0 { write(mut v, "It plays", x, end + 86.0, w, 14.0, TEXT, small) }
+    placed(mut v, "main", x + w - 100.0, 8.0) { mut v => button(mut v, "press", "Main output…", .Plain, 100.0, 24.0, false, Msg.Preferences { page: .Audio }) }
+    placed(mut v, "seconds", x - 14.0, 36.0) { mut v =>
+        choice(mut v, "none", "No second output", w + 14.0, s.chosen == 0, FIELD, Msg.Second { msg: .Use { place: 0 } })
+        for i in 0..s.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+            let place = i.to_u32() + 1
+            choice(mut v, "second", s.names[i], w + 14.0, s.chosen == place, FIELD, Msg.Second { msg: .Use { place } })
+        } }
+    }
+    if s.chosen == 0 { return }
+    placed(mut v, "has", x, end + 104.0) { mut v => group(mut v, "box") { mut v =>
+        for (key, on, name) in [("marked", false, "The click and Listen first"), ("whole", true, "The whole mix with them")] {
+            v.col(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                button(mut v, "press", name, if s.whole == on { .On } else { .Plain }, 176.0, 24.0, true, Msg.Second { msg: .Whole { on } })
+                v.describe(if s.whole == on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "What the second output plays")
+            }
+        }
+    } }
+}
+
+/// Lists what can be the second output, one name on each line, with the chosen place from 1 or 0 for none, and whether it has the whole
+/// mix. False changes nothing.
+@export("app_seconds")
+pub fn app_seconds(handle: u64, chosen: u32, whole: bool, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    let list: Vec<str> = if text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
+    if list.len() > 16 || chosen.to_u64() > list.len() { return false }
+    s.model.second.names = list
+    s.model.second.chosen = chosen
+    s.model.second.whole = whole
+    s.model.launch.shown = .None
+    s.model.stale = true
+    true
+}
+
+/// Writes 1 if the second output has the whole mix and else 0, then the ids of what only it has. Returns how many numbers that are.
+@export("app_second")
+pub fn app_second(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let marks: view Vec<u32> = s.model.second.marks
+    if out.len() > marks.len() {
+        out[0] = if s.model.second.whole { 1 } else { 0 }
+        for i in 0..marks.len() { out[i + 1] = marks[i] }
+    }
+    marks.len().to_u32() + 1
+}

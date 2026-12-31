@@ -231,7 +231,7 @@ priv fn swap_lines(mut m: Mix, mut old: Mix) {
 /// Whether anything is still on its way through the lines.
 fn Engine.lines_sound(e: Engine) -> bool {
     // During a count the clicks are not part of what rings.
-    (e.count_left == 0 && e.current.clicks.sounding > 0) || e.current.strips.any({ s => s.line.sounding > 0 || s.early.sounding > 0 || s.intake.sounding > 0 })
+    (e.count_left == 0 && (e.current.clicks.sounding > 0 || e.second_sounds())) || e.current.strips.any({ s => s.line.sounding > 0 || s.early.sounding > 0 || s.intake.sounding > 0 })
 }
 
 /// Empties the lines, once nothing is heard.

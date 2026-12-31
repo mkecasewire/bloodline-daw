@@ -1,0 +1,91 @@
+namespace engine
+
+// Renders `frames` and gives the main sound and what the second output had, both on the left.
+priv fn both_outputs(mut e: Engine, frames: u64) -> (Vec<f32>, Vec<f32>) {
+    let main = Vec.filled<f32>(frames, 9.0)
+    let second = Vec.filled<f32>(frames, 9.0)
+    let right = Vec.filled<f32>(frames, 9.0)
+    let at = 0u64
+    while at < frames {
+        let n = std.num.min(128, frames - at)
+        assert e.render(mut main[at..at + n], mut right[at..at + n]) == n
+        assert e.read_second(mut second[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    (main, second)
+}
+
+priv fn is_quiet(xs: [f32]) -> bool { !xs.any({ x => x != 0.0 }) }
+
+test "with a second output the click of the song and of a count-in is only there" {
+    let words = plan([1.0], [])
+    words[3] = 1.0
+    let old = open()
+    assert old.set_plan(words) == PLAN_OK && old.play(0.0)
+    let (left, right) = (Vec.filled<f32>(4096, 0.0), Vec.filled<f32>(4096, 0.0))
+    assert old.render(mut left, mut right) == 4096 && !is_quiet(left)
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.set_second(SECOND_MARKED, []) && e.play(0.0)
+    let (main, second) = both_outputs(mut e, 4096)
+    assert is_quiet(main) && second[..] == left[..]
+    let counted = open()
+    assert counted.set_plan(words) == PLAN_OK && counted.set_second(SECOND_MARKED, []) && counted.count_in(0.0, 2.0) == 8000
+    let (room, player) = both_outputs(mut counted, 7000)
+    assert is_quiet(room) && !is_quiet(player[..2000]) && !is_quiet(player[4000..6000])
+}
+
+test "a marked track is only in the second output, and the whole mix can be there too" {
+    let e = stage_engine(stage())
+    assert e.set_second(SECOND_MARKED, [1]) && e.play(0.0)
+    let (main, second) = both_outputs(mut e, 1024)
+    assert all_near(main, 0.25) && all_near(second, 0.5)
+    assert e.set_second(SECOND_WHOLE, [1])
+    let (_, more) = both_outputs(mut e, 1024)
+    assert all_near(more, 0.75)
+    // Without a mark, and without the output, it is back.
+    assert e.set_second(SECOND_MARKED, [])
+    let (again, none) = both_outputs(mut e, 1024)
+    assert all_near(again[512..], 0.75) && is_quiet(none[512..])
+    assert e.set_second(SECOND_MARKED, [1])
+    let _ = both_outputs(mut e, 1024)
+    assert e.set_second(SECOND_OFF, [])
+    let (left, right) = (Vec.filled<f32>(1024, 0.0), Vec.filled<f32>(1024, 0.0))
+    assert e.render(mut left, mut right) == 1024 && all_near(left[512..], 0.75)
+    // It comes back in small steps.
+    for i in 1..1024u64 { assert (left[i] - left[i - 1]).abs() < 0.05 }
+    assert !e.read_second(mut left, mut right)
+}
+
+test "a marked cell is not in the main sound from its first frame on, and the next cell is" {
+    let words = with_cells(plan([1.0, 2.0], [clip(1.0, 2.0, 0.0, 0.0, 64000.0)]), [cell(0.0, 10.0, 20.0, 3.0, 6000.0), cell(0.0, 11.0, 22.0, 4.0, 4000.0)])
+    let e = stage_engine(words)
+    assert e.set_second(SECOND_MARKED, [20]) && e.play(0.0)
+    let _ = both_outputs(mut e, 128)
+    let _ = send(mut e, 1, GO, 20, 1)
+    let (main, second) = both_outputs(mut e, 7000)
+    assert all_near(main, 0.25) && near(second[6900], -0.5)
+    let _ = send(mut e, 2, GO, 22, 1)
+    let (room, player) = both_outputs(mut e, 7000)
+    assert near(room[6900], 0.0) && is_quiet(player[6000..])
+}
+
+test "a marked track is as late as the main sound, whatever its effects" {
+    // The band's first track goes into a group and to a return. Marked, nothing of it is in either.
+    let e = band()
+    let unmarked = band()
+    assert unmarked.set_outlet(0, 2, AFTER_LEVEL, 0) && unmarked.play(0.0)
+    let (_, alone) = listen(mut unmarked, 0, 4096, 128)
+    assert e.set_second(SECOND_MARKED, [2, 3]) && e.play(0.0)
+    let (main, second) = both_outputs(mut e, 4096)
+    assert is_quiet(main) && !is_quiet(second) && second[..400] == alone[..400]
+}
+
+test "the second output refuses bad values and rests with the song" {
+    let e = stage_engine(stage())
+    assert !e.set_second(3, []) && e.set_second(SECOND_WHOLE, [1, 999]) && e.play(0.0)
+    let _ = both_outputs(mut e, 1000)
+    e.stop()
+    let _ = both_outputs(mut e, 1000)
+    let (main, second) = both_outputs(mut e, 1000)
+    assert is_quiet(main) && is_quiet(second) && !e.is_ringing()
+}

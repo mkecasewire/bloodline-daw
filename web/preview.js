@@ -21,6 +21,9 @@ export function createPreview({ context, store, report, onState }) {
     if (home !== context()) {
       home = context()
       volume = home.createGain()
+      // Also for a device of which the second output has other channels.
+      volume.channelCount = 2
+      volume.channelCountMode = 'explicit'
       if (level !== 1) volume.gain.value = level
       volume.connect(context().destination)
     }

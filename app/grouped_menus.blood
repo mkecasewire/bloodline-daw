@@ -195,6 +195,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "", "Show automation", "Show or hide automation")
     (.Track, "Send and delay", "Send to…", "Send track to…")
     (.Track, "Send and delay", "Track delay…", "Track delay…")
+    (.Track, "Send and delay", "Listen first", "Listen first to the track")
     (.Track, "Send and delay", "Even spread", "Even spread")
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
     (.Track, "Send and delay", "Crossfader side B", "Put track on side B of the crossfader")
@@ -238,6 +239,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
     (.Cell, "Row and track", "Side A, B or neither", "Launcher: Side A, B or neither for the track")
+    (.Cell, "Row and track", "Listen first to the track", "Listen first to the track")
     (.Cell, "Row and track", "Copy the sound", "Copy the sound of the track")
     (.Cell, "Row and track", "Paste onto the track", "Paste the sound onto the track")
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
@@ -247,6 +249,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Move row up", "Launcher: Move row up")
     (.Cell, "Edit", "Move row down", "Launcher: Move row down")
     (.Cell, "Edit", "Groove…", "Launcher: Groove of the cell…")
+    (.Cell, "Edit", "Listen first", "Launcher: Listen first to the cell")
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
     (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
@@ -353,6 +356,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Paste" | "Paste settings only" => { e.label = "${e.label}$all"; if m.desk.held.is_empty() { e.why = NOTHING_HELD } }
         "Group" => e.label = "Group$all"
+        "Listen first" => e.on = m.listens_first(id)
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.has_pads(d.kind)) {
             // Audio has no drums to split, but may be a voice. The menu has no room for both.
             if m.song.project().clips.view_of().any({ c => c.track == id && m.song.sample(c.sample).is_some() }) { e.label = "Even out…"; e.msg = .Ride { msg: .Open { track: id } }; e.why = "" }
@@ -391,6 +395,8 @@ priv fn cell_entry(m: Model, mut e: Entry) {
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
         "Record" => e.label = if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }
         "Edit notes" | "Groove…" => if !noted { e.why = "There are no notes in this cell." }
+        "Listen first" => { if clip is .Some(x) { e.on = m.listens_first(x) } else { e.why = "There is no clip in this cell." } }
+        "Listen first to the track" => if place is .Some(p) { e.on = m.listens_first(p.track) }
         "Mute track" => e.on = g.tracks[g.cursor.col].mute
         "Solo track" => e.on = g.tracks[g.cursor.col].solo
         _ => ()

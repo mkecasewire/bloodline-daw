@@ -178,6 +178,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
+  // The node that gets the second output, and what is in that.
+  let secondTo = null
+  let second = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -249,6 +252,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     letGo()
     input = null
     songTo = null
+    secondTo = null
     lead = 0
     context = null
     if (old.state !== 'closed') old.close().catch(() => {})
@@ -298,8 +302,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       channelCountMode: 'clamped-max',
       channelInterpretation: 'discrete',
       // The second output has what is recorded of the song, a pair of channels for each source.
-      numberOfOutputs: 2,
-      outputChannelCount: [2, SONG_CHANNELS],
+      // The third has what only the player hears. It is connected while there is a second output.
+      numberOfOutputs: 3,
+      outputChannelCount: [2, SONG_CHANNELS, 2],
       processorOptions: { wasm },
     })
     node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
@@ -312,6 +317,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.connect(node)
     if (songTo) node.connect(songTo, 1, 1)
     if (outlets) port.postMessage(outlets)
+    if (secondTo) node.connect(secondTo, 2)
+    if (second) port.postMessage(second)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
@@ -663,6 +670,20 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       outlets = { type: 'outlets', sources, later }
       if (port) return port.postMessage(outlets)
       open().catch((error) => report(error.message))
+    },
+
+    /** Gives a node the second output, and no other node any more. */
+    connectSecond(node) {
+      if (engineNode && secondTo) engineNode.disconnect(secondTo, 2)
+      secondTo = node
+      if (engineNode && node) engineNode.connect(node, 2)
+    },
+
+    /** What the second output has: `what` as in `bl_second`, and the ids of the tracks and cells that only it has. */
+    second({ what, marks }) {
+      if (!what && !second) return
+      second = what ? { type: 'second', what, marks } : null
+      port?.postMessage(second ?? { type: 'second', what, marks: [] })
     },
 
     /** Leaves out the effects that look ahead, from the next whole plan on. */

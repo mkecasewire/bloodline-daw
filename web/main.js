@@ -74,6 +74,7 @@ import { watchSound } from './devices.js'
 import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
+import { createSecondOutput } from './second-output.js'
 import { outputDelay } from './output-time.js'
 import { COMPANION_PAGE, createPlugins, detectSystem, startCompanion } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -168,6 +169,8 @@ const EFFECT = {
   hearTemplate: 238,
   allowOutputs: 41,
   useOutput: 42,
+  useSecond: 301,
+  secondHas: 302,
   keepStorage: 43,
   controllers: 92,
   controllerLearn: 93,
@@ -730,6 +733,7 @@ const audio = createAudio({
   onCells: (any) => pluginTracks.launcher(any),
   onSound() {
     if (!audio.running()) problems.playing(false)
+    else secondOutput.resume()
     sendHostState()
   },
   onEngineError(error) {
@@ -1339,9 +1343,16 @@ const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
   settings,
-  onChange: sendOutputs,
+  onChange(outputs) {
+    sendOutputs(outputs)
+    settle(secondOutput.refresh())
+  },
   report: show,
   missing: (text) => trouble('output', text),
+  leaving: () => secondOutput.leave(),
+})
+const secondOutput = createSecondOutput({
+  audio, settings, media: navigator.mediaDevices, onChange: sendSecond, missing: (text) => trouble('second output', text),
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
@@ -2051,6 +2062,12 @@ function perform(effect, argument) {
       return settle(output.allow())
     case EFFECT.useOutput:
       return settle(output.use(argument))
+    case EFFECT.useSecond:
+      return settle(secondOutput.use(argument))
+    case EFFECT.secondHas: {
+      const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
+      return secondOutput.hold(marks, !!whole)
+    }
     case EFFECT.space:
       return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
@@ -2157,6 +2174,14 @@ function sendOutputs({ state, chosen, names }) {
   const { exports, handle } = ui
   const text = new TextEncoder().encode(names.join('\n'))
   lend(exports, [text], (ptr, length) => exports.app_outputs(handle, state, chosen, ptr, length))
+  ui.wake()
+}
+
+function sendSecond({ names, chosen, whole }) {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  const text = new TextEncoder().encode(names.join('\n'))
+  lend(exports, [text], (ptr, length) => exports.app_seconds(handle, chosen, whole ? 1 : 0, ptr, length))
   ui.wake()
 }
 

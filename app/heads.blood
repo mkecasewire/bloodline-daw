@@ -95,7 +95,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let hidden = if folded { m.autos_of(id).len() } else { 0 }
-                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
+                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if m.listens_first(id) { "2nd out" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
                             let room = if status.is_empty() || narrow { wide } else { wide - 42.0 }
                             let name = if narrow && m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }
                             write(mut v, name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))

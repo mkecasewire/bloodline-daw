@@ -185,6 +185,8 @@ priv struct Strip {
     peak_r: f32 = 0.0
     /// Its place in `Grid.decks`; only ordinary tracks have one.
     deck: u64 = NO_UNIT
+    /// What of it only the second output has.
+    aside: Aside = Aside {}
 }
 
 /// No ramp is moving and there are no sends, so silence in is silence out.
@@ -341,6 +343,8 @@ pub struct Engine {
     priv outlets: Vec<Outlet> = []
     /// What the Meters panel shows, from the outlets after those.
     priv views: Vec<Viewed> = []
+    /// One while there is a second output, otherwise none.
+    priv second: Vec<Second> = []
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
     /// Effects between keys played by hand and the instrument.
@@ -580,6 +584,7 @@ priv fn Engine.activate(mut e: Engine) {
             follow_chain(mut s.chain, was.chain)
             s.off = was.off && s.chain.same
             s.resting = was.resting
+            s.aside = was.aside
             s.peak_l = was.peak_l
             s.peak_r = was.peak_r
             if live {
@@ -840,6 +845,7 @@ priv fn Engine.settle(mut e: Engine) {
         s.left = ramp_at(s.left.target)
         s.right = ramp_at(s.right.target)
         s.open = ramp_at(s.open.target)
+        s.aside = Aside {}
     }
     for p in mut e.players { if p.instrument.active() { p.stale = true } }
     for u in mut e.units { settle_unit(mut u) }
@@ -930,6 +936,8 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     for o in mut e.current.outsides { o.left_at = .None }
     drain_one(mut e.players)
     e.begin_outlets(n)
+    e.begin_second(n)
+    let apart = !e.second.is_empty()
     let sounding = e.live()
     let done = 0u64
     while done < n {
@@ -939,7 +947,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         let counting = e.count_left > 0
         if counting { take = std.num.min(take, e.count_left) }
         let late = e.current.clicks.is_used()
-        if late { take = std.num.min(take, STEP) }
+        if late || apart { take = std.num.min(take, STEP) }
         if e.live() {
             let clock = if e.playing { e.pos } else { e.tail }
             take = std.num.min(take, STEP - clock % STEP)
@@ -976,7 +984,9 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
         }
         let clicking = counting || (e.playing && (e.current.plan.metronome || e.click_left > 0))
-        if late {
+        if apart {
+            e.pass_second(clicking, done, left[done..done + take], right[done..done + take])
+        } else if late {
             e.delay_clicks(clicking, mut left[done..done + take], mut right[done..done + take])
         } else if clicking {
             e.render_clicks(mut left[done..done + take], mut right[done..done + take])
@@ -1027,6 +1037,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     e.played.frames = 0
     if sounding || e.live() { e.feed_views(n) }
     if !e.live() { e.rest_outlets() }
+    if !e.live() && e.count_left == 0 { e.rest_second() }
     for o in mut e.current.outsides { o.frames = 0 }
     n
 }
@@ -1166,6 +1177,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             continue
         }
         e.fill_outlets(i, n)
+        if !e.second.is_empty() || e.current.strips[i].aside.share.now != 1.0 { e.take_aside(i, n) }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
         // Once a mute has arrived, the next run or the next plan finds the strip switched off.
@@ -1291,6 +1303,7 @@ priv fn Engine.measure(mut e: Engine, left: [f32], right: [f32]) {
 priv fn Engine.render_removed(mut e: Engine, edge: Edge, n: u64) {
     for i in 0..e.old.strips.len() {
         let s = e.old.strips[i]
+        if s.aside.share.now == 0.0 { continue }
         if s.kept || s.bus != 0 || s.out != 0 || s.send_start != s.send_end { continue }
         if !no_effects(s.chain) || s.line.is_used() { continue }
         std.slice.fill(mut e.mix_l[0..n], 0.0)
@@ -1327,7 +1340,7 @@ priv fn opening(t: TrackSpec) -> f32 { if t.audible { 1.0 } else { 0.0 } }
 /// leaves the timeline now is heard at each bus when it gets there.
 priv fn Engine.turn_stand_ins(mut e: Engine) {
     if !e.by_hand && e.lost_by_hand() { e.by_hand = true }
-    let mixing = e.by_hand || e.grid.decks.view_of().any({ d => !(d.now is .Song) })
+    let mixing = e.by_hand || e.sets_aside() || e.grid.decks.view_of().any({ d => !(d.now is .Song) })
     if e.mixing == mixing { return }
     e.mixing = mixing
     let frames = e.swap_frames().to_u32()
@@ -1339,7 +1352,7 @@ priv fn Engine.turn_stand_ins(mut e: Engine) {
 
 /// Nothing is heard yet, so the stand-ins need no fade.
 priv fn Engine.stand_at_once(mut e: Engine) {
-    e.mixing = e.by_hand
+    e.mixing = e.by_hand || e.sets_aside()
     for b in mut e.current.buses { b.stand = ramp_at(if e.mixing { 0.0 } else { 1.0 }) }
 }
 
@@ -1542,7 +1555,7 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
 
 /// Starts a click on each note of this run that the signature counts, and between them if asked, and adds whatever is still
 /// ringing.
-priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
+fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
     let pos = if counting { e.count_pos } else { e.pos }
     let length = to_frame(CLICK_S, e.rate)

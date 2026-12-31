@@ -42,6 +42,14 @@ export class Engine {
     right.set(this.#outletRight)
   }
 
+  /** The same for the second output. See `bl_second`. */
+  second(left, right) {
+    const { length } = left
+    this.x.bl_second_read(this.handle, this.outletPtr, length, this.outletPtr + 4 * MAX_BLOCK, length)
+    left.set(new Float32Array(this.x.memory.buffer, this.outletPtr, length))
+    right.set(new Float32Array(this.x.memory.buffer, this.outletPtr + 4 * MAX_BLOCK, length))
+  }
+
   /** Returns 0, or the engine's error code. */
   plan(words) {
     return lend(this.x, [words], (ptr, length) => this.x.bl_plan(this.handle, ptr, length))

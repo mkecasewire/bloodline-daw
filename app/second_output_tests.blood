@@ -1,0 +1,44 @@
+namespace app
+
+priv fn mark(mut r: Rig, move msg: Msg) {
+    let _ = on(mut r.m, move msg, ui.Cmds.new<Msg>())
+    r.redraw()
+}
+
+test "a track and a cell are marked from their menus, and the song stays as it is" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[0].id
+    // Without a second output the page opens where one is chosen.
+    mark(mut r, Msg.Second { msg: .Track { id } })
+    assert r.m.menu == (Menu.Preferences { page: .Second }) && r.m.second.marks.is_empty() && !r.m.notice.is_empty()
+    r.m.second.names = ["Headphones"]
+    r.redraw()
+    let _ = r.control("Headphones")
+    mark(mut r, Msg.Second { msg: .Use { place: 1 } })
+    assert r.m.effects.view_of().any({ e => e == (301, 1.0) })
+    r.m.second.chosen = 1
+    let before = r.m.song.revision()
+    mark(mut r, Msg.Second { msg: .Track { id } })
+    assert r.m.listens_first(id) && r.m.effects.view_of().any({ e => e == (302, 0.0) }) && r.m.menu is .None
+    let row = r.m.song.add_row("One") ?? 0
+    let clip = r.m.song.set_cell_notes(row, id, "Beat", 4.0, []) ?? 0
+    let made = r.m.song.revision()
+    r.m.show_launcher(true)
+    r.redraw()
+    r.m.select_cell(Place { row, track: id })
+    mark(mut r, Msg.Second { msg: .Cell })
+    assert r.m.second.marks == [id, clip] && r.m.launch.grid.tracks[0].second && r.m.song.revision() == made && before != made
+    // Once more takes the mark away, and another song has none.
+    mark(mut r, Msg.Second { msg: .Track { id } })
+    assert r.m.second.marks == [clip]
+    r.m.forget_marks()
+    assert r.m.second.marks.is_empty()
+}
+
+test "the host's list of second outputs is taken whole or not at all" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_seconds(h, 1, true, std.bytes.of_str("Channels 3 and 4\nHeadphones"))
+    assert !app_seconds(h, 3, false, std.bytes.of_str("One\nTwo")) && !app_seconds(h, 0, false, [255u8])
+    let out = [9u32; 2]
+    assert app_second(h, mut out) == 1 && out == [1, 9] && app_second(0, mut out) == 0 && !app_seconds(0, 0, false, [])
+}

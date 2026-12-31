@@ -47,6 +47,8 @@ pub struct GridTrack {
     /// The side of the crossfader that fades it, and whether that is its own.
     pub side: Option<session.Side> = .None
     pub own_side: bool = true
+    /// Only the second output has it.
+    pub second: bool = false
     pub meter: f64 = 0.0
 }
 
@@ -547,7 +549,7 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_block(mut v, x + w - 1.0, 0.0, 1.0, GRID_TOP, rgb(RULE))
     let queued = t.state is .Next && !t.target.is_empty()
     let ends = !queued && !t.coming.is_empty()
-    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else { grid_source_text(t.state) }
+    let state = if queued { "Next ${t.target}" } else if ends { "Stop ${t.coming}" } else if t.second { "2nd out" } else { grid_source_text(t.state) }
     let room = if queued || ends { 69.0 } else { 46.0 }
     grid_write(mut v, t.name, x + 9.0, 6.0, w - room - 18.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + w - room - 6.0, 6.0, room, if queued { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))

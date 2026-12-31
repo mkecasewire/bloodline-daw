@@ -3,7 +3,7 @@ namespace app;
 
 /// The pages of the panel.
 @derive(Copy, Eq)
-pub enum Page { Audio, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
+pub enum Page { Audio, Second, Appearance, Files, Plugins, Controllers, Sync, Keyboard }
 
 /// Whether the browser lets the user choose where the sound goes.
 @derive(Copy, Eq)
@@ -86,7 +86,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         block(mut v, PAGES_W, 0.0, 1.0, preferences_h(m), rgb(SOFT_RULE))
         write(mut v, tr(lang, "prefs.title"), 14.0, 12.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            choice(mut v, "audio", tr(lang, "prefs.page.audio"), PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
+            choice(mut v, "audio", tr(lang, "prefs.page.audio"), PAGES_W, page is .Audio | .Second, PANEL, Msg.Preferences { page: .Audio })
             choice(mut v, "appearance", tr(lang, "prefs.page.appearance"), PAGES_W, page is .Appearance, PANEL, Msg.Preferences { page: .Appearance })
             choice(mut v, "keyboard", tr(lang, "prefs.page.keyboard"), PAGES_W, page is .Keyboard, PANEL, Msg.Preferences { page: .Keyboard })
             choice(mut v, "files", tr(lang, "prefs.page.files"), PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
@@ -96,7 +96,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => audio_page(mut v, m.prefs), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            match page { .Audio => audio_page(mut v, m.prefs), .Second => draw_second_page(mut v, m.second, TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
     }
@@ -105,6 +105,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
+    if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
@@ -122,7 +123,7 @@ pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
 }
 
-priv fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
+fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { back })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { ROW_PICKED }))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
@@ -143,6 +144,7 @@ priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
 priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     heading(mut v, tr(lang, "prefs.audio.heading"))
+    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
     match p.outputs {
         .Fixed => {
             note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0)

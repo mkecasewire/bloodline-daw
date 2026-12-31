@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { beforeEach, test } from 'node:test'
 import { planSender } from './audio.js'
+import { Engine } from './engine.js'
+import { renderMix } from './wav.js'
 
 const RATE = 48000
 const BLOCK = 128
@@ -838,4 +840,28 @@ test('a hardware key returns to MIDI after the note effects, with its matching r
   p.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
   const keys = posted.filter(({ type }) => type === 'midiKey')
   assert.deepEqual(keys.map(({ midi, track, pitch, on }) => [midi, track, pitch, on]), [[3, 1, 60, true], [3, 1, 60, false]])
+})
+
+test('the second output has the click and what is marked, and an export has the song without a click', async () => {
+  const p = loaded()
+  const words = PLAN.slice()
+  words[3] = 1
+  p.send({ type: 'plan', words })
+  const out = () => [[0, 1], Array(32).fill(0), [0, 1]].map((list) => list.map(() => new Float32Array(BLOCK)))
+  p.send({ type: 'second', what: 1, marks: [1] })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const [main, , second] = out()
+  p.made.process([[]], [main, Array(32).fill(new Float32Array(BLOCK)), second])
+  assert.ok(main[0].every((x) => x === 0) && second[0].some((x) => Math.abs(x - 0.5) > 0.01) && second[0].some((x) => x !== 0))
+  // The mark is not in the plan, and nobody tells the engine of an export about it.
+  const engine = new Engine(new WebAssembly.Module(wasm), RATE)
+  engine.begin(5, 1, RATE)
+  for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [new Float32Array(16000).fill(0.5)])
+  const { blocks } = await renderMix(engine, words, RATE)
+  assert.ok(blocks[0][0].subarray(1000, 4000).every((x) => Math.abs(x - 0.5) < 1e-6))
+  // Without a second output the third pair stays as it is.
+  p.send({ type: 'second', what: 0, marks: [] })
+  const [, , rest] = out()
+  p.made.process([[]], [main, [], rest])
+  assert.ok(rest[0].every((x) => x === 0))
 })

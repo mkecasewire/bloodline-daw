@@ -9,16 +9,18 @@ const ALIASES = ['', 'default', 'communications']
 /**
  * `context()` gives the AudioContext and `onChange({ state, chosen, names })` hears about the list: `chosen` is 0 for the
  * computer's own choice, otherwise a place in `names` counted from 1. `report(text)` tells the user about problems, and `missing(text)` that the
- * chosen device is not there, until it gets an empty text.
+ * chosen device is not there, until it gets an empty text. `leaving()` hears before the sound goes to another device.
  */
-export function createOutput({ media, context, settings, onChange, report, missing = report }) {
+export function createOutput({ media, context, settings, onChange, report, missing = report, leaving = () => {} }) {
   let devices = []
   let warned = false
   let outputs = null
   const possible = () => !!media?.enumerateDevices && typeof context().setSinkId === 'function'
 
   async function send(id) {
-    if ((context().sinkId || '') !== id) await context().setSinkId(id)
+    if ((context().sinkId || '') === id) return
+    leaving()
+    await context().setSinkId(id)
   }
 
   /** Reads the devices, sends the sound to the chosen one if it is there, and passes the list on. */

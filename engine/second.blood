@@ -1,0 +1,217 @@
+/// The second output: what only the player hears. The metronome and what is marked "Listen first" leave the main sound for it.
+namespace engine
+
+/// What a second output gives: nothing, the metronome with everything marked, or the main sound with them.
+pub const SECOND_OFF: u32 = 0
+pub const SECOND_MARKED: u32 = 1
+pub const SECOND_WHOLE: u32 = 2
+
+priv const MAX_MARKS: u64 = 65_536
+
+/// `ring_l` and `ring_r` hold what is on its way, from frame `head`; `left` and `right` the whole of the last render.
+priv struct Second {
+    whole: bool
+    /// Ids of tracks and cells, which never have the same one.
+    marks: Vec<u32>
+    ring_l: Vec<f32>
+    ring_r: Vec<f32>
+    head: u64 = 0
+    /// Frames until the last sound on its way has passed.
+    sounding: u64 = 0
+    /// The runs so far, by which a strip knows that it was left out for a while.
+    runs: u64 = 0
+    /// The fade after a second stop, as the last run left it.
+    fade: f32 = 1.0
+    left: Vec<f32>
+    right: Vec<f32>
+    frames: u64 = 0
+}
+
+/// How much of a strip the main sound gets; the second output has the rest.
+@derive(Copy)
+priv struct Aside {
+    share: Ramp = Ramp { now: 1.0, target: 1.0 }
+    marked: bool = false
+    /// It plays, or played last, a cell that is marked.
+    cell: bool = false
+    /// Frames before the share changes, because what is marked has not been through the effects yet.
+    hold: u64 = 0
+    /// It sounded in run `run`, so a change needs a fade.
+    loud: bool = false
+    run: u64 = 0
+}
+
+/// Opens a second output, changes what is in it, or closes it. `marks` are the ids of the tracks and cells that only it has.
+/// False, and no change, for an unknown kind or too many marks. Allocates.
+pub fn Engine.set_second(mut e: Engine, what: u32, marks: [u32]) -> bool {
+    if what > SECOND_WHOLE || marks.len() > MAX_MARKS { return false }
+    if what == SECOND_OFF {
+        e.second = []
+        return true
+    }
+    if e.second.is_empty() {
+        let room = MAX_DELAY + 2 * STEP
+        e.second = [Second {
+            whole: false, marks: [], ring_l: Vec.filled(room, 0.0), ring_r: Vec.filled(room, 0.0)
+            left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0)
+        }]
+        // Clicks on their way to the main sound would wait there for ever.
+        e.current.clicks.clear()
+        e.old.clicks.clear()
+    }
+    e.second[0].whole = what == SECOND_WHOLE
+    e.second[0].marks = marks.to_vec()
+    true
+}
+
+/// Copies what the second output has of the last render. False, and silence, if it is off or the lengths are not those of that render.
+pub fn Engine.read_second(e: Engine, mut left: [f32], mut right: [f32]) -> bool {
+    left.fill(0.0)
+    right.fill(0.0)
+    let n = left.len()
+    if e.second.is_empty() || n != e.second[0].frames || right.len() != n { return false }
+    let _ = std.slice.copy_from(mut left, e.second[0].left[0..n])
+    let _ = std.slice.copy_from(mut right, e.second[0].right[0..n])
+    true
+}
+
+/// Whether a track is marked, so that no sound may stand in for what it reaches.
+fn Engine.sets_aside(e: Engine) -> bool {
+    !e.second.is_empty() && e.current.strips.any({ s => e.has_mark(s.id) })
+}
+
+priv fn Engine.has_mark(e: Engine, id: u64) -> bool { e.second[0].marks.view_of().any({ x => x.to_u64() == id }) }
+
+fn Engine.begin_second(mut e: Engine, n: u64) {
+    for s in mut e.second {
+        s.frames = n
+        std.slice.fill(mut s.left[0..n], 0.0)
+        std.slice.fill(mut s.right[0..n], 0.0)
+    }
+}
+
+/// Takes the marked part of a strip out of the scratch buffers, after its effects and before its fader and sends.
+fn Engine.take_aside(mut e: Engine, i: u64, n: u64) {
+    let a = e.current.strips[i].aside
+    let marked = false
+    if !e.second.is_empty() {
+        let id = e.current.strips[i].id
+        let run = e.second[0].runs
+        // Nothing of it was heard for a while.
+        if a.run + 1 != run && a.run != run { a.loud = false; a.cell = false }
+        a.run = run
+        if e.playing && e.current.strips[i].deck != NO_UNIT {
+            // Echoes of a cell that was stopped stay where the cell was.
+            a.cell = match e.grid.launcher.source(id.to_u32()) {
+                .Some(.Cell(cell)) => e.has_mark(cell.to_u64())
+                .Some(.Stopped) => a.cell
+                _ => false
+            }
+        }
+        marked = a.cell || e.has_mark(id)
+    }
+    if marked != a.marked {
+        a.marked = marked
+        a.hold = if a.loud { e.current.done[i] } else { 0 }
+    }
+    let goal: f32 = if marked { 0.0 } else { 1.0 }
+    if !a.loud { a.share = ramp_at(goal) }
+    a.loud = !is_silent(e.mix_l[0..n], e.mix_r[0..n])
+    if a.share.now == 1.0 && a.share.left == 0 && !marked {
+        e.current.strips[i].aside = a
+        return
+    }
+    // Copies: `route` moves the real ones.
+    let (left, right) = (e.current.strips[i].left, e.current.strips[i].right)
+    let (dip, gate, hold) = (e.current.strips[i].dip, e.current.strips[i].gate, e.current.strips[i].hold)
+    let (peak_l, peak_r) = (e.current.strips[i].peak_l, e.current.strips[i].peak_r)
+    let part = Bus {}
+    for f in 0..n {
+        if a.hold > 0 { a.hold -= 1 } else { ramp_to(mut a.share, goal, e.swap_frames().to_u32()) }
+        let main = if a.hold > 0 { a.share.now } else { ramp_next(mut a.share) }
+        let both = held_ramp(mut hold, mut dip) * ramp_next(mut gate) * (1.0 - main)
+        part.left[f] = finite_level(e.mix_l[f] * ramp_next(mut left) * both)
+        part.right[f] = finite_level(e.mix_r[f] * ramp_next(mut right) * both)
+        e.mix_l[f] *= main
+        e.mix_r[f] *= main
+        peak_l = std.num.max(peak_l, part.left[f].abs())
+        peak_r = std.num.max(peak_r, part.right[f].abs())
+    }
+    // Its meter shows it wherever it goes.
+    e.current.strips[i].peak_l = peak_l
+    e.current.strips[i].peak_r = peak_r
+    e.current.strips[i].aside = a
+    if !e.second.is_empty() { e.second[0].add(heard_after(e.current, i), part.left[0..n], part.right[0..n]) }
+}
+
+/// Gives the second output the metronome and, if it has the whole mix, the main sound. Then its next frames are ready.
+fn Engine.pass_second(mut e: Engine, clicking: bool, at: u64, left: [f32], right: [f32]) {
+    let n = left.len()
+    if e.second[0].whole { e.second[0].add(0, left, right) }
+    if clicking {
+        let new = Bus {}
+        e.render_clicks(mut new.left[0..n], mut new.right[0..n])
+        e.second[0].add(e.current.click_delay, new.left[0..n], new.right[0..n])
+    }
+    let fade = e.fade.now
+    e.second[0].pass(at, n, fade)
+}
+
+/// Adds sound that is heard `delay` frames from now.
+priv fn Second.add(mut s: Second, delay: u64, left: [f32], right: [f32]) {
+    if is_silent(left, right) { return }
+    let room = s.ring_l.len()
+    let at = (s.head + delay) % room
+    for i in 0..left.len() {
+        s.ring_l[at] += left[i]
+        s.ring_r[at] += right[i]
+        at += 1
+        if at == room { at = 0 }
+    }
+    s.sounding = std.num.max(s.sounding, delay + left.len())
+}
+
+priv fn Second.pass(mut s: Second, at: u64, n: u64, fade: f32) {
+    s.runs += 1
+    let step = (fade - s.fade) / n.to_f32()
+    if s.sounding > 0 {
+        for i in 0..n {
+            let level = if step == 0.0 { fade } else { s.fade + step * (i + 1).to_f32() }
+            s.left[at + i] = finite_level(std.mem.replace(mut s.ring_l[s.head], 0.0) * level)
+            s.right[at + i] = finite_level(std.mem.replace(mut s.ring_r[s.head], 0.0) * level)
+            s.head += 1
+            if s.head == s.ring_l.len() { s.head = 0 }
+        }
+        s.sounding = std.u64.saturating_sub(s.sounding, n)
+    }
+    s.fade = fade
+}
+
+/// Whether anything is still on its way to the second output.
+fn Engine.second_sounds(e: Engine) -> bool { !e.second.is_empty() && e.second[0].sounding > 0 }
+
+/// Nothing sounds any more, so nothing is on its way.
+fn Engine.rest_second(mut e: Engine) {
+    for s in mut e.second {
+        if s.sounding == 0 { continue }
+        std.slice.fill(mut s.ring_l[..], 0.0)
+        std.slice.fill(mut s.ring_r[..], 0.0)
+        s.sounding = 0
+    }
+}
+
+/// Opens, changes or closes the second output; see `Engine.set_second`.
+@export("bl_second")
+pub fn bl_second(handle: u64, what: u32, marks: [u32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_second(what, marks)
+}
+
+/// Copies what the second output has of the last render; see `Engine.read_second`.
+@export("bl_second_read")
+pub fn bl_second_read(handle: u64, mut left: [f32], mut right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_second(mut left, mut right)
+}

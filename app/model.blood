@@ -531,6 +531,8 @@ pub enum Msg {
     Capture { act: CaptureAct }
     CopySound { msg: CopySoundMsg }
     Crossfader { msg: CrossfaderMsg }
+    /// For the second output; see `on_second`.
+    Second { msg: SecondMsg }
     KeepPlayed { act: KeepAct }
     Heavy { msg: HeavyMsg }
     UndoSteps { msg: StepMsg }
@@ -665,6 +667,7 @@ pub struct Model {
     pub clock: Clock
     pub clicks: Clicks
     pub taps: Taps
+    pub second: SecondOutput = SecondOutput {}
     pub follow: bool
     pub centre_playhead: bool = false
     pub before_zoom: Option<Viewport> = .None
@@ -933,6 +936,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.before_zoom = .None
     m.zoom = START_ZOOM
     m.overs.clear()
+    m.forget_marks()
     m.desk_first = 0
     m.sends_first = 0
     m.looks = StripLook { narrow: m.looks.narrow, hidden: m.looks.hidden.clone() }
