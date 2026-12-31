@@ -6,9 +6,9 @@ priv const DRIP_COLUMNS: u64 = 4
 priv const DRIP_KNOB_W: f64 = 75.0
 priv const DRIP_CHOICES_W: f64 = 373.0
 priv const DRIP_CHORUS_W: f64 = 355.0
-// A line with a drum, and the most that its key and its name need.
+// A line with a drum, and the name of its key.
 priv const DRIP_DRUM_H: f64 = 14.0
-priv const DRIP_DRUM_W: f64 = 109.0
+priv const DRIP_KEY_W: f64 = 26.0
 
 /// What the list of the sounds shows. It is part of the view: neither saved nor undone.
 pub struct DripView {
@@ -277,20 +277,33 @@ priv fn drip_filter(mut v: ui.View<Msg>, m: Model, key: str, what: str, names: [
     }
 }
 
-// How many drums stand below each other, how wide a column is, and all of them.
-priv fn drip_drums(m: Model) -> (u64, f64, f64) {
+// How many drums stand below each other, how wide each column is for the longest name in it, and all of them.
+priv fn drip_drums(m: Model) -> (u64, Vec<f64>, f64) {
     let rows = std.f64.floor(m.section_room() / DRIP_DRUM_H).to_u64()
-    let columns = rows_of(catalog.DRIP_DRUMS.len(), rows).to_f64()
-    let each = std.f64.min(DRIP_DRUM_W, std.f64.floor((m.w - FILES_W - 24.0 - section_w(0.0)) / columns))
-    (rows, each, each * columns)
+    let widths: Vec<f64> = []
+    for i in 0..catalog.DRIP_DRUMS.len() {
+        if i % rows == 0 { widths.push(0.0) }
+        widths[i / rows] = std.f64.max(widths[i / rows], std.f64.ceil(text_width(catalog.DRIP_DRUMS[i])))
+    }
+    let names = 0.0f64
+    for w in widths { names += w }
+    let columns = widths.len().to_f64()
+    // The key and a gap, which is smaller in a narrow window.
+    let more = std.f64.min(DRIP_KEY_W + 10.0, std.f64.floor((m.w - FILES_W - 24.0 - section_w(names)) / columns))
+    for w in mut widths { w += more }
+    (rows, move widths, names + more * columns)
 }
 
 priv fn draw_drip_drums(mut v: ui.View<Msg>, m: Model) {
-    let (rows, each, _) = drip_drums(m)
-    for i in 0..catalog.DRIP_DRUMS.len() {
-        let (left, top) = ((i / rows).to_f64() * each, (i % rows).to_f64() * DRIP_DRUM_H)
-        write(mut v, pitch_text((catalog.DRIP_DRUM_FIRST + i.to_u32()).to_i32()), left, top, 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        write(mut v, catalog.DRIP_DRUMS[i], left + 24.0, top, each - 26.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+    let (rows, widths, _) = drip_drums(m)
+    v.stack("drums", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let left = 0.0f64
+        for i in 0..catalog.DRIP_DRUMS.len() {
+            if i > 0 && i % rows == 0 { left += widths[i / rows - 1] }
+            let top = (i % rows).to_f64() * DRIP_DRUM_H
+            write(mut v, pitch_text((catalog.DRIP_DRUM_FIRST + i.to_u32()).to_i32()), left, top, DRIP_KEY_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, catalog.DRIP_DRUMS[i], left + DRIP_KEY_W, top, widths[i / rows] - DRIP_KEY_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        }
     }
 }
 
