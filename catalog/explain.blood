@@ -25,6 +25,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         TRANSIENT_SHAPER => pick(TRANSIENT_TEXTS, i)
         BODY => pick(BODY_TEXTS, i)
         LOOPER => pick(LOOPER_TEXTS, i)
+        STOPPER => pick(STOPPER_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -261,6 +262,7 @@ pub fn search_words(kind: u32) -> str {
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
         PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
+        STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
@@ -445,6 +447,21 @@ priv const STEREO_TEXTS: [str; 5] = [
     "Puts everything below this in the middle. Try 120 Hz to keep the bass firm; 0 turns it off.",
     "Turns the left side upside down. Try it if a sound gets thin when both sides play together.",
     "Turns the right side upside down. Try it if a sound gets thin when both sides play together.",
+]
+
+priv const STOPPER_TEXTS: [str; 12] = [
+    "While this is on, the sound runs down to nothing. Turn it off and the sound runs up again. Draw it in a lane, or let a key do it with Notes from.",
+    "Stops the sound at the end of every so many beats of the song, just in time for the next beat. Every 32 beats is the end of eight bars of four.",
+    "How long the sound takes to run down, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run down. A second or two sounds like a heavy machine, a quarter like a finger on a record.",
+    "Tape gets slower evenly. A record held by hand resists first and then stops suddenly. A motor without current loses most of its speed at once and rolls on for long.",
+    "What comes when the sound has stopped. Silence lasts until you let go. Go on returns to the song at once. Catch up plays what you missed, faster, until it is back in time.",
+    "How long the sound takes to run up again, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run up again. At zero the song is back at once, which suits a hard drop.",
+    "How the speed rises. Tape rises evenly, a record is slow first and then quick, and a motor pulls hard at once and takes long for the rest.",
+    "How far the sound runs back after slowing down, like a record pulled back by hand. It has to fit in the time of the stop, so a short one goes back less.",
+    "How fast you hear what you missed. Near one it takes long and hardly sounds higher; at two it is an octave higher and soon back in time. Ten seconds are kept.",
+    "Blends the stopped sound with the one that goes on. At full only the effect is heard.",
 ]
 
 priv const LOOPER_TEXTS: [str; 9] = [

@@ -322,8 +322,8 @@ export function mixPlan(plan) {
   return placeLanes(words, (what, index) => (isCellLane(what) ? undefined : index))
 }
 
-// `catalog.takes_notes`: Filter, Pitch and harmony, and Resonators.
-const PLAYED = new Set([22, 25, 27])
+// `catalog.takes_notes`: Filter, Pitch and harmony, Resonators, and Stop and start.
+const PLAYED = new Set([22, 25, 27, 57])
 const KEEPS = 1024
 const CHORDS = 3
 

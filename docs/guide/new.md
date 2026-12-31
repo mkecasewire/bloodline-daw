@@ -705,6 +705,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Chop, filter and pan in steps.** The effect **Step effect** plays a pattern of up to 32 steps that you draw. Each
   step has a level and can move the cutoff, the side, the pitch or an echo. See [Each effect in
   detail](each-effect.md).
+- **Let the music stop like a tape or a record.** The new effect **Stop and start** lets a track or the whole song run
+  down and up again, runs back like a record pulled by hand, or stumbles in every bar. Find it under **Split, buses and
+  more** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Freeze a moment and blur the sound.** The effect **Freeze and blur** holds a chord for as long as you like, smears
   a voice into a cloud, keeps only the strongest tones or moves all of them. See [Each effect in
   detail](each-effect.md).
@@ -1019,6 +1022,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
+- **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list
+  says for each part what is there now and what will come. [Preferences: Files](app) See [Saving and
+  backups](storage.md).
 - **Keep a copy of every song in a folder.** Chrome and Edge write the song you work on to a folder of your computer
   and keep the last three copies. Click **Keep copies in a folder…** in [Preferences: Files](app). See [Saving and
   backups](storage.md).

@@ -559,6 +559,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.AROUND { catalog.around_choices(index) }
         else if kind == catalog.STRIP && index.to_u64() == catalog.STRIP_SPEED { [x.clone() for x in catalog.STRIP_SPEEDS] }
         else if kind == catalog.VOLUME_SHAPE { catalog.volume_shape_choices(index) }
+        else if kind == catalog.STOPPER { catalog.stopper_choices(index) }
         else if kind == catalog.LEVELLER && index.to_u64() == catalog.LVL_SPEED { [x.clone() for x in catalog.LVL_SPEEDS] }
         else if kind == catalog.TAPS { catalog.taps_choices(index) }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
