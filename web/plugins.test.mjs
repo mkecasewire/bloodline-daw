@@ -117,3 +117,15 @@ test('detectSystem treats Android, iPadOS, ChromeOS, and unknown navigators as u
   assert.equal(detectSystem({}), SYSTEM.unknown)
   assert.equal(detectSystem(null), SYSTEM.unknown)
 })
+
+test('plugin preset requests distinguish Keep from the last place in My sounds', async () => {
+  const { plugins } = rig()
+  const called = []
+  const tracks = { preset: (...args) => called.push(args) }
+  const plugin = { id: 'AB13', name: 'Keys', state: 'QUJD' }
+  const sounds = { preset: i => i === 999 && plugin }
+  await plugins.preset(777, sounds, tracks)
+  await plugins.preset(1000 * 2 ** 32 + 777, sounds, tracks)
+  assert.deepEqual(called, [[777, null], [777, plugin]])
+  await assert.rejects(plugins.preset(2 ** 32 + 777, sounds, tracks), /no longer/)
+})

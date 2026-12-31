@@ -1,0 +1,275 @@
+/// The `score.gpif` of a `.gp` file. Bars, voices, beats, notes and rhythms stand in lists of their own and name each other
+/// by number, so that equal ones are stored once.
+namespace guitarpro
+
+// The elements of one list by their id.
+priv struct List { nodes: Map<u64, u64> }
+
+priv fn list_of(d: Doc, root: u64, list: str, item: str) -> List {
+    let nodes = Map.new<u64, u64>()
+    for n in d.all(d.child(root, list), item) { if number(d.attr(n, "id")) is .Some(id) { nodes.insert(id, n) } }
+    List { nodes }
+}
+
+priv fn List.at(x: List, id: u64) -> Option<u64> { x.nodes.lookup(id) }
+
+// An element is stored once but can be used very often, so a small file can stand for very much work. Each use costs one of
+// the `uses` and the size of the element.
+priv struct Work { uses: u64 = 800_000, bytes: u64 = 60_000_000 }
+
+priv fn Work.on(mut w: Work, d: Doc, n: u64) fails { Refused } {
+    let size = d.size(n)
+    if w.uses == 0 || size > w.bytes { fail refuse("There are too many notes in this file.") }
+    w.uses -= 1
+    w.bytes -= size
+}
+
+priv fn number(text: str) -> Option<u64> {
+    let n = std.num.parse_u64(text.trim()) catch { std.Malformed | std.Overflow => return .None }
+    if n > 1_000_000_000 { .None } else { .Some(n) }
+}
+
+// -1 stands for an empty place.
+priv fn numbers(text: str) -> Vec<Option<u64>> { [number(x) for x in text.split(" ") if !x.trim().is_empty()] }
+
+priv fn decimal(text: str) -> Option<f64> {
+    let x = std.num.parse_f64(text.trim()) catch { std.Malformed => return .None }
+    if x.is_finite() && x.abs() < 1_000_000.0 { .Some(x) } else { .None }
+}
+
+priv struct Staff { tuning: Vec<i32>, capo: i32 }
+
+// A track with what turns its strings and pieces of the drum kit into keys.
+priv struct Player { staves: Vec<Staff>, pieces: Vec<i32>, drums: bool }
+
+priv struct Lists { voices: List, beats: List, notes: List, rhythms: List }
+
+priv fn read_gpif(data: [u8]) -> Score fails { Refused } {
+    let d = parse(if data[0] == 0xEF { data[3..] } else { data })?
+    let root = d.child(1, "GPIF")
+    if root == 0 { fail refuse("This is not a Guitar Pro file.") }
+    let score = Score {}
+    let ids = numbers(d.word(d.child(root, "MasterTrack"), "Tracks"))
+    let tracks = list_of(d, root, "Tracks", "Track")
+    if ids.len() > MAX_PARTS { fail damaged() }
+    let players: Vec<Player> = []
+    for i in 0..ids.len() {
+        let .Some(n) = tracks.at(ids[i] ?? continue) else { fail damaged() }
+        for k in 0..i { if ids[k] == ids[i] { fail damaged() } }
+        read_player(d, n, mut score, mut players)
+    }
+    let bars = list_of(d, root, "Bars", "Bar")
+    let lists = Lists {
+        voices: list_of(d, root, "Voices", "Voice"), beats: list_of(d, root, "Beats", "Beat")
+        notes: list_of(d, root, "Notes", "Note"), rhythms: list_of(d, root, "Rhythms", "Rhythm")
+    }
+    let work = Work {}
+    for n in d.all(d.child(root, "MasterBars"), "MasterBar") {
+        if score.bars.len() == MAX_BARS { fail refuse("There are more than $MAX_BARS bars in this file.") }
+        let i = score.bars.len()
+        read_bar(d, n, mut score)?
+        let places = numbers(d.word(n, "Bars"))
+        let k: u64 = 0
+        for p in 0..players.len() {
+            score.parts[p].bars.push([])
+            for s in 0..players[p].staves.len() {
+                if k == places.len() { break }
+                let place = places[k]
+                k += 1
+                let .Some(id) = place else { continue }
+                let .Some(bar) = bars.at(id) else { fail damaged() }
+                work.on(d, bar)?
+                for voice in numbers(d.word(bar, "Voices")) {
+                    let .Some(v) = lists.voices.at(voice ?? continue) else { fail damaged() }
+                    work.on(d, v)?
+                    let at: f64 = 0.0
+                    for beat in numbers(d.word(v, "Beats")) {
+                        let .Some(b) = lists.beats.at(beat ?? continue) else { fail damaged() }
+                        work.on(d, b)?
+                        read_beat(d, b, lists, players[p], s, mut score, p, i, mut at, mut work)?
+                    }
+                }
+            }
+        }
+    }
+    for a in d.all(d.child(d.child(root, "MasterTrack"), "Automations"), "Automation") {
+        if d.word(a, "Type") != "Tempo" { continue }
+        let value = d.word(a, "Value").split(" ")
+        // The second number says which note the tempo counts.
+        let unit = match if value.len() > 1 { value[1].trim() } else { "2" } { "1" => 0.5, "3" => 1.5, "4" => 2.0, "5" => 3.0, _ => 1.0 }
+        let (Option.Some(bpm), Option.Some(bar)) = (decimal(value[0]), number(d.word(a, "Bar"))) else { continue }
+        if bar >= score.bars.len() || bpm * unit <= 0.0 || bpm * unit > 2000.0 { continue }
+        let at = std.f64.clamp(decimal(d.word(a, "Position")) ?? 0.0, 0.0, 1.0) * score.bars[bar].beats()
+        score.paces.push(Pace { bar, at, bpm: bpm * unit })
+    }
+    score
+}
+
+// A property of a note, a beat, a staff or a track.
+priv fn property(d: Doc, n: u64, name: str) -> u64 {
+    let x = d.nodes[d.child(n, "Properties")].child.to_u64()
+    while x != 0 && !(d.is(x, "Property") && d.attr(x, "name") == name) { x = d.nodes[x].next.to_u64() }
+    x
+}
+
+priv fn read_player(d: Doc, n: u64, mut score: Score, mut players: Vec<Player>) {
+    let staves: Vec<Staff> = []
+    let places = d.all(d.child(n, "Staves"), "Staff")
+    if places.is_empty() { places = [n] }
+    for s in places {
+        let tuning = [(x ?? 0).to_i32() for x in numbers(d.word(property(d, s, "Tuning"), "Pitches"))]
+        staves.push(Staff { tuning, capo: std.num.min(number(d.word(property(d, s, "CapoFret"), "Fret")) ?? 0, 60).to_i32() })
+    }
+    let set = d.child(n, "InstrumentSet")
+    let pieces: Vec<i32> = []
+    for e in d.all(d.child(set, "Elements"), "Element") {
+        for a in d.all(d.child(e, "Articulations"), "Articulation") { pieces.push(std.num.min(number(d.word(a, "OutputMidiNumber")) ?? 0, 127).to_i32()) }
+    }
+    let midi = d.child(d.child(d.child(n, "Sounds"), "Sound"), "MIDI")
+    if midi == 0 { midi = d.child(n, "GeneralMidi") }
+    let channel = number(d.word(d.child(n, "MidiConnection"), "PrimaryChannel")) ?? number(d.word(midi, "PrimaryChannel")) ?? 0
+    let drums = d.word(set, "Type") == "drumKit" || channel == 9 || d.attr(midi, "table") == "Percussion"
+    let program = if drums { 0 } else { std.num.min(number(d.word(midi, "Program")) ?? 25, 127).to_u8() }
+    score.parts.push(Part { name: d.word(n, "Name").trim().clone(), program, drums })
+    let words = d.child(n, "Lyrics")
+    for line in d.all(words, "Line") {
+        let text = d.word(line, "Text")
+        if !text.trim().is_empty() { score.lyrics.push("${text.trim()}\n") }
+    }
+    players.push(Player { staves, pieces, drums })
+}
+
+priv fn read_bar(d: Doc, n: u64, mut score: Score) fails { Refused } {
+    let b = Bar {}
+    if score.bars.len() > 0 { let last = score.bars[score.bars.len() - 1].clone(); b.numerator = last.numerator; b.denominator = last.denominator }
+    let time = d.word(n, "Time").split("/")
+    if time.len() == 2 {
+        b.numerator = std.num.min(number(time[0]) ?? 0, 255).to_u32()
+        b.denominator = std.num.min(number(time[1]) ?? 0, 255).to_u32()
+    }
+    if !b.valid() { fail damaged() }
+    let repeat = d.child(n, "Repeat")
+    b.open = d.attr(repeat, "start") == "true"
+    if d.attr(repeat, "end") == "true" { b.plays = std.num.min(number(d.attr(repeat, "count")) ?? 2, 255).to_u32() }
+    for x in numbers(d.word(n, "AlternateEndings")) { if x is .Some(k) && k >= 1 && k <= 32 { b.endings = b.endings | (1u32 << (k - 1).to_u32()) } }
+    let section = d.child(n, "Section")
+    let (letter, text) = (d.word(section, "Letter"), d.word(section, "Text"))
+    b.part = "${letter.trim()} ${text.trim()}".trim().clone()
+    let swing = d.word(n, "TripletFeel")
+    if !swing.is_empty() && swing != "NoTripletFeel" { score.swing = true }
+    if d.nodes[d.child(n, "Directions")].child != 0 { score.jumps = true }
+    score.bars.push(move b)
+}
+
+priv fn read_beat(d: Doc, n: u64, x: Lists, player: Player, staff: u64, mut score: Score, p: u64, bar: u64, mut at: f64, mut work: Work) fails { Refused } {
+    let .Some(rhythm) = x.rhythms.at(number(d.attr(d.child(n, "Rhythm"), "ref")) ?? 1_000_000_001) else { fail damaged() }
+    work.on(d, rhythm)?
+    let value: f64 = match d.word(rhythm, "NoteValue") {
+        "Long" => 16.0, "DoubleWhole" => 8.0, "Whole" => 4.0, "Half" => 2.0, "Quarter" => 1.0, "Eighth" => 0.5, "16th" => 0.25
+        "32nd" => 0.125, "64th" => 0.0625, "128th" => 0.03125, "256th" => 0.015625, _ => fail damaged()
+    }
+    let dots = number(d.attr(d.child(rhythm, "AugmentationDot"), "count")) ?? 0
+    if dots == 1 { value *= 1.5 } else if dots >= 2 { value *= 1.75 }
+    let tuplet = d.child(rhythm, "PrimaryTuplet")
+    if tuplet != 0 {
+        // Some versions write these as attributes, others as elements.
+        let many = number(d.attr(tuplet, "num")) ?? number(d.word(tuplet, "Num")) ?? 0
+        let of = number(d.attr(tuplet, "den")) ?? number(d.word(tuplet, "Den")) ?? 0
+        if many == 0 || of == 0 || many > 1000 || of > 1000 { fail damaged() }
+        value *= of.to_f64() / many.to_f64()
+    }
+    let grace = d.word(n, "GraceNotes")
+    let start = at
+    let length = value
+    // A grace note takes its time from the note before it. More than one in a row share a place, which one step back suits too.
+    if grace.is_empty() { at += value } else { length = std.f64.min(value, 0.125); if grace != "OnBeat" { start -= length } }
+    let dynamic = match d.word(n, "Dynamic") { "PPP" => 1, "PP" => 2, "P" => 3, "MP" => 4, "MF" => 5, "FF" => 7, "FFF" => 8, _ => 6 }
+    if d.child(n, "Tremolo") != 0 { score.quick = true }
+    let shakes = property(d, n, "VibratoWTremBar") != 0
+    let whammy = d.child(n, "Whammy")
+    let points = score.parts[p].points.len()
+    if whammy != 0 {
+        add_turns(mut score.parts[p].points, [
+            (.Some(0.0), decimal(d.attr(whammy, "originValue")))
+            (decimal(d.attr(whammy, "middleOffset1")), decimal(d.attr(whammy, "middleValue")))
+            (decimal(d.attr(whammy, "middleOffset2")), decimal(d.attr(whammy, "middleValue")))
+            (decimal(d.attr(whammy, "destinationOffset")), decimal(d.attr(whammy, "destinationValue")))
+        ])
+    }
+    let moved = score.parts[p].points.len() - points
+    for id in numbers(d.word(n, "Notes")) {
+        let .Some(note) = x.notes.at(id ?? continue) else { fail damaged() }
+        work.on(d, note)?
+        if read_note(d, note, player, staff, mut score, p, start, length, loudness(dynamic)) is .Some(read) {
+            let hit = read
+            if shakes { hit.vibrato = true }
+            if hit.bends == 0 { hit.bend = points; hit.bends = moved }
+            score.parts[p].bars[bar].push(hit)
+        }
+    }
+}
+
+// Places are per cent of the note, values per cent of a whole tone.
+priv fn add_turns(mut out: Vec<Turn>, xs: [(Option<f64>, Option<f64>)]) {
+    let last: f64 = 0.0
+    for (at, value) in xs {
+        if value is .Some(v) {
+            last = std.f64.clamp((at ?? last * 100.0) / 100.0, last, 1.0)
+            out.push(Turn { at: last, value: std.f64.clamp(v / 50.0, -BEND_RANGE, BEND_RANGE) })
+        }
+    }
+}
+
+priv fn part_of_bend(d: Doc, n: u64, name: str) -> Option<f64> { decimal(d.word(property(d, n, name), "Float")) }
+
+// `.None` for a note that has no pitch here.
+priv fn read_note(d: Doc, n: u64, player: Player, staff: u64, mut score: Score, p: u64, at: f64, length: f64, loud: f64) -> Option<Hit> {
+    let x = Hit { at, length, string: staff * 8, key: -1, velocity: loud }
+    let fret = number(d.word(property(d, n, "Fret"), "Fret"))
+    let string = number(d.word(property(d, n, "String"), "String"))
+    let own = number(d.word(property(d, n, "Midi"), "Number"))
+    let tuning = player.staves[staff].tuning.view_of()
+    if player.drums {
+        // Each piece of the kit has its own place, for ties.
+        let piece = number(d.word(n, "InstrumentArticulation"))
+        x.key = if piece is .Some(k) && k < player.pieces.len() { player.pieces[k] } else { std.num.min(own ?? fret ?? return .None, 127).to_i32() }
+        x.string = x.key.to_u64()
+    } else if string is .Some(s) && fret is .Some(f) && s < tuning.len() {
+        x.string += s
+        x.key = tuning[s] + player.staves[staff].capo + std.num.min(f, 127).to_i32()
+    } else {
+        x.key = std.num.min(own ?? return .None, 127).to_i32()
+        x.string += x.key.to_u64()
+    }
+    x.string = x.string % STRINGS
+    x.tie = d.attr(d.child(n, "Tie"), "destination") == "true"
+    x.ring = d.child(n, "LetRing") != 0
+    x.vibrato = d.child(n, "Vibrato") != 0
+    x.hammer = property(d, n, "HopoOrigin") != 0
+    x.slide = std.num.min(number(d.word(property(d, n, "Slide"), "Flags")) ?? 0, 63).to_u32()
+    if d.child(n, "Trill") != 0 { score.quick = true }
+    if property(d, n, "Harmonic") != 0 && !player.drums {
+        let natural = d.word(property(d, n, "HarmonicType"), "HType") == "Natural"
+        x.key += if natural { harmonic((fret ?? 0).to_i32()) - std.num.min(fret ?? 0, 127).to_i32() } else { 12 }
+    }
+    if property(d, n, "Bended") != 0 {
+        let from = score.parts[p].points.len()
+        add_turns(mut score.parts[p].points, [
+            (part_of_bend(d, n, "BendOriginOffset"), part_of_bend(d, n, "BendOriginValue"))
+            (part_of_bend(d, n, "BendMiddleOffset1"), part_of_bend(d, n, "BendMiddleValue"))
+            (part_of_bend(d, n, "BendMiddleOffset2"), part_of_bend(d, n, "BendMiddleValue"))
+            (part_of_bend(d, n, "BendDestinationOffset"), part_of_bend(d, n, "BendDestinationValue"))
+        ])
+        x.bend = from
+        x.bends = score.parts[p].points.len() - from
+    }
+    // Bits: 1 is a staccato dot, 4 a heavy accent and 8 an accent.
+    let accent = number(d.word(n, "Accent")) ?? 0
+    if accent & 8 != 0 { x.velocity += 12.0 }
+    if accent & 4 != 0 { x.velocity += 24.0 }
+    if accent & 1 != 0 { x.length *= 0.5 }
+    if !d.word(n, "AntiAccent").is_empty() && d.word(n, "AntiAccent") != "None" { x.velocity *= 0.5 }
+    if property(d, n, "Muted") != 0 { x.length = std.f64.min(x.length, 0.06); x.velocity *= 0.7 }
+    if property(d, n, "PalmMuted") != 0 { x.length = std.f64.min(x.length * 0.5, 0.25); x.ring = false }
+    .Some(x)
+}

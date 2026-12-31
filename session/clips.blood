@@ -550,7 +550,7 @@ pub fn Session.join_clips(mut s: Session, a: u32, b: u32) -> Option<u32> {
         || (left.offset + left.dur - right.offset).abs() > TOUCH { return .None }
     let before = s.p.clone()
     let id = left.id
-    let joined = Clip { dur: left.dur + right.dur, fade_out: right.fade_out, cross_out: right.cross_out, curve_out: right.curve_out, ..left.clone() }
+    let joined = Clip { dur: left.dur + right.dur, fade_out: right.fade_out, cross_out: right.cross_out, curve_out: right.curve_out, only: both_only(left, right), ..left.clone() }
     s.p.clips[first] = move joined
     s.p.clips.remove(last) catch { NotFound { .. } => return .None }
     if finish(mut s, move before) { .Some(id) } else { .None }

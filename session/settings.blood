@@ -54,7 +54,7 @@ priv fn text_key(mut s: Session, move text: str) -> str {
 }
 
 // A key as it was before it had the length, which the marks of frozen tracks in saved songs were made with. Another text stays.
-priv fn mark_text(state: str) -> str {
+priv fn key_without_length(state: str) -> str {
     if !state.starts_with("#") { return state.clone() }
     let at = state.find("-") ?? 0
     "#${state[at + 1..]}"
@@ -62,7 +62,7 @@ priv fn mark_text(state: str) -> str {
 
 priv fn mark_plugin(mut d: Device) {
     let .Some(x) = d.plugin else { return }
-    d.plugin = .Some(Plugin { state: mark_text(x.state), replacement_state: mark_text(x.replacement_state), ..x.clone() })
+    d.plugin = .Some(Plugin { state: key_without_length(x.state), replacement_state: key_without_length(x.replacement_state), ..x.clone() })
 }
 
 // Takes the long settings out of the project.
@@ -140,6 +140,7 @@ priv fn with_texts(s: Session, p: Project) -> Project { filled(s.texts, p) }
 priv fn filled(texts: Vec<Text>, p: Project) -> Project {
     let whole = p.clone()
     whole.others.clear()
+    used_books(mut whole)
     if texts.is_empty() { return whole }
     for t in mut whole.tracks {
         for d in mut t.effects { fill_texts(texts, mut d) }
