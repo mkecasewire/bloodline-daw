@@ -1,0 +1,16 @@
+namespace session
+
+test "four sounds keep the point and the path when reopened or frozen" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.VECTOR) ?? 0
+    assert s.set_device_param(id, catalog.VECTOR_ACROSS, 0.25)
+    assert s.set_device_param(id, catalog.VECTOR_PLACES + 15, 0.75)
+    assert s.add_note_clip(1, "Square", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let audio = add_sample(mut copy, 64_000)
+    assert copy.freeze([(1, audio)]) && plan_kinds(planned(copy)).is_empty()
+    assert copy.unfreeze([1]) && plan_kinds(planned(copy)) == [128.0]
+    assert copy.device(id) is .Some(d) && d.params[0] == 0.25 && d.params[53] == 0.75
+}

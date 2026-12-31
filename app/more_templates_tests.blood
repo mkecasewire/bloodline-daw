@@ -91,6 +91,13 @@ test "the music of the podcast follows the voices, and the main track is limited
     assert [d.kind for d in p.main_effects] == [catalog.LIMITER]
 }
 
+test "music that is put into the podcast later is heard" {
+    let r = made(.Podcast)
+    let music = [t.id for t in r.m.song.project().tracks if t.name == "Music"][0]
+    let .Some(volume) = r.m.song.lane(session.Control { track: music, target: 0, param: session.VOLUME }) else { assert false; return }
+    assert volume.value_at(64.0) == 0.0 && volume.value_at(200.0) == 1.0
+}
+
 // What the host was asked to play since the last time: a template counted from 1, or 0 for silence.
 priv fn asked_to_play(mut r: Rig) -> Vec<f64> {
     let all = [x.1 for x in r.m.effects if x.0 == HEAR_TEMPLATE]

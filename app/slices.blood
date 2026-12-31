@@ -249,7 +249,7 @@ priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [sess
         let at = std.f64.floor(cuts[k].inside / c.dur * w)
         if at <= drawn { continue }
         drawn = at
-        block(mut v, at, 0.0, 1.0, h, rgb(if cuts[k].hit { ON } else { RED }))
+        block(mut v, at, 0.0, 1.0, h, rgb(if cuts[k].hit { LINK } else { SIGNAL }))
     }
 }
 
@@ -262,7 +262,7 @@ priv fn paint_part(mut v: ui.View<Msg>, m: Model, c: session.Clip, inside: f64, 
     for i in 0..columns {
         let top = std.f64.min(half, half * gain * std.f64.max(0.0, peaks[i].max.to_f64()))
         let low = std.f64.min(half, half * gain * std.f64.max(0.0, -peaks[i].min.to_f64()))
-        block(mut v, x + i.to_f64(), h / 2.0 - top, 1.0, 1.0 + top + low, rgb(DARK))
+        block(mut v, x + i.to_f64(), h / 2.0 - top, 1.0, 1.0 + top + low, rgb(WAVE))
     }
 }
 

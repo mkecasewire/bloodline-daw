@@ -191,3 +191,23 @@ test "launcher in grey shows a single line for Live and two for Next" {
         assert (contrast(gap, under(q, x, 112.5, false)) >= 3.0) == (x > 300.0)
     }
 }
+
+test "the lines and bars of a picture, a waveform and a plain button stand out from the ground in the dark themes" {
+    for (theme, need) in [(Theme.Dark, 1.5f64), (.Contrast, 1.6)] {
+        for ground in [FIELD, LANE, TROUGH] {
+            for ink in [LINK, WAVE] { assert contrast(theme_colour(theme, ink), theme_colour(theme, ground)) >= 7.0 }
+            // The part of a recording that plays is stronger than the rest of it.
+            assert contrast(theme_colour(theme, WAVE), theme_colour(theme, ground)) > 2.0 * contrast(theme_colour(theme, RULE), theme_colour(theme, ground))
+        }
+        assert contrast(theme_colour(theme, BUTTON), theme_colour(theme, FIELD)) >= need
+    }
+}
+
+test "the bars of a step pattern stand out in high contrast" {
+    let r = pattern_rig()
+    let quads = r.s.shell.core.fb.quads.clone()
+    if Repaint.of(.Contrast) is .Some(p) { p.quads(mut quads) }
+    let (x, y) = cell_middle(r, 0, VELOCITY_ROW)
+    let (gx, gy) = cell_middle(r, 0, 4)
+    assert contrast(under(quads, x.to_f32(), y.to_f32() + 4.0, false), under(quads, gx.to_f32(), gy.to_f32(), false)) >= 3.0
+}
