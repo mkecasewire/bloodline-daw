@@ -75,6 +75,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
+    if compare_links(a.links, b.links) is .Some(name) { return step(name) }
     if a.last_mix != b.last_mix && b.last_mix is .Some(x) && b.mixes.find_index({ y => y.id == x.id }) is .Some(i) { return step("Use mix “${b.mixes[i].name}”") }
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
@@ -416,6 +417,7 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.key_names != b.key_names { return "Name the keys of $what on $of" }
     if a.samples != b.samples { return "Change the sounds of $what on $of" }
     if a.key != b.key || a.key_before != b.key_before { return "Change the sidechain of $what on $of" }
     if a.motions != b.motions { return "Change how $what on $of moves by itself" }

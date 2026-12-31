@@ -35,7 +35,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
   **Import › Put files where recorded** beside the project name.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
-- Bloodline knows the times until you close or reload the page or open another song.
+- Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
 
 ## Which files work
 
@@ -190,32 +190,41 @@ Check the status line for anything left out.
 
 ## Import sheet music
 
-MuseScore, Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet music…**, or drop a `.musicxml`,
-`.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
+Scores of MuseScore 3 and 4 open as they are. Sibelius, Finale and Dorico save MusicXML. Choose **Import › Import sheet
+music…**, or drop a `.mscz`, `.mscx`, `.musicxml`, `.mxl` or `.xml` file on the arrangement. A preview shows the parts, the bars and the tempo, and what is left out. Then
 click **Import**, or **Cancel** to leave the song as it is.
 
 - Each part gets its own track, with its name and the instrument of ours that suits it. Drum parts play the drum machine.
-- Repeats, endings and jumps such as D.C. al Fine are played out. After a jump, repeats are played once.
+- Chord symbols go to the chord line of the song, with their bass notes. If the song has chords in that place, those stay.
+  A chord with more notes than ours have, such as a thirteenth, comes in as the nearest simpler one.
+- Repeats, endings and jumps such as D.C. al Fine or Dal Segno al Coda are played out, also when they stand only as words in
+  English or Italian. After a jump, repeats are played once. A jump to a sign that is missing ends the piece.
 - Ties, triplets and grace notes keep their time, and instruments such as a clarinet sound at the pitch you hear. Marks such as
-  **p** and **ff** set how loud the notes are. Pedal marks hold the notes.
+  **p** and **ff** set how loud the notes are, and crescendos and diminuendos lead from one to the next. Pedal marks hold the notes.
+- Arpeggios are rolled, and trills, mordents and turns become notes. At a fermata the tempo halves, so that the note lasts longer
+  and the bars stay in place.
 - A pickup bar takes the end of the first bar, so that the bars after it are where the song has its bar lines.
 - A song without clips takes over the tempo, the time signature and the key. Rehearsal marks become named parts of the song, and
   lyrics go to the notes beside the song.
 
-Chord symbols, crescendos, trills, arpeggios, fermatas and written words such as "rit." are not played. The preview and the
+Scores of MuseScore 1 and 2 must first be saved again in a newer MuseScore. A change of instrument within a part, and a sign that
+repeats several bars at once, stay out, and so do notes that are set not to play.
+
+Tremolos, slides, cue notes, a fermata over a bar line and written words such as "rit." are not played. The preview and the
 status line count them. A file can be up to 32 MB, and 20,000 bars with its repeats.
 
 ## Import from Guitar Pro
 
-Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5`, `.gpx` or `.gp` file on the arrangement. Each track with
 notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
-written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+written out, and jumps such as Da Capo, Dal Segno, Coda and Fine are followed. Tempo and time signature come
+along as from a MIDI file, and section names become named parts of the song.
 
 Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
 one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
 
-Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
-(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+Trills and fast picking become single notes, and swing moves the notes to where it puts them. After a jump, what is played again
+comes without its repeats, with the last ending. The status line names what does not carry over.
 
 ## Import from Ableton Live
 
@@ -334,7 +343,7 @@ make a new song. The current song stays in **Songs**.
 Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
 When one track uses several instruments or sample offsets, Bloodline gives each its own track.
 A single sample plays in Sampler. Several samples use their key and velocity zones.
-WAV and FLAC playback depends on the browser.
+WAV and FLAC playback depends on the browser. Loops in samples play forward; the preview says when one went back and forth.
 
 Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
-on note lines come across, but slides, plugin sounds, effects and sample loops do not.
+on note lines come across, but slides, plugin sounds and effects do not.
