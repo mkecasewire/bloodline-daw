@@ -69,7 +69,7 @@ The fields under an audio clip work as follows.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 
-To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
+To change a clip just once, right-click it. **Stretch › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
@@ -87,6 +87,7 @@ select all its pieces. Contiguous pieces from the same recording in a Live set c
 
 Search for **Edit beat marks** to show existing joins. Choose **50%** to move the clear hits
 in the selected piece halfway to the grid or **100%** to move them all the way.
+The button before them chooses the grid, from **1/2** to **1/16**, whatever the zoom is.
 If two hits would land together, use a finer grid. Click **Done** to return to the usual waveform.
 These controls are for unlinked audio clips without takes.
 
