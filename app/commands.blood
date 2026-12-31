@@ -124,6 +124,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add return", msg: .AddReturn },
         Command { name: "Clear solo on all tracks", msg: .ClearSolo },
         Command { name: "Import audio", msg: .Import },
+        Command { name: "Put all files where they were recorded", msg: .Recorded { act: .All }, lanes: true },
         Command { name: "Import a folder…", msg: .ImportFolder },
         Command { name: "Import MIDI", msg: .ImportMidi },
         Command { name: "Export for Ableton Live…", msg: .ExportAct { act: .Ableton } },
@@ -345,6 +346,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Show or hide takes", msg: .Takes { msg: .Show { track: 0 } }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
+        Command { name: "Put clips where they were recorded", msg: .Recorded { act: .Picked }, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
@@ -661,7 +663,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
     (false, cmds)
 }
 
-// Closes the views that cover the arrangement.
+/// Closes the views that cover the arrangement.
 pub fn Model.show_lanes(mut m: Model) {
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }

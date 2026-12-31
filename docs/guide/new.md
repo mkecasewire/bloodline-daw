@@ -59,6 +59,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Draw a note for the length you want. [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Make your own colours.** Open **Preferences › Appearance** for four ready themes (**Warm dark**, **Cool light**, **Soft evening**, **Stage black**) and custom palettes kept in your browser, with automatic readability adjustment and system high contrast winning. Read more in [First song](README.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50–100% speed, step faster each round, quiet/mute/solo tracks, or lower a centred vocal—closing restores the song unchanged. Read more in [Practise](practice.md).
+- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
+  a loop, and AIFF is a new format. Read more in [Export](export.md).
+- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
+  [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).

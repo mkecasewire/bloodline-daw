@@ -71,6 +71,25 @@ If the song [has a video](files.md), turn on **With the video**. You get one fil
   picture with the sound. If the music is longer, most players keep showing the last picture.
 - MP4 and MOV videos in H.264, H.265, AV1 or VP9 work. Convert a WebM video to MP4 first.
 
+## Files that know their place in the song
+
+WAV and AIFF files say where they belong, so nobody has to line them up by hand in a film editor or another studio.
+
+| Format | What it says |
+| --- | --- |
+| WAV | Where the file begins in the song, the tempo if it does not change, and the [named parts](arrangement.md) as markers |
+| AIFF | The named parts as markers |
+
+With the range **Loop**, both also hold the ends of the loop and the root of the key under **Title, artist, picture…**.
+
+- This also works for **Each part** and **Every track on its own**. The sound itself stays exactly the same.
+- In the other program, look for a command that places a file by its time stamp, often called "original time" or "BWF".
+- If a player or a sampler dislikes such a file, turn off **Place in the song** and export again.
+- An AIFF file holds up to 4 GB. A longer WAV file becomes an RF64 file, which most studio programs open. It needs much free
+  memory, and a ZIP holds only 4 GB.
+
+To bring such files back, see [Files and formats](files.md).
+
 ## Artist, title and picture
 
 Click **Title, artist, picture…** to say whose song it is. Music players and most DAWs show this. You can fill in the title,

@@ -94,6 +94,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
         .Zones { msg: asked } => if m.drag.is_none() { on_zones(mut m, asked) }
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
+        .Recorded { act } => if m.drag.is_none() { m.on_recorded(act) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }

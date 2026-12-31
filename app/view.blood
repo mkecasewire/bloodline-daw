@@ -164,17 +164,18 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
     v.stack("status", ui.Box { h: px(m.status_h()) }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
-        let left = if m.shows_news() { NEWS_X } else { 12.0 }
+        let offers = m.offers_places()
+        let left = if offers { OFFER_X } else if m.shows_news() { NEWS_X } else { 12.0 }
         let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
         let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w()
-        write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font)
+        write(mut v, if offers { m.recorded_text() } else if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font)
         if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         draw_keys_for_fingers(mut v, m, taken)
         // Text painted after a control does not show.
-        if m.shows_news() { news_buttons(mut v, m.status_h()) }
+        if offers { recorded_buttons(mut v, m) } else if m.shows_news() { news_buttons(mut v, m.status_h()) }
         draw_ears(mut v, m, before_ears)
     }
 }
