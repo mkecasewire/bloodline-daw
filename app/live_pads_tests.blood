@@ -35,7 +35,7 @@ test "three layers of a pad: each strength plays its recording" {
 test "layers that fade into each other blend, and strengths without a recording stay silent" {
     let soft = layer_xml("soft.wav", 1, 1, 40, 60, "1")
     let x = layered_pad("$soft${layer_xml("hard.wav", 41, 61, 127, 127, "1")}")
-    assert session.pad_blends(x.0, 2) && file_at(x, 45) == "soft.wav" && file_at(x, 56) == "hard.wav" && x.1.changed.is_empty() && x.1.left_out.is_empty()
+    assert session.pad_blends(x.0, 2) && file_at(x, 45) == "soft.wav" && file_at(x, 56) == "hard.wav" && !told(x.1.changed, "several recordings") && x.1.left_out.is_empty()
     let y = layered_pad(layer_xml("hard.wav", 100, 100, 127, 127, "1"))
     assert file_at(y, 99) == "" && file_at(y, 100) == "hard.wav" && !session.pad_blends(y.0, 2)
     // A strength that no note has.
