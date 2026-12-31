@@ -123,3 +123,23 @@ test "launcher cells and named parts are offered too" {
     let (_, y, _, h) = r.control("Make the pack")
     assert y + h < r.m.h
 }
+
+test "a loop with a VST3 plugin stays out of the pack and is named, and the others are made" {
+    let r = Rig.new()
+    let keys = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(keys, catalog.SYNTH).is_some()
+    assert r.m.song.add_note_clip(keys, "Riff", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    assert r.m.song.add_plugin(keys, "AB12", "Pro-Q 3", "FabFilter", 0).is_some()
+    open_pack(mut r)
+    r.click_on(0, "Make the pack")
+    assert r.m.loop_pack.run is .Running && r.m.loop_pack_plan().contains("\"path\":\"loop 120bpm.wav\"") && !r.m.loop_pack_plan().contains("Riff")
+    r.m.set_loop_pack(2, 1.0, "Saved.")
+    r.redraw()
+    assert r.m.pack_left() == "Left out for a VST3 plugin: Riff."
+    // The buttons stay inside the panel, and the next pack without effects has them all.
+    let (_, y, _, h) = r.control("Make the pack")
+    assert y + h < r.m.h
+    r.click_on(0, "Dry")
+    r.click_on(0, "Make the pack")
+    assert r.m.loop_pack_plan().contains("Riff")
+}

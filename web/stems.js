@@ -58,8 +58,8 @@ const encoder = new TextEncoder()
  * - `scratch` is an optional temporary store for the first pass so stems are rendered only once; defaults to OPFS.
  * - `workerTimeoutMs` is how long a silent worker may wait before it is stopped and named.
  *
- * Tracks are heard through their groups, and every return in use has a file too, so tracks and returns add up to the
- * mix. `uneven` names the groups whose effects prevent that, and `bare` those whose plugins are heard only in the
+ * Tracks are heard through their groups and through the returns that take their whole sound, such as the chains of a
+ * rack. Every other return in use has a file too, so tracks and returns add up to the mix. `uneven` names the groups whose effects prevent that, and `bare` those whose plugins are heard only in the
  * group's own file. `plugins` says that tracks hold plugins although effects were to stay out, and
  * `frozen` that some are frozen with their effects.
  *
@@ -88,6 +88,14 @@ export async function exportStems(
     for (const track of song.tracks) {
       track.devices = track.devices.filter(({ row }) => row[2] === 1)
       if (track.row[4]) track.clips = []
+    }
+  }
+  song.routes = findRoutes(song)
+  if (!effects) {
+    // One way through a rack: without their effects, its chains would only be louder together.
+    for (const track of song.tracks) {
+      const one = track.sends.find(({ to }) => song.routes.has(to))
+      track.sends = track.sends.filter((send) => send === one || !song.routes.has(send.to))
     }
   }
   const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects, groups })
@@ -337,6 +345,7 @@ export function liveStems({ module, rate, plan, saved, sample, signal }) {
   if (!wholePlan(plan) || !(base > 0)) throw Error('The recording needs the whole song.')
   const song = readSong(plan, saved.project.tracks)
   for (const track of song.tracks) track.row[3] = 1
+  song.routes = findRoutes(song)
   const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects: true, groups: false })
   const renderer = createRenderer({ module, rate, bits: 32, from: 0, base, stop: base, rings: true, sample, signal, lean: true })
   return async (id) => {
@@ -571,11 +580,11 @@ function readSong(plan, named) {
 }
 
 /**
- * The plan of a song in which only the tracks in `playing` have their clips, notes and recordings. All returns are
- * silent, or with `open` all but that one, and then nothing else reaches the main track. Those in `away` play for the
- * effects that follow them, without being heard.
+ * The plan of a song in which only the tracks in `playing` have their clips, notes and recordings. All returns outside
+ * `through` are silent. With `open`, a return, only what goes through that one reaches the main track. Those in `away`
+ * play for the effects that follow them, without being heard.
  */
-function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, open = null, away = new Set()) {
+function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, through, open = null, away = new Set()) {
   // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
   const tracks = open || away.size ? [hush, ...listed] : listed
@@ -584,6 +593,8 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
+  // What else plays may not come along on the way of this file to the main track.
+  const cut = new Set(tracks.filter((track) => !through.has(track)).flatMap((track) => track.sends).filter(({ to }) => to !== open && to.row[4] === RETURN && through.has(to)))
   const places = [tracks, devices, sends, devices].map((list) => new Map(list.map((x, i) => [x, i])))
   const [place] = places
   const outOf = (track) => {
@@ -592,21 +603,21 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
     return group ? place.get(group) : tracks.length
   }
   const roleOf = ({ row, key }) => (key ? row[2] - (row[2] % BRANCH) + 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
-  const sounds = (track) => (track.row[4] === RETURN && track !== open && !relays.has(track) ? 0 : track.row[3])
+  const sounds = (track) => (track.row[4] === RETURN && !through.has(track) && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
-  const known = ({ row, target }) => places[row[0]].has(target)
+  const known = ({ row, target }) => places[row[0]].has(target) && !cut.has(target)
   const heard = having.flatMap((track) => track.clips)
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
   const rowsOf = laneLists(tracks, devices, sends, heard, having.flatMap((track) => track.notes)).map((list) => new Map(list.map((x, i) => [x, i])))
   // A clip that is left out takes its line along.
-  const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target))
+  const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target) && !cut.has(target))
   const notes = having.map((track) => track.notes)
   const body = [
     ...tracks.map((track) => [...track.row.slice(0, 3), sounds(track), track.row[4], outOf(track)]),
     ...tracks.flatMap((track, i) => track.devices.map((device) => [device.row[0], i, roleOf(device), ...device.row.subarray(3)])),
     ...devices.map(({ params }) => params),
     ...tracks.flatMap((track, i) => track.devices.map(({ samples }) => (having[i] === track ? samples : samples.map(() => 0)))),
-    ...tracks.flatMap((track, i) => track.sends.map(({ row, to, before }) => [row[0], i, place.get(to) + (before ? tracks.length : 0), row[3]])),
+    ...tracks.flatMap((track, i) => track.sends.map((send) => [send.row[0], i, place.get(send.to) + (send.before ? tracks.length : 0), cut.has(send) ? 0 : send.row[3]])),
     ...clips,
     notes.map((list) => list.length),
     ...notes.flat(),
@@ -639,11 +650,6 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   return words
 }
 
-/** A track and the groups around it. */
-function* upwards(track) {
-  for (; track; track = track.group) yield track
-}
-
 /**
  * All that the sound of a track goes through on its way to a group around it or to a return, by whatever sends. The group
  * is part of it, the return is not. Empty if it does not get there. `blocked` tells where a sound that is made ahead of
@@ -669,6 +675,31 @@ function pathTo(track, bus, blocked = () => false) {
 
 const hasSound = ({ clips, notes }) => clips.length > 0 || notes.length > 0
 
+/**
+ * The returns that only take on what others send before a closed fader, as the chains of a rack on a group do. What is sent
+ * there is heard nowhere else, so it belongs in the files of its tracks. A sound made ahead of playback cannot be told
+ * apart like that and keeps the return a file of its own.
+ */
+function findRoutes({ tracks, lanes, motions }) {
+  const moved = new Set([...lanes, ...motions].filter(({ row }) => (row[0] === 0 || row[0] === 2) && row[2] === 0).map(({ target }) => target))
+  const shut = (x, gain) => gain === 0 && !moved.has(x)
+  return new Set(tracks.filter((track) => {
+    if (track.row[4] !== RETURN || hasSound(track)) return false
+    const from = tracks.filter(({ row }) => row[3]).flatMap((x) => x.sends.filter((send) => send.to === track && !shut(send, send.row[3])).map(({ before }) => before && shut(x, x.row[1])))
+    return from.length > 0 && !from.includes(false)
+  }))
+}
+
+/** All that sound goes through from `strips` on, without the returns that have files of their own. */
+function carriedBy({ routes }, strips) {
+  const through = new Set(strips)
+  for (const strip of through) {
+    if (strip.group) through.add(strip.group)
+    for (const { to } of strip.sends) if (routes.has(to)) through.add(to)
+  }
+  return through
+}
+
 /** What has to play for a track, group or return to sound as in the mix. */
 function sources({ tracks }, bus) {
   // Its own clips, or those that stand in for all that reaches it.
@@ -683,9 +714,8 @@ function sources({ tracks }, bus) {
  * Finds what the effects and motions follow that `playing` is heard through. `extra` has to play too, and `away` are those of them
  * to keep from being heard. `uneven` names the tracks and groups that follow something this file cannot hold whole.
  */
-function followed(song, playing, bus) {
-  const active = new Set(playing.flatMap((track) => (bus ? pathTo(track, bus) : [...upwards(track)])))
-  if (bus) for (const step of upwards(bus)) active.add(step)
+function followed(song, playing, bus, through) {
+  const active = new Set([...(bus ? playing.flatMap((track) => pathTo(track, bus)) : []), ...through])
   const extra = new Set()
   const plays = new Set()
   const uneven = new Set()
@@ -762,10 +792,11 @@ function listStems(song, late, { effects, groups }) {
   const stems = []
   for (const [i, track] of song.tracks.entries()) {
     const kind = track.row[4]
-    if (!track.row[3] || (kind === GROUP && !groups) || (kind === RETURN && !effects)) continue
+    if (!track.row[3] || (kind === GROUP && !groups) || (kind === RETURN && (!effects || song.routes.has(track)))) continue
     const playing = kind ? sources(song, track) : [track]
     if (!playing.length) continue
-    const { plays, away, uneven } = followed(song, playing, kind ? track : null)
+    const through = carriedBy(song, kind === RETURN ? [track] : [...playing, track])
+    const { plays, away, uneven } = followed(song, playing, kind ? track : null, through)
     if ((kind === RETURN || away.size) && song.tracks.length === MAX_TRACKS) {
       throw Error(`A song with ${MAX_TRACKS} tracks leaves no room to export returns and sidechains. Delete a track, or export without effects.`)
     }
@@ -775,9 +806,10 @@ function listStems(song, late, { effects, groups }) {
       id: track.row[0], track: track.name,
       kind,
       uneven,
+      through,
       file: kind === GROUP ? `Groups/${file}` : file,
       // Made when needed: together they could weigh more than the audio.
-      plan: () => writeSong(only(song, [track, ...playing, ...plays, ...late]), [...playing, ...plays], kind === RETURN ? track : null, away),
+      plan: () => writeSong(only(song, [track, ...playing, ...plays, ...late]), [...playing, ...plays], through, kind === RETURN ? track : null, away),
     })
   }
   return stems
@@ -789,6 +821,9 @@ function unevenGroups(song, stems) {
   const reacts = ({ row, key, params }) => (key ? params[KEY_LISTEN] === 1 : !ADDITIVE.has(row[3]))
   const inside = (group) => song.tracks.filter((track) => track.row[4] === 0 && track.row[3] && hasSound(track) && pathTo(track, group).length)
   const groups = song.tracks.filter((track) => track.row[4] === GROUP && track.row[3] && track.devices.some(reacts) && inside(track).length > 1)
+  for (const route of song.routes) {
+    if (route.devices.some(reacts) && stems.filter(({ kind, through }) => kind !== GROUP && through.has(route)).length > 1) groups.push(route)
+  }
   return [...new Set([...groups.map(({ name }) => name), ...stems.flatMap(({ uneven }) => [...uneven])])]
 }
 
@@ -816,6 +851,7 @@ function describe({ plan, saved, song, rate, bits, range, from, to, tracks, effe
   if (effects) {
     lines.push('Each track is heard with its effects, level, pan and automation, and through the groups it is in.')
     if (returns) lines.push(`${returns === 1 ? 'One file is a return' : `${returns} files are returns`}: what the sends of all tracks add, such as a shared reverb.`)
+    if (song.routes.size) lines.push(`Returns that take the whole sound of a track or group, such as the chains of a rack, are in its files: ${[...song.routes].map(({ name }) => `"${name}"`).join(', ')}.`)
     if (uneven.length) {
       lines.push(`The files do not add up to the mix exactly. The effects on ${uneven.map((name) => `"${name}"`).join(', ')} sound different with one track at a time than with the whole group.`)
     }
