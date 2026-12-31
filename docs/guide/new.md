@@ -8,7 +8,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
-- **Hum a note and play it on every key.** Right-click a clip of one note and choose **Sound › Instrument of its tones…**. High keys are as slow
+- **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its tones…**. High keys are as slow
   as low ones, unlike a tape that is speeded up. Read more in [Instruments](instruments.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).

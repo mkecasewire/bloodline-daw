@@ -326,7 +326,7 @@ The list of tables shows it as **Own table**, so you can go back to it after try
 Hum a note, or cut one out of a record, and play it over the whole keyboard. High keys last as long as low ones and change as slowly.
 
 1. Trim an audio clip to one note, or drag across the note to select its time.
-2. Right-click it and choose **Sound › Instrument of its tones…**. Bloodline finds the pitch and follows up to 128 multiples of it, for up to 8 seconds.
+2. Right-click it and choose **Edit audio › Instrument of its tones…**. Bloodline finds the pitch and follows up to 128 multiples of it, for up to 8 seconds.
 3. The panel shows how strong each multiple is and says what fits. Press **Wavetable** or **Harmonics** for a new track that plays it.
    One **Undo** takes the track away.
 
