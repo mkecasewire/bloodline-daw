@@ -206,10 +206,10 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
     let looks: Vec<(u32, u32)> = [if struck[i] { (MUTE, TEXT) } else if i == chosen { (ON, WHITE) } else if KIT_PIECES[i].metal { (BUTTON, TEXT) } else { (FIELD, TEXT) } for i in 0..KIT_PIECES.len()]
     v.stack("kit", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let (kx, ky, kw, kh) = (left + KICK_BOX.0 * size, top + KICK_BOX.1 * size, KICK_BOX.2 * size, KICK_BOX.3 * size)
-        block(mut v, kx, ky, kw, kh, rgb(DARK))
+        block(mut v, kx, ky, kw, kh, rgb(TEXT))
         block(mut v, kx + 1.0, ky + 1.0, kw - 2.0, kh - 2.0, rgb(looks[0].0))
         // The hoops of its two skins.
-        for y in [ky + 4.0, ky + kh - 6.0] { block(mut v, kx, y, kw, 2.0, rgb(DARK)) }
+        for y in [ky + 4.0, ky + kh - 6.0] { block(mut v, kx, y, kw, 2.0, rgb(TEXT)) }
         v.canvas_static("pieces", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
             // Where the player sits.
             kit_ring(mut c, left + 0.87 * size, top + 0.9 * size, 0.08 * size, 1.0, SOFT_RULE)
@@ -217,12 +217,12 @@ priv fn draw_kit(mut v: ui.View<Msg>, m: Model, d: Dock, w: f64, h: f64) {
                 let p = KIT_PIECES[i]
                 let (x, y, r) = (left + p.x * size, top + p.y * size, p.r * size)
                 let (body, ink) = looks[i]
-                kit_disc(mut c, x, y, r, DARK)
+                kit_disc(mut c, x, y, r, TEXT)
                 kit_disc(mut c, x, y, r - 1.0, body)
                 let line = if i == chosen && !struck[i] { ink } else { SOFT_RULE }
                 if p.metal {
                     for at in [0.88f64, 0.76, 0.64] { kit_ring(mut c, x, y, r * at, 1.0, line) }
-                } else { kit_ring(mut c, x, y, r - 3.5, 1.0, DARK) }
+                } else { kit_ring(mut c, x, y, r - 3.5, 1.0, TEXT) }
                 // A chosen piece can be lit too.
                 if i == chosen && struck[i] { kit_ring(mut c, x, y, r - 1.5, 3.0, ON) }
             }
@@ -286,7 +286,7 @@ priv fn draw_kit_room(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
             block(mut v, middle - half, floor - high, 2.0 * half, high, rgb(TROUGH))
             // The kit: the bass drum, two drums beside it and two cymbals.
             for (left, up, wide, deep) in [(-4.0f64, 8.0f64, 8.0f64, 8.0f64), (-11.0, 6.0, 6.0, 5.0), (5.0, 6.0, 6.0, 5.0), (-14.0, 12.0, 8.0, 1.0), (6.0, 12.0, 8.0, 1.0)] {
-                block(mut v, middle + left, floor - up, wide, deep, rgb(DARK))
+                block(mut v, middle + left, floor - up, wide, deep, rgb(TEXT))
             }
             let reach = high - 30.0
             let pair = std.f64.round(floor - 20.0 - reach * m.travel_now(x, catalog.AK_DISTANCE))
