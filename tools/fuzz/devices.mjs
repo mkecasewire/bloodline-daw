@@ -32,6 +32,8 @@ const HANG_RMS = 0.0158 // -36 dBFS
 const TAIL_RMS = 0.001 // -60 dBFS
 const SLOW_FACTOR = 10
 const SLOW_MIN_MS = 5.0
+// `HAND_WORDS` in engine/hand.blood (2 * notefx.MAX_EVENTS).
+const HAND_WORDS = 2048
 
 // Parameter names that intentionally hold notes or reverb tails forever when active.
 const FREEZE_KINDS = new Set([23, 24, 33, 37, 54]) // Echo freeze, Space freeze, Grains freeze, Spectral freeze, Looper
@@ -191,7 +193,6 @@ export function makeDeviceCase(r, catalog, kindEntry, rate) {
   const { kind, role, params } = kindEntry
   const lines = [JSON.stringify({ kind, rate, bpm: 60 + r.below(140) })]
   const defaults = params.map((p) => p.default)
-  const fixedDelay = params.map((p) => p.sets_delay)
 
   // Always start playing and press a note.
   lines.push(JSON.stringify({ op: 'play', at: 0 }))
@@ -204,14 +205,14 @@ export function makeDeviceCase(r, catalog, kindEntry, rate) {
   let slamFlip = false
   const held = new Set()
 
-  const pickTarget = (mode) => params.map((p, i) => (fixedDelay[i] ? defaults[i] : pickParamValue(r, p, catalog.drip_runs, mode)))
+  const pickTarget = (mode) => params.map((p) => pickParamValue(r, p, catalog.drip_runs, mode))
 
   for (let s = 0; s < numSteps; s++) {
     // 1. Move every setting: jump, glide, or slam min/max at each block.
     if (params.length > 0) {
       if (glideLeft > 0) {
         const t = 1 - (glideLeft - 1) / glideSteps
-        current = current.map((v, i) => (fixedDelay[i] ? defaults[i] : sanitizeParamValue(params[i], v + (target[i] - v) * t, catalog.drip_runs)))
+        current = current.map((v, i) => sanitizeParamValue(params[i], v + (target[i] - v) * t, catalog.drip_runs))
         glideLeft--
         lines.push(JSON.stringify({ op: 'set_all', p: current.map((v) => Number(v.toPrecision(6))) }))
       } else {
@@ -221,7 +222,7 @@ export function makeDeviceCase(r, catalog, kindEntry, rate) {
           glideSteps = 2 + r.below(4)
           glideLeft = glideSteps
           const t = 1 / glideSteps
-          current = current.map((v, i) => (fixedDelay[i] ? defaults[i] : sanitizeParamValue(params[i], v + (target[i] - v) * t, catalog.drip_runs)))
+          current = current.map((v, i) => sanitizeParamValue(params[i], v + (target[i] - v) * t, catalog.drip_runs))
           glideLeft--
         } else if (move === 'slam') {
           slamFlip = !slamFlip
@@ -332,11 +333,11 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
     return false
   }
 
-  const noteOut = new Float64Array(512)
+  const noteOut = new Float64Array(HAND_WORDS)
   const isNoteFx = spec.role === 'notefx'
   if (isNoteFx) {
     const nw = buildNoteEffectWords(spec.kind, defaults)
-    const ncode = engine.call('bl_note_effects', h, nw, noteOut)
+    const ncode = engine.call('bl_note_effects', h, nw, noteOut) >>> 0
     check(ncode !== 0xffffffff, `${label}: bl_note_effects refused defaults`)
   }
 
@@ -387,6 +388,26 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
   let lastParams = defaults.slice()
   let maxPeak = 0
 
+  let planMaterial = 2
+  let sawNoteEvent = false
+  if (isNoteFx) {
+    engine.call('bl_play', h, 0)
+    check(engine.call('bl_note_key', h, 60, 0.8, true), `${label}: bl_note_key(baseline on) failed`)
+    const onCount = engine.call('bl_note_keys', h, 512, noteOut)
+    for (let i = 0; i < onCount; i++) {
+      const k = noteOut[2 * i]
+      const v = noteOut[2 * i + 1]
+      check(Number.isFinite(k) && k >= 0 && k <= 127, `${label}: invalid baseline note key ${k}`)
+      check(Number.isFinite(v) && v >= 0 && v <= 1, `${label}: invalid baseline note vel ${v}`)
+    }
+    if (onCount > 0) sawNoteEvent = true
+    engine.call('bl_note_key', h, 60, 0, false)
+    engine.call('bl_note_keys', h, 512, noteOut)
+    engine.call('bl_stop', h)
+    // Drain state so baseline note does not bleed into the attack.
+    engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
+  }
+
   for (const op of ops) {
     switch (op.op) {
       case 'play':
@@ -418,14 +439,16 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
         break
       case 'set_all': {
         if (!Array.isArray(op.p) || op.p.length !== spec.params.length) break
-        const next = op.p.map((v, i) => (spec.params[i].sets_delay ? defaults[i] : sanitizeParamValue(spec.params[i], v, catalog.drip_runs)))
+        const next = op.p.map((v, i) => sanitizeParamValue(spec.params[i], v, catalog.drip_runs))
+        const delayChanged = !isNoteFx && next.some((v, i) => spec.params[i].sets_delay && v !== lastParams[i])
         lastParams = next
         if (isNoteFx) {
-          const ncode = engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, next), noteOut)
+          const ncode = engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, next), noteOut) >>> 0
           check(ncode !== 0xffffffff, `${label}: bl_note_effects refused valid params`)
         } else {
-          const code = engine.call('bl_plan', h, buildPlanWords(fullSpec, next, { whole: 0, bpm, material: 2 }))
-          check(code === 0, `${label}: bl_plan(whole=0) refused valid params with code ${code}`)
+          if (delayChanged) planMaterial++
+          const code = engine.call('bl_plan', h, buildPlanWords(fullSpec, next, { whole: delayChanged ? 1 : 0, bpm, material: planMaterial }))
+          check(code === 0, `${label}: bl_plan(whole=${delayChanged ? 1 : 0}) refused valid params with code ${code}`)
         }
         break
       }
@@ -433,6 +456,7 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
         const n = Math.min(4096, Math.max(1, Math.round(op.n ?? 128)))
         if (isNoteFx) {
           const count = engine.call('bl_note_keys', h, n, noteOut)
+          if (count > 0) sawNoteEvent = true
           for (let i = 0; i < count; i++) {
             const k = noteOut[2 * i]
             const v = noteOut[2 * i + 1]
@@ -453,6 +477,7 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
       }
     }
   }
+  if (isNoteFx) check(sawNoteEvent || ops.every((o) => o.op !== 'note' || !o.on), `${label}: note effect emitted no note events`)
 
   // 3. Check block timing (> 10x median per-frame cost).
   if (perFrameTimes.length >= 8) {
@@ -467,12 +492,12 @@ export function runDeviceCase(bytes, beat, { modules, catalog, Instance, Failure
 
   // 4. Release all notes, stop transport, check for hanging notes & endless tail.
   if (isNoteFx) {
-    // Release all keys and step note effect forward 2 s.
+    // Release all keys and step note effect forward 6 s so long echoes can finish.
     for (const key of heldKeys) engine.call('bl_note_key', h, key, 0, false)
     // Turn off latch/hold-like params by restoring defaults when checking hang.
     engine.call('bl_note_effects', h, buildNoteEffectWords(spec.kind, defaults), noteOut)
     const down = new Set()
-    const total = Math.floor(rate * 2)
+    const total = Math.floor(rate * 6)
     for (let done = 0; done < total; done += 512) {
       const count = engine.call('bl_note_keys', h, Math.min(512, total - done), noteOut)
       for (let i = 0; i < count; i++) {
