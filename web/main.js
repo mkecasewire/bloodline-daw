@@ -37,7 +37,7 @@ import { createIdeas } from './ideas.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
-import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
+import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
@@ -2995,13 +2995,7 @@ async function buildSet({ name, needs, found }, build, problem, { cancelled = ()
       if (cancelled()) break
       status(`Importing ${file.name} (${++count} of ${found.size})…`)
       try {
-        // The file may have moved since it was found.
-        const bytes = await file.arrayBuffer().catch(() => {
-          throw Error('it can no longer be opened')
-        })
-        const sample = await audio.decode(new Blob([bytes])).catch(() => {
-          throw Error('the browser cannot read this kind of file')
-        })
+        const sample = await decodeSetFile(file, audio.decode)
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
           const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : source.backwards ? turned(sample) : sample
