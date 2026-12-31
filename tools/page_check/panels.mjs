@@ -439,6 +439,7 @@ export const PANELS = [
 export const LEFT_OUT = {
   'Export in finer quality…': 'the panel of the export, with one line more',
   'Even out the track…': 'the panel of "Even out…"',
+  'Other takes…': 'the command search with the takes of the clip',
   'Search songs and take tracks or clips…': 'the panel of "Songs…"',
   'Kit from a folder…': 'the file dialog of the browser',
   'Save my settings…': 'saves a file',
