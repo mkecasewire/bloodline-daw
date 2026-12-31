@@ -17,7 +17,7 @@ const GONE = 'The companion app has stopped.'
  * Connects to the companion. Resolves to null if it is not running, or if the browser blocks it: the two look the same.
  * `key` is what an earlier `enterCode` returned. `onEvent` gets the events of the protocol, `onClose` is called once at the end.
  */
-export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, Socket = CompanionSocket } = {}) {
+export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, driverBlock, Socket = CompanionSocket } = {}) {
   let socket
   try {
     socket = new Socket(COMPANION_URL)
@@ -50,6 +50,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     }
   }
   socket.onmessage = ({ data }) => {
+    if (driverBlock && typeof data !== 'string') return driverBlock(data, socket)
     if (typeof data !== 'string') return settle(new DataView(data).getUint32(4, true), ({ resolve }) => resolve(data))
     const message = JSON.parse(data)
     if (!('re' in message)) {
@@ -134,6 +135,9 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
 
   return {
     paired: hello.paired,
+    drivers: !!hello.drivers,
+    listDrivers: async () => (await ask('drivers')).drivers,
+    driver: (words) => ask(`driver ${words}`),
     /** Whether it runs instruments. Its first version does not. */
     notes: !!hello.notes,
     /** Whether it lists the settings of plugins and moves them. Earlier versions do not. */

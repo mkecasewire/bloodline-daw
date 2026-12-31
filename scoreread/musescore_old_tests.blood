@@ -55,3 +55,11 @@ test "damaged and very old files of MuseScore are refused or stay in their limit
     let m = music(old_score("2.06", [odd]))?
     assert m.parts[0].notes == 2
 }
+
+test "MuseScore 1 and 2 slides reach the next chord or the numbered end of the line" {
+    for (version, start, end, stop) in [("1.14", "", "<Glissando/>", ""), ("2.06", "<Glissando id=\"7\"/>", "", "<endSpanner id=\"7\"/>")] {
+        let staff = "<Measure><Tempo><tempo>1</tempo></Tempo>${old_note(60, "half", "", start)}${old_note(63, "half", end, stop)}</Measure>"
+        let m = music(old_score(version, [staff]))?
+        assert shown(m, 0) == "0+1.9:60 1.9+0.05:61 1.95+0.05:62 2+2:63" && m.left_out.is_empty()
+    }
+}
