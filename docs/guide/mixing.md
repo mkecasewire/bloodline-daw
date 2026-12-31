@@ -165,7 +165,7 @@ its own level, because the effect does not look ahead. Peaks come up too, so put
 A verse from today and a chorus from last week rarely match: the singer stood closer, the room was another, the level too.
 
 1. Select the clips to change. They must lie on one track.
-2. Right-click the clip that sounds right and choose **Sound like this one…** under **Edit audio**.
+2. Right-click the clip that sounds right and choose **Sound like this one…** under **Takes**.
 3. Click **Play**. **B** changes between before and after, and **How much** goes from 0 to 100%.
 4. Click **Apply**. **Ctrl+Z** takes it all back in one step.
 

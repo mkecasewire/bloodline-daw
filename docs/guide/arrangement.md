@@ -404,7 +404,7 @@ that begins or ends under the noise cannot be brought back, so keep shapes as sh
 
 ## Tidy a voice
 
-**Edit audio › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
+**Takes › Tidy a voice…** looks through an audio clip for three things and marks them below its picture: **Pops**, the thumps of
 air on a p or b, **Breaths**, and **Clicks** of the lips and tongue. [Tidy a voice…](app)
 
 1. Set how far each kind is turned down. Breaths only become quieter, because a voice without any sounds odd. Move a slider all the way

@@ -2116,6 +2116,18 @@ panel. It converts times to beats at the song tempo, optionally snaps starts on 
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
 
+## Tuning drums
+
+"Tune to the song…" (`app/tune_drums.blood`) keeps `Session.source_of` the track and asks with effect `370` and 1; 0 stops.
+`web/drum-ring.js` reads `app_drum_ring_request(h, out: [u8])`, which is `{ clip, keys, seconds }`. For each key it plays the plan of
+`app_drum_ring_input(h, key, out: [f64])` with an engine of its own and gives the sound to
+`app_drum_ring_heard(h, place, rate, left, right)`. With a `clip` it finds the kicks in the recording and gives those that ring
+without another drum but hats. `app_drum_ring_done(h, problem: [u8])` ends it, with a text if it failed.
+
+`app/drum_pitch.blood` measures the pitch: one spectrum of the hit after its fall, made even in level. A pitch is clear if half of the
+sound lies within a semitone of the strongest frequency. While the panel is open the song holds the tuning and the solo of drums and
+bass in an open gesture, as with a first balance.
+
 ## Playing a clip as an instrument
 
 Effect `192` asks for the pitch of the clip in its argument. `web/clip-pitch.js` passes the first six seconds of the

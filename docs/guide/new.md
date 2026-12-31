@@ -25,7 +25,7 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See and place your tracks in a room.** Drag marks to the side for the pan and to the back or front for the volume, several
   at once. [Place the tracks in a room…](app) Read more in [Mixing](mixing.md).
 - **Make two recordings of a voice sound like one.** Select the clips to change, right-click the one that sounds right and choose
-  **Edit audio › Sound like this one…**. Read more in [Mixing](mixing.md).
+  **Takes › Sound like this one…**. Read more in [Mixing](mixing.md).
 - **Use the keys you know from another program.** Start from those of Ableton Live, FL Studio, Logic, Cubase or REAPER,
   and see first what changes. [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Let a reversed swell lead into a word.** Right-click one or more clips and choose **Edit audio › Swell before…** for a reverb that
@@ -43,6 +43,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   murmuring crowd, forty in all. See [Files](files.md).
 - **Find the verse and chorus in a finished song.** Select the clip of a whole song and get names over the ruler, then cut it there.
   [Find its parts…](app) Read more in [The arrangement](arrangement.md).
+- **Tune your drums to the song.** See which note each drum rings on and move it to the key, with the bass playing along. Open the menu
+  of a drum track and choose **Sound and layers › Tune to the song…**. Read more in [Choose an instrument](instruments.md).
 - **Write a second voice to a melody.** Bloodline adds one to three voices above or below it, a slow line or a bass that fits the
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **Take your instruments to other samplers.** Save a sampled instrument or a drum kit as an SFZ file with its recordings.

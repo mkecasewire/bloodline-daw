@@ -395,6 +395,8 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     // A fader, a knob, mute or solo change the song itself, not a match that is only tried.
     if m.trying_alike() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_alike() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
+    // A change from a controller ends a tuning that is only being tried, or it would be kept with it. Pads and the transport may play it.
+    if op != 4 && !(op == 3 && (kind == 4 || kind == 5 || kind >= 8)) { m.close_drums() }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }
     if op == 0 {
