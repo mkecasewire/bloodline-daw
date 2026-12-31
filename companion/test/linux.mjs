@@ -76,14 +76,14 @@ export async function press(exe, what) {
   // No is the default.
   if (what === 'no') return answer(asks, 'alt+y', 'Return')
   if (what === 'cancel') return answer(choose, 'Escape', 'Escape')
-  if (what !== 'tick' && what !== 'take') return answer(choose, 'Escape', 'ctrl+l', 'ctrl+a', what, 'Return')
+  if (!['tick', 'inputs', 'take'].includes(what)) return answer(choose, 'Escape', 'ctrl+l', 'ctrl+a', what, 'Return')
   // Started again, it shows the window of the first and ends.
   xdotool('windowminimize', await find(name))
   await pause(300)
   assert.equal(spawnSync(resolve(exe), { env: surroundings(), timeout: 10_000 }).status, 0)
   await find(name)
   await pause(1300)
-  xdotool('key', what === 'tick' ? 'alt+l' : 'alt+f')
+  xdotool('key', { tick: 'alt+l', inputs: 'alt+h' }[what] ?? 'alt+f')
   if (what === 'take') await answer(asks, 'alt+t', 'alt+t')
 }
 /** Ends this copy of the companion and its helpers, and no other copy. */
