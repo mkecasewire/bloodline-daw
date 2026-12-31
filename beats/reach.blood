@@ -1,0 +1,65 @@
+/// Beats that are faster or slower than the search can follow. It looks for a few of them together, or for parts of each.
+namespace beats
+
+// The fewest seconds between two beats that the search takes, and the most, as in `Hints`.
+priv const SHORTEST_STEP_S: f64 = 0.29
+priv const LONGEST_STEP_S: f64 = 1.09
+
+// How many beats of this step the search hears as one, and in how many parts it hears each: 1 for either within its range.
+priv fn beats_together(step: f64) -> (u64, u64) {
+    if !(step >= CLOSEST_S && step <= 8.0) { return (1, 1) }
+    let many: u64 = 1
+    while step * many.to_f64() < SHORTEST_STEP_S { many *= 2 }
+    let parts: u64 = 1
+    while step / parts.to_f64() > LONGEST_STEP_S { parts *= 2 }
+    (many, parts)
+}
+
+// The hints for the search: of beats that it hears together only the first ones, counted from the first that is set.
+priv fn within_reach(hints: Hints) -> Hints {
+    let (many, parts) = beats_together(hints.step)
+    if many == 1 && parts == 1 { return Hints { step: hints.step, beats_per_bar: hints.beats_per_bar, set: hints.set.clone() } }
+    let out = Hints { step: hints.step * many.to_f64() / parts.to_f64() }
+    for x in hints.set {
+        if !out.set.is_empty() {
+            let steps = std.f64.round((x.time - out.set[out.set.len() - 1].time) / hints.step)
+            if x.time - out.set[out.set.len() - 1].time < SHORTEST_STEP_S || (steps % many.to_f64()) != 0.0 { continue }
+        }
+        out.set.push(x)
+    }
+    out
+}
+
+// Turns what the search found into beats of the step that was asked for, with the set ones in their places.
+priv fn from_reach(move found: Beats, hints: Hints) -> Beats {
+    let (many, parts) = beats_together(hints.step)
+    if many == 1 && parts == 1 { return found }
+    let b = found
+    let k = many
+    while k > 1 { b = b.double(); k /= 2 }
+    if parts > 1 { b = b.every(parts, hints.set) }
+    for x in hints.set {
+        let near: u64 = 0
+        for i in 0..b.times.len() { if (b.times[i] - x.time).abs() < (b.times[near] - x.time).abs() { near = i } }
+        if near >= b.times.len() || (b.times[near] - x.time).abs() > hints.step / 2.0 { continue }
+        if (near == 0 || b.times[near - 1] < x.time) && (near + 1 == b.times.len() || b.times[near + 1] > x.time) { b.times[near] = x.time }
+    }
+    b
+}
+
+// One of so many beats, those that lie on most of the set ones.
+fn Beats.every(b: Beats, parts: u64, set: [SetBeat]) -> Beats {
+    let out = Beats { times: [], place: [], beats_per_bar: b.beats_per_bar, stretches: [] }
+    for s in b.stretches {
+        let votes: Vec<u64> = [0 for _ in 0..parts]
+        for x in set {
+            for i in 0..s.count { if (b.times[s.from + i] - x.time).abs() < SAME_S { votes[i % parts] += 1 } }
+        }
+        let turn = first_bar(b, s) % parts
+        for i in 0..parts { if votes[i] > votes[turn] { turn = i } }
+        let from = out.times.len()
+        for i in 0..s.count { if i % parts == turn { out.times.push(b.times[s.from + i]) } }
+        if out.times.len() > from { out.close_stretch(from, 0, s.confidence) }
+    }
+    out
+}

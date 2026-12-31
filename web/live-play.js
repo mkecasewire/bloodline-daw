@@ -20,7 +20,7 @@ const SHORTEST_MS = 150
  * `chord` and `song` are for the chord pads, see `createChordPads`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
+export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -68,12 +68,20 @@ export function createLivePlay({ context, play, wheels, pedal = () => {}, expres
 
   // All keyboards share the instrument's pedal. Lifting one leaves the others down.
   const pedals = new Map()
-  function control({ type, value, time, deviceId, channel }) {
-    if (track && type === 'sustain') {
+  // The same for hardware synths, which only hear of a pedal that goes down or up.
+  const pressed = new Set()
+  function control({ type, value, time, deviceId, channel, down }) {
+    if (type === 'sustain') {
+      if (!track) return
       const key = `${deviceId}:${channel}`
       if (value) pedals.set(key, value)
       else pedals.delete(key)
-      return pedal(track, Math.max(0, ...pedals.values()))
+      pedal(track, Math.max(0, ...pedals.values()))
+      const was = pressed.size > 0
+      if (down) pressed.add(key)
+      else pressed.delete(key)
+      if (was !== (pressed.size > 0)) hardwarePedal(track, !was)
+      return
     }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     if (!track || !wheel) return
@@ -211,6 +219,7 @@ export function createLivePlay({ context, play, wheels, pedal = () => {}, expres
     releaseAll() {
       pads.releaseAll()
       input.releaseAll()
+      endWritten()
     },
     close() {
       pads.close()

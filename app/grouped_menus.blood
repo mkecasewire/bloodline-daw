@@ -60,6 +60,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Project", "Tidy up…", "Tidy up…")
     (.Project, "Project", "First steps…", "First steps…")
     (.Project, "Play and write", "Ideas", "Ideas")
+    (.Project, "Play and write", "Drummer…", "Drummer…")
     (.Project, "Play and write", "Notes", "Notes")
     (.Project, "Play and write", "Play an instrument", "Play an instrument")
     (.Project, "Play and write", "New instrument from recordings…", "New instrument from recordings…")
@@ -88,6 +89,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Finish and share", "Match a song…", "Match a song…")
     (.Project, "Finish and share", "Finish for release…", "Finish for release…")
     (.Project, "Finish and share", "Put together an album…", "Put together an album…")
+    (.Project, "Finish and share", "REAPER project…", "Save as REAPER project…")
     (.Project, "Finish and share", "Export MIDI", "Export MIDI of the song")
     (.Project, "Finish and share", "Show as sheet music", "Show as sheet music")
     (.Project, "Finish and share", "Export sheet music", "Export sheet music of the song")
@@ -271,7 +273,7 @@ pub fn entries(m: Model) -> Vec<Entry> {
             let why = missing_on(m, c.needs, id)
             let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
             match kind {
-                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
+                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Drummer…" => m.drummer.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, "Chord pads" => m.chord_pads.on, _ => false }
                 .Clip | .Empty => clip_entry(m, mut e)
                 .Track => track_entry(m, id, mut e)
                 .Cell => cell_entry(m, mut e)

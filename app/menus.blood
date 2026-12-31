@@ -89,6 +89,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Tidy => draw_tidy(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
+        .ReaperSave => draw_reaper_save(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Tracker => if m.tracker is .Some(x) { draw_tracker(mut v, m, x) }
@@ -106,6 +107,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Zones { .. } => zones_panel(mut v, m)
         .Align => align_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
+        .Drummer { list } => draw_drummer_list(mut v, m, list)
         .BuiltinKey => draw_builtin_keys(mut v, m)
         .SampleFolder { root } => draw_folder_menu(mut v, m, root)
         .Normalise => normalise_panel(mut v, m)

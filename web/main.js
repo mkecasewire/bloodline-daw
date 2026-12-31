@@ -117,6 +117,7 @@ const EFFECT = {
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
+  saveReaper: 287,
   audacity: 290,
   chooseDawproject: 222,
   buildDawproject: 223,
@@ -625,6 +626,10 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
+  onMidiKey(track, pitch, velocity, on) {
+    midiOut.play(track, pitch, velocity, on)
+    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note)
+  },
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
@@ -1074,17 +1079,33 @@ const midiOut = createMidiOut({
 const layerKeys = createLayerKeys()
 /** Starts or ends a note on a track, wherever its instrument is. */
 function playNote(track, pitch, velocity, on) {
+  if (noteEffects && midiOut.has(track)) return audio.live(track, pitch, velocity, on, true)
   const outside = midiOut.play(track, pitch, velocity, on)
   // The engine plays the layers of what it plays. Hardware synths are not in it.
   for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
   outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
 }
+
+function releaseHardware() {
+  const track = ui && !appFailed ? ui.exports.app_live_track(ui.handle) : 0
+  if (midiOut.has(track)) livePlay.releaseAll()
+  audio.clearMidi(midiOut.has(track) ? track : 0)
+  midiOut.releaseHands()
+}
+
+addEventListener('blur', releaseHardware)
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseHardware() })
+
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
 const grooves = createGrooves(audio, download, status)
 const livePlay = createLivePlay({
   context: audio.context,
   play: playNote,
+  hardwarePedal(track, down) {
+    midiOut.pedal(track, down)
+    for (const layer of layerKeys.tracks()) midiOut.pedal(layer, down)
+  },
   wheels(track, ...turn) {
     const outside = midiOut.wheels(track, ...turn)
     for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
@@ -1444,6 +1465,7 @@ function changeNotes(track) {
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return
+  if (!!key !== !!noteEffects && midiOut.has(track)) releaseHardware()
   noteEffects = key
   audio.noteEffects(track, words)
 }
@@ -1474,6 +1496,7 @@ function perform(effect, argument) {
       if (stretches.busy()) stretches.sync()
       return playSong(argument)
     case EFFECT.stop:
+      releaseHardware()
       problems.step('stop')
       problems.playing(false)
       audio.stop()
@@ -1596,6 +1619,8 @@ function perform(effect, argument) {
       const pending = lmmsSet
       return enqueue(() => buildLmms(pending))
     }
+    case EFFECT.saveReaper:
+      return argument < 0 ? reaperSave?.abort() : saveReaperProject()
     case EFFECT.chooseDawproject:
       if (argument < 0) {
         dawprojectSet?.abort?.abort()
@@ -1866,7 +1891,9 @@ function perform(effect, argument) {
       return syncPanel.disable()
     case EFFECT.findOutputs:
       return settle(Promise.resolve(midiOut.find()))
-    case EFFECT.endNotes: return midiOut.endNotes()
+    case EFFECT.endNotes:
+      releaseHardware()
+      return midiOut.endNotes()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -2087,7 +2114,7 @@ function useCompanion(companion, list = []) {
 function loadingParts(from, going) {
   // Another song is on its way.
   if (!ui || appFailed || restoring) return []
-  const parts = [...pluginTracks.loading(), ...audio.loading(from, going)]
+  const parts = [...pluginTracks.loading(from), ...audio.loading(from, going)]
   if (!liveCompanion && performance.now() < companionBy && pluginTracks.used()) parts.push({ key: 'companion' })
   // What has just become ready is heard with the next plan, which a hidden page does not make.
   if (going && !document.hidden && (planFrame || ui.exports.app_revision(ui.handle) !== revision)) parts.push({ key: 'plan' })
@@ -3182,6 +3209,48 @@ async function buildLmms(pending) {
     // The old song and the preview stay as they are.
     if (pending === lmmsSet) addLmmsAudio([])
     throw error
+  }
+}
+
+// The controller of the REAPER project that is being saved.
+let reaperSave = null
+
+async function saveReaperProject() {
+  const { exports, handle } = ui
+  const abort = new AbortController()
+  reaperSave = abort
+  const read = (name, Type, ...args) => pull(exports, Type, (ptr, length) => exports[name](handle, ...args, ptr, length))
+  const say = (state, progress, note) => {
+    if (appFailed) return
+    lend(exports, [new TextEncoder().encode(note)], (ptr, length) => exports.app_reaper_save_state(handle, state, progress, ptr, length))
+    ui.wake()
+  }
+  // A render that has begun cannot be stopped, but nobody waits for it.
+  const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
+  stopped.catch(() => {})
+  try {
+    const { savedNote, saveReaper } = await import('./reaper-export.js')
+    syncPlugins()
+    await Promise.race([stopped, pluginTracks.settled()])
+    const { file, name, missing } = await Promise.race([stopped, saveReaper({
+      app: {
+        plan: () => JSON.parse(new TextDecoder().decode(read('app_reaper_save_plan', Uint8Array)) || 'null'),
+        input: (place) => read('app_reaper_save_input', Float64Array, place),
+        rendered: (place, seconds) => exports.app_reaper_save_rendered(handle, place, seconds),
+        text: () => read('app_reaper_save_text', Uint8Array),
+      },
+      rate: audio.sampleRate(),
+      sample: (id) => store.sample(id),
+      load: (id) => audio.load(id),
+      make: renderPart,
+    }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    download(file, name)
+    say(2, 1, savedNote(name, missing))
+  } catch (error) {
+    if (abort.signal.aborted) say(0, 0, 'Stopped. Nothing was saved.')
+    else say(3, 0, error.message && `The REAPER project was not saved: ${error.message.replace(/\.$/, '')}.`)
+  } finally {
+    reaperSave = null
   }
 }
 
@@ -4319,6 +4388,8 @@ async function switchSong(enter) {
     if (store.writable()) await saveCurrent()
     copied.leave()
     if (store.writable()) session.close()
+    releaseHardware()
+    midiOut.close()
     audio.stop()
     audio.seek(0)
     matcher.resetReferences()

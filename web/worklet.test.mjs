@@ -780,3 +780,14 @@ test('the reference replaces only the speakers, leaving Main and its recording b
   p.made.process([[]], [speakers, recorded])
   assert.deepEqual(speakers, recorded)
 })
+
+test('a hardware key returns to MIDI after the note effects, with its matching release', () => {
+  const p = loaded()
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
+  p.send({ type: 'noteEffects', track: 1, words: scale })
+  p.send({ type: 'live', track: 1, pitch: 61, velocity: 0.8, on: true, midi: 3 })
+  p.render(2)
+  p.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
+  const keys = posted.filter(({ type }) => type === 'midiKey')
+  assert.deepEqual(keys.map(({ midi, track, pitch, on }) => [midi, track, pitch, on]), [[3, 1, 60, true], [3, 1, 60, false]])
+})
