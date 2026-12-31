@@ -197,6 +197,9 @@ private:
 
 // ---- One page
 
+// Set once before the first connection. An ordinary companion never accepts the installed origin.
+static std::string app_key;
+static int listening_port;
 static Scanner* scanner;
 static Pairing pairing;
 static Consent consent;
@@ -327,6 +330,7 @@ static std::string header (const std::string& request, const std::string& name) 
 }
 
 static bool allowed (const std::string& origin) {
+	if (!app_key.empty ()) return origin == "bloodline://app";
 	if (std::find (ADDRESSES.begin (), ADDRESSES.end (), origin) != ADDRESSES.end ()) return true;
 	for (std::string local : {"http://localhost", "http://127.0.0.1"}) {
 		if (origin == local) return true;
@@ -347,7 +351,7 @@ bool Page::greet () {
 	origin = header (request, "origin");
 	auto key = header (request, "sec-websocket-key");
 	bool upgrade = lower_case (header (request, "upgrade")) == "websocket";
-	bool right = request.compare (0, 6, "GET / ") == 0 && header (request, "host") == "127.0.0.1:" + std::to_string (PORT) && allowed (origin);
+	bool right = request.compare (0, 6, "GET / ") == 0 && header (request, "host") == "127.0.0.1:" + std::to_string (listening_port) && allowed (origin);
 	if (!right || !upgrade || key.empty ()) {
 		std::string no = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 		give (no.data (), no.size ());
@@ -514,8 +518,15 @@ void Page::request (const std::string& message) {
 	if (re.empty () || re.size () > 9 || re.find_first_not_of ("0123456789") != std::string::npos) return end ();
 	auto ok = "{\"re\":" + re;
 
+	if (!app_key.empty ()) {
+		if (word == "pair" || word == "code" || (!paired && word != "hello")) return end ();
+		if (word == "hello") {
+			if (first != app_key) return end ();
+			paired = true;
+		}
+	}
 	if (word == "hello") {
-		if (pairing.knows (first, origin)) paired = true;
+		if (app_key.empty () && pairing.knows (first, origin)) paired = true;
 		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"sides\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
@@ -584,14 +595,17 @@ void Page::request (const std::string& message) {
 
 // ---- All pages
 
-bool start_server (Scanner& the_scanner, const std::string& folder, std::function<void ()> on_change) {
+bool start_server (Scanner& the_scanner, const std::string& folder, std::function<void ()> on_change, const std::string& key, int& port) {
 	scanner = &the_scanner;
 	changed = std::move (on_change);
-	pairing.start (folder);
+	app_key = key;
+	if (app_key.empty ()) pairing.start (folder);
 	consent.start (folder);
+	if (!app_key.empty ()) consent.answer (true);
 	folders.start (folder);
-	Socket door = listen_at (PORT);
+	Socket door = listen_at (port);
 	if (door == NO_SOCKET) return false;
+	listening_port = port;
 	std::thread ([door] {
 		for (;;) {
 			Socket next = accept_from (door);

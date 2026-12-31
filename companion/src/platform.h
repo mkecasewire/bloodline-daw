@@ -62,8 +62,8 @@ uint64_t changed_at (const std::string& plugin);
 
 using Socket = intptr_t;
 constexpr Socket NO_SOCKET = -1;
-/** Listens on 127.0.0.1 only. `NO_SOCKET` if the port is taken. */
-Socket listen_at (int port);
+/** Listens on 127.0.0.1 only. Replaces port zero with the assigned port. `NO_SOCKET` if the port is taken. */
+Socket listen_at (int& port);
 /** Waits for the next connection. It sends small messages at once. `NO_SOCKET` if that failed. */
 Socket accept_from (Socket door);
 /** False once the other side is gone, which must not end this program. */

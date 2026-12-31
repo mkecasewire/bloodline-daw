@@ -55,6 +55,7 @@ pub struct Prefs {
     /// Whether there are settings from before a file was brought in.
     pub settings_kept: bool = false
     pub companion: Companion = .Looking
+    pub installed_plugins: bool = false
     pub system: System = .Unknown
     /// Whether the browser is Firefox, which keeps some keys for itself.
     pub firefox: bool = false
@@ -375,6 +376,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
     heading(mut v, tr(lang, "prefs.plugins.heading"))
     match p.companion {
         .Looking => note(mut v, tr(lang, "prefs.plugins.looking"), 38.0)
+        .Missing if p.installed_plugins => note(mut v, "Plugins are unavailable because Bloodline could not start the companion.", 38.0)
         .Missing => if companion_ready(p.system) {
             note(mut v, tr(lang, "prefs.plugins.missing_1"), 38.0)
             note(mut v, tr(lang, "prefs.plugins.missing_2"), 56.0)
@@ -480,11 +482,14 @@ pub fn Model.set_storage(mut m: Model, used: f64, room: f64, kept: u32) -> bool 
 /// Takes the state of the companion app. `text` holds one failed file on each line or, while a code is asked for, why the
 /// last one was refused. False, and no change, for an unknown state or too much text.
 pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) -> bool {
-    let companion: Companion = match state { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
+    if state > 13 { return false }
+    let companion: Companion = match state & 7 { 0 => .Looking, 1 => .Missing, 2 => .Unpaired, 3 => .Asking, 4 => .Ready, 5 => .Scanning, _ => return false }
     if text.len() > 100000 { return false }
     let asking = companion is .Asking
     // Every new code starts with an empty field.
     if asking { m.prefs.code = ui.TextField {} }
+    m.prefs.installed_plugins = state & 8 != 0
+    if m.prefs.installed_plugins && companion is .Missing && m.prefs.companion is .Looking { m.notice = "Plugins are unavailable because Bloodline could not start the companion." }
     m.prefs.companion = companion
     m.prefs.plugins = plugins
     m.prefs.refused = if asking { text.clone() } else { "" }
@@ -503,7 +508,7 @@ pub fn Model.set_system(mut m: Model, system: u32) -> bool {
 }
 
 /// Whether there is a built companion for this system.
-pub fn Model.companion_ready(m: Model) -> bool { companion_ready(m.prefs.system) }
+pub fn Model.companion_ready(m: Model) -> bool { !m.prefs.installed_plugins && companion_ready(m.prefs.system) }
 
 /// Whether the companion runs and is paired with this page.
 pub fn Model.companion_here(m: Model) -> bool { m.prefs.companion is .Ready | .Scanning }
