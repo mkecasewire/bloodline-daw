@@ -76,7 +76,7 @@ test "a take of four tracks becomes four clips in one undo step, with the takes 
     let samples = [sample(mut r.m, "take", 4.5) for _ in ids]
     assert r.m.take(samples, 0.5, 2.0, 2, 1) && r.m.picked.len() == 4
     for i in 0..4 {
-        assert r.m.song.clip(r.m.picked[i]) is .Some(c) && c.track == ids[i] && c.sample == samples[i]
+        assert r.m.song.clip(r.m.picked[i]) is .Some(c) && c.track == ids[i] && c.sample == samples[i] && r.m.song.track(ids[i]) is .Some(t) && c.name == t.name
             && c.offset == 2.5 && c.dur == 2.0 && c.takes is .Some(x) && x.count == 2
     }
     assert r.m.song.undo() && clips(r) == before

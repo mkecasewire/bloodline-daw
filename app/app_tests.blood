@@ -150,6 +150,24 @@ test "a click on a name selects, Shift adds and takes away" {
     assert clips(r) == START && !r.m.song.in_gesture()
 }
 
+test "Shift+click on a clip takes those between along, and Ctrl+click only that one" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let far = r.m.song.add_clip(a, r.m.song.project().clips[0].sample, 20.0) ?? 0
+    assert far != 0
+    r.redraw()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(CTRL, at(21.0), strip(0.0))
+    assert r.m.picked.len() == 2
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(21.0), strip(0.0))
+    // The clip of the other track is not between them.
+    assert r.m.picked.len() == 3 && r.m.picked.all({ id => r.m.song.clip(id) is .Some(c) && c.track == a }) && r.m.picked[2] == far
+    r.click(0, at(5.0), strip(1.0))
+    r.click(SHIFT, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 2
+}
+
 test "Ctrl+click picks clips in any order, and Ctrl+D copies them together" {
     let r = Rig.new()
     r.click(0, at(9.0), strip(0.0))

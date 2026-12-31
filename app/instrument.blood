@@ -107,8 +107,8 @@ pub fn use_kit(mut m: Model, track: u32, index: u32) {
     else { instrument_command(mut m, .Sound { index }) }
 }
 
-// A track that nobody has named goes by its instrument, with a number if another track is called that.
-priv fn name_after(mut m: Model, track: u32, instrument: str) {
+/// A track that nobody has named goes by its instrument, with a number if another track is called that.
+pub fn name_after(mut m: Model, track: u32, instrument: str) {
     let name = instrument.clone()
     let n: u64 = 1
     while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != track }) {
@@ -163,13 +163,18 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
     .None
 }
 
-// Whether a track still has the name the app gave it: "Instrument 2", "Drum machine" or "Drum machine 2".
-priv fn unnamed(name: str) -> bool {
+/// "Drum machine" for "Drum machine 2", and any other name as it is.
+pub fn without_number(name: str) -> str {
     let words = std.text.split(name, " ")
     let last = words[words.len() - 1]
     let numbered = words.len() > 1 && !last.is_empty() && std.bytes.of_str(last).view_of().all({ b => b >= 48 && b <= 57 })
-    let plain = if numbered { std.text.join([words[i].clone() for i in 0..words.len() - 1], " ") } else { name.clone() }
-    if numbered && plain == "Instrument" { return true }
+    if numbered { std.text.join([words[i].clone() for i in 0..words.len() - 1], " ") } else { name.clone() }
+}
+
+/// Whether a track still has the name the app gave it: "Instrument 2", "Drum machine" or "Drum machine 2".
+pub fn unnamed(name: str) -> bool {
+    let plain = without_number(name)
+    if plain != name && plain == "Instrument" { return true }
     for k in catalog.INSTRUMENTS { if catalog.kind_name(k) == .Some(plain.clone()) { return true } }
     false
 }

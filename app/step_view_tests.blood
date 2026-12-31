@@ -240,3 +240,27 @@ test "a trimmed clip has its first step where it begins, and what it hides stays
     let after = beat_of(r, clip)
     assert after.len() == before.len() + 1 && before.all({ n => after.contains(n) }) && after.any({ n => n.pitch == 39 && n.start == 1.0 })
 }
+
+test "every row of the steps in view takes a click, down to the last" {
+    let (r, clip) = stepping([], 4.0)
+    let .Some(n) = r.m.notes else { assert false; return }
+    let l = lay_steps(r.m.step_grid, n.roll)
+    let last = l.rows[l.top + l.shown - 1]
+    let p = step_spot(r, last, 2)
+    r.click(0, p.0, p.1)
+    assert pad_row(r, clip, last) == "0.5:0.8"
+}
+
+test "a drag along a row fills its empty steps as one undo step, also in a row with its own length" {
+    let (r, clip) = stepping([drum_hit(0.5, HAT, 0.4)], 4.0)
+    let (from, to) = (step_spot(r, HAT, 0), step_spot(r, HAT, 5))
+    // A little up and down on the way changes no strength.
+    r.drag(0, from, (to.0, to.1 + 9.0))
+    assert pad_row(r, clip, HAT) == "0:0.8 0.25:0.8 0.5:0.4 0.75:0.8 1:0.8 1.25:0.8"
+    r.key(CTRL, 122.0)
+    assert pad_row(r, clip, HAT) == "0.5:0.4"
+    // Backwards in a row of eight, whose second half repeats it.
+    for _ in 0..8 { r.pick("Shorter row") }
+    r.drag(0, step_spot(r, HAT, 1), from)
+    assert pad_row(r, clip, HAT) == "0:0.8 0.25:0.8 0.5:0.4 2:0.8 2.25:0.8 2.5:0.4"
+}

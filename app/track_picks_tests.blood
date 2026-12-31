@@ -328,3 +328,33 @@ test "Shift and the arrows select strip after strip, and take them back" {
     r.m.step_strip_more(false, mut ui.Cmds.new())
     assert chosen(r) == "AB"
 }
+
+test "the open panel goes along to a copied or a clicked track, and stays on the instrument" {
+    let r = four()
+    let ids = [t.id for t in r.m.song.project().tracks]
+    for id in [ids[0], ids[1]] { assert r.m.song.set_instrument(id, catalog.SYNTH).is_some() }
+    let _ = on(mut r.m, .Instrument { msg: .Open { track: ids[0] } }, ui.Cmds.new())
+    r.redraw()
+    r.head(0, "B")
+    assert r.m.dock is .Some(d) && d.track == ids[1] && d.instrument
+    let _ = on(mut r.m, .DuplicateTrack { id: ids[1] }, ui.Cmds.new())
+    r.redraw()
+    assert r.m.dock is .Some(d) && r.m.track == .Some(d.track) && !ids.contains(d.track) && d.instrument
+    r.head(0, "C")
+    assert r.m.dock is .Some(d) && d.track == ids[2] && !d.instrument
+}
+
+test "a return takes the name of its first effect, unless it has a name of its own" {
+    let r = four()
+    let _ = on(mut r.m, .AddReturn, ui.Cmds.new())
+    let one = r.m.track ?? 0
+    r.m.show_effects(one)
+    for kind in [catalog.REVERB, catalog.EQUALISER] { let _ = on(mut r.m, .Device { msg: .Add { kind } }, ui.Cmds.new()) }
+    assert r.m.song.track(one) is .Some(t) && t.name == "Reverb"
+    let _ = on(mut r.m, .AddReturn, ui.Cmds.new())
+    let two = r.m.track ?? 0
+    let _ = r.m.name_track(two, "Echoes")
+    r.m.show_effects(two)
+    let _ = on(mut r.m, .Device { msg: .Add { kind: catalog.DELAY } }, ui.Cmds.new())
+    assert r.m.song.track(two) is .Some(t) && t.name == "Echoes"
+}

@@ -62,6 +62,8 @@ pub struct SoundBrowser {
     kind: u32 = 0
     loses_same: bool = false
     loses_other: bool = false
+    /// The track has a name of its own, so it does not take that of the sound.
+    named: bool = false
     /// The recordings the song had, and those that came for a try.
     had: Vec<u32> = []
     brought: Vec<u32> = []
@@ -82,6 +84,8 @@ pub enum BrowseMsg {
     Group { at: u64, stay: bool }
     Step { by: i64 }
     Pick { at: u64 }
+    /// Keeps the sound that was just picked, after a double click.
+    Keep { at: u64 }
     Enter
     /// Does not lose work after all.
     Back
@@ -185,6 +189,7 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
             // The arrow keys go on from here.
             cmds.focus(browser_id().child("head").child("search").child("text"))
         }
+        .Keep { at } => if m.browse.at == .Some(at) && !m.browse.asking { m.enter_sound() }
         .Enter => m.enter_sound()
         .Back => {
             m.browse.asking = false
@@ -251,6 +256,8 @@ priv fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {
     m.browse.field = ui.TextField {}
     m.menu = .SoundBrowser
     m.list_sounds()
+    let name = if m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
+    m.browse.named = !unnamed(name) && !(now is .Some(of) && m.browse.rows.any({ r => r.of == of && r.name == without_number(name) }))
     m.find_sounds()
     if m.browse.at.is_none() && m.browse.group != ALL_SOUNDS {
         m.browse.group = ALL_SOUNDS
@@ -402,7 +409,11 @@ priv fn Model.enter_sound(mut m: Model) {
         // Its recordings are still on their way. It then comes into the song by itself, as from the list of own sounds.
         m.song.cancel()
         m.dock = .Some(m.browse.dock)
-    } else { m.song.commit() }
+    } else {
+        // A track that nobody has named goes by its sound.
+        if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
+        m.song.commit()
+    }
     m.check_dock()
     m.forget_tries()
 }
@@ -623,6 +634,7 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
             let about = "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}"
             v.button_box("press", r.name, .Fill, .Fill, style, ask_sounds(move .Pick { at: i }))
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
+            v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(ask_sounds(.Keep { at: i })) } else { .Pass } })
             let place = ui.Insets { left: (w - 26.0 - side).to_f32(), top: 0.0, right: 8.0, bottom: 0.0 }
             v.text_box("side", about, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place }))
             v.decorative()
