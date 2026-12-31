@@ -213,11 +213,21 @@ priv fn pad_plan(x: session.Device, pad: u32) -> Vec<f64> {
 
 // The search
 
-/// What the host compares with what, as JSON. Empty if nothing is wanted. Sounds that are likely near come first: those of the same
-/// group, then single sounds, loops and at last the long places.
+// The group of what the others are compared with. For a pad, a file or a clip a name such as "Hat 2" tells.
+priv fn Model.likely_group(m: Model) -> Option<sounds.Category> {
+    if m.similar.of is .Listed { index } && index < sounds.SOUNDS.len() { return .Some(sounds.SOUNDS[index].category) }
+    let words = std.text.lower(m.similar.name).split(" ")
+    for s in sounds.SOUNDS {
+        if std.text.lower(s.name).split(" ").any({ word => words.contains(word) }) { return .Some(s.category) }
+    }
+    .None
+}
+
+/// What the host compares with what, as JSON. Empty if nothing is wanted. Sounds that are likely near come first: those of its
+/// likely group, then single sounds, loops and at last the long places.
 pub fn Model.similar_ask(m: Model) -> str {
     if !m.similar.open || !m.similar.searching { return "" }
-    let kind: Option<sounds.Category> = if m.similar.of is .Listed { index } && index < sounds.SOUNDS.len() { .Some(sounds.SOUNDS[index].category) } else { .None }
+    let kind = m.likely_group()
     let of = match m.similar.of {
         .Listed { index } => SimilarOf { sound: .Some(index) }
         .Part { sample, offset, dur } => SimilarOf { sample: .Some(sample), offset, dur }
@@ -402,7 +412,8 @@ pub fn Model.similar_state(m: Model) -> str {
     if x.keep { return "Getting the sound…" }
     if x.searching {
         if x.all == 0.0 { return "Listening…" }
-        return "Listening to all sounds once: ${short_number(x.heard, 0)} of ${short_number(x.all, 0)}. The nearest so far:"
+        let far = "Listening to all sounds once: ${short_number(x.heard, 0)} of ${short_number(x.all, 0)}."
+        return if x.found.is_empty() { far } else { "${far} The nearest so far:" }
     }
     if x.found.is_empty() { return "Nothing similar was found." }
     if x.pad.is_some() { "Each sound you choose plays on the pad. Keep it, or cancel to go back." } else { "Hear them with the arrow keys." }
