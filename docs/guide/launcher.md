@@ -4,7 +4,9 @@
 
 The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
-press **G** to open it, and again to go back.
+press **G** to open it, and again to go back. In a narrow window choose **Clip launcher** in the project menu.
+
+![Click Launch between Export and the piano button above the tracks.](launcher.png)
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 
@@ -88,6 +90,21 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Give a cell its own start
+
+In **Details…**, open **Start / follow…**. Choose **Grid** for the setting at the top, **Now** for an immediate start,
+or a step from a sixteenth note to eight bars. The setting applies when you start the cell by itself. Launching a row
+still uses the grid.
+
+- **Press once** starts the cell each time.
+- **While held** plays until you release **Go**, the **L** key or the pad.
+- **Toggle** alternates between starting and stopping.
+- **Repeat held** restarts on the chosen step while held. With **Now**, it repeats in sixteenths.
+
+Use **Go on where it would be** to keep your place when switching loops on a track. Under the follow actions,
+**Play again** starts even a one-shot clip again. **Jump to row** and its − and + buttons choose a row by number,
+including one across a gap.
+
 ## Record a loop
 
 1. [Arm](recording.md) one or more tracks. Every empty cell of an armed track shows a round red button.
@@ -109,7 +126,8 @@ The pedal and the wheels are not recorded into cells. Clips launched while you r
 
 ## Launch with pads and number keys
 
-While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth. With the
+piano panel open they set how [held keys repeat](playing.md) instead.
 
 A box with pads works too, and it goes on working while the launcher is closed.
 
@@ -121,12 +139,19 @@ To assign one pad or button, choose something else from that list: this cell, th
 **All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**
 or on a button of the transport opens the same list. **Esc** stops assigning.
 
-A pad belongs to a place in the grid, not to one loop, so it works in every song. **Move the pads one row down** and its three
-sisters bring other places under the same pads. The assignments stay in this browser and come back when you plug the box in
-again. After opening the page anew, click **Connect** under **Controllers** in the preferences.
+For another eight by eight grid, choose [Launcher: Teach a box](app). Press the four corners once each,
+starting at the bottom left, then bottom right, top right and top left. The numbers or channels must change by a
+steady step along each row and column.
 
-The pads show what is in the grid: dark is empty, and filled, waiting and playing have a colour each. If the box can only
-light in one colour, waiting and playing are bright and filled is dim.
+A frame shows up to eight rows and eight tracks. Click the name area of a cell to put the top left pad there.
+Assign **Move the pads one row down** and the other directions to the arrow buttons of your box to move the frame.
+
+The browser remembers the assignments. If MIDI permission still holds, the pads work when the page opens or when
+you plug the box in later. If asked, open [Preferences: Controllers](app) and click **Connect** or **Try again**.
+
+Dark is empty. On colour boxes a clip takes its own colour or the track's colour where possible. On RGB Launchpads
+and APCs, yellow means waiting, green means playing and red means recording. On single-colour boxes, a filled pad
+is dim and an active one is bright.
 
 The numbers of the lamps come from the makers' documents for Launchpad X, the older Launchpad S, and APC40 in both kinds. Other
 Launchpads, APC mini, APC Key 25, Fire, Push and boxes with 16 or 8 pads are expected to work the same way. No box has been
@@ -154,10 +179,36 @@ A row brings its whole next row, with its Stops and its tempo, if you started it
 **Tempo of the row** changes the tempo when that row starts, on its beat, also when it comes by itself. A row without a tempo
 leaves it as it is. While it differs from the song's tempo, tracks that would play the song are silent, and the bottom line
 shows the tempo. Any **Back** returns to the song and its tempo. Loops that do not follow the tempo keep their speed.
-Cells that play through VST3 plugins are prepared at the song's first tempo and sound higher or lower at another one.
+Bloodline prepares VST3 cells at the tempo of the row and at changes in the song. The plugin receives that tempo too.
+While **Not ready** shows, the previous cycle keeps its pitch. It may end early or be cut short at the next beat boundary.
+Track volume follows the row's beats. The prepared cycles share 256 MB. Older sounds give way to those about to play.
 
 If the [tempo of the song changes](time.md), loops that follow it change with the song and stay on its beats. With more than
 four tempos in a song, recorded loops sound a little higher or lower at some of them.
+
+## Fade between two sides
+
+Put some tracks on side **A** and others on side **B**, and one wide fader takes you from one to the other.
+
+1. Click **AB** below a track, in the launcher or in the mixer. It becomes **A**, then **B**, then **AB** again for neither. Groups and
+   returns have the button in the mixer. For a narrow strip there, right-click it and choose **Send and delay › Crossfader side A** or
+   **B**.
+2. As soon as a track is on a side, the **Crossfader** lies below the tracks. Drag it, or click it and press the arrow keys. A
+   double click brings it to the middle.
+3. **A**, **Middle** and **B** bring it there at once. Choose **1** to **16** under **Beats** and they take that long, at the
+   tempo of the song. A click on the fader stops it on the way.
+
+- **Even** is as loud in the middle as at the ends, for tracks that differ. **Cut** leaves both sides full until just before the
+  end, for quick changes. **Slow** is quieter in the middle, for tracks that are much alike.
+- A track on neither side is always heard in full.
+- A group takes all its tracks along, whatever side they are on themselves. The buttons of those tracks show its side.
+- What a track sends before its fader is not faded.
+
+Right-click the crossfader to show its automation lane, which lies with those of **Main**, to assign it to a controller, or to have
+a macro move it. With **Write** on, your moves go into the lane while the song plays. The buttons are commands too:
+search for "crossfader" with **Ctrl+K**, and give them keys under **Keyboard** in the preferences.
+
+An export contains the crossfader. A frozen track is still faded by it.
 
 ## Capture a performance
 
@@ -173,11 +224,12 @@ If something in the song would be replaced, Bloodline asks first. Choose **Add t
 **Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
 is not saved with the project.
 
+Moves of the crossfader go into its automation lane, without turning on **Write**.
+
 What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
 song, on the same beats. The bottom line says so when you start.
 
-Clips land where you heard them, also through changes of tempo. Where the tempo slides, recorded loops that follow it cannot be
-written down, and Bloodline says so. A repeating loop becomes one clip for each time it played,
+Clips land where you heard them, also through jumps and slides of the tempo. A repeating loop becomes one clip for each time it played,
 and the last one is cut where it stopped. Only the time a track spent away from the song is
 replaced; the rest stays. **Undo** takes the whole performance out again.
 

@@ -1,0 +1,52 @@
+namespace app
+
+priv fn audacity_text(inner: str) -> Vec<u8> {
+    std.bytes.of_str("<project projname=\"talk_data\" time_signature_tempo=\"90\" time_signature_upper=\"3\" time_signature_lower=\"4\">$inner</project>")
+}
+
+priv fn audacity_track(name: str, clip: str) -> str {
+    "<wavetrack name=\"$name\" rate=\"48000\" gain=\"0.5\" pan=\"0.25\"><waveclip $clip><sequence numsamples=\"96000\"><waveblock start=\"0\"><simpleblockfile filename=\"$name.au\" len=\"96000\"/></waveblock></sequence><envelope><controlpoint t=\"0\" val=\"0.5\"/></envelope></waveclip></wavetrack>"
+}
+
+test "an Audacity project is shown first and then becomes a song" {
+    let r = Rig.empty()
+    let before = r.m.song.project().tracks.len()
+    let voice = audacity_track("Voice", "offset=\"2\" trimLeft=\"0.5\" name=\"Intro\"")
+    let slow = audacity_track("Slow", "offset=\"0\" clipStretchRatio=\"2\" centShift=\"-200\"")
+    let lost = audacity_track("Lost", "offset=\"0\"")
+    let data = audacity_text("$voice$slow$lost<timetrack/><labeltrack><label t=\"4\" t1=\"4\" title=\"Verse\"/></labeltrack>")
+    assert r.m.open_audacity("Talk", false, data) && r.m.menu is .Audacity
+    assert r.m.song.project().tracks.len() == before
+    assert r.m.audacity_needs().contains("\"folder\":\"talk_data\"") && r.m.audacity_needs().contains("Voice.au")
+    assert r.m.audacity_found(3, 1)
+    r.redraw()
+    r.press_button("Choose folder…")
+    assert r.m.effects[r.m.effects.len() - 1] == (AUDACITY_FILE, 1.0)
+    r.redraw()
+    // Nothing happens before Import, and a wrong answer keeps the preview.
+    assert !r.m.build_audacity([0, 0, 0], [0, 0, 0])
+    r.press_button("Import")
+    assert !r.m.build_audacity([], []) && r.m.menu is .Audacity
+    r.redraw()
+    r.press_button("Import")
+    let ids = [sample(mut r.m, "Voice", 2.0), sample(mut r.m, "Slow", 2.0), 0u32]
+    assert r.m.build_audacity(ids, [2, 0, 0]) && r.m.menu is .None
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["Voice", "Slow", "Lost"]
+    assert (p.tracks[0].gain, p.tracks[0].pan) == (0.5, 0.25)
+    assert p.clips.len() == 2
+    let a: view session.Clip = p.clips[0]
+    // At 90 beats a minute, 2.5 seconds are 3.75 beats.
+    assert a.name == "Intro" && (a.start, a.offset, a.dur) == (3.75, 0.5, 1.5) && a.line.clone() == [session.LevelPoint { at: 0.5, level: 0.5 }]
+    let b: view session.Clip = p.clips[1]
+    assert (b.tempo, b.pitch, b.dur) == (180.0, -2.0, 2.0)
+    assert p.markers.len() == 1 && (p.markers[0].beat, p.markers[0].name.clone()) == (6.0, "Verse")
+    let said = r.m.import_text()
+    assert said.contains("The audio of Lost, which could not be read.") && said.contains("2 pieces of the audio of Intro. The project does not have it, so it is silent there.")
+}
+
+test "a file that is no Audacity project leaves the song as it is" {
+    let r = Rig.empty()
+    assert !r.m.open_audacity("Talk", false, std.bytes.of_str("<song/>")) && !r.m.open_audacity("Talk", true, [1, 2, 3])
+    assert r.m.menu is .None && r.m.notice == "Cannot import Talk. Its project file is damaged or cut off."
+}

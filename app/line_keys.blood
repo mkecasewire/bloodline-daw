@@ -47,9 +47,9 @@ pub fn line_commands() -> Vec<Command> {
         point("Type its place", "P", .Edit { field: .Beat }),
         point("Type its value", "T", .Edit { field: .Value }),
         Command { also: "Backspace", ..point("Delete", "Delete", .Delete) },
-        bend_key("Bend the line after it up", "Ctrl+Up", .Bend { up: true }),
-        bend_key("Bend the line after it down", "Ctrl+Down", .Bend { up: false }),
-        bend_key("Make the line after it straight", "", .Straighten),
+        point("Bend the line after it up", "Ctrl+Up", .Bend { up: true }),
+        point("Bend the line after it down", "Ctrl+Down", .Bend { up: false }),
+        point("Make the line after it straight", "", .Straighten),
         Command { name: "Automation: Select all points", keys: "Ctrl+A", msg: .LaneRange { msg: .SelectAll }, reach: .Line, needs: .AutoLane, lanes: true },
         Command { name: "Automation: Draw by hand", keys: "D", msg: .LaneRange { msg: .Draw { on: true } }, reach: .Line, needs: .AutoLane, lanes: true },
         Command { name: "Automation: Stop drawing by hand", keys: "V", msg: .LaneRange { msg: .Draw { on: false } }, reach: .Line, needs: .AutoLane, lanes: true },
@@ -58,11 +58,6 @@ pub fn line_commands() -> Vec<Command> {
 
 priv fn point(name: str, keys: str, move msg: LaneMsg) -> Command {
     Command { name: "Point: $name", keys: keys.clone(), msg: .LinePoint { msg }, reach: .Line, needs: .Line, lanes: true }
-}
-
-// The same for what only automation has. A level line does not bend.
-priv fn bend_key(name: str, keys: str, move msg: LaneMsg) -> Command {
-    Command { name: "Point: $name", keys: keys.clone(), msg: .LaneRange { msg }, reach: .Line, needs: .AutoLane, lanes: true }
 }
 
 /// The keys of a line. `keys_of` says which ones a command has.
@@ -133,9 +128,13 @@ pub fn AutoLane.told(l: AutoLane, name: str) -> str {
 
 // How the line after a point bends, in words, if it does.
 priv fn AutoLane.told_bend(l: AutoLane, ix: u64) -> str {
-    let a = l.list[ix]
-    if a.bend == 0.0 || ix + 1 >= l.list.len() || a.value == l.list[ix + 1].value { return "" }
-    ", then a line bent ${if (a.bend < 0.0) == (l.list[ix + 1].value > a.value) { "up" } else { "down" }} by ${short_number(std.f64.abs(a.bend) * 100.0, 0)}%"
+    if ix + 1 >= l.list.len() { "" } else { bend_told(l.list[ix].bend, l.list[ix + 1].value - l.list[ix].value) }
+}
+
+// The same for a line that rises by `rise`.
+priv fn bend_told(bend: f64, rise: f64) -> str {
+    if bend == 0.0 || rise == 0.0 { return "" }
+    ", then a line bent ${if (bend < 0.0) == (rise > 0.0) { "up" } else { "down" }} by ${short_number(std.f64.abs(bend) * 100.0, 0)}%"
 }
 
 // Whether something was asked for that a person who sees nothing has to hear about.
@@ -255,7 +254,7 @@ priv fn Model.told_level(m: Model, c: session.Clip) -> str {
     let mine = shown_points(c)
     let name = "Level line of ${c.name}"
     let k = m.level_point(c) ?? return "$name, ${std.text.lower(count_text(mine.len()))}"
-    "$name, ${told_place(m.point_beat(c, k), m.bars())}, ${gain_text(c.line[k].level)}, ${(mine.find_index({ x => x == k }) ?? 0) + 1} of ${mine.len()}"
+    "$name, ${told_place(m.point_beat(c, k), m.bars())}, ${gain_text(c.line[k].level)}, ${(mine.find_index({ x => x == k }) ?? 0) + 1} of ${mine.len()}${if k + 1 < c.line.len() { bend_told(c.line[k].bend, c.line[k + 1].level - c.line[k].level) } else { "" }}"
 }
 
 priv fn level_element(id: u32) -> ui.Id {
@@ -314,6 +313,12 @@ priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
             if m.song.add_level_point(c.id, c.line[k].at + session.LEVEL_GAP_S, c.line[k].level) is .Some(made) { m.point_keys.point = .Some((c.id, made)) }
             else { m.notice = "There is no room for a jump here." }
         } else { m.notice = NO_POINT }
+        .Bend { .. } | .Straighten => if here is .Some(k) {
+            let old = c.line[k].bend
+            let rises = k + 1 < c.line.len() && c.line[k + 1].level > c.line[k].level
+            let to = if msg is .Bend { up } { std.f64.clamp(std.f64.round((old + if up == rises { -BEND_STEP } else { BEND_STEP }) / BEND_STEP) * BEND_STEP, -1.0, 1.0) } else { 0.0 }
+            if !m.song.bend_level_line(c.id, k, to) { m.notice = NO_BEND }
+        } else { m.notice = NO_POINT }
         .Delete => if here is .Some(k) { let _ = m.song.remove_level_point(c.id, k); m.point_keys.point = .None } else { m.notice = NO_POINT }
         _ => ()
     }
@@ -321,6 +326,7 @@ priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
 
 /// Why nothing was changed.
 pub const NO_POINT: str = "Go to a point first, or add one."
+pub const NO_BEND: str = "After this point the line does not go up or down, so it cannot bend."
 
 /// Why there is no point to go to.
 pub fn no_step(count: u64, later: bool) -> str {
@@ -375,7 +381,7 @@ pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
     let top = std.f64.max(0.0, rows[row].y + CLIP_HEAD_H)
     let tall = std.f64.min(h, rows[row].y + rows[row].h - 1.0) - top
-    if to <= from || tall <= 0.0 || rows[row].folded_by.is_some() { return }
+    if to <= from || tall <= 0.0 || rows[row].h == 0.0 { return }
     let here = m.level_point(c)
     v.col_at("level", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         let clear = invisible(mut v)

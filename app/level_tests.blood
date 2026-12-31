@@ -47,6 +47,36 @@ test "a click on the line adds a point, a drag moves it, and a double click remo
     assert r.m.range.is_some() && dots(r, id) == "2:2"
 }
 
+priv fn bow(r: Rig, id: u32) -> f64 { if r.m.song.clip(id) is .Some(c) { c.line[0].bend } else { 9.0 } }
+
+test "the handle in the middle of a level line bends it, a double click and the keys make it straight, and a click adds a point" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    r.press_button("Level line")
+    assert r.m.song.add_level_point(id, 0.0, 0.0).is_some() && r.m.song.add_level_point(id, 2.0, 2.0).is_some()
+    r.redraw()
+    r.drag(0, (at(2.0), line_y(r, 1.0)), (at(2.0), line_y(r, 0.4)))
+    let c = (r.m.song.clip(id) ?? return).to_owned()
+    assert c.line.len() == 2 && std.f64.abs(c.level_at(1.0) - 0.4) < 0.02 && bow(r, id) > 0.0
+    r.twice((at(2.0), line_y(r, 0.4)))
+    assert bow(r, id) == 0.0 && dots(r, id) == "0:0 4:2"
+    r.key(CTRL, 122.0)
+    assert bow(r, id) > 0.0
+    r.key(CTRL, 122.0)
+    assert bow(r, id) == 0.0
+    // By key, up is up.
+    r.letter('l')
+    r.m.point_keys.point = .Some((id, 0))
+    r.redraw()
+    r.key(CTRL, 63232.0)
+    assert bow(r, id) == -0.05 && r.m.spoken().ends_with(", then a line bent up by 5%")
+    r.run("Point: Make the line after it straight")
+    assert bow(r, id) == 0.0
+    r.click(0, at(2.0), line_y(r, 1.0))
+    assert dots(r, id) == "0:0 2:1 4:2"
+}
+
 test "Reverse turns the line with the sound, in one step" {
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))

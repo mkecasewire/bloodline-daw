@@ -59,6 +59,9 @@ pub struct Recorder {
     pub channels: u32 = 0
     /// The length of the count-in, 0 for none.
     pub bars: u32 = 1
+    /// The same in beats for the take under way.
+    pub count: f64 = 0.0
+    pub between: Between = Between {}
     pub stage: Stage = .Idle
     /// Where the take starts, in beats, and when the count-in began on the UI clock.
     pub from: f64 = 0.0
@@ -266,19 +269,22 @@ pub fn Model.record(mut m: Model) {
     // What the launcher plays can be recorded into the song.
     if (m.launch.open && !m.records_song()) || m.cell_taking() { m.record_cell(m.launch.grid.cursor.row); return }
     if !m.ready_to_record() { return }
-    if m.waits_for_sound() { m.record_sound(); return }
+    let lead: Option<Lead> = if m.rec.between.on { .Some(m.lead_in() ?? return) } else { .None }
+    if lead.is_none() && m.waits_for_sound() { m.record_sound(); return }
     m.rec.still = false
     let (loops, a, b) = {
         let p = m.song.project()
-        (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end)
+        if lead is .Some(x) { (p.loop_on, x.from, x.turn) } else { (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end) }
     }
-    let from = if loops { a } else { m.marker }
+    let from = if loops || lead.is_some() { a } else { m.marker }
     if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }
+    if lead is .Some(x) { let _ = m.song.take_between(x.marks.0, x.marks.1, if loops { .Some((a, b)) } else { .None }) }
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.rec.stage = .CountIn
     m.rec.from = from
     m.rec.loops = loops
+    m.take_panel.marked.clear()
     m.rec.heard = from
     m.rec.since = m.clock.now
     for a in mut m.rec.armed { a.peak = 0.0; a.wave.clear() }
@@ -287,8 +293,10 @@ pub fn Model.record(mut m: Model) {
     m.follow_paused = false
     let x = m.x_of(from)
     if x < 0.0 || x >= m.timeline_w() { m.left = from }
-    m.ask(COUNT_IN, m.rec.bars.to_f64() * m.bars().at(m.rec.from))
+    m.rec.count = if lead is .Some(x) { x.count } else { m.rec.bars.to_f64() * m.bars().at(from) }
+    m.ask(COUNT_IN, m.rec.count)
     m.ask_notes()
+    m.ask_marks()
     if loops { m.ask(TAKE_LOOP, session.beats_to_seconds(b, m.bpm())) }
     m.ask(RECORD, at)
 }
@@ -298,6 +306,11 @@ pub fn Model.finish_take(mut m: Model) {
     // Asked again while saving, the host tries again if it ran out of memory.
     if !(m.rec.stage is .Saving) { m.close_notes(); m.rec.then = .None }
     m.rec.stage = .Saving
+    if m.clock.playing {
+        // What a hand writes belongs to the song as it is now. The end of the take takes back any drag.
+        m.song.commit()
+        m.settle_moves()
+    }
     m.place(m.position(), false)
     m.ask(STOP, 0.0)
     // Notes are here already, only audio has to come from the host.
@@ -349,7 +362,9 @@ pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u
     // Whether each recording found its place.
     let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
         && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
+    m.keep_marks(made)
     m.picked = made
+    if kept { m.offer_mic_check(samples, offset) }
     kept
 }
 
@@ -399,7 +414,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
-        .Arm { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
+        .Arm { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .Between { .. } | .StartOnSound | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
         _ => return .None
     }
     .Some(stop_first(what))
@@ -414,14 +429,15 @@ pub fn Model.take_text(m: Model) -> str {
     match m.rec.stage {
         .Idle => ""
         .CountIn => {
-            if m.rec.bars == 0 { return "Recording to $name…" }
-            let beats = m.rec.bars.to_f64() * m.bars().at(m.rec.from)
+            if m.rec.count == 0.0 { return "Recording to $name…" }
+            let beats = m.rec.count
             let gone = (m.clock.now - m.rec.since).to_f64() / 1000000000.0 * m.bpm().at(m.rec.from) / 60.0
             let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, std.num.max(1.0, std.f64.ceil(beats))).to_u32()
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {
             if m.rec.still { return "Recording to $name from the first sound on. Press Space or Stop to end the take." }
+            if m.between_text(name) is .Some(text) { return text }
             let round = m.take_round()
             "Recording ${if round > 0 { "take ${round + 1} " } else { "" }}to $name. Press Space or Stop to end the ${if m.rec.loops { "recording" } else { "take" }}."
         }
@@ -449,8 +465,9 @@ pub fn draw_take(mut v: ui.View<Msg>, m: Model) {
         draw_played(mut v, m)
         // Its place in the song says nothing about how long it is.
         if m.rec.still { return }
-        let x0 = std.f64.floor(m.x_of(m.rec.from))
-        let x1 = std.f64.floor(m.x_of(m.playhead()))
+        let (first, last) = m.take_span()
+        let x0 = std.f64.floor(m.x_of(first))
+        let x1 = std.f64.floor(m.x_of(std.f64.min(m.playhead(), last)))
         let from = std.f64.max(0.0, x0)
         let to = std.f64.min(x1, m.timeline_w())
         if to <= from { return }
@@ -500,7 +517,7 @@ pub fn draw_recording(mut v: ui.View<Msg>, m: Model) {
 priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
     let w = FILES_W - 20.0
     let r = m.rec
-    v.col("input", ui.Box { w: px(FILES_W), h: .Fill, gap: 6.0, pad: ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+    v.col("input", ui.Box { w: px(FILES_W), h: .Fill, gap: 3.0, pad: ui.Insets { left: 10.0, top: 52.0, right: 10.0, bottom: 0.0 } }) { mut v =>
         let on = target(m)
         block(mut v, 0.0, 0.0, FILES_W, 26.0, if on is .Some(t) { track_colour(t.colour) } else { rgb(BASE) })
         block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H - 27.0, rgb(SOFT_RULE))
@@ -512,6 +529,7 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         group(mut v, "device") { mut v =>
             value_button(mut v, "name", "Choose the input", name, .Field, w - 2.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Inputs })
         }
+        button(mut v, "check", "Check microphone", .Plain, w, 22.0, false, Msg.Mic { action: .Check })
         if r.input == INPUT_OPEN {
             button(mut v, "few", "Are inputs missing?", .Plain, w, 24.0, false, Msg.Open { menu: .FewInputs })
             button(mut v, "delay", "Measure delay", .Plain, w, 24.0, false, Msg.MeasureDelay)
@@ -532,6 +550,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, w, 24.0, false, Msg.Arm { id })
         }
         v.row("count", ui.Box { h: px(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            if m.rec.between.on && !m.launch.open { draw_lead(mut v, m); return }
             v.stack("label", ui.Box { w: px(60.0), h: px(24.0) }) { mut v => write(mut v, "Count-in", 0.0, 5.0, 60.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
             group(mut v, "bars") { mut v =>
                 for bars in 0u32..3 {
@@ -542,7 +561,10 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             }
         }
         if m.launch.open { draw_cell_length(mut v, m); return }
-        button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w, 28.0, false, Msg.Record)
+        v.row("start", ui.Box { h: px(28.0), gap: 5.0 }) { mut v =>
+            button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w - 135.0, 28.0, false, Msg.Record)
+            draw_between(mut v, m, 130.0)
+        }
         draw_keep(mut v, m, w)
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }
@@ -554,7 +576,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         if w <= 0.0 { return }
         let (title, ink): (str, u32) = match m.rec.stage {
             .Idle if m.launch.open => (if m.cell_taking() { "Recording into the launcher" } else { "Ready to record into the launcher" }, if m.cell_taking() { RED } else { TEXT })
-            .Idle => ("Ready to record at ${session.position_text(m.marker, m.bars())}", TEXT)
+            .Idle => (m.ready_text(), TEXT)
             .CountIn => ("Count-in", RED)
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)

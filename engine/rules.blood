@@ -36,14 +36,17 @@ priv fn read_then(w: [f64]) -> Option<Option<launch.Then>> {
 }
 
 priv fn step_of(x: f64) -> Option<launch.Step> {
-    .Some(match whole(x, 6) ?? return .None {
+    .Some(match whole(x, 72) ?? return .None {
         0 => .Stay
         1 => .Stop
         2 => .Next
         3 => .Previous
         4 => .First
         5 => .Last
-        _ => .Other
+        6 => .Other
+        7 => return .None
+        8 => .Again
+        row => .Jump(row - 9)
     })
 }
 
@@ -93,10 +96,24 @@ priv fn read_rules(words: [f64], cells: u64, rate: f64) -> Option<Rules> {
     .Some(r)
 }
 
+// Plugin cycles are already rendered at their own tempo (session.FIRST_RENDER).
+priv const PLUGIN_CYCLE: u32 = 1073741824
+
 /// Gives a clip the audio made for this tempo, or the closest there is at the speed that keeps it in time.
 priv fn tune(g: Grid, cell: u64, mut c: Clip, samples: [Sample]) {
     let bpm = g.launcher.bpm()
-    if g.beats[cell] == 0.0 || bpm == g.bpm { return }
+    if bpm == g.bpm { return }
+    if c.sample >= PLUGIN_CYCLE {
+        // The previous cycle stays at concert pitch until the new one arrives.
+        for v in g.variants[g.first_variant[cell]..g.first_variant[cell + 1]] {
+            if v.bpm == bpm && samples.any({ s => s.id == v.sample && s.channels.view_of().all({ ch => ch.len() > s.frames }) }) {
+                c.sample = v.sample
+                break
+            }
+        }
+        return
+    }
+    if g.beats[cell] == 0.0 { return }
     let made = g.bpm
     let speed = c.speed.to_f64()
     let far = std.f64.max(made / bpm, bpm / made)
@@ -187,7 +204,25 @@ fn Engine.follow_tempo(mut e: Engine, except: u32) {
             // Held keys take the new ends of their notes.
             e.moved = true
         } else if e.grid.decks[k].now is .Cell(c, _) {
-            let next = if e.grid.launcher.renews(id) {
+            let renews = e.grid.launcher.renews(id)
+            if e.grid.decks[k].bent is .Some(b) {
+                let end = e.grid.launcher.end(id) ?? c.end
+                // It goes on at its own speed, unless the slide is over or audio for a closer tempo takes over.
+                let close = e.grid.clips[place]
+                if !renews { tune(e.grid, place, mut close, e.samples) }
+                if e.grid.launcher.slides() && (renews || close.sample == b.clip.sample) {
+                    let longer = Clip { end, ..c }
+                    e.grid.decks[k].now = .Cell(longer, voice_of(longer, e.samples, declick))
+                    continue
+                }
+                let next = if renews {
+                    let even = Bent.even(b, begin, end, bpm, e.rate)
+                    Turn.Cell(even, voice_of(even, e.samples, declick))
+                } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }
+                turn(mut e.grid.decks[k], move next, to_frame(HOP_FADE_S, e.rate), true)
+                continue
+            }
+            let next = if renews {
                 let moved = retimed(c, begin, e.grid.launcher.end(id) ?? c.end, by)
                 Turn.Cell(moved, voice_of(moved, e.samples, declick))
             } else { cell_turn(mut e.grid, id, cell, begin, e.samples, declick, e.rate) }

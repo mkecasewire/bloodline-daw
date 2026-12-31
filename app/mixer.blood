@@ -71,7 +71,7 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
 }
 
 /// Where the strips end: at the status bar, or at the effects panel.
-pub fn Model.desk_end(m: Model) -> f64 { m.h - m.status_h() - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } }
+pub fn Model.desk_end(m: Model) -> f64 { m.h - m.status_h() - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } - m.fade_bar_h() }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
@@ -116,8 +116,10 @@ pub fn Model.desk_tracks(m: Model) -> Vec<u64> {
     for ix in 0..tracks.len() {
         let t = tracks[ix]
         let inside = t.group != 0 && closed.contains(t.group)
-        if !inside { out.push(ix) }
-        if t.kind == session.GROUP && (inside || m.is_folded(t.id)) { closed.push(t.id) }
+        let hidden = m.hides(t.id) && !m.views.whole_desk
+        if !inside && !hidden { out.push(ix) }
+        // A folded group that does not show folds nothing.
+        if t.kind == session.GROUP && (inside || m.is_folded(t.id) && !hidden) { closed.push(t.id) }
     }
     out
 }
@@ -300,22 +302,31 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
     v.row("tools", ui.Box { h: px(TOOLS_H), gap: 5.0, align: .Center, pad }) { mut v =>
         button(mut v, "back", "Arrangement", .Plain, 103.0, 23.0, false, Msg.ToggleMixer)
         button(mut v, "group", "+ Group", .Plain, 86.0, 23.0, false, Msg.AddGroup)
-        v.describe(0, "Puts the selected tracks into a new group.")
+        teach(mut v, m, .AddGroup, 0, "Puts the selected tracks into a new group.")
         button(mut v, "return", "+ Return", .Plain, 86.0, 23.0, false, Msg.AddReturn)
+        teach(mut v, m, .AddReturn, 0, "")
         button(mut v, "show", "Show", .Plain, 46.0, 23.0, false, Msg.Open { menu: .Strips })
-        v.describe(0, "Chooses what the strips show")
+        teach(mut v, m, .ShowStrips, 0, "")
         button(mut v, "narrow", "Narrow", if m.looks.narrow { .On } else { .Plain }, 54.0, 23.0, false, Msg.Strips { msg: .Narrow })
-        v.describe(if m.looks.narrow { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Makes all strips narrow")
-        if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
-        draw_write(mut v, m, 23.0)
+        teach(mut v, m, .Narrow, if m.looks.narrow { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        if p.tracks.view_of().any({ t => t.solo }) {
+            button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo)
+            teach(mut v, m, .ClearSolo, 0, "")
+        }
+        draw_write(mut v, m, 23.0, if p.tracks.view_of().any({ t => t.solo }) { 472.0 } else { 407.0 }, BAR_H + TOOLS_H)
         button(mut v, "mixes", "Mixes", if m.mixing.open { .On } else { .Plain }, 60.0, 23.0, false, Msg.Mixes { msg: .Toggle })
+        teach(mut v, m, .Mixes, if m.mixing.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        if m.hidden_count() > 0 {
+            button(mut v, "views", "All tracks", if m.views.whole_desk { .On } else { .Plain }, 70.0, 23.0, false, Msg.Views { msg: .Desk })
+            v.describe(if m.views.whole_desk { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows the strips of hidden tracks too")
+        }
         v.space()
         let returns = m.returns().len()
         let strips = p.tracks.len() - returns
         let text = "$strips ${if strips == 1 { "strip" } else { "strips" }} / $returns ${if returns == 1 { "return" } else { "returns" }} / Main"
         // Says what the wheel can still bring into view.
         let all = m.desk_tracks().len()
-        if all < p.tracks.len() { text = "${p.tracks.len() - all} in folded groups, ${text}" }
+        if all < p.tracks.len() { text = "${p.tracks.len() - all} ${if m.hidden_count() > 0 && !m.views.whole_desk { "hidden or " } else { "" }}in folded groups, ${text}" }
         if shown < all { text = "Showing ${m.desk_first + 1} to ${m.desk_first + shown}, ${text}" }
         if m.send_rows() < returns && m.looks.shows(.Sends) { text = "Sends ${m.sends_first + 1} to ${m.sends_first + m.send_rows()}. ${text}" }
         let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(DIM_TEXT)) })
@@ -374,18 +385,25 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
             draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w, narrow)
             draw_readout(mut v, m, "${t.name} level", .Volume { id }, id, w, narrow)
             v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: if narrow { 3.0 } else { 7.0 }, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                // A track that can record has a third button, for which a narrow strip has no room.
+                // A narrow strip has no room for the buttons of recording and of the crossfader.
                 let arms = t.kind == session.TRACK && !narrow
-                let count = if arms { 3.0 } else { 2.0 }
+                let count = if narrow { 2.0 } else if arms { 4.0 } else if sends { 3.0 } else { 2.0 }
                 let half = std.f64.floor((w - (if narrow { 3.0 } else { 13.0 }) - 2.0 * count) / count)
                 if arms {
                     let armed = m.is_armed(id)
-                    letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id })
+                    letter_button_with(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id }) { mut v =>
+                        teach(mut v, m, .Arm, if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
-                letter_button(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else if narrow { w - 7.0 } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
+                letter_button_with(mut v, "mute", "Mute ${t.name}", if sends || narrow { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends || !narrow { half } else { w - 7.0 }, 23.0, Msg.ToggleMute { id }) { mut v =>
+                    teach(mut v, m, .Mute, if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
                 if sends {
-                    letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id })
+                    letter_button_with(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id }) { mut v =>
+                        teach(mut v, m, .Solo, if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
+                if !narrow { side_button(mut v, m, id, t.name, half, 23.0) }
             }
         }
     }
@@ -424,11 +442,11 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) 
             }
         } else {
             group(mut v, "box") { mut v =>
-                value_button(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } })
+                value_button_with(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } }) { mut v => teach(mut v, m, .Route, 0, "To $name") }
             }
         }
         if w < whole {
-            value_button(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } })
+            value_button_with(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } }) { mut v => teach(mut v, m, .Delay, 0, shift_text(ms)) }
         }
     }
 }
@@ -479,12 +497,12 @@ priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name
             if !slim { v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
             if small && gain.is_some() {
                 button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
-                v.describe(if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
+                teach(mut v, m, .BeforeFader, if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
             }
             let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
             let style = button_style(mut v, .Bare, true, ui.Font.aligned(if slim { 10.0 } else { 11.0 }, ui.FACE_SEMIBOLD, if slim { .Center } else { .Right }))
             v.button_box("level", if slim { bare_level(send_text(gain)) } else { send_text(gain) }, px(if slim { w } else { 56.0 }), .Fill, style, move press)
-            v.describe(0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
+            teach(mut v, m, .SendLevel, 0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
         }
         bar_slider(mut v, m, label, send_text(gain), knob, w)
     }
@@ -683,7 +701,7 @@ pub fn ask_delete_group(mut v: ui.View<Msg>, m: Model, id: u32) {
     panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
         v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
             line(mut v, "text", "Delete ${t.name} and what is in it?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
+            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()

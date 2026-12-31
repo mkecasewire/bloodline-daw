@@ -61,6 +61,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
   }
   const calls = []
   const cellUpdates = []
+  const loading = []
   const requested = []
   const wasmBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
 
@@ -116,6 +117,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
       report: (text) => { throw Error(text) },
       onEngineError: (err) => { throw err },
       onCells: (any) => cellUpdates.push(any),
+      onLoading: () => loading.push(audio.loading(0).map(({ key }) => key).join()),
     })
 
     audio.gesture()
@@ -127,6 +129,7 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
     assert.equal(planCalls[0].transferLength, 1, 'owned plan buffer should be transferred')
     assert.deepEqual(cellUpdates, [true], 'onCells should still fire after transfer')
     assert.deepEqual(requested, [42], 'planSamples should still be read before transfer')
+    assert.deepEqual([loading[0], loading.includes('sample 42'), loading.at(-1)], ['engine', true, ''], 'the engine and the sample load until they are there')
 
     // Subarray view must NOT transfer its backing buffer.
     const backing = new Float64Array(40)
@@ -142,6 +145,78 @@ test('createAudio transfers full plan buffers and keeps metadata when postMessag
     const viewCall = calls.filter((c) => c.type === 'plan')[1]
     assert.equal(viewCall.transferLength, 0, 'subarray view must not transfer its backing buffer')
     assert.equal(backing.buffer.byteLength, 40 * 8, 'backing buffer must remain attached')
+  } finally {
+    Object.assign(globalThis, saved)
+  }
+})
+
+test('createAudio keeps at most two chunk writes in flight at once', async () => {
+  const saved = {
+    document: globalThis.document,
+    AudioContext: globalThis.AudioContext,
+    AudioWorkletNode: globalThis.AudioWorkletNode,
+    fetch: globalThis.fetch,
+  }
+  const wasmBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
+  const pendingWrites = []
+  let maxInFlight = 0
+  let totalWrites = 0
+
+  globalThis.document = { hidden: false }
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => wasmBytes.buffer.slice(0) })
+  globalThis.AudioContext = class {
+    constructor() {
+      this.sampleRate = 48000
+      this.state = 'running'
+      this.destination = {}
+      this.audioWorklet = { addModule: async () => {} }
+    }
+    addEventListener() {}
+    resume() { return Promise.resolve() }
+  }
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      this.port = {
+        onmessage: null,
+        postMessage: (msg) => {
+          if (msg.type === 'begin') {
+            queueMicrotask(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
+          } else if (msg.type === 'write') {
+            totalWrites++
+            pendingWrites.push(() => this.port.onmessage?.({ data: { type: 'answer', ok: true } }))
+            maxInFlight = Math.max(maxInFlight, pendingWrites.length)
+          }
+        },
+      }
+    }
+    connect() {}
+    disconnect() {}
+  }
+
+  try {
+    const audio = createAudio({
+      store: {
+        sample: async () => ({ rate: 48000, channels: [new Float32Array(16384 * 6)] }),
+      },
+      readPlan: () => wholePlanWords(1, [7]),
+      onState() {},
+      onSound() {},
+      report: (text) => { throw Error(text) },
+      onEngineError: (err) => { throw err },
+    })
+
+    audio.gesture()
+    audio.planChanged()
+    await new Promise((r) => setTimeout(r, 15))
+    assert.equal(pendingWrites.length, 2, 'must pause after two unacknowledged writes')
+    assert.equal(maxInFlight, 2)
+
+    while (pendingWrites.length) {
+      pendingWrites.shift()()
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(totalWrites, 6, 'all six chunks must be sent once acknowledged')
+    assert.equal(maxInFlight, 2)
   } finally {
     Object.assign(globalThis, saved)
   }

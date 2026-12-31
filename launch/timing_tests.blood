@@ -179,3 +179,22 @@ test "137 one-beat cycles at 137 bpm take one minute without per-cycle rounding 
         assert events[2 * i].frame == expected && events[2 * i + 1].frame == expected
     }
 }
+
+test "direct cell timings, held repeats and taking over in phase" {
+    for (code, frame) in [(1u32, 1u64), (2, 6000), (3, 12000), (4, 24000), (5, 48000), (6, 96000), (7, 192000), (8, 384000), (9, 768000)] {
+        let l = stage()?
+        l.start()
+        let _ = advance(mut l, 1)
+        assert schedule(mut l, 1, cell_grid(code, .Bar), .Go(1))? == frame
+    }
+    let l = stage()?
+    let _ = schedule(mut l, 1, .Now, .Go(1))?
+    let _ = advance(mut l, 36000)
+    let cmd = Command { generation: l.generation(), material: 1, seq: 2, grid: .Now, action: .Go(3), legato: true }
+    assert l.command(cmd)? == 36000
+    let _ = advance(mut l, 1)
+    assert l.began(10) == .Some(0.0) && l.end(10) == .Some(96000)
+    assert l.command(Command { seq: 3, grid: .Steps(2), legato: false, repeat: true, ..cmd })? == 42000
+    let xs = advance(mut l, 12000)
+    assert xs.len() == 2 && xs[1].frame == 48000 && xs[1].after == .Cell(3)
+}

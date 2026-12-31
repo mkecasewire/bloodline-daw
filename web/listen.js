@@ -68,6 +68,15 @@ export function drums(audio, progress, signal) {
 }
 
 /**
+ * What a sampler needs to know of a recording: { start, pitch, loops }. `start` is the first frame of the sound. `pitch` is
+ * { hz, key, cents above that key } or null. `loops` are up to five rows of [start frame, end frame, frames to blend before
+ * the end, score from 0 to 1], the best one first, and none if the sound cannot be held.
+ */
+export function loops(audio, progress, signal) {
+  return run(4, audio, progress, signal)
+}
+
+/**
  * Returns { channels, rate } for each part, in order. 'hits' gives hits, tones,
  * remainder. 'centre' gives centre, sides. 'repeat' gives background, foreground.
  */

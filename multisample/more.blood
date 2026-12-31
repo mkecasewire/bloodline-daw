@@ -268,6 +268,9 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
         50 => (-96.0, 96.0, false)
         55 | 60 => (0.0, 1.0, true)
         61 => (0.0, MAX_SLIDERS.to_f64(), true)
+        64 => (0.0, 1.0, true)
+        65 | 66 => (TIME.0, TIME.1, false)
+        67 => (0.0, 36.0, false)
         _ => {
             if id >= 20 && id < 20 + 10 * MAX_LFOS {
                 match id % 10 {
@@ -293,6 +296,10 @@ priv fn more_range(id: u64) -> Option<(f64, f64, bool)> {
 priv fn more_of(z: Zone) -> Vec<(u64, f64)> {
     let all: Vec<(u64, f64)> = []
     let plain = Zone {}
+    if z.reversed { all.push((64, 1.0)) }
+    if z.loop_fade != plain.loop_fade { all.push((65, z.loop_fade)) }
+    if z.glide != 0.0 { all.push((66, z.glide)) }
+    if z.drive != 0.0 { all.push((67, z.drive)) }
     if z.trigger != .Attack { all.push((1, match z.trigger { .Attack => 0.0, .Release => 1.0, .First => 2.0, .Legato => 3.0, .Control => 4.0 })) }
     if z.release_loss != 0.0 { all.push((2, z.release_loss)) }
     if z.style is .Some(keys) {
@@ -382,6 +389,10 @@ fn push_more(mut out: Vec<f64>, z: Zone) {
 priv fn Zone.take(mut z: Zone, id: u64, value: f64) -> bool {
     let .Some(range) = more_range(id) else { return false }
     if !(value >= range.0 && value <= range.1) || (range.2 && std.f64.floor(value) != value) { return false }
+    if id == 64 { z.reversed = value == 1.0; return true }
+    if id == 65 { z.loop_fade = value; return true }
+    if id == 66 { z.glide = value; return true }
+    if id == 67 { z.drive = value; return true }
     if id >= 300 {
         let i = id - 300
         if i >= z.routes.len() { return false }

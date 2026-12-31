@@ -1,0 +1,12 @@
+namespace app
+
+test "listening page parts and returned notes use the same seconds" {
+    let r = Rig.new()
+    assert r.m.song.add_marker(4.0, "Verse").is_some()
+    let before = r.m.song.revision()
+    r.m.on_export(.Listening)
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (258, 0.0)
+    assert r.m.listening_info().contains("{\"at\":2.0,\"name\":\"Verse\"}")
+    assert r.m.listening_jump(2.125) && r.m.marker == 4.25
+    assert !r.m.listening_jump(-1.0) && r.m.marker == 4.25 && r.m.song.revision() == before
+}

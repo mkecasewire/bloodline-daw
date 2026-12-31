@@ -21,10 +21,10 @@ pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
     if back {
         if s.base is .Some(b) && s.p != b { return .Some(compare_songs(s.lists, b, s.p)) }
         let n = s.undos.len()
-        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.undos[n - 1], s.p)) }
+        if n == 0 { .None } else { .Some(s.undos[n - 1].step.clone()) }
     } else {
         let n = s.redos.len()
-        if n == 0 { .None } else { .Some(compare_songs(s.lists, s.p, s.redos[n - 1])) }
+        if n == 0 { .None } else { .Some(s.redos[n - 1].step.clone()) }
     }
 }
 
@@ -32,13 +32,9 @@ pub fn Session.next_step(s: Session, back: bool) -> Option<Step> {
 pub fn Session.steps(mut s: Session) -> Vec<Step> {
     if s.take.is_none() { s.commit() }
     let out: Vec<Step> = []
-    let n = s.undos.len()
-    for i in 0..n { out.push(if i + 1 < n { compare_songs(s.lists, s.undos[i], s.undos[i + 1]) } else { compare_songs(s.lists, s.undos[i], s.p) }) }
+    for u in s.undos { out.push(u.step.clone()) }
     let m = s.redos.len()
-    for i in 0..m {
-        let k = m - 1 - i
-        out.push(if i == 0 { compare_songs(s.lists, s.p, s.redos[k]) } else { compare_songs(s.lists, s.redos[k + 1], s.redos[k]) })
-    }
+    for i in 0..m { out.push(s.redos[m - 1 - i].step.clone()) }
     out
 }
 
@@ -49,17 +45,24 @@ pub fn Session.go_to_step(mut s: Session, done: u64) -> bool {
     s.commit()
     if done > s.undos.len() + s.redos.len() { return false }
     if done == s.undos.len() { return true }
-    let from = s.p.clone()
+    let any_mat = false
     while s.undos.len() > done {
-        let p = s.undos.pop() catch { NotFound { .. } => break }
-        s.redos.push(std.mem.replace(mut s.p, move p))
+        let u = s.undos.pop() catch { NotFound { .. } => break }
+        s.history_weight = std.u64.saturating_sub(s.history_weight, u.weight)
+        any_mat = any_mat || u.material
+        apply_step_undo(mut s.p, mut u)
+        s.redos.push(move u)
     }
     while s.undos.len() < done {
-        let p = s.redos.pop() catch { NotFound { .. } => break }
-        s.undos.push(std.mem.replace(mut s.p, move p))
+        let u = s.redos.pop() catch { NotFound { .. } => break }
+        any_mat = any_mat || u.material
+        apply_step_redo(mut s.p, mut u)
+        s.history_weight += u.weight
+        s.undos.push(move u)
     }
     s.wrote = 0
-    changed(mut s, from)
+    s.rev += 1
+    if any_mat { new_material(mut s) }
     sweep_stretches(mut s)
     true
 }
@@ -77,6 +80,8 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
     if macro_turn(a.main_macros, b.main_macros, "Main") is .Some(x) { return step(x) }
+    if a.fader().place != b.fader().place { return step("Move the crossfader") }
+    if a.crossfader != b.crossfader { return step("Change the curve of the crossfader") }
     if a.master_gain != b.master_gain { return step("Change the main volume") }
     if compare_chain(a.main_effects, b.main_effects, "Main") is .Some(name) { return step(name) }
     if a.main_lanes != b.main_lanes { return compare_lanes(a.main_lanes, b.main_lanes, "Main") }
@@ -91,6 +96,7 @@ priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.marke
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
     if a.chords != b.chords { return compare_chords(a.chords, b.chords) }
+    if a.lyrics != b.lyrics { return compare_lyrics(a.lyrics, b.lyrics) }
     if a.bpm != b.bpm {
         let (x, y) = (a.bpm.points(), b.bpm.points())
         if x.len() == 1 && y.len() == 1 { return step("Change the tempo to ${short(b.bpm.start())}") }
@@ -116,7 +122,19 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     }
     if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
+    if a.take_books != b.take_books { return step(compare_books(a.take_books, b.take_books)) }
     step("Change the song")
+}
+
+priv fn compare_books(a: [TakeBook], b: [TakeBook]) -> str {
+    for x in b {
+        let none = TakeBook { sample: x.sample }
+        let old = if a.find_index({ y => y.sample == x.sample }) is .Some(i) { a[i].clone() } else { none }
+        if old.marks != x.marks { return "Mark a take" }
+        if old.names != x.names { return "Name a take" }
+        if old.shown != x.shown { return "Sort or hide takes" }
+    }
+    "Change the takes"
 }
 
 priv fn compare_mixes(a: [Mix], b: [Mix]) -> str {
@@ -233,7 +251,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         let cut = from.get_view(c.track) is .Some(own) && own.any({ i => is_tail(c, a.clips[i]) })
         if cut { tails.push(k) } else { fresh.push(k) }
     }
-    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
+    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.lyrics != b.lyrics || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
         let later = both.view_of().any({ x => x.1 == moved[0] && b.clips[x.1].start > a.clips[x.0].start })
         return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
     }
@@ -273,6 +291,8 @@ priv fn is_moved(x: Clip, y: Clip) -> bool { (x.start != y.start || x.track != y
 
 // What changed in one clip that is still in its place.
 priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
+    if a.takes is .Some(x) && a.sample != b.sample && x.count > (if b.takes is .Some(y) { y.count } else { 1 }) { return "Delete takes" }
+    if a.only != b.only { return "Keep only what plays" }
     if a.sample != b.sample { return list_change(lists, a.sample, b.sample) }
     if a.takes != b.takes { return "Choose a take" }
     if a.tempo != b.tempo { return "Change how a clip follows the tempo" }
@@ -281,8 +301,8 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.offset != b.offset { return "Slide the sound inside a clip" }
     if a.gain != b.gain { return "Change the clip gain" }
     if a.line != b.line { return "Shape the level of a clip" }
-    if a.cross_in != b.cross_in || a.cross_out != b.cross_out { return "Change a crossfade" }
-    if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
+    if a.cross_in != b.cross_in || a.cross_out != b.cross_out || (a.cross_in > 0.0 && a.curve_in != b.curve_in) || (a.cross_out > 0.0 && a.curve_out != b.curve_out) { return "Change a crossfade" }
+    if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
     if a.link != b.link { return "Make a clip independent" }
@@ -347,6 +367,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         return step(if into.is_empty() { "Take $name out of its group" } else { "Move $name into “${into[0]}”" })
     }
     if macro_turn(a.macros, b.macros, name) is .Some(x) { return step(x) }
+    if a.side != b.side { return step(if b.side is .Some(x) { "Put $name on side ${if x == .A { "A" } else { "B" }}" } else { "Take $name off the crossfader" }) }
     if a.name != b.name { return step("Rename “${a.name}” to $name") }
     if a.colour != b.colour { return step("Colour $name") }
     if a.instrument != b.instrument {

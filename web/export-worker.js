@@ -1,4 +1,5 @@
 // Renders and encodes audio exports off the main thread so the interface stays responsive and can cancel cleanly.
+import { renderListening } from './listening-page.js'
 import { exportStems } from './stems.js'
 import { rest } from './wasm.js'
 import { exportFiles } from './wav.js'
@@ -42,6 +43,7 @@ function stems({ wasm, plan, saved, projectRate, settings, budget }, onProgress,
       range: settings.range === 'song' ? 'song' : [settings.start_s, settings.end_s],
       effects: settings.effects,
       groups: settings.groups,
+      place: settings.place ? { markers: settings.markers, bpm: settings.bpm, key: settings.key, loop: settings.range === 'loop' } : null,
     },
     onProgress,
     signal,
@@ -87,6 +89,11 @@ globalThis.onmessage = async ({ data }) => {
     const { wasm, plan, samples, projectRate, settings, picture } = data
     const sampleMap = new Map(samples.map((s) => [s.id, { rate: s.rate, channels: s.channels }]))
     const module = new WebAssembly.Module(wasm)
+    if (settings.listening) {
+      const page = await renderListening({ module, plan, samples: sampleMap, projectRate, settings, signal: controller.signal }, report, exportFiles)
+      globalThis.postMessage({ type: 'done', page })
+      return
+    }
     const { files, ...result } = await exportFiles({
       module,
       plan,

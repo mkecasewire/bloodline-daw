@@ -1,0 +1,266 @@
+/// Note repeat: keys held by hand that strike again on each line of a grid. While the song plays, the lines are those of
+/// the song; otherwise they count from the first key, at the song's tempo.
+namespace engine
+
+/// Numbers for each hit: the frame in the block, the key and how hard, 0 for one that ends.
+priv const HIT_WORDS: u64 = 3
+/// A hit sounds for this part of the way to the next.
+priv const HIT_LENGTH: f64 = 0.5
+priv const SOFTEST_HIT: f64 = 1.0 / 127.0
+/// Most changes of notes that can wait for their frame.
+priv const MAX_DUE: u64 = 1024
+
+@derive(Copy)
+priv struct RepeatKey {
+    down: bool = false
+    velocity: f64 = 0.0
+    /// The pad has told a pressure since it was struck.
+    pressed: bool = false
+    /// Frames until the hit that sounds ends, 0 for none.
+    left: u64 = 0
+}
+
+struct Repeat {
+    /// Beats from one line to the next, 0 while it is off.
+    step: f64 = 0.0
+    keys: [RepeatKey; 128] = [RepeatKey {}; 128]
+    down: u64 = 0
+    /// The song ran in the block before.
+    ran: bool = false
+    /// With the song at rest: the beats since the first key at `clock` 0, the frames since then, and their tempo.
+    beat: f64 = 0.0
+    clock: u64 = 0
+    bpm: f64 = 0.0
+}
+
+/// A note played by hand that begins or ends inside the next block.
+@derive(Copy)
+struct Due { frame: u64, track: u32, key: u32, velocity: f64, on: bool }
+
+priv fn round_frame(x: f64) -> u64 { (std.f64.max(0.0, x) + 0.5).to_u64() }
+
+/// Sets the beats between two hits, 1/32 to 4, also while keys are held; 0 switches off and forgets the keys, so end what
+/// sounds with `repeat_key` before. False, changing nothing, for other values.
+pub fn Engine.set_repeat(mut e: Engine, step: f64) -> bool {
+    if step != 0.0 && !in_range(step, 1.0 / 32.0, 4.0) { return false }
+    if step == 0.0 { e.repeat = Repeat {} } else { e.repeat.step = step }
+    true
+}
+
+/// Holds a key, which strikes on every line from now on, or lets go of it. True if a hit of it sounds that has to end now.
+pub fn Engine.repeat_key(mut e: Engine, key: u32, velocity: f64, on: bool) -> bool {
+    if key > 127 || e.repeat.step == 0.0 { return false }
+    let k = key.to_u64()
+    if !on {
+        if e.repeat.keys[k].down { e.repeat.down -= 1 }
+        let sounds = e.repeat.keys[k].left > 0
+        e.repeat.keys[k] = RepeatKey {}
+        return sounds
+    }
+    if !(velocity > 0.0 && velocity <= 1.0) { return false }
+    if e.repeat.down == 0 {
+        // The first key of a song at rest is heard at once.
+        e.repeat.beat = 0.0
+        e.repeat.clock = 0
+    }
+    if !e.repeat.keys[k].down { e.repeat.down += 1 }
+    e.repeat.keys[k].down = true
+    e.repeat.keys[k].velocity = velocity
+    e.repeat.keys[k].pressed = false
+    false
+}
+
+/// How hard a held pad is pressed, from 0 to 1, which its next hits follow. A pad that has told only 0 keeps its first strike.
+pub fn Engine.press_repeat(mut e: Engine, key: u32, pressure: f64) -> bool {
+    if key > 127 || !in_range(pressure, 0.0, 1.0) || !e.repeat.keys[key.to_u64()].down { return false }
+    let k = key.to_u64()
+    if pressure == 0.0 && !e.repeat.keys[k].pressed { return true }
+    e.repeat.keys[k].pressed = true
+    e.repeat.keys[k].velocity = std.f64.max(SOFTEST_HIT, pressure)
+    true
+}
+
+/// Writes what the held keys do in the next `frames`, in order of time, as rows of the frame, the key and how hard, 0 for
+/// an end. Returns the number of rows. Call it once before each `render` of as many frames. 0, changing nothing, for a bad
+/// length or an `out` below `HAND_WORDS`. Allocates nothing.
+pub fn Engine.take_hits(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
+    let n = frames.to_u64()
+    if n == 0 || n > MAX_BLOCK || out.len < HAND_WORDS || e.repeat.step == 0.0 { return 0 }
+    let most = out.len / HIT_WORDS
+    let count: u64 = 0
+    let runs = e.is_playing()
+    if e.repeat.ran && !runs {
+        // Stop ends them, until they are pressed again.
+        for k in 0..128u64 {
+            if e.repeat.keys[k].left > 0 { count = put_hit(mut out, count, 0, k, 0.0) }
+            e.repeat.keys[k] = RepeatKey {}
+        }
+        e.repeat.down = 0
+    }
+    e.repeat.ran = runs
+    if !runs { e.keep_time() }
+    let (line, bpm) = e.next_line(0, n)
+    while true {
+        let end = n
+        for x in e.repeat.keys { if x.left > 0 { end = std.num.min(end, x.left - 1) } }
+        let now = std.num.min(end, line)
+        if now >= n { break }
+        for k in 0..128u64 {
+            if e.repeat.keys[k].left != now + 1 { continue }
+            count = put_hit(mut out, count, now, k, 0.0)
+            e.repeat.keys[k].left = 0
+        }
+        if line != now { continue }
+        let long = std.num.max(1, round_frame(e.repeat.step * HIT_LENGTH * 60.0 * e.rate / bpm))
+        for k in 0..128u64 {
+            let x = e.repeat.keys[k]
+            // Room for the end of everything that sounds stays free.
+            if !x.down || count + 2 + 128 > most { continue }
+            if x.left > 0 { count = put_hit(mut out, count, now, k, 0.0) }
+            count = put_hit(mut out, count, now, k, x.velocity)
+            e.repeat.keys[k].left = now + long + 1
+        }
+        let next = e.next_line(now + 1, n)
+        line = next.0
+        bpm = next.1
+    }
+    for x in mut e.repeat.keys { if x.left > 0 { x.left -= n } }
+    if !runs { e.repeat.clock += n }
+    count.to_u32()
+}
+
+priv fn put_hit(mut out: [f64], count: u64, frame: u64, key: u64, velocity: f64) -> u64 {
+    out[count * HIT_WORDS] = frame.to_f64()
+    out[count * HIT_WORDS + 1] = key.to_f64()
+    out[count * HIT_WORDS + 2] = velocity
+    count + 1
+}
+
+// The clock of a song at rest goes on from the same beat when the tempo changes.
+priv fn Engine.keep_time(mut e: Engine) {
+    let (_, bpm) = beat_at(e.current.plan.paces, e.pos.to_f64(), e.rate)
+    if bpm == e.repeat.bpm { return }
+    if e.repeat.bpm > 0.0 { e.repeat.beat += e.repeat.clock.to_f64() * e.repeat.bpm / (60.0 * e.rate) }
+    e.repeat.clock = 0
+    e.repeat.bpm = bpm
+}
+
+// The first line from frame `at` of the next block on, or `n` if there is none in it, and the tempo there. Follows the
+// block through a count-in, a jump and the end of the loop, as `render` does.
+priv fn Engine.next_line(e: Engine, at: u64, n: u64) -> (u64, f64) {
+    if e.repeat.down == 0 { return (n, 120.0) }
+    if !e.is_playing() {
+        let r = e.repeat
+        let per_beat = 60.0 * e.rate / r.bpm
+        let line = first_line(r.beat + (r.clock + at).to_f64() / per_beat, r.step)
+        while true {
+            let frame = (line * r.step - r.beat) * per_beat + 0.5
+            if frame >= (r.clock + at).to_f64() { return (std.num.min(n, frame.to_u64() - r.clock), r.bpm) }
+            line += 1.0
+        }
+    }
+    let from: u64 = 0
+    let pos = e.pos
+    if e.jump is .Some(j) {
+        from = e.jump_left
+        pos = j.frame
+    } else if e.count_left > 0 {
+        from = e.count_left
+        let (beat, _) = beat_at(e.current.plan.paces, pos.to_f64(), e.rate)
+        let bpm = 60.0 * e.rate / e.count_period
+        if at < from {
+            let line = first_line(beat - (from - at).to_f64() / e.count_period, e.repeat.step)
+            while line * e.repeat.step < beat {
+                let before = round_frame((beat - line * e.repeat.step) * e.count_period)
+                if before > 0 && before + at <= from { return (std.num.min(n, from - before), bpm) }
+                line += 1.0
+            }
+        }
+    }
+    let plan: view Plan = e.current.plan
+    while from < n {
+        let loops = pos < plan.loop_end && e.grid.launcher.tempo() == 0.0
+        let long = if loops { std.num.min(plan.loop_end - pos, n - from) } else { n - from }
+        if at < from + long {
+            let start = pos + std.u64.saturating_sub(at, from)
+            let (beat, bpm) = beat_at(plan.paces, start.to_f64(), e.rate)
+            let line = std.f64.max(0.0, first_line(beat, e.repeat.step))
+            // Where a clip has a note on that beat.
+            let frame = song_beat_frame(plan.paces, line * e.repeat.step, e.rate)
+            while frame < start {
+                line += 1.0
+                frame = song_beat_frame(plan.paces, line * e.repeat.step, e.rate)
+            }
+            if frame < pos + long { return (from + frame - pos, bpm) }
+        }
+        from += long
+        pos = plan.loop_start
+    }
+    (n, 120.0)
+}
+
+// A line just before a beat, behind any rounding.
+priv fn first_line(beat: f64, step: f64) -> f64 { std.f64.floor(beat / step) - 1.0 }
+
+/// `Engine.play_live` from frame `frame` of the next `render` on. Give them in order of time. False, changing nothing, for
+/// bad values and if too many wait.
+pub fn Engine.play_live_at(mut e: Engine, frame: u32, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    let at = frame.to_u64()
+    if at >= MAX_BLOCK || key > 127 || (on && !(velocity > 0.0 && velocity <= 1.0)) || e.due.len() >= MAX_DUE { return false }
+    if !e.due.is_empty() && e.due[e.due.len() - 1].frame > at { return false }
+    e.due.push(Due { frame: at, track, key, velocity, on })
+    true
+}
+
+/// Plays what is due at a frame of this block, and returns the frame of the next, at most `n`.
+fn Engine.play_due(mut e: Engine, at: u64, n: u64) -> u64 {
+    while e.due_next < e.due.len() {
+        let x = e.due[e.due_next]
+        if x.frame > at { return std.num.min(n, x.frame) }
+        e.due_next += 1
+        let _ = e.play_live(x.track, x.key, x.velocity, x.on)
+    }
+    e.due.clear()
+    e.due_next = 0
+    n
+}
+
+/// `Engine.set_repeat` for a handle.
+@export("bl_repeat")
+pub fn bl_repeat(handle: u64, step: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_repeat(step)
+}
+
+/// `Engine.repeat_key` for a handle.
+@export("bl_repeat_key")
+pub fn bl_repeat_key(handle: u64, key: u32, velocity: f64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.repeat_key(key, velocity, on)
+}
+
+/// `Engine.press_repeat` for a handle.
+@export("bl_repeat_press")
+pub fn bl_repeat_press(handle: u64, key: u32, pressure: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.press_repeat(key, pressure)
+}
+
+/// `Engine.take_hits` for a handle.
+@export("bl_repeat_hits")
+pub fn bl_repeat_hits(handle: u64, frames: u32, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.take_hits(frames, mut out)
+}
+
+/// `Engine.play_live_at` for a handle.
+@export("bl_live_at")
+pub fn bl_live_at(handle: u64, frame: u32, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.play_live_at(frame, track, key, velocity, on)
+}

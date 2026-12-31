@@ -44,11 +44,19 @@ test('each repair takes away its fault and keeps the sound, its length and its t
   const [silent] = run('pauses', { ...at, channels: [breath] }, { amount: 0.5 }).channels
   assert.equal(level(silent, 1.6, 1.9), 0)
   assert.deepEqual(silent.slice(1.1 * RATE, 1.4 * RATE), breath.slice(2.1 * RATE, 2.4 * RATE))
+
+  const clipped = make(2, (i) => Math.max(-1, Math.min(1, wave(440, 2)(i))))
+  const rebuilt = run('clipped', { offset: 0, dur: 2, channels: [clipped] })
+  assert.ok(rebuilt.info && rebuilt.info.repaired > 0)
+  assert.ok(rebuilt.info.gainDb < 0)
+  assert.match(rebuilt.message, /Repaired \d+ clipped peaks?/)
+  assert.match(rebuilt.message, /level lowered by/)
+  assert.ok(rebuilt.channels[0].every((v) => Number.isFinite(v) && Math.abs(v) <= 1))
 })
 
 test('a clip without the fault is refused with a reason, and so are bad settings', () => {
   const clip = { channels: [make(2, wave(440, 0.3))], offset: 0, dur: 2 }
-  for (const [kind, reason] of [['noise', /noise/], ['hum', /hum/], ['clicks', /clicks/], ['pauses', /quiet/]]) {
+  for (const [kind, reason] of [['noise', /noise/], ['hum', /hum/], ['clicks', /clicks/], ['pauses', /quiet/], ['clipped', /clipped/]]) {
     assert.throws(() => run(kind, clip), reason)
   }
   assert.throws(() => run('nothing', clip))
@@ -86,4 +94,51 @@ test('ten minutes in stereo fit in memory and report progress', () => {
   assert.equal(result.channels[1].length, 600 * RATE)
   assert.ok(own.memory.buffer.byteLength < 500 * 2 ** 20)
   assert.ok(seen.length > 100 && seen.every((p, i) => !i || p >= seen[i - 1]) && seen.at(-1) === 1)
+})
+
+// A voiced burst with a short breath, sent through four damped reflection paths.
+function roomSpeech() {
+  const dry = make(1, i => {
+    const t = (i % (RATE / 2)) / RATE
+    const envelope = Math.max(0, Math.min(1, t * 100, (0.21 - t) * 45))
+    return envelope * (wave(175, 0.3)(i) + wave(700, 0.1)(i) + (t < 0.05 ? 0.08 : 0.01) * hiss())
+  })
+  const wet = dry.slice()
+  for (const [delay, decay] of [[1231, 0.78], [1523, 0.71], [1937, 0.65], [2539, 0.54]]) {
+    const trail = new Float32Array(RATE)
+    for (let i = delay; i < RATE; i++) {
+      trail[i] = 0.16 * dry[i - delay] + decay * trail[i - delay]
+      wet[i] += trail[i]
+    }
+  }
+  return { dry, wet }
+}
+
+test('less room brings a voice closer to the dry recording without losing a decibel on dry speech', t => {
+  const { dry, wet } = roomSpeech()
+  const take = channels => run('room', { channels, offset: 0, dur: 1 }).channels
+  const [plain] = take([dry])
+  const [left, right] = take([wet, wet.map(x => x * -0.5)])
+  const db = (a, b) => 20 * Math.log10(a / b)
+  const error = sound => level(sound.map((x, i) => x - dry[i]), 0, 1)
+  const gain = db(error(wet), error(left))
+  const loss = db(level(dry, 0, 1), level(plain, 0, 1))
+  t.diagnostic(`Error reduced by ${gain.toFixed(3)} dB, tail level reduced by ${db(level(wet, 0.3, 0.48), level(left, 0.3, 0.48)).toFixed(3)} dB, dry loss ${loss.toFixed(3)} dB`)
+  assert.ok(gain > 0)
+  assert.ok(Math.abs(loss) < 1)
+  assert.ok(right.every((x, i) => Math.abs(x + left[i] * 0.5) < 1e-6))
+})
+
+test('less room processes ten stereo minutes', t => {
+  const { wet } = roomSpeech()
+  const side = new Float32Array(600 * RATE)
+  for (let i = 0; i < 600; i++) side.set(wet, i * RATE)
+  const channels = [side, side.slice()]
+  const start = performance.now()
+  const result = cleanClip(instantiate(module), {
+    channels, rate: RATE, offset: 0, dur: 600, settings: { kind: 'room', amount: 0.7, from: 0, to: 0 },
+  })
+  t.diagnostic(`Ten minutes at 48 kHz in ${((performance.now() - start) / 1000).toFixed(2)} seconds`)
+  assert.equal(result.channels[1].length, RATE * 600)
+  assert.ok(Number.isFinite(level(result.channels[1], 599, 600)))
 })

@@ -157,14 +157,16 @@ std::vector<std::string> plugin_paths () {
 }
 
 uint64_t changed_at (const std::string& plugin) {
-	uint64_t newest = 0;
+	uint64_t stamp = 0;
 	// A plugin may be a folder with the real file inside.
 	for (auto& file : {plugin, plugin + "\\Contents\\x86_64-win\\" + last_name (plugin)}) {
 		WIN32_FILE_ATTRIBUTE_DATA about;
-		if (GetFileAttributesExW (widen (file).c_str (), GetFileExInfoStandard, &about))
-			newest = std::max (newest, static_cast<uint64_t> (about.ftLastWriteTime.dwHighDateTime) << 32 | about.ftLastWriteTime.dwLowDateTime);
+		if (!GetFileAttributesExW (widen (file).c_str (), GetFileExInfoStandard, &about)) continue;
+		auto time = static_cast<uint64_t> (about.ftLastWriteTime.dwHighDateTime) << 32 | about.ftLastWriteTime.dwLowDateTime;
+		auto size = static_cast<uint64_t> (about.nFileSizeHigh) << 32 | about.nFileSizeLow;
+		stamp = (stamp * 1099511628211ull + time) * 1099511628211ull + size;
 	}
-	return newest;
+	return stamp;
 }
 
 // ---- Sockets

@@ -27,10 +27,12 @@ test "a clip gets the groove of the set, with its amounts" {
     assert near(got[0].start, 0.02) && near(got[1].start, 0.3) && near(got[2].start, 0.8)
     assert got[0].velocity == 100.0 && got[1].velocity == 70.0 && got[2].velocity == 60.0
     assert says(s, "The groove of 1 clip of notes: worked into the notes, with the amounts of the set.") && s.left_out.is_empty()
-    // First to the lines, then the groove. Its chance is left out and named.
+    // First to the lines, then the groove, then a little by chance, which is the same each time the set is read.
     let tight = grooved(notes, ("100", "100", "10", "0"), "3")
     let near_lines = tight.tracks[0].note_clips[0].notes.view_of()
-    assert near(near_lines[0].start, 0.0) && near(near_lines[1].start, 0.35) && says(tight, "without its random part")
+    let by = near_lines[1].start - 0.35
+    assert by.abs() <= 0.1 * 0.25 * 0.25 + 0.000001 && !near(by, 0.0) && near_lines[0].start >= 0.0
+    assert grooved(notes, ("100", "100", "10", "0"), "3").tracks[0].note_clips[0].notes == tight.tracks[0].note_clips[0].notes
     // No groove.
     let plain = grooved(notes, ("100", "100", "0", "0"), "-1")
     assert near(plain.tracks[0].note_clips[0].notes[1].start, 0.25) && !says(plain, "groove")
@@ -46,4 +48,70 @@ test "an audio clip leaves its groove behind, and says so" {
     let c = clip(("0", "4"), ("0", "4", "0"), "false", "false", "<GrooveSettings>${v("GrooveId", "3")}</GrooveSettings>${sample("D:/A/clap.wav", "441000")}")
     let s = read(std.bytes.of_str(live(audio_track(c, ""), "", pool(("0", "50", "0", "0"))))) catch { Refused { .. } => Set {} }
     assert s.tracks[0].clips.len() == 1 && says(s, "The groove of 1 audio clip.")
+}
+
+// A recording of four seconds at 120 bpm with the groove of the pool, in the arrangement or in a cell.
+priv fn paced(amounts: (str, str, str, str), all: str, points: [(str, str)], cell: bool) -> Set {
+    let more = "<GrooveSettings>${v("GrooveId", "3")}</GrooveSettings>${sample("D:/A/loop.wav", "176400")}${markers(points)}"
+    let one = clip(("0", "8"), ("0", "8", "0"), "true", "true", more)
+    let track = if cell { audio_track("", "").replace("<MainSequencer>", "<MainSequencer><ClipSlotList>${slot("true", one)}</ClipSlotList>") } else { audio_track(one, "") }
+    let xml = live(track, "", pool(amounts)).replace("<TimeSignature>", "<GlobalGrooveAmount>${v("Manual", all)}</GlobalGrooveAmount><TimeSignature>")
+    read(std.bytes.of_str(xml)) catch { Refused { .. } => Set {} }
+}
+
+// The beat at which a clip plays a second of its recording.
+priv fn hit_at(s: Set, second: f64, cell: bool) -> f64 {
+    let c = if !cell { s.tracks[0].clips[0].clone() } else if s.tracks[0].slots[0].held is .Audio { clip, .. } { clip.clone() } else { return -1.0 }
+    let map = s.sources[c.source].map
+    let at = second
+    for i in 1..map.len() / 2 {
+        if second <= map[2 * i] + 0.000001 {
+            at = map[2 * i - 1] + (second - map[2 * i - 2]) * (map[2 * i + 1] - map[2 * i - 1]) / (map[2 * i] - map[2 * i - 2])
+            break
+        }
+    }
+    c.start + (at - c.offset) * 2.0
+}
+
+test "a warped recording gets the groove, with the amounts of the clip and the set" {
+    let even = [("0", "0"), ("4", "8")]
+    for cell in [false, true] {
+        // The hit at beat 0.25 and that at 1.75 come 0.1 later at 100%, those at the beats stay.
+        for (timing, all, late) in [("0", "100", 0.0f64), ("50", "100", 0.05), ("100", "50", 0.05), ("50", "130", 0.065), ("100", "130", 0.0875)] {
+            let s = paced(("0", timing.clone(), "0", "0"), all, even, cell)
+            // At 100%, no line of a recording goes further than a third of its base.
+            let far = std.f64.min(late, 0.0875)
+            assert near(hit_at(s, 0.0, cell), 0.0) && near(hit_at(s, 0.5, cell), 1.0)
+            assert near(hit_at(s, 0.125, cell), 0.25 + far) && near(hit_at(s, 0.875, cell), 1.75 + far)
+            assert s.left_out.is_empty() && says(s, "The groove of 1 audio clip: worked into the recording.")
+        }
+    }
+    // Without any shift, the recording is not stretched.
+    assert paced(("0", "0", "0", "0"), "100", even, false).sources[0].map.is_empty()
+}
+
+test "a groove moves the beats of a recording that its markers place" {
+    // Its second half is played slower: beat 4 lies at one second, and beat 8 at four.
+    let s = paced(("0", "50", "0", "0"), "100", [("0", "0"), ("1", "4"), ("4", "8")], false)
+    assert near(hit_at(s, 1.0, false), 4.0) && near(hit_at(s, 0.0625, false), 0.3) && near(hit_at(s, 1.1875, false), 4.3)
+    let map = s.sources[0].map
+    for i in 1..map.len() / 2 { assert map[2 * i] > map[2 * i - 2] && map[2 * i + 1] > map[2 * i - 1] }
+}
+
+test "chance moves the beats of a recording a little, and the same way each time" {
+    let a = paced(("0", "0", "100", "0"), "100", [("0", "0"), ("4", "8")], false)
+    let moved: u64 = 0
+    for i in 1..32 {
+        let by = hit_at(a, i.to_f64() * 0.125, false) - i.to_f64() * 0.25
+        assert by.abs() <= 0.0625 + 0.000001
+        if by.abs() > 0.001 { moved += 1 }
+    }
+    assert moved > 25 && paced(("0", "0", "100", "0"), "100", [("0", "0"), ("4", "8")], false).sources == a.sources
+}
+
+test "what a recording cannot get from its groove is said" {
+    assert says(paced(("50", "50", "0", "30"), "100", [("0", "0"), ("4", "8")], false), "worked into the recording, without its Quantize and Velocity.")
+    // Beats that are four times too fast already leave no room for a groove.
+    let s = paced(("0", "100", "0", "0"), "100", [("0", "0"), ("0.55", "4"), ("4", "8")], false)
+    assert says(s, "The groove of 1 audio clip.") && s.tracks[0].clips.len() == 1
 }

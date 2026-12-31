@@ -2,13 +2,12 @@
 import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { createUploads } from './uploads.js'
+import { breathe, chunks, mixPlan, planMaterial, planPlaces, planSamples, samplesSoon, wholePlan } from './wasm.js'
 import { encodeWav, monoFiles, renderMix } from './wav.js'
 
-// Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
-const CHUNKS_IN_FLIGHT = 8
-// Samples decoded ahead of the current upload, so parallel FLAC decode workers stay busy without buffering the whole song.
-const PREFETCH_AHEAD = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
+// Samples read and decoded at the same time, as many as there are workers for it.
+const READERS = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -16,12 +15,14 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
 // What the person reads when the computer is too slow, by what gave way.
-const SHED = {
+export const SHED = {
   voices: 'Playing with fewer voices',
   effects: 'Some effects are off to keep up. Exports are not affected.',
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
+// Play waits for the recordings of this many seconds. The others arrive much faster than the song plays.
+const SOON_S = 10
 // Two for each of `MAX_OUTLETS` in engine/outlets.blood.
 const SONG_CHANNELS = 32
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
@@ -127,6 +128,8 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
   return {
     update,
+    /** Whether a newer plan is held back for a moment. */
+    waits: () => waiting,
     /** Sends a whole plan, because the engine reads the same one differently now. */
     whole() {
       material = 0
@@ -148,10 +151,12 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended,
+ * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
- * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again.
+ * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
+ * that `loading` may have changed.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {} }) {
   let context = null
   // Another sample rate than the output's own, if `renew` got one.
   let rate
@@ -166,6 +171,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  let showLoad = false
   // What the Meters panel shows, and how the person listens.
   let views = []
   let ears = 0
@@ -177,12 +183,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let cells = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
+  let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
+  let repeating = null
+  let midi = 1
   let layering = null
   let streams = 0
   let lead = 0
   let failed = false
+  // Whether the engine was started before any gesture asked for sound.
+  let prepared = false
   let sender = null
   let changed = false
   let seq = 0
@@ -191,13 +202,22 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let playing = false
   // When the engine last said so.
   let heardAt = 0
-  // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
-  const sent = new Map()
   // The samples of the newest whole plan.
   let used = new Set()
-  let uploads = Promise.resolve()
-  const prefetchQueue = []
-  let prefetching = 0
+  // The last whole plan that needed more of them, by which those needed first are known.
+  let newest = null
+  // Where Play would start, in seconds, once somebody has asked.
+  let startsAt = null
+  const uploads = createUploads({
+    load: (id) => load(id, context.sampleRate),
+    request,
+    playhead: () => playing ? position : startsAt ?? position,
+    changed: () => onLoading(),
+    makeRoom(id) {
+      for (const other of uploads.ids()) if (other !== id && !used.has(other)) drop(other)
+    },
+    readers: READERS,
+  })
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
@@ -253,6 +273,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (opening === mine) opening = null
       throw error
     }))
+    onLoading()
+    mine.catch(() => {}).then(onLoading)
     return mine
   }
 
@@ -293,11 +315,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
+    if (repeating) port.postMessage(repeating)
     if (layering) port.postMessage(layering)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
@@ -313,10 +337,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(node, message) {
-    if (message.type === 'played') {
+    if (message.type === 'midiKey') {
+      if (message.midi === midi) onMidiKey(message.track, message.pitch, message.velocity, message.on)
+    } else if (message.type === 'played') {
       lead = message.lead - 1
       if (message.id === played?.id) endPlayed()
-    } else if (message.type === 'late') onLate(message.device, message.times)
+    } else if (message.type === 'hits') onHits(message.track, message.hits)
+    else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
@@ -365,7 +392,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     input?.disconnect()
     port = opening = engineNode = null
     playing = false
-    sent.clear()
+    uploads.clear()
     gave.clear()
     endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
@@ -386,7 +413,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (failed) return endPlayed()
     if (port) return port.postMessage(message, transfer)
     open()
-      .then(() => failed || port.postMessage(message, transfer))
+      .then(() => failed || (message.midi && message.midi !== midi) || port.postMessage(message, transfer))
       .catch((error) => {
         endPlayed()
         report(error.message)
@@ -419,96 +446,31 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
-  function pumpPrefetch() {
-    while (prefetching < PREFETCH_AHEAD && prefetchQueue.length) {
-      const entry = prefetchQueue.shift()
-      if (sent.get(entry.id) !== entry.token) continue
-      entry.started = true
-      entry.promise = load(entry.id, entry.rate)
-      entry.promise.catch(() => {})
-      prefetching++
-    }
-  }
-
   function sendPlan(plan, serial) {
-    const whole = wholePlan(plan)
-    const waitForRooms = whole && plan[11] > 0
-    const hasCells = whole ? plan[19] > 0 : false
-    const samples = whole ? planSamples(plan) : null
-    const transfer = plan && plan.buffer instanceof ArrayBuffer && plan.byteOffset === 0 && plan.byteLength === plan.buffer.byteLength
-      ? [plan.buffer]
-      : []
+    // Read before it is sent, because sending may hand its memory over.
+    const places = wholePlan(plan) && planPlaces(plan)
+    const coming = new Set(uploads.arriving())
+    if (places && [...places.keys()].some((id) => !uploads.has(id) || coming.has(id))) newest = plan.slice()
+    const hasCells = plan[19] > 0
+    const waitForRooms = !!places && plan[11] > 0
+    const transfer = plan.buffer instanceof ArrayBuffer && plan.byteLength === plan.buffer.byteLength ? [plan.buffer] : []
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms }, transfer)
-    if (!whole) return
+    if (!places) return
     if (cells !== hasCells) {
       cells = !cells
       // It may ask for another plan.
       queueMicrotask(() => onCells(cells))
     }
-    used = new Set(samples)
-    for (const id of used) {
-      if (sent.has(id)) continue
-      const token = {}
-      sent.set(id, token)
-      const entry = { id, token, rate: context.sampleRate, started: false, promise: null }
-      prefetchQueue.push(entry)
-      uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token, entry))
-        .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
-    }
+    used = new Set(places.keys())
+    const soon = uploads.want(places, (error) => report(`An audio file could not be loaded: ${error.message}`))
+    if (uploads.arriving().length) onLoading()
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
-    if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
-    pumpPrefetch()
-  }
-
-  async function upload(id, current, entry) {
-    if (!current()) {
-      if (entry?.started) {
-        prefetching--
-        pumpPrefetch()
-      }
-      return
-    }
-    let sample
-    if (entry) {
-      if (!entry.started) {
-        entry.started = true
-        entry.promise = load(id, entry.rate)
-        entry.promise.catch(() => {})
-        prefetching++
-      }
-      try {
-        sample = await entry.promise
-      } finally {
-        prefetching--
-        pumpPrefetch()
-      }
-    } else {
-      sample = await load(id, context.sampleRate)
-    }
-    if (!current()) return
-    if (!sample) throw Error('it is missing from storage, so its clips are silent')
-    const { channels } = sample
-    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    let { ok } = await begin()
-    if (!ok && current()) {
-      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
-      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
-      ok = (await begin()).ok
-    }
-    if (!ok && current()) throw Error('the project holds too much audio')
-    const flying = []
-    for (const { at, parts } of chunks(channels)) {
-      if (!current()) return
-      const copies = parts.map((data) => data.slice())
-      flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
-      if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
-    }
+    if (waitForRooms) soon.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
   function drop(id) {
-    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
+    if (uploads.drop(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
   async function load(id, rate) {
@@ -571,14 +533,39 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     },
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
-    live(track, pitch, velocity, on) {
-      sendLive({ type: 'live', track, pitch, velocity, on })
+    live(track, pitch, velocity, on, outside = false) {
+      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
+    },
+
+    /** Forget pending hardware keys, including the notes held by an arpeggiator. */
+    clearMidi(track) {
+      midi++
+      if (port && track && turning?.track === track && turning.words.length) {
+        port.postMessage({ type: 'noteEffects', track, words: new Float64Array(0) })
+        port.postMessage(turning)
+      }
     },
 
     /** Has the keys for a track go through effects on notes, as `bl_note_effects` takes them. */
     noteEffects(track, words) {
       turning = { type: 'noteEffects', track, words }
       port?.postMessage(turning)
+    },
+
+    /** Has keys repeat every `step` beats while they are held, or not any more for 0. See `bl_repeat`. */
+    repeat(step) {
+      repeating = { type: 'repeat', step }
+      port?.postMessage(repeating)
+    },
+
+    /** Holds a key that repeats, or lets go of it. `onHits` hears what it plays. */
+    repeatKey(track, pitch, velocity, on) {
+      sendLive({ type: 'repeatKey', track, pitch, velocity, on })
+    },
+
+    /** How hard a repeating key is pressed, from 0 to 1. */
+    repeatPress(pitch, pressure) {
+      port?.postMessage({ type: 'repeatPress', pitch, pressure })
     },
 
     /** Has other tracks sound with the keys for a track, as `app_layers` writes them. */
@@ -592,13 +579,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
     },
 
-    wheels(track, bend, modulation, pressure) {
-      sendLive({ type: 'wheels', track, bend, modulation, pressure })
+    /** A pedal can go down before the first key opens the stream. */
+    pedal(track, value) {
+      pedal = { type: 'pedal', track, value }
+      sendLive(pedal)
     },
 
-    /** Tells an instrument about the sustain pedal, from 0 to 1. See `bl_pedal`. */
-    pedal(track, value) {
-      sendLive({ type: 'pedal', track, value })
+    wheels(track, bend, modulation, pressure) {
+      sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
     /**
@@ -610,6 +598,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       played = { id: ++streams, track: stream.track }
       lead = Math.max(lead, this.blocks())
       sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+      if (pedal?.track === stream.track && pedal.value) sendLive({ ...pedal, streamOnly: true })
     },
 
     /** How many blocks the browser asks for at once. None of them can wait for the companion. */
@@ -690,6 +679,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     seek: (at) => command('seek', at),
 
+    /** Transfers only the selected reference to the speaker path. */
+    reference(settings) {
+      if (!settings && !port) return
+      const buffers = settings?.channels?.map((side) => side.buffer) ?? []
+      sendLive({ type: 'reference', settings }, [...new Set(buffers)])
+    },
+
     /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
     measure(action) {
       open()
@@ -701,6 +697,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     watch(device) {
       watching = device
       port?.postMessage({ type: 'watch', device })
+    },
+
+    /** Include the engine's current load in the usual meter reports. */
+    showLoad(on) {
+      showLoad = on
+      port?.postMessage({ type: 'showLoad', on })
     },
 
     /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */
@@ -718,7 +720,27 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (port) sender.update()
+      if (port) return sender.update()
+      // The engine, the plan and the samples are there before the first Play. An error is reported by the gesture that tries again.
+      if (!prepared) open().catch(() => {})
+      prepared = true
+    },
+
+    /**
+     * What a song that starts at `at` seconds still needs: the engine while it starts, and recordings on their way to it, as `{ key }`.
+     * With `whole` also a plan that is held back, in which something may only just have become ready.
+     */
+    loading(at, whole) {
+      startsAt = at
+      if (opening && !port) return [{ key: 'engine' }]
+      const list = []
+      const arriving = uploads.arriving()
+      if (arriving.length && newest) {
+        const soon = samplesSoon(newest, at, SOON_S)
+        for (const id of arriving) if (soon.has(id)) list.push({ key: `sample ${id}` })
+      }
+      if (whole && sender?.waits()) list.push({ key: 'plan' })
+      return list
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
@@ -726,18 +748,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
-      if (!port || failed || sent.has(id)) return
-      const token = {}
-      sent.set(id, token)
-      uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token && !failed))
-        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
-      if (context.state === 'running') await uploads
+      if (!port || failed || uploads.has(id)) return
+      const done = uploads.provide(id).catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await done
     },
 
     /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
     async patch(id, at, channels) {
-      if (!port || failed || !sent.has(id)) return
+      if (!port || failed || !uploads.has(id)) return
       let last
       for (const { at: into, parts } of chunks(channels)) {
         const copies = parts.map((data) => data.slice())
@@ -753,9 +771,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Forgets every sample, for a new project. */
     dropSamples() {
-      for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
-      sent.clear()
-      prefetchQueue.length = 0
+      for (const id of uploads.ids()) port.postMessage({ type: 'drop', id })
+      uploads.clear()
     },
 
     running: () => context?.state === 'running' && !failed,

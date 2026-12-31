@@ -208,6 +208,26 @@ test "positions read as bar, beat and sixteenth" {
     assert beats_to_seconds(3.0, Tempo.steady(90.0)) == 2.0 && seconds_to_beats(2.0, Tempo.steady(90.0)) == 3.0
 }
 
+test "corrected beats are saved with a recording, stay through undo, and are refused where they cannot be" {
+    let s = Session.new()
+    let id = s.begin_sample("Live", 8000.0, 1, 80000) ?? 0
+    assert s.feed_sample(id, Vec.filled<f32>(80000, 0.1f32), [])
+    let good = [BeatPart { from: 1.0, to: 4.0, usual: 4, beats: [1.5, 34.0, 2.0, 1.0] }, BeatPart { from: 5.0, to: 10.0, usual: 3, beats: [] }]
+    let plain = s.save()
+    assert !plain.contains("beats\":[{") && s.set_sample_beats(id, good) && !s.set_sample_beats(id + 1, good)
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.sample(id) is .Some(x) && x.beats == good && other.save() == s.save()
+    // Beats that do not rise or lie outside, a bar of one beat, parts that overlap or end after the recording.
+    for bad in [
+        BeatPart { from: 0.0, to: 4.0, usual: 4, beats: [2.0, 0.0, 2.0, 0.0] }, BeatPart { from: 0.0, to: 4.0, usual: 4, beats: [5.0, 0.0] }
+        BeatPart { from: 0.0, to: 4.0, usual: 4, beats: [2.0, 8.0] }, BeatPart { from: 0.0, to: 4.0, usual: 4, beats: [2.0] }
+        BeatPart { from: 0.0, to: 11.0, usual: 4, beats: [] }, BeatPart { from: 0.0, to: 4.0, usual: 9, beats: [] }, BeatPart { from: 0.0, to: std.f64.NAN, usual: 4, beats: [] }
+        BeatPart { from: 0.0, to: 4.0, usual: 4, beats: [std.f64.NAN, 0.0] }
+    ] { assert !s.set_sample_beats(id, [bad.clone()]) }
+    assert !s.set_sample_beats(id, [good[1].clone(), good[0].clone()]) && s.sample(id) is .Some(x) && x.beats == good
+}
+
 test "grid steps" {
     let cases: Vec<(Grid, u32, f64, f64)> = [
         (.Off, 4, 10.0, 0.0), (.Bar, 3, 10.0, 3.0), (.Half, 4, 10.0, 2.0), (.Quarter, 4, 10.0, 1.0),

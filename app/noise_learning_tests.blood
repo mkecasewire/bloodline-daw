@@ -1,0 +1,65 @@
+/// Teaching the noise remover, driven with real events. The test plays the host's part.
+namespace app;
+
+priv fn hiss_report(level: f64) -> Vec<f32> {
+    let out: Vec<f32> = [0.0, level.to_f32(), level.to_f32(), level.to_f32(), level.to_f32(), level.to_f32()]
+    // Each band of the noise is one dB louder than the one below it.
+    for i in 0..62u64 { out.push(if level <= SILENT { -120.0 } else { (level - 40.0 + (i % 31).to_f64()).to_f32() }) }
+    // The peaks of both sides.
+    for _ in 0..2u64 { out.push(level.to_f32()) }
+    out
+}
+
+test "a second of noise becomes one undo step that saves its levels, and the sounds to start from leave them alone" {
+    let (r, id) = metered("Noise remover")
+    let steps = r.m.song.steps().len()
+    press_on(mut r, "Learn noise", 0)
+    assert r.m.learning.device == id && !r.controls("Listening…").is_empty()
+    // Silence does not count, and neither does what comes just before it.
+    hear_reports(mut r, id, hiss_report(-30.0), 20)
+    hear_reports(mut r, id, hiss_report(-120.0), 50)
+    hear_reports(mut r, id, hiss_report(-30.0), 37)
+    assert r.m.learning.device == id && r.m.song.steps().len() == steps
+    hear_reports(mut r, id, hiss_report(-30.0), 1)
+    assert r.m.learning.device == 0 && r.m.song.steps().len() == steps + 1
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let taught = x.params.clone()
+    assert taught[catalog.CLEAN_FOLLOW.to_u64()] == 0.0
+    for b in 0..catalog.CLEAN_BANDS.to_u64() { assert taught[catalog.CLEAN_NOISE.to_u64() + b] == -69.0 + 2.0 * b.to_f64() }
+    let .Some(d) = r.m.dock else { assert false; return }
+    apply_sound(mut r.m, d, catalog.LIVE_CLEAN, 2)
+    let .Some(y) = r.m.song.device(id) else { assert false; return }
+    assert current_sound(y) == .Some(2) && y.params[catalog.CLEAN_AMOUNT.to_u64()] == 26.0
+    assert y.params[catalog.CLEAN_NOISE.to_u64()..] == taught[catalog.CLEAN_NOISE.to_u64()..] && y.params[0] == 0.0
+    let _ = r.m.song.undo()
+    let _ = r.m.song.undo()
+    assert r.m.song.device(id) is .Some(z) && z.params[0] == 1.0 && z.params[catalog.CLEAN_NOISE.to_u64()] == catalog.CLEAN_NONE
+}
+
+test "learning ends without a change when it is pressed again or another effect opens" {
+    let (r, id) = metered("Noise remover")
+    let steps = r.m.song.steps().len()
+    press_on(mut r, "Learn noise", 0)
+    hear_reports(mut r, id, hiss_report(-30.0), 20)
+    press_on(mut r, "Listening…", 0)
+    hear_reports(mut r, id, hiss_report(-30.0), 40)
+    assert r.m.song.steps().len() == steps
+    press_on(mut r, "Learn noise", 0)
+    add_named(mut r, "Limiter")
+    assert r.m.learning.device == 0
+    r.m.learn_noise()
+    assert r.m.learning.device == 0 && r.m.notice.contains("Noise remover")
+}
+
+test "the levels of the noise are shown only when it is not followed, and the quick way is not late" {
+    let (r, id) = metered("Noise remover")
+    assert !r.controls("Amount").is_empty() && r.controls("6.3 kHz").is_empty()
+    assert late_effects(r.m).len() == 1
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0)
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_QUICK, 1.0)
+    r.redraw()
+    assert !r.controls("6.3 kHz").is_empty() && late_effects(r.m).is_empty()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.control_range(session.Control { track, target: id, param: catalog.CLEAN_QUICK }).is_none()
+    assert r.m.song.control_range(session.Control { track, target: id, param: catalog.CLEAN_AMOUNT }).is_some()
+}

@@ -1,0 +1,223 @@
+/// Drives the panel of the Synth with pointer and keys, and holds its pictures and words to the settings.
+namespace app;
+
+// The Synth with nothing at rest: a pulse, two copies and LFOs that run by themselves.
+priv fn synth_panel_rig(w: f64, h: f64, tall: bool) -> Rig {
+    let r = instrument_rig(catalog.SYNTH)
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    if tall { r.m.toggle_tall_instrument() }
+    for i in 0..catalog.param_count(catalog.SYNTH) { if catalog.param(catalog.SYNTH, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    r.m.song.set_device_param(edited(r), catalog.SYNTH_WAVE_1, 1.0)
+    r.m.song.set_device_param(edited(r), catalog.SYNTH_UNISON, 2.0)
+    r.redraw()
+    r
+}
+
+// The controls with this name inside the panel.
+priv fn synth_controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> { [c for c in r.controls(name) if c.0 >= FILES_W && c.1 > r.m.dock_top() + TABS_H + TITLE_H] }
+
+
+priv fn synth_is_picked(index: u32) -> bool { index == catalog.SYNTH_LFO_SYNC || index == catalog.SYNTH_LFO_2_SYNC || index == catalog.SYNTH_PRESSURE }
+priv fn synth_is_switched(index: u32) -> bool { index == catalog.SYNTH_ONE_VOICE || index == catalog.SYNTH_STEEP }
+
+// Sets one setting with the pointer and, for a knob, the keyboard. False if it is not on this page.
+priv fn synth_reach(mut r: Rig, index: u32) -> bool {
+    let id = edited(r)
+    let .Some(p) = catalog.param(catalog.SYNTH, index) else { return false }
+    let from = turned_to(r, index)
+    if index <= catalog.SYNTH_WAVE_2 || index == catalog.SYNTH_FILTER {
+        let all = synth_controls(r, if index == catalog.SYNTH_FILTER { "Notch" } else { "Sine" })
+        if all.is_empty() { return false }
+        let (x, y, w, h) = all[if index == catalog.SYNTH_WAVE_2 { 1u64 } else { 0 }]
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert turned_to(r, index) == 3.0
+    } else {
+        let all = synth_controls(r, p.name)
+        if all.is_empty() { return false }
+        assert all.len() == 1
+        let (x, y, w, h) = all[0]
+        assert x + w <= r.m.w && y + h <= r.m.h - STATUS_H
+        if synth_is_switched(index) {
+            r.click(0, x + w / 2.0, y + h / 2.0)
+            assert turned_to(r, index) == 1.0
+        } else if synth_is_picked(index) {
+            r.click(0, x + w / 2.0, y + h / 2.0)
+            assert r.m.menu is .Choice { index: a, .. } && a == index
+            r.press_button(choice_text(catalog.SYNTH, index, 2.0))
+            assert turned_to(r, index) == 2.0 && r.m.menu is .None
+        } else {
+            r.drag(0, (x + w / 2.0, y + 8.0), (x + w / 2.0, y - 300.0))
+            assert turned_to(r, index) == p.max
+            r.drag(0, (x + w / 2.0, y + 8.0), (x + w / 2.0, y + 400.0))
+            assert turned_to(r, index) == p.min
+            r.tab_to(p.name)
+            r.key(0, END_KEY)
+            assert turned_to(r, index) == p.max
+        }
+    }
+    r.m.song.set_device_param(id, index, from)
+    r.redraw()
+    true
+}
+
+test "every setting of the Synth can be reached, in a low, a usual, a large and a tall window" {
+    for (w, h, tall, pages) in [(960.0f64, 600.0f64, false, 3u64), (1024.0, 640.0, false, 3), (1024.0, 900.0, true, 2), (1280.0, 720.0, false, 2), (1600.0, 900.0, false, 2), (1600.0, 900.0, true, 1)] {
+        let r = synth_panel_rig(w, h, tall)
+        let id = edited(r)
+        let found: Vec<u32> = []
+        assert r.m.synth_page_count() == pages
+        for page in 0..pages {
+            instrument_command(mut r.m, .Page { page })
+            for part in 0..3u32 {
+                instrument_command(mut r.m, .Layer { layer: part })
+                r.redraw()
+                for i in 0..catalog.param_count(catalog.SYNTH) { if !found.contains(i) && synth_reach(mut r, i) { found.push(i) } }
+            }
+        }
+        for i in 0..catalog.param_count(catalog.SYNTH) { assert found.contains(i) }
+        assert edited(r) == id
+    }
+}
+
+test "a drag, a key and a choice in the Synth are one undo step each" {
+    let r = synth_panel_rig(1600.0, 900.0, true)
+    let before = r.m.song.save()
+    let (x, y, w, _) = synth_controls(r, "Mix")[0]
+    r.drag(0, (x + w / 2.0, y + 30.0), (x + w / 2.0, y - 2.0))
+    assert turned_to(r, catalog.SYNTH_MIX) == 0.7
+    one_step(mut r, before)
+    r.twice((x + w / 2.0, y + 30.0))
+    assert r.m.song.save() == before
+    r.tab_to("Filter envelope")
+    r.key(0, UP_KEY)
+    assert turned_to(r, catalog.SYNTH_FILTER_AMOUNT) > 0.0
+    one_step(mut r, before)
+    for (name, index) in [("One voice", catalog.SYNTH_ONE_VOICE), ("Steep filter", catalog.SYNTH_STEEP), ("High pass", catalog.SYNTH_FILTER)] {
+        r.press_button(name)
+        assert turned_to(r, index) != 0.0
+        one_step(mut r, before)
+    }
+    r.press_button("LFO sync")
+    r.press_button("4 beats")
+    assert turned_to(r, catalog.SYNTH_LFO_SYNC) == 6.0
+    one_step(mut r, before)
+}
+
+test "the waves are those of the engine" {
+    // What `add_wave` in `synth/analog.blood` gives at these places, away from the corners that it rounds.
+    for (wave, phase, value) in [
+        (0.0f64, 0.25f64, -0.5f64), (0.0, 0.75, 0.5), (0.0, 3.25, -0.5)
+        (1.0, 0.1, 1.5), (1.0, 0.5, -0.5)
+        (2.0, 0.0, -1.0), (2.0, 0.25, 0.0), (2.0, 0.5, 1.0), (2.0, 0.75, 0.0)
+        (3.0, 0.25, 1.0), (3.0, 0.75, -1.0)
+    ] { assert std.f64.abs(synth_wave(wave, phase, 0.25) - value) < 1e-9 }
+    // None has a constant offset, whatever the pulse width.
+    for (wave, width) in [(0.0f64, 0.5f64), (1.0, 0.05), (1.0, 0.3), (1.0, 0.95), (2.0, 0.5), (3.0, 0.5)] {
+        let sum = 0.0
+        for i in 0..2000 { sum += synth_wave(wave, (i.to_f64() + 0.5) / 2000.0, width) }
+        assert std.f64.abs(sum / 2000.0) < 0.002
+    }
+}
+
+// The picture at a number of cycles from its left edge.
+priv fn synth_mix_at(p: [f64], cycles: f64) -> f64 { synth_mix(p)[(cycles / SYNTH_CYCLES * SYNTH_WAVE_STEPS.to_f64()).to_u64()] }
+
+test "the picture of the oscillators follows wave, mix, pulse width, detune and sub" {
+    let p = [x.default for x in catalog.params(catalog.SYNTH)]
+    p[catalog.SYNTH_MIX.to_u64()] = 0.0
+    assert std.f64.abs(synth_mix_at(p, 0.25) + 0.5) < 1e-9 && std.f64.abs(synth_mix_at(p, 3.75) - 0.5) < 1e-9
+    // The second alone, an octave up.
+    p[catalog.SYNTH_MIX.to_u64()] = 1.0
+    p[catalog.SYNTH_WAVE_2.to_u64()] = 3.0
+    p[catalog.SYNTH_DETUNE.to_u64()] = 1200.0
+    let sine = std.f64.sin(0.4 * std.f64.PI)
+    assert std.f64.abs(synth_mix_at(p, 0.1) - sine) < 1e-9 && std.f64.abs(synth_mix_at(p, 0.4) + sine) < 1e-9
+    // Half of each.
+    p[catalog.SYNTH_MIX.to_u64()] = 0.5
+    assert std.f64.abs(synth_mix_at(p, 0.1) - (0.5 * sine - 0.4)) < 1e-9
+    // The sub is an octave below: up in the first cycle, down in the second.
+    p[catalog.SYNTH_WAVE_1.to_u64()] = 3.0
+    p[catalog.SYNTH_MIX.to_u64()] = 0.0
+    p[catalog.SYNTH_SUB.to_u64()] = 0.5
+    assert synth_mix_at(p, 0.5) > 0.3 && synth_mix_at(p, 1.5) < -0.3
+    let wide = synth_mix(p)
+    p[catalog.SYNTH_WAVE_1.to_u64()] = 1.0
+    p[catalog.SYNTH_WIDTH.to_u64()] = 0.05
+    p[catalog.SYNTH_SUB.to_u64()] = 1.0
+    let narrow = synth_mix(p)
+    assert narrow != wide && narrow.all({ y => std.f64.abs(y) <= 1.0 })
+}
+
+// Turns settings of an LFO, and gives what its line says.
+priv fn synth_said(mut r: Rig, all: [(u32, f64)], k: u64) -> str {
+    for (index, value) in all { r.m.song.set_device_param(edited(r), index, value) }
+    r.redraw()
+    let .Some(d) = r.m.song.device(edited(r)) else { return "" }
+    let a = r.m.synth_mover(r.m.heard(d.to_owned()), k)
+    if a.what.is_empty() { return "Moves nothing" }
+    let out = "${a.what}, ${a.how}"
+    assert a.line.len() > 1
+    out
+}
+
+test "the LFOs and the pitch envelope say what they move and how fast" {
+    let r = synth_panel_rig(1600.0, 900.0, true)
+    for name in ["Show LFO 1", "Show LFO 2", "Show pitch envelope"] { assert r.has_control_value(name, "Moves nothing") }
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_FILTER, 1.0)], 0) == "Filter, 5 times a second"
+    assert r.has_control_value("Show LFO 1", "Filter, 5 times a second") && r.has_control_value("Show LFO 2", "Moves nothing")
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 6.0)], 0) == "Filter, once per bar"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 7.0)], 0) == "Filter, every 2 bars"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 5.0)], 0) == "Filter, every 2 beats"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_SYNC, 1.0), (catalog.SYNTH_LFO_WIDTH, 0.5)], 0) == "Filter and pulse width, 8 times a beat"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_PITCH, 20.0)], 0) == "Pitch and 2 more, 8 times a beat"
+    // Without a pulse nothing is heard of its width.
+    assert synth_said(mut r, [(catalog.SYNTH_WAVE_1, 0.0), (catalog.SYNTH_LFO_PITCH, 0.0)], 0) == "Filter, 8 times a beat"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_2_PAN, 0.5), (catalog.SYNTH_LFO_2_RATE, 0.25)], 1) == "Pan, every 4 s"
+    assert synth_said(mut r, [(catalog.SYNTH_LFO_2_RATE, 1.0)], 1) == "Pan, once a second"
+    assert synth_said(mut r, [(catalog.SYNTH_PITCH_AMOUNT, 24.0), (catalog.SYNTH_PITCH_DECAY, 0.05)], 2) == "+24 semitones, gone in 0.05 s"
+    assert synth_said(mut r, [(catalog.SYNTH_PITCH_AMOUNT, -7.0), (catalog.SYNTH_PITCH_SUSTAIN, 0.5)], 2) == "\u{2212}7 semitones, settles in 0.05 s"
+    assert synth_said(mut r, [(catalog.SYNTH_PITCH_ATTACK, 0.3)], 2) == "\u{2212}7 semitones, there in 0.3 s"
+}
+
+test "what is at rest is off: the copies' settings, the pulse width and the rate of a synced LFO" {
+    let r = synth_panel_rig(1600.0, 900.0, true)
+    for (names, index, value) in [
+        (["Unison detune", "Unison width"], catalog.SYNTH_UNISON, 1.0f64)
+        (["Pulse width", "LFO to pulse width"], catalog.SYNTH_WAVE_1, 2.0)
+        (["LFO rate", "LFO rate"], catalog.SYNTH_LFO_SYNC, 4.0)
+    ] {
+        for name in names { assert synth_controls(r, name).len() == 1 }
+        r.m.song.set_device_param(edited(r), index, value)
+        r.redraw()
+        for name in names { assert synth_controls(r, name).is_empty() }
+    }
+}
+
+test "automation, a macro and the right-click menu work on the Synth" {
+    let r = synth_panel_rig(1600.0, 900.0, true)
+    let id = edited(r)
+    let sub = r.m.setting_control(id, catalog.SYNTH_SUB)
+    assert r.m.song.set_lane_points(sub, [session.Point { beat: 0.0, value: 0.25 }])
+    r.redraw()
+    assert r.has_control_value("Sub", "\u{1}slider\u{1}25\u{1}0.25")
+    let before = r.m.song.save()
+    let (x, y, w, _) = synth_controls(r, "Sub")[0]
+    r.drag(0, (x + w / 2.0, y + 30.0), (x + w / 2.0, y))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    // A knob, a choice, a switch and a list.
+    for (name, index) in [("Cutoff", catalog.SYNTH_CUTOFF), ("Notch", catalog.SYNTH_FILTER), ("One voice", catalog.SYNTH_ONE_VOICE), ("LFO sync", catalog.SYNTH_LFO_SYNC)] {
+        let (x, y, w, h) = synth_controls(r, name)[0]
+        r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+        assert r.m.menu is .Control { of, .. } && of == r.m.setting_control(id, index)
+        r.key(0, 27.0)
+    }
+    let mix = r.m.setting_control(id, catalog.SYNTH_MIX)
+    assert r.m.song.move_by(mix, .None, .None).is_some()
+    r.redraw()
+    let moved = r.m.song.save()
+    let (mx, my, mw, _) = synth_controls(r, "Mix")[0]
+    r.drag(0, (mx + mw / 2.0, my + 30.0), (mx + mw / 2.0, my))
+    assert r.m.song.save() == moved && r.m.notice.contains("is moved by the macro")
+}

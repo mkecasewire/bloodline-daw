@@ -1,0 +1,66 @@
+/// Check the microphone before a take and offer help after a poor one.
+namespace app
+
+/// The check and the changes it can make to the armed track.
+@derive(Copy)
+pub enum MicAction { Check, Choose, Retry, Left, Right, Cut }
+
+// Prefer the selected track, then the first armed microphone. Never change a track recording the song.
+priv fn mic_track(m: Model) -> Option<u64> {
+    if m.track is .Some(id) && m.armed_at(id) is .Some(i) && m.rec.armed[i].pick.song.is_none() { return .Some(i) }
+    m.rec.armed.view_of().find_index({ a => a.pick.song.is_none() })
+}
+
+/// Request 271 names the track, or 0 when the panel needs to explain how to arm one.
+fn Model.mic_action(mut m: Model, action: MicAction) {
+    if m.taking() || m.cell_taking() { m.notice = stop_first("check the microphone"); return }
+    let .Some(i) = mic_track(m) else {
+        if action is .Check { m.ask(271, 0.0) } else { m.notice = "Press R on an audio track to choose an input first." }
+        return
+    }
+    let id = m.rec.armed[i].track
+    let pick = m.rec.armed[i].pick
+    match action {
+        .Check => {
+            if m.clock.playing { m.notice = "Stop playback before checking the microphone."; return }
+            m.ask(271, id.to_f64())
+        }
+        .Choose => { m.show_recorder(); m.menu = .Inputs }
+        .Retry => { m.show_recorder(); m.open_input() }
+        .Left | .Right => {
+            if !pick.pair { m.notice = "This track already records in mono."; return }
+            let first = if action is .Right { pick.last() } else { pick.first }
+            m.pick_input(id, Pick { first })
+            m.notice = "Input $first will be recorded in mono."
+        }
+        .Cut => {
+            m.song.begin()
+            let .Some(eq) = m.song.add_effect(id, catalog.EQUALISER, 0) else {
+                m.song.cancel()
+                m.notice = "There is no room for an equaliser on this track."
+                return
+            }
+            m.song.set_device_param(eq, catalog.BAND_SHAPE.to_u32(), catalog.LOW_CUT.to_f64())
+            m.song.set_device_param(eq, catalog.BAND_FREQ.to_u32(), 80.0)
+            m.song.commit()
+            m.notice = "The track now cuts below 80 Hz. The recording itself stays unchanged."
+        }
+    }
+}
+
+/// Use the stored waveform of the take, leaving out the count-in. Peaks are rounded out to 1/127.
+fn Model.offer_mic_check(mut m: Model, samples: [u32], offset: f64) {
+    for i in 0..std.num.min(samples.len(), m.rec.armed.len()) {
+        if m.rec.armed[i].pick.song.is_some() { continue }
+        let .Some(s) = m.song.sample(samples[i]) else { continue }
+        let range = [session.Peak { min: 0.0, max: 0.0 }]
+        if !m.song.peaks(samples[i], offset, s.seconds(), mut range) { continue }
+        let peak = std.f32.max(-range[0].min, range[0].max)
+        if peak < 1.0 && peak > 1.0 / 127.0 { continue }
+        let track = m.rec.armed[i].track
+        m.track = .Some(track)
+        let problem = if peak >= 1.0 { "may have clipped" } else { "is almost silent" }
+        m.notice = "The take on ${track_name(m, track)} $problem. Try Check microphone in the Recording panel or Ctrl+K."
+        return
+    }
+}

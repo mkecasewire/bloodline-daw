@@ -1,5 +1,6 @@
 // Playing the instrument of a track by hand. See "Playing by hand" in docs/architecture.md.
 import { inCommon } from './mpe.js'
+import { createChordPads } from './chord-pads.js'
 import { createNoteInput, toAudioTime } from './note-input.js'
 
 const SHORTEST_MS = 150
@@ -10,15 +11,18 @@ const SHORTEST_MS = 150
  * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
  * modulation and the pressure of the held keys (0 to 1) for the whole track. `pedal(track, value)` tells an instrument about the sustain
  * pedal (0 to 1), which holds the notes here. `onNote({ type, pitch, velocity, time, track, source })` hears
- * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
+ * every key, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`, and `onHeard` hears the same of
+ * every note that this plays. While keys repeat they go to `repeat.key` in place of `play`, with the same words, and whoever plays them
+ * tells what is heard. `repeat.step(beats)` and `repeat.press(pitch, pressure)` say how fast and how hard. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
+ * `chord` and `song` are for the chord pads, see `createChordPads`.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, express = () => {}, pedal = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}, express = () => {}, hardwarePedal = () => {}, onNote, onHeard = () => {}, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken, chord = () => 0, song = () => ({ playing: false, beat: 0, bpm: 120 }) }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -27,6 +31,9 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
   const fingers = new Map()
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
+  // How hard each was struck, and the beats between two hits while keys repeat, otherwise 0.
+  const struck = new Map()
+  let step = 0
   // The last keyboard to move each wheel owns it until another takes over.
   const bend = { value: 0 }
   const modulation = { value: 0 }
@@ -58,22 +65,48 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
   function touch({ pitch, finger, time, channel, deviceId }) {
     // The last finger on a pitch leads.
     if (!track || [...(held.get(pitch) ?? [])].at(-1) !== `${deviceId}:${channel}`) return
+    // Of a key that repeats, only the pressure counts.
+    if (step) return repeat.press(pitch, finger.pressure)
     fingers.set(pitch, finger)
     if (!separate) return gather(time)
     express(track, pitch, finger.bend, finger.brightness, finger.pressure)
     onFinger({ pitch, ...finger, time })
   }
 
-  function control({ type, value, time, deviceId }) {
-    if (type === 'sustain' && track) pedal(track, value)
+  // All keyboards share the instrument's pedal. Lifting one leaves the others down.
+  const pedals = new Map()
+  // The same for hardware synths, which only hear of a pedal that goes down or up.
+  const pressed = new Set()
+  function control({ type, value, time, deviceId, channel, down }) {
+    if (type === 'sustain') {
+      if (!track) return
+      const key = `${deviceId}:${channel}`
+      if (value) pedals.set(key, value)
+      else pedals.delete(key)
+      pedal(track, Math.max(0, ...pedals.values()))
+      const was = pressed.size > 0
+      if (down) pressed.add(key)
+      else pressed.delete(key)
+      if (was !== (pressed.size > 0)) hardwarePedal(track, !was)
+      return
+    }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
-    if (!track || !wheel) return
+    // The pads play their pressure as loudness then.
+    if (!track || !wheel || (step && type === 'pressure')) return
     wheel.device = deviceId
     wheel.value = value
     move(time)
   }
 
   function release(deviceId) {
+    // A half pedal below the sustain threshold gets no pedal-up event from note-input.
+    let lifted = false
+    for (const key of pedals.keys()) {
+      if (key.slice(0, key.lastIndexOf(':')) !== deviceId) continue
+      pedals.delete(key)
+      lifted = true
+    }
+    if (lifted) pedal(track, Math.max(0, ...pedals.values()))
     if (![bend, modulation, pressure].some((wheel) => wheel.device === deviceId)) return
     for (const wheel of [bend, modulation, pressure]) {
       if (wheel.device === deviceId) {
@@ -96,6 +129,13 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
       held.delete(pitch)
       fingers.delete(pitch)
     }
+    const note = { type, pitch, velocity, time, track, source }
+    if (type === 'on') struck.set(pitch, velocity)
+    if (step) {
+      repeat.key(track, pitch, velocity, type === 'on')
+      if (type === 'on' && finger?.pressure) repeat.press(pitch, finger.pressure)
+      return onNote(note)
+    }
     if (type === 'on') {
       if (finger) fingers.set(pitch, finger)
       // Other keyboards have their notes on the key.
@@ -106,9 +146,19 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
     }
     gather(time)
     play(track, pitch, velocity, type === 'on')
-    onNote({ type, pitch, velocity, time, track, source })
+    onHeard(note)
+    onNote(note)
     if (type === 'on' && separate && finger) onFinger({ pitch, ...finger, time })
   }
+
+  function press({ pitch, value, channel, deviceId }) {
+    if (!step) return
+    for (const [key, holders] of held) {
+      if ((pitch ?? key) === key && holders.has(`${deviceId}:${channel}`)) repeat.press(key, value)
+    }
+  }
+
+  const pads = createChordPads({ chord, song, send: receive, now: () => toAudioTime(context) })
 
   // The note that is held in the note editor.
   let written = null
@@ -129,9 +179,10 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
 
   const input = createNoteInput({
     context,
-    onNote: receive,
+    onNote: (note) => (note.source === 'midi' && pads.midi(note)) || receive(note),
     onFinger: touch,
     onControl: control,
+    onPressure: press,
     onRelease: release,
     onKeyboard: ({ octave, velocity }) => onKeys({ octave, velocity }),
     onDevices(devices) {
@@ -150,6 +201,7 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
     /** Chooses the track that sounds, 0 for none, and whether its instrument bends `each` note on its own. The notes on the one before it end. */
     setTrack(id, each = false) {
       if (id === track && each === separate) return
+      pads.releaseAll()
       input.releaseAll()
       endWritten()
       if (track) rest()
@@ -178,13 +230,49 @@ export function createLivePlay({ context, play, wheels, express = () => {}, peda
       play(track, pitch, velocity, true)
     },
 
+    /**
+     * Has held keys repeat every `beats`, or not any more for 0. Those that are down begin to repeat, and are silent after
+     * that until they are pressed again.
+     */
+    repeat(beats) {
+      const turned = !beats !== !step
+      const time = toAudioTime(context)
+      const keys = turned ? [...held].filter(([, holders]) => [...holders].some((holder) => holder !== 'editor')).map(([pitch]) => pitch) : []
+      for (const pitch of keys) {
+        if (step) repeat.key(track, pitch, 0, false)
+        else {
+          play(track, pitch, 0, false)
+          onHeard({ type: 'off', pitch, velocity: 0, time, track })
+        }
+      }
+      if (beats && turned && pressure.value) {
+        pressure.value = 0
+        move(time)
+      }
+      if (beats && turned) rest()
+      step = beats
+      repeat.step(beats)
+      if (beats) for (const pitch of keys) repeat.key(track, pitch, struck.get(pitch), true)
+    },
+
     /** Turns the computer keys into notes, or back into shortcuts. */
     useKeys: (on) => input.setKeyboardEnabled(on),
 
     /** Asks the browser for MIDI keyboards. Resolves to whether it allowed them. */
     useMidi: () => input.connectMidi(),
 
-    releaseAll: input.releaseAll,
-    close: input.close,
+    /** Opens or closes the chord pads, and plays them for the app. */
+    usePads: pads.use,
+    playPad: pads.point,
+
+    releaseAll() {
+      pads.releaseAll()
+      input.releaseAll()
+      endWritten()
+    },
+    close() {
+      pads.close()
+      input.close()
+    },
   }
 }

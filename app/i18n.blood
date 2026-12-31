@@ -323,12 +323,14 @@ pub fn all_text_keys() -> Vec<str> { [
     "menu.group.project"
     "menu.group.play_write"
     "menu.group.import"
+    "menu.group.save_send"
     "menu.group.finish_share"
     "menu.group.edit"
     "menu.group.sound"
     "menu.group.edit_audio"
     "menu.group.time"
     "menu.group.notes"
+    "menu.group.single_notes"
     "menu.group.takes"
     "menu.group.send_delay"
     "menu.group.freeze_flatten"
@@ -455,12 +457,14 @@ priv fn en_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Project")
         "menu.group.play_write" => .Some("Play and write")
         "menu.group.import" => .Some("Import")
+        "menu.group.save_send" => .Some("Save and send")
         "menu.group.finish_share" => .Some("Finish and share")
         "menu.group.edit" => .Some("Edit")
         "menu.group.sound" => .Some("Sound")
         "menu.group.edit_audio" => .Some("Edit audio")
         "menu.group.time" => .Some("Time")
         "menu.group.notes" => .Some("Notes")
+        "menu.group.single_notes" => .Some("Single notes")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send and delay")
         "menu.group.freeze_flatten" => .Some("Freeze and flatten")
@@ -590,12 +594,14 @@ priv fn de_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Projekt")
         "menu.group.play_write" => .Some("Spielen und schreiben")
         "menu.group.import" => .Some("Importieren")
+        "menu.group.save_send" => .Some("Speichern und senden")
         "menu.group.finish_share" => .Some("Fertigstellen und teilen")
         "menu.group.edit" => .Some("Bearbeiten")
         "menu.group.sound" => .Some("Klang")
         "menu.group.edit_audio" => .Some("Audio bearbeiten")
         "menu.group.time" => .Some("Zeit")
         "menu.group.notes" => .Some("Noten")
+        "menu.group.single_notes" => .Some("Einzelne Noten")
         "menu.group.takes" => .Some("Takes")
         "menu.group.send_delay" => .Some("Send und Verzögerung")
         "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
@@ -725,12 +731,14 @@ priv fn es_text(key: str) -> Option<str> {
         "menu.group.project" => .Some("Proyecto")
         "menu.group.play_write" => .Some("Tocar y escribir")
         "menu.group.import" => .Some("Importar")
+        "menu.group.save_send" => .Some("Guardar y enviar")
         "menu.group.finish_share" => .Some("Terminar y compartir")
         "menu.group.edit" => .Some("Editar")
         "menu.group.sound" => .Some("Sonido")
         "menu.group.edit_audio" => .Some("Editar audio")
         "menu.group.time" => .Some("Tiempo")
         "menu.group.notes" => .Some("Notas")
+        "menu.group.single_notes" => .Some("Notas sueltas")
         "menu.group.takes" => .Some("Tomas")
         "menu.group.send_delay" => .Some("Envío y retardo")
         "menu.group.freeze_flatten" => .Some("Congelar y aplanar")
