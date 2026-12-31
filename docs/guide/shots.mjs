@@ -166,7 +166,7 @@ try {
   await page.mouse.move(350, 42)
   await frame()
   const save = await button('Export').boundingBox()
-  await shot('export-formats', 'WAV', { x: save.x - 455, y: save.y - 456, width: 559, height: 496 })
+  await shot('export-formats', 'WAV', { x: save.x - 455, y: save.y - 484, width: 559, height: 524 })
   await shot('export', save, { x: save.x - 455, y: save.y - 78, width: 559, height: 118 })
   const download = page.waitForEvent('download')
   await click('Export')
