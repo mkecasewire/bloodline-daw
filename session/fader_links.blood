@@ -103,7 +103,7 @@ pub fn Session.set_linked(mut s: Session, id: u32, track: u32, on: bool) -> bool
 pub fn Session.delete_link(mut s: Session, id: u32, keep: bool) -> bool {
     let .Some(i) = s.p.links.find_index({ l => l.id == id }) else { return false }
     let before = s.p.clone()
-    if keep { hand_over(mut s.p, before.links[i]) }
+    if keep { hand_over(mut s.p, [before.links[i].clone()]) }
     s.p.links.retain { l => l.id != id }
     finish(mut s, move before)
 }
@@ -111,8 +111,8 @@ pub fn Session.delete_link(mut s: Session, id: u32, keep: bool) -> bool {
 /// The song without links, with their levels, automation and mutes on their tracks, for files of programs that have no links.
 pub fn Project.unlinked(p: Project) -> Project {
     let out = p.clone()
+    hand_over(mut out, p.links)
     for l in p.links {
-        hand_over(mut out, l)
         if l.solo { for t in mut out.tracks { if t.kind != RETURN && p.is_linked(l, t.id) { t.solo = true } } }
     }
     out.links = []
@@ -120,27 +120,36 @@ pub fn Project.unlinked(p: Project) -> Project {
     out
 }
 
-// Gives the tracks of a link what it does to them.
-priv fn hand_over(mut p: Project, l: FaderLink) {
-    let course = link_course(p, l.id)
+// Gives tracks what some links do to them together. As in `fades_of`, only the result is kept within what a fader reaches.
+priv fn hand_over(mut p: Project, links: [FaderLink]) {
     let volume = ControlRange { min: 0.0, max: MAX_GAIN, whole: false }
-    let own = [t.id for t in p.tracks if p.is_linked(l, t.id)]
-    for t in mut p.tracks {
-        if !has(own, t.id) { continue }
-        if l.mute { t.mute = true }
-        let id = Control { track: t.id, target: 0, param: VOLUME }
+    let courses = [link_course(p, l.id) for l in links]
+    let own = [[k for k in 0..links.len if p.is_linked(links[k], t.id)] for t in p.tracks]
+    // A moving macro goes on for as long as the song can be heard.
+    let end = live_end(p)
+    for i in 0..own.len() {
+        let gain = 1.0f64
+        let course: Option<Vec<Point>> = .None
+        for k in own[i] {
+            if links[k].mute { p.tracks[i].mute = true }
+            if courses[k] is .Some(xs) { course = .Some(if course is .Some(so_far) { product(so_far, xs) } else { xs.clone() }) }
+            else { gain *= links[k].gain }
+        }
+        let id = Control { track: p.tracks[i].id, target: 0, param: VOLUME }
         if course is .Some(xs) {
-            let heard = track_heard_lanes(t)
-            let base: Vec<Point> = if lane_index(heard, id) is .Some(k) { straightened(heard[k].points) } else { [Point { beat: 0.0, value: t.gain }] }
-            put_lane(mut t.lanes, id, tidy_points(volume, product(base, xs)))
+            let level = [Point { value: std.f64.min(MOST_LINKED, y.value * gain), ..y } for y in xs]
+            let heard = track_lanes_until(p.tracks[i], end)
+            let base: Vec<Point> = if lane_index(heard, id) is .Some(k) { straightened(heard[k].points) } else { [Point { beat: 0.0, value: p.tracks[i].gain }] }
+            put_lane(mut p.tracks[i].lanes, id, tidy_points(volume, product(base, level)))
             continue
         }
-        if l.gain == 1.0 { continue }
-        t.gain = std.f64.clamp(t.gain * l.gain, 0.0, MAX_GAIN)
-        if lane_index(t.lanes, id) is .Some(k) { for x in mut t.lanes[k].points { x.value = std.f64.clamp(x.value * l.gain, 0.0, MAX_GAIN) } }
+        if gain == 1.0 { continue }
+        gain = std.f64.min(MOST_LINKED, gain)
+        p.tracks[i].gain = std.f64.clamp(p.tracks[i].gain * gain, 0.0, MAX_GAIN)
+        if lane_index(p.tracks[i].lanes, id) is .Some(k) { for x in mut p.tracks[i].lanes[k].points { x.value = std.f64.clamp(x.value * gain, 0.0, MAX_GAIN) } }
         // The slider of a volume runs with the root of the level.
-        let root = std.f64.sqrt(l.gain)
-        for m in mut t.macros {
+        let root = std.f64.sqrt(gain)
+        for m in mut p.tracks[i].macros {
             for x in mut m.moves { if x.target == 0 && x.param == VOLUME { x.low = std.f64.min(1.0, x.low * root); x.high = std.f64.min(1.0, x.high * root) } }
         }
     }

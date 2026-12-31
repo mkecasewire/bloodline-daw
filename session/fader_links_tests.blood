@@ -150,3 +150,32 @@ test "a song without links for other programs has their levels on its tracks" {
     let p = s.project().unlinked()
     assert p.links.is_empty() && p.tracks[0].gain == 0.5 && p.tracks[1].gain == 0.25 && p.tracks[1].solo && !p.tracks[0].solo
 }
+
+test "the order of the links does not change what other programs get" {
+    for (first, second) in [(3.0f64, 0.25f64), (0.25, 3.0)] {
+        for moves in [false, true] {
+            let (s, a, b) = link_song()
+            assert s.set_track_gain(2, 2.0) && s.set_link_gain(a, first) && s.set_link_gain(b, second)
+            if moves { for (id, level) in [(a, first), (b, second)] { assert s.set_lane_points(link_fader(id), curve([(0.0, level), (4.0, level)])) } }
+            let t = s.project().unlinked().tracks[1].clone()
+            assert if moves { t.lanes[0].points.view_of().all({ x => link_near(x.value, 1.5) }) } else { link_near(t.gain, 1.5) }
+        }
+    }
+}
+
+test "a volume that a macro moves goes on to the end of a long song without its link" {
+    let (s, a, _) = link_song()
+    assert s.add_clip(1, 1, 300.0).is_some()
+    let volume = Control { track: 1, target: 0, param: VOLUME }
+    let of = s.move_by(volume, .None, .None) ?? volume
+    assert s.set_macro(of, 0.5) && s.set_motion(of, Motion { param: 0, shape: 0, beats: 4.0, depth: 0.5 })
+    assert s.set_lane_points(link_fader(a), curve([(0.0, 1.0), (8.0, 0.5)]))
+    let was = [x.clone() for x in track_lanes_until(s.project().tracks[0], 320.0) if x.param == VOLUME][0].points.clone()
+    assert s.delete_link(a, true)
+    let xs = points_of(s, volume)
+    for i in 0..60 {
+        let at = 290.0 + i.to_f64() / 4.0
+        assert std.f64.abs(leaving(xs, at) - leaving(was, at) * 0.5) < 0.01
+    }
+    assert std.f64.abs(leaving(xs, 297.0) - leaving(xs, 299.0)) > 0.1
+}

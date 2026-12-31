@@ -38,13 +38,14 @@ test "its fader leaves those of the tracks alone, which show what it adds" {
     let now = r.m.song.project().links[0].gain
     assert std.f64.abs(now - 0.5) < 0.02 && r.m.song.step_counts().0 == steps + 1 && r.m.song.project().tracks[0].gain == gain
     assert r.m.link_shift(track) is .Some((shift, _)) && shift == now && r.m.link_text(track).contains("linked faders add")
-    assert r.m.link_shift(r.m.song.project().tracks[2].id).is_none()
     r.key(CTRL, 122.0)
     assert r.m.song.project().links[0].gain == 1.0
     for name in ["Mute Voices", "Solo Voices"] { r.click_on(0, name) }
     assert r.m.song.project().links[0].mute && r.m.any_solo()
     r.click_on(0, "Clear solo")
     assert !r.m.any_solo() && r.m.link(id) is .Some(l) && l.mute
+    let other = r.m.song.add_track("C") ?? 0
+    assert other != 0 && r.m.link_shift(other).is_none()
 }
 
 test "its menu selects its tracks, takes some out, and deletes it with the levels kept" {
