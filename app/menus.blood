@@ -110,6 +110,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cleanup => cleanup_panel(mut v, m)
         .Ride => ride_panel(mut v, m)
         .Support => support_panel(mut v, m)
+        .OwnTable => own_table_panel(mut v, m)
         .PaintOut => paint_panel(mut v, m)
         .Voice => voice_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
