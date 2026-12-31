@@ -48,7 +48,7 @@ pub fn Model.on_sfz(mut m: Model, msg: SfzMsg) {
 }
 
 // The settings of the panel go into the zones: a file has no other place for them. The usual level leaves the zones as they are.
-priv fn sampled_parts(x: session.Device) -> Option<SfzParts> {
+priv fn export_parts(x: session.Device) -> Option<SfzParts> {
     let .Some((zones, choices)) = multisample.read_zones(x.zones()) else { return .None }
     let usual = if catalog.param(x.kind, catalog.SAMPLED_LEVEL) is .Some(p) { p.default } else { 1.0 }
     let level = x.params[catalog.SAMPLED_LEVEL.to_u64()] / usual
@@ -119,7 +119,7 @@ priv fn sfz_of(m: Model, device: u32, flac: bool) -> Option<(SfzPack, Vec<str>)>
     let .Some(x) = m.song.device(device) else { return .None }
     let drums = x.kind == catalog.DRUMS
     if !drums && x.kind != catalog.SAMPLED { return .None }
-    let parts = if drums { drum_parts(m, x) } else { sampled_parts(x) ?? return .None }
+    let parts = if drums { drum_parts(m, x) } else { export_parts(x) ?? return .None }
     let title = sfz_title(m, x)
     let ending = if flac { "flac" } else { "wav" }
     let recordings: Vec<SfzRecording> = []
