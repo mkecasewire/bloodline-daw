@@ -39,6 +39,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         FILTER => 8
         VOWEL => 8
         BUS_GLUE => 8
+        DEEP => 8
         COMPRESSOR => 7
         DE_ESSER => 6
         CHORUS => 6
@@ -46,7 +47,6 @@ pub fn effect_cost(kind: u32) -> u32 {
         DYNAMIC_EQ => 6
         TREMOLO => 5
         LEVELLER => 5
-        DEEP => 5
         PHASEFIT => 5
         LARGE_EQ => 4
         GATE => 4
