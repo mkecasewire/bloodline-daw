@@ -123,7 +123,7 @@ pub const DEEP: u32 = catalog.DEEP
 /// Turns and delays the waves so that two recordings of one sound add up.
 pub const PHASEFIT: u32 = catalog.PHASEFIT
 /// Every kind, in menu order.
-pub const KINDS: [u32; 57] = catalog.EFFECTS
+pub const KINDS: [u32; 58] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {

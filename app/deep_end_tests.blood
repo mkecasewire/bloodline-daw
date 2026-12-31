@@ -8,7 +8,7 @@ test "the deep end of a kick takes the first note of the key of the song, which 
     let _ = on(mut r.m, .Device { msg: .TuneDeep }, ui.Cmds.new())
     assert r.m.notice == "Open a Deep end that is made for kicks first."
     add_named(mut r, "Deep end")
-    assert effect_group(catalog.DEEP) == "More" && choice_text(catalog.DEEP, catalog.DEEP_WAY.to_u32(), 2.0) == "Kicks" && choice_text(catalog.DEEP, catalog.DEEP_NOTE.to_u32(), 11.0) == "A1"
+    assert effect_group(catalog.DEEP) == "More" && choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_WAY.to_u32(), 2.0) == "Kicks" && choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_NOTE.to_u32(), 11.0) == "A1"
     // For a bass there is no note to choose.
     let _ = on(mut r.m, .Device { msg: .TuneDeep }, ui.Cmds.new())
     assert r.m.menu is .None && deep_note(r) == 0.0
@@ -20,7 +20,7 @@ test "the deep end of a kick takes the first note of the key of the song, which 
     assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 5, scale: 1 }))
     r.redraw()
     r.press_button("Kick in F")
-    assert choice_text(catalog.DEEP, catalog.DEEP_NOTE.to_u32(), deep_note(r)) == "F1"
+    assert choice_text(NoteNames {}, catalog.DEEP, catalog.DEEP_NOTE.to_u32(), deep_note(r)) == "F1"
     r.key(CTRL, 122.0)
     assert deep_note(r) == 0.0
     for tonic in 0..12u32 { for now in [0.0f64, 1.0, 17.0] {
