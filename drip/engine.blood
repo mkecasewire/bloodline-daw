@@ -6,8 +6,6 @@ namespace drip
 
 const VOICES: u64 = 12
 
-const LIVE: i32 = 0
-
 pub struct Engine {
     sr: f32 = 0.0,
     clock: u32 = 0,
@@ -21,6 +19,8 @@ pub struct Engine {
     new_patch: i32 = 0,
     motion: Motion = Motion {},
     bend: f32 = 0.0,
+    hand_bend: f32 = 0.0,
+    song_bend: f32 = 0.0,
     /// The modulation wheel, pressure and expression: where they are, and where they go.
     play: [f32; 3] = [0.0; 3],
     play_to: [f32; 3] = [0.0; 3],
@@ -37,6 +37,7 @@ pub struct Engine {
     arp_at: i32 = 0,
     /// The note the arpeggiator holds, and when to let go.
     arp_note: i32 = 0,
+    arp_key: u64 = 0,
     arp_off: f64 = 0.0,
     keys: [f32; 128] = [0.0; 128],
     /// When each key went down, to find the last one.
@@ -115,7 +116,7 @@ fn Engine.find_patch(mut e: Engine) {
     if e.waves.on == 1 { e.tables.fill(e.waves, e.sr) }
 }
 
-fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
+fn Engine.start(mut e: Engine, note: i32, vel: f32, key: Key) {
     if note < 0 || note > 127 { return }
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
     if kit > 0 {
@@ -138,21 +139,21 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     let glide = e.target[P_GLIDE] > 0.01
     if mono > 0 {
         // a key that isn't first in line waits until the others are gone
-        if e.mono.on == 1 && source == LIVE && choice(e.target[P_ARP], 4) == 0 && e.mono.v[X_FIRST] > 0.1 {
+        if e.mono.on == 1 && choice(e.target[P_ARP], 4) == 0 && e.mono.v[X_FIRST] > 0.1 {
             let first_one = e.first_key()
-            if first_one >= 0 && first_one != note && e.keys[note.to_u64()] > 0.0 { return }
+            if first_one >= 0 && first_one.to_u64() != key.id { return }
         }
         for i in 0..VOICES {
-            if e.voices[i].active == 0 || e.voices[i].source != source { continue }
+            if e.voices[i].active == 0 { continue }
             e.clock = e.clock.wrapping_add(1u32)
             e.hits = e.hits.wrapping_add(1u32)
             if mono == 2 && e.voices[i].held == 1 {
-                slur_voice(mut e.voices[i], note, glide)
+                slur_voice(mut e.voices[i], note, key, glide)
             } else {
                 let from = e.voices[i].pitch
-                start_voice(mut e.voices[i], note, vel, source, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1), keep)
+                start_voice(mut e.voices[i], note, vel, key, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1), keep)
             }
-            e.last_pitch = note.to_f32()
+            e.last_pitch = note.to_f32() + key.fine
             return
         }
         glide = false
@@ -162,7 +163,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     let found = false
     for i in 0..VOICES {
         let v = e.voices[i]
-        if v.active == 1 && v.note == note && v.source == source {
+        if v.active == 1 && v.note == note && v.key.id == key.id {
             pick = i
             found = true
             break
@@ -180,8 +181,8 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
         }
     }
     e.clock = e.clock.wrapping_add(1u32)
-    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, glide, keep)
-    e.last_pitch = note.to_f32()
+    start_voice(mut e.voices[pick], note, vel, key, e.clock, e.last_pitch, glide, keep)
+    e.last_pitch = note.to_f32() + key.fine
     e.hits = e.hits.wrapping_add(1u32)
 }
 
@@ -205,11 +206,9 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
     start_drum(mut e.drums[pick], kit, note, vel, e.clock)
 }
 
-fn Engine.stop(mut e: Engine, note: i32, source: i32) {
-    for i in 0..VOICES {
-        if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == source {
-            release_voice(mut e.voices[i])
-        }
+fn Engine.stop(mut e: Engine, id: u64) {
+    for v in mut e.voices {
+        if v.active == 1 && v.held == 1 && v.key.id == id { release_voice(mut v) }
     }
 }
 
@@ -226,31 +225,23 @@ pub fn chord_note(mode: i32, note: i32, index: u64) -> i32 {
     0
 }
 
-fn Engine.key(mut e: Engine, note: i32, vel: f32) {
-    if note < 0 || note > 127 { return }
-    let arp = choice(e.target[P_ARP], 4) > 0
-    e.keys[note.to_u64()] = vel
-    e.order[note.to_u64()] = e.clock
-    if !arp { e.start(note, vel, LIVE) }
-}
-
-fn Engine.lift(mut e: Engine, note: i32) {
-    if note < 0 || note > 127 { return }
-    e.keys[note.to_u64()] = 0.0
+fn Engine.lift(mut e: Engine, id: u64) {
     if choice(e.target[P_MONO], 3) > 0 && choice(e.target[P_ARP], 4) == 0 && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 {
-        // one voice: go back to the last key that is still down
+        // A mono voice returns to the previous key with its own tuning and wheels.
         let back = e.first_key()
         if back >= 0 {
-            for i in 0..VOICES {
-                if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == LIVE {
-                    slur_voice(mut e.voices[i], back, e.target[P_GLIDE] > 0.01)
-                    e.last_pitch = back.to_f32()
+            let held = e.fingers.down[back.to_u64()]
+            let note = held.note[held.own.to_u64()]
+            for v in mut e.voices {
+                if v.active == 1 && v.held == 1 && v.key.id == id {
+                    slur_voice(mut v, note, held.key, e.target[P_GLIDE] > 0.01)
+                    e.last_pitch = v.target
                 }
             }
             return
         }
     }
-    e.stop(note, LIVE)
+    e.stop(id)
 }
 
 /// Lets go of every note.
@@ -262,19 +253,19 @@ pub fn Engine.all_off(mut e: Engine) {
     e.arp_note = -1
 }
 
-/// The held key that the arpeggiator plays next, or -1.
-fn Engine.arp_next(mut e: Engine, mode: i32) -> i32 {
-    let held: [i32; 128] = [0; 128]
+// Count chord members by pitch. Keep equal pitches from distinct keys in separate steps.
+fn Engine.arp_next(mut e: Engine, mode: i32) -> (i32, Key) {
+    let count = [0i32; 128]
     let n = 0i32
-    for i in 0..128 {
-        if e.keys[i] > 0.0 {
-            held[n.to_u64()] = i.to_i32()
+    for b in e.fingers.down {
+        for j in 0..b.n.to_u64() {
+            count[b.note[j].to_u64()] += 1
             n += 1
         }
     }
     if n == 0 {
         e.arp_at = 0
-        return -1
+        return (-1, Key {})
     }
     let span = n * 2
     let at = e.arp_at
@@ -289,7 +280,18 @@ fn Engine.arp_next(mut e: Engine, mode: i32) -> i32 {
         i = ((seed >> 9u32).to_i32() & 0xffff) % span
     }
     let up = if i >= n { 12 } else { 0 }
-    held[(i % n).to_u64()] + up
+    let rank = i % n
+    for note in 0..128u64 {
+        if rank >= count[note] { rank -= count[note]; continue }
+        for b in e.fingers.down {
+            for j in 0..b.n.to_u64() {
+                if b.note[j] != note.to_i32() { continue }
+                if rank == 0 { return (note.to_i32() + up, b.key) }
+                rank -= 1
+            }
+        }
+    }
+    (-1, Key {})
 }
 
 fn Engine.on_step(mut e: Engine, step: i64) {
@@ -298,14 +300,14 @@ fn Engine.on_step(mut e: Engine, step: i64) {
     let accent = if step % 4 == 0 { 0.95 } else if step % 2 == 0 { 0.75 } else { 0.62 }
     let arp = choice(e.target[P_ARP], 4)
     if arp > 0 {
-        let note = e.arp_next(arp)
+        let (note, key) = e.arp_next(arp)
         if e.arp_note >= 0 {
-            let old = e.arp_note
-            e.stop(old, LIVE)
+            e.stop(e.arp_key)
             e.arp_note = -1
         }
         if note >= 0 {
-            e.start(note, accent, LIVE)
+            e.start(note, accent, key)
+            e.arp_key = key.id
             e.arp_note = note
             e.arp_off = e.beat + gate
         }
@@ -355,8 +357,7 @@ fn Engine.advance(mut e: Engine, n: u64) {
         e.beat += n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
     }
     if e.arp_note >= 0 && (e.running == 0 || e.beat >= e.arp_off) {
-        let old = e.arp_note
-        e.stop(old, LIVE)
+        e.stop(e.arp_key)
         e.arp_note = -1
     }
 }
@@ -430,6 +431,8 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         wah: wave * p[P_WAH] * 2.2,
         glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * (if e.mono.on == 1 { glide * 2.0 } else { 0.35 }))) },
         bend: e.bend + e.motion.pitch,
+        hand_bend: e.hand_bend,
+        song_bend: e.song_bend,
         shape: choice(e.target[P_SHAPE], 6),
         stack: p[P_STACK],
         slide: push * push * push * 48.0,

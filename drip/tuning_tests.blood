@@ -1,0 +1,60 @@
+/// Key identity, pitch and control changes in Drip Synth.
+namespace drip
+
+priv fn drip_frames(mut i: Instrument) -> [f32; 1024] {
+    let l = [0.0f32; 1024]
+    let r = [0.0f32; 1024]
+    assert i.render(mut l, mut r)
+    l
+}
+
+test "Drip tuning keeps half a semitone through all four kinds of sound" {
+    for number in [0.0f64, 272.0, 601.0, 654.0] {
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        let .Some(whole) = move Instrument.new(48000.0) else { assert false; return }
+        assert i.set(catalog.DRIP_SOUND, number) && whole.set(catalog.DRIP_SOUND, number)
+        assert i.press(60, 60.5, 0.8, false) && whole.press(60, 61.0, 0.8, false)
+        // Some patches add detuning, vibrato or octaves. Check the pitch feeding them, then the audio.
+        let l = drip_frames(mut i)
+        assert (i.e.voices[0].pitch - 60.5).abs() < 0.02
+        assert l != drip_frames(mut whole) && l.any({ x => x.abs() > 0.00001 })
+    }
+}
+
+test "Drip tuning separates two keys at the same rounded pitch and hands over a held note" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    assert i.press(60, 60.25, 0.8, true) && i.press(61, 59.75, 0.8, false)
+    let _ = drip_frames(mut i)
+    i.tune_live(2.0)
+    let _ = drip_frames(mut i)
+    assert i.e.voices[0].now.bend == 2.0 && i.e.voices[1].now.bend == 0.0
+    i.tune_written(-1.0)
+    assert i.touch(61, false, 0.5, 0.7, 0.4)
+    let _ = drip_frames(mut i)
+    assert i.e.voices[1].now.bend == -0.5 && i.e.voices[0].now.bend == 2.0
+    i.note_off(61)
+    i.hold_as(60, false)
+    let _ = drip_frames(mut i)
+    assert i.e.voices[0].held == 1 && i.e.voices[1].held == 0 && i.e.voices[0].now.bend == -1.0
+    assert i.perform(0.5, 0.25, 0.75) && !i.perform(1.2, 0.0, 1.0)
+    let _ = drip_frames(mut i)
+    assert i.e.play[0] > 0.4 && i.e.play[1] > 0.2 && i.e.play[2] < 0.8
+}
+
+test "Drip tuning keeps a quarter tone in a chord, its arpeggio and the return from a glide" {
+    let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+    assert i.set(catalog.DRIP_CHORD, 3.0) && i.press(60, 60.5, 0.8, true)
+    let _ = drip_frames(mut i)
+    assert i.e.voices[0].pitch == 60.5 && i.e.voices[1].pitch == 63.5 && i.e.voices[2].pitch == 67.5
+    i.release_all()
+    assert i.set(catalog.DRIP_ARPEGGIO, 2.0) && i.press(64, 60.5, 0.8, false)
+    let _ = drip_frames(mut i)
+    assert i.e.voices.any({ v => v.held == 1 && v.pitch == 60.5 && v.key.id == 64 })
+    i.silence()
+    assert i.set(catalog.DRIP_ARPEGGIO, 1.0) && i.set(catalog.DRIP_CHORD, 1.0)
+    assert i.set(catalog.DRIP_PLAYING, 3.0) && i.set(catalog.DRIP_GLIDE, 0.3)
+    assert i.press(55, 55.25, 0.8, true) && i.press(58, 58.25, 0.8, false)
+    assert i.e.voices[0].target == 58.25
+    i.note_off(58)
+    assert i.e.voices[0].target == 55.25 && i.e.voices[0].key.live
+}
