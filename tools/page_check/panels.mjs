@@ -245,7 +245,7 @@ export const PANELS = [
   panel('set list', 'Set list…'),
   panel('stage', 'Large view for the stage'),
   panel('tuner', 'Tuner'),
-  panel('singing along', notes, 'Sing along…'),
+  { name: 'singing along', open: [notes, 'Sing along…'], after: [{ click: 'Close' }] },
   panel('what is heavy', 'What is heavy?'),
   panel('microphone check', 'Check microphone'),
   panel('room check', 'Check your room…'),
@@ -312,8 +312,8 @@ export const PANELS = [
   panel('save as SFZ', notes, 'Use drum kit: Drum and bass', 'Save the instrument as SFZ…'),
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   { name: 'preferences Audio with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), { run: 'lateBlocks()' }], after: ['Preferences: Audio', { click: 'The browser’s output' }] },
-  { name: 'second output with a driver', open: ['Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
-  { name: 'preferences Audio beside a driver', open: ['Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
+  { name: 'second output with a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'ASIO driver: Made-up interface' }, shows('Driver’s window…'), 'Second output…', { click: 'Outputs 3 and 4: Out 3, Out 4' }, shows('It plays')], after: ['Second output…', { click: 'No second output' }, 'Preferences: Audio', { click: 'The browser’s output' }] },
+  { name: 'preferences Audio beside a driver', open: [{ run: madeUpDriver }, 'Preferences: Plugins', 'Preferences: Audio', { click: 'The browser’s output' }], after: [{ run: 'endDriver()' }] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('second output', 'Second output…'),
   panel('talk to the band', 'Talk to the band…'),
@@ -566,6 +566,7 @@ export const ACCEPTED = [
   [/^instrument Chip, drawn wave and own list: Control too small: "Wave \d+"/, 'one drag draws across the 32 heights of a cycle, and the arrow keys change each'],
   [/^names of keys: Controls overlap: "Name of [^"]+" .* and "List to use"/, 'the list of keys scrolls and shows a part of its last row'],
   [/^words of a karaoke file: Cut off: "(Paper boat on|row me home)/, 'a line in the lane of the lyrics ends where the next one begins'],
+  [/^lyrics word times: Cut off: "(Paper boats sail home|Copper sea)"$/, 'a line in the lane of the lyrics ends where the next one begins, and this window lies over it'],
   [/^lyrics lane: Control too small: "Chords" \(285x13\.5 px/, 'the track list is scrolled, and this header ends under the lane at large scale'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Control too small: "Drums, audio clip on Drums/, 'a clip that begins just before the edge of the arrangement shows its first pixels'],
@@ -837,6 +838,7 @@ export function collectControls() {
     const container = inCanvas && (
       label === 'Arrangement' ||
       label === 'Chord track' ||
+      label === 'Lyrics lane' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||
