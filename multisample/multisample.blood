@@ -67,6 +67,8 @@ pub struct Zone {
     pub velocity_high: u8 = 127
     /// The key that plays the recording at its own pitch, before `tune`. It can lie off the keyboard.
     pub root: f64 = 60.0
+    /// The root is only a guess: the one in the recording's own file counts, if there is one.
+    pub root_guessed: bool = false
     /// In cents.
     pub tune: f64 = 0.0
     /// Cents per key. 0 plays every key at the same pitch.

@@ -19,7 +19,7 @@ export const TARGETS = ['project', 'steps', 'plan', 'app', 'engine', 'flac', 'mi
 const MODULES = { project: ['app', 'engine'], steps: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], reaper_song: ['app', 'engine'], sampled: ['readers'], dawproject: ['readers'], lmms: ['readers'], score: ['readers'], musescore: ['readers'], tracker: ['readers'], guitarpro: ['readers'], abc: ['readers'], audacity: ['readers'], aaf: ['readers'], ardour: ['readers'], renoise: ['readers'], sysex: ['readers'], mpc: ['readers'], vital: ['readers'], hydrogen: ['readers'], decent: ['readers'], spectro: ['spectro'], ...Object.fromEntries(Object.keys(SOUNDS).map((name) => [name, [name]])), captures: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', renoise: 'renoise', lmms: 'lmms', hydrogen: 'hydrogen', scoreread: 'scoreread', ornaments: 'ornaments', tracker: 'tracker', guitarpro: 'guitarpro', abc: 'abc', audacity: 'audacity', aaf: 'aaf', ardour: 'ardour', sysex: 'sysex', multisample: 'multisample', vital: 'vital', synth: 'synth', catalog: 'catalog', captures: 'captures' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -583,6 +583,7 @@ const CALLS = {
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
     app_table_made: ['h', 'id', 'out'],
+    app_table_rate: ['h', 'id'],
     app_table_picture: ['h', 'id', 'f32'],
     app_table_name: ['h', 'id', 'out8'],
     app_capture_open: ['h', 'text', 'text'],
@@ -919,8 +920,11 @@ const CALLS = {
     app_grip_plan: ['h', 'out64'],
     app_chord_pad: ['h', 'id', 'channel'],
     app_gamepad_wanted: ['h'],
-    app_gamepad_button: ['h', 'id', 'channel'],
-    app_gamepad_moved: ['h', 'channel', 'time', 'time', 'time', 'time', 'time', 'time'],
+    app_gamepad_button: ['h', 'channel', 'id', 'channel'],
+    app_gamepad_track: ['h'],
+    app_gamepad_choices: ['h'],
+    app_gamepad_choose: ['h', 'channel', 'id'],
+    app_gamepad_moved: ['h', 'channel', 'channel', 'time', 'time', 'time', 'time', 'time', 'time'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
     app_tours: ['h', 'id'],
@@ -1115,7 +1119,7 @@ function argument(r, kind) {
   if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'vital') return r.pick(['vital', 'vital', '"{}"', '[255]'])
   // What `app_vital_read` may say of a sound, with too few settings and with enough.
-  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]) }]))
+  if (kind === 'said') return r.chance(0.2) ? '"[]"' : JSON.stringify(JSON.stringify([{ name: 'a', params: Array(r.pick([0, 1, 62, 62])).fill(r.pick([0, 1, -1e308, 1e308])), came: '', left_out: ['b'], tables: r.pick([[], [0, 0], [1, 0], [2 ** 32 - 1, 1]]), ...(r.chance(0.3) && { params: [], tables: [], noise: Array(r.pick([1, 16, 16])).fill(r.pick([0, 1, -1e308, 9000, 48000])) }) }]))
   if (kind === 'audacity') return r.pick(['packed', 'packed', '"<project/>"', '[0,2]'])
   if (kind === 'aaf') return r.pick(['aafhead', 'aafhead', '512*0', '[0,2]'])
   if (kind === 'ardour') return r.pick(['session', 'session', '"<Session/>"', '[255]'])

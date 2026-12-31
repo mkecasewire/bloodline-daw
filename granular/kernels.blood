@@ -27,10 +27,13 @@ priv fn make_kernels() -> Vec<f32> {
     table
 }
 
+/// At most 8 either way, and 0 for what is not a number. What is in bounds takes no branch on its sign: a processor cannot
+/// guess the sign of a sound, and guessing wrong took nearly half the time of a block.
 @inline
-priv fn bounded(x: f32) -> f32 {
-    if x.abs() <= 8.0 { x } else if x > 0.0 { 8.0 } else if x < 0.0 { -8.0 } else { 0.0 }
-}
+priv fn bounded(x: f32) -> f32 { if x.abs() <= 8.0 { x } else { beyond(x) } }
+
+@inline(never)
+priv fn beyond(x: f32) -> f32 { if x > 0.0 { 8.0 } else if x < 0.0 { -8.0 } else { 0.0 } }
 
 @inline
 priv fn read_at(sample: [f32], at: u64, weights: [f32]) -> f32 {

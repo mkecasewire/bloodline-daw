@@ -1,0 +1,160 @@
+/// The drummer in 5/4, 6/8, 7/8 and 12/8. It plays the beats of `meter_beats.blood`: the quiet version in a calm part and the full
+/// one in a busier part. A style without a beat of its own there goes on with the pulses of `drummer.blood`, as in all other meters.
+namespace patterns
+
+// The beat of each style in 5/4, 6/8, 7/8 and 12/8, in the order of `DRUMMING`. "" where its own pulses are what makes the style.
+priv const WRITTEN: [[str; 4]; 14] = [
+    ["Straight five", "Rocking six", "Seven up front", "Rock shuffle"]
+    ["Interlocking five", "Three over two", "Seven from the back", "Power ballad"]
+    ["Dance floor in five", "Dance floor in six", "Dance floor in seven", "Dance floor in twelve"]
+    ["", "", "", ""]
+    ["Afrobeat in five", "Afro six", "Funk in seven", "Afrobeat in twelve"]
+    ["", "Blues in six", "", "Half-time shuffle"]
+    ["Swing in five", "Jazz waltz in six", "Swing in seven", "Swing in twelve"]
+    ["Soul in five", "Soul in six", "Afrobeat in seven", "Gospel"]
+    ["", "", "Clockwork seven", ""]
+    ["", "", "", "One drop in twelve"]
+    ["Broken five", "", "Broken seven", ""]
+    ["Slow song in five", "Lullaby", "Slow song in seven", "Soul ballad"]
+    ["Clave in five", "Pampas six", "Clave in seven", "Bell in twelve"]
+    ["Heavy five", "Half-time six", "Heavy seven", "Five and seven"]
+]
+
+// The steps on which the groups of a beat begin, as its gaps show them.
+priv fn group_starts(b: MeterBeat) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    for word in b.quiet.split("/")[0].trim().split(" ") { if word.len() > 1 { out.push(at); at += word.len() } }
+    out
+}
+
+// The written beat of a style for a bar, and the step of it that the bar begins with: 2+2+3 also serves for 3+2+2, from its last
+// group on. `.None` if no group of the beat begins where the bar has an accent.
+priv fn written_for(style: u64, bar: DrumBar) -> Option<(u64, u64)> {
+    let meters: [(u32, u32); 4] = [(5, 4), (6, 8), (7, 8), (12, 8)]
+    let .Some(meter) = meters.find_index({ x => x == (bar.beats, bar.value) }) else { return .None }
+    let name = WRITTEN[style][meter]
+    let .Some(i) = METER_BEATS.find_index({ b => b.name == name }) else { return .None }
+    let each = 16 / bar.value.to_u64()
+    let steps = bar.beats.to_u64() * each
+    let starts = group_starts(METER_BEATS[i])
+    let accents = [k * each for k in 1..bar.beats.to_u64() if bar.strong >> k.to_u32() & 1 == 1]
+    for from in starts { if accents.view_of().all({ a => starts.contains((a + from) % steps) }) { return .Some((i, from)) } }
+    .None
+}
+
+// A bar of a written beat, on its way.
+@derive(Copy)
+priv struct WrittenBar { bar: DrumBar, index: u64, beat: u64, turn: u64, fill: Fill, crash: bool }
+
+fn Drumset.written(mut s: Drumset, p: DrumPart, w: WrittenBar, bass: [f64], mut next: u64) {
+    let b: view MeterBeat = METER_BEATS[w.beat]
+    let (bar, quiet) = (w.bar, p.busy < 50)
+    let list = pulses(bar, w.index, false)
+    let steps = bar.beats.to_u64() * 16 / bar.value.to_u64()
+    let lanes = if quiet { meter_lanes(b.quiet) } else { meter_lanes(b.full) }
+    let more = meter_lane(b.full, 'K', steps)
+    let own_fill = meter_lanes(b.fill)
+    let long = own_fill[0].1.len()
+    // As in 4/4, bars repeat as A B A C.
+    let same = [0u64, 1, 0, 3][w.index % 4] << 16
+    let own = (w.index + 16) << 16
+    // The fill of the beat, or one of those for every meter. The end of a written one serves as a short one.
+    let left = fill_steps(list, w.fill, p.busy)
+    let written = w.turn == 0 && (if w.fill == .Long { long >= std.num.min(left, 8) } else { true }) && (s.g.thirds || draw(p.seed, own + 90, 3) != 0)
+    if written && w.fill != .None { left = if w.fill == .Long { long } else { std.num.min(left, long) } }
+    let from = steps - left
+    let hats = lanes.view_of().any({ x => x.0 == 'H' || x.0 == 'D' || x.0 == 'O' })
+    let kicks: Vec<(u64, u64, u8)> = []
+    let at: u64 = 0
+    for k in 0..list.len() {
+        let (group, kind) = list[k]
+        let row: u64 = match kind { .First => 0, .Back => 1, .Between => 2 }
+        for step in 0..group {
+            let place = at + step
+            let there = (place + w.turn) % steps
+            let (i, live) = (same + place * 64, own + place * 64)
+            let straight = place * 64 + if there % 2 == 1 { b.swing } else if there % 4 == 2 { b.eighths } else { 0 }
+            let tick = onset(straight, 0, p.seed, live, s.human)
+            let late = onset(straight + b.late, 0, p.seed, live, s.human)
+            if place >= from && !written {
+                if step == 0 && p.plays[KICK] { kicks.push((tick, place, 'X')) }
+                s.fill_step(p, bar, w.index, (at, step, group), (from, steps), tick)
+                continue
+            }
+            if place == 0 && w.crash {
+                if p.plays[KICK] { kicks.push((tick, place, 'X')) }
+                s.add(.Hand, 0, bar, 49, tick, 118, p.seed, live + 1)
+                continue
+            }
+            if place >= from {
+                // A dance beat keeps its kick.
+                let floor = s.g.steady && step == 0
+                if floor && p.plays[KICK] { kicks.push((tick, place, 'X')) }
+                for (letter, lane) in own_fill {
+                    let sign = lane.byte(place - (steps - long))
+                    if sign == '-' { continue }
+                    if letter == 'K' { if p.plays[KICK] && !floor { kicks.push((tick, place, sign)) } } else { s.fill_hit(p, bar, letter, sign, step, (tick, live + 10 + letter.to_u64() % 32)) }
+                }
+                continue
+            }
+            for (letter, lane) in lanes {
+                let sign = lane.byte(there)
+                if letter == 'K' {
+                    let on = if place == 0 && w.turn > 0 { 'X' } else if step == 0 { sign } else { kept(sign, p, i) }
+                    // Now and then a calm part borrows a kick from the full version, and a busier one from what the style does in 4/4.
+                    if sign == '-' && step > 0 {
+                        if !quiet { on = extra(symbol(s.g.kick[row], group, step, false), p, i) } else if more.byte(there) != '-' && draw(p.seed, i + 5, 100) < 30 { on = 'o' }
+                    }
+                    if on != '-' && p.plays[KICK] { kicks.push((tick, place, on)) }
+                } else if letter == 'S' || letter == 'R' {
+                    // The backbeat stays, and what is softer comes and goes.
+                    let on = if sign == 'x' || sign == 'o' { sign } else if sign == '-' && letter == 'S' && !quiet { extra(symbol(s.g.snare[row], group, step, false), p, i + 1) } else { kept(sign, p, i + 1) }
+                    // Loud but calm, the stick turns into the snare, and a very soft snare into the stick.
+                    let rim = if letter == 'S' { p.loud < s.g.stick } else { !(quiet && p.loud >= 75) }
+                    if on == '-' || !p.plays[SNARE] || rim && on == '+' { continue }
+                    s.add(.Hand, rank_of(on), bar, if rim { 37 } else { 38 }, late, power(on), p.seed, live + 2)
+                } else if letter == 'P' {
+                    if sign != '-' && p.plays[HATS] && (!hats || lead_drum(s.g, p) != 42) { s.add(.Pedal, 3, bar, 44, tick, 70, p.seed, live + 6) }
+                } else if letter == 'H' || letter == 'D' || letter == 'O' || letter == 'C' {
+                    s.written_lead(p, bar, (letter, sign), (step, k + 1 == list.len() && w.index % 4 == 3), tick, i + 2, live + 3)
+                } else if sign != '-' && p.plays[TOMS] {
+                    let on = kept(sign, p, i + 4)
+                    if on != '-' { s.add(.Hand, rank_of(on), bar, meter_drum(letter).0, tick, power(on), p.seed, live + 4) }
+                }
+            }
+        }
+        at += group
+    }
+    s.place_kicks(p, bar, kicks, (w.index, steps), bass, mut next, same)
+}
+
+// A sign that may be left out: the busier the part, the more of them are played.
+priv fn kept(sign: u8, p: DrumPart, i: u64) -> u8 { if sign == '~' { chosen('o', p, i) } else { chosen(sign, p, i) } }
+
+// What a style may add to a beat: its lighter notes only.
+priv fn extra(sign: u8, p: DrumPart, i: u64) -> u8 { if sign == 'o' || sign == '+' { chosen(sign, p, i) } else { '-' } }
+
+// The lead hand of a written beat, on the drum that fits the part.
+fn Drumset.written_lead(mut s: Drumset, p: DrumPart, bar: DrumBar, what: (u8, u8), where: (u64, bool), tick: u64, i: u64, live: u64) {
+    let ((letter, sign), (step, turning)) = (what, where)
+    let drum = lead_drum(s.g, p)
+    if sign == '-' || drum == 0 || p.busy < 20 && step % 2 == 1 || (sign == '+' || sign == '~') && kept(sign, p, i) == '-' { return }
+    if letter == 'C' && p.plays[CYMBALS] && p.loud >= 75 { drum = 49 }
+    if drum == 42 && (letter == 'O' || turning && step == 2 && p.loud >= 50 && draw(p.seed, i + 1, 100) < 60) { drum = 46 }
+    if drum == 43 && step % 2 == 1 { drum = 45 }
+    let strength = match sign { 'X' => 96, 'x' => 80, 'o' => 62, _ => 44 }
+    s.add(.Hand, if step % 2 == 0 { 3 } else { 4 }, bar, drum, tick, strength, p.seed, live)
+}
+
+// One sign of a written fill, on a drum that plays.
+fn Drumset.fill_hit(mut s: Drumset, p: DrumPart, bar: DrumBar, letter: u8, sign: u8, step: u64, when: (u64, u64)) {
+    let (tick, live) = when
+    if letter == 'P' { if p.plays[HATS] { s.add(.Pedal, 3, bar, 44, tick, 70, p.seed, live) }; return }
+    let drum = meter_drum(letter).0
+    if drum == 49 && !p.plays[CYMBALS] || drum == 51 { drum = 38 }
+    let snare = drum is 37 | 38
+    if snare && !p.plays[SNARE] { drum = 50 } else if !snare && drum != 49 && !p.plays[TOMS] { drum = 38 }
+    if !p.plays[SNARE] && !p.plays[TOMS] && drum != 49 { drum = 42 }
+    s.add(.Hand, if step == 0 { 0 } else { 1 }, bar, drum, tick, power(sign), p.seed, live)
+}
