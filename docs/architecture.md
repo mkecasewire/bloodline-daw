@@ -1075,6 +1075,10 @@ app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inacti
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
+app_support_clips(h, mut out: [f64]) -> u32      ids of the clips that "Support with a sound…" wants listened to, in this order
+app_support_hits(h, clip: u32, rows: [f64]) -> bool     rows of seconds in the clip, kind and peak, for the next of them
+app_support_fit(h, sample: u32, words: [f64]) -> bool   what support_fit said about the chosen sound for the hits of all clips; none if it is unusable
+app_support_failed(h)                            closes the panel, the clips could not be listened to
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
 app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
 app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
@@ -1288,6 +1292,9 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 0..1, and `app_align_apply` moves the target clips in one undo step without stretching, or none if one of them does not fit
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
+
+Support with a sound: `279` listens to the clips of the panel (1) or stops (0); `280` compares the sample in its argument with their hits.
+See “Supporting a recorded drum”.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
@@ -1602,6 +1609,28 @@ in seconds; none means that the recording could not be read. An edit of the clip
 
 `Session.slice_clip` makes the slices as one undo step. The first keeps the id. A cut at a hit gets a fade out of 2 ms and
 at most 1 ms in, other cuts a crossfade of 4 ms, so slices left in place add up to the recording outside those.
+
+## Supporting a recorded drum
+
+`app/drum_support.blood` holds "Support with a sound…". `web/support.js` keeps one worker with `listen.wasm` while the panel is open:
+
+```
+support_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+support_fit(rate: f32, left: [f32], right: [f32], times: [f64], sound_rate: f32, sound_left: [f32], sound_right: [f32], mut out: [f64]) -> u32
+```
+
+`support_hits` writes the number of hits, then start in seconds, kind (0 kick, 1 snare or clap, 2 closed and 3 open hat, 4 other) and
+peak for each. `transcribe.strikes` finds them. It searches four bands apart, since `listen_finish` gives one time to all that begins
+within 21 ms and `stretch_hits` does not say which drum it is and begins up to 5 ms early. The worker also gets 50 ms before and 100 ms
+after what a clip plays, and leaves out hits there.
+
+`support_fit` compares the first 20 ms of a sound, from where it begins, with the recording at each time. It writes that beginning in seconds and the
+peak, then for each time the sum of the products and the most this could be. The app adds up those of the chosen hits, and turns
+the sound over if less than −0.1 of the most is left. Both return the numbers needed, 0 if refused, and write only if `out` holds them.
+
+A chosen sound comes into the project at once through a built-in wish with the goal `Support`, and goes again if it is not used.
+Apply makes everything in one undo step: a track with a drum machine whose first pad starts where the sound begins, the gain, pan and delay
+of the original, a Stereo tool that inverts both channels if needed, and one note clip. The lines over the clips come from `Model.support_marks`.
 
 ## A new beat from a loop
 

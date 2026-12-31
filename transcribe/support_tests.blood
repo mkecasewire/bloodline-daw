@@ -1,0 +1,90 @@
+namespace transcribe
+
+priv const DRUM_RATE: f64 = 48000.0
+
+// One pad of the rack from its first sample on, at 48 kHz.
+priv fn one(role: audio.PadRole, seed: u64) -> Vec<f32> {
+    let rack = audio.HybridDrumRack.new()
+    rack.trigger(role, [], [], 0.9, 0.0, .None, 0.4, 0.5, 0.5, 0.0, seed)
+    let out: Vec<f32> = []
+    for _ in 0..14400u64 {
+        let (l, r, _, _, _, _) = rack.step([], false)
+        out.push(0.5 * (l + r))
+    }
+    out
+}
+
+priv fn put(mut x: Vec<f32>, at: f64, what: [f32], gain: f32) {
+    let from = std.f64.round(at * DRUM_RATE).to_u64()
+    for i in 0..std.num.min(what.len, x.len() - from) { x[from + i] += gain * what[i] }
+}
+
+priv fn heard(x: [f32]) -> Vec<Strike> {
+    let .Some(r) = move Recording.new(DRUM_RATE.to_f32()) else { return [] }
+    if r.mono(x) { strikes(r) } else { [] }
+}
+
+priv fn only(all: [Strike], kinds: [Drum]) -> Vec<Strike> { [s for s in all if kinds.any({ k => k == s.kind })] }
+
+// How far the hits are from their places at most, in milliseconds. Fails unless there is one for each.
+priv fn furthest(found: [Strike], times: [f64]) -> f64 {
+    let most = 0.0f64
+    for t in times {
+        let near = 1000.0f64
+        for s in found { near = std.f64.min(near, (s.time - t).abs() * 1000.0) }
+        most = std.f64.max(most, near)
+    }
+    dbg((found.len(), times.len(), most))
+    if found.len == times.len { most } else { 1000.0 }
+}
+
+// Sixteen places off any grid.
+priv fn places() -> Vec<f64> { [0.31 + 0.47 * i.to_f64() + 0.0137 * (i * i % 7).to_f64() for i in 0..16u64] }
+
+test "kicks, snares and hats are found within a millisecond of their places" {
+    for (role, kinds) in [(audio.PadRole.Kick, [Drum.Kick, .Kick]), (.Clap, [.Snare, .Other]), (.ClosedHat, [.ClosedHat, .OpenHat])] {
+        let x = Vec.filled<f32>(400_000, 0.0)
+        for i in 0..16u64 { put(mut x, places()[i], one(role, 5 + i), 0.7) }
+        assert furthest(only(heard(x), kinds), places()) < 1.0
+    }
+}
+
+test "the loudness of each hit is kept, ghost notes included" {
+    let x = Vec.filled<f32>(400_000, 0.0)
+    let gains: [f32; 4] = [0.8, 0.4, 0.06, 0.2]
+    for i in 0..16u64 { put(mut x, places()[i], one(.Kick, 3), gains[i % 4]) }
+    let found = only(heard(x), [.Kick])
+    assert furthest(found, places()) < 1.0
+    for i in 0..16u64 { assert (found[i].peak / found[0].peak / (gains[i % 4] / 0.8) - 1.0).abs() < 0.1 }
+}
+
+test "a hi-hat that bleeds into the kick is no kick, and does not move one" {
+    let x = Vec.filled<f32>(400_000, 0.0)
+    let k = one(.Kick, 3)
+    for i in 0..16u64 {
+        let at = places()[i]
+        put(mut x, at, k, 0.8)
+        // With the kick, just before it, just after it and on its own.
+        put(mut x, at + [0.0f64, -0.008, 0.006, 0.0][i % 4], one(.ClosedHat, 40 + i), 0.3)
+        put(mut x, at + 0.21, one(.ClosedHat, 80 + i), 0.3)
+    }
+    let found = only(heard(x), [.Kick])
+    assert furthest(found, places()) < 1.0
+    for s in found { assert (s.peak / found[0].peak - 1.0).abs() < 0.1 }
+}
+
+test "a sound that cancels the drum is told from one that helps it" {
+    let x = Vec.filled<f32>(48_000, 0.0)
+    let k = one(.Kick, 3)
+    put(mut x, 0.2, k, 0.8)
+    // 10 ms of silence first, at another rate.
+    let half: Vec<f32> = Vec.filled(240, 0.0)
+    for i in 0..k.len() / 2 { half.push(k[2 * i]) }
+    let turned = [-s for s in half]
+    let good = fit_under(DRUM_RATE, x, [], [0.2, 5.0, std.f64.NAN], 24000.0, half, [])
+    let bad = fit_under(DRUM_RATE, x, x, [0.2], 24000.0, turned, turned)
+    assert (good.lead - 0.01).abs() < 0.0005 && good.peak > 0.0
+    assert good.pairs[0].0 > 0.9 * good.pairs[0].1 && good.pairs[1] == (0.0, 0.0) && good.pairs[2] == (0.0, 0.0)
+    assert bad.pairs[0].0 < -0.9 * bad.pairs[0].1
+    assert fit_under(DRUM_RATE, x, [], [0.2], 48000.0, [0.0, std.f32.NAN], []).pairs.is_empty()
+}

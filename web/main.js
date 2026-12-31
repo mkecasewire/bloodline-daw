@@ -27,6 +27,7 @@ import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
+import { createSupport } from './support.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
@@ -154,6 +155,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  supportListen: 279,
+  supportSound: 280,
   makeVoices: 241,
   stopVoices: 242,
   hearIdea: 55,
@@ -445,6 +448,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const support = createSupport({ ui: () => ui, read: (id) => store.sample(id), report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
@@ -1412,6 +1416,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.supportListen: return argument ? support.listen() : support.stop()
+    case EFFECT.supportSound: return support.compare(argument)
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
@@ -3637,6 +3643,7 @@ async function switchSong(enter) {
     audio.seek(0)
     beats.adapt(-1)
     cancelAlign()
+    support.stop()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

@@ -1,0 +1,577 @@
+/// "Support with a sound…": finds the hits of a recorded drum and puts a second sound under them, on a drum track of its own.
+/// `web/support.js` listens to the clips and to the sound; everything else happens here. The hits show over the clips.
+namespace app
+
+// Requests to the host; see docs/architecture.md.
+priv const SUPPORT_LISTEN: u32 = 279
+priv const SUPPORT_SOUND: u32 = 280
+
+priv const SUPPORT_W: f64 = 560.0
+priv const SUPPORT_H: f64 = 336.0
+priv const SUPPORT_SLIDE_W: f64 = 260.0
+/// Sounds on a page, in rows of four.
+priv const SUPPORT_PAGE: u64 = 16
+/// The longest recording of the project that is offered as a sound, in seconds.
+priv const SUPPORT_LONG_S: f64 = 10.0
+/// Two hits closer than this are one, in seconds.
+priv const SUPPORT_GAP_S: f64 = 0.01
+/// The sound is turned over if it takes away more than this part of what the two could be together.
+priv const SUPPORT_CANCELS: f64 = -0.1
+
+/// Which hits get the sound.
+@derive(Copy, Eq)
+pub enum SupportHits { Kick, Snare, All }
+
+/// Which sounds are listed.
+@derive(Copy, Eq)
+pub enum SupportGroup { Kicks, Snares, Claps, Toms, Own }
+
+/// A sound by its place in the list of sounds, or a recording of the project.
+@derive(Copy, Eq)
+pub enum SupportSound { Listed { index: u64 }, File { sample: u32 } }
+
+/// The settings that slide.
+@derive(Copy, Eq)
+pub enum SupportKnob { Sensitive, Loudness }
+
+/// What the panel and its menu entries ask for. Track 0 stands for the selected clips.
+@derive(Copy)
+pub enum SupportMsg {
+    Open { track: u32 }
+    Hits { of: SupportHits }
+    Slide { knob: SupportKnob, at: f64 }
+    Nudge { knob: SupportKnob, up: bool }
+    LetGo
+    Group { of: SupportGroup }
+    Page
+    Choose { sound: SupportSound }
+    Replace { on: bool }
+    Apply
+}
+
+/// A hit of one of the clips: its place in the clip in seconds, its kind as `support_hits` gives it, and how loud it is heard.
+@derive(Copy)
+priv struct SupportHit { clip: u64, inside: f64, kind: u32, loud: f64 }
+
+/// What the panel holds. The settings stay for the next time; nothing is saved or undone.
+pub struct Supporting {
+    /// The clips as they were when the panel opened. None while it is closed.
+    of: Vec<session.Clip> = []
+    /// All clips of the track are here.
+    whole: bool = false
+    hits: Vec<SupportHit> = []
+    /// How many clips were listened to.
+    heard: u64 = 0
+    /// Grows with every change of what shows over the clips.
+    pub drawn: u64 = 0
+    held: Option<SupportKnob> = .None
+    what: SupportHits = .Kick
+    sensitive: f64 = 0.5
+    loudness: f64 = 1.0
+    replace: bool = false
+    group: SupportGroup = .Kicks
+    page: u64 = 0
+    chosen: Option<SupportSound> = .None
+    /// The recording of the chosen sound, once the project has it.
+    sample: u32 = 0
+    /// The recordings that were there before the panel, which must stay.
+    had: Vec<u32> = []
+    /// What `support_fit` said: where the sound begins, its peak and two numbers for each hit.
+    fit: Vec<f64> = []
+}
+
+priv fn on_support(mut m: Model, msg: SupportMsg) {
+    if msg is .Open { track } { if m.drag.is_none() { open_support(mut m, track) }; return }
+    if !(m.menu is .Support) || m.supporting.of.is_empty() { return }
+    match msg {
+        .Open { .. } => ()
+        .Hits { of } => {
+            m.supporting.what = of
+            let group: SupportGroup = match of { .Kick => .Kicks, .Snare => .Snares, .All => m.supporting.group }
+            if group != m.supporting.group { m.supporting.group = group; m.supporting.page = 0 }
+        }
+        .Slide { knob, at } => {
+            if at.is_finite() { set_support(mut m, knob, at) }
+            m.supporting.held = .Some(knob)
+        }
+        .Nudge { knob, up } => set_support(mut m, knob, support_value(m.supporting, knob) + if up { 0.05 } else { -0.05 })
+        .LetGo => m.supporting.held = .None
+        .Group { of } => { m.supporting.group = of; m.supporting.page = 0 }
+        .Page => {
+            m.supporting.page += 1
+            if m.supporting.page * SUPPORT_PAGE >= support_sounds(m).len() { m.supporting.page = 0 }
+        }
+        .Choose { sound } => choose_support(mut m, sound)
+        .Replace { on } => m.supporting.replace = on
+        .Apply => apply_support(mut m)
+    }
+    m.supporting.drawn += 1
+    m.stale = true
+}
+
+priv fn support_value(x: Supporting, knob: SupportKnob) -> f64 { match knob { .Sensitive => x.sensitive, .Loudness => x.loudness } }
+
+priv fn set_support(mut m: Model, knob: SupportKnob, value: f64) {
+    let now = std.f64.clamp(std.f64.round(value * 20.0) / 20.0, 0.0, 1.0)
+    match knob { .Sensitive => m.supporting.sensitive = now, .Loudness => m.supporting.loudness = now }
+}
+
+priv fn support_settings(x: Supporting) -> Supporting {
+    Supporting { drawn: x.drawn + 1, what: x.what, sensitive: x.sensitive, loudness: x.loudness, replace: x.replace, group: x.group }
+}
+
+priv fn open_support(mut m: Model, track: u32) {
+    m.finish_edit()
+    end_support(mut m)
+    m.menu = .None
+    m.notice = ""
+    if m.taking() { m.notice = stop_first("support a drum"); return }
+    let ids = if track == 0 { picked_audio_clips(m) } else { audio_clips_of(m, track) }
+    if ids.is_empty() { m.notice = if track == 0 { "Select audio clips first." } else { "This track has no audio clips." }; return }
+    let of: Vec<session.Clip> = []
+    for id in ids { if m.song.clip(id) is .Some(c) { of.push(c.to_owned()) } }
+    let home = of[0].track
+    if of.view_of().any({ c => c.track != home }) { m.notice = "Select clips of one track. Each drum gets a sound of its own."; return }
+    if m.song.track(home) is .Some(t) && t.frozen.is_some() { m.notice = "Unfreeze the track first."; return }
+    of.sort_by { a, b => a.start.cmp(b.start) }
+    m.supporting = support_settings(m.supporting)
+    m.supporting.whole = audio_clips_of(m, home).len() == of.len()
+    m.supporting.of = of
+    m.supporting.had = [s.id for s in m.song.samples()]
+    m.picked = ids
+    m.reveal_picked()
+    m.menu = .Support
+    m.ask(SUPPORT_LISTEN, 1.0)
+    m.stale = true
+}
+
+priv fn audio_clips_of(m: Model, track: u32) -> Vec<u32> { [c.id for c in m.song.project().clips if c.track == track && m.song.sample(c.sample).is_some()] }
+
+priv fn end_support(mut m: Model) {
+    if m.supporting.of.is_empty() { return }
+    m.ask(SUPPORT_LISTEN, 0.0)
+    if m.preview.playing { m.preview_play(false) }
+    drop_support_sound(mut m)
+    m.supporting = support_settings(m.supporting)
+    if m.menu is .Support { m.menu = .None }
+    m.stale = true
+}
+
+// Escape, a click beside the panel or a change of the clips ends it.
+priv fn check_support(mut m: Model) {
+    if m.supporting.of.is_empty() { return }
+    let same = m.menu is .Support && !m.taking() && m.supporting.of.view_of().all({ x => m.song.clip(x.id) is .Some(c) && c == x })
+    if !same { end_support(mut m) }
+}
+
+// Hits
+
+// The hits of one clip: rows of seconds from its left edge, a kind and a peak. False if they are not wanted.
+priv fn take_support_hits(mut m: Model, clip: u32, rows: [f64]) -> bool {
+    let at = m.supporting.heard
+    if at >= m.supporting.of.len() || m.supporting.of[at].id != clip || rows.len() % 3 != 0 { return false }
+    for x in rows { if !x.is_finite() || x < 0.0 { return false } }
+    let c = m.supporting.of[at].clone()
+    // The sound is compared with exactly these, so none can be left out here.
+    for i in 0..rows.len() / 3 { if rows[3 * i] >= c.dur { return false } }
+    for i in 0..rows.len() / 3 {
+        let inside = rows[3 * i]
+        let loud = rows[3 * i + 2] * c.gain * c.level_at(c.offset + inside)
+        m.supporting.hits.push(SupportHit { clip: at, inside, kind: std.f64.min(rows[3 * i + 1], 4.0).to_u32(), loud })
+    }
+    m.supporting.heard += 1
+    m.supporting.drawn += 1
+    if m.supporting.heard == m.supporting.of.len() { fit_support(mut m) }
+    m.stale = true
+    true
+}
+
+priv fn support_kind(what: SupportHits, kind: u32) -> bool { match what { .Kick => kind == 0, .Snare => kind == 1, .All => true } }
+
+// The places in `hits` of those that get the sound, and how loud the loudest is.
+priv fn support_places(x: Supporting) -> (Vec<u64>, f64) {
+    let most = 0.0f64
+    for h in x.hits { if support_kind(x.what, h.kind) { most = std.f64.max(most, h.loud) } }
+    // From 6 to 48 dB below the loudest.
+    let least = most * std.f64.pow(10.0, -(6.0 + 42.0 * x.sensitive) / 20.0)
+    ([i for i in 0..x.hits.len() if support_kind(x.what, x.hits[i].kind) && x.hits[i].loud >= least && x.hits[i].loud > 0.0], most)
+}
+
+/// Where the hits of a clip are while the panel is open: seconds in the clip, how loud from 0 to 1, and whether they get the sound.
+pub fn Model.support_marks(m: Model, clip: u32) -> Vec<(f64, f64, bool)> {
+    let x: view Supporting = m.supporting
+    let .Some(at) = x.of.find_index({ c => c.id == clip }) else { return [] }
+    let (taken, most) = support_places(x)
+    let marks: Vec<(f64, f64, bool)> = []
+    let next: u64 = 0
+    for i in 0..x.hits.len() {
+        while next < taken.len() && taken[next] < i { next += 1 }
+        let h = x.hits[i]
+        if h.clip != at || !support_kind(x.what, h.kind) || most == 0.0 { continue }
+        marks.push((h.inside, h.loud / most, next < taken.len() && taken[next] == i))
+    }
+    marks
+}
+
+// Lines over a clip whose picture is `room` high from `y`: bright for a hit that gets the sound, as high as it is loud.
+priv fn paint_support(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, room: f64) {
+    let w = m.timeline_w()
+    for (inside, loud, on) in m.support_marks(c.id) {
+        let x = std.f64.floor(m.x_of(c.beat_at(inside, m.bpm())))
+        if x < 0.0 || x >= w { continue }
+        // 48 dB from bottom to top.
+        let h = std.f64.max(4.0, room * std.f64.clamp(1.0 + 20.0 * std.f64.log10(loud) / 48.0, 0.0, 1.0))
+        block(mut v, x, y + room - h, if on { 2.0 } else { 1.0 }, h, rgb(if on { ON } else { DARK }))
+    }
+}
+
+// The sound
+
+priv fn support_sounds(m: Model) -> Vec<SupportSound> {
+    let of = m.supporting.group
+    if of is .Own {
+        let out: Vec<SupportSound> = []
+        for s in m.song.samples() {
+            if !s.complete() || s.seconds() > SUPPORT_LONG_S || !m.supporting.had.contains(s.id) { continue }
+            if m.supporting.of.view_of().any({ c => c.sample == s.id }) { continue }
+            out.push(.File { sample: s.id })
+        }
+        for i in 0..m.builtin.own.files.len() { if m.builtin.own.files[i].seconds <= SUPPORT_LONG_S { out.push(.Listed { index: sounds.SOUNDS.len() + i }) } }
+        return out
+    }
+    let category: sounds.Category = match of { .Kicks => .Kick, .Snares => .Snare, .Claps => .Clap, .Toms => .Tom, .Own => .Percussion }
+    [SupportSound.Listed { index: i } for i in 0..sounds.SOUNDS.len() if sounds.SOUNDS[i].category == category]
+}
+
+priv fn support_title(m: Model, sound: SupportSound) -> str {
+    match sound { .Listed { index } => m.sound_title(index), .File { sample } => if m.song.sample(sample) is .Some(s) { s.name.clone() } else { "" } }
+}
+
+// Plays the sound by itself and has it brought into the project. It is not placed before Apply.
+priv fn choose_support(mut m: Model, sound: SupportSound) {
+    if m.preview.playing { m.preview_play(false) }
+    let again = m.supporting.chosen == .Some(sound)
+    match sound {
+        .Listed { index } => {
+            if !m.is_sound(index) { return }
+            m.preview.sound = .Some(index)
+        }
+        .File { sample } => {
+            if m.song.sample(sample).is_none() { return }
+            m.preview.sound = .None
+            m.preview.sample = sample
+        }
+    }
+    m.preview_play(true)
+    if again && (m.supporting.sample != 0 || support_waits(m)) { return }
+    drop_support_sound(mut m)
+    m.supporting.chosen = .Some(sound)
+    match sound {
+        .Listed { index } => m.wish_builtin(index, .Support)
+        .File { sample } => { m.supporting.sample = sample; fit_support(mut m) }
+    }
+}
+
+priv fn support_waits(m: Model) -> bool { m.builtin.wishes.view_of().any({ w => w.goal is .Support }) }
+
+priv fn drop_support_sound(mut m: Model) {
+    m.builtin.wishes.retain { w => !(w.goal is .Support) }
+    let old = m.supporting.sample
+    m.supporting.sample = 0
+    m.supporting.chosen = .None
+    m.supporting.fit = []
+    if old != 0 && !m.supporting.had.contains(old) { m.forget_unused(old) }
+}
+
+/// Takes the recording of the chosen sound, or 0 if it could not be made.
+pub fn Model.support_made(mut m: Model, sample: u32) {
+    m.stale = true
+    if m.supporting.of.is_empty() || sample == 0 { drop_support_sound(mut m); return }
+    m.supporting.sample = sample
+    fit_support(mut m)
+}
+
+// Has the sound compared with the recording, once both are there.
+priv fn fit_support(mut m: Model) {
+    if m.supporting.sample == 0 || m.supporting.heard < m.supporting.of.len() { return }
+    m.supporting.fit = []
+    m.ask(SUPPORT_SOUND, m.supporting.sample.to_f64())
+}
+
+priv fn take_support_fit(mut m: Model, sample: u32, words: [f64]) -> bool {
+    let x: view Supporting = m.supporting
+    if x.of.is_empty() || x.sample != sample || sample == 0 || !x.fit.is_empty() { return false }
+    m.stale = true
+    let fine = words.len() == 2 + 2 * x.hits.len() && words[0] >= 0.0 && words[1] > 0.0
+    for w in words { if !w.is_finite() { fine = false } }
+    if !fine {
+        drop_support_sound(mut m)
+        m.notice = "This sound is silent or could not be read. Choose another one."
+        return false
+    }
+    m.supporting.fit = words.to_vec()
+    true
+}
+
+/// Whether the sound would take the hits away instead of adding to them. Under a muted original it cannot.
+priv fn support_turned(x: Supporting) -> bool {
+    if x.replace || x.fit.is_empty() { return false }
+    let (both, most) = (0.0f64, 0.0f64)
+    for i in support_places(x).0 {
+        let gain = x.of[x.hits[i].clip].gain
+        both += x.fit[2 + 2 * i] * gain
+        most += x.fit[3 + 2 * i] * gain
+    }
+    both < SUPPORT_CANCELS * most
+}
+
+// The new track
+
+// The notes from beat `from` on. Hits of clips that overlap are one.
+priv fn support_notes(m: Model, from: f64) -> Vec<notes.Note> {
+    let x: view Supporting = m.supporting
+    let bpm = m.bpm()
+    let (places, most) = support_places(x)
+    let found: Vec<(f64, f64)> = []
+    for i in places {
+        let c: view session.Clip = x.of[x.hits[i].clip]
+        found.push((c.beat_at(x.hits[i].inside, bpm), x.hits[i].loud / most))
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<notes.Note> = []
+    for (beat, loud) in found {
+        let velocity = std.f64.clamp(std.f64.pow(loud, x.loudness), 0.01, 1.0)
+        if !out.is_empty() {
+            let last = out.len() - 1
+            if bpm.between(from + out[last].start, beat) < SUPPORT_GAP_S { out[last].velocity = std.f64.max(out[last].velocity, velocity); continue }
+            out[last].length = std.f64.min(out[last].length, beat - from - out[last].start)
+        }
+        out.push(notes.Note { start: beat - from, length: 0.25, pitch: catalog.DRUM_FIRST.to_i32(), velocity })
+    }
+    out
+}
+
+priv fn support_ready(m: Model) -> bool { !m.supporting.fit.is_empty() && !support_places(m.supporting).0.is_empty() }
+
+priv fn apply_support(mut m: Model) {
+    if !support_ready(m) || m.song.in_gesture() { return }
+    let turned = support_turned(m.supporting)
+    let home = m.supporting.of[0].track
+    let replace = m.supporting.replace
+    let whole = m.supporting.whole
+    let used = m.supporting.chosen
+    m.song.begin()
+    let made = place_support(mut m, turned)
+    if made.is_none() { m.song.cancel() } else { m.song.commit() }
+    end_support(mut m)
+    let .Some((clip, track, count)) = made else {
+        m.notice = "The drum track does not fit into this project. Nothing was changed."
+        return
+    }
+    if used is .Some(.Listed { index }) { m.sound_used(index) }
+    m.heights.remove(track)
+    m.range = .None
+    m.track = .Some(track)
+    m.on_track = false
+    m.picked = [clip]
+    m.reveal_picked()
+    let name = if m.song.track(home) is .Some(t) { t.name.clone() } else { "" }
+    let first = "${counted(count, "hit")} of “$name” ${if replace { "replaced" } else { "supported" }}."
+    let second = if !replace { if turned { " The sound cancelled the original, so it was turned over with a Stereo tool." } else { "" } }
+        else if whole { " The original track is muted." } else { " The original clips are turned down to silence." }
+    m.notice = "$first$second"
+}
+
+// Makes the track below the original one. Gives the new clip, its track and how many notes it has, or none if something did not fit.
+priv fn place_support(mut m: Model, turned: bool) -> Option<(u32, u32, u64)> {
+    let of = m.supporting.of.clone()
+    let bpm = m.bpm()
+    let (from, to) = (of[0].start, of[0].end(bpm))
+    for c in of { to = std.f64.max(to, c.end(bpm)) }
+    let xs = support_notes(m, from)
+    let title = support_title(m, m.supporting.chosen ?? return .None)
+    let track = track_below(mut m, of[0], title) ?? return .None
+    let device = m.song.set_instrument(track, catalog.DRUMS) ?? return .None
+    if !support_pad(mut m, device) { return .None }
+    let (gain, pan, delay) = if m.song.track(of[0].track) is .Some(t) { (t.gain, t.pan, t.delay) } else { return .None }
+    if !m.song.set_track_gain(track, gain) || !m.song.set_track_pan(track, pan) || !m.song.set_track_delay(track, delay) { return .None }
+    if turned {
+        let tool = m.song.add_effect(track, catalog.STEREO_TOOL, 0) ?? return .None
+        for index in [catalog.ST_INVERT_L, catalog.ST_INVERT_R] { if !m.song.set_device_param(tool, index.to_u32(), 1.0) { return .None } }
+    }
+    let clip = m.song.add_note_clip(track, title, from, to - from, xs) ?? return .None
+    if m.supporting.replace {
+        if m.supporting.whole { if !m.song.set_track_mute(of[0].track, true) { return .None } }
+        else { for c in of { if !m.song.set_clip_gain(c.id, 0.0) { return .None } } }
+    }
+    .Some((clip, track, xs.len()))
+}
+
+// Puts the sound on the first pad, from its first sound to its end, so loud that the hardest note is as high as the loudest hit.
+priv fn support_pad(mut m: Model, id: u32) -> bool {
+    let sample = m.supporting.sample
+    let seconds = if m.song.sample(sample) is .Some(s) { s.seconds() } else { return false }
+    let start = std.f64.clamp(m.supporting.fit[0] / seconds, 0.0, 1.0)
+    let level = support_places(m.supporting).1 / m.supporting.fit[1]
+    if !m.song.set_device_sample(id, 0, sample) { return false }
+    for i in 0..catalog.PAD_PARAMS {
+        let .Some(p) = catalog.param(catalog.DRUMS, i) else { return false }
+        let value = match i {
+            0 => catalog.PAD_SAMPLE.to_f64()
+            1 => 0.0
+            2 => start
+            3 => 1.0 - start
+            // The longest, so that the sound keeps its own decay.
+            4 => p.max
+            5 => 0.0
+            6 => level
+            9 => 0.0
+            _ => p.default
+        }
+        if !m.song.set_device_param(id, i, value) { return false }
+    }
+    true
+}
+
+// Drawing
+
+priv fn support_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view Supporting = m.supporting
+    if x.of.is_empty() { return }
+    // Where it does not hide the clips.
+    let low = if m.rows().find_index({ r => m.song.project().tracks[r.ix].id == x.of[0].track }) is .Some(i) { let r = m.rows()[i]; r.y + r.h / 2.0 > m.lanes_h() / 2.0 } else { false }
+    let y = if low { BAR_H + 6.0 } else { std.f64.max(0.0, m.h - m.status_h() - SUPPORT_H - 6.0) }
+    panel(mut v, m, (m.w - SUPPORT_W) / 2.0, y, SUPPORT_W, SUPPORT_H) { mut v =>
+        v.col("support", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "title", "Support with a sound", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "clip", if x.of.len() == 1 { x.of[0].name.clone() } else { "${x.of.len()} clips of ${if m.song.track(x.of[0].track) is .Some(t) { t.name.clone() } else { "" }}" }, 11.0, 0, DIM_TEXT)
+            v.row("what", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                support_choice(mut v, "kick", "Kick", 66.0, x.what is .Kick, .Hits { of: .Kick })
+                support_choice(mut v, "snare", "Snare", 66.0, x.what is .Snare, .Hits { of: .Snare })
+                support_choice(mut v, "all", "All hits", 66.0, x.what is .All, .Hits { of: .All })
+                v.space()
+                support_choice(mut v, "under", "Add under it", 100.0, !x.replace, .Replace { on: false })
+                support_choice(mut v, "replace", "Replace it", 100.0, x.replace, .Replace { on: true })
+            }
+            support_slider(mut v, x, .Sensitive, "Sensitivity")
+            support_slider(mut v, x, .Loudness, "Follow the loudness")
+            v.row("groups", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                for (key, label, of) in [("kicks", "Kicks", SupportGroup.Kicks), ("snares", "Snares", .Snares), ("claps", "Claps", .Claps), ("toms", "Toms", .Toms), ("own", "Your own", .Own)] {
+                    support_choice(mut v, key, label, 72.0, x.group == of, .Group { of })
+                }
+                v.space()
+                if support_sounds(m).len() > SUPPORT_PAGE { button(mut v, "page", "More sounds", .Plain, 90.0, 24.0, false, Msg.Support { msg: .Page }) }
+            }
+            support_list(mut v, m)
+            let (first, second) = support_words(m)
+            whole_line(mut v, "result", first, 11.0, 0, TEXT)
+            whole_line(mut v, "note", second, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                let ready = support_ready(m)
+                button(mut v, "apply", "Apply", if ready { .On } else { .Off }, 80.0, 26.0, false, Msg.Support { msg: .Apply })
+                v.describe(if ready { 0 } else { ui.DISABLED }, "$first $second")
+            }
+        }
+    }
+}
+
+priv fn support_list(mut v: ui.View<Msg>, m: Model) {
+    let all = support_sounds(m)
+    let from = m.supporting.page * SUPPORT_PAGE
+    v.col("sounds", ui.Box { h: px(94.0), gap: 2.0 }) { mut v =>
+        if all.is_empty() { whole_line(mut v, "none", "Put short files into this project, or add a folder under Built-in sounds, and they show here.", 11.0, 0, DIM_TEXT) }
+        for row in 0..SUPPORT_PAGE / 4 { v.row_ix(row, ui.Box { h: px(22.0), gap: 4.0 }) { mut v =>
+            for i in from + 4 * row..std.num.min(all.len(), from + 4 * row + 4) { v.col_ix(i, ui.Box {}) { mut v =>
+                support_choice(mut v, "sound", support_title(m, all[i]), 130.0, m.supporting.chosen == .Some(all[i]), .Choose { sound: all[i] })
+            } }
+        } }
+    }
+}
+
+// The two lines under the sounds: what will be made, and what else there is to know.
+priv fn support_words(m: Model) -> (str, str) {
+    let x: view Supporting = m.supporting
+    if x.heard < x.of.len() { return ("Listening for hits… ${x.heard} of ${x.of.len()}", "") }
+    let n = support_places(x).0.len()
+    if n == 0 { return ("No hits found.", if x.what is .All { "" } else { "Try All hits." }) }
+    let what = match x.what { .Kick => "kick", .Snare => "snare", .All => "hit" }
+    let found = "${counted(n, what)}, bright over the clips."
+    if x.chosen.is_none() { return (found, "Choose a sound. You hear it once.") }
+    if x.fit.is_empty() { return (found, "Comparing the sound with the recording…") }
+    (found, if x.replace { if x.whole { "The original track will be muted." } else { "The original clips will be turned down to silence." } }
+        else if support_turned(x) { "This sound cancels the original at the start of the hits, so it will be turned over." }
+        else { "The sound and the original start the same way up." })
+}
+
+priv fn support_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: SupportMsg) {
+    button(mut v, key, label, if on { .On } else { .Plain }, w, 22.0, false, Msg.Support { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn support_slider(mut v: ui.View<Msg>, x: Supporting, knob: SupportKnob, name: str) {
+    let at = support_value(x, knob)
+    let text = "${short_number(at * 100.0, 0)}%"
+    let held = x.held == .Some(knob)
+    let w = SUPPORT_SLIDE_W
+    v.row(name, ui.Box { h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("label", name, px(120.0), px(16.0), caption)
+        v.stack("slider", ui.Box { w: px(w), h: px(20.0) }) { mut v =>
+            block(mut v, 0.0, 7.0, w, 6.0, rgb(TROUGH))
+            block(mut v, 0.0, 7.0, w * at, 6.0, rgb(FILL))
+            block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", name, .Fill, .Fill, clear, Msg.Support { msg: .LetGo })
+            describe_slider(mut v, at, text)
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Support { msg: .Nudge { knob, up } }) }
+            v.on_input(|move e| {
+                let slide = Msg.Support { msg: .Slide { knob, at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(move slide)
+                    .Move if held => .Send(move slide)
+                    .Up { .. } | .Cancel if held => .Send(Msg.Support { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        }
+        v.text_box("value", text, px(56.0), px(16.0), caption)
+    }
+}
+
+/// Writes the clips that are to be listened to, in this order. Returns how many there are.
+@export("app_support_clips")
+pub fn app_support_clips(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words([c.id.to_f64() for c in s.model.supporting.of], mut out)
+}
+
+/// Accepts what `support_hits` said about one clip, as rows of seconds from its left edge, kind and peak.
+@export("app_support_hits")
+pub fn app_support_hits(handle: u64, clip: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    check_support(mut s.model)
+    take_support_hits(mut s.model, clip, rows)
+}
+
+/// Accepts what `support_fit` said about the sound with this sample id, with the hits of all clips in the order they came.
+/// Nothing at all says that it could not be read.
+@export("app_support_fit")
+pub fn app_support_fit(handle: u64, sample: u32, words: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    check_support(mut s.model)
+    take_support_fit(mut s.model, sample, words)
+}
+
+/// Closes the panel because the clips could not be listened to. The host has said why.
+@export("app_support_failed")
+pub fn app_support_failed(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    end_support(mut s.model)
+}

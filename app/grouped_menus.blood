@@ -131,6 +131,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
+    (.Clip, "Notes", "Support with a sound…", "Support with a sound…")
     (.Clip, "Notes", "Find the chords", "Find the chords")
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
@@ -161,6 +162,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Layers and drums", "Add a layer", "Add a layer")
     (.Track, "Layers and drums", "Notes from…", "Notes from…")
     (.Track, "Layers and drums", "Split all drums", "Split all drums")
+    (.Track, "Layers and drums", "Support with a sound…", "Support the track with a sound…")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
     (.Track, "Export", "Export sheet music", "Export sheet music of the track")
@@ -260,6 +262,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
+        "Support with a sound…" => if e.why.is_empty() && picked_audio_clips(m).is_empty() { e.why = "Select audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
@@ -280,6 +283,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
         "Group" => e.label = "Group$all"
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && catalog.is_drums(d.kind)) { e.why = "Only a track with a drum machine has drums to split." }
+        "Support with a sound…" => if e.why.is_empty() && audio_clips_of(m, id).is_empty() { e.why = "This track has no audio clips." }
         "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
         "Freeze" | "Unfreeze" | "Flatten to audio" => {
             for (label, msg) in renders {

@@ -66,6 +66,8 @@ pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
     accepted
 }
 
+priv fn kind_word(kind: transcribe.Drum) -> f64 { match kind { .Kick => 0.0, .Snare => 1.0, .ClosedHat => 2.0, .OpenHat => 3.0, .Other => 4.0 } }
+
 // All times are seconds. The first word identifies the job, even when there are no events.
 priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
     let words: Vec<f64> = [kind.to_f64()]
@@ -114,13 +116,7 @@ priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
             } else {
                 for hit in transcribe.drums(r, .None) {
                     words.push(hit.time)
-                    words.push(match hit.kind {
-                        .Kick => 0.0
-                        .Snare => 1.0
-                        .ClosedHat => 2.0
-                        .OpenHat => 3.0
-                        .Other => 4.0
-                    })
+                    words.push(kind_word(hit.kind))
                     words.push(hit.strength.to_f64())
                 }
             }
