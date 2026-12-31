@@ -225,6 +225,7 @@ export const PANELS = [
   panel('templates', 'New from template…'),
   panel('video for posting', 'Video for posting…'),
   panel('album', 'Put together an album…'),
+  panel('copy for somebody else', 'Save a copy for somebody else…', { click: 'Leave out what cannot be heard' }),
   panel('credits', 'Credits: who wrote, played and sang…', { click: 'Add the tracks' }),
   panel('mix of songs', 'Mix songs into a set…'),
   panel('first steps', 'First steps…'),

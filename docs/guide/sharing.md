@@ -16,6 +16,19 @@ as a new song.
 
 The list in this window lasts until you close or reload Bloodline. Times are measured from the beginning of the exported mix, so paste a reply before you move a section. Notes in **To do** then move along.
 
+## Give a copy away without what cannot be heard
+
+A saved copy holds more than one hears: the original of a [covered word](arrangement.md), takes that you did not choose, sound beyond the
+edges of clips, unused recordings, notes to yourself and the names of your files.
+
+1. Choose **Project › Copy for somebody else…** in the project menu and tick **Leave out what cannot be heard**. The window lists what goes, and the size before and after.
+2. Click **Save the copy** and send the download. It sounds the same as your song.
+
+Your own song does not change. Keep it, because the copy cannot bring back what is gone. Only new files are smaller: copies that you
+have already sent stay as they are. A recording that an instrument plays, or that plays at another tempo or pitch, stays whole, and
+the window says so. Tracks that you muted stay too: delete them first if nobody may hear them.
+[Save a copy for somebody else…](app)
+
 ## Send tracks
 
 1. Click a track name on the right, or select clips on several tracks. Dragging a time range across several tracks works too. The file contains the **whole tracks**, even if you selected only a few bars.

@@ -880,6 +880,9 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Export and share
 
+- **Give a song away without its secrets.** A copy for somebody else can leave out the original of covered words, other
+  takes, sound beyond the clips, notes to yourself and the names of your files. [Save a copy for somebody else…](app)
+  See [Swap tracks with a friend](sharing.md).
 - **Save the finished song as MP3 or FLAC too.** Finish for release now has every format of the export, with artist, album and
   picture, and says if compressing lifted the peaks above the limit. [Finish for release…](app) Read more in
   [Finish a mix for release](finish.md).
