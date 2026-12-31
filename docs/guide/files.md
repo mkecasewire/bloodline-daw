@@ -10,12 +10,13 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 ![In the project menu, Import audio is the first item under Import.](files.png)
 
 - To line up several recordings, stop playback. Click the numbered ruler where they should
-  start. Choose **Import › Import audio** (or click **Import audio** at the top right) and select the files together. They start at the marker
+  start. Choose **Import › Import audio** and select the files together. They start at the marker
   on separate tracks. A selected empty track can take the first file.
 - The **+** beside **Project audio** opens the same picker. During playback a file can land
   at the moving playhead. Stop first if the position matters.
 - To place a sound by hand, drop a file on a track or below the tracks to make a new one.
-  Drop several files together on an existing track to put them end to end.
+  Drop several files together on an existing track to put them end to end. If their names or equal lengths say that they are microphones of one talk, the line at
+  the bottom offers **Put each on a track of its own**, all beginning together.
   Dropping a clip over another can replace the part it covers.
 - To collect sounds first, drop a whole folder, or choose **Import › Import a folder…** in the menu beside
   the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
@@ -29,6 +30,8 @@ to keep the clip. See [Time and tempo](time.md).
 
 WAV and AIFF files work in every browser. The browser decodes the rest: MP3 and FLAC work in Chromium. If it cannot
 read a file, try saving a mono or stereo WAV in the program that made it.
+
+To turn many files into another format without a song, use [Convert files…](app). [Export](export.md) says how, and what a new file can keep.
 
 ## Listen before placing a clip
 
@@ -72,7 +75,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
 
 - Files that are not in the song yet get a track each. A clip that would cover another also gets a track of its own.
 - For one clip, right-click it and choose **Time › Put it where it was recorded**. For all files, choose
-  **Project › Put files where recorded** in the project menu.
+  **Import › Put files where recorded** in the project menu.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
 - Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
@@ -99,6 +102,7 @@ The strip looks for cuts in the visible part. Quick flashes, subtle cuts and two
 - In a song with one steady tempo, select a time range between two moments in the video. **Fit tempo** puts a whole beat
   on each end. It can change the tempo between the start of the video and the first moment too. **Undo** takes it all back.
   Then select from the end of that range to a later moment and press **Fit tempo** again, so that the music meets one cut after another.
+- With a video, the button **Use … BPM** of a clip asks before it changes a tempo that was set or fitted.
 
 The song remembers the name and start of the video, but a saved song file does not hold the pictures. This browser keeps
 the video if there is enough room. Otherwise the window asks for the file by name when you open the song. To put the finished music

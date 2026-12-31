@@ -176,6 +176,21 @@ fn Roll.over_clips(r: Roll) -> Over {
     out
 }
 
+/// The parts of its list that show, each as the beats of the song where it begins and ends and where the list begins: that of the clip
+/// itself, then those of its open linked copies, which can show other takes.
+fn Roll.windows(r: Roll) -> Vec<(f64, f64, f64)> {
+    let out: Vec<(f64, f64, f64)> = [(r.from, r.to, r.origin)]
+    let .Some(h) = r.clips.find_index({ c => c.id == r.clip }) else { return out }
+    let link = r.clips[h].link
+    for c in r.clips { if link != 0 && c.link == link && c.id != r.clip { out.push((c.from, c.to, c.origin)) } }
+    out
+}
+
+/// The first of these parts with a note that starts at a beat of the list. None if it does not show.
+fn window_with(parts: [(f64, f64, f64)], start: f64) -> Option<u64> {
+    parts.find_index({ w => start + w.2 >= w.0 - 0.000001 && start + w.2 < w.1 })
+}
+
 /// Says which frozen tracks a command left alone, or nothing.
 fn left_alone(tracks: Vec<str>) -> str {
     if tracks.is_empty() { "" } else if tracks.len() == 1 { "${tracks[0]} is frozen, so its notes stay as they are." } else { "${std.text.join(tracks, ", ")} are frozen, so their notes stay as they are." }

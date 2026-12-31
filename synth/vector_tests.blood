@@ -87,8 +87,9 @@ test "the path of four sounds is where it should be after two bars" {
 test "four sounds have starting sounds of an even level that end" {
     let ok = true
     for index in 0..catalog.preset_count(VECTOR) {
-        // As written: `tools/sound_levels.mjs` brings each to its level in a phrase that suits it.
-        let .Some(sound) = catalog.first_preset(VECTOR, index) else { assert false; return }
+        // The first 18 as they are offered, with trims that suit this chord as well. The later ones as written, for
+        // `tools/sound_levels.mjs` brings each of them to its level in a phrase that suits it.
+        let .Some(sound) = (if index < 18 { catalog.preset(VECTOR, index) } else { catalog.first_preset(VECTOR, index) }) else { assert false; return }
         let i = make(VECTOR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
         let low = catalog.sound_group(VECTOR, index) == "Bass"

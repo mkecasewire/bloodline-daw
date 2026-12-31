@@ -14,6 +14,12 @@ priv fn press_on(mut r: Rig, name: str, i: u64) {
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
 
+/// What the switch of a setting is called, or without a setting that of the whole effect or instrument. Tests find switches with this.
+fn switch_of(kind: u32, setting: Option<u32>) -> str {
+    let device = catalog.kind_name(kind) ?? ""
+    if setting is .Some(i) && catalog.param(kind, i) is .Some(p) { setting_switch_name(device, p.name) } else { device_switch_name(device) }
+}
+
 priv fn add_named(mut r: Rig, name: str) {
     press_on(mut r, "+ Add", 0)
     // The menu lies over a row of the same name, so it comes last.
@@ -71,7 +77,7 @@ test "effects are added, moved, switched off, removed and brought back" {
     r.lift(0, x + 60.0, top + 2.0)
     assert kinds(r) == [catalog.REVERB, catalog.EQUALISER, catalog.DELAY]
     let id = edited(r)
-    press_on(mut r, "On", 0)
+    press_on(mut r, switch_of(catalog.REVERB, .None), 0)
     assert r.m.song.device(id) is .Some(d) && !d.on
     press_on(mut r, "Remove", 0)
     assert kinds(r) == [catalog.EQUALISER, catalog.DELAY]
@@ -195,10 +201,10 @@ test "Room warns about too many active effects and refuses an overlong recording
 
 test "values show and take their units" {
     let hz = catalog.params(catalog.EQUALISER)[2].clone()
-    assert setting_text(hz, 400.0) == "400 Hz" && setting_text(hz, 2500.0) == "2.5 kHz"
-    assert parse_setting(hz, "2.5 kHz") == .Some(2500.0) && parse_setting(hz, "3k") == .Some(3000.0)
-    assert parse_setting(hz, "440 Hz") == .Some(440.0) && parse_setting(hz, "440") == .Some(440.0)
-    assert parse_setting(hz, "5").is_none() && parse_setting(hz, "loud").is_none()
+    assert setting_text(NoteNames {}, hz, 400.0) == "400 Hz" && setting_text(NoteNames {}, hz, 2500.0) == "2.5 kHz"
+    assert parse_setting(NoteNames {}, hz, "2.5 kHz") == .Some(2500.0) && parse_setting(NoteNames {}, hz, "3k") == .Some(3000.0)
+    assert parse_setting(NoteNames {}, hz, "440 Hz") == .Some(440.0) && parse_setting(NoteNames {}, hz, "440") == .Some(440.0)
+    assert parse_setting(NoteNames {}, hz, "5").is_none() && parse_setting(NoteNames {}, hz, "loud").is_none()
 }
 
 test "the curve is the response of the equaliser" {
@@ -250,7 +256,7 @@ test "the panel follows the track that is clicked, and the main track has a chai
     press_on(mut r, "Effects of Main", 0)
     add_named(mut r, "Limiter")
     assert r.m.song.project().main_effects.len() == 1
-    press_on(mut r, "Close", 0)
+    press_on(mut r, "Close the effects", 0)
     assert r.m.dock.is_none()
 }
 
@@ -264,7 +270,7 @@ test "a compressor follows another track, before or after its effects, and the m
     assert r.m.song.device(id) is .Some(d) && d.key == b && !d.key_before
     press_on(mut r, "Before its effects", 0)
     assert r.m.song.device(id) is .Some(d) && d.key == b && d.key_before
-    press_on(mut r, "Off", 0)
+    press_on(mut r, switch_of(catalog.COMPRESSOR, .Some(catalog.COMP_KEY_LISTEN.to_u32())), 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.COMP_KEY_LISTEN] == 1.0
     let other = r.m.song.add_effect(b, catalog.COMPRESSOR, 0) ?? 0
     assert r.m.song.key_choices(other).is_empty()
@@ -405,10 +411,10 @@ test "the offset of an arpeggiator has a menu with numbers below zero" {
     r.m.menu = .Choice { index: notefx.ARP_OFFSET, x: 300.0, y: 300.0 }
     r.redraw()
     assert r.m.choices(notefx.ARP_OFFSET) == 17.0
-    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
-    assert choice_text(catalog.SPACE, catalog.SPACE_SHAPE.to_u32(), 1.0) == "Cut off" && choice_text(catalog.SPACE, catalog.SPACE_START_IN.to_u32(), 0.0) == "ms"
-    assert choice_text(catalog.SPACE, catalog.SPACE_INTERVAL.to_u32(), 2.0) == "Fifth down"
-    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
+    assert choice_text(NoteNames {}, catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(NoteNames {}, catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
+    assert choice_text(NoteNames {}, catalog.SPACE, catalog.SPACE_SHAPE.to_u32(), 1.0) == "Cut off" && choice_text(NoteNames {}, catalog.SPACE, catalog.SPACE_START_IN.to_u32(), 0.0) == "ms"
+    assert choice_text(NoteNames {}, catalog.SPACE, catalog.SPACE_INTERVAL.to_u32(), 2.0) == "Fifth down"
+    assert choice_text(NoteNames {}, catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(NoteNames {}, catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
 }
 
 test "Room keeps the original sound on a track and gives a return the room alone" {
@@ -435,7 +441,7 @@ test "the tables of the wavetable synth are chosen by name, in a menu that fits 
     r.press_button("Osc A table")
     r.press_button("Plucked string")
     assert r.m.song.device(id) is .Some(d) && d.params[0] == 32.0
-    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Own table"
+    assert choice_text(NoteNames {}, catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Own table"
 }
 
 test "the picture of a motion of a table stays among the new tables, as in the engine" {
@@ -468,7 +474,7 @@ test "pitch and harmony begins in the key of the song and takes a new one with a
 }
 
 test "the choices of pitch and harmony are words, and its scales are those of the song" {
-    assert choice_text(catalog.PITCHER, catalog.PITCHER_KEY.to_u32(), 6.0) == "F#" && choice_text(catalog.PITCHER, catalog.PITCHER_SCALE.to_u32(), 4.0) == "Dorian"
+    assert choice_text(NoteNames {}, catalog.PITCHER, catalog.PITCHER_KEY.to_u32(), 6.0) == "F#" && choice_text(NoteNames {}, catalog.PITCHER, catalog.PITCHER_SCALE.to_u32(), 4.0) == "Dorian"
     for i in 0..ROLL_SCALES.len() {
         let bits = 0u32
         for step in ROLL_SCALES[i].1.intervals() { bits |= 1u32 << step.to_u32() }
@@ -494,7 +500,7 @@ test "Equaliser 8 opens from the four bands and edits its eighth point" {
     r.press_button("Turn into Equaliser 8")
     assert edited(r) == id && kinds(r) == [catalog.LARGE_EQ]
     r.press_button("8")
-    r.press_button("Band off")
+    r.press_button("Equaliser 8, band 8")
     r.press_button("Channel")
     r.press_button("Sides")
     let (x, y) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 7)

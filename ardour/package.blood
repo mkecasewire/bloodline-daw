@@ -2,5 +2,5 @@
 Package {
     name: "ardour"
     caps: []
-    deps: [Dep { name: "dawproject", caps: [] }, Dep { name: "reaper", caps: [] }, Dep { name: "midi", caps: [] }]
+    deps: [Dep { name: "aaf", caps: [] }, Dep { name: "dawproject", caps: [] }, Dep { name: "reaper", caps: [] }, Dep { name: "midi", caps: [] }]
 }

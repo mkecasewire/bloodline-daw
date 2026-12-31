@@ -43,6 +43,7 @@ struct Voice {
     id: str
     name: str = ""
     shift: i32 = 0
+    drums: bool = false
     // The same from `%%MIDI transpose`.
     moved: i32 = 0
     // An accidental holds for its own note only, as music without bar lines has it.
@@ -83,6 +84,8 @@ struct Voice {
 struct Reader {
     voices: Vec<Voice> = []
     now: u64 = 0
+    // The voice that the last `V:` field names.
+    named: u64 = 0
     // The settings of the head, for every voice.
     head: Voice
     in_body: bool = false
@@ -121,13 +124,18 @@ fn Reader.line(mut r: Reader, raw: str) fails { Refused } {
     r.music(line)?
 }
 
-// The two orders for the player abc2midi that change which notes are meant. False for any other.
+// The orders for the player abc2midi that change which notes are meant, and channel 10, which has the drums. False for any other.
 fn Reader.midi_order(mut r: Reader, line: str) -> bool {
     let words = [x.clone() for x in line.replace("\t", " ").split(" ") if !x.is_empty()]
     if words.len() < 2 || words[0] != "%%MIDI" { return false }
     if words[1] == "nobarlines" {
         r.head.loose = true
         for i in 0..r.voices.len() { r.voices[i].loose = true }
+        return true
+    }
+    if words[1] == "channel" && words.len() > 2 {
+        let drums = words[2] == "10"
+        if r.in_body { let v = r.voice(); r.voices[v].drums = drums } else if r.voices.is_empty() { r.head.drums = drums } else { r.voices[r.named].drums = drums }
         return true
     }
     if words[1] != "transpose" || words.len() < 3 { return false }
@@ -196,6 +204,7 @@ fn Reader.set_voice(mut r: Reader, value: str) fails { Refused } {
     if named.is_none() { named = setting(value, "nm") }
     if named is .Some(name) { r.voices[at].name = name.replace("\\n", " ") }
     if shift_of(value) is .Some(by) { r.voices[at].shift = by }
+    r.named = at
     if r.in_body { r.now = at }
 }
 
@@ -216,7 +225,7 @@ fn Reader.set_key(mut r: Reader, value: str) {
     r.head.alters = k.alters
     if !r.head.fixed { r.head.unit = usual_length(r.head.meter) }
     if r.pace_text.clone() is .Some(text) {
-        r.pace = tempo_of(text, r.head.unit)
+        r.pace = tempo_of(text, r.head.meter.pulse())
         if r.pace.is_none() { r.lost.odd += 1 }
     }
     let by = shift_of(value)
@@ -237,7 +246,7 @@ fn Reader.set_meter(mut r: Reader, m: Meter) {
 }
 
 fn Reader.set_pace(mut r: Reader, v: u64, value: str) {
-    if tempo_of(value, r.voices[v].unit) is .Some(bpm) { let at = r.voices[v].at; r.voices[v].bar.paces.push((at, bpm)) } else { r.lost.odd += 1 }
+    if tempo_of(value, r.voices[v].meter.pulse()) is .Some(bpm) { let at = r.voices[v].at; r.voices[v].bar.paces.push((at, bpm)) } else { r.lost.odd += 1 }
 }
 
 // Whether nothing is in the bar yet.

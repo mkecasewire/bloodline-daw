@@ -42,6 +42,16 @@ export function aim(controls, x, y) {
   return { x: within(x, left, w), y: within(y, top, h) }
 }
 
+/**
+ * Where the press of a finger at x goes on a slider that jumps to the place that is pressed: to its handle, so that the finger moves it
+ * from where it stands. Such a slider names the place of its handle, from 0 to 1, after its explanation (`describe_placed` in the app).
+ */
+export function grip({ rect: [left, , wide], value }, x) {
+  const [, kind, , , , place] = value?.split('\u0001') ?? []
+  // The very edge is outside.
+  return kind === 'slider' && place ? left + Math.min(wide * place, wide - 1 / 16) : x
+}
+
 /** Pixels a finger may tremble before it moves something. */
 export const SLOP = 8
 const PEN_SLOP = 4

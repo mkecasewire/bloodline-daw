@@ -44,6 +44,7 @@ priv struct Piece {
     cross_in: f64 = 0.0
     cross_out: f64 = 0.0
     gain: f64 = 1.0
+    mute: bool = false
     recording: Option<Recording> = .None
     notes: Vec<Note> = []
     // It has no end of its own. `long` is its length if the clip around it does not tell.
@@ -140,7 +141,7 @@ priv fn cut_copy(r: Reader, on: Line, p: Piece, a: f64, b: f64, least: f64) -> O
     let recording: Option<Recording> = if p.recording is .Some(x) { .Some(Recording { file: x.file.clone(), rate: x.rate, channels: x.channels, seconds: x.seconds }) } else { .None }
     cut(r, on, Piece {
         name: p.name.clone(), from: p.from, dur: p.dur, offset: p.offset, rate: p.rate, follows: p.follows
-        fade_in: p.fade_in, fade_out: p.fade_out, cross_in: p.cross_in, cross_out: p.cross_out, gain: p.gain, recording, notes, open: p.open, long: p.long
+        fade_in: p.fade_in, fade_out: p.fade_out, cross_in: p.cross_in, cross_out: p.cross_out, gain: p.gain, mute: p.mute, recording, notes, open: p.open, long: p.long
     }, a, b, least)
 }
 
@@ -336,7 +337,6 @@ priv fn read_again(mut r: Reader, content: u32) -> bool {
 
 // What a clip shows, on the timeline that it lies on.
 priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> fails { Refused } {
-    if r.doc.attr(node, "enable")? == "false" { r.disabled_clip_count += 1; return [] }
     let (content, elsewhere) = content_of(mut r, node)?
     if elsewhere && (content == 0 || !read_again(mut r, content)) { r.linked_count += 1; return [] }
     if content == 0 { return [] }
@@ -403,6 +403,7 @@ priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> 
     let fade_in = across(r, at, number(r, node, "fadeInTime")? ?? 0.0, fades, on.unit)
     let fade_out = -across(r, on.beat(r, start + long), -(number(r, node, "fadeOutTime")? ?? 0.0), fades, on.unit)
     let name = r.doc.attr(node, "name")?
+    let mute = r.doc.attr(node, "enable")? == "false"
     let (first, last) = (FAR, -FAR)
     for x in out {
         first = std.f64.min(first, x.from)
@@ -419,6 +420,7 @@ priv fn read_clip(mut r: Reader, node: u32, on: Line, level: u64) -> Vec<Piece> 
             if fade_out < 0.0 { x.cross_out = -fade_out }
         }
         if x.name.is_empty() { x.name = name.clone() }
+        x.mute = x.mute || mute
     }
     out
 }
@@ -458,6 +460,7 @@ priv fn place_clip(mut r: Reader, node: u32, track: u64, unit: str) fails { Refu
                 cross_in: r.tempo.between(p.from - p.cross_in, p.from)
                 cross_out: r.tempo.between(end, end + p.cross_out)
                 link
+                mute: p.mute
             })
         } else {
             let notes = if p.follows { [Note { time: n.time * p.rate, duration: n.duration * p.rate, ..n } for n in p.notes] } else { p.notes.clone() }
@@ -468,6 +471,7 @@ priv fn place_clip(mut r: Reader, node: u32, track: u64, unit: str) fails { Refu
                 dur: p.dur
                 notes
                 link
+                mute: p.mute
             })
         }
     }
@@ -476,6 +480,7 @@ priv fn place_clip(mut r: Reader, node: u32, track: u64, unit: str) fails { Refu
 // Once all clips are there: what two of them share.
 priv fn finish_clips(mut r: Reader) {
     for i in 0..r.project.tracks.len() {
+        uncover(mut r, i)
         join_crossfades(mut r, i)
         for c in mut r.project.tracks[i].audio_clips { if r.linked.get_view(c.link).is_none() { c.link = 0 } }
         for c in mut r.project.tracks[i].note_clips { if r.linked.get_view(c.link).is_none() { c.link = 0 } }
@@ -489,6 +494,32 @@ priv fn AudioClip.beat_after(c: AudioClip, at: f64, seconds: f64, tempo: session
 
 priv fn AudioClip.heard(c: AudioClip, from: f64, to: f64, tempo: session.Tempo) -> f64 {
     if c.tempo > 0.0 { (to - from) * 60.0 / c.tempo } else { tempo.between(from, to) }
+}
+
+// Other programs let a muted clip lie over one that is heard. On a track of a song it would cut it, so it stays behind.
+priv fn uncover(mut r: Reader, track: u64) {
+    let t = r.project.tracks[track].clone()
+    let heard = [(c.start, c.beat_after(c.start, c.dur, r.tempo)) for c in t.audio_clips if !c.mute]
+    for c in t.note_clips { if !c.mute { heard.push((c.start, c.start + c.dur)) } }
+    if heard.len() == t.audio_clips.len() + t.note_clips.len() { return }
+    heard.sort_by { a, b => a.0.cmp(b.0) }
+    // From here on, how far those before reach.
+    for i in 1..heard.len() { heard[i].1 = std.f64.max(heard[i].1, heard[i - 1].1) }
+    t.audio_clips.retain { c => !c.mute || is_free(heard, c.start, c.beat_after(c.start, c.dur, r.tempo)) }
+    t.note_clips.retain { c => !c.mute || is_free(heard, c.start, c.start + c.dur) }
+    let all: view Track = r.project.tracks[track]
+    r.covered_count += all.audio_clips.len() + all.note_clips.len() - t.audio_clips.len() - t.note_clips.len()
+    r.project.tracks[track] = t
+}
+
+// Whether nothing is heard between two beats. `heard` is in order, each with the last beat of all up to it.
+priv fn is_free(heard: [(f64, f64)], from: f64, to: f64) -> bool {
+    let (low, high) = (0u64, heard.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if heard[middle].0 < to - TOUCHING { low = middle + 1 } else { high = middle }
+    }
+    low == 0 || heard[low - 1].1 <= from + TOUCHING
 }
 
 // Two clips fade into each other if one touches the other and says so with a fade below 0, or if they overlap and both fade just as

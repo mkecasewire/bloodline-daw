@@ -114,7 +114,7 @@ priv struct PlayedRequest { name: str, bpm: f64, beats: f64, repeats: bool, plan
 // Only make the plan on a request from the worker. A frame needs just enough to tell whether to ask again.
 fn Model.builtin_signature(m: Model) -> str {
     if m.preview.sound is .Some(index) && played_index(index).is_some() {
-        return "$index ${key_words(m.played_key())} ${m.tempo_here().bpm} ${m.played_beats()}"
+        return "$index ${m.prefs.notes.key(m.played_key())} ${m.tempo_here().bpm} ${m.played_beats()}"
     }
     m.builtin_request(0)
 }

@@ -24,7 +24,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     add_named(mut r, "Delay")
     r.click_on(0, "A menu")
     r.click_on(0, "Freeze")
-    assert r.m.render_request() == "[{\"name\":\"A\",\"start\":0.0,\"end\":6.0,\"hardware\":0}]"
+    assert r.m.render_request() == "[{\"name\":\"A\",\"start\":0.0,\"end\":6.0,\"hardware\":0,\"gain\":1.0}]"
     assert make_audio(mut r) == 1 && r.m.render.is_none()
     let id = r.m.song.project().tracks[0].id
     assert r.m.song.frozen_tracks(id) == [id]
@@ -162,7 +162,7 @@ test "a frozen track with launcher clips plays live from a launch until Back, an
     // One that is refused changes nothing, and neither do wild numbers.
     assert r.m.set_playing([]) && r.m.send_launch(1.0, row.to_f64(), 0.0) && r.m.song.is_awake(id)
     r.m.launch_answer(5)
-    assert !r.m.song.is_awake(id) && r.m.set_playing([-1.0e300, 1.0e300, 0.0, 0.0, 0.0, 0.0]) && r.m.set_playing([])
+    assert !r.m.song.is_awake(id) && !r.m.set_playing([-1.0e300, 1.0e300, 0.0, 0.0, 0.0, 0.0]) && r.m.set_playing([])
 
     // What was captured waits until the track can take it.
     r.m.capture = Capture { played: [session.Played { track: id, from: 0.0, to: 4.0, clip: .None }] }

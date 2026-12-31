@@ -25,6 +25,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         TRANSIENT_SHAPER => pick(TRANSIENT_TEXTS, i)
         BODY => pick(BODY_TEXTS, i)
         LOOPER => pick(LOOPER_TEXTS, i)
+        STOPPER => pick(STOPPER_TEXTS, i)
         GLITCH => pick(GLITCH_TEXTS, i)
         DYNAMIC_EQ => pick(DYNAMIC_TEXTS, i % DYNEQ_BAND_PARAMS)
         AMP => pick(AMP_TEXTS, i)
@@ -104,12 +105,61 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         BLOODSYNTH => pick(BLOODSYNTH_TEXTS, i)
         SIX => explain_six(index)
         VECTOR => explain_vector(index)
+        PIANOFORTE => pick(PIANOFORTE_TEXTS, i)
         GRANULAR => pick(GRANULAR_TEXTS, i)
         SAMPLED => pick(SAMPLED_TEXTS, if i < 5 { i } else { 5 })
         HARDWARE => pick(HARDWARE_TEXTS, if i < 5 { i } else if index < HARDWARE_NUMBERS { 5 } else { 6 })
         _ => .None
     }
 }
+
+/// What a handle does that moves two settings at once, `across` sideways and `up` up and down. `.None` for a pair without a text.
+pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
+    if across >= param_count(kind) || up >= param_count(kind) { return .None }
+    let own = match kind {
+        EQUALISER | LARGE_EQ => if (kind == EQUALISER || across < LARGE_SLOPE) && across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { BAND_PAIR } else { "" }
+        ADDITIVE => if (across, up) == (ADDITIVE_EVEN_A, ADDITIVE_BRIGHT_A) || (across, up) == (ADDITIVE_EVEN_B, ADDITIVE_BRIGHT_B) { OVERTONES_PAIR } else { "" }
+        REEDBOX => if (across, up) == (REEDBOX_BEATING, REEDBOX_BELLOWS) { REEDS_PAIR } else { "" }
+        VECTOR if (across, up) == (VECTOR_ACROSS, VECTOR_UP) => CORNERS_PAIR
+        VECTOR if across >= VECTOR_PLACES && up == across + 1 => PATH_PAIR
+        VECTOR if across == VECTOR_FILTER_ATTACK + 1 && up == across + 1 => TONE_PAIR
+        PHASEBEND if across >= PHASE_VOLUME_ENV && up == across + 1 => if across < PHASE_BEND_ENV { VOLUME_STEP_PAIR } else if across < PHASE_PITCH_ENV { BRIGHT_STEP_PAIR } else { PITCH_STEP_PAIR }
+        FM if across >= FM_OP && across < FM_UNISON && (across - FM_OP) % 6 == 3 && up == across + 1 => OPERATOR_PAIR
+        WAVETABLE if (across, up) == (WT_CUTOFF, WT_RESONANCE) => FILTER_PAIR
+        KICK if up == across + 1 && (across == KICK_PITCH || across == KICK_PITCH + 2) => KICK_FALL_PAIR
+        KICK if up == across + 1 && (across == KICK_SHAPE || across == KICK_SHAPE + 2) => KICK_LEVEL_PAIR
+        CHIP if (across, up) == (CHIP_DECAY, CHIP_SUSTAIN) => NOTE_PAIR
+        _ => ""
+    }
+    if !own.is_empty() { return .Some(own) }
+    // Settings that share their texts also share the text of their handle.
+    let (side, high) = (explain(kind, across) ?? "", explain(kind, up) ?? "")
+    for (a, b, text) in SHARED_PAIRS { if a == side && b == high { return .Some(text.clone()) } }
+    .None
+}
+
+// Handles that move two settings. Each text says what goes sideways and what goes up.
+
+priv const SHARED_PAIRS: [(str, str, str); 5] = [
+    (CUTOFF_TEXT, RESONANCE_TEXT, FILTER_PAIR), (DECAY_TEXT, SUSTAIN_TEXT, NOTE_PAIR), (TONE_DECAY_TEXT, TONE_SUSTAIN_TEXT, TONE_PAIR)
+    (PITCH_DECAY_TEXT, PITCH_SUSTAIN_TEXT, PITCH_PAIR), (ENV_DECAY_TEXT, ENV_SUSTAIN_TEXT, MOVE_PAIR)
+]
+priv const FILTER_PAIR: str = "Sideways, where the filter begins to take sound away: for a low pass, left is darker; up, how much it whistles there. Start far right and low down."
+priv const NOTE_PAIR: str = "Sideways, how long a note takes to fall from its loud start; up, how loud it stays while you hold the key. Start near 0.5 s and 0.8."
+priv const TONE_PAIR: str = "Sideways, how long the filter takes to close after the start of a note; up, how far it stays open while you hold the key. Start halfway up."
+priv const PITCH_PAIR: str = "Sideways, how long a note takes to bend back to its pitch; up, how much of the bend stays. Start at the bottom, so that the note ends in tune."
+priv const MOVE_PAIR: str = "Sideways, how long this movement takes to fall from its top; up, where it stays while you hold the key. Start near 0.5 s, halfway up."
+priv const OPERATOR_PAIR: str = "Sideways, how long this tone takes to fall from its start, short for a pluck; up, how strong it stays while you hold the key. Start halfway up."
+priv const BAND_PAIR: str = "Sideways, the spot that this band works on, from bass to treble; up makes it louder, down quieter. Start with 2 or 3 dB. A cut only goes sideways."
+priv const OVERTONES_PAIR: str = "Sideways, from hollow like a clarinet to full, and on to octaves; up, from soft and round to glassy. Start near the left, halfway up."
+priv const REEDS_PAIR: str = "Sideways, how far apart the two middle reeds are tuned, for a livelier shimmer; up, how hard the air presses, for a louder sound. Start near 12 cents and 0.75."
+priv const CORNERS_PAIR: str = "Sideways, from the two sounds on the left to those on the right; up, from the two at the bottom to those at the top. Start in the middle, where you hear all four."
+priv const PATH_PAIR: str = "One point of the path. Sideways it goes to the sounds on the left or right, up to those at the top. Start with each point near another corner."
+priv const VOLUME_STEP_PAIR: str = "Sideways, how long this step takes; up, how loud the note is at its end. The fifth one stays while you hold the key; start there near 0.8."
+priv const BRIGHT_STEP_PAIR: str = "Sideways, how long this step takes; up, how bright both tones are at its end. Start high, and let the later steps fall."
+priv const PITCH_STEP_PAIR: str = "Sideways, how long this step takes; up, how far the note is above its pitch at its end, and down, below it. Start on the line, where it is in tune."
+priv const KICK_FALL_PAIR: str = "One point of the falling pitch. Sideways, when it comes; up, how high the pitch still is. Start left and low for a snappy kick."
+priv const KICK_LEVEL_PAIR: str = "One point of the fading level. Sideways, when it comes; up, how loud the kick still is. Keep the first one high for a solid body."
 
 /// Words that people may type for a kind when they do not know its name, for the command search. All in small letters.
 pub fn search_words(kind: u32) -> str {
@@ -210,7 +260,9 @@ pub fn search_words(kind: u32) -> str {
         SIX => "dx7 fm syx sysex 80s electric piano bells yamaha"
         BLOODSYNTH => "piano harpsichord strings real orchestra guitar brass keys"
         DRIP => "chiptune 8-bit retro presets arpeggio bass lead pad pluck bells drums"
+        PIANOFORTE => "grand upright felt acoustic real keys keyboard classical ballad"
         VECTOR => "vector morph joystick square corners blend pad"
+        STOPPER => "tape stop record vinyl turntable brake spin back rewind slow down"
         LOOPER => "loop pedal record overdub layers live repeat"
         KICK => "bass drum 808 909 sub hardstyle techno"
         _ => ""
@@ -395,6 +447,21 @@ priv const STEREO_TEXTS: [str; 5] = [
     "Puts everything below this in the middle. Try 120 Hz to keep the bass firm; 0 turns it off.",
     "Turns the left side upside down. Try it if a sound gets thin when both sides play together.",
     "Turns the right side upside down. Try it if a sound gets thin when both sides play together.",
+]
+
+priv const STOPPER_TEXTS: [str; 12] = [
+    "While this is on, the sound runs down to nothing. Turn it off and the sound runs up again. Draw it in a lane, or let a key do it with Notes from.",
+    "Stops the sound at the end of every so many beats of the song, just in time for the next beat. Every 32 beats is the end of eight bars of four.",
+    "How long the sound takes to run down, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run down. A second or two sounds like a heavy machine, a quarter like a finger on a record.",
+    "Tape gets slower evenly. A record held by hand resists first and then stops suddenly. A motor without current loses most of its speed at once and rolls on for long.",
+    "What comes when the sound has stopped. Silence lasts until you let go. Go on returns to the song at once. Catch up plays what you missed, faster, until it is back in time.",
+    "How long the sound takes to run up again, in time with the song. Choose seconds to set it freely.",
+    "How many seconds the sound takes to run up again. At zero the song is back at once, which suits a hard drop.",
+    "How the speed rises. Tape rises evenly, a record is slow first and then quick, and a motor pulls hard at once and takes long for the rest.",
+    "How far the sound runs back after slowing down, like a record pulled back by hand. It has to fit in the time of the stop, so a short one goes back less.",
+    "How fast you hear what you missed. Near one it takes long and hardly sounds higher; at two it is an octave higher and soon back in time. Ten seconds are kept.",
+    "Blends the stopped sound with the one that goes on. At full only the effect is heard.",
 ]
 
 priv const LOOPER_TEXTS: [str; 9] = [
@@ -889,6 +956,26 @@ priv const STRUCK_TEXTS: [str; 16] = [
     LEVEL_TEXT,
 ]
 
+priv const PIANOFORTE_TEXTS: [str; 18] = [
+    "How large the instrument is, from a small upright to a concert grand. A large one has a deeper and purer bass; start at 0.75.",
+    "How hard the hammers are. Soft ones sound round and warm, hard ones clear and biting; start at 0.5.",
+    "Puts a strip of cloth between hammers and strings, for a close and muffled sound. Leave it at 0 for an ordinary piano, try 0.75 for a quiet one.",
+    "How far the top is open. Closed takes away the highs, open lets them out; start at 0.8.",
+    "How far away you listen from. At 0 you sit at the strings, further back you hear more of the room; start at 0.25.",
+    "How far low keys lie to the left and high keys to the right. At 0 both sides are the same; start at 0.6.",
+    "How long nobody has tuned it. A little sounds alive, a lot like a saloon; start at 0 to 0.1.",
+    "Lifts the dampers, so that notes ring on after the key and all strings join in. In the middle they only ring a little longer. Move it in the song like a foot.",
+    "The left foot: softer, rounder and a little quieter. Leave it at 0 and use it for quiet parts.",
+    "How much the strings that nobody plays join in while the dampers are off. Start at 0.5.",
+    "How loud the wood, the dampers and the feet are. A little makes it real, a lot suits a close and quiet piano; start at 0.25.",
+    "How much of the wooden board behind the strings you hear. More is fuller and boxier, less is drier; start at 0.5.",
+    "Where on the string the hammer hits. Near its end sounds thin and bright, further in round and a bit hollow; start at 0.12.",
+    "How long a held note lasts, compared with a real piano. Lower it for short notes that leave room; start at 1.",
+    "How long a string goes on after you let go of its key. Short is tidy, long is soft; start at 0.25 s.",
+    "Tunes low keys a little lower and high keys a little higher, as piano tuners do. At 0 all octaves are exact; start at 1.",
+    "How much softly played notes are quieter. At 0 all are equally loud, but soft ones still sound rounder; start at 0.8.",
+    "How loud the piano is. Set it so that the track does not go into the red.",
+]
 priv const KICK_TEXTS: [str; 25] = [
     "The note that the kick ends on. Choose the first note of the key of your song so that kick and bass agree; start between E1 and A1.",
     "Moves that note a little, in hundredths of a semitone. Leave it at 0 unless something beside the kick is out of tune.",

@@ -44,7 +44,7 @@ pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
     let k = if kind == 7 { 1.0 } else { 16.0 }
     r.m.tick(r.t)
-    let _ = r.s.step_with(mut r.m, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw, on)
+    let _ = step_app(mut r.m, mut r.s, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32())
 }
 
 pub fn Rig.redraw(mut r: Rig) {
@@ -658,12 +658,15 @@ test "sliders drag, step and reset" {
     let r = Rig.new()
     let left = r.m.w - HEADS_W + 32.0
     let y = LANES_Y + 6.0 + 24.0 + 5.0 + 18.0
-    r.drag(0, (left + 60.0, y), (left + 20.0, y))
+    // A press beside the handle changes nothing.
+    r.click(0, left + 20.0, y)
+    assert r.m.song.project().tracks[0].gain == 1.0
+    r.drag(0, (left + 10.0 + 119.0 * UNITY, y), (left + 20.0, y))
     let low = r.m.song.project().tracks[0].gain
     assert low > 0.0 && low < 0.2
     r.drag(0, (left + 60.0, y), (left - 500.0, y))
     assert r.m.song.project().tracks[0].gain == 0.0
-    r.drag(0, (left + 60.0, y), (left + 10.0 + 119.0 * UNITY, y))
+    r.drag(0, (left + 12.0, y), (left + 12.0 + 119.0 * UNITY, y))
     assert r.m.song.project().tracks[0].gain == 1.0
     r.drag(0, (left + 150.0, y), (left + 600.0, y))
     assert r.m.song.project().tracks[0].pan == 1.0
@@ -1877,9 +1880,10 @@ test "a Live set replaces the project once its audio is there" {
     if r.m.live is .Some(x) { assert x.report.came.len() == 2 && x.report.left_out.is_empty() }
     r.redraw()
 
-    // Without the file, the track comes across empty and the file is named.
+    // Without the file, a silent clip keeps its place until it is found, and the file is named.
     assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
-    assert r.m.song.project().clips.is_empty()
+    let silent = r.m.song.project().clips.clone()
+    assert silent.len() == 1 && silent[0].start == 4.0 && r.m.song.sample(silent[0].sample) is .Some(s) && s.name == "Missing: clap.wav"
     if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
     r.redraw()
 
@@ -2521,6 +2525,18 @@ test "a loop chosen or heard while the demo loads stays so when the demo song ar
     assert r.m.demo(ids) && r.m.preview.sample == 0
 }
 
+test "a slider goes as far in small steps as in one, also that of the file preview" {
+    let r = Rig.new()
+    for (name, knob) in [("Preview volume", Knob.Preview), ("A volume", Knob.Volume { id: id_of(r, "A") }), ("A pan", Knob.Pan { id: id_of(r, "A") })] {
+        let (x, y, w, h) = r.control(name)
+        let old = slider_at(knob, r.m.knob(knob))
+        r.press(0, x + w * 0.8, y + h / 2.0)
+        for i in 1..=10 { r.move_to(0, x + w * 0.8 - i.to_f64(), y + h / 2.0) }
+        r.lift(0, x + w * 0.8 - 10.0, y + h / 2.0)
+        assert std.f64.abs(old - slider_at(knob, r.m.knob(knob)) - 10.0 / w) < 0.001
+    }
+}
+
 test "file player selects by click and arrow, previews independently, and Enter still places" {
     let r = Rig.new()
     let other = sample(mut r.m, "Bass", 1.0)
@@ -2552,7 +2568,7 @@ test "file player selects by click and arrow, previews independently, and Enter 
     r.press_button("Play preview")
     assert r.m.clock.playing && r.m.preview.playing
     let (x, y, w, h) = r.control("Preview volume")
-    r.click(0, x + w / 4.0, y + h / 2.0)
+    r.drag(0, (x + w * 0.8, y + h / 2.0), (x + w / 4.0, y + h / 2.0))
     assert r.m.preview.gain < 0.5 && r.m.song.project().master_gain == 1.0
 }
 
@@ -2909,17 +2925,30 @@ priv fn hit(mut r: Rig, name: str, across: f64, down: f64) {
     r.click(0, x + w * across, y + h * down)
 }
 
+// Drags from one part of a control to another.
+priv fn pull_part(mut r: Rig, name: str, from: (f64, f64), to: (f64, f64)) {
+    let (x, y, w, h) = r.control(name)
+    r.drag(0, (x + w * from.0, y + h * from.1), (x + w * to.0, y + h * to.1))
+}
+
 test "every mixer control changes what the arrangement shows, one undo step each" {
     let r = desk()
     let before = r.m.song.save()
-    // The top and the bottom of the rail are +6 dB and silence.
     let (x, y, w, h) = r.control("A level")
-    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y - 40.0))
+    // A press beside the handle keeps the level, and a drag from there moves it from where it stands.
+    r.click(0, x + w / 2.0, y + h - 20.0)
+    assert r.m.song.save() == before
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + (h - 2.0 * FADER_PAD) / 8.0))
+    assert std.f64.abs(gain(r, "A") - 0.5012) < 0.001
+    r.m.song.undo()
+    r.redraw()
+    // The top and the bottom of the rail are +6 dB and silence.
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y - 90.0))
     assert std.f64.abs(gain(r, "A") - 1.9953) < 0.001
     r.m.song.undo()
     assert r.m.song.save() == before
     r.redraw()
-    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y + h + 40.0))
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y + h + 90.0))
     assert gain(r, "A") == 0.0
     // The handle moves with the pointer from where it was taken.
     r.m.song.undo()
@@ -2929,7 +2958,7 @@ test "every mixer control changes what the arrangement shows, one undo step each
     assert r.m.song.save() == before
     r.drag(0, (x + w / 2.0, unity + 4.0), (x + w / 2.0, unity + 4.0 + (h - 2.0 * FADER_PAD) / 8.0))
     assert std.f64.abs(gain(r, "A") - 0.5012) < 0.001
-    hit(mut r, "A pan", 0.99, 0.5)
+    pull_part(mut r, "A pan", (0.5, 0.5), (0.99, 0.5))
     assert r.m.knob(.Pan { id: id_of(r, "A") }) > 0.95
     hit(mut r, "Mute A", 0.5, 0.5)
     hit(mut r, "Solo A", 0.5, 0.5)
@@ -2938,10 +2967,10 @@ test "every mixer control changes what the arrangement shows, one undo step each
     // The same values in the arrangement.
     r.key(0, 109.0)
     assert !r.m.mixer && r.controls("A volume").len() == 1
-    hit(mut r, "A volume", UNITY, 0.5)
+    pull_part(mut r, "A volume", (slider_at(.Volume { id: a }, gain(r, "A")), 0.5), (UNITY, 0.5))
     r.key(0, 109.0)
     assert gain(r, "A") == 1.0
-    hit(mut r, "Main level", 0.5, 0.999)
+    pull_part(mut r, "Main level", (0.5, 0.1), (0.5, 1.2))
     assert r.m.song.project().master_gain == 0.0
 }
 
@@ -2971,7 +3000,7 @@ test "sends turn on, move, reset and go" {
     assert r.controls("Off").len() == 8
     hit(mut r, "Off", 0.5, 0.5)
     assert r.m.send(a, room) == .Some(1.0)
-    hit(mut r, "A to Room", 0.0, 0.5)
+    pull_part(mut r, "A to Room", (0.9, 0.5), (-0.1, 0.5))
     assert r.m.send(a, room) == .Some(0.0)
     // A send at no level is still a send.
     hit(mut r, "\u{2212}\u{221E} dB", 0.5, 0.5)
@@ -3478,7 +3507,7 @@ test "the arrangement and mixer share the same send and its undo history" {
     r.click_on(0, "Send to…")
     r.click_on(0, "Off")
     assert r.m.send(track, to) == .Some(1.0)
-    r.click_on(0, "A to Return 1")
+    pull_part(mut r, "A to Return 1", (0.6, 0.5), (0.4, 0.5))
     let level = r.m.knob(.Send { track, to })
     assert level > 0.0 && level < 1.0
     r.click_on(0, gain_text(level))
@@ -3509,7 +3538,7 @@ test "a group's send menu scrolls to the last return without moving the arrangem
     assert r.m.wheel(x + 4.0, y + 4.0, 0.0, 5000.0, 0)
     r.redraw()
     assert r.m.top == before && r.controls("Group 1 to Room 1").is_empty()
-    r.click_on(0, "Group 1 to Room 20")
+    pull_part(mut r, "Group 1 to Room 20", (0.1, 0.5), (0.6, 0.5))
     assert r.m.send(id_of(r, "Group 1"), id_of(r, "Room 20")).is_some()
 }
 
@@ -3737,15 +3766,15 @@ test "the sampler instrument takes a file by choice or by dropping it" {
 
 test "the sampler instrument accepts a root by name or key number" {
     let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
-    assert parse_setting(p, "C#4") == .Some(61.0)
-    assert parse_setting(p, "61") == .Some(61.0)
-    assert parse_setting(p, "H4").is_none()
+    assert parse_setting(NoteNames {}, p, "C#4") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "61") == .Some(61.0)
+    assert parse_setting(NoteNames {}, p, "H4").is_none()
 }
 
 test "the voices show their vowels by letter, and say what waits for the steps" {
     let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
-    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
-    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    assert setting_text(NoteNames {}, p, 0.0) == "A" && setting_text(NoteNames {}, p, 1.4) == "E\u{2013}I 40%" && setting_text(NoteNames {}, p, 3.999) == "U" && setting_text(NoteNames {}, p, 4.0) == "U"
+    assert parse_setting(NoteNames {}, p, "o") == .Some(3.0) && parse_setting(NoteNames {}, p, "2.5") == .Some(2.5) && parse_setting(NoteNames {}, p, "5").is_none() && parse_setting(NoteNames {}, p, "x").is_none()
     let r = instrument_rig(catalog.CHOIR)
     let id = edited(r)
     let .Some(x) = r.m.song.device(id) else { assert false; return }

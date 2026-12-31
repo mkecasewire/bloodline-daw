@@ -28,7 +28,7 @@ priv fn Model.start_s(m: Model, from: StartAt) -> f64 {
 pub fn Model.start(mut m: Model, from: StartAt) {
     if m.loading.left == 0 || m.loading.waits.is_some() {
         let at = m.start_s(m.loading.waits ?? from)
-        play(mut m, at)
+        m.play_again(at)
         return
     }
     m.loading.waits = .Some(from)
@@ -52,7 +52,7 @@ pub fn Model.set_loading(mut m: Model, left: u32, total: u32, slow: bool, name: 
     if m.loading.left > 0 { return }
     if std.mem.replace(mut m.loading.waits, .None) is .Some(from) && !m.clock.playing && !m.taking() {
         let at = m.start_s(from)
-        play(mut m, at)
+        m.play_again(at)
     }
 }
 
@@ -69,8 +69,8 @@ pub fn draw_loaded(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     // On its own, because nothing is painted after a button in the same box.
     v.stack("loaded", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
-        block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(SOFT_RULE))
-        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(ON))
+        block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(BUTTON))
+        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(LINK))
     }
 }
 

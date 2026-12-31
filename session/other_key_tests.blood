@@ -111,3 +111,18 @@ test "a recording without a pitch and one on Tape stay" {
     assert s.set_clip_mode(id, STRETCH_TAPE) && s.transpose_song(2, [vox], true, true, [vox], [])
     assert s.clip(id) is .Some(c) && c.pitch == 0.0 && c.stretch_mode == STRETCH_TAPE
 }
+
+test "cells are transposed in one step, with their linked copies and without key switches" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let (one, two) = (s.add_row("1") ?? 0, s.add_row("2") ?? 0)
+    let xs = [notes.Note { start: 0.0, length: 1.0, pitch: p, velocity: 0.8 } for p in [24i32, 60, 126]]
+    let clip = s.add_note_clip(track, "x", 0.0, 4.0, xs) ?? 0
+    let a = s.set_cell_clip(one, track, clip) ?? 0
+    let b = s.set_cell_clip(two, track, clip) ?? 0
+    assert s.set_instrument(track, catalog.SYNTH) is .Some(d) && s.name_keys(d, [KeyName { key: 24, name: "Staccato", is_switch: true }]) && s.link_copies([(clip, b)])
+    let before = s.save()
+    assert !s.transpose_cells([a], 25) && s.transpose_cells([b, 999], 3)
+    assert [n.pitch for n in s.clip_notes(b) ?? []] == [24, 63, 117] && [n.pitch for n in s.clip_notes(clip) ?? []] == [24, 63, 117] && [n.pitch for n in s.clip_notes(a) ?? []] == [24, 60, 126]
+    assert s.undo() && s.save() == before
+}

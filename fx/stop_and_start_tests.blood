@@ -1,0 +1,161 @@
+namespace fx
+
+/// Stop and start with some settings, both times in seconds.
+priv fn stopper(rate: f64, settings: [(u32, f64)]) -> Device {
+    let d = device(STOPPER, rate.to_f32(), [(catalog.STOPPER_STOP_LENGTH.to_u64(), 0.0)])
+    for s in settings { assert d.set(s.0, s.1) }
+    d
+}
+
+/// Plays on, with `d.set` or a key between two parts.
+priv fn stopper_part(mut d: Device, mut sound: [f32], from: u64, to: u64, block: u64) {
+    let right = sound[from..to].to_vec()
+    play(mut d, mut sound[from..to], mut right, block)
+    assert sound[from..to] == right
+}
+
+// How often a tone crosses zero on its way up between two frames, with the parts of a frame, as a frequency.
+priv fn stopper_pitch(xs: [f32], rate: f64) -> f64 {
+    let first: f64 = -1.0
+    let last: f64 = 0.0
+    let count: f64 = 0.0
+    for i in 1..xs.len() {
+        if xs[i - 1] < 0.0 && xs[i] >= 0.0 {
+            last = i.to_f64() - xs[i].to_f64() / (xs[i] - xs[i - 1]).to_f64()
+            if first < 0.0 { first = last } else { count += 1.0 }
+        }
+    }
+    count * rate / (last - first)
+}
+
+test "halfway through a stop the pitch is where its curve says" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        // A tape has half its speed, a record three quarters, and a motor 1 / (1 + e²).
+        for (curve, want) in [(0.0f64, 0.5f64), (1.0, 0.75), (2.0, 0.1192)] {
+            let d = stopper(rate, [(catalog.STOPPER_STOP_TIME, 2.0), (catalog.STOPPER_STOP_CURVE, curve)])
+            let second = rate.to_u64()
+            let tone = sine(3 * second, 4000.0, 0.5, rate)
+            stopper_part(mut d, mut tone, 0, second / 2, 128)
+            assert d.set(catalog.STOPPER_STOP, 1.0)
+            stopper_part(mut d, mut tone, second / 2, 3 * second, 128)
+            let half = second / 2 + second
+            let got = stopper_pitch(tone[half - second / 50..half + second / 50], rate) / 4000.0
+            assert std.f64.abs(got - want) < 0.005
+            assert peak(tone[second / 2 + 2 * second..]) == 0.0
+        }
+    }
+}
+
+test "after catching up the sound is the dry one to the bit" {
+    for (back, speed) in [(0.0f64, 2.0f64), (2.0, 1.6)] {
+        let dry = noise(480_000, 0.8, 5)
+        let d = stopper(48_000.0, [(catalog.STOPPER_STOP_TIME, 0.5), (catalog.STOPPER_AFTER, 2.0), (catalog.STOPPER_START_TIME, 0.2), (catalog.STOPPER_CATCH, speed), (catalog.STOPPER_BACK, back)])
+        let wet = dry.clone()
+        stopper_part(mut d, mut wet, 0, 10_000, 100)
+        assert wet[0..10_000] == dry[0..10_000]
+        assert d.set(catalog.STOPPER_STOP, 1.0)
+        stopper_part(mut d, mut wet, 10_000, 40_000, 100)
+        assert d.set(catalog.STOPPER_STOP, 0.0)
+        stopper_part(mut d, mut wet, 40_000, 480_000, 100)
+        assert peak(wet[34_100..40_000]) == 0.0 && wet[45_000..60_000] != dry[45_000..60_000]
+        assert wet[300_000..] == dry[300_000..]
+    }
+}
+
+test "after a stop comes silence, the present sound, or nothing until the key is let go" {
+    let dry = noise(96_000, 0.8, 6)
+    // Held until frame 48,000: silent, then at once the present place.
+    let d = stopper(48_000.0, [(catalog.STOPPER_STOP_TIME, 0.25)])
+    let wet = dry.clone()
+    stopper_part(mut d, mut wet, 0, 4800, 128)
+    d.play_keys([PlayedKey { key: 60, pitch: 60.0, strength: 1.0 }])
+    stopper_part(mut d, mut wet, 4800, 48_000, 128)
+    d.play_keys([])
+    stopper_part(mut d, mut wet, 48_000, 96_000, 128)
+    assert peak(wet[16_800..48_000]) == 0.0 && wet[48_200..] == dry[48_200..]
+    // Go on returns by itself while the switch is still on.
+    let e = stopper(48_000.0, [(catalog.STOPPER_STOP_TIME, 0.25), (catalog.STOPPER_AFTER, 1.0)])
+    wet = dry.clone()
+    stopper_part(mut e, mut wet, 0, 4800, 128)
+    assert e.set(catalog.STOPPER_STOP, 1.0)
+    stopper_part(mut e, mut wet, 4800, 96_000, 128)
+    assert wet[4900..16_700] != dry[4900..16_700] && wet[17_000..] == dry[17_000..]
+    // A song that begins in the midst of a stop is silent.
+    let f = stopper(48_000.0, [(catalog.STOPPER_STOP, 1.0)])
+    wet = dry.clone()
+    stopper_part(mut f, mut wet, 0, 48_000, 128)
+    assert peak(wet[0..48_000]) == 0.0
+}
+
+test "backwards runs back as far as it says" {
+    // A ramp shows the place itself. A stop of 2 s that runs back one beat ends half a second before where it was slowest.
+    let ramp: Vec<f32> = [i.to_f32() / 200_000.0 for i in 0..200_000u64]
+    let d = stopper(48_000.0, [(catalog.STOPPER_STOP_TIME, 2.0), (catalog.STOPPER_BACK, 1.0)])
+    stopper_part(mut d, mut ramp, 0, 48_000, 128)
+    assert d.set(catalog.STOPPER_STOP, 1.0)
+    stopper_part(mut d, mut ramp, 48_000, 200_000, 128)
+    // Where the speed is over a tenth, the level is full. 0.4 s of slowing down go on for 0.2 s, and half the way back is a quarter of a second.
+    let middle = 48_000 + 19_200 + 38_400
+    let place = ramp[middle].to_f64() * 200_000.0
+    assert std.f64.abs(place - (48_000.0 + 9600.0 - 12_000.0)) < 60.0
+}
+
+test "by itself the sound stops just before every so many beats, in blocks of any size" {
+    let dry = noise(120_000, 0.8, 7)
+    let first: Vec<f32> = []
+    // 2 beats at 120 are 48,000 frames, and the stop takes the last 12,000 of them.
+    for block in [1u64, 37, 128, 4096] {
+        let d = stopper(48_000.0, [(catalog.STOPPER_EVERY, 2.0), (catalog.STOPPER_STOP_TIME, 0.25), (catalog.STOPPER_BACK, 0.2)])
+        let wet = dry.clone()
+        stopper_part(mut d, mut wet, 0, 120_000, block)
+        if first.is_empty() { first = wet.clone() }
+        assert wet == first
+        for at in [0u64, 48_000] {
+            assert wet[at + 200..at + 36_000] == dry[at + 200..at + 36_000]
+            assert wet[at + 36_001..at + 48_000] != dry[at + 36_001..at + 48_000] && peak(wet[at + 47_999..at + 48_000]) == 0.0
+        }
+    }
+    // After a jump into the midst of a stop, and in a song that stands still there, the sound passes.
+    let d = stopper(48_000.0, [(catalog.STOPPER_EVERY, 2.0), (catalog.STOPPER_STOP_TIME, 0.25)])
+    for k in 0..40u64 {
+        let l = dry[k * 128..(k + 1) * 128].to_vec()
+        let r = l.clone()
+        d.process_at(mut l, mut r, if k < 20 { 1.7 + k.to_f64() * 128.0 / 24_000.0 } else { 1.9 }, 120.0)
+        assert l == dry[k * 128..(k + 1) * 128]
+    }
+}
+
+test "jumps, changes of the tempo and quick presses do not click" {
+    let tone = sine(144_000, 110.0, 0.5, 48_000.0)
+    for after in [0.0f64, 1.0, 2.0] {
+        let d = stopper(48_000.0, [(catalog.STOPPER_EVERY, 2.0), (catalog.STOPPER_STOP_LENGTH, 2.0), (catalog.STOPPER_AFTER, after), (catalog.STOPPER_START_LENGTH, 1.0), (catalog.STOPPER_CATCH, 2.0)])
+        let wet = tone.clone()
+        let right = tone.clone()
+        let beat: f64 = 0.0
+        for k in 0..1125u64 {
+            // Two tempos, a jump into the next stop, one out of the midst of a stop, and presses of all lengths.
+            let bpm = if k / 100 % 2 == 0 { 120.0 } else { 171.0 }
+            if k == 150 { beat = 7.4 }
+            if k == 420 { beat = 0.3 }
+            if k > 500 && k % 7 == 0 { assert d.set(catalog.STOPPER_STOP, if k / 7 % 2 == 0 { 1.0 } else { 0.0 }) }
+            if k > 700 && k % 45 == 0 { assert d.set(catalog.STOPPER_STOP, if k / 45 % 2 == 0 { 1.0 } else { 0.0 }) }
+            d.process_at(mut wet[128 * k..128 * (k + 1)], mut right[128 * k..128 * (k + 1)], beat, bpm)
+            beat += 128.0 * bpm / (60.0 * 48_000.0)
+        }
+        assert wet != tone && sharpest(wet) < 0.004
+    }
+}
+
+test "ten seconds of noise at full level stay finite with every setting at its ends" {
+    for bits in 0..1u64 << 6 {
+        let d = stopper(8000.0, [])
+        let all = params(STOPPER)
+        for i in 1..all.len() { assert d.set(i.to_u32(), if (bits >> (i % 6)) & 1 == 1 { all[i].max } else { all[i].min }) }
+        let sound = noise(80_000, 1.0, bits)
+        for k in 0..20u64 {
+            assert d.set(catalog.STOPPER_STOP, (k % 2).to_f64())
+            stopper_part(mut d, mut sound, k * 4000, (k + 1) * 4000, 512)
+        }
+        assert peak(sound) <= 2.0
+    }
+}

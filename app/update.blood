@@ -28,6 +28,7 @@ priv const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
 priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
+priv const USE_NOTES: u32 = 981
 priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
@@ -45,7 +46,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
-    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_fit(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
+    if m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_words(msg) || m.end_order(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
     let detail = m.detail_h()
@@ -275,6 +276,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .CellRoll { msg: asked } => if m.drag.is_none() && m.open_cursor_notes() { cmds = m.on_notes(asked, move cmds) }
+        .CellSound { tool } => if m.drag.is_none() { m.cell_sound(tool) }
         .StepNotes { msg: asked } => {
             m.step_grid.on = false
             m.on_step_notes(asked, mut cmds)
@@ -283,12 +285,15 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Views { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_views(move asked, mut cmds); m.prune(); m.clamp_view() }
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Grouped { msg: .Choose } => if m.chosen_effect() is .Some(chosen) { return on(mut m, chosen, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
+        .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }
+        .RunOn { msg: asked } => if m.drag.is_none() { m.on_run_on(asked) }
         .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files(asked) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Changes { msg: asked } => m.on_changes(asked)
@@ -349,6 +354,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_swells()
     m.check_two_songs()
     m.check_order()
+    m.check_song_trial()
     m.check_fit()
     m.check_groove()
     m.check_tour()
@@ -373,6 +379,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_find_parts()
     check_idea(mut m)
     m.check_capture()
+    m.check_waiting()
     check_builtin(mut m)
     m.check_watch()
     m.check_mix_view()
@@ -447,7 +454,7 @@ priv fn command(mut m: Model, move msg: Msg) {
                 m.ask(SEEK, 0.0)
             }
         }
-        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.loops()) }
         .LoopSelection => loop_selection(mut m)
         .NewThrow => {
             let done = m.song.new_throw()
@@ -533,7 +540,8 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Motion { of, x, y }
         }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
-        .UseTempo { bpm } => m.use_tempo(bpm)
+        .UseTempo { bpm } => if m.fitted_to_video() { m.menu = .UseTempo { bpm } } else { m.use_tempo(bpm) }
+        .UseTempoNow { bpm } => { m.menu = .None; m.use_tempo(bpm) }
         .Follow { clip } => m.toggle_follow(clip)
         .StretchMode { mode } => choose_stretch(mut m, mode)
         .ChooseTake { clip, take } => { let all = m.whole(clip); let _ = m.song.choose_take_together(all, take) }
@@ -581,6 +589,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .Fade { msg: asked } => m.on_fade(asked)
         .ClipColour { colour } => m.colour_clips(colour)
+        .MuteClips => m.mute_clips()
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
         .FindLoop => m.find_loop()
@@ -594,6 +603,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Harmony { msg: asked } => m.on_harmony(asked)
         .Words { msg: asked } => m.on_words(asked)
         .Swell { msg: asked } => m.on_swell(asked)
+        .WaitSound { msg: asked } => m.on_wait(asked)
         .TwoSongs { msg: asked } => m.on_two_songs(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
         .FitLength { msg: asked } => m.on_fit_length(asked)
@@ -717,6 +727,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
         .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
+        .GiveAway => m.ask(GIVE_AWAY, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)
@@ -806,6 +817,10 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Appearance }
             if m.set_language(lang) { m.ask(USE_LANGUAGE, lang.to_f64()) }
         }
+        .UseNotes { code } => {
+            m.menu = .Preferences { page: .Appearance }
+            if m.set_note_names(code) { m.ask(USE_NOTES, code.to_f64()) }
+        }
         .UseOutput { place } => {
             m.menu = .Preferences { page: .Audio }
             m.ask(USE_OUTPUT, place.to_f64())
@@ -820,6 +835,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .FolderCopies { action } => m.use_folder_copies(action)
         .SettingsFile { bring } => m.settings_file(bring)
+        .SettingsBack => m.settings_back()
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(PREFERENCES, 0.0)
@@ -949,7 +965,7 @@ priv fn loop_selection(mut m: Model) {
         return
     }
     if m.picked.is_empty() {
-        m.song.set_loop_on(!m.song.project().loop_on)
+        m.song.set_loop_on(!m.song.loops())
         return
     }
     let from = std.f64.INFINITY
@@ -1015,7 +1031,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Mix { id } => m.mix_name(id)
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
-        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
+        .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(m.prefs.notes, p, value) } else { return }
         .Drawbars { id, .. } => m.registration(id)
     }
     let field = ui.TextField {}

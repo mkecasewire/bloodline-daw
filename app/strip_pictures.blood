@@ -184,6 +184,12 @@ pub fn Model.place_in_list(m: Model, chain: [session.Device], down: f64) -> (u64
     (if gap < rows.len() { rows[gap] } else if gap > 0 { rows[gap - 1] + 1 } else { chain.len() }, gap.to_f64() * LIST_ROW)
 }
 
+/// The button that adds an effect to a track, or to the main track for 0.
+pub fn add_effect_button(mut v: ui.View<Msg>, m: Model, track: u32, name: str, narrow: bool, w: f64) {
+    let text = if narrow { "+" } else { "+ Add" }
+    value_button_with(mut v, "add", "Add an effect to $name", text, .Link, w, 18.0, ui.Font.aligned(11.0, 0, if narrow { .Center } else { .Right }), Msg.AddEffectTo { track }) { mut v => teach(mut v, m, .AddEffect, 0, text) }
+}
+
 /// The curve and the effects of a track, or of the main track for 0.
 pub fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, chain: [session.Device], w: f64, narrow: bool) {
     let above = if m.has_pictures() { PICTURE_H } else { 0.0 }
@@ -194,7 +200,7 @@ pub fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, chain
         if above > 0.0 { draw_picture(mut v, m, track, chain, name, w) }
         v.row("top", ui.Box { h: px(LIST_TOP) }) { mut v =>
             if !narrow { v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) } }
-            value_button_with(mut v, "add", "Add an effect to $name", if narrow { "+" } else { "+ Add" }, .Link, if narrow { w - 13.0 } else { 46.0 }, 18.0, ui.Font.aligned(11.0, 0, if narrow { .Center } else { .Right }), Msg.AddEffectTo { track }) { mut v => teach(mut v, m, .AddEffect, 0, if narrow { "+" } else { "+ Add" }) }
+            add_effect_button(mut v, m, track, name, narrow, if narrow { w - 13.0 } else { 46.0 })
         }
         // The last row counts the effects that do not fit; the panel shows them all.
         let (rows, more) = m.effect_rows(chain)
@@ -213,7 +219,7 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
     let kind = device_name(x)
     let left = if narrow { 0.0 } else { SWITCH_W }
     v.stack_at("effect", id.to_u64(), ui.Box { w: px(w), h: px(LIST_ROW) }) { mut v =>
-        if chosen { block(mut v, 0.0, 0.0, w, LIST_ROW, rgb(ON)) }
+        if chosen { block(mut v, 0.0, 0.0, w, LIST_ROW, rgb(ON_EDGE)); block(mut v, 1.0, 1.0, w - 2.0, LIST_ROW - 2.0, rgb(ON)) }
         let ink = if chosen { WHITE } else if on { TEXT } else { OFF_TEXT }
         if on && catalog.turns_down(x.kind) {
             let most = w - left - 6.0
@@ -221,8 +227,8 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
             block(mut v, left + 2.0, LIST_ROW - 4.0, std.f64.round(most * std.f64.min(1.0, m.looks.cut(id) / CUT_RANGE)), 3.0, rgb(if chosen { WHITE } else { SIGNAL }))
         }
         if !narrow {
-            block(mut v, 5.0, 6.0, 7.0, 7.0, rgb(if chosen { WHITE } else { BUTTON_EDGE }))
-            if on != chosen { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(ON)) } else if !on { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(FIELD)) }
+            block(mut v, 5.0, 6.0, 7.0, 7.0, rgb(if chosen { CHALK } else { BUTTON_EDGE }))
+            if on != chosen { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(if chosen { ON } else { LINK })) } else if !on { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(FIELD)) }
         }
         write(mut v, if narrow { short_kind(kind) } else { kind.clone() }, left + 2.0, 1.0, w - left - 2.0, 14.0, ink, ui.Font.sized(if narrow { 10.0 } else { 11.0 }, 0))
         let clear = invisible(mut v)
@@ -234,7 +240,7 @@ priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: sessio
         v.on_input(|move e| { pointer(m, e, .StripEffect { track, id }) })
         if !narrow {
             v.button_box("switch", "$kind of $name on or off", px(SWITCH_W), .Fill, clear, Msg.Strips { msg: .Switch { device: id } })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "On" } else { "Off" })
+            v.describe(pressed(on), "")
         }
     }
 }

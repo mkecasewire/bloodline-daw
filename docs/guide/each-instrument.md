@@ -57,7 +57,8 @@ left out. **Import** puts one sound on the track where you dropped it, or on a n
 The sounds play on our **Wavetable**, so they come close but are not the same. The two loudest oscillators come in with their
 tuning, unison, one filter, the envelopes, up to three LFOs, six connections, glide and level. Their tables come in as
 own tables, kept in the song, with up to 65 waves each. A table that is not made of drawn waves gets one of ours in its place, and
-the list says so. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
+the list says so. A sound that is silent until an LFO opens it comes in too: an LFO that runs once becomes an envelope. A sound of
+noise alone plays its own recording on our **Sampler**. If nothing would be heard, the list gives the reason. Effects, a third oscillator and other connections stay behind: add our effects after the instrument
 where you miss them.
 
 ## Phase synth: bend a wave
@@ -107,7 +108,7 @@ A list shows the sounds, and nothing in your song changes yet.
 - **Listen** plays a sound and shows below the list what is left out of it.
 - **Use** puts one sound on the track where you dropped the file. If you dropped it elsewhere, it goes to the track whose panel is
   open, or to a new one. **Undo** takes it back.
-- **Keep in My sounds** keeps all that are ticked, for every song. See [Save your own sounds](sounds.md).
+- **Keep 3 in My sounds** keeps all that are ticked, here three, for every song. See [Save your own sounds](sounds.md).
 
 The list chooses the instrument. Sounds with tremolo, a pitch envelope or levels that change over the keyboard go to
 **Six operators**, which has all of that. The others go to the **FM synth**. It has four operators and four ways to join them, and the
@@ -196,6 +197,21 @@ and in between a mix that stays equally loud. **Sound A** to **Sound D** are the
 
 Try **Slow clouds** for a pad, **Restless eighths** or **Paddle wheel** for a rhythm, **Corner bass** for a bass and **Raindrop strings** for
 plucked notes.
+
+## Piano
+
+Choose **Piano**, then a sound: **Concert grand**, **Jazz club**, **Old upright**, **Saloon** or **Felt upright** are far apart. Nothing is recorded, so
+you can change the instrument itself.
+
+- **Size** goes from a small upright to a concert grand. **Hammer** makes the hammers soft or hard, and **Felt** puts a strip of cloth in
+  front of the strings for a close, quiet sound. Raise **Key noise** with it to hear the wood and the dampers.
+- **Hold the pedal.** Use the pedal of your keyboard. The other strings then ring along, by as much as **Ring along** says, and with a pedal that
+  knows more than up and down a half pedal lets notes fade slowly. In the song, draw automation for **Pedal** to get the same.
+- **Soft pedal** is the left one: rounder and a little quieter.
+- **Lid** and **Distance** say how open the piano is and how far away you sit. **Soundboard** adds more of the wood.
+- **Out of tune** is how long nobody has tuned it. A little is lively; **Saloon** has nearly all of it.
+- **Dampers** sets how fast a note ends after the key, and **Ring** how long it lasts while you hold it. The highest keys have no dampers, as in a
+  real piano, and ring on by themselves.
 
 ## Winds and brass
 

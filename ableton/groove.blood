@@ -145,7 +145,7 @@ fn Reader.with_groove(r: Reader, groove: u64, place: Place, mut n: NoteEvent) {
     n.start = to
 }
 
-// What became of the grooves, for the lists after the import.
+// What became of the grooves and of single notes, for the lists after the import.
 pub fn Reader.groove_report(mut r: Reader) {
     if r.swung > 0 {
         let clips = "${r.swung} ${if r.swung == 1 { "clip" } else { "clips" }}"
@@ -154,5 +154,6 @@ pub fn Reader.groove_report(mut r: Reader) {
     if r.paced > 0 {
         r.change("The groove of ${r.paced} audio ${if r.paced == 1 { "clip" } else { "clips" }}: worked into the recording${if r.partly { ", without its Quantize and Velocity" } else { "" }}.")
     }
+    if r.touched > 0 { r.leave("What single notes do beside bend, slide and pressure, in ${r.touched} ${if r.touched == 1 { "clip" } else { "clips" }}.") }
     if r.stiff > 0 { r.leave("The groove of ${r.stiff} audio ${if r.stiff == 1 { "clip" } else { "clips" }}.") }
 }

@@ -16,7 +16,7 @@ test "tracks, folders and items are the same after reading them back" {
                 name: "Kick 'n' \"snare\"", start: 1.0, dur: 2.5, gain: 0.5, fade_in: 0.125, fade_out: 0.25
                 holds: .Audio { path: "Media/01 Kick.wav", offset: 0.75, rate: 1.25, semitones: -3.0, level: [] }
             }] }
-            OutTrack { name: "Bass", items: [OutItem { name: "Bass", start: 0.0, dur: 1.0, holds: sound("Media/02 Bass.wav") }, OutItem { name: "Again", start: 4.0, dur: 1.0, holds: sound("Media/01 Kick.wav") }] }
+            OutTrack { name: "Bass", items: [OutItem { name: "Bass", start: 0.0, dur: 1.0, holds: sound("Media/02 Bass.wav") }, OutItem { name: "Again", start: 4.0, dur: 1.0, mute: true, holds: sound("Media/01 Kick.wav") }] }
         ]
     }
     let s = back(song)?
@@ -30,7 +30,7 @@ test "tracks, folders and items are the same after reading them back" {
     let c = s.tracks[2].clips[0]
     assert c.name == "Kick 'n' \"snare\"" && c.start == 1.5 && c.dur == 2.5 && c.gain == 0.5 && c.offset == 0.75
     assert c.fade_in == 0.125 && c.fade_out == 0.25 && c.rate == 1.25 && c.semitones == -3.0 && c.preserve_pitch
-    assert s.tracks[3].clips.len() == 2 && s.tracks[3].clips[1].file == 0 && s.tracks[3].clips[1].start == 6.0
+    assert s.tracks[3].clips.len() == 2 && s.tracks[3].clips[1].file == 0 && s.tracks[3].clips[1].start == 6.0 && s.tracks[3].clips[1].mute && !s.tracks[3].clips[0].mute
     assert [(m.id, m.start, m.name.clone(), m.flags) for m in s.markers] == [(1, 0.0, "Verse \"1\"", 1), (1, 3.0, "", 1), (2, 3.0, "Chorus", 1), (2, 9.0, "", 1)]
     assert s.markers[0].colour == 0x10080ff
 }
@@ -100,4 +100,10 @@ test "notes and wheels become messages in order" {
     let rows: Vec<str> = ["HASDATA 1 960 QN", "E 0 e0 00 40", "E 0 90 3c 40", "E 960 80 3c 00", "E 0 e0 01 00", "E 0 90 3c 7f", "E 0 90 40 01", "E 1 80 40 00", "E 479 80 3c 00", "E 0 b0 01 00", "E 30 b0 01 40", "E 30 b0 01 7f", "E 420 b0 7b 00"]
     assert text.contains("        ${std.text.join(rows, "\n        ")}\n      >\n")
     let _ = read(std.bytes.of_str(text))?
+}
+
+test "a wheel that goes further than two semitones says how far" {
+    let part = OutPart { length: 1.0, bend: [OutPoint { at: 0.0, value: 1.0 }], range: 12, others: [Control { at: 0.5, channel: 3, number: BEND, value: -8192.0 }] }
+    let text = write(OutSong { tracks: [OutTrack { name: "Keys", items: [OutItem { name: "Riff", start: 0.0, dur: 1.0, holds: .Midi { part } }] }] })
+    assert text.contains(std.text.join(["E 0 b0 65 00", "E 0 b0 64 00", "E 0 b0 06 0c", "E 0 e0 7f 7f", "E 480 e3 00 00"], "\n        "))
 }

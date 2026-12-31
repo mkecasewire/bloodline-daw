@@ -6,7 +6,30 @@ pub const SONG_VIDEO: u32 = 350
 
 /// A line of the lyrics with its first second and the one where it is over.
 @derive(std.Json)
-priv struct VideoLine { from: f64, to: f64, text: str }
+struct VideoLine {
+    from: f64
+    to: f64
+    text: str
+    @std.Json(omit_empty)
+    words: Vec<VideoWord> = []
+}
+
+/// A word: the letter of the text before which it stands, and the second when it is sung.
+@derive(Copy, std.Json)
+struct VideoWord { at: u32, from: f64 }
+
+/// The words with times of a line, for its text without spaces around it.
+fn video_words(x: session.LyricLine, bpm: session.Tempo) -> Vec<VideoWord> {
+    let spaces: u32 = 0
+    for c in x.text.chars() { if c > ' ' { break }; spaces += 1 }
+    [VideoWord { at: std.u32.saturating_sub(w.at, spaces), from: session.beats_to_seconds((x.beat ?? 0.0) + w.after, bpm) } for w in x.words]
+}
+
+/// The lyrics that have a time.
+fn Model.video_lines(m: Model) -> Vec<VideoLine> {
+    let (bpm, words) = (m.bpm(), m.song.lyrics())
+    [VideoLine { from: session.beats_to_seconds(x.1, bpm), to: session.beats_to_seconds(x.2, bpm), text: words[x.0].text.trim().clone(), words: video_words(words[x.0], bpm) } for x in m.song.lyric_spans()]
+}
 
 @derive(std.Json)
 priv struct SongVideoInfo {
@@ -22,13 +45,12 @@ priv struct SongVideoInfo {
 /// The name, the artist and the length of the song, its start marker, and the lyrics that have a time.
 pub fn Model.song_video_info(m: Model) -> str {
     let p = m.song.project()
-    let words = m.song.lyrics()
     std.json.encode(SongVideoInfo {
         name: if p.name == "Untitled" { "" } else { p.name.clone() }
-        artist: m.known_artist()
+        artist: typed_or(m.export_ui.artist.value, m.known_artist())
         seconds: session.beats_to_seconds(p.length(), p.bpm)
         at: session.beats_to_seconds(m.marker, p.bpm)
-        lines: [VideoLine { from: session.beats_to_seconds(x.1, p.bpm), to: session.beats_to_seconds(x.2, p.bpm), text: words[x.0].text.trim().clone() } for x in m.song.lyric_spans()]
+        lines: m.video_lines()
     })
 }
 
