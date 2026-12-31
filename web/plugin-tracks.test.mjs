@@ -1168,6 +1168,24 @@ test('a plugin that crashes on a cell is reported by its status alone, and the c
   assert.equal(log.cells.get(20).ready, true)
 })
 
+test('a cell that is new after its plugin crashed plays without it', async () => {
+  const cells = [{ cell: 20 }]
+  const { tracks, log, cell } = rig({ rows: [{ device: 5, end: 0 }], cells })
+  const companion = fakeCompanion()
+  companion.process = async () => {
+    tracks.onEvent({ event: 'gone', plugin: 1 })
+    throw Error('The plugin crashed.')
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  cells.push({ cell: 21 })
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual(log.reports, [])
+  close(cell(21)[5000], noise[5000])
+})
+
 test('an instrument that is played by hand has its plugins to itself, and its track goes on after that', async () => {
   const { tracks, log, heard } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]) }, { device: 6, plugin: 'B' }] })
   const companion = fakeKeys()

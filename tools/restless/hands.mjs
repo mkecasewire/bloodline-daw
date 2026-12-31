@@ -319,9 +319,8 @@ export async function hands(address) {
       await steps.find({ name: 'Add instrument track' })
       await calm()
       if (!(await open())) return calm()
-      // The newest of them is the song from before.
-      const nth = (await ask('controls')).filter((c) => c.name === 'Switch').length - 1
-      await steps.click({ on: 'Switch', nth })
+      // The first of them is the newest, which is the song from before.
+      await steps.click({ on: 'Switch' })
       await until(async () => !(await ask('modal')))
       await calm()
       changed = await difference(before, await song())
