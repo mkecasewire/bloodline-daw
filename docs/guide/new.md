@@ -183,8 +183,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Play by hand
 
-- **Play through the ASIO driver of your interface.** On Windows, with the companion, choose the driver, its buffer and its outputs, and see about how
-  long a key takes to reach your ear. [Preferences: Audio](app) See [Sound problems](sound.md).
 - **Control surfaces with motor faders.** Mackie Control desks follow the song and automation (leaving any touched fader
   alone), skip hidden tracks, switch V-pots between pan and sends, and can pair two desks as sixteen faders. Tested with
   a stand-in simulator. [Preferences: Controllers](app) See [Synths and drum machines on your desk](hardware.md).
@@ -243,8 +241,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   takes it back. [Who plays which track…](app) See [Play an instrument](playing.md).
 - **See your pitch while singing.** Follow the notes of a track or recording and practise the places furthest off.
   [Sing along…](app) See [Practise along with a song](practice.md).
-- **Record several inputs through a sound driver.** On Windows, choose each input by name and record them together.
-  The driver reports the delay. [Show the recording panel](app) See [Recording](recording.md).
 - **Talk to the singer in another room.** Choose a microphone in [Talk to the band…](app) and hold **Shift+F8**.
   The music gets quieter only in the headphones. See [Recording](recording.md).
 - **Record several players into the launcher.** The round button fills a cell in the row for every armed track, each from its own keyboard
@@ -585,8 +581,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 - **Repair a click by drawing the wave.** See single [samples](words.md#sample) as dots, draw them anew with the **Pencil**, or select up
   to 20 ms and let **Smooth** calculate them from both sides. [Draw the wave…](app) See [Change and repair
   recordings](repair.md).
-- **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
-  drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
 - **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct
@@ -1153,12 +1147,6 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
 
 ## Keep your songs safe
 
-- **Take songs from a browser to the installed program.** Open a backup from Downloads, check its parts and
-  choose what to bring back. See [Saving and backups](storage.md).
-- **Find your songs in Documents.** The installed program keeps copies in the Bloodline folder. Choose **Show in folder**
-  in the project menu or beside a song in **Songs…**. [Preferences: Files](app) See [Keeping copies](storage.md).
-- **Find your songs in the Windows program.** Learn how to bring them over, find copies and go back to the website.
-  See [Bloodline on Windows](windows.md).
 - **Take your settings to another computer.** One file has your shortcuts, colours, controllers, own sounds and
   templates, and you tick what to bring in. [Save my settings…](app) See [Saving and backups](storage.md).
 - **Go back after bringing in settings.** Bloodline keeps your own settings before a file changes them, and the list
