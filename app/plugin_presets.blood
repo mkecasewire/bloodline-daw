@@ -60,5 +60,47 @@ priv fn draw_plugin_presets(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             v.on_key(.Down, ui.Mods {}, preset_use(m, places[next]))
         }
         button(mut v, "keep", "Keep…", .Plain, 58.0, 24.0, false, Msg.MySound { msg: .Save { chain: false } })
+        if x.plugin is .Some(p) && plugin_format(p.id) == "VST3" {
+            button(mut v, "save-file", "Save file…", .Plain, 82.0, 24.0, false, Msg.Plugin { msg: .SaveFile { device } })
+            v.describe(0, "Save the sound as a file")
+        }
     }
+}
+
+/// The same target as for dragging a device. Zero is Main, MAX means outside.
+@export("app_preset_track")
+pub fn app_preset_track(handle: u64, x: f64, y: f64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return std.u32.MAX }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !x.is_finite() || !y.is_finite() { return std.u32.MAX }
+    s.model.goal_at(x, y) ?? std.u32.MAX
+}
+
+/// Adds an installed plugin with accepted settings in one undo step, after confirmation.
+fn Model.add_plugin_preset(mut m: Model, track: u32, id: str, state: str) -> bool {
+    if m.taking() || m.drag.is_some() || m.song.in_gesture() || state.is_empty() || id.len() != 32 || plugin_format(id) != "VST3" { return false }
+    if track != 0 && !(m.song.track(track) is .Some(t) && !t.plays_frozen(m.bpm())) { return false }
+    let .Some(i) = m.vst.known.find_index({ item => item.id == id }) else { return false }
+    let k = m.vst.known[i].clone()
+    m.song.begin()
+    let added = if k.instrument { m.song.set_plugin_instrument(track, id, k.name, k.vendor) }
+        else { m.song.add_plugin(track, id, k.name, k.vendor, session.MAX_EFFECTS) }
+    if added is .Some(device) && m.song.set_plugin_state(device, state) {
+        m.song.commit()
+        m.check_dock()
+        m.stale = true
+        return true
+    }
+    m.song.cancel()
+    false
+}
+
+@export("app_add_plugin_preset")
+pub fn app_add_plugin_preset(handle: u64, track: u32, id: [u8], state: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if id.len() != 32 || state.len() > session.MAX_PLUGIN_TEXT { return false }
+    let key = std.text.from_utf8_slice(id) catch { std.Malformed => return false }
+    let text = std.text.from_utf8_slice(state) catch { std.Malformed => return false }
+    s.model.add_plugin_preset(track, key, text)
 }
