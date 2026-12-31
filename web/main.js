@@ -81,7 +81,7 @@ import { createSongLoading } from './song-loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createOwnTemplates, TEMPLATE_FILE } from './own-templates.js'
 import { createCellTake } from './cell-take.js'
-import { createLastPlayed } from './last-played.js'
+import { createLastPlayed, createPlayedTrack } from './last-played.js'
 import { createStrays } from './strays.js'
 import { createWhatChanged } from './what-changed.js'
 import { createLiveTake } from './live-take.js'
@@ -1389,11 +1389,13 @@ let effected = new Set()
 function playLayer(note, outside = false, time) {
   if (effected.has(note[0]) || !midiOut.play(...note, time)) outside && audio.live(...note)
 }
+const playedTrack = createPlayedTrack(settings)
 
 /** A note that was played by hand was heard. */
 function heard(note) {
   liveTake.note(note)
   lastPlayed.note(note, liveTake.active())
+  playedTrack.note(tab.song, note)
 }
 
 /** Keys that repeat played these. Synths outside the computer play them from here. */
@@ -1716,6 +1718,8 @@ try {
     // Only resume the view of the autosave. Opening a file starts with its own fit.
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
+    // Without a chosen track the keys of a MIDI keyboard would be silent.
+    opened.exports.app_restore_track(opened.handle, playedTrack.of(tab.song))
   }
   const savedExport = loadExportPrefs()
   if (savedExport) {
@@ -3345,6 +3349,7 @@ function record(at) {
     const use = [...new Set(routes.flatMap(({ channels }) => channels))]
     const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
     const rate = audio.sampleRate()
+    const idea = ui.exports.app_idea_track(ui.handle)
     const songs = routes.flatMap(({ song }) => song ?? [])
     let delay = recordingDelay
     if (songs.length) {
@@ -3358,7 +3363,7 @@ function record(at) {
       marks,
       use,
       sound,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts, adds }), piece: store.rescue.piece },
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts, adds, idea }), piece: store.rescue.piece },
     })
     take.parts = parts
     take.sound = sound
@@ -3454,7 +3459,7 @@ function tellCutOff() {
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
   if (starting) tellCutOff()
-  const { rate, played, loop, at, from, end, channels, parts, track, adds, notes = [] } = (await store.rescue.read()) ?? {}
+  const { rate, played, loop, at, from, end, channels, parts, track, adds, idea = 0, notes = [] } = (await store.rescue.read()) ?? {}
   const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {
@@ -3483,7 +3488,7 @@ async function recover(starting = false) {
         made.push([await importSample(name, { rate, channels: sound }), { rate, channels: sound }])
       }
       const placed = lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) =>
-        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take))
+        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take, idea))
       if (!placed) {
         for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')

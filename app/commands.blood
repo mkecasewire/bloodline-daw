@@ -272,6 +272,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Make a song from the row…", msg: .LoopSong { msg: .OpenRow }, needs: .Launcher },
         Command { name: "Launcher: Rename row", msg: .Launcher { act: .Do { action: .RenameRow } }, needs: .Launcher },
         Command { name: "Launcher: Add row", msg: .Launcher { act: .Do { action: .AddRow } }, needs: .Launcher },
+        Command { name: "Launcher: Duplicate row", msg: .Launcher { act: .Do { action: .CopyRow } }, needs: .Launcher },
         Command { name: "Launcher: Move row up", msg: .Launcher { act: .MoveRow { down: false } }, needs: .Launcher },
         Command { name: "Launcher: Move row down", msg: .Launcher { act: .MoveRow { down: true } }, needs: .Launcher },
         Command { name: "Launcher: Delete row", msg: .Launcher { act: .DeleteRow }, needs: .Launcher },

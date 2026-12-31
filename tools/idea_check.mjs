@@ -121,6 +121,7 @@ try {
   page.reload().catch(() => {})
   const [back] = await until('the recording that was cut off', async () => (await clips()).length === 1 && clips())
   assert.match(back, /^Rescued recording/)
+  assert(!(await labels()).includes('Mute Idea'), 'the empty track of the idea is gone')
   await picture('rescued')
   step('has the recording after the page was closed')
 
