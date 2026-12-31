@@ -32,6 +32,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 - **See what changed since an earlier version.** Read it track by track, click a line to see its place, and bring one track back with its
   recordings. It also compares your song with a file that a friend sent back. [Compare with an earlier version…](app) Read more in
   [Saving and backups](storage.md).
+- **Glide between four sounds with one finger.** Choose **Four sounds** on an instrument track and drag the point in the square, or let it
+  travel along a path in time with the song. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
 - **Convert a pile of files at once.** Give many sound files another format, rate or loudness and cut the silence at their ends, without
   touching the song. [Convert files…](app) Read more in [Export](export.md).
 - **Say what went wrong, without giving anything away.** Click **?** and choose **Something went wrong…** for a text with the version,
@@ -59,6 +61,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   touch or turns the pedal round. [What comes in from MIDI…](app) Read more in [Play an instrument](playing.md).
 - **Start a song in five, six, seven or twelve.** Fifty new styles in 5/4, 6/8, 7/8 and 12/8, each with a quiet and a full version and its own
   fill. Those in the time signature of your song come first. [Ideas](app) Read more in [Ideas](ideas.md).
+- **Keep who wrote, played and sang.** Fill in names, shares, codes and samples, and copy, print or save a credit sheet. Names stay out of
+  shared copies and pages unless you tick them. [Credits: who wrote, played and sang…](app) Read more in [Export](export.md).
 - **Put the whole song into another key.** Open **Change the key of the song…** to move the key, chords, notes, key-following loops, and recordings together (keeping drums intact and voices natural), preview with **Listen**, and undo in one step. Read more in [Chords of the song](chords.md).
 - **Open sounds made for Vital.** Drop `.vital` files on a track or beside the tracks. A list says what comes in and what is
   left out before anything changes. [Import sounds made for Vital…](app) Read more in [Instruments](instruments.md).
