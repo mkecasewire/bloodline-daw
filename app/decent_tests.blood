@@ -105,3 +105,20 @@ test "a Decent Sampler room gets its recording and level, and knobs of effects b
     let .Some(o) = r.m.song.track(other) else { assert false; return }
     assert [e.kind for e in o.effects] == [catalog.CHORUS] && o.macros.len() == 1
 }
+
+test "the recording of a Decent Sampler room is asked for with the others, and without it the rest plays" {
+    let xml = "<DecentSampler><groups><group><sample path='tone.wav'/></group></groups><effects><effect type='convolution' irFile='hall.wav'/><effect type='chorus'/></effects></DecentSampler>"
+    let file = std.bytes.of_str(std.json.encode([SfzText { path: "Keys/Soft.dspreset", text: xml }].to_vec()))
+    for there in [true, false] {
+        let m = Model.new(1440.0, 900.0)
+        assert m.open_sampled(1, "Keys", file, 0) && m.sampled_needs().contains("Keys/hall.wav")
+        let tone = add_tone(mut m, 4000)
+        let hall = if there { add_tone(mut m, 4100) } else { 0u32 }
+        assert m.add_sampled([tone, hall], [8000.0, -1.0, -1.0, 8000.0, -1.0, -1.0])
+        let t = m.song.project().tracks[0].clone()
+        assert t.instrument is .Some(d) && d.samples == [tone]
+        assert [e.kind for e in t.effects] == if there { [catalog.ROOM, catalog.CHORUS].to_vec() } else { [catalog.CHORUS].to_vec() }
+        assert if there { m.notice.is_empty() } else { m.notice.contains("The recording of the room hall was not found") }
+        assert m.song.undo() && m.song.project().tracks.is_empty()
+    }
+}
