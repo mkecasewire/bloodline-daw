@@ -729,6 +729,8 @@ export function createMidiOut({
         lift(track)
         silence(track)
         for (let pitch = 0; pitch < 128; pitch++) send(track, [NOTE_OFF | track.channel, pitch, 0], now())
+        // Also a pedal that nobody holds any more here: its end is lost if the cable came out just before.
+        send(track, [CONTROL | track.channel, 64, 0], now())
         send(track, [CONTROL | track.channel, ALL_NOTES_OFF, 0], now())
       }
     },

@@ -2,17 +2,19 @@
 namespace catalog
 
 /// The groups of the ready chains, in the order of `chain`.
-pub const CHAIN_GROUPS: [str; 7] = ["Voice", "Drums", "Bass", "Guitar", "Keys", "Special", "Main"]
+pub const CHAIN_GROUPS: [str; 12] = ["Voice", "Drums", "Bass", "Guitar", "Keys", "Special", "Main", "Fix a voice", "Fix drums", "Fix a part", "Fix a take", "Place it"]
 
 /// One effect of a chain, with a value for every setting. Behind a Split, `branch` says in which of its branches it is, from 1; 0 is none.
 pub struct ChainEffect { pub kind: u32, pub values: Vec<f64>, pub branch: u32 = 0 }
 
-/// A ready chain. `about` says in one line what it does and to what.
+/// A ready chain. `about` says in one line what it does and to what, and `suits` is the group whose usual sound it was made with.
 pub struct Chain {
     pub name: str
     pub group: str
     pub about: str
     pub effects: Vec<ChainEffect>
+    pub suits: str = ""
+    pub macros: Vec<ChainMacro> = []
 }
 
 // The default settings of an effect with some changed.
@@ -91,11 +93,13 @@ priv fn split_up(by: f64, borders: [f64], mix: [(f64, f64)], branches: [Vec<Chai
 }
 
 priv fn chain_of(group: u64, name: str, about: str, move effects: Vec<ChainEffect>) -> Chain {
-    Chain { name: name.clone(), group: CHAIN_GROUPS[group].clone(), about: about.clone(), effects }
+    Chain { name: name.clone(), group: CHAIN_GROUPS[group].clone(), about: about.clone(), effects, suits: CHAIN_GROUPS[group].clone() }
 }
 
 /// Number of ready chains.
-pub const CHAIN_COUNT: u32 = 30
+pub const CHAIN_COUNT: u32 = 70
+/// The first of `CHAIN_JOBS` among them.
+pub const FIRST_JOB: u32 = 30
 
 /// One ready chain, or `.None` past the end. Those of a group stand together.
 pub fn chain(index: u32) -> Option<Chain> {
@@ -196,6 +200,6 @@ pub fn chain(index: u32) -> Option<Chain> {
             with(COMPRESSOR, [(COMP_THRESHOLD, -20.0), (COMP_RATIO, 2.0), (COMP_ATTACK, 30.0), (COMP_RELEASE, 150.0), (COMP_KNEE, 9.0), (COMP_MAKEUP, 2.5)]),
             heat(SAT_SOFT, 4.0, SAT_TONE_OFF, -3.5, 30.0), stereo(105.0, 100.0), ceiling(120.0),
         ])
-        _ => return .None
+        _ => return job_chain((index - FIRST_JOB).to_u64())
     })
 }

@@ -99,6 +99,7 @@ pub fn Reader.impulse(mut r: Reader, device: u32, reach: Reach, mut found: Vec<Z
             low_key: key.to_u32(), high_key: key.to_u32(), soft: reach.soft.to_u32(), loud: reach.loud.to_u32()
             semitones: shift, per_key: 1.0, from: 0.0, to: file.seconds, file, gain: reach.gain * level, pan: reach.pan, mute: reach.mute
             choke: reach.choke, playback: .OneShot, reversed: false, velocity: 1.0, attack: 0.0, decay: 60.0, sustain: 1.0, release: 0.05
+            key_fade: reach.key_fade, velocity_fade: reach.velocity_fade
         }
         if guessed_first(params, "Transpose|Transp|Pitch|TransposeKey") is .Some(g) { z.semitones += g.1 } else { lost.push("the tuning") }
         if guessed_first(params, "Volume|Level|Gain") is .Some(g) { z.gain *= g.0.level(g.1) } else { lost.push("the volume") }

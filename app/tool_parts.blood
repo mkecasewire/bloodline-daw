@@ -49,6 +49,7 @@ priv fn called(m: Model, c: session.Clip) -> str { "“${c.name}” at ${session
 
 /// Why a tool cannot work on the selected clips, or nothing.
 priv fn refused_choice(m: Model) -> str {
+    if m.tool_cell != 0 { return if m.tool_clip().is_some() { "" } else { "Choose a cell with audio first." } }
     let all = whole_choice(m)
     if all.is_empty() { return "Select one or more audio clips first." }
     for c in all { if !m.song.frozen_tracks(c.track).is_empty() { return "${called(m, c)} is on a frozen track. Unfreeze it first." } }
@@ -82,6 +83,11 @@ priv fn tool_ranges(m: Model, all: [session.Clip], shown: u64) -> Vec<ToolPart> 
 priv fn choose_parts(mut m: Model, keep: bool) -> Option<(session.Clip, f64)> {
     let was = if keep { m.tool_parts.shown } else { 0 }
     cancel_tool(mut m)
+    if m.tool_cell != 0 {
+        let cell = m.tool_clip() ?? return .None
+        m.tool_parts.shown = cell.id
+        return .Some((cell, 0.0))
+    }
     let all = whole_choice(m)
     if all.is_empty() { return .None }
     let at = all.find_index({ c => c.id == was }) ?? clip_to_show(m, all)
@@ -121,8 +127,8 @@ priv fn parts_same(m: Model) -> bool {
 }
 
 /// The clip that the panel of a tool shows.
-priv fn shown_clip(m: Model) -> Option<view session.Clip> {
-    m.song.clip(if m.tool_parts.parts.is_empty() { m.tool.clip } else { m.tool_parts.shown })
+priv fn shown_clip(m: Model) -> Option<session.Clip> {
+    m.song.lined(if m.tool_parts.parts.is_empty() { m.tool.clip } else { m.tool_parts.shown })
 }
 
 // Forgets the clips, and the recordings that were made for them but are not in the song.
@@ -184,7 +190,7 @@ priv fn stop_parts(mut m: Model) {
         if made != 0 { let _ = m.drop_file(made) }
     }
     m.tool_parts.running = false
-    let c = if shown_clip(m) is .Some(x) { x.to_owned() } else { return }
+    let c = if shown_clip(m) is .Some(x) { x } else { return }
     m.tool = ToolPanel { menu: m.tool.menu, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur, request: m.tool_parts.request.clone(), progress: -1.0 }
 }
 

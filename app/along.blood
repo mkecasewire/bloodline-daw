@@ -1,0 +1,69 @@
+/// What comes along with the tracks of another song: a tick each for its parts, lyrics and chords, and a line with what stays behind.
+namespace app;
+
+pub const ALONG_ALL: session.Along = session.Along { parts: true, lyrics: true, chords: true }
+
+/// What a tick in the panel stands for.
+@derive(Copy, Eq)
+pub enum AlongKind { Parts, Lyrics, Chords }
+
+// How many of a kind a song has.
+priv fn AlongKind.count(k: AlongKind, p: session.Project) -> u64 {
+    match k { .Parts => p.markers.len(), .Lyrics => p.lyrics.len(), .Chords => p.chords.len() }
+}
+
+priv fn AlongKind.word(k: AlongKind) -> str { match k { .Parts => "parts", .Lyrics => "lyrics", .Chords => "chords" } }
+
+priv fn AlongKind.is_on(k: AlongKind, a: session.Along) -> bool { match k { .Parts => a.parts, .Lyrics => a.lyrics, .Chords => a.chords } }
+
+/// What the file has of these, in the order of the ticks.
+pub fn along_kinds(file: session.Project) -> Vec<AlongKind> { [k for k in [AlongKind.Parts, .Lyrics, .Chords] if k.count(file) > 0] }
+
+/// What comes along unless somebody says otherwise: all that the song has none of.
+pub fn along_first(file: session.Project, song: session.Project) -> session.Along {
+    session.Along { parts: comes_first(.Parts, file, song), lyrics: comes_first(.Lyrics, file, song), chords: comes_first(.Chords, file, song) }
+}
+
+priv fn comes_first(k: AlongKind, file: session.Project, song: session.Project) -> bool { k.count(file) > 0 && k.count(song) == 0 }
+
+/// The other choice for one of them.
+pub fn along_turned(a: session.Along, k: AlongKind) -> session.Along {
+    match k {
+        .Parts => session.Along { parts: !a.parts, ..a }
+        .Lyrics => session.Along { lyrics: !a.lyrics, ..a }
+        .Chords => session.Along { chords: !a.chords, ..a }
+    }
+}
+
+/// The words of what comes along, such as "parts and chords", or nothing.
+pub fn along_text(file: session.Project, a: session.Along) -> str {
+    let words = [k.word() for k in along_kinds(file) if k.is_on(a)]
+    if words.len() == 3 { "${words[0]}, ${words[1]} and ${words[2]}" } else { std.text.join(words, " and ") }
+}
+
+/// The line that says what stays behind, or nothing. `left` is what the other song has besides; none if only its tracks are known.
+pub fn along_behind(file: session.Project, song: session.Session, a: session.Along, left: Option<Vec<str>>) -> str {
+    let out = [k.word() for k in along_kinds(file) if !k.is_on(a)]
+    let p = song.project()
+    let empty = song.has_no_clips()
+    if file.key.is_some() && file.key != p.key && !(empty && p.key.is_none()) { out.push("key") }
+    if file.tuning.is_some() && file.tuning != p.tuning && !(empty && p.tuning.is_none()) { out.push("tuning") }
+    if left is .Some(more) { for x in more { out.push(x.clone()) } }
+    else { return "Stays behind: ${if out.is_empty() { "" } else { "${std.text.join(out, ", ")}, and " }}any launcher, Main or to-dos." }
+    if out.is_empty() { "" } else { "Stays behind: ${std.text.join(out, ", ")}." }
+}
+
+/// Draws the ticks below their heading at a height of the panel, which writes that before any button: text behind one gets lost.
+pub fn draw_along(mut v: ui.View<Msg>, file: session.Project, song: session.Project, a: session.Along, y: f64) {
+    placed(mut v, "along", 16.0, y + 18.0) { mut v =>
+        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            for k in along_kinds(file) {
+                let on = k.is_on(a)
+                let title = match k { .Parts => "Parts", .Lyrics => "Lyrics", .Chords => "Chords" }
+                let label = if k.count(song) == 0 { title } else { "$title, instead of yours" }
+                button(mut v, k.word(), label, if on { .On } else { .Plain }, 196.0, 26.0, false, Msg.Tracks { msg: .Along { kind: k } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}

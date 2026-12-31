@@ -14,6 +14,8 @@ pub const TONES_LONGEST_S: f64 = 8.0
 priv const TONES_HEAD: u64 = 9
 /// The path of the pitch has a point for each of these, in seconds.
 priv const TONES_PATH_S: f64 = 0.01
+/// Another tone beside the note lasts for so many of those at least.
+priv const TONES_OTHER: u64 = 5
 /// The curve of the loudness has a point for each of these, in seconds.
 priv const TONES_LOUD_S: f64 = 0.0025
 /// Frames around a place that are read for the value there, and how finely the weights are worked out.
@@ -95,8 +97,12 @@ pub fn read_tones(words: [f64]) -> Option<Tones> {
 /// Takes the note of a recording apart, from 8 to 192 kHz. `right` is empty for one channel.
 pub fn take_apart(rate: f64, left: [f32], right: [f32]) -> Tones fails { ToneFault } {
     if !(rate >= 8000.0 && rate <= 192_000.0) || (!right.is_empty() && right.len() != left.len()) { fail .Short }
-    let x = tones_channel(left[0..std.num.min(left.len(), (TONES_LONGEST_S * rate).to_u64())], right)
-    let (path, middle) = tones_path(x, rate)?
+    let whole = tones_channel(left[0..std.num.min(left.len(), (TONES_LONGEST_S * rate).to_u64())], right)
+    let (all, middle, first, last) = tones_path(whole, rate)?
+    // Only the longest note, without the end of the one before or the start of the next.
+    let each = (rate * TONES_PATH_S).to_u64()
+    let x = whole[std.num.min(whole.len(), first * each)..std.num.min(whole.len(), last * each)]
+    let path = all[first..last + 1].to_vec()
     let loud = tones_loudness(x, rate, middle)
     let span = tones_span(loud)?
     // Two rounds take the pitch from within a few cents to within a small part of one.
@@ -159,8 +165,38 @@ priv fn tones_middle(xs: [f64]) -> f64 {
     sorted[sorted.len() / 2]
 }
 
-// The pitch at every point, without gaps, and its middle.
-priv fn tones_path(x: [f32], rate: f64) -> (Vec<f64>, f64) fails { ToneFault } {
+// The points from and up to which the longest steady tone sounds; all of them if there is no other tone beside it.
+priv fn tones_steady(hz: [f64], power: [f64]) -> (u64, u64) {
+    let n = hz.len()
+    // In semitones, over the time of one swing of a vibrato. Below 0 where there is no pitch.
+    let keys = [if hz[k] <= 0.0 { -1.0 } else {
+        12.0 * std.f64.log2(tones_middle([p for p in hz[k - std.num.min(k, 10)..std.num.min(n, k + 11)] if p > 0.0]))
+    } for k in 0..n]
+    let (from, to, most, key) = (0u64, n, 0u64, 0.0f64)
+    for a in 0..n {
+        if keys[a] < 0.0 || n - a <= most { continue }
+        let (low, high, count, end) = (keys[a], keys[a], 0u64, a)
+        for k in a..n {
+            if keys[k] < 0.0 { continue }
+            low = std.f64.min(low, keys[k])
+            high = std.f64.max(high, keys[k])
+            if high - low > 0.5 { break }
+            count += 1
+            end = k + 1
+        }
+        if count > most { from = a; to = end; most = count; key = (low + high) / 2.0 }
+    }
+    // A slow drift or a short slip is no other note.
+    let before = [y for y in keys[0..from] if y >= 0.0 && (y - key).abs() > 0.8].len() >= TONES_OTHER
+    let after = [y for y in keys[to..n] if y >= 0.0 && (y - key).abs() > 0.8].len() >= TONES_OTHER
+    // The note begins and ends where it is softest between the two.
+    if before { while from > 0 && power[from - 1] < power[from] { from -= 1 } } else { from = 0 }
+    if after { while to < n && power[to] < power[to - 1] { to += 1 } } else { to = n }
+    (from, to)
+}
+
+// The pitch at every point, without gaps, its middle, and the points from and up to which the longest note sounds.
+priv fn tones_path(x: [f32], rate: f64) -> (Vec<f64>, f64, u64, u64) fails { ToneFault } {
     let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { fail .Short }
     let _ = r.mono(x)
     let curve = transcribe.pitch_curve(r)
@@ -187,6 +223,7 @@ priv fn tones_path(x: [f32], rate: f64) -> (Vec<f64>, f64) fails { ToneFault } {
     let middle = tones_middle(voiced)
     let near = [p for p in voiced if std.f64.log2(p / middle).abs() < 1.3 / 12.0]
     if near.len() * 5 < voiced.len() * 4 { fail .Moving }
+    let (first, last_point) = tones_steady([if k < curve.len() && power[k] >= 0.003 * most { curve[k].hz } else { 0.0 } for k in 0..power.len()], power)
     // A gap or a slip to another octave takes the pitch from beside it.
     let path = Vec.filled(power.len() + 1, 0.0f64)
     for k in 0..path.len() { if k < curve.len() && curve[k].hz > 0.0 && std.f64.log2(curve[k].hz / middle).abs() < 2.0 / 12.0 { path[k] = curve[k].hz } }
@@ -194,7 +231,7 @@ priv fn tones_path(x: [f32], rate: f64) -> (Vec<f64>, f64) fails { ToneFault } {
     for p in mut path { if p > 0.0 { last = p } else { p = last } }
     let next = middle
     for k in 0..path.len() { let i = path.len() - 1 - k; if path[i] > 0.0 { next = path[i] } else { path[i] = next } }
-    (move path, middle)
+    (move path, middle, first, last_point)
 }
 
 // Whether the loudest part is made of tones, and not of noise: most of its power stands high above the lines around it.
