@@ -291,16 +291,19 @@ Turn a pile of sound files into another format without opening them in a song.
 2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
 3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
-   keep rates from 8 to 192 kHz.
+   keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
 4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
 
 - **Loudness** makes all files equally loud, measured in LUFS as streaming services do. **Peaks to** is a limit that no file passes. A file is
   only turned up or down, so one with high peaks can stay quieter. The list then says **held by its peaks**.
+- **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
+  turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
 - `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
-- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop and its root note stay in WAV and AIFF.
-- Sound with more than two channels becomes stereo.
+- Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
+  Further loops stay only from one WAV file to another.
+- The list names what a new file has lost: markers, loops, chapters, pictures, or channels. Sound with more than two channels becomes stereo.
 
 Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
 

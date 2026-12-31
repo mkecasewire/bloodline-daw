@@ -2,8 +2,9 @@
 /// The browser fits columns to the chosen paper and parts without asking for the score again.
 namespace engrave
 
+// `mark` is "o" over an open hi-hat, and "+" over the closed one that ends it.
 @derive(std.Json)
-priv struct Head { y: i64, pitch: u8, sign: str, cross: bool, before: bool, after: bool, fret: u8 }
+priv struct Head { y: i64, pitch: u8, sign: str, shape: str, mark: str, before: bool, after: bool, fret: u8 }
 
 @derive(std.Json)
 priv struct Mark {
@@ -38,7 +39,8 @@ priv fn place(h: score.Head, top: i64, shift: i8) -> Head {
     let sign = if !h.accidental { "" } else { match h.alter { -2 => "♭♭", -1 => "♭", 0 => "♮", 1 => "♯", _ => "♯♯" } }
     // String 1 is the top line.
     let y = if h.string > 0 { (h.string.to_i64() - 1) * 2 } else { top - (h.octave.to_i64() - shift.to_i64()) * 7 - h.step.to_i64() }
-    Head { y, pitch: h.pitch, sign, cross: h.shape == .Cross || h.shape == .CircleCross, before: h.tied_from, after: h.tied_to, fret: h.fret }
+    let shape = match h.shape { .Normal => "", .Cross | .CircleCross => "cross", .Diamond => "diamond", .Triangle => "triangle" }
+    Head { y, pitch: h.pitch, sign, shape, mark: "", before: h.tied_from, after: h.tied_to, fret: h.fret }
 }
 
 priv fn beam(b: score.Beam) -> str {
@@ -50,15 +52,26 @@ priv fn staff(s: score.Staff) -> Staff {
     // The top line is F5, G4 or A3. Drums use the treble positions.
     let top: i64 = match s.clef { .Bass => 26, .Alto => 32, _ => 38 }
     let out = if s.tuning.is_empty() { Staff { clef: name } } else { Staff { clef: "tab", lines: s.tuning.len() } }
+    let ringing = false
     for m in s.measures {
         let marks: Vec<Mark> = []
         for v in 0..m.voices.len() {
             for e in m.voices[v] {
                 let value: u8 = match e.value { .Breve => 0, .Whole => 1, .Half => 2, .Quarter => 4, .Eighth => 8, .Sixteenth => 16, .ThirtySecond => 32 }
                 let lyric = if e.lyric is .Some(l) { l.text.clone() } else { "" }
+                let heads: Vec<Head> = []
+                for h in e.heads {
+                    let head = place(h, top, m.octaves)
+                    let open = h.shape == .CircleCross
+                    // A closed hi-hat lies where the open one does.
+                    let closed = ringing && h.shape == .Cross && h.step == 4 && h.octave == 5
+                    if !h.tied_from { head.mark = if open { "o" } else if closed { "+" } else { "" } }
+                    if open { ringing = true } else if closed { ringing = false }
+                    heads.push(move head)
+                }
                 marks.push(Mark {
                     at: e.at, voice: v, value, dots: e.dots, three: e.tuplet_start, full: e.full_bar
-                    heads: [place(h, top, m.octaves) for h in e.heads], beams: [beam(b) for b in e.beams], lyric
+                    heads, beams: [beam(b) for b in e.beams], lyric
                 })
             }
         }
