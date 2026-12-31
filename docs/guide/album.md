@@ -1,6 +1,6 @@
 # Put together an album
 
-Choose **Project** then **Finish and share** then [Put together an album…](app).
+Open the project menu and choose **Finish and share › Put together an album…**. [Put together an album…](app)
 The list, cover and WAV files stay in this browser. Nothing changes in the songs.
 
 1. Pick a saved song and choose **Add song**, or use **Add WAVs** to bring in finished mono or stereo files.

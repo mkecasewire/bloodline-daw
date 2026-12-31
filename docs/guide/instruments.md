@@ -140,6 +140,7 @@ last until you copy something else or close the page.
   while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
   them fade naturally.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 - **Transitions** fills a note with a sweep or drum roll.
 
 ## Lead into the next part with Transitions
@@ -258,7 +259,6 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
-- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Play chip sounds
 
@@ -436,7 +436,8 @@ for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
 
 Click the name of the kit for sixteen more: House, Deep house, Techno, Hard techno, Trap, Drill, Boom bap, Lo-fi,
 Drum and bass, Breaks, Garage, Disco, Eighties, Rock, Brushes and Percussion. Each has its own sounds with the
-same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there.
+same drums on the same pads, so a beat works on all of them. Percussion has hand drums, shakers and bells there. Eight more kits have
+hand percussion, from **Conga and bongos** to **Claves and wood**. See [Play hand percussion](sound.md).
 
 - The kit is there at once, and one undo takes it back. Its sounds are made on your computer and join the pads
   one after another; no connection is needed. Below the pads you see how many are still being made.
@@ -494,15 +495,21 @@ The pitch and modulation wheels bend the drums. Pressure and the tuning of the s
 recordings, and it plays the same keys as the drum machine. Start from one of its 18 sounds, such as **Small jazz kit**,
 **Brushes** or **Big rock**.
 
+The panel shows the kit from above, as the drummer sees it. Click a drum or a cymbal to hear it and to choose it: its **Tuning**,
+**Length** and **Level** stand beside the kit. Where you click matters, as with a stick: near the edge of the snare is its rim, and the
+middle of the ride its bell. The buttons below the knobs play the same, and some more, such as **Foot** for the hat. The pieces light
+up while the song plays. The three toms share their settings, and so do the two crashes.
+
 - **Played with** chooses sticks, brushes or mallets.
 - **Close** is the microphones at each drum, **Above** the pair over the kit, and **Room** what the walls send back. Turn **Close** down
-  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Room length** makes the room larger.
+  and the others up to move away from the drums. **Distance** moves the pair further from the kit, and **Length**
+  makes the room larger. You can also drag the microphones and the corner of the room in the drawing.
 - **Size** makes all drums larger and lower. **Tuning** moves the whole kit, and **Damping** is a cloth on the skins.
 - **Variation** sets how much one hit differs from the next. At 0 every hit lands on the same spot.
-- **Snare wires** is the rattle of the snare, and **Snare buzz** how much of it answers the kick and the toms.
-- **Hat opening** is how far the open hat opens. A closed hat or the foot ends it.
+- Choose the snare for its **Wires**, the rattle, and **Buzz from others**, how much of it answers the kick and the toms.
+- Choose the hat for how far the open hat opens. A closed hat or the foot ends it.
 
-The next page has **tuning**, **length** and **level** of each drum. A harder hit is brighter as well as louder. Each tom has two keys: the
+A harder hit is brighter as well as louder. Each tom has two keys: the
 upper one is struck nearer to the edge. Keys outside those of the drum machine add a second kick (35), a second crash (57), a
 short and a dark one (55 and 52), the bell of the ride (53) and its edge (59). The pitch and modulation wheels bend the drums. Pressure
 and the tuning of the song leave them alone.
@@ -557,7 +564,7 @@ piano, strings or a drum kit. The panel shows which keys play which recordings. 
 ## Use a VST3 instrument
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
-your Windows computer. See [VST3 plugins](plugins.md).
+your computer. It needs the companion app. See [VST3 plugins](plugins.md).
 
 ## Play a synth or drum machine on your desk
 
