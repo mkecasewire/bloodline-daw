@@ -1,0 +1,40 @@
+/// The steps of a rhythm of one's own, under the settings of the effect on notes Rhythm.
+namespace app;
+
+priv const RHYTHM_COLUMNS: u64 = 16
+priv const RHYTHM_STEP_GAP: f64 = 4.0
+
+/// The settings that matter to the chosen rhythm: only an even spread has a number of hits, and a named rhythm has its own length.
+pub fn rhythm_settings(x: session.Device) -> Vec<u32> {
+    let pattern = x.params[catalog.RHYTHM_PATTERN.to_u64()]
+    [i for i in 0..catalog.RHYTHM_STEP_1 if (i != catalog.RHYTHM_HITS || pattern == 1.0) && (i != catalog.RHYTHM_STEPS || pattern < 2.0)]
+}
+
+/// Draws a button for each step in use. Pressing it goes through off, hit, hold and accent.
+pub fn draw_rhythm_steps(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if x.params[catalog.RHYTHM_PATTERN.to_u64()] != 0.0 { return }
+    let count = x.params[catalog.RHYTHM_STEPS.to_u64()].to_u64()
+    let w = std.f64.floor((m.w - FILES_W - 24.0 + RHYTHM_STEP_GAP) / RHYTHM_COLUMNS.to_f64()) - RHYTHM_STEP_GAP
+    for r in 0..rows_of(count, RHYTHM_COLUMNS) { v.row_at("steps", r, ui.Box { h: px(CELL_H), gap: RHYTHM_STEP_GAP.to_f32() }) { mut v =>
+        for i in r * RHYTHM_COLUMNS..std.num.min(count, (r + 1) * RHYTHM_COLUMNS) { v.stack_at("step", i, ui.Box { w: px(w), h: px(CELL_H) }) { mut v =>
+            let index = catalog.RHYTHM_STEP_1 + i.to_u32()
+            let value = x.params[index.to_u64()]
+            let control = m.setting_control(x.id, index)
+            let moved = m.song.lane(control).is_some() || m.song.mover(control).is_some()
+            write(mut v, "${i + 1}", 0.0, 0.0, w, 12.0, if moved { LINK } else { DIM_TEXT }, ui.Font.aligned(10.0, 0, .Center))
+            let text = choice_text(x.kind, index, value)
+            let look: Look = if value == 0.0 { .Field } else { .On }
+            v.stack("place", ui.Box { w: px(w), h: px(34.0), pad: ui.Insets { left: 0.0, top: 13.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+                v.button_box("press", "Step ${i + 1}", .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: if value == 3.0 { 0.0 } else { value + 1.0 } } })
+                v.describe(0, text)
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Setting { id: x.id, index, strip: false }) } else { .Pass }
+                })
+                let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+                v.text_box("text", text, .Fill, .Fill, ink)
+                v.decorative()
+            }
+        } }
+    } }
+}
