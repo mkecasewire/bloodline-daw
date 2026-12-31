@@ -317,7 +317,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
-- `set_device_key` lets a compressor, the bus compressor, a vocoder, Make room or a plugin that is an effect (since version 52) follow another track (`Device.key`), before or after the effects there. An edit that
+- `set_device_key` lets a compressor, the bus compressor, a vocoder, Make room, Steady level or a plugin that is an effect (since version 52) follow another track (`Device.key`), before or after the effects there. An edit that
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder or Make room then lets the sound through.
 
@@ -368,6 +368,7 @@ without new project fields or a new plan version.
 | 46 | Width | Amounts by pitch, time, tone and phase, middle below, widen above, turn, narrow if too wide, mix, pitch difference, time difference, widen up to |
 | 39 | Glue | Threshold, ratio, attack, release, makeup, mix, the most it turns down, low cut on what it hears, mid/side, colour |
 | 47 | Volume shape | Every, curve, amount, smooth, part, split at, hits, hit level, points, then the place and the level of each of the eight own points |
+| 49 | Steady level | Goal, raise at most, lower at most, speed, pauses below, keep above, mix |
 | 35 | Live tuning | Key, scale, speed, amount, leave alone, keep vibrato, formants, mix, then a switch for each note from C to B |
 | 42 | Doubler | Copies, delay, spread, detune, width, wander, high cut, mix, low cut, uneven, speed |
 | 40 | Make room | Amount, threshold, attack, release, from, to, only the middle, listen, mix |

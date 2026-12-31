@@ -543,3 +543,14 @@ test "make room keeps its settings, its automation and the track it follows in a
     assert copy.device(id) is .Some(d) && d.kind == 40 && d.params.len() == 9 && d.params[0] == 11.0 && d.key == 2 && d.key_before
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
+
+test "steady level keeps its settings, its automation and the track it stays above in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.LEVELLER, 99) ?? 0
+    assert s.set_device_param(id, catalog.LVL_GOAL.to_u32(), -16.0) && s.set_device_key(id, 2, false)
+    assert s.add_point(Control { track: 1, target: id, param: catalog.LVL_ABOVE.to_u32() }, 2.0, 9.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 49 && d.params.len() == 7 && d.params[0] == -16.0 && d.key == 2
+}

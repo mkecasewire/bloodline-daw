@@ -240,7 +240,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 87] = [
+priv const OWN_SIGNS: [(str, u32); 89] = [
     ("denois", catalog.LIVE_CLEAN), ("noisereduc", catalog.LIVE_CLEAN), ("noiseremov", catalog.LIVE_CLEAN), ("dehum", catalog.LIVE_CLEAN)
     ("autotune", catalog.LIVE_TUNE), ("pitchcorrect", catalog.LIVE_TUNE)
     ("equaliser8", catalog.LARGE_EQ), ("eq8", catalog.LARGE_EQ)
@@ -249,6 +249,7 @@ priv const OWN_SIGNS: [(str, u32); 87] = [
     ("excit", catalog.WARMTH), ("enhanc", catalog.WARMTH), ("rbass", catalog.WARMTH), ("maxxbass", catalog.WARMTH), ("subharm", catalog.WARMTH)
     ("spectral", catalog.SPECTRAL), ("freez", catalog.SPECTRAL)
     ("resonancesup", catalog.SOFTEN), ("soothe", catalog.SOFTEN), ("harsh", catalog.SOFTEN), ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
+    ("vocalrid", catalog.LEVELLER), ("autolevel", catalog.LEVELLER)
     ("lfotool", catalog.VOLUME_SHAPE), ("volumeshaper", catalog.VOLUME_SHAPE)
     ("kickstart", catalog.DUCKER), ("duck", catalog.DUCKER), ("sidechain", catalog.DUCKER), ("limit", catalog.LIMITER), ("maxim", catalog.LIMITER)
     ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.BUS_GLUE), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)

@@ -116,6 +116,19 @@ hear no difference there.
 
 Put compressors and other effects after it as usual: they get an even voice and have less to do.
 
+**Even out…** needs a finished recording. For a microphone that you hear live, a stream or a whole group of voices, add the effect
+**Steady level** from **Loudness**. It listens to the last half second and moves the volume slowly, up and down.
+
+- **Goal** is the loudness it aims for: about -20 LUFS for a voice in a song, -16 for a stream. **Raise at most** and **Lower at most**
+  set how far it may go.
+- What is quieter than **Pauses below** leaves the volume where it is, so breath and the room do not come up. If they do, raise it.
+- **Speed** is how fast it follows. A word that is suddenly loud is always caught faster than a quiet one is raised.
+- To keep the voice over the music, choose the track or group with the music under **Sidechain**. The voice then goes above its goal
+  where it must, and stays **Keep above** louder than the music. A group that the voice itself is in cannot be chosen.
+
+The meter at the right shows the sound before and after, and **Cut** how far it is turned down. The first word after a start plays at
+its own level, because the effect does not look ahead. Peaks come up too, so put a **Limiter** last.
+
 ## Put a track in a room
 
 Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
@@ -351,6 +364,7 @@ In a narrow window some of the numbers are left out.
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
+| **Steady level** | Keep a voice, a stream or a group at one loudness while it plays, like a hand on the fader. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |

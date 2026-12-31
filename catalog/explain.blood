@@ -48,6 +48,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         VOWEL => pick(VOWEL_TEXTS, i)
         CLIPPER => pick(CLIPPER_TEXTS, i)
         SPECTRAL => pick(SPECTRAL_TEXTS, i)
+        LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
         WINDS => pick(WINDS_TEXTS, i)
         NOTE_ARPEGGIATOR => pick(ARPEGGIATOR_TEXTS, i)
@@ -129,6 +130,16 @@ priv const TONIC_TEXT: str = "The home note, on which your song feels finished. 
 priv const SCALE_TEXT: str = "Which notes belong together. Major sounds bright and minor sad; pick the one your song uses."
 priv const LOW_KEY_TEXT: str = "Notes below this one are left out. Raise it to keep only the high part of what you play."
 priv const HIGH_KEY_TEXT: str = "Notes above this one are left out. Lower it to keep only the low part of what you play."
+
+priv const STEADY_LEVEL_TEXTS: [str; 7] = [
+    "How loud the voice should be in the end. Up is louder; start at -20, or at -16 for a stream.",
+    "How far quiet words may come up. More evens out better but also brings up the room; start at 12 dB.",
+    "How far loud words may go down. At 0 dB they stay as they are; start at 12 dB.",
+    "How fast it follows the voice. Slow is hardly noticed, quick suits people who take turns; start with medium.",
+    "What is quieter than this is a pause, in which nothing moves. Raise it if breath or room comes up between the words.",
+    "How much louder the voice stays than the track that you choose at the top right. Without one it does nothing; start at 6 dB.",
+    MIX_TEXT,
+]
 
 priv const BAND_TEXTS: [str; 5] = [
     "Switches this band on or off, so that you can compare the sound with and without it.",

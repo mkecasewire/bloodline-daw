@@ -8,6 +8,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 
 ## 31 December 2026
 
+- **Keep a live voice at one level.** The new effect **Steady level** rides the volume of a microphone, a stream or a group of
+  voices, holds still in pauses and can keep a voice above the music. Read more in [Mixing](mixing.md).
 - **Find your own sounds by star, group or search words.** Open [My sounds…](app), pick a sound and
   choose **Rename** to add details. Drag a sound from the Sounds list to a track or launcher column.
   [Save your own sounds](sound.md)

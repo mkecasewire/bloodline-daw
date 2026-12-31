@@ -1,0 +1,11 @@
+namespace catalog
+
+test "steady level keeps its number, its settings and sounds that fit them" {
+    assert LEVELLER == 49 && kind_name(LEVELLER) == .Some("Steady level") && takes_key(LEVELLER) && turns_down(LEVELLER) && !looks_ahead(LEVELLER)
+    assert param_count(LEVELLER).to_u64() == LVL_PARAMS && preset_count(LEVELLER) == 6
+    let .Some(speed) = param(LEVELLER, LVL_SPEED.to_u32()) else { assert false; return }
+    assert speed.whole && speed.max.to_u64() + 1 == LVL_SPEEDS.len() && LVL_SPEEDS.len() == LVL_SECONDS.len()
+    let list = params(LEVELLER)
+    for x in STEADY_LEVEL_SOUNDS { for i in 0..list.len() { assert list[i].accepts(x.values[i]) } }
+    assert [p.default for p in list] == STEADY_LEVEL_SOUNDS[0].values.to_vec()
+}

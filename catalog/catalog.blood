@@ -96,8 +96,10 @@ pub const LARGE_EQ: u32 = 38
 pub const SURROUND_WIDTH: u32 = 46
 /// Draws the volume over every beat.
 pub const VOLUME_SHAPE: u32 = 47
+/// Rides the level towards one loudness.
+pub const LEVELLER: u32 = 49
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 47] = [
+pub const EFFECTS: [u32; 48] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
@@ -105,6 +107,7 @@ pub const EFFECTS: [u32; 47] = [
     SPACE, PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX,
     WARMTH, DRUM_BUS, GRAINS, DISTORTION, LIVE_TUNE, ROTARY, SPECTRAL,
     LARGE_EQ, BUS_GLUE, MAKE_ROOM, LIVE_CLEAN, DOUBLER, VOWEL, CLIPPER, SOFTEN, SURROUND_WIDTH, VOLUME_SHAPE,
+    LEVELLER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -223,6 +226,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         LIVE_CLEAN => .Some("Noise remover")
         VOWEL => .Some("Vowels")
         VOLUME_SHAPE => .Some("Volume shape")
+        LEVELLER => .Some("Steady level")
         DOUBLER => .Some("Doubler")
         MAKE_ROOM => .Some("Make room")
         CLIPPER => .Some("Clipper")
@@ -313,6 +317,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         LIVE_CLEAN => live_clean_param(index)
         VOWEL => vowel_param(index)
         VOLUME_SHAPE => volume_shape_param(index)
+        LEVELLER => steady_level_param(index)
         DOUBLER => doubler_param(index)
         MAKE_ROOM => make_room_param(index)
         CLIPPER => clipper_param(index)
@@ -371,14 +376,14 @@ pub fn is_effect(kind: u32) -> bool {
 /// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
 pub fn turns_down(kind: u32) -> bool {
     kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS || kind == BUS_GLUE || kind == SOFTEN
-        || kind == MAKE_ROOM
+        || kind == MAKE_ROOM || kind == LEVELLER
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later. The noise remover does unless it is quick.
 pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER || kind == SOFTEN || kind == LIVE_CLEAN }
 
 /// Whether another track can control this effect.
-pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM }
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

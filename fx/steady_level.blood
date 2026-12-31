@@ -1,0 +1,250 @@
+/// Keeps a voice at one level while it plays, like a hand on the fader.
+///
+/// The loudness is measured as in ITU-R BS.1770: two filters, then the mean power of both sides. Two averages follow it. A
+/// quick one says whether there is a voice at all. One of about half a second says how loud it is, and stands still in pauses,
+/// so that neither the end of a word nor breath and room bring the level up. The way to the goal is one gain in dB for both
+/// sides. It moves by a share of what is missing, and faster where the sound is far too loud.
+namespace fx
+
+/// The quick average that finds pauses, in milliseconds.
+priv const LVL_QUICK_MS: f64 = 30.0
+/// An average that forgets with 250 ms weighs the last half second.
+priv const LVL_LISTEN_MS: f64 = 250.0
+/// The average of the track it follows, slower so that single drums do not count.
+priv const LVL_KEY_MS: f64 = 1000.0
+/// What is this far below the voice, in dB, is breath or room. So that a voice that really got quieter is not left out for
+/// ever, the level it is compared with falls by so many dB each second, and faster to that of a voice that is heard.
+priv const LVL_BREATH_DB: f64 = 20.0
+priv const LVL_FORGET_DB: f64 = 1.0
+priv const LVL_FOLLOW_DB: f64 = 6.0
+/// More than this above the goal, in dB, is caught this many times faster.
+priv const LVL_SUDDEN_DB: f64 = 2.0
+priv const LVL_SUDDEN: f64 = 10.0
+/// How fast the gain goes back into a range that got smaller.
+priv const LVL_RANGE_MS: f64 = 100.0
+/// Frames between two looks at the loudness. The gain goes in a straight line from one to the next.
+priv const LVL_LOOK: u64 = 32
+/// What is louder than +20 dB counts as that, so that one broken sample is soon forgotten.
+priv const LVL_LOUDEST: f32 = 10.0
+priv const LVL_SILENCE: f64 = -120.0
+
+/// A filter of second order for both sides.
+@derive(Copy)
+priv struct LvlFilter {
+    b: [f64; 3]
+    a: [f64; 2]
+    s1: [f64; 2] = [0.0, 0.0]
+    s2: [f64; 2] = [0.0, 0.0]
+}
+
+/// The two filters of BS.1770: more weight on the highs, less on the deepest bass.
+@derive(Copy)
+priv struct LvlEar {
+    shelf: LvlFilter
+    cut: LvlFilter
+    /// Power since the last look.
+    sum: f64 = 0.0
+}
+
+/// A mean power that forgets. `weight` says how much of it is filled, so that it is right from the first moment on.
+@derive(Copy)
+priv struct LvlMean { sum: f64 = 0.0, weight: f64 = 0.0 }
+
+priv struct SteadyLevel {
+    goal: f64 = 0.0
+    raise: f64 = 0.0
+    lower: f64 = 0.0
+    pause: f64 = 0.0
+    above: f64 = 0.0
+    mix: Glide = Glide {}
+    /// Shares of the way for each look, up and for what is suddenly loud.
+    up: f64 = 0.0
+    sudden: f64 = 0.0
+    /// Shares of the averages and of the way back into the range, and dB to forget, for each look.
+    quick_share: f64
+    listen_share: f64
+    key_share: f64
+    range_share: f64
+    forget: f64
+    follow: f64
+    rate: f64
+    ear: LvlEar
+    key_ear: LvlEar
+    quick: LvlMean = LvlMean {}
+    voice: LvlMean = LvlMean {}
+    key: LvlMean = LvlMean {}
+    /// The level that breath is compared with.
+    known: f64 = LVL_SILENCE
+    /// The gain in dB, and as a factor on its way there.
+    db: f64 = 0.0
+    now: f64 = 1.0
+    next: f64 = 1.0
+    step: f64 = 0.0
+    count: u64 = 0
+}
+
+priv fn lvl_share(ms: f64, look_s: f64) -> f64 { 1.0 - std.f64.exp(-1000.0 * look_s / ms) }
+
+priv fn lvl_ear(rate: f64) -> LvlEar {
+    let k = std.f64.tan(PI_F64 * 1681.974450955533 / rate)
+    let q = 0.7071752369554196
+    let high = std.f64.pow(10.0, 3.999843853973347 / 20.0)
+    let mid = std.f64.pow(high, 0.4996667741545416)
+    let d = 1.0 + k / q + k * k
+    let shelf = LvlFilter {
+        b: [(high + mid * k / q + k * k) / d, 2.0 * (k * k - high) / d, (high - mid * k / q + k * k) / d]
+        a: [2.0 * (k * k - 1.0) / d, (1.0 - k / q + k * k) / d]
+    }
+    k = std.f64.tan(PI_F64 * 38.13547087602444 / rate)
+    q = 0.5003270373238773
+    d = 1.0 + k / q + k * k
+    LvlEar { shelf, cut: LvlFilter { b: [1.0 / d, -2.0 / d, 1.0 / d], a: [2.0 * (k * k - 1.0) / d, (1.0 - k / q + k * k) / d] } }
+}
+
+priv fn new_steady_level(rate: f64) -> SteadyLevel {
+    let look_s = LVL_LOOK.to_f64() / rate
+    let ear = lvl_ear(rate)
+    SteadyLevel {
+        quick_share: lvl_share(LVL_QUICK_MS, look_s)
+        listen_share: lvl_share(LVL_LISTEN_MS, look_s)
+        key_share: lvl_share(LVL_KEY_MS, look_s)
+        range_share: lvl_share(LVL_RANGE_MS, look_s)
+        forget: LVL_FORGET_DB * look_s
+        follow: LVL_FOLLOW_DB * look_s
+        rate
+        ear
+        key_ear: ear
+    }
+}
+
+priv fn steady_level_set(mut u: SteadyLevel, index: u64, value: f64, snap: bool) {
+    match index {
+        catalog.LVL_GOAL => { u.goal = value }
+        catalog.LVL_RAISE => { u.raise = value }
+        catalog.LVL_LOWER => { u.lower = value }
+        catalog.LVL_SPEED => {
+            let look_s = LVL_LOOK.to_f64() / u.rate
+            let ms = 1000.0 * catalog.LVL_SECONDS[value.to_u64()]
+            u.up = lvl_share(ms, look_s)
+            u.sudden = lvl_share(ms / LVL_SUDDEN, look_s)
+        }
+        catalog.LVL_PAUSE => { u.pause = value }
+        catalog.LVL_ABOVE => { u.above = value }
+        _ => glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+    }
+}
+
+priv fn steady_level_reset(mut u: SteadyLevel) {
+    glide_to(mut u.mix, u.mix.target, 0)
+    lvl_forget(mut u.ear)
+    lvl_forget(mut u.key_ear)
+    u.quick = LvlMean {}
+    u.voice = LvlMean {}
+    u.key = LvlMean {}
+    u.known = LVL_SILENCE
+    u.db = 0.0
+    u.now = 1.0
+    u.next = 1.0
+    u.step = 0.0
+    u.count = 0
+}
+
+priv fn lvl_forget(mut e: LvlEar) {
+    e.shelf.s1 = [0.0, 0.0]
+    e.shelf.s2 = [0.0, 0.0]
+    e.cut.s1 = [0.0, 0.0]
+    e.cut.s2 = [0.0, 0.0]
+    e.sum = 0.0
+}
+
+priv fn steady_level_reduction(u: SteadyLevel) -> f32 { std.num.max(0.0, -u.db).to_f32() }
+
+@inline
+priv fn lvl_filter(mut f: LvlFilter, side: u64, x: f64) -> f64 {
+    let y = f.b[0] * x + f.s1[side]
+    f.s1[side] = f.b[1] * x - f.a[0] * y + f.s2[side]
+    f.s2[side] = f.b[2] * x - f.a[1] * y
+    y
+}
+
+@inline
+priv fn lvl_hear(mut e: LvlEar, left: f32, right: f32) {
+    let l = lvl_filter(mut e.cut, 0, lvl_filter(mut e.shelf, 0, within(left, LVL_LOUDEST).to_f64()))
+    let r = lvl_filter(mut e.cut, 1, lvl_filter(mut e.shelf, 1, within(right, LVL_LOUDEST).to_f64()))
+    e.sum += l * l + r * r
+}
+
+/// The mean power since the last look, which begins anew.
+priv fn lvl_power(mut e: LvlEar) -> f64 {
+    let power = e.sum / LVL_LOOK.to_f64()
+    e.sum = 0.0
+    for i in 0..2u64 {
+        e.shelf.s1[i] = settle_f64(e.shelf.s1[i])
+        e.shelf.s2[i] = settle_f64(e.shelf.s2[i])
+        e.cut.s1[i] = settle_f64(e.cut.s1[i])
+        e.cut.s2[i] = settle_f64(e.cut.s2[i])
+    }
+    power
+}
+
+priv fn lvl_take(mut m: LvlMean, power: f64, share: f64) {
+    m.sum = settle_f64(m.sum + share * (power - m.sum))
+    m.weight += share * (1.0 - m.weight)
+}
+
+/// In LUFS.
+priv fn lvl_loudness(m: LvlMean) -> f64 {
+    if m.sum <= 1.0e-12 || m.weight <= 0.0 { return LVL_SILENCE }
+    std.num.max(LVL_SILENCE, 10.0 * std.f64.log10(m.sum / m.weight) - 0.691)
+}
+
+/// Looks at the last frames and decides where the gain goes in the next ones.
+priv fn SteadyLevel.look(mut u: SteadyLevel, keyed: bool) {
+    let goal = u.goal
+    if keyed {
+        lvl_take(mut u.key, lvl_power(mut u.key_ear), u.key_share)
+        goal = std.num.max(goal, lvl_loudness(u.key) + u.above)
+    }
+    let power = lvl_power(mut u.ear)
+    lvl_take(mut u.quick, power, u.quick_share)
+    let level = lvl_loudness(u.quick)
+    if level > u.pause {
+        if level > u.known - LVL_BREATH_DB {
+            lvl_take(mut u.voice, power, u.listen_share)
+            let loud = lvl_loudness(u.voice)
+            u.known = std.num.max(u.known - u.follow, loud)
+            let missing = std.num.clamp(goal - loud, -u.lower, u.raise) - u.db
+            u.db += u.up * missing
+            if missing < -LVL_SUDDEN_DB { u.db += u.sudden * (missing + LVL_SUDDEN_DB) }
+        } else { u.known -= u.forget }
+    }
+    // The range may have changed, also in a pause.
+    let within_range = std.num.clamp(u.db, -u.lower, u.raise)
+    if within_range != u.db {
+        let missing = within_range - u.db
+        u.db = if std.f64.abs(missing) < 0.001 { within_range } else { u.db + u.range_share * missing }
+    }
+    u.now = u.next
+    u.next = db_to_gain(u.db)
+    u.step = (u.next - u.now) / LVL_LOOK.to_f64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn steady_level_process(mut u: SteadyLevel, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>) {
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        lvl_hear(mut u.ear, left[i], right[i])
+        if key is .Some((a, b)) { lvl_hear(mut u.key_ear, finite(a[i]), finite(b[i])) }
+        let mix = glide_next(mut u.mix)
+        // Without a mix, or at 0 dB, this is 1, and the sound stays bit for bit.
+        let gain = 1.0 + mix * (u.now - 1.0)
+        left[i] = std.num.clamp(left[i].to_f64() * gain, -limit, limit).to_f32()
+        right[i] = std.num.clamp(right[i].to_f64() * gain, -limit, limit).to_f32()
+        u.now += u.step
+        u.count += 1
+        if u.count == LVL_LOOK {
+            u.count = 0
+            u.look(key.is_some())
+        }
+    }
+}

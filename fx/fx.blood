@@ -99,10 +99,12 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Draws the volume over every beat, or after every hit.
 pub const VOLUME_SHAPE: u32 = catalog.VOLUME_SHAPE
+/// Rides the level towards one loudness, or above that of its key.
+pub const LEVELLER: u32 = catalog.LEVELLER
 /// Eight equaliser bands with independent channel choices.
 pub const LARGE_EQ: u32 = catalog.LARGE_EQ
 /// Every kind, in menu order.
-pub const KINDS: [u32; 47] = catalog.EFFECTS
+pub const KINDS: [u32; 48] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -167,6 +169,7 @@ priv enum Unit {
     Spectral(Spectral)
     SurroundWidth(SurroundWidth)
     Soften(Soften)
+    SteadyLevel(SteadyLevel)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -247,6 +250,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
         catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
         catalog.SOFTEN => .Soften(new_soften(hz))
+        catalog.LEVELLER => .SteadyLevel(new_steady_level(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -469,6 +473,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Soften(u) => {
             soften_set(mut u, i, value, snap)
             d.unit = .Soften(move u)
+        }
+        .SteadyLevel(u) => {
+            steady_level_set(mut u, i, value, snap)
+            d.unit = .SteadyLevel(move u)
         }
     }
     true
@@ -773,11 +781,15 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             soften_process(mut u, mut left, mut right)
             d.unit = .Soften(move u)
         }
+        .SteadyLevel(u) => {
+            steady_level_process(mut u, mut left, mut right, .None)
+            d.unit = .SteadyLevel(move u)
+        }
     }
 }
 
 /// Like `process`, but both compressors follow the key instead of the sound they turn down, a vocoder gives the sound
-/// the shape of the key, and Make room turns down what the key has. Other kinds ignore the key.
+/// the shape of the key, Make room turns down what the key has, and Steady level stays above it. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
     let n = left.len()
@@ -805,6 +817,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .MakeRoom(u) => {
             make_room_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .MakeRoom(move u)
+        }
+        .SteadyLevel(u) => {
+            steady_level_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .SteadyLevel(move u)
         }
         other => { d.unit = move other }
     }
@@ -1003,6 +1019,10 @@ pub fn Device.reset(mut d: Device) {
             soften_reset(mut u)
             d.unit = .Soften(move u)
         }
+        .SteadyLevel(u) => {
+            steady_level_reset(mut u)
+            d.unit = .SteadyLevel(move u)
+        }
     }
 }
 
@@ -1044,6 +1064,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .DrumBus(u) => drum_bus_reduction(u)
         .MakeRoom(u) => make_room_reduction(u)
         .Clipper(u) => clipper_reduction(u)
+        .SteadyLevel(u) => steady_level_reduction(u)
         .SurroundWidth(u) => surround_width_lost(u)
         .VolumeShape(u) => volume_shape_reduction(u)
         _ => 0.0

@@ -1,0 +1,166 @@
+namespace fx
+
+/// A voice of 1 kHz with four syllables a second. A steady 1 kHz of this level on both sides has as many LUFS as dB.
+priv fn lvl_voice(seconds: f64, loud: f64, rate: f64) -> Vec<f32> {
+    let xs = sine((seconds * rate).to_u64(), 1000.0, std.f64.pow(10.0, loud / 20.0), rate)
+    // The mean power of 0.4 + 0.6 sin^2 is 0.5425.
+    for i in 0..xs.len() {
+        let s = std.f64.sin(PI_F64 * 4.0 * i.to_f64() / rate)
+        xs[i] *= ((0.4 + 0.6 * s * s) / std.f64.sqrt(0.5425)).to_f32()
+    }
+    xs
+}
+
+priv fn lvl_tone(seconds: f64, loud: f64, rate: f64) -> Vec<f32> { sine((seconds * rate).to_u64(), 1000.0, std.f64.pow(10.0, loud / 20.0), rate) }
+
+/// In LUFS, for what is made of 1 kHz.
+priv fn lvl_loud(xs: [f32]) -> f64 { 10.0 * std.f64.log10(std.num.max(1.0e-12, 2.0 * power(xs) / xs.len().to_f64())) }
+
+/// The gain in dB from one stretch of sound to what became of it.
+priv fn lvl_gain(before: [f32], after: [f32]) -> f64 { lvl_loud(after) - lvl_loud(before) }
+
+test "phrases that jump by 12 dB come out within 3 dB of the goal at each rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let input: Vec<f32> = []
+        let levels = [-32.0f64, -20.0, -8.0, -20.0, -32.0]
+        for level in levels {
+            input.append_copy(lvl_voice(4.0, level, rate))
+            input.append_copy(silence((0.5 * rate).to_u64()))
+        }
+        let d = device(LEVELLER, rate.to_f32(), [])
+        let (l, r) = both(mut d, input)
+        assert l == r
+        for k in 0..levels.len() {
+            // Each phrase as a whole, and what is left once it had one and a half seconds.
+            let from = (4.5 * k.to_f64() * rate).to_u64()
+            let (start, end) = (from + (1.5 * rate).to_u64(), from + (4.0 * rate).to_u64())
+            let (whole, late) = (lvl_loud(l[from..end]), lvl_loud(l[start..end]))
+            assert std.f64.abs(whole + 20.0) < 3.0
+            assert std.f64.abs(late + 20.0) < 2.0
+        }
+    }
+}
+
+test "a pause and a breath are not raised, and the next word begins at the level of the last" {
+    let voice = lvl_voice(4.0, -30.0, 48_000.0)
+    for (level, seconds) in [(-46.0f64, 5.0f64), (-60.0, 5.0), (-42.0, 0.5)] {
+        // A goal of -16 lifts the voice by 12 dB. What is quieter than -45 is a pause; the breath is louder but far below the voice.
+        let voice = lvl_voice(4.0, if level == -42.0 { -20.0 } else { -30.0 }, 48_000.0)
+        let input = voice.clone()
+        input.append_copy(lvl_tone(seconds, level, 48_000.0))
+        input.append_copy(voice)
+        let d = device(LEVELLER, RATE, [(catalog.LVL_GOAL, -14.0)])
+        let (l, _) = both(mut d, input)
+        let end = voice.len() + (seconds * 48_000.0).to_u64()
+        let was = lvl_gain(input[voice.len() - 4800..voice.len()], l[voice.len() - 4800..voice.len()])
+        let first = lvl_gain(input[voice.len() + 4800..voice.len() + 9600], l[voice.len() + 4800..voice.len() + 9600])
+        let last = lvl_gain(input[end - 4800..end], l[end - 4800..end])
+        assert was > 5.0 && first < was + 0.5 && std.f64.abs(last - first) < 0.1
+    }
+}
+
+test "a steady tone reaches the goal and then stays steady" {
+    for (hz, level) in [(1000.0f64, -29.0f64), (100.0, -12.0)] {
+        let input = sine(480_000, hz, std.f64.pow(10.0, level / 20.0), 48_000.0)
+        let d = device(LEVELLER, RATE, [])
+        let (l, _) = both(mut d, input)
+        let (least, most) = (100.0f64, -100.0f64)
+        for i in 0..40u64 {
+            let at = 384_000 + 2400 * i
+            let gain = lvl_gain(input[at..at + 2400], l[at..at + 2400])
+            least = std.num.min(least, gain)
+            most = std.num.max(most, gain)
+        }
+        assert most - least < 0.02
+        if hz == 1000.0 { assert std.f64.abs(lvl_loud(l[384_000..]) + 20.0) < 0.05 }
+    }
+}
+
+test "blocks of 1, 64 and 4096 give the same, also beside another track" {
+    let voice = lvl_voice(1.5, -28.0, 48_000.0)
+    let music = noise(voice.len(), 0.2, 4)
+    let results: Vec<Vec<f32>> = []
+    for keyed in [false, true] {
+        for block in [1u64, 64, 4096] {
+            let d = device(LEVELLER, RATE, [(catalog.LVL_SPEED, 2.0)])
+            let (l, r) = (voice.clone(), voice.clone())
+            let at = 0u64
+            while at < l.len() {
+                let to = std.num.min(l.len(), at + block)
+                if keyed { d.process_keyed(mut l[at..to], mut r[at..to], music[at..to], music[at..to]) } else { d.process(mut l[at..to], mut r[at..to]) }
+                at = to
+            }
+            results.push(l)
+        }
+    }
+    assert results[0] == results[1] && results[1] == results[2] && results[3] == results[4] && results[4] == results[5]
+    assert results[0] != voice && results[0] != results[3]
+}
+
+test "a word that is suddenly loud is caught faster than a quiet one is raised" {
+    // Seconds until half of 12 dB are done.
+    let took: Vec<f64> = []
+    for level in [-8.0f64, -32.0] {
+        let input = lvl_tone(4.0, -20.0, 48_000.0)
+        input.append_copy(lvl_tone(4.0, level, 48_000.0))
+        let d = device(LEVELLER, RATE, [])
+        let (l, _) = both(mut d, input)
+        let at = 192_000u64
+        while at < 384_000 && std.f64.abs(lvl_gain(input[at..at + 480], l[at..at + 480])) < 6.0 { at += 480 }
+        took.push((at - 192_000).to_f64() / 48_000.0)
+    }
+    assert took[0] < 0.35 && took[1] > 2.0 * took[0]
+}
+
+test "it does not move within a word as a compressor does" {
+    let input = lvl_voice(8.0, -26.0, 48_000.0)
+    let moved: Vec<f64> = []
+    for kind in [LEVELLER, COMPRESSOR] {
+        let d = if kind == LEVELLER { device(LEVELLER, RATE, []) } else { device(COMPRESSOR, RATE, [(COMP_THRESHOLD, -36.0), (COMP_ATTACK, 5.0), (COMP_RELEASE, 80.0)]) }
+        let (l, _) = both(mut d, input)
+        let (least, most) = (100.0f64, -100.0f64)
+        for i in 0..100u64 {
+            let at = 288_000 + 960 * i
+            let gain = lvl_gain(input[at..at + 960], l[at..at + 960])
+            least = std.num.min(least, gain)
+            most = std.num.max(most, gain)
+        }
+        moved.push(most - least)
+    }
+    assert moved[0] < 1.0 && moved[1] > 3.0 * moved[0]
+}
+
+test "it keeps a voice above another track, only as loud as needed" {
+    let voice = lvl_voice(10.0, -26.0, 48_000.0)
+    for (music, want) in [(-40.0f64, -20.0f64), (-22.0, -14.0), (-10.0, -14.0)] {
+        // 8 dB above the music. The voice may be raised by 12 dB, so the loudest music gets no more.
+        let d = device(LEVELLER, RATE, [(catalog.LVL_ABOVE, 8.0)])
+        let (l, r) = (voice.clone(), voice.clone())
+        let key = lvl_tone(10.0, music, 48_000.0)
+        for i in 0..l.len() / 480 { d.process_keyed(mut l[480 * i..480 * i + 480], mut r[480 * i..480 * i + 480], key[480 * i..480 * i + 480], key[480 * i..480 * i + 480]) }
+        assert std.f64.abs(lvl_loud(l[384_000..]) - want) < 0.5
+    }
+}
+
+test "a smaller range counts at once, also in a pause" {
+    let d = device(LEVELLER, RATE, [])
+    let _ = both(mut d, lvl_voice(6.0, -40.0, 48_000.0))
+    assert d.set(catalog.LVL_RAISE.to_u32(), 0.0)
+    let quiet = lvl_tone(2.0, -60.0, 48_000.0)
+    let (l, _) = both(mut d, quiet)
+    assert l[0..100] != quiet[0..100] && l[90_000..] == quiet[90_000..]
+}
+
+test "ten seconds of noise at full level stay finite and in range with each setting at its ends" {
+    let list = params(LEVELLER)
+    let input = noise(480_000, 1.0, 7)
+    for i in 0..list.len() + 1 { for high in [false, true] {
+        let d = device(LEVELLER, RATE, [])
+        for j in 0..list.len() {
+            // The last round has them all at their ends.
+            if j == i || i == list.len() { assert d.set(j.to_u32(), if high { list[j].max } else { list[j].min }) }
+        }
+        let (l, r) = both(mut d, input)
+        assert peak(l) <= 15.9 && peak(r) <= 15.9 && peak(l) > 0.01
+    } }
+}

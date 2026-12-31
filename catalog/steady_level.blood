@@ -1,0 +1,54 @@
+/// Settings of Steady level, the words of its choice and sounds to start from.
+namespace catalog
+
+/// The loudness that it brings the sound to.
+pub const LVL_GOAL: u64 = 0
+/// The most that it may raise a quiet sound.
+pub const LVL_RAISE: u64 = 1
+/// The most that it may lower a loud one.
+pub const LVL_LOWER: u64 = 2
+/// How fast it moves, a place in `LVL_SPEEDS`.
+pub const LVL_SPEED: u64 = 3
+/// What is quieter than this counts as a pause, in which it holds still.
+pub const LVL_PAUSE: u64 = 4
+/// How far it keeps the sound above the track that it follows.
+pub const LVL_ABOVE: u64 = 5
+/// How much of the sound is changed.
+pub const LVL_MIX: u64 = 6
+/// Number of parameters.
+pub const LVL_PARAMS: u64 = 7
+
+/// The words for `LVL_SPEED`.
+pub const LVL_SPEEDS: [str; 3] = ["Slow", "Medium", "Quick"]
+/// The seconds in which each speed covers 63% of the way up.
+pub const LVL_SECONDS: [f64; 3] = [3.0, 1.0, 0.4]
+
+priv fn steady_level_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        LVL_GOAL => .Some(knob("Goal", "LUFS", -36.0, -10.0, -20.0))
+        LVL_RAISE => .Some(knob("Raise at most", "dB", 0.0, 24.0, 12.0))
+        LVL_LOWER => .Some(knob("Lower at most", "dB", 0.0, 24.0, 12.0))
+        LVL_SPEED => .Some(choice("Speed", 2.0, 1.0))
+        LVL_PAUSE => .Some(knob("Pauses below", "LUFS", -70.0, -20.0, -45.0))
+        LVL_ABOVE => .Some(knob("Keep above", "dB", -6.0, 18.0, 6.0))
+        LVL_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct SteadyLevelSound {
+    pub name: str
+    pub values: [f64; 7]
+}
+
+/// Six starting points.
+pub const STEADY_LEVEL_SOUNDS: [SteadyLevelSound; 6] = [
+    //                                  goal, raise, lower, speed, pauses below, keep above, mix
+    SteadyLevelSound { name: "One speaking voice", values: [-20.0, 12.0, 12.0, 1.0, -45.0, 6.0, 100.0] }
+    SteadyLevelSound { name: "Singer over the band", values: [-20.0, 9.0, 9.0, 1.0, -42.0, 3.0, 100.0] }
+    SteadyLevelSound { name: "Live stream", values: [-16.0, 15.0, 15.0, 2.0, -45.0, 9.0, 100.0] }
+    SteadyLevelSound { name: "Several people talking", values: [-18.0, 18.0, 18.0, 2.0, -50.0, 6.0, 100.0] }
+    SteadyLevelSound { name: "Group of voices, gently", values: [-22.0, 6.0, 6.0, 0.0, -45.0, 0.0, 100.0] }
+    SteadyLevelSound { name: "Only lower what is too loud", values: [-20.0, 0.0, 12.0, 1.0, -45.0, -6.0, 100.0] }
+]
