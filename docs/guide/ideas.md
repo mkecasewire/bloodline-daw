@@ -71,7 +71,7 @@ bars of every [time signature](time.md), such as 6/8 or 3+2+2/8.
 Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
 
 1. [Record](recording.md) a few bars. Use the same three or four sounds throughout and leave a short gap between them.
-2. Right-click the clip and choose **Notes › Turn into drums…**.
+2. Right-click the clip and choose **Edit audio › Turn into drums…**.
 3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
    **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
 4. Choose a **Tempo**. **Of the song** is for a take along with the metronome. **As spoken** finds the tempo you kept, and makes

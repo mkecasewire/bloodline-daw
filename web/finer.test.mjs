@@ -69,6 +69,19 @@ test('a finer export is as long and as loud, and lies at the same place', async 
   }
 })
 
+test('finer versions of a song are as long as the longest of them', async () => {
+  const version = async (seconds, least) => {
+    const { longest, files: [file] } = await exportFiles({
+      module, plan: plan(null, seconds), samples, projectRate: RATE, settings: { range: 'song', format: 'wav', finer: true, least_peak: 0, least_frames: least },
+    })
+    return { longest, frames: file.frames }
+  }
+  const long = await version(1.30001, 0)
+  const short = await version(1, long.longest)
+  assert.equal(short.longest, long.longest)
+  assert.equal(short.frames, long.frames)
+})
+
 test('a short trial says how long both take', async () => {
   let now = 0
   // A clock that goes on by 10 ms each time it is asked.
