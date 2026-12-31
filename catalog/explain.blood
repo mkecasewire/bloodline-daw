@@ -667,7 +667,7 @@ priv const STRINGS_TEXTS: [str; 11] = [
 
 priv const BLOODSYNTH_TEXTS: [str; 10] = [
     "Which of the 90 instruments plays, from a grand piano to pads. It changes with the next note.",
-    "Makes notes die away sooner, during the note and after you let go. Up is short and dry; start at 0.6.",
+    "Makes notes die away sooner, during the note and after you let go. Up is short and tidy; start at 0.6.",
     "Adds high overtones. Up is clear and close, down is dull and far away; start at 0.6.",
     "Takes high overtones away and softens the touch. Up is round and gentle; start at 0.5.",
     "Roughens the sound, with more breath in the winds and more bow on the strings. A little gives life; start at 0.2.",
