@@ -57,3 +57,26 @@ test "a window without its instrument says so and does not trap" {
     assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0
     assert close_surface(h)
 }
+
+test "a pinned face key takes its own note effects, layers and fingers until release" {
+    let h = open_surface(1280.0, 720.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let a = s.model.song.add_track("Pinned") ?? 0
+    let b = s.model.song.add_track("Selected") ?? 0
+    let device = s.model.song.set_instrument(a, catalog.SYNTH) ?? 0
+    let _ = s.model.song.set_instrument(b, catalog.ORGAN)
+    let _ = s.model.song.add_effect(b, catalog.NOTE_CHORD, 0)
+    assert s.model.song.set_layer(a, .Some(session.Layer { of: b }))
+    s.model.track = .Some(b)
+    std.hot.box_put<State>(h, move s)
+    assert app_face_open(h, device, 900.0, 520.0, false)
+    let words = [0.0f64; 128]
+    assert app_live_track(h) == b && !app_live_fingers(h)
+    assert app_layers(h, mut words) == 6 && words[0] == a.to_f64() && app_note_effects(h, mut words) > 0
+    assert app_face_key(h, 1) && app_live_track(h) == a && app_live_fingers(h)
+    assert app_layers(h, mut words) == 0 && app_note_effects(h, mut words) == 0
+    assert app_face_key(h, 0) && app_live_track(h) == b && !app_live_fingers(h)
+    assert app_layers(h, mut words) == 6 && app_note_effects(h, mut words) > 0
+    assert app_face_key(h, 1) && app_face_close(h) && app_live_track(h) == b
+    assert close_surface(h)
+}
