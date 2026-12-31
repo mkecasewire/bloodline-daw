@@ -24,12 +24,16 @@ pub enum CutPausesMsg {
 pub struct CutPauses {
     /// The selected audio clips as they were when the panel opened. An edit of any closes the panel.
     pub sources: Vec<session.Clip> = []
+    /// The one in the picture, as a place in `sources`.
+    pub shown: u64 = 0
     /// Cached unpadded sound spans per clip ID (in recording-relative source seconds).
     pub raw_spans: Vec<(u32, Vec<session.SoundSpan>)> = []
     /// Clip IDs still waiting on `repair.wasm`.
     pub pending: Vec<u32> = []
     /// `repair.wasm` could not hear one of them, so the preview from the waveform stays.
     pub failed: bool = false
+    /// Which one that was.
+    pub silent: str = ""
     /// Threshold in decibels (-72 to -6).
     pub threshold_db: i32 = -40
     /// Shortest pause in milliseconds (20 to 2000).
@@ -227,11 +231,10 @@ priv fn show_pauses(mut m: Model, middle: f64, span: f64) {
 
 priv fn open_cut_pauses(mut m: Model) {
     end_cut_pauses(mut m)
-    let picked: Vec<session.Clip> = []
-    for id in m.picked {
-        if m.song.clip(id) is .Some(c) && m.song.sample(c.sample).is_some() { picked.push(c.to_owned()) }
-    }
-    if picked.is_empty() { m.notice = "Select one or more audio clips first."; return }
+    let why = refused_choice(m)
+    if !why.is_empty() { m.notice = why; return }
+    let picked = whole_choice(m)
+    m.cut_pauses.shown = clip_to_show(m, picked)
     // Closing the gaps of each voice alone would tear their conversation apart.
     if heard_at_once(m, picked) { m.cut_pauses.together = true }
     m.cut_pauses.left = 0.0
@@ -359,7 +362,7 @@ priv fn apply_cut_pauses(mut m: Model, remove: bool) {
 
 priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
     if m.cut_pauses.sources.is_empty() { return }
-    let c = m.cut_pauses.sources[0]
+    let c = m.cut_pauses.sources[m.cut_pauses.shown]
     let x = m.cut_pauses
     let w = std.f64.min(PAUSE_W, std.f64.floor(m.w) - 20.0)
     let wave = w - 32.0
@@ -407,7 +410,7 @@ priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
                     pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)
                     if multi { pause_choice(mut v, "together", "Cut at the same places", 156.0, x.together, .ToggleTogether) }
                     v.space()
-                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "A recording could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
+                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "${x.silent} could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
                     line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 }
                 v.space()
@@ -493,6 +496,7 @@ priv fn take_pauses(mut m: Model, clip: u32, rows: [f64]) -> bool {
     if rows.len() == 1 && rows[0] == -1.0 {
         m.cut_pauses.pending = move rest
         m.cut_pauses.failed = true
+        m.cut_pauses.silent = if m.song.clip(clip) is .Some(c) { called(m, c) } else { "A recording" }
         m.stale = true
         ask_next_pause(mut m)
         return true
