@@ -9,12 +9,13 @@ const REST = { bend: 0, modulation: 0, pressure: 0 }
 /**
  * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on, repeats)` gets each one, in seconds
  * from when the player heard that beat; notes of the count-in come before 0, and `repeats` are hits of a held key. `turn(seconds, bend, modulation, pressure)` gets the wheels and the pressure. `rate()` is the sample rate of the audio clock.
+ * `lift(seconds, pitch, up)` hears of keys that go up while the pedal holds their notes.
  * `touch(seconds, pitch, what, value)` gets what one finger does: 0 its pitch, 1 its brightness, 2 its pressure.
  * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
  * that goes up, 1 for one that goes down (pitch, velocity), both with `REPEATED` more for the pitch if a held key repeats, 2 for the wheels (bend, modulation), 3 for the pressure (pressure, 0) and 4 to 6 for a finger (pitch, value); `seconds` is how far
  * the take was.
  */
-export function createLiveTake({ rate, send, turn, touch, now, keep }) {
+export function createLiveTake({ rate, send, turn, touch, lift, now, keep }) {
   // The take under way: when its first beat is heard, and the notes that came before that was known.
   let take = null
   // Where the wheels are, which a take that begins has to know.
@@ -36,8 +37,9 @@ export function createLiveTake({ rate, send, turn, touch, now, keep }) {
   // The fingers of the keys that are down.
   let fingers = new Map()
 
-  function pass(from, { type, pitch, velocity, time, repeats, bend, brightness, modulation, pressure }) {
+  function pass(from, { type, pitch, velocity, time, repeats, bend, brightness, modulation, pressure, up }) {
     const at = time - from
+    if (type === 'lift') return void lift(at, pitch, up)
     if (type === 'finger') {
       const values = [bend, brightness, pressure]
       const before = fingers.get(pitch)
@@ -96,6 +98,9 @@ export function createLiveTake({ rate, send, turn, touch, now, keep }) {
 
     /** Hears every move of a finger, as `onFinger` of live-play.js gives it. */
     finger: (moved) => hear({ type: 'finger', ...moved }),
+
+    /** Hears of keys that the pedal holds, as `onLift` of live-play.js gives it. */
+    lift: (key) => hear({ type: 'lift', ...key }),
 
     /** Whether a take is under way. */
     active: () => !!take,
