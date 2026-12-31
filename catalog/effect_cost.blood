@@ -34,6 +34,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         DISTORTION => 15
         CHORUS => 14
         TREMOLO => 13
+        BODY => 13
         GRAINS => 11
         GLITCH => 10
         GATE => 10
@@ -49,7 +50,7 @@ pub fn effect_cost(kind: u32) -> u32 {
         LIMITER => 6
         STEP_FX => 5
         VOLUME_SHAPE => 5
-        TAPS => 8
+        TAPS => 11
         BITCRUSHER => 6
         DYNAMIC_EQ => 2
         _ => 1

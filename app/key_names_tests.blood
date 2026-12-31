@@ -1,0 +1,54 @@
+/// Names of keys and key switches in the note editor.
+namespace app
+
+priv fn switches() -> Vec<session.KeyName> {
+    [session.KeyName { key: 24, name: "Legato", is_switch: true }, session.KeyName { key: 26, name: "Short", is_switch: true }, session.KeyName { key: 60, name: "Middle" }]
+}
+
+test "key switches lie at the bottom and stay when notes are transposed, changed and quantised" {
+    let r = RollRig.with([roll_note(0.9, 0.1, 24), roll_note(1.1, 1.0, 60), roll_note(1.1, 1.0, 64)])
+    r.d.roll.take_names(switches())
+    r.d.roll.refit()
+    r.redraw()
+    assert r.d.roll.rows_shown.len() == 128 && r.d.roll.rows_shown[0..3].to_vec() == [24, 26, 0]
+    r.push("Fold the keys")
+    assert [r.d.roll.key_name(p) for p in r.d.roll.rows_shown] == ["Legato", "Short", "Middle", ""]
+    // A name stands on a note only as a whole.
+    r.d.roll.zoom = 100.0
+    assert r.d.roll.name_on(roll_note(1.0, 1.0, 60)) == "Middle" && r.d.roll.name_on(roll_note(1.0, 0.3, 60)) == ""
+    r.push("Fold the keys")
+    r.d.roll.picked = [true, true, true]
+    r.key(0, 63232.0)
+    assert listed(r.d.now) == "C1:0.9+0.1 C#4:1.1+1 F4:1.1+1"
+    r.push("Quantise")
+    r.push("Apply")
+    assert listed(r.d.now) == "C1:0.9+0.1 C#4:1+1 F4:1+1"
+    change_notes(mut r.d.roll, .Pick { ix: 0 })
+    assert listed(r.d.roll.list) == "C1:0.9+0.1 C#5:1+1 F5:1+1"
+    // On its own a key switch goes to another one, and no further.
+    assert r.d.roll.moved([roll_note(0.0, 1.0, 24)], 5)[0].pitch == 26
+    // A note does not end among them.
+    assert r.d.roll.moved([roll_note(0.0, 1.0, 27)], -1)[0].pitch == 25
+}
+
+test "the names follow the instrument of the open notes, and a double click on a key asks for them" {
+    let (r, _, _) = two_clips()
+    let a = r.m.song.project().tracks[0].id
+    let id = r.m.song.set_instrument(a, catalog.SYNTH) ?? 0
+    r.redraw()
+    let _ = asked(mut r)
+    let y = r.spot(4.1, 61).1
+    r.click(0, FILES_W + 20.0, y)
+    assert !asked(mut r).contains("306:")
+    r.twice((FILES_W + 20.0, y))
+    assert asked(mut r).contains("306:0") && r.m.key_names_text().contains("\"key\":61,\"names\":[]")
+    assert r.m.song.name_keys(id, switches())
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.key_name(26) == "Short" && n.roll.is_switch(26) && n.roll.rows_shown[0] == 24
+    assert r.m.song.set_instrument(a, catalog.FM).is_some()
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.key_name(26) == "" && n.roll.rows_shown[0] == 0
+    assert r.m.song.undo()
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.key_name(26) == "Short"
+}

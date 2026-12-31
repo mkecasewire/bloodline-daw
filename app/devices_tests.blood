@@ -428,7 +428,7 @@ test "the tables of the wavetable synth are chosen by name, in a menu that fits 
     r.press_button("Osc A table")
     r.press_button("Plucked string")
     assert r.m.song.device(id) is .Some(d) && d.params[0] == 32.0
-    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Recording"
+    assert choice_text(catalog.WAVETABLE, catalog.WT_TABLE_B, 20.0) == "Own table"
 }
 
 test "the picture of a motion of a table stays among the new tables, as in the engine" {

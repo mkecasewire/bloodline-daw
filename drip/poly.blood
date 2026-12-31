@@ -1,0 +1,322 @@
+/// Adapted from Drip Synth, https://github.com/jondot/dripsynth at commit 04e031d.
+/// MIT License, Copyright (c) 2026 Dotan J. Nahum. See LICENSE in this folder.
+///
+/// The poly voice: one oscillator with a sub and noise, a filter that sings, one envelope and one
+/// slow wave for everything, moved by a clock that ticks 236 times a second. Its curves are drip's
+/// own fits to how a polyphonic synthesizer of 1984 measures; see NOTICE.
+namespace drip
+
+const TICK: f32 = 0.0042335
+
+/// What a poly sound has on top of its knobs: whether it is one, and how far the filter follows
+/// the keys, where 1 is all the way.
+@derive(Copy)
+pub struct Poly {
+    on: i32 = 0,
+    follow: f32 = 0.0,
+}
+
+/// The slow wave that all voices share, and how it fades in.
+@derive(Copy)
+pub struct Sway {
+    phase: f32 = 0.0,
+    wait: f32 = 0.0,
+    ramp: f32 = 0.0,
+}
+
+/// What every poly voice needs to know for one block.
+@derive(Copy)
+pub struct PolyBlock {
+    saw: f32 = 0.0,
+    pulse: f32 = 0.0,
+    sub: f32 = 0.0,
+    noise: f32 = 0.0,
+    /// The part of a turn that the pulse is down.
+    low: f32 = 0.0,
+    /// Semitones the slow wave bends every note.
+    vib: f32 = 0.0,
+    /// The filter counts in codes, about 1150 to the octave.
+    code: f32 = 0.0,
+    env: f32 = 0.0,
+    follow: f32 = 0.0,
+    reso: f32 = 0.0,
+    /// How much of the way the envelope goes each tick.
+    rise: f32 = 0.0,
+    fall: f32 = 0.0,
+    hold: f32 = 0.0,
+    sink: f32 = 0.0,
+}
+
+/// Seconds to rise all the way, for every fourth step of the slider.
+const RISE: [f32; 33] = [
+    0.0042, 0.0339, 0.0677, 0.1015, 0.1355, 0.1692, 0.2034, 0.2367, 0.2709, 0.3042, 0.3383,
+    0.3729, 0.4056, 0.439, 0.4751, 0.5063, 0.5419, 0.5979, 0.6605, 0.7378, 0.8356, 0.9633,
+    1.101, 1.217, 1.36, 1.541, 1.778, 2.102, 2.237, 2.392, 2.569, 2.89, 3.3,
+]
+
+/// Seconds to fall to a third or so.
+const SINK: [f32; 33] = [
+    0.0015, 0.0074, 0.0128, 0.0249, 0.0677, 0.0781, 0.092, 0.1118, 0.1421, 0.1944, 0.3061,
+    0.5483, 0.6063, 0.6779, 0.7685, 0.8871, 1.049, 1.154, 1.236, 1.332, 1.443, 1.574, 1.732,
+    1.924, 2.165, 2.475, 2.888, 3.466, 4.333, 5.778, 8.668, 13.87, 17.34,
+]
+
+const SWAY_AT: [f32; 26] = [
+    0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 20.0, 32.0, 48.0, 64.0, 70.0, 80.0, 88.0, 94.0,
+    95.0, 98.0, 103.0, 104.0, 109.0, 110.0, 115.0, 116.0, 126.0, 127.0,
+]
+
+const SWAY_HZ: [f32; 26] = [
+    0.036, 0.108, 0.18, 0.289, 0.4, 0.585, 0.718, 1.008, 1.585, 2.445, 3.6, 4.737, 5.549, 6.61,
+    7.565, 8.04, 8.098, 9.68, 11.577, 13.286, 13.286, 17.223, 17.223, 24.604, 24.604, 35.43,
+]
+
+const BEND_BY: [f32; 17] = [
+    0.0, 0.066, 0.131, 0.182, 0.227, 0.27, 0.315, 0.362, 0.415, 0.476, 0.548, 0.637, 0.752,
+    0.905, 1.275, 1.952, 3.95,
+]
+
+const SUB_BY: [f32; 11] = [0.0015, 0.0125, 0.109, 0.221, 0.336, 0.452, 0.558, 0.672, 0.785, 0.911, 1.0]
+
+const NOISE_BY: [f32; 11] = [0.0, 0.0445, 0.15, 0.256, 0.362, 0.469, 0.575, 0.681, 0.787, 0.894, 1.0]
+
+/// How much of the filter's output goes back in.
+const SING: [f32; 21] = [
+    0.0, 0.249, 0.498, 0.766, 1.034, 1.3, 1.568, 1.82, 2.064, 2.29, 2.498, 2.685, 2.853, 2.995,
+    3.119, 3.252, 3.429, 3.652, 3.752, 4.086, 4.407,
+]
+
+/// Reads a curve between two of its points. `x` runs from 0 to 1.
+fn along(curve: [f32], x: f32) -> f32 {
+    let top = curve.len() - 1
+    let at = std.f32.clamp(x, 0.0, 1.0) * top.to_f32()
+    let i = std.num.min(at.to_u64(), top - 1)
+    curve[i] + (curve[i + 1] - curve[i]) * (at - i.to_f32())
+}
+
+/// How fast the slow wave goes. It turns after a whole number of ticks, so fast ones come in steps.
+fn sway_hz(rate: f32) -> f32 {
+    let step = std.f32.floor(rate * 127.0 + 0.5)
+    let i = 0u64
+    while i < 24 && SWAY_AT[i + 1] <= step { i += 1 }
+    let part = std.f32.min((step - SWAY_AT[i]) / (SWAY_AT[i + 1] - SWAY_AT[i]), 1.0)
+    let hz = SWAY_HZ[i] + (SWAY_HZ[i + 1] - SWAY_HZ[i]) * part
+    59.05 / std.f32.ceil(59.05 / hz)
+}
+
+/// Starts the fade again when the first key goes down.
+fn Sway.key(mut s: Sway, late: f32) {
+    let step = late * 127.0
+    s.wait = if step < 0.5 { 0.0 } else { along(RISE, step / 128.0) }
+    s.ramp = 0.0
+}
+
+/// Moves the slow wave on by one block and turns the knobs into what the voices need.
+fn poly_block(mut s: Sway, sound: Poly, p: [f32; 74], manual: bool, flip: f32, dt: f32) -> PolyBlock {
+    s.phase += sway_hz(p[P_RATE]) * dt
+    s.phase -= std.f32.floor(s.phase)
+    // it starts in the middle, on its way up
+    let turn = if s.phase < 0.75 { s.phase + 0.25 } else { s.phase - 0.75 }
+    let tri = 1.0 - (turn * 2.0 - 1.0).abs() * 2.0
+    if s.wait > 0.0 {
+        s.wait -= dt
+    } else {
+        let late = p[P_LATE] * 127.0
+        let over = if late < 15.5 { 0.004 } else if late < 31.5 { 0.264 } else if late < 47.5 { 0.529 } else if late < 63.5 { 0.793 } else { 1.084 }
+        s.ramp = std.f32.min(s.ramp + dt / over, 1.0)
+    }
+    let shift = p[P_PWM] * (if manual { 1.0 } else { 0.5 + 0.5 * tri })
+    PolyBlock {
+        saw: p[P_SAW] * 0.6,
+        pulse: p[P_PULSE] * 0.5,
+        sub: if p[P_SUB] < 0.002 { 0.0 } else { along(SUB_BY, p[P_SUB]) * 0.75 },
+        noise: along(NOISE_BY, p[P_NOISE]) * 3.16,
+        low: 0.5 - 0.45 * shift,
+        vib: along(BEND_BY, p[P_VIB] * 127.0 / 128.0) * tri * s.ramp,
+        code: p[P_CUTOFF] * 16256.0 + p[P_WAH] * 4080.0 * tri * s.ramp,
+        env: p[P_ENV] * 16256.0 * flip,
+        follow: sound.follow * 96.0,
+        reso: along(SING, p[P_RESO]),
+        rise: TICK / along(RISE, p[P_ATK] * 127.0 / 128.0),
+        fall: std.f32.exp2(-1.442695 * TICK / along(SINK, p[P_DEC] * 127.0 / 128.0)),
+        hold: p[P_SUS],
+        sink: std.f32.exp2(-1.442695 * TICK / along(SINK, p[P_REL] * 127.0 / 128.0)),
+    }
+}
+
+/// The filter's corner in hertz.
+fn code_hz(code: f32) -> f32 {
+    let hz = 5.7 * std.f32.exp2(std.f32.clamp(code, 0.0, 16383.0) / 1150.0)
+    hz / std.f32.exp2(std.f32.log2(1.0 + std.f32.exp2(std.f32.log2(hz / 61580.0) * 1.8)) / 1.8)
+}
+
+/// One tick of the envelope. It counts in small steps, so that a long tail does end.
+fn step_poly(mut v: Voice, q: PolyBlock) {
+    let grain = 0.75 / 16384.0
+    if v.env_stage == 0 {
+        v.env += q.rise
+        if v.env >= 1.0 {
+            v.env = 1.0
+            v.env_stage = 1
+        }
+    } else if v.env_stage == 1 {
+        v.env = if v.env > q.hold { std.f32.max(q.hold + (v.env - q.hold) * q.fall - grain, q.hold) } else { q.hold }
+    } else {
+        v.env = std.f32.max(v.env * q.sink - grain, 0.0)
+    }
+}
+
+/// How far the envelope opens the voice: nothing comes through at the very bottom.
+fn opened(env: f32) -> f32 {
+    let over = env - 0.0235
+    std.f32.max((over + std.f32.sqrt(over * over + 0.000064)) * 0.512 - 0.0007, 0.0)
+}
+
+/// The voices of such a synth never rest: before the key goes down, the filter already runs, where
+/// the envelope left it, and a filter that sings by itself is singing.
+fn wake_poly(mut v: Voice, q: PolyBlock, b: Block, inc1: f32, glass: [f32; 16]) {
+    let still = q
+    still.rise = 0.0
+    let k = q.reso
+    let size = 0.5 * std.f32.sqrt(std.f32.max(1.0 - 4.0 / std.f32.max(k, 0.1), 0.0))
+    let turn = noise(mut v.seed) * 0.5 + 0.5
+    v.s4 = size * sin_turn(turn)
+    v.s3 = size * 1.414 * sin_turn(turn + 0.125)
+    v.s2 = size * 2.0 * sin_turn(turn + 0.25)
+    v.s1 = size * 2.828 * sin_turn(turn + 0.375)
+    v.g = 0.000001
+    v.code = q.code + q.follow * (v.pitch - 60.0)
+    let nowhere: [f32; 32] = [0.0; 32]
+    for i in 0..40 { render_poly(mut v, still, b, inc1, glass, mut nowhere) }
+    v.tick = TICK
+    v.amp = 0.0
+}
+
+/// Adds one block of a poly voice to `out`, which runs at twice the sample rate, and returns how
+/// loud the voice is. `glass` is what the operators play into the filter.
+fn render_poly(mut v: Voice, q: PolyBlock, b: Block, inc1: f32, glass: [f32; 16], mut out: [f32; 32]) -> f32 {
+    if v.g == 0.0 { wake_poly(mut v, q, b, inc1, glass) }
+    v.tick += b.dt
+    while v.tick >= TICK {
+        v.tick -= TICK
+        step_poly(mut v, q)
+    }
+    let touch = 0.45 + 0.55 * v.vel
+    let to = (if b.gated { (if v.held == 1 { 1.0 } else { 0.0 }) } else { opened(v.env) }) * touch
+    let code = q.code + q.env * v.env + q.follow * (v.pitch - 60.0)
+    if v.g == 0.0 { v.code = code }
+    v.code += (code - v.code) * (1.0 - std.f32.exp2(-1.442695 * b.dt / 0.000522))
+    let sr = b.sr * 2.0
+    let k = q.reso
+    let lean = std.f32.exp2(0.29 * std.f32.min(k, 1.0) * (1.0 - std.f32.clamp((k - 1.0) / 3.4, 0.0, 1.0)))
+    let hz = std.f32.min(code_hz(v.code) * lean, sr * 0.46)
+    let g_to = std.f32.tan(3.1415927 * hz / sr)
+    if v.g == 0.0 { v.g = g_to }
+    let n = b.n * 2
+    let g_slope = (g_to - v.g) / n.to_f32()
+    let quick = 1.0 - std.f32.exp2(-1.442695 / (0.000687 * sr))
+    let slow = 6.2831853 * 1.59 / sr
+    let dull = 1.0 - std.f32.exp2(-1.442695 * 6.2831853 * 3500.0 / sr)
+    let bite = 4.2 * std.f32.clamp(k - 2.5, 0.3, 1.0)
+    let inc = inc1 * 0.5
+    let many = b.stack > 0.004
+    let spread = b.stack * b.stack * 0.026 + 0.0008
+    let up = 1.0 - q.low
+    for i in 0..n {
+        let p = v.dco + inc
+        if p >= 1.0 {
+            p -= 1.0
+            v.flop = 1.0 - v.flop
+        }
+        v.dco = p
+        let saw = wave(b.shape & 3, p, inc)
+        let p2 = p + up
+        if p2 >= 1.0 { p2 -= 1.0 }
+        let pulse = (if p < q.low { -1.0 } else { 1.0 }) - corner(p, inc) + corner(p2, inc)
+        if many {
+            for j in 0..4 {
+                let step = inc * (1.0 + LEAN[j] * spread)
+                let e = v.extra[j] + step
+                if e >= 1.0 { e -= 1.0 }
+                v.extra[j] = e
+                saw += wave(b.shape & 3, e, step)
+                let e2 = e + up
+                if e2 >= 1.0 { e2 -= 1.0 }
+                pulse += (if e < q.low { -1.0 } else { 1.0 }) - corner(e, step) + corner(e2, step)
+            }
+            saw *= 0.5
+            pulse *= 0.5
+        }
+        let side = v.flop * 2.0 - 1.0
+        // near the turn, the corner belongs to the side it comes from or goes to
+        let sub = side + (if p < 0.5 { side } else { -side }) * corner(p, inc)
+        let grit = noise(mut v.seed)
+        v.hiss += dull * (grit - v.hiss)
+        let x = saw * q.saw + pulse * q.pulse + sub * q.sub + v.hiss * q.noise
+        v.hp += slow * (x - v.hp)
+        x = (x - v.hp) * b.velvet * 0.142 + grit * 0.004 / (1.0 + 1000.0 * (v.s1.abs() + v.s2.abs() + v.s3.abs() + v.s4.abs())) + glass[i / 2] * b.blend * 0.3
+
+        v.g += g_slope
+        let gg = v.g / (1.0 + v.g)
+        let h = 1.0 - gg
+        let s = h * (gg * gg * gg * v.s1 + gg * gg * v.s2 + gg * v.s3 + v.s4)
+        let g4 = gg * gg * gg * gg
+        // only what comes back meets a limit, as a small amplifier compares it to the input
+        let u = (x + k * soft((x * 0.458 - s) * bite) / bite) / (1.0 + k * g4)
+        let a = (u - v.s1) * gg
+        let y1 = a + v.s1
+        v.s1 = y1 + a
+        let c = (y1 - v.s2) * gg
+        let y2 = c + v.s2
+        v.s2 = y2 + c
+        let d = (y2 - v.s3) * gg
+        let y3 = d + v.s3
+        v.s3 = y3 + d
+        let e = (y3 - v.s4) * gg
+        let y4 = e + v.s4
+        v.s4 = y4 + e
+        v.amp += (to - v.amp) * quick
+        out[i] += y4 * v.amp * 2.6
+    }
+    v.g = g_to
+    if v.held == 0 { std.f32.max(to, v.amp) } else { std.f32.max(v.amp, 0.001) }
+}
+
+/// What all poly voices run through together: a high pass, or a push for the bass, and half the
+/// samples taken out again.
+@derive(Copy)
+pub struct Desk {
+    low: f32 = 0.0,
+    past: [f32; 24] = [0.0; 24],
+}
+
+/// Half of a filter that keeps what is under a quarter of the rate. Its other taps are 0, but for 0.5 in the middle.
+const HALF: [f32; 6] = [0.311051, -0.08622, 0.035115, -0.013235, 0.003719, -0.00043]
+
+fn Desk.run(mut d: Desk, place: f32, sr: f32, n: u64, two: [f32; 32], mut left: [f32; 16], mut right: [f32; 16]) {
+    let at = (place * 3.0 + 0.5).to_i32()
+    let corner_hz = if at == 0 { 59.4 } else if at == 2 { 236.0 } else { 754.0 }
+    let g = 1.0 - std.f32.exp2(-1.442695 * 6.2831853 * corner_hz / sr)
+    for i in 0..n {
+        for j in 0..22 { d.past[23 - j] = d.past[21 - j] }
+        d.past[1] = two[i * 2]
+        d.past[0] = two[i * 2 + 1]
+        let x = d.past[11] * 0.5
+        for j in 0..6 { x += HALF[j] * (d.past[10 - j * 2] + d.past[12 + j * 2]) }
+        d.low += (x - d.low) * g
+        if at == 0 { x = x * 1.2 + d.low * 2.15 } else if at > 1 { x -= d.low }
+        left[i] += x
+        right[i] += x
+    }
+}
+
+/// Reads what follows a `~`: how far the filter follows the keys.
+pub fn sound_poly(slot: i32, mut out: Poly) -> bool {
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    if at >= end || line.byte(at) != '~' { return false }
+    at += 1
+    out.follow = std.f32.min(read_number(line, mut at) * 0.01, 1.0)
+    out.on = 1
+    at == end
+}
