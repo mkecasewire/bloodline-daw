@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { m4a, ogg } from './encode.js'
 import { readMovie } from './mp4.js'
-import { chooseFormat, FPS, lookOf, makeVideo, wordsAt } from './song-video.js'
+import { chooseFormat, createSound, FPS, lookOf, makeVideo, wordsAt } from './song-video.js'
 import { readWebM } from './webm.js'
 
 // A browser whose encoder writes the number of each picture. `order` gives the order in which it hands them out.
@@ -147,4 +147,31 @@ test('the bars follow the sound', () => {
   assert.ok(loudest(2.5)[0] > 22 && loudest(2.5)[1] > 150)
   assert.equal(loudest(3.8)[1], 0)
   assert.ok(wave[5] > 0.99 && wave[30] === 0 && Math.abs(wave[60] - 0.5) < 0.01)
+})
+
+test('the mix begins once, again only when asked after a failure, and never after the panel is closed', async () => {
+  const calls = [], told = []
+  const start = () => new Promise((resolve, reject) => calls.push({ resolve, reject }))
+  const stop = () => calls.at(-1).reject(new DOMException('Stopped', 'AbortError'))
+  const create = () => createSound({ start, stop, ready: (answer) => told.push(answer.missing), failed: (error) => told.push(error.message) })
+  const settled = () => new Promise(setImmediate)
+
+  const shut = create()
+  shut.make()
+  shut.close()
+  await settled()
+  shut.make()
+  assert.deepEqual([calls.length, told, shut.answer], [1, [], null])
+
+  const sound = create()
+  sound.make()
+  sound.make()
+  assert.equal(calls.length, 2)
+  calls[1].reject(Error('No room'))
+  await settled()
+  sound.make()
+  calls[2].resolve({ missing: 2 })
+  await settled()
+  sound.make()
+  assert.deepEqual([calls.length, told, sound.answer], [3, ['No room', 2], { missing: 2 }])
 })

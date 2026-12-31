@@ -422,6 +422,33 @@ const KEY = 'songVideo'
 const MOTIONS = ['wave', 'bars', 'ring', 'none']
 
 /**
+ * The mix behind the panel. `make()` begins it, also again after a failure, and `ready(answer)` or `failed(error)` tells the end.
+ * `close()` stops it. Nothing begins and nothing is told after that.
+ */
+export function createSound({ start, stop, ready, failed }) {
+  let closed = false, running = false, answer = null
+  return {
+    get answer() { return answer },
+    async make() {
+      if (closed || running || answer) return
+      running = true
+      try {
+        const made = await start()
+        if (!closed) ready(answer = made)
+      } catch (error) {
+        if (!closed) failed(error)
+      } finally {
+        running = false
+      }
+    },
+    close() {
+      closed = true
+      if (running) stop()
+    },
+  }
+}
+
+/**
  * `info` is what `app_song_video` says. `start(settings, progress)` mixes the song and gives `{ sound, seconds, look, missing }`, and
  * `stop()` ends that. `playhead()` is `{ position, playing }`.
  */
@@ -474,7 +501,7 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
   const [canvas, status, save, controls, picker] = ['canvas', '[role=status]', '.save', 'fieldset', '[type=file]'].map(get)
   const say = (text) => { status.textContent = text }
   const kept = settings.get(KEY) ?? {}
-  let picture = null, format = null, look = null, seconds = info.seconds, job = null, mixing = false
+  let picture = null, format = null, look = null, seconds = info.seconds, job = null, closeSound = () => {}
   let paint = null, drawn = -1
 
   field('shape').value = SHAPES[kept.shape] ? kept.shape : 'wide'
@@ -540,7 +567,7 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
   panel.onclose = () => {
     clearInterval(timer)
     job?.abort()
-    if (mixing) stop()
+    closeSound()
     panel.remove()
   }
 
@@ -550,41 +577,50 @@ export async function openSongVideo({ info, start, stop, playhead, settings, dow
   if (!format) return say('This browser cannot write a video with sound. Try a current Chrome, Edge or Safari.')
   const ready = `Ready to make ${format.extension === 'mp4' ? 'an MP4 file' : 'a WebM file'}.`
 
-  // The preview needs the sound too, so it is made at once and kept until the panel closes.
-  const tell = (text) => { if (panel.open) say(text) }
-  const mix = () => {
-    mixing = true
-    const made = start({ name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => tell(`${stage} ${Math.round(part * 100)}%`))
-    made.then((answer) => {
+  // The preview needs the sound too, so it is made at once and kept until the panel closes. Nobody can make a video before it is
+  // there, so what it says about missing files is always read first.
+  let silent = ''
+  const sound = createSound({
+    start: () => start({ name: info.name || 'Untitled', format: format.sound, bitrate: SOUND_BITRATE, look: FPS }, (part, stage) => { if (panel.open) say(`${stage} ${Math.round(part * 100)}%`) }),
+    stop,
+    ready(answer) {
       look = answer.look
       seconds = answer.seconds
-      if (!panel.open) return
+      silent = answer.missing ? `${answer.missing} missing audio ${answer.missing === 1 ? 'file is' : 'files are'} silent.` : ''
       change()
-      if (!job) say(answer.missing ? `${answer.missing} missing audio ${answer.missing === 1 ? 'file is' : 'files are'} silent.` : ready)
-    }, (error) => { if (!job) tell(error.message) }).finally(() => { mixing = false })
-    return made
-  }
-  let sound = mix()
-  save.disabled = false
+      say(silent || ready)
+      save.textContent = 'Make video'
+      save.disabled = false
+    },
+    failed(error) {
+      say(error.message)
+      save.textContent = 'Try again'
+      save.disabled = false
+    },
+  })
+  closeSound = sound.close
+  sound.make()
 
   save.onclick = async () => {
     if (job) return job.abort()
+    if (!sound.answer) {
+      save.disabled = true
+      return sound.make()
+    }
     job = new AbortController()
     const { signal } = job
     controls.disabled = true
     save.textContent = 'Stop'
     try {
-      const stopped = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
-      const heard = await Promise.race([sound.catch(() => (sound = mix())), stopped])
       const { title, artist } = scene()
       const size = SHAPES[field('shape').value]
       const file = await makeVideo({
-        size, seconds, sound: heard.sound, format, paint: createPainter(...size, scene()), tags: { title, artist }, signal,
+        size, seconds, sound: sound.answer.sound, format, paint: createPainter(...size, scene()), tags: { title, artist }, signal,
         onProgress: (part) => say(`Making the pictures… ${Math.round(part * 100)}%`),
       })
       const name = `${fileName(title || info.name)}.${format.extension}`
       download(file, name)
-      say(`Saved ${(file.size / 1e6).toFixed(1)} MB. Check your downloads for ${name}.`)
+      say(`Saved ${(file.size / 1e6).toFixed(1)} MB. Check your downloads for ${name}.${silent && ` ${silent}`}`)
     } catch (error) {
       say(signal.aborted ? 'Stopped. No file was made.' : error.message)
     } finally {

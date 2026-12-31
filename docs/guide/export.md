@@ -95,7 +95,7 @@ YouTube, Instagram and the like want a picture that moves. Open [Video for posti
 2. Type the title and the artist, and choose what moves: the wave of the song, bars of the spectrum, a turning ring or nothing.
 3. **With the lyrics** shows the present line large and the next one smaller. It needs [lyrics with times](lyrics.md).
 4. The preview shows the picture at the start marker, or at the playhead while the song plays. Close the panel to look at another place.
-5. Click **Make video**. **Stop** ends it without a file.
+5. Click **Make video** once the sound is mixed. **Stop** ends it without a file.
 
 You get the whole song at 30 pictures per second, 1920 × 1080, 1080 × 1080 or 1080 × 1920. The panel says beforehand whether it will be:
 
