@@ -162,7 +162,7 @@ test('after a reload only what is missing from storage is made again', async () 
   parts.load(saved)
   const { stretches, log } = rig(parts)
   await stretches.settled()
-  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch, from: 0, dur: 0, loop: false }])
+  assert.deepEqual(log.asked, [{ speed: lost.speed, semitones: lost.pitch, mode: lost.stretch_mode ?? 0, from: 0, dur: 0, loop: false }])
   assert.ok(planSamples(parts.plan()).every((id) => parts.samples.has(id)))
 })
 
