@@ -16,7 +16,7 @@
 ![Use Export at the bottom of the window to download your mix.](export.png)
 
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
-died away. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
+died away. If the volume of the main track is automated down to silence, the song ends exactly there. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
 For **Loop**, turn on **Fold tail to start** to carry what still rings at the end over to the beginning, so
 that the file repeats without a gap in the sound.
 

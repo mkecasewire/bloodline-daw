@@ -59,6 +59,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         STRIP => pick(CHANNEL_STRIP_TEXTS, i)
         VOLUME_SHAPE => pick(VOLUME_SHAPE_TEXTS, if index < VSHAPE_POINTS { i } else { VSHAPE_POINTS.to_u64() + (index - VSHAPE_POINTS).to_u64() % 2 })
         LEVELLER => pick(STEADY_LEVEL_TEXTS, i)
+        TAPS => pick(TAPS_TEXTS, if index < TAPS_TIMES { i } else { ((index - TAPS_TIMES) / TAPS_MOST + TAPS_TIMES).to_u64() })
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
         WINDS => pick(WINDS_TEXTS, i)
         NOTE_ARPEGGIATOR => pick(ARPEGGIATOR_TEXTS, i)
@@ -1339,6 +1340,17 @@ priv const CHANNEL_STRIP_TEXTS: [str; 22] = [
     "The middle of what Low mid changes. Most recordings sound boxy somewhere between 250 and 500 Hz.",
     "The middle of what High mid changes. Words are clearest near 3 kHz, and the click of a kick lies there too.",
     "Above this lies what High turns up or down. Up touches only the air; start near 9 kHz.",
+]
+
+priv const TAPS_TEXTS: [str; 8] = [
+    "How long the pattern of echoes lasts. 4 beats are one bar of most songs. The echoes keep their places in it, closer together or further apart.",
+    "Which lines of the song the echoes snap to. Sixteenths are lively, triplets swing; choose Free to put them anywhere.",
+    "How much of the whole pattern comes back after its end. Up gives a longer trail that never gets too loud; start at 30 %.",
+    MIX_TEXT,
+    "When this echo comes, from the sound itself (0 %) to the end of the pattern (100 %). It snaps to the grid.",
+    "How loud this echo is. At 0 % it is not there.",
+    "Where this echo comes from: \u{2212}100 % is the left, 0 % the middle and 100 % the right.",
+    "How clear this echo is. Down makes it duller, as if it came from further away; 100 % leaves it as it is.",
 ]
 
 priv const RHYTHM_TEXTS: [str; 11] = [
