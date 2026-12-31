@@ -283,6 +283,18 @@ const configOf = (codec, [width, height]) => ({
   ...(codec.startsWith('avc1') && { avc: { format: 'avc' } }),
 })
 
+// Firefox takes several times as long for a picture with 'quality', which looks the same here. The file gets about a third larger.
+const TRIED = 8
+const SLOW_MS = 40
+
+/** The same settings, or faster ones if this browser is slow with them. It tries the first pictures. */
+async function quickEnough(work) {
+  if (work.count <= 10 * TRIED) return work.config
+  const from = performance.now()
+  await encodePictures({ ...work, count: TRIED, onProgress: null })
+  return performance.now() - from > TRIED * SLOW_MS ? { ...work.config, latencyMode: 'realtime' } : work.config
+}
+
 /** `count` pictures as packets in the order of decoding: `{ data: Blob, sizes, shown, keys, description }`. Closes all it opened. */
 async function encodePictures({ config, count, canvas, paint, onProgress, signal }) {
   const blobs = [], sizes = [], shown = [], keys = []
@@ -396,7 +408,9 @@ export async function makeVideo({ size, seconds, sound, format, paint, tags, onP
   const canvas = Object.assign(document.createElement('canvas'), { width: size[0], height: size[1] })
   const context = canvas.getContext('2d', { alpha: false })
   const count = Math.max(1, Math.ceil(seconds * FPS - 1e-6))
-  const pictures = await encodePictures({ config: configOf(format.codec, size), count, canvas, paint: (time) => paint(context, time), onProgress, signal })
+  const work = { config: configOf(format.codec, size), count, canvas, paint: (time) => paint(context, time), onProgress, signal }
+  const config = await quickEnough(work)
+  const pictures = await encodePictures({ ...work, config })
   return filmFile({ file: pictures.data, film: filmOf(pictures, format.codec, size), sound, start: 0, tags, signal })
 }
 

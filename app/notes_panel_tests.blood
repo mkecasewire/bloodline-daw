@@ -401,3 +401,12 @@ test "the open clip stays open after it is repeated, until a copy is clicked" {
     r.click(0, at(9.0), y)
     assert r.m.notes is .Some(x) && x.clip == copies[0]
 }
+
+test "the zoom buttons of the note editor name the keys that show the whole clip" {
+    let r = writing()
+    let (x, y, w, h) = r.controls("Zoom +")[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert status_text(r.m) == "Shift+W shows the whole clip."
+    r.move_to(0, x + w / 2.0, y + 100.0)
+    assert !status_text(r.m).contains("Shift+W")
+}

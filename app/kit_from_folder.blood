@@ -495,6 +495,7 @@ priv fn Model.put_kit_sound(mut m: Model, id: u32, pad: u32, f: KitFile) -> bool
     let values: Vec<(u32, f64)> = [(DRUM_PAD_LEVEL, std.f64.round(level * 100.0) / 100.0), (DRUM_PAD_PITCH, 0.0), (DRUM_PAD_START, 0.0), (DRUM_PAD_LENGTH, 1.0), (DRUM_PAD_CHOKE, if hat { KIT_CHOKE } else { 0.0 })]
     if fresh { for x in [(0u32, catalog.PAD_SAMPLE.to_f64()), (DRUM_PAD_DECAY, 8.0), (DRUM_PAD_PAN, 0.0), (DRUM_PAD_LAYERS_USED, 1.0)] { values.push(x) } }
     for (index, value) in values { if !m.song.set_device_param(id, first + index, value) { return false } }
+    if fresh && !m.song.set_pad_borders(id, pad, [], false) { return false }
     if !m.song.set_device_sample(id, slot, f.sample) { return false }
     for layer in 1..catalog.PAD_LAYERS { if old[layer.to_u64()] != 0 && !m.song.set_device_sample(id, slot + layer, 0) { return false } }
     // A name for the sound before does not fit the new one.

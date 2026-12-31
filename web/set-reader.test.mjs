@@ -50,6 +50,19 @@ test('a file that claims to be huge gets little memory, and the set is still rea
   assert.equal(share, 1)
 })
 
+test('sets that claim a gigabyte and bring a few bytes take almost no memory, in two windows', { skip }, () => {
+  const { x, h } = open()
+  const windows = [h, x.open_surface(1440, 900, 0)]
+  const before = x.memory.buffer.byteLength
+  for (const w of [...windows, ...windows]) {
+    assert(lend(x, [encode('Big')], (ptr, length) => x.app_live_begin(w, ptr, length, 2 ** 30)))
+    assert(lend(x, [encode('<Ableton>')], (ptr, length) => x.app_live_add(w, ptr, length)))
+  }
+  const taken = x.memory.buffer.byteLength - before
+  assert(taken < 8e6, `${taken} bytes`)
+  for (const w of windows) assert.equal(x.app_live_read(w), -1)
+})
+
 test('Cancel in the middle leaves the song as it was changed meanwhile', { skip }, async () => {
   for (const at of [0.2, 0.7]) {
     const app = open()

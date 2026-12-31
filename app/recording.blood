@@ -652,7 +652,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         }
         write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() || (m.records_song() && !m.records_input()) { title } else { "Arm tracks and allow the input to record" }, 12.0, 8.0, w - 120.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if m.rec.armed.is_empty() && m.rec.keys.is_some() {
-            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play a MIDI keyboard or the computer keys. The notes appear on the track." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play a MIDI keyboard or the computer keys." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
         let h = DETAIL_H - 1.0 - 30.0 - 8.0 - hear_h(m) - song_h(m)

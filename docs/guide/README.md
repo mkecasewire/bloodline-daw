@@ -8,30 +8,7 @@ it. You can do anything else meanwhile, and close the box with **×** at any tim
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
-## Try one thing
-
-Open a panel with a button below, then use the controls in the song.
-
-- **Make a beat.** On the empty page, choose **Beat** for eight bars of drums and bass. Press **Space**
-  to hear them. For a drum pattern of your own, open [Drum steps](app), click squares and choose **Add to song**.
-- **Add a bass.** Click the ruler where it should start. In [Ideas](app), leave only **Bass** blue.
-  Choose **Notes** and **Add to song**, then **Close**.
-- **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
-  **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
-- **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
-  record on a separate audio track. Each turn of the loop makes another [take](recording.md).
-- **Change a sound.** Select a track with notes and open [Instrument of the track](app).
-  Try **Next** to hear another sound without replacing the notes.
-- **Make a voice clearer.** Select the voice track, open [Effects of the track](app) and click **+ Add**.
-  Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Mixing](mixing.md).
-- **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
-  drag the small square below the top right corner of an audio clip to the left.
-- **Export an MP3?** Choose **MP3** in [Export song or tracks as WAV…](app). It is small and plays everywhere.
-  Keep a **WAV** too: it loses nothing.
-- **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
-  [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
-- **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
-  choose **Save and send**, then [Save a copy](app), and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+This guide names the keys of Windows and Linux. On a Mac, press **Command** where it says **Ctrl**, and **Option** where it says **Alt**.
 
 ## 1. Start with an empty project
 
@@ -64,7 +41,7 @@ Click **Add to song**. Wait for four coloured blocks, called clips, then click
 
 ## 6. Make it twice as long
 
-Press **Ctrl+D** to duplicate all four clips. On a Mac, use **Command+D**.
+Press **Ctrl+D** to duplicate all four clips.
 Press **W** to see the whole song. Each row should have two clips.
 The second set starts at bar 5.
 
@@ -95,7 +72,44 @@ Click **Export…** at the top right, or choose it from the project menu. Keep *
 and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
 your song. You can send this mix to anyone with a WAV player.
 
-![Export audio in Chromium with WAV, AIFF, FLAC and Opus. WAV is chosen.](export-formats.png)
+![Export audio in Chromium with WAV, AIFF, FLAC, MP3 and Opus. WAV is chosen.](export-formats.png)
+
+## Words you will meet
+
+- **Project menu.** The menu behind the name of the song at the top left.
+- **Track.** One row of the song, such as the drums or a voice, with its own volume and effects.
+- **Clip.** A coloured block on a track. It plays a recording or a list of notes.
+- **Name strip.** The narrow strip along the top of a clip. Click it to select the clip, and drag it to move the clip.
+- **Ruler.** The numbered line above the tracks. It counts the bars.
+- **Start marker.** The place where **Space** begins to play. Click the ruler to move it.
+- **Playhead.** The red line that moves while the song plays.
+- **Lane.** A thin row below a track. It draws how one control moves during the song.
+- **Main.** The last stop for all tracks, and what you export.
+
+## Try one thing
+
+Open a panel with a button below, then use the controls in the song.
+
+- **Make a beat.** On the empty page, choose **Beat** for eight bars of drums and bass. Press **Space**
+  to hear them. For a drum pattern of your own, open [Drum steps](app), click squares and choose **Add to song**.
+- **Add a bass.** Click the ruler where it should start. In [Ideas](app), leave only **Bass** blue.
+  Choose **Notes** and **Add to song**, then **Close**.
+- **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
+  **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
+- **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
+  record on a separate audio track. Each turn of the loop makes another [take](recording.md).
+- **Change a sound.** Select a track with notes and open [Instrument of the track](app).
+  Try **Next** to hear another sound without replacing the notes.
+- **Make a voice clearer.** Select the voice track, open [Effects of the track](app) and click **+ Add**.
+  Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Effects](effects.md).
+- **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
+  drag the small square below the top right corner of an audio clip to the left.
+- **Export an MP3?** Choose **MP3** in [Export song or tracks as WAV…](app). It is small and plays everywhere.
+  Keep a **WAV** too: it loses nothing.
+- **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
+  [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
+- **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
+  choose **Save and send**, then [Save a copy](app), and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
 
 ## Find your way around
 
@@ -103,7 +117,7 @@ Open **Guide** from the project menu. Expand **Pages** or type in the search
 field and press **Enter** for the first match. Press **Esc** to get back to the song.
 
 Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
-tracks, clips, audio files and [sounds](sound.md), and says in which menu a command stands.
+tracks, clips, audio files and [sounds](sounds.md), and says in which menu a command stands.
 
 A line with **›** in a menu opens more entries beside it, by pointing at it, clicking it or pressing **Right**. This guide writes
 that as **Time › Groove…**. Up and Down go through a menu and **Left** goes back. A grey entry cannot be used now. Point at it,
@@ -132,40 +146,94 @@ An underline marks **R** (armed), **M** (muted) and **S** (solo) when on. An exc
 the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
 A striped edge marks a missing recording.
 
+## All pages
+
+**Start**
+
 | I want to… | Read |
 | --- | --- |
 | See what the last updates added | [What is new](new.md) |
+| Make a song from the recordings of a band, in one evening | [From recordings to a finished song](evening-band.md) |
+| Play loops in the launcher and make a song of them, in one evening | [An evening with the launcher](evening-launcher.md) |
+| Make a podcast with music and chapters, in one evening | [A podcast with music](evening-podcast.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
-| Try a pattern or build a beat | [Ideas, drummer and drum steps](ideas.md) |
-| Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
 | Learn the words, keys and differences from Ableton Live | [Coming from Ableton Live](from-ableton.md) |
-| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
-| Tune up and record what I play or sing | [Recording](recording.md) |
-| Move, cut, blend or change clips | [The arrangement](arrangement.md) |
-| Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
-| Try loops against the song | [Launching loops](launcher.md) |
+| Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
+| Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
+
+**Write and play**
+
+| I want to… | Read |
+| --- | --- |
+| Try a pattern, add a drummer or build a beat | [Ideas, drummer and drum steps](ideas.md) |
+| Build a drum kit, play drums or add a fill | [Drums](drums.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
+| Make notes swing | [Swing and groove](groove.md) |
+| Play arpeggios, strum chords or stay in a scale | [Effects on notes](note-effects.md) |
 | Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
+| Print notes or write tablature | [Sheet music](sheet-music.md) |
+| Play with a computer keyboard, a MIDI keyboard or a game controller | [Play an instrument](playing.md) |
+| Play pure intervals, quarter tones or a scale from a file | [Other tunings](tunings.md) |
+| Rehearse a part at a slower speed | [Practise along with a song](practice.md) |
+
+**Find a sound**
+
+| I want to… | Read |
+| --- | --- |
+| Use the built-in sounds, my own folders and the sounds I saved | [Find and keep sounds](sounds.md) |
+| Pick an instrument for a track | [Choose an instrument](instruments.md) |
+| Know what an instrument can do | [Each instrument in detail](each-instrument.md) |
+| Play an SF2, SFZ, Decent Sampler or MPC instrument | [SF2, SFZ and other sampled instruments](soundfonts.md) |
+| Play a synth or drum machine on my desk | [Synths and drum machines on your desk](hardware.md) |
+| Use VST3 or CLAP plugins from my computer | [VST3 and CLAP plugins](plugins.md) |
+
+**Record and repair**
+
+| I want to… | Read |
+| --- | --- |
+| Tune up and record what I play or sing | [Recording](recording.md) |
 | Write the words of a song and sing them from the screen | [Lyrics](lyrics.md) |
 | Leave notes to yourself at a place in the song | [Notes to yourself](lyrics.md) |
-| Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
-| Pick a sound or load a sample | [Instruments](instruments.md) |
-| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
-| Play pure intervals, quarter tones or a scale from a file | [Other tunings](tunings.md) |
-| Balance tracks, add effects, duck the bass or freeze a track | [Mixing](mixing.md) |
+| Clean up, tune or take apart a recording | [Change and repair recordings](repair.md) |
+
+**Arrange**
+
+| I want to… | Read |
+| --- | --- |
+| Move, cut, blend or change clips | [The arrangement](arrangement.md) |
+| Name the parts, change their order or make a song from a few bars | [Build the whole song](song-parts.md) |
+| Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
+| Try loops against the song, or play on stage | [Launching loops](launcher.md) |
+
+**Mix**
+
+| I want to… | Read |
+| --- | --- |
+| Balance tracks, duck the bass or freeze a track | [Mixing](mixing.md) |
+| Add effects and turn several settings with one knob | [Effects](effects.md) |
+| Know what an effect can do | [Each effect in detail](each-effect.md) |
 | Fade a track, or make an effect change over time | [Automation](automation.md) |
-| Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
+| See the loudness, find clashes or compare with a finished song | [Measure, check and compare a mix](check-mix.md) |
+
+**Open, save and share**
+
+| I want to… | Read |
+| --- | --- |
+| Import audio or a video | [Files and formats](files.md) |
+| Open MIDI, sheet music, or a song from REAPER, Guitar Pro and others | [Open songs from other programs](import.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
+| Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
-| Order songs and export them together | [Put together an album](album.md) |
-| Let my songs run into each other for a party or a stream | [Mix songs into a set](album.md) |
-| Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
+| Order songs and export them together, or mix them into a set | [Put together an album](album.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
+
+**Solve a problem**
+
+| I want to… | Read |
+| --- | --- |
 | Find out why something is silent, late or gone | [Questions and answers](questions.md) |
-| Find out why a part is silent | [Sound problems](sound.md) |
-| Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
-| Rehearse a part at a slower speed | [Practise along with a song](practice.md) |
-| Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
+| Find out why nothing plays, or the sound breaks up | [Sound problems](sound.md) |
 
 ## When something went wrong
 
@@ -185,10 +253,10 @@ new issue of the public repository **mkecasewire/bloodline-daw** on GitHub, unde
 - VST3 plugins need the [companion app](plugins.md), which you can download for Windows, Mac and Linux. VST2 plugins do not run. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - A VST3 plugin can [listen to one track](plugins.md) only. In a prepared launcher cell the sidechain repeats with the cell.
-- For hardware MIDI synths, [record the return](instruments.md) before exporting.
+- For hardware MIDI synths, [record the return](hardware.md) before exporting.
 - Encrypted instruments, equalisers, and effects set in the file in SF2/SFZ files are not supported.
 - Safari does not support Web MIDI. You can [draw notes in a clip](notes.md), [play with the computer keyboard](playing.md) or import a MIDI file.
 - Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, parts of the grooves of recordings, and some clip envelopes. See [From Ableton Live](ableton.md).
-- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).
+- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Open songs from other programs](import.md).

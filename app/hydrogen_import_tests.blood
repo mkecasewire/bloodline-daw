@@ -24,13 +24,13 @@ priv fn pad_value(d: session.Device, pad: u64, setting: u64) -> f64 { d.params[p
 
 test "a song in the order A A B becomes linked clips of a drum machine" {
     let r = Rig.empty()
-    let kick = sample(mut r.m, "kick", 1.0)
-    let two = "${h2_instrument(0, "<volume>0.8</volume><muteGroup>3</muteGroup>", "${h2_layer("soft.wav", "0", "0.5")}${h2_layer("kick.wav", "0.5", "1")}")}${h2_instrument(4, "<isMuted>true</isMuted>", h2_layer("hat.wav", "0", "1"))}"
+    let (soft, kick) = (sample(mut r.m, "soft", 0.5), sample(mut r.m, "kick", 1.0))
+    let two = "${h2_instrument(0, "<volume>0.8</volume><muteGroup>3</muteGroup>", "${h2_layer("soft.wav", "0", "0.75")}${h2_layer("kick.wav", "0.75", "1")}")}${h2_instrument(4, "<isMuted>true</isMuted>", h2_layer("hat.wav", "0", "1"))}"
     let text = h2_song("<humanize_time>1</humanize_time><license>CC0</license>", two, "${h2_note(0, 0, "")}${h2_note(48, 4, "<key>D0</key>")}", h2_note(96, 0, ""))
     assert r.m.open_hydrogen("file", std.bytes.of_str(text), false) && r.m.song.project().tracks.is_empty()
-    assert r.m.hydrogen_needs() == "[\"Mine/kick.wav\",\"Mine/hat.wav\"]" && !r.m.hydrogen_found([1]) && r.m.hydrogen_found([1, 0])
+    assert r.m.hydrogen_needs() == "[\"Mine/soft.wav\",\"Mine/kick.wav\",\"Mine/hat.wav\"]" && !r.m.hydrogen_found([1]) && r.m.hydrogen_found([1, 1, 0])
     // Only after a press on Import.
-    assert !r.m.build_hydrogen([kick, 0]) && from_hydrogen(mut r, text, [kick, 0]) && r.m.menu is .None
+    assert !r.m.build_hydrogen([soft, kick, 0]) && from_hydrogen(mut r, text, [soft, kick, 0]) && r.m.menu is .None
     let p = r.m.song.project()
     assert p.name == "Tune" && p.bpm.start() == 98.0 && p.master_gain == 0.5 && p.beats_per_bar.at(0.0) == 3.0 && p.tracks.len() == 1
     assert [(c.name.clone(), c.start, c.dur) for c in p.clips] == [("A", 0.0, 3.0), ("A", 3.0, 3.0), ("B", 6.0, 3.0)]
@@ -38,11 +38,12 @@ test "a song in the order A A B becomes linked clips of a drum machine" {
     let xs = r.m.song.clip_notes(p.clips[1].id) ?? []
     assert [(n.start, n.pitch, n.velocity, n.mute) for n in xs] == [(0.0, 36, 0.5, false), (1.0, 37, 0.5, true)]
     let .Some(d) = p.tracks[0].instrument else { assert false; return }
-    assert d.kind == catalog.DRUMS && d.samples[0] == kick && session.pad_name(d, 1) == "Drum 4"
+    assert d.kind == catalog.DRUMS && d.samples[0] == soft && d.samples[1] == kick && session.pad_borders(d, 0) == [95] && session.pad_name(d, 1) == "Drum 4"
     assert pad_value(d, 0, 1) == -2.0 && pad_value(d, 0, 6) == 0.4 && pad_value(d, 0, 9) == 1.0 && pad_value(d, 6, 9) == 0.0
     assert p.tracks[0].effects[0].kind == catalog.NOTE_HUMAN
     let said = r.m.import_text()
-    for x in ["Licence: CC0", "Drum 0: only the loudest of its 2 layers, kick.wav.", "Mine/hat.wav, which was missing", "pitch of their pad: 1"] { assert said.contains(x) }
+    for x in ["Licence: CC0", "Mine/hat.wav, which was missing", "pitch of their pad: 1"] { assert said.contains(x) }
+    assert !said.contains("layers")
 }
 
 test "one instrument plays its layers by strength in the Sampler, at the pitch of the notes" {
