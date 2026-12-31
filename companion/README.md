@@ -109,7 +109,7 @@ The first and the third wait a minute for a plugin that never answers. `node --t
 
 Build all three from one commit, so that nobody has to update twice: give a pull request that changes `companion/` the label `round` and push to it. The
 workflows Companion, Companion Linux and Companion Mac then build, check and keep the files. Publish them together with a website that knows what they can do,
-with `LICENSE-vst3sdk.txt`, `LICENSE-clap.txt` and `LICENSE-cwasio.txt` beside them.
+with `LICENSE-vst3sdk.txt`, `LICENSE-clap.txt` and `LICENSE-cwasio.txt` beside them. The three files keep their names, because Bloodline links to them.
 
 ## The search for Live sets
 
