@@ -110,6 +110,18 @@ pub fn Model.open_cell_notes(mut m: Model, clip: u32) {
     m.launch.grid.reveal()
 }
 
+/// Opens the notes of the cell under the launcher's cursor for a tool of the editor, which then changes them as those of a clip.
+/// False if there are none.
+pub fn Model.open_cursor_notes(mut m: Model) -> bool {
+    m.menu = .None
+    let id = m.clip_at(m.cursor_place()) ?? 0
+    if m.song.clip_notes(id).is_none() { m.notice = "Choose a cell with notes first."; return false }
+    m.open_cell_notes(id)
+    // The menu is about the whole cell, also if notes were left selected.
+    m.with_notes { mut n => n.roll.picked = Vec.filled(n.roll.list.len(), false) }
+    true
+}
+
 /// Lets the next press in the editor draw a note.
 pub fn Model.draw_notes_next(mut m: Model) { m.with_notes { mut n => n.roll.drawing = true } }
 

@@ -95,7 +95,7 @@ test('a playing cell goes on without a gap when its notes get a groove', () => {
   key(103)
   const before = plan()
   menu()
-  click('Edit')
+  click('Notes')
   click('Groove…')
   const after = plan()
   assert.notDeepEqual(after, before)
