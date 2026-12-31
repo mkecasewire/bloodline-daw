@@ -219,7 +219,15 @@ function player() {
           break
         }
         const data = Uint8Array.from(atob(track.sound), c => c.charCodeAt(0))
-        track.buffer = await audio.decodeAudioData(data.buffer)
+        let buffer
+        try {
+          buffer = await audio.decodeAudioData(data.buffer)
+        } catch (error) {
+          if (!wanted || !audible().includes(track)) continue
+          throw error
+        }
+        if (!wanted || !audible().includes(track)) continue
+        track.buffer = buffer
         track.gain = audio.createGain()
         track.gain.gain.value = track.volume
         track.gain.connect(audio.destination)
