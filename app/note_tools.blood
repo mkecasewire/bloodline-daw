@@ -236,8 +236,7 @@ priv fn show_change(mut r: Roll) {
     if c.over.here { show_change_here(mut r, mut c) }
     let factors: Vec<(u64, f64)> = []
     for k in c.over.beside.clone() { r.in_clip(k) { mut x =>
-        let mine = x.stretched.clone()
-        x.stretched = []
+        let mine = std.mem.replace(mut x.stretched, [])
         show_change_here(mut x, mut c)
         if !x.stretched.is_empty() {
             x.wheels = x.wheels_along(x.stretched)
