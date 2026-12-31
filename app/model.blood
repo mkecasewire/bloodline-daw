@@ -1060,6 +1060,8 @@ pub struct Model {
     pub drip: DripView = DripView {}
     pub release: SongVersions = SongVersions {}
     pub desk: EffectDesk = EffectDesk {}
+    /// The clips that a drag holds, where they would land. The song changes when they are dropped.
+    pub lifted: Vec<session.Clip> = []
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub face: FaceNow = FaceNow {}

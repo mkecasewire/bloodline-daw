@@ -367,6 +367,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if reached && d.grab is .Header { .. } | .Cell { .. } { m.carry_over() }
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
+    m.lifted.clear()
     if !m.is_writing() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
@@ -378,7 +379,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
         .Detail { clip } => if m.beat_marks { m.drag_mark(clip, d, t) }
         .ChordPad { .. } => if !m.over_pads(t.x, t.y) { m.lift_chord_pad() }
-        .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else if !clip_to_sampler(m, d, t) { move_clips(mut m, d, clip, t) }
+        .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else if !clip_to_sampler(m, d, t) { move_clips(mut m, d, clip, t, false) }
         .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
@@ -620,7 +621,7 @@ priv fn clip_of(d: Drag, id: u32) -> Option<session.Clip> {
     .None
 }
 
-priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch) {
+priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch, drop: bool) {
     let .Some(c) = clip_of(d, clip) else { return }
     let ids = m.held_clips(d, clip)
     let still = std.f64.abs(t.x - d.x) < CLICK_PX && m.zoom == d.zoom
@@ -631,6 +632,18 @@ priv fn move_clips(mut m: Model, d: Drag, clip: u32, t: Touch) {
         let made = m.song.copy_clips(ids, to - c.start, rows)
         m.picked = if made.is_empty() { ids } else { made }
     } else {
+        // The song changes when they are dropped. Until then only the clips in the hand are drawn anew.
+        if !drop && !m.launch.open {
+            let there = m.song.landing(ids, to - c.start, rows)
+            if !there.is_empty() {
+                let far = out_of_reach(m, ids, to - c.start)
+                if far { m.notice = OUT_OF_REACH }
+                m.lifted = if far { m.song.landing(ids, 0.0, 0) } else { move there }
+                m.picked = ids.clone()
+                if m.lifted.view_of().find_index({ x => x.id == ids[0] }) is .Some(i) { m.track = .Some(m.lifted[i].track) }
+                return
+            }
+        }
         if !m.song.move_clips(ids, to - c.start, rows) && out_of_reach(m, ids, to - c.start) { m.notice = OUT_OF_REACH }
         m.picked = ids
     }
@@ -727,6 +740,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
+        if d.grab is .Header { clip } && !m.lifted.is_empty() { m.lifted.clear(); move_clips(mut m, d, clip, d.at, true) }
         m.song.commit()
         if d.repeat && d.grab is .Edge { clip, .. } { m.stay_on(clip) }
         if !t.alt {
