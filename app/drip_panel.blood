@@ -301,7 +301,7 @@ priv fn draw_drip_drums(mut v: ui.View<Msg>, m: Model) {
         for i in 0..catalog.DRIP_DRUMS.len() {
             if i > 0 && i % rows == 0 { left += widths[i / rows - 1] }
             let top = (i % rows).to_f64() * DRIP_DRUM_H
-            write(mut v, pitch_text((catalog.DRIP_DRUM_FIRST + i.to_u32()).to_i32()), left, top, DRIP_KEY_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, m.pitch_text((catalog.DRIP_DRUM_FIRST + i.to_u32()).to_i32()), left, top, DRIP_KEY_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             write(mut v, catalog.DRIP_DRUMS[i], left + DRIP_KEY_W, top, widths[i / rows] - DRIP_KEY_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
         }
     }

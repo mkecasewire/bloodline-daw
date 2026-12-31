@@ -43,7 +43,7 @@ test "keys go from sound to sound of Drip Synth and stop at the ends of the list
     r.tab_to("Search the sounds of Drip Synth")
     r.key(0, 13.0)
     assert drip_now(r) == drip_number(found[0])
-    r.key(0 && choice_text(NoteNames {}, catalog.DRIP, UP)
+    r.key(0, UP)
     assert drip_now(r) == drip_number(found[0])
     for i in 1..found.len() {
         r.key(0, DOWN)

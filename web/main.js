@@ -6359,7 +6359,7 @@ async function catchIdea(what) {
     if (what !== 1) await emptySong()
     if (what !== 2) name = ideaName(new Date())
     else if (await store.deleteSong(old)) {
-      trackViews.keep(old)
+      forgetPlaces(old)
       forgetExports(old)
     }
     else show('That song is open in another tab, so it was not deleted.')
@@ -6429,7 +6429,7 @@ async function songs(effect, id, wanted) {
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
     if (effect === SONGS.remove) {
-      trackViews.keep(id)
+      forgetPlaces(id)
       forgetExports(id)
     }
     // The list shows the last saved name and length.
@@ -6797,7 +6797,6 @@ async function bringBack({ songs, templates, sounds, settings: values }, progres
           if (!(await store.deleteSong(replace))) problems.push(`The old “${song.name}” is open in another tab, so it is still there.`)
           else {
             forgetExports(replace)
-            {
             forgetPlaces(replace)
             if (replace === back) back = store.song()
           }
