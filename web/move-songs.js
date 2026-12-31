@@ -64,9 +64,29 @@ export async function downloaded(desktop, files, signal) {
   return out
 }
 
-// As in the ordinary backup panel, matching names can still be selected explicitly. Include songs of length zero.
-export function alreadyHere(rows, song) {
-  return rows.find(row => row.name === song.name)
+// Each local copy accounts for at most one row of this backup. Zero seconds can mean
+// all the music is in launcher cells, so the last change must match even then.
+export function alreadyHere(rows, song, matched = new Set()) {
+  const here = rows.find(row => !matched.has(row) && row.name === song.name &&
+    row.seconds === song.seconds && row.changed === song.changed)
+  if (here) matched.add(here)
+  return here
+}
+
+/** Compare with the whole backup, including unchecked rows and those never reached after a failure. */
+export function broughtSummary(all, stored) {
+  const total = all.length
+  if (!total) return 'Done.'
+  const skipped = all.filter(song => !stored.has(song)).map(song => song.name)
+  const added = total - skipped.length
+  const parts = [`Brought back ${added} of ${total} songs.`]
+  if (skipped.length) {
+    const shown = skipped.slice(0, 5).map((name) => `“${name}”`).join(', ')
+    const more = skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''
+    parts.push(`Not brought: ${shown}${more}.`)
+  }
+  if (added) parts.push('Find them under Songs… in the project menu.')
+  return parts.join(' ')
 }
 
 export async function readBackups(chosen) {

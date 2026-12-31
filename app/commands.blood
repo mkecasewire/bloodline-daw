@@ -115,6 +115,9 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
+    all.push(Command { name: "My chains…", msg: .Chains { msg: .Open }, words: "macro several commands one key" })
+    all.push(Command { name: "Take the next steps as a chain", msg: .Chains { msg: .Take }, words: "macro record actions" })
+    all.append_move(chain_commands(m))
     for mode in [RulerMode.Bars, .Time, .Both] {
         all.push(Command { name: "Ruler: ${mode.name()}", msg: .SetRuler { mode }, lanes: true })
     }
@@ -434,6 +437,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Best fitting files first, on or off", msg: .Builtin { msg: .Fit { msg: .Sort } } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
         Command { name: "Play audio files when selected, on or off", msg: .ToggleAuto },
+        Command { name: "Colour tracks by kind…", msg: .Hues { msg: .Open } },
         Command { name: "Tidy up…", msg: .Tidy { msg: .Open } },
         Command { name: "Replace a recording everywhere…", msg: .SwapSound { msg: .Open { sample: 0 } } },
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
@@ -981,6 +985,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
         if c.name != name { continue }
         let why = missing(m, c.needs)
         if !why.is_empty() { m.notice = why; return (true, cmds) }
+        m.chain_takes(name)
         if c.lanes { m.show_lanes() }
         if c.track && chosen_track(m) is .Some(id) { m.show_track(id) }
         return (true, on(mut m, move c.msg, move cmds))

@@ -214,10 +214,13 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     status.textContent = found.note
     add(body, 'p', 'The songs are added to the ones here. Choose which.')
     const list = add(body, 'ul')
+    const matched = new Set()
     const rows = found.songs.map((song) => {
-      const here = fromBrowser ? alreadyHere(songs, song) : songs.find((mine) => mine.name === song.name && mine.seconds > 0)
+      const same = alreadyHere(songs, song, matched)
+      const empty = !(song.seconds > 0)
+      const here = same ?? songs.find((mine) => mine.name === song.name && (!(mine.seconds > 0)) === empty)
       const row = add(list, 'li')
-      const { label, box } = tick(row, song.name, !here)
+      const { label, box } = tick(row, song.name, !same)
       add(label, 'small', `${date(song.changed)}, ${length(song.seconds)}, ${size(song.bytes)}${song.versions.length ? `, with ${count(song.versions.length, 'earlier version')}` : ''}${here ? `. A song of that name is here, last changed ${date(here.changed)}.` : ''}`)
       const how = here && add(row, 'select', '', { ariaLabel: `What to do with ${song.name}` })
       if (how) for (const text of ['Keep both', 'Replace the one here']) how.add(new Option(text))
@@ -232,6 +235,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
     const go = button('Bring back', async () => {
       const choice = {
         songs: rows.filter(({ box }) => box.checked).map(({ song, here, how }) => ({ song, replace: how?.selectedIndex === 1 ? here.id : 0 })),
+        all: found.songs,
         templates: templates?.checked ? found.templates : [],
         sounds: sounds?.checked ? found.sounds : null,
         settings: settings?.checked ? found.settings : null,
@@ -288,7 +292,7 @@ export function openBackup({ moveTo, fromBrowser, songs, last, remind, onRemind,
       const state = add(text, 'small', faults.length ? `${faults.join('. ').replace(/\.$/, '')}.` : 'Complete')
       if (faults.length) state.dataset.fault = ''
       if (song) add(row, 'button', 'Bring in', { type: 'button', ariaLabel: `Bring in ${name}`, onclick: async () => {
-        const said = await run('Bringing back song', (progress, signal) => bring({ songs: [{ song, replace: 0 }], templates: [], sounds: null, settings: null }, progress, signal))
+        const said = await run('Bringing back song', (progress, signal) => bring({ songs: [{ song, replace: 0 }], all: [song], templates: [], sounds: null, settings: null }, progress, signal))
         songs = said.now ?? songs
         measured = null
         checked(found, said.text ?? said)

@@ -1,0 +1,51 @@
+{
+  "appId": "io.github.mkecasewire.bloodline",
+  "directories": { "output": "../out/desktop", "buildResources": "mac" },
+  "files": ["*.cjs", "!check.cjs", "!*.test.cjs", "!*.spec.cjs", "package.json", "!**/*.{map,ts,tsx,pem,key,pfx,p12}", "!**/{test,tests,__tests__}/**"],
+  "afterPack": "./licences.mjs",
+  "extraResources": [
+    {
+      "from": "../dist",
+      "to": "site",
+      "filter": ["**/*", "!**/*.{map,blood,pem,key,pfx,p12,cpp,h,hpp,c,cc,mm,ts,tsx,ps1,nsh,sh}", "!**/*.test.*", "!**/node_modules/**"]
+    },
+    {
+      "from": "../out/desktop-mac/Bloodline Companion.app",
+      "to": "companion/Bloodline Companion.app"
+    }
+  ],
+  "publish": { "provider": "generic", "url": "https://github.com/mkecasewire/bloodline-daw/releases/download/app/" },
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false
+  },
+  "fileAssociations": [
+    { "ext": "bloodline", "name": "Bloodline song", "role": "Editor", "rank": "Owner" },
+    { "ext": "bloodbackup", "name": "Bloodline backup", "role": "Editor", "rank": "Owner" },
+    {
+      "ext": ["als", "rpp", "dawproject", "mid", "midi", "flp", "wav", "flac", "mp3", "aif", "aiff"],
+      "name": "Music for Bloodline",
+      "role": "Viewer",
+      "rank": "Alternate"
+    }
+  ],
+  "mac": {
+    "category": "public.app-category.music",
+    "icon": "../out/desktop-mac/icon.png",
+    "identity": "-",
+    "hardenedRuntime": true,
+    "entitlements": "mac/entitlements.plist",
+    "entitlementsInherit": "mac/entitlements.plist",
+    "signIgnore": ["/Contents/Resources/site/"],
+    "notarize": false,
+    "extendInfo": {
+      "NSMicrophoneUsageDescription": "Bloodline records what you sing or play.",
+      "NSDocumentsFolderUsageDescription": "Bloodline keeps a copy of every song in your documents, and finds your Ableton Live sets and the sounds they use there.",
+      "NSDesktopFolderUsageDescription": "Bloodline looks for your Ableton Live sets and the sounds they use on the desktop.",
+      "NSDownloadsFolderUsageDescription": "Bloodline looks for your songs, your Ableton Live sets and the sounds they use in your downloads.",
+      "NSRemovableVolumesUsageDescription": "Bloodline looks for your Ableton Live sets and the sounds they use on this drive."
+    }
+  },
+  "dmg": { "artifactName": "Bloodline-${version}-mac.${ext}" }
+}

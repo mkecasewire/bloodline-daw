@@ -61,6 +61,9 @@ export const desktopCopies = desktop && (async (action, data) => {
   return value
 })
 
+// What a person does with the file from the release page. macOS replaces no program that is open.
+const MAC_STEPS = 'Download the new one and close Bloodline. Drag it into Applications, choose Replace, and allow it once with Open Anyway in System Settings, Privacy & Security. Your songs stay.'
+
 /** The notice and news use the same places as website updates. No reload or restart button. */
 export function desktopUpdates({ settings, preferences, offer, withdraw, inform }) {
   let automatic = settings.get('lookForUpdates') !== false
@@ -71,6 +74,13 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
     notice = undefined
   }
 
+  function announce(next, page) {
+    notice = 'Bloodline ' + next + ' is available.'
+    if (page === 'readOnly') notice += ' This AppImage cannot be replaced here.'
+    if (page === 'mac') notice += ' ' + MAC_STEPS
+    offer(notice, page ? 'Open release page' : 'Download', () => download(next, page))
+  }
+
   async function download(next, page) {
     if (busy) return
     busy = true
@@ -79,6 +89,8 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
     try {
       const result = await desktop.ask('downloadUpdate', next)
       if (result?.page === 'readOnly') return inform('Bloodline cannot replace this AppImage here. Save the new one from the release page in a folder you can write to.')
+      // The steps are still needed after the browser has come to the front.
+      if (result?.page === 'mac') return announce(next, page)
       if (result?.page) return
       inform('Bloodline ' + next + ' is ready. It will install when you close the program with playback stopped and work saved.')
     } catch {
@@ -98,9 +110,7 @@ export function desktopUpdates({ settings, preferences, offer, withdraw, inform 
       if (!manual && !automatic) return
       clear()
       if (result.version) {
-        notice = 'Bloodline ' + result.version + ' is available.'
-        if (result.page === 'readOnly') notice += ' This AppImage cannot be replaced here.'
-        offer(notice, result.page ? 'Open release page' : 'Download', () => download(result.version, result.page))
+        announce(result.version, result.page)
       } else if (manual) {
         if (result.ready) inform('Bloodline ' + result.ready + ' is ready to install when you close the program.')
         else if (result.downloading) inform('The update is downloading.')
@@ -149,7 +159,12 @@ export function windowProgress(state, value) {
   progress = state === 1 ? value : undefined
 }
 
+/** Runs what was chosen in the menu bar of a Mac: the name of a command. */
+export function followMenu(run) { desktop?.on('menu', run) }
+
 export function inputProblem(error) {
+  // The program itself shows where to change it.
+  if (desktop?.system === 'darwin' && (error.cause ?? error).name === 'NotAllowedError') return 'macOS does not let Bloodline use the microphone.'
   if (desktop && desktop.system === 'win32' && (error.cause ?? error).name === 'NotAllowedError') {
     return 'Windows denied microphone access. In Settings, open Privacy & security, then Microphone. Allow desktop apps to use your microphone.'
   }

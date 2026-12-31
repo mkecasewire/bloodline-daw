@@ -21,7 +21,7 @@ test "a Guitar Pro file becomes tracks with instruments, drums, named parts and 
     assert r.m.import_guitarpro("riff", std.bytes.of_str(RIFF_SONG), -1.0, -1.0)
     assert r.m.notice == "Imported 2 parts from riff at 96 BPM."
     let p = r.m.song.project()
-    assert track_names(r) == "Bass Kit" && [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.STRINGS, catalog.DRUMS]
+    assert track_names(r) == "Bass Kit" && [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.BASSGUITAR, catalog.DRUMS]
     let clip = p.clips[0].clone()
     let notes = r.m.song.clip_notes(clip.id) ?? []
     assert [n.start for n in notes] == [0.0, 3.0] && notes[0].pitch == 33 && p.markers.len() == 2

@@ -39,7 +39,11 @@ priv const EXPORT_PICTURE: u32 = 226
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
+    if msg is .Shortcut { at } {
+        let name = m.chain_key(at)
+        return if m.shortcut(at) is .Some(found) { m.chain_takes(name); on(mut m, move found, move cmds) } else { cmds }
+    }
+    if m.chain_hears(msg) { return cmds }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
     m.note_step(msg)
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
@@ -300,9 +304,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Grouped { msg: .Choose } => if m.chosen_effect() is .Some(chosen) { return on(mut m, chosen, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
+        .Chains { msg: asked } => if m.drag.is_none() { cmds = m.on_chains(move asked, move cmds) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
+        .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }
         .RunOn { msg: asked } => if m.drag.is_none() { m.on_run_on(asked) }
@@ -356,6 +362,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_grouped()
     m.forget_explained(explained)
     m.note_change()
+    m.chain_heard()
     m.explain_frozen(outdated)
     m.keep_late()
     check_tool(mut m)
@@ -500,8 +507,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .SetRuler { mode } => m.ruler = mode
         .SetSnapSeconds => if m.ruler.shows_seconds() { m.snap_seconds = true }
         .SetSignature { sign } => m.change_signature(sign)
-        .Undo => if !m.undo_cell_take() { m.settle_moves(); let said = m.step_text("Undone", true); if m.song.undo() { m.say(said) } }
-        .Redo => { let said = m.step_text("Redone", false); if m.song.redo() { m.say(said) } }
+        .Undo => if !m.undo_cell_take() { m.settle_moves(); let said = m.step_text("Undone", true); if m.step_marked(true, { mut x => x.song.undo() }) { m.say(said) } }
+        .Redo => { let said = m.step_text("Redone", false); if m.step_marked(false, { mut x => x.song.redo() }) { m.say(said) } }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
         .Paste => paste(mut m)
@@ -828,6 +835,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClearOver { id } => m.overs.retain { x => x != id }
         .Preferences { page } => {
             m.shortcuts.look = .None
+            m.chains.open = false
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
@@ -835,7 +843,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Controllers { msg: action } => m.on_controllers(action)
         // These leave the panel open.
         .UseTheme { theme } => {
-            m.menu = .Preferences { page: .Appearance }
+            // The track colours have a panel of their own.
+            if theme < 9 { m.menu = .Preferences { page: .Appearance } } else { m.on_hues(.Open) }
             m.ask(USE_THEME, theme.to_f64())
         }
         .UseSize { percent } => {
@@ -984,6 +993,7 @@ priv fn duplicate_track(mut m: Model, id: u32) {
     let all = m.along(id)
     if all.len() > 1 { m.duplicate_tracks(all); return }
     if m.song.duplicate_track(id) is .Some(copy) {
+        m.mark_copy(id, copy)
         m.set_height(copy, m.height(id))
         choose_track(mut m, copy)
         m.follow_dock(copy)

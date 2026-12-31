@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { COMPANION, SYSTEM } from './plugins.js'
+import { createSecondOutput } from './second-output.js'
 import { createSoundDriver, driverNeeds, usableBuffers } from './sound-driver.js'
 import { openSettings } from './settings.js'
 
@@ -62,6 +63,39 @@ test('a chosen driver gets a rate, a buffer and outputs that it has, and changes
   assert.deepEqual(it.live.asked.outputs, [2, 3])
   await it.driver.choose(0)
   assert.deepEqual([it.live, it.settings.get('soundDriver'), it.shown.chosen, it.shown.runs], [null, undefined, 0, null])
+})
+
+test('another pair of the driver is the second output, and Main never takes it over in silence', async () => {
+  const it = page()
+  const lists = [], said = []
+  const nothing = () => assert.fail('The browser has no part in it')
+  const context = { destination: { maxChannelCount: 2 } }
+  const second = createSecondOutput({
+    audio: { context: () => context, connectSecond: nothing, second: (message) => (it.told = message) }, driver: it.driver, settings: it.settings,
+    media: { enumerateDevices: async () => [{ kind: 'audiooutput', deviceId: 'h', groupId: 'h', label: 'Headphones' }] },
+    onChange: (list) => lists.push(list), missing: (text) => said.push(text), newContext: nothing,
+  })
+  await it.driver.use(it.companion)
+  await it.driver.choose(1)
+  await second.refresh()
+  assert.deepEqual(lists.at(-1), { names: ['Outputs 3 and 4: Phones left, Phones right'], chosen: 0, whole: false })
+  await second.use(1)
+  assert.deepEqual([it.live.asked.outputs, lists.at(-1).chosen, second.available(), it.told.what], [[0, 1, 2, 3], 1, true, 1])
+  // Nothing opens again without a reason, and other settings keep it.
+  await second.refresh()
+  assert.equal(it.starts.length, 2)
+  await it.driver.change(1000)
+  assert.deepEqual([it.live.asked.buffer, it.live.asked.outputs], [64, [0, 1, 2, 3]])
+  // Main goes to that pair. What only the player may hear is then nowhere.
+  await it.driver.change(2001)
+  await second.refresh()
+  assert.deepEqual([it.live.asked.outputs, it.told.what, second.available()], [[2, 3], 1, false])
+  assert.match(said.at(-1), /^Outputs 3 and 4: .* is not available as the second output/)
+  await it.driver.change(2000)
+  await second.refresh()
+  assert.deepEqual([it.live.asked.outputs, said.at(-1)], [[0, 1, 2, 3], ''])
+  await second.use(0)
+  assert.deepEqual([it.live.asked.outputs, it.told.what], [[0, 1], 0])
 })
 
 test('after a reload the driver is taken again, or one line says why the browser plays', async () => {
