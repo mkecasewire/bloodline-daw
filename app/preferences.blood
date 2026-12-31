@@ -205,6 +205,7 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
         note(mut v, tr(lang, "prefs.appearance.unreviewed"), 320.0 + extra)
     }
     note(mut v, tr(lang, "prefs.appearance.note"), 338.0 + extra)
+    write(mut v, "Track colours", TEXT_X, H + 31.0 + extra, 90.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
@@ -230,7 +231,6 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
-    write(mut v, "Track colours", TEXT_X, H + 31.0 + extra, 90.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     placed(mut v, "tracks", TEXT_X + 100.0, H + 26.0 + extra) { mut v => group(mut v, "box") { mut v =>
         for (i, name, wide) in [(0u32, "Usual", 70.0f64), (1, "Easy to tell apart", 130.0)] { v.col_ix(i.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let on = p.apart == (i == 1)
