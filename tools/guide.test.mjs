@@ -87,3 +87,13 @@ test('unsupported Markdown, missing targets and unsafe links stop the build', (t
     assert.throws(build, /README\.md|missing\.png/, block)
   }
 })
+
+test('the site brings the licence of Bloodsynth, also for use without the internet', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  mkdirSync(join(root, 'bloodsynth'))
+  cpSync(new URL('../bloodsynth/LICENSE', import.meta.url), join(root, 'bloodsynth/LICENSE'))
+  build()
+  assert.match(readFileSync(join(root, 'dist/bloodsynth/LICENSE.txt'), 'utf8'), /MIT License[^]*2026 The Emonad Foundation/)
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsynth/LICENSE.txt"'))
+})
