@@ -370,6 +370,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .NotesEdge => .NotesEdge
                 .InstrumentEdge => .InstrumentEdge
                 .Handle { id, across, up } => .Handle { id, across, up }
+                .Room => m.grab_room(t.x, t.y)
                 .Drawbar { id, index } => .Drawbar { id, index }
                 .Key => .Key
                 .Source { from } => .Source { from }

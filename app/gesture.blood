@@ -195,6 +195,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Room => m.grab_room(t.x, t.y)
         .Drawbar { id, index } => .Drawbar { id, index }
         .Key => .Key
         .Source { from } => .Source { from }
@@ -208,6 +209,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     }
     // Ctrl copies a folded clip from anywhere.
     if grab is .Body { clip } && t.cmd && m.in_folded_row(clip) { grab = .Header { clip } }
+    if grab is .Room { id, .. } && m.hold_room(id, t) { return }
     if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } | .BendLevel { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
@@ -278,8 +280,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     }
 }
 
-// Selects the clip that was pressed. Shift takes all up to it and Ctrl only adds it. Its twins on joined tracks come along unless
-// it is taken alone.
+// Selects the clip that was pressed. Shift takes all up to it and Ctrl only adds it. With Alt it goes without its twins.
 priv fn pick_more(mut m: Model, clip: u32, shift: bool, cmd: bool, alone: bool, was_picked: bool) {
     let from = if shift && !was_picked { m.lead_clip() ?? 0 } else { 0 }
     pick_clip(mut m, clip, shift || cmd, was_picked)
@@ -289,6 +290,8 @@ priv fn pick_more(mut m: Model, clip: u32, shift: bool, cmd: bool, alone: bool, 
 }
 
 priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
+    // A click on a copy opens it.
+    m.stay_on(0)
     if !was_picked {
         if !add { m.picked.clear() }
         m.picked.push(clip)
@@ -471,6 +474,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Handle { id, across, up } => m.drag_handle(id, across, up, d, t)
+        .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
@@ -696,6 +700,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
+        if d.repeat && d.grab is .Edge { clip, .. } { m.stay_on(clip) }
         if !t.alt {
             match d.grab {
                 .Head { id } => if m.top_along(id).len() > 1 { m.say("Moved ${m.top_along(id).len()} tracks.") }
@@ -756,6 +761,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
+        .Room { id, .. } => m.click_room(id, t)
         .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }

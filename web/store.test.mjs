@@ -1681,3 +1681,143 @@ test('a backup counts the versions whose data cannot be read', async () => {
   const { complete, songs } = await readBackup(new Blob(parts))
   assert.deepEqual([complete, songs[0].versions.map(({ name }) => name)], [true, ['three']])
 })
+
+const kept = (text) => new TextEncoder().encode(JSON.stringify({ undos: [{ sample: 2 }], text }))
+const stepsOf = (env, id = 1) => env.stored().project.get(id === 1 ? 'steps' : `steps:${id}`)
+
+test('undo steps come back with exactly the song they were saved with, in every song', async () => {
+  const env = browser()
+  let s = await env.open()
+  assert.equal(await s.steps(), undefined)
+  await s.putSample(1, audio(1))
+  await s.putSample(2, audio(2))
+  await s.saveProject(song('a', [{ id: 1 }, { id: 2 }, { id: 3 }]), undefined, kept('a'))
+  // The third was never stored.
+  assert.deepEqual(await s.steps(), { json: kept('a'), there: Uint32Array.of(1, 2) })
+  // One that no clip needs any more, but a step does, is not unused.
+  assert.equal((await s.space()).songs[0].unused, 4)
+  await s.newSong()
+  await s.saveProject(song('b'), undefined, kept('b'))
+  assert.deepEqual((await s.steps()).json, kept('b'))
+  await s.openSong(1)
+  assert.deepEqual((await s.steps()).json, kept('a'))
+  s = await env.open(2)
+  assert.deepEqual((await s.steps()).json, kept('b'))
+  // The song did not change, but what undo does has.
+  await s.saveProject(song('b'), undefined, kept('b, undone'))
+  assert.deepEqual((await s.steps()).json, kept('b, undone'))
+  await s.saveProject(song('b'), undefined, new Uint8Array(0))
+  assert.equal(await s.steps(), undefined)
+  assert.equal(stepsOf(env, 2), undefined)
+
+  // Not in a copy, and gone with the song.
+  await s.copySong(1)
+  assert.ok(stepsOf(env) && !stepsOf(env, 3))
+  assert.equal(await s.deleteSong(1), true)
+  assert.equal(stepsOf(env), undefined)
+  assert.deepEqual(env.messages, [])
+})
+
+test('steps of another state or damaged ones are left out, and the song opens', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('old'), undefined, kept('old'))
+  // They are written after the save has answered.
+  await s.versions()
+  const old = stepsOf(env)
+  await s.saveProject(song('new'))
+  assert.deepEqual(stepsOf(env), old, 'as if the page had closed between the two')
+  assert.equal(await s.steps(), undefined)
+  for (const damage of [(x) => (x.json[5] ^= 1), (x) => (x.json = x.json.slice(1)), (x) => (x.seal = ''), (x) => delete x.json, (x) => (x.json = 'text')]) {
+    await s.saveProject(song('new'), undefined, kept('new'))
+    await s.versions()
+    damage(stepsOf(env))
+    s = await env.open()
+    assert.equal(await s.steps(), undefined, String(damage))
+    assert.deepEqual(await s.project(), song('new'))
+  }
+  // A version from before takes the place of the song, whose steps are not its own.
+  await s.saveProject(song('new'), undefined, kept('new'))
+  const id = await s.keepVersion('mine')
+  await s.saveProject(song('newer'), undefined, kept('newer'))
+  await s.restoreVersion(id)
+  assert.equal(await s.steps(), undefined)
+})
+
+test('steps are left out when other recordings lie behind the same ids of the same song', async () => {
+  const env = browser()
+  let s = await env.open()
+  const bytes = song('same', [{ id: 1 }, { id: 2 }])
+  await s.putSample(1, audio(1))
+  await s.putSample(2, audio(2))
+  await s.saveProject(bytes)
+  const first = await s.keepVersion('first')
+  await s.putSample(2, audio(3))
+  await s.saveProject(bytes, undefined, kept('second'))
+  assert.deepEqual((await s.steps()).json, kept('second'))
+  assert.equal(await s.restoreVersion(first), true)
+  s = await env.open()
+  assert.deepEqual([await s.project(), await s.sample(2)], [bytes, audio(2)])
+  assert.equal(await s.steps(), undefined)
+  // Nor do they keep a recording from being unused.
+  assert.equal((await s.space()).songs[0].unused, 8)
+})
+
+test('steps that an interrupted save left behind do not hide unused recordings', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(2, audio(2))
+  await s.saveProject(song('old', [{ id: 2 }]), undefined, kept('old'))
+  // They are written after the save has answered.
+  await s.steps()
+  assert.equal((await s.space()).songs[0].unused, 0)
+  await s.saveProject(song('new', [{ id: 2 }]))
+  assert.ok(stepsOf(env), 'as if the page had closed before the new steps')
+  assert.equal((await s.space()).songs[0].unused, 4)
+})
+
+test('the song is written before its steps, and closing after any request leaves both, one or neither, never a wrong pair', async () => {
+  let seen = new Set()
+  for (let step = 1; step < 40; step++) {
+    const env = browser()
+    const s = await env.open()
+    await s.putSample(2, audio(2))
+    await s.saveProject(song('first', [{ id: 2 }]), undefined, kept('first'))
+    await s.steps()
+    env.crash = step
+    const saved = await s.saveProject(song('second', [{ id: 2 }]), undefined, kept('second'))
+    await s.versions()
+    const crashed = env.crash <= 0
+    env.crash = Infinity
+    const next = await env.open()
+    const [json, steps] = [await next.project(), await next.steps()]
+    const name = JSON.parse(new TextDecoder().decode(json)).project.name
+    assert.equal(name, saved ? 'second' : 'first', `step ${step}`)
+    if (steps) assert.deepEqual(steps.json, kept(name), `step ${step}`)
+    assert.deepEqual(await next.sample(2), audio(2))
+    seen.add(`${name} ${!!steps}`)
+    if (!crashed) break
+  }
+  assert.deepEqual(seen, new Set(['first true', 'second false', 'second true']))
+})
+
+test('without room, steps go before anything else, and failing to keep them is no error', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.saveProject(song('first'), undefined, kept('first'))
+  await s.keepVersion()
+  assert.ok(stepsOf(env))
+  env.quota = 1
+  assert.equal(await s.saveProject(song('second')), true)
+  assert.equal(stepsOf(env), undefined)
+  assert.equal((await s.versions()).length, 1)
+  assert.deepEqual(env.messages, [])
+  // Only the steps do not fit.
+  env.room = 4
+  env.quota = 1
+  assert.equal(await s.saveProject(song('third'), undefined, kept('third')), true)
+  assert.equal(await s.steps(), undefined)
+  assert.equal(env.quota, 0, 'the disk was full once')
+  assert.equal((await s.versions()).length, 1)
+  assert.deepEqual([await s.project(), env.messages], [song('third'), []])
+})
