@@ -304,7 +304,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 127, and versions 1 to 126 still open. The number must rise with every new stored field, because
+- Saved files have version 128, and versions 1 to 127 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 83 a cell can have `launch` settings for mode, timing and legato. Follow action 8 plays again and 9 through 72 jump to rows 1 through 64.
@@ -445,6 +445,7 @@ without new project fields or a new plan version.
 | 123 | Accordion | Register, beating, bellows, brightness, shake, per beat, hands open, bend down, wheel, key click, air, attack, release, velocity, level |
 | 124 | Bloodsynth | Sound (one of 90, saved by its number), tight, bright, warm, grit, punch, articulation, dynamics, round robin, level |
 | 126 | Six operators | The 145 numbers of a voice in the order and ranges of the published file format (21 for each operator, the sixth first, then pitch, algorithm, feedback, starts, vibrato and transpose), then level; see `catalog/six.blood` |
+| 128 | Four sounds | The point across and up, waves A to D (numbers of the Wavetable's tables; 20 is a sine), cutoff, resonance, filter envelope, chorus and its speed, path, its length, seconds and points, attack, decay, sustain, release, the same for the filter, colours, tunes and levels of A to D, velocity, pressure, level, then the place across and up of each of the eight points |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 | 118 | Acoustic drums | Played with, close, above, room, level, size, tuning, damping, distance, room length, variation, velocity, width, snare wires, snare buzz, hat opening, then tuning, length and level of kick, snare, toms, hat, ride and crashes |
@@ -689,6 +690,17 @@ its own with one strummed clip on Strings, and `web/grip-sound.js` plays it.
 - `app/song_sheet.blood` makes the rows of the sheet with words and chords, moves chords to another key or a capo, and writes and reads
   ChordPro. Effect `340` opens it: `web/song-sheet.js` places the rows on pages and prints them. Key and capo are only arguments of
   `app_song_sheet` and never change the song.
+
+## Credits in `session`
+
+- `Project.credits` (since version 128, absent when empty) holds up to 200 people with what they did and their share of the writing, up to 200
+  samples with their licence, the artist, ISRC, ISWC and the copyright line. Texts lie on one line of at most 300 bytes. `check_credits`
+  refuses a file that breaks this. Shares that do not add up are allowed and only said. `session/credits.blood` changes all at once, as one undo step.
+- Names are private. `export_tracks` and `make_template` leave the credits out. "Save a copy" keeps them, as it may be the only copy, unless
+  `in_copies` is unticked (`app_credits_leave`). A page to listen shows people, artist and copyright only with its own tick. Backups, the copies in a folder and the copy that
+  the page offers after a failure hold the whole song. A new way out of the computer must do the same. Exported sound gets the artist, those who wrote and the ISRC as tags,
+  the ISRC only for the whole song and not for a video.
+- `web/credits.js` (request `383`) has the panel and makes the sheet. Typed names are kept in the browser's local storage and nowhere else.
 
 ## Notes from another track in `session`
 
@@ -1089,7 +1101,7 @@ tracks resets them all.
 `bl_wheels` rejects non-finite and out-of-range input without changing any control. Live attacks share a
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth and the Bass line
+sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth, Four sounds and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds and Accordion take it as more air.
 The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
@@ -1768,6 +1780,9 @@ app_file_saved(h, revision: u64)                 a project file holds the projec
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
 app_listening_info(h, mut out: [u8]) -> u32      request 258, the title, top-level groups, named parts and seconds as JSON
+app_credits(h, mut out: [u8]) -> u32             title, credits, tracks that play and recordings in use as JSON; bytes needed
+app_credits_set(h, json: [u8]) -> bool           replaces the credits, one undo step
+app_credits_leave(h) -> bool                     takes them out of a song for others unless they may stay; true if there were any
 app_song_video(h, mut out: [u8]) -> u32          request 350, name, artist, length, start marker and timed lyrics for a video to post, as JSON
 app_fit_name(h, mut out: [u8]) -> u32            request 308, the name of the variant for a song of another length; 0 bytes if nobody asked
 app_fit_length(h, go: bool) -> bool              the long song is kept, so the open one takes its new length; with false it stays
@@ -3685,6 +3700,9 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
 - `app/wavetable_view.blood` keeps the place of every control in `wave_spots`, so that a source dragged from the strip (`Area.Source`) finds the one
   under the pointer. Names, groups and harmonics of the tables come from `catalog/wave_tables.blood`. A new table in `synth/` needs a line and its
   harmonics there; without them it is listed by its number and has no picture. A test in `engine/` compares picture and sound.
+- `app/vector_view.blood` is the panel of Four sounds, drawn through `newer_sections`. The path of a written note counts from the start of the song or of
+  the note (`Instrument.path_from`), at the tempo with which the plan starts, as motions that begin with each note do. `synth/vector.blood`
+  makes the four waves equally strong and evens out what is in tune among them, so that the mix is as loud everywhere.
 - `app/fm_view.blood` draws the FM synth. For the wave and the overtones it plays `audio.FmVoice`, the voice of the engine, with every
   operator at its full level, and only when a ratio, a level, the feedback or the order changed. Its test compares them with `synth`.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.

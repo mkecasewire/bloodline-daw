@@ -26,6 +26,23 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Credits
+
+Open the project menu and choose **Finish and share › Credits…**. Everything there is optional.
+
+- **Add the tracks** makes a row for each track that plays, so you only fill in who played it. Tick what else each person did.
+  **Share %** is a part of the writing. Bloodline says when the shares do not add up to 100.
+- **Add the recordings in use** lists the samples, with room for their licence.
+- **Copy as text**, **Print…** and **Save as CSV** make a credit sheet. Rows without a name stay off it.
+
+**Close** keeps what you typed, and Undo takes it back. Names you typed are offered again in this browser until you choose
+**Forget the names typed on this computer**.
+
+Files you export carry the artist, those who wrote as composer, and the ISRC. The ISRC belongs to the whole recording, so a loop, a part or a
+video goes without it. [A page to listen…](app) leaves the credits out unless you tick them. **Save a copy** and a song
+shared as a file keep them, as the copy may be your only one: untick **Keep the credits** before you hand it on. Sent tracks and templates
+never hold them. A backup of all songs and the copies in a folder you chose do.
+
 ## Finer sound
 
 Distortion, limiters and synths make overtones that are too high for the song's sample rate. Some of them come back as harsh tones that
@@ -237,7 +254,7 @@ The voice is calculated and sounds like a machine. Listen to the file before the
 
 Make a pack for other people, or for a sampler with pads: one ZIP with a WAV file for each loop.
 
-1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Finish and share › Pack of loops…**.
+1. Right-click a clip and choose **Notes › Pack of loops…**, or open the project menu and choose **Save and send › Pack of loops…**.
 2. Choose **Clips**, **Launcher** or **Named parts**, and click **In** beside what should stay out. If you selected clips first,
    only those are in. A clip that repeats an earlier one on its track is listed once.
 3. Choose how the loops sound and what the files are called. The example shows the first name while you type.

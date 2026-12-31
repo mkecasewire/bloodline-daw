@@ -478,6 +478,7 @@ pub enum Msg {
     /// Shows a text about a fault to copy or save.
     TellFault
     OpenAlbum
+    OpenCredits
     OpenSongMix
     Mic { action: MicAction }
     EarRoom { msg: EarRoomMsg }

@@ -695,6 +695,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .TellFault => m.ask(TELL_FAULT, 0.0)
         .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
+        .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .Picture { action } => m.on_picture(action)
