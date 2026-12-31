@@ -47,7 +47,7 @@ pub struct WaitSound {
     /// Something is loud enough now, and since when on the UI clock.
     heard: bool = false
     since: u64 = 0
-    /// Where the first piece lies, the tracks and the clips of each piece on them.
+    /// Where the first piece lies, the tracks and the samples of each piece on them.
     from: f64 = 0.0
     tracks: Vec<u32> = []
     pieces: Vec<Vec<u32>> = []
@@ -104,7 +104,8 @@ priv fn Model.wait_for_sound(mut m: Model) {
     m.ask(RECORD_PIECES, session.beats_to_seconds(m.marker, m.bpm()))
 }
 
-/// Places a piece, a sample for each armed track, and makes room for the next one from the bar line after it on.
+/// Places a piece, a sample for each armed track, and makes room for the next one: from the bar line after it on, or in the same place if
+/// they are to be takes. Pieces beside each other would then cut clips where no take stays.
 fn Model.place_piece(mut m: Model, samples: [u32]) -> bool {
     if !m.wait.on || !m.taking() || samples.len() != m.wait.tracks.len() { return false }
     m.cancel_drag()
@@ -117,16 +118,19 @@ fn Model.place_piece(mut m: Model, samples: [u32]) -> bool {
     made.len() == samples.len()
 }
 
-// Notes the clips of a piece and selects them. Returns the first bar line after them.
+// Notes a piece by its clips and selects them. Returns where the next one begins.
 priv fn Model.keep_piece(mut m: Model, made: [u32]) -> f64 {
     let end = m.rec.from
     for id in made { if m.song.clip(id) is .Some(c) { end = std.f64.max(end, c.end(m.bpm())) } }
-    if made.len() == m.wait.tracks.len() { m.wait.pieces.push(made.to_vec()) }
+    let samples: Vec<u32> = []
+    for id in made { if m.song.clip(id) is .Some(c) { samples.push(c.sample) } }
+    if samples.len() == m.wait.tracks.len() { m.wait.pieces.push(move samples) }
     if !made.is_empty() {
         m.picked = made.to_vec()
         m.range = .None
         m.on_track = false
     }
+    if m.wait.takes { return m.wait.from }
     let bars = m.bars()
     bars.beat_of(std.f64.ceil(bars.bars(end) - 0.000001))
 }
@@ -143,17 +147,16 @@ fn Model.end_wait(mut m: Model, kept: bool) {
     else if m.wait.pieces.len() > 1 { m.notice = "${m.wait.pieces.len()} pieces were recorded, one after the other." }
 }
 
-// The pieces that are still as they were placed.
+// The pieces whose sound is still in the project.
 fn Model.whole_pieces(m: Model) -> Vec<Vec<u32>> {
-    [p.clone() for p in m.wait.pieces if p.len() == m.wait.tracks.len() && p.view_of().all({ id => m.song.clip(id) is .Some(c) && m.wait.tracks.contains(c.track) && c.offset == 0.0 })]
+    [p.clone() for p in m.wait.pieces if p.view_of().all({ id => m.song.sample(id) is .Some(s) && s.complete() })]
 }
 
 fn Model.stack_pieces(mut m: Model, samples: [u32], pass: f64) -> bool {
     let whole = m.whole_pieces()
     if m.taking() || whole.len() < 2 || !pass.is_finite() { return false }
     m.cancel_drag()
-    let clips: Vec<u32> = []
-    for p in whole { clips.append_copy(p) }
+    let clips = [c.id for c in m.song.project().clips if m.wait.tracks.contains(c.track) && whole.view_of().any({ p => p.contains(c.sample) })]
     let made = m.song.stack_takes(clips, m.wait.tracks, samples, m.wait.from, pass, whole.len().to_u32())
     if made.is_empty() { return false }
     m.wait.pieces = []
@@ -211,7 +214,7 @@ pub fn app_wait_pieces(handle: u64, mut out: [u32]) -> u32 {
     let whole = s.model.whole_pieces()
     if whole.len() < 2 { return 0 }
     let words: Vec<u32> = [s.model.wait.tracks.len().to_u32()]
-    for p in whole { for id in p { words.push(if s.model.song.clip(id) is .Some(c) { c.sample } else { 0 }) } }
+    for p in whole { words.append_copy(p) }
     if out.len() >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
     words.len().to_u32()
 }
@@ -298,7 +301,7 @@ priv fn wait_word(mut v: ui.View<Msg>, m: Model, w: f64) {
         block(mut v, 0.0, 0.0, w, WAIT_WORD_H, rgb(bg))
         write(mut v, word, 0.0, 4.0 + (100.0 - size) / 2.0, w, size * 1.15, ink, ui.Font.aligned(size.to_f32(), ui.FACE_BOLD, .Center))
         let count = x.pieces.len()
-        let done = if count == 1 { "1 piece recorded" } else { "$count pieces recorded" }
+        let done = if count == 0 { "Nothing recorded yet" } else if count == 1 { "1 piece recorded" } else { "$count pieces recorded" }
         let more = if x.heard { "${(m.clock.now - std.num.min(m.clock.now, x.since)) / 1000000000} seconds" } else if !x.on { "Play or sing, and set the mark between the quiet and your sound" } else { done }
         write(mut v, more, 0.0, 112.0, w, 18.0, ink, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center))
     }

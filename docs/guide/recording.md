@@ -96,7 +96,7 @@ as you like, then press **Space** or **Stop**.
 
 - **Clips one after the other** puts each piece on the armed tracks at the next bar line, from the start marker on. As with every
   recording, they take the place of what is there.
-- **Takes of one place** makes [takes](#record-several-takes) of all pieces when you stop. The last one plays.
+- **Takes of one place** makes takes of all pieces when you stop. The last one plays.
 - You can move the mark while it waits. If it never ends, the room is louder than the mark: drag it to the right.
 - Every piece is stored as soon as it ends. After a crash, the one you were recording comes back too.
 - Closing the window does not end the waiting. The line at the bottom says what happens.

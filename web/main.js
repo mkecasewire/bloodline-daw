@@ -3490,7 +3490,7 @@ async function placePiece({ rate, channels, error }, last) {
   }
 }
 
-/** Makes takes of one place out of the pieces that were recorded one after the other. If that fails, they stay as they are. */
+/** Makes takes of one place out of the pieces that were recorded one after the other. If that fails, their sound stays in the project. */
 async function stackPieces() {
   const [tracks, ...ids] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_wait_pieces(ui.handle, ptr, length))
   if (!tracks) return
@@ -3510,7 +3510,7 @@ async function stackPieces() {
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
-    return show(`The pieces stay clips one after the other, because they could not become takes: ${error.message}.`)
+    return show(`The pieces could not become takes: ${error.message}. You find each under Project audio.`)
   }
   await keepRecordings(made, false)
 }

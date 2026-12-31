@@ -957,7 +957,7 @@ const CALLS = {
     app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
     app_wait_heard: ['h', 'channel'],
     app_wait_piece: ['h', 'ids'],
-    app_wait_pieces: ['h', 'out32'],
+    app_wait_pieces: ['h', 'ids'],
     app_wait_stack: ['h', 'ids', 'time'],
     app_last_played: ['h', 'channel'],
     app_song_place: ['h', 'time', 'out64'],

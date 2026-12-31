@@ -58,6 +58,9 @@ test "pieces become takes of one place in one undo step" {
 
     let (r, a, b) = waiting(true)
     let one = pair(mut r, 1.0)
+    // What comes later in the song stays whole.
+    let old = sample(mut r.m, "old", 1.0)
+    let later = r.m.song.add_clip(a, old, 12.0) ?? 0
     let two = pair(mut r, 2.0)
     assert r.m.place_piece(one) && r.m.place_piece(two)
     r.m.finish_take()
@@ -66,10 +69,11 @@ test "pieces become takes of one place in one undo step" {
     assert asked(mut r) == "2:0 452:0" && r.m.whole_pieces().len() == 2
     let all = pair(mut r, 4.0)
     // A recording that is too short changes nothing.
-    assert !r.m.stack_pieces(one, 2.0) && piece_starts(r, a) == "4 8"
-    assert r.m.stack_pieces(all, 2.0) && piece_starts(r, a) == "4" && piece_starts(r, b) == "4"
+    assert !r.m.stack_pieces(one, 2.0) && piece_starts(r, a) == "4 12"
+    assert r.m.stack_pieces(all, 2.0) && piece_starts(r, a) == "4 12" && piece_starts(r, b) == "4"
     assert r.m.song.clip(r.m.picked[1]) is .Some(c) && c.takes is .Some(x) && (x.count, x.take, c.dur) == (2, 1, 2.0)
-    assert r.m.song.undo() && piece_starts(r, a) == "4 8"
+    assert r.m.song.clip(later) is .Some(c) && c.dur == 1.0
+    assert r.m.song.undo() && piece_starts(r, a) == "4 12"
 }
 
 test "the mark moves on the meter, also while it waits, and stays in its range" {

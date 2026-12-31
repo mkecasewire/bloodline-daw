@@ -1260,9 +1260,10 @@ must reach (linear, also while it waits), `451` says that the next `9` waits for
 beginning, so a click is none; the take starts half a second before the first of them, but never before the last one ended.
 `web/wait-sound.js` begins the next take as soon as one ends, before that is stored, and the ring covers the time between.
 
-The app stays in one take all the while. `app_wait_piece` places a piece as `end_takes` does and begins again at the next bar line;
+The app stays in one take all the while. `app_wait_piece` places a piece as `end_takes` does and begins again at the next bar line, or in
+the same place if the pieces are to be takes;
 `app_take` places the last one, or none, and ends it. If the pieces are to be takes, `452` follows: the page puts the samples of
-`app_wait_pieces` one after the other, all as long as the longest, and `app_wait_stack` puts that in the place of the clips.
+`app_wait_pieces` one after the other, all as long as the longest, and `app_wait_stack` puts that in the place of their clips.
 
 For a crash all pieces are kept under one entry of `rescue` with `waits`. `rescue.end(frame)` lets go of those that the song was saved
 with, so what is left begins with the first one that was not.

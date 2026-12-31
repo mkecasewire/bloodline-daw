@@ -165,8 +165,8 @@ class Recorder extends AudioWorkletProcessor {
     if (take.begun) {
       this.record(input, song, frames)
       if (!this.take || !listener?.isOver(next)) return
-      this.finish(true)
-      return listener.wait(next)
+      listener.wait(next)
+      return this.finish(true)
     }
     if (!listener && take.to <= next) this.finish()
     if (!listener || listener.start < 0) return
@@ -198,9 +198,10 @@ class Recorder extends AudioWorkletProcessor {
   /** `quiet` says that the take ended by itself. */
   finish(quiet = false) {
     if (this.take.parts) this.send()
-    this.port.postMessage({ type: 'done', id: this.take.id, quiet })
+    const { id } = this.take
     this.take = null
     this.spare.length = 0
+    this.port.postMessage({ type: 'done', id, quiet })
   }
 
   measure(channels, peaks) {
