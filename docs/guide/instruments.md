@@ -302,8 +302,21 @@ tracks; its notes are then sent that much earlier. If a note hangs, press **End 
 To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
 input and turn on [Hear yourself](recording.md).
 
-An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
-play once, then mute the hardware track. The export window names the tracks that would be silent.
+To include the synth in an export, connect its return to your interface and open the input in the
+[recording panel](recording.md). Measure the delay there for best timing. Leave that input open.
+Keep any audio clips on a separate track.
+
+1. Stop playback and choose **Record the synth** in its panel or **Freeze** in the track menu.
+   For several synths sharing a return, choose **Record synths…** in **Export audio**.
+2. Choose one input or a stereo pair. Bloodline remembers this choice. Check the tracks and estimated time,
+   then choose **Record**. Only one synth plays at a time, from its first clip with an extra second for releases.
+   **Stop** or **Escape** discards the whole batch.
+3. The tracks now play their recordings, with level, pan and sends still live. Choose **Export** to write the mix.
+   A track named as silent in the export window still needs recording.
+
+A tempo change makes the old recording inactive. Freeze again to replace it. Use **Unfreeze** before editing
+notes or device settings, then record again. The recording is the raw input, so put effects for it on a group.
+To keep a longer release or combine other audio on the same track, record the return by hand on an audio track.
 
 The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,

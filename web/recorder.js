@@ -691,6 +691,7 @@ export function createRecorder({ context, onLevel, onProblem, onSolved = () => {
 
     /** Whether an input is open. */
     opened: () => !!input?.track,
+    inputChannels: () => input?.channels ?? 0,
 
     /** How many channels of the song can be recorded, which `use` counts from `SONG`. They need no input. */
     async song(channels) {
@@ -837,5 +838,59 @@ export function startTake(recorder, rate, count, delay, { loop = null, keep = nu
       const { pass, takes, take, offset } = found
       return { rate, channels, startTime, pass, takes, take, offset: offset - startTime }
     },
+  }
+}
+
+// Allow the largest MIDI advance (500 ms) and the scheduler's lead time, then leave a second for releases.
+const COUNT = 0.65
+const TAIL = 1
+
+/** Clock time to record one synth, excluding setup and storing the result. */
+export const returnSeconds = ({ start, end }, delay) => COUNT + end - start + TAIL + delay
+
+/** Capture a real-time hardware part. Only the active stretch goes to the device. Frozen audio begins at song zero. */
+export async function recordSynth(row, { recorder, midiOut, context, delay, channels, signal, progress,
+  wait = () => new Promise(resolve => setTimeout(resolve, 20)) }) {
+  const rate = context.sampleRate
+  const first = Math.round(row.start * rate)
+  const frames = Math.round((row.end + TAIL) * rate)
+  const frame = Math.round((context.currentTime + COUNT) * rate)
+  const until = (frame + frames - first) / rate + delay
+  signal.throwIfAborted()
+  const take = startTake(recorder, rate, async () => ({ frame, latency: 0 }), () => delay, { use: channels })
+  let player, stopped = false
+  try {
+    await take.started
+    player = midiOut.record(row.hardware, row.start, frame / rate)
+    while (context.currentTime < until) {
+      signal.throwIfAborted()
+      if (context.state !== 'running' || !recorder.recording()) throw Error('The audio input or clock stopped')
+      player.step()
+      progress?.(until - context.currentTime)
+      await wait()
+    }
+    signal.throwIfAborted()
+    player.stop()
+    player = null
+    stopped = true
+    const made = await take.stop()
+    signal.throwIfAborted()
+    const skip = Math.round(made.offset * rate)
+    if (skip < 0 || !made.channels.length || made.channels[0].length < skip + frames - first) {
+      throw Error('The recording ended too soon')
+    }
+    let heard = false
+    const sides = made.channels.map(data => {
+      const result = new Float32Array(frames)
+      const part = data.subarray(skip, skip + frames - first)
+      if (!heard) heard = part.some(value => Math.abs(value) > 1e-5)
+      result.set(part, first)
+      return result
+    })
+    if (!heard) throw Error('Nothing was heard. Check the input and output of the synth')
+    return { rate, channels: sides }
+  } finally {
+    player?.stop()
+    if (!stopped) await take.stop().catch(() => {})
   }
 }
