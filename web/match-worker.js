@@ -3,6 +3,7 @@
 import { Engine } from './engine.js'
 import { alloc, CHUNK, instantiate, lend, pull } from './wasm.js'
 import { renderMix } from './wav.js'
+import { fetchPart } from './late.js'
 
 const HANDING_OVER = 0.1
 
@@ -14,7 +15,7 @@ const PRESET_GOALS = [
 ]
 
 async function load(name) {
-  const response = await fetch(new URL(`./${name}.wasm`, import.meta.url))
+  const response = await fetchPart(new URL(`./${name}.wasm`, import.meta.url))
   if (!response.ok) throw Error(`${name}.wasm could not be loaded (${response.status})`)
   return WebAssembly.compile(await response.arrayBuffer())
 }

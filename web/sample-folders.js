@@ -3,6 +3,7 @@
 import { AUDIO_NAME, SYSTEM, readSound } from './gather.js'
 import { whyNotStored, written } from './song-space.js'
 import { factsFromName } from './tags.js'
+import { workerFault } from './late.js'
 
 // As `SampleRoot` in app/sample_folders.blood has them.
 const STATE = { ready: 0, reading: 1, ask: 2, choose: 3, gone: 4, connect: 5 }
@@ -112,7 +113,7 @@ function stretchInWorker({ rate, channels }, ratio, semitones) {
       if (data.error) reject(Error(data.error))
       else if (data.channels) resolve({ rate, channels: data.channels })
     }
-    worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
+    worker.onerror = (event) => reject(Error(workerFault(event)))
     worker.postMessage({ settings: { ratio, semitones }, rate, channels, offset: 0, dur: channels[0].length / rate })
   }).finally(() => worker.terminate())
 }

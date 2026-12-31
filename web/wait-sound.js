@@ -1,6 +1,8 @@
 // Recording that waits for sound: each piece that is loud enough becomes a recording of its own, and the next one is listened
 // for before the last is stored. `web/recorder-worklet.js` finds where they begin and end; the app is app/wait_sound.blood.
 
+import { CHUNK } from './wasm.js'
+
 /**
  * `recorder()` is that of the page. `heard(on)` tells the app that a piece begins or ends. `keep` stores what there is in case
  * the page is lost, as `rescue` of the store. `place(recording, last)` hands `{ rate, channels }` over to the app and stores it
@@ -79,15 +81,37 @@ export function createSoundWait({ recorder, heard, keep, place }) {
 
 /**
  * Puts pieces one after the other into one recording, each filled up with silence to the length of the longest, so that they
- * are takes of the same place. Each is a list of channels. Returns `{ channels, frames }`, the frames being those of one take.
+ * are takes of the same place. `pieces` are `{ id, rate, channels, frames }`. `readChunk(index, sample)` makes one part of
+ * `chunkFrames` frames on each side; `sample(id)` reads a piece. It holds only the piece that it read last, because all those
+ * of an evening may not fit into memory. `pass` is how many frames one take has.
  */
 export function stackTakes(pieces) {
-  const frames = Math.max(...pieces.map(([first]) => first.length))
-  const count = Math.max(...pieces.map((piece) => piece.length))
-  const channels = Array.from({ length: count }, (_, i) => {
-    const whole = new Float32Array(frames * pieces.length)
-    pieces.forEach((piece, k) => whole.set(piece[i] ?? piece[0], k * frames))
-    return whole
-  })
-  return { channels, frames }
+  const pass = Math.max(...pieces.map(({ frames }) => frames))
+  const sides = Math.max(...pieces.map(({ channels }) => channels))
+  const frames = pass * pieces.length
+  let last = { id: 0 }
+  return {
+    rate: pieces[0].rate,
+    sides,
+    frames,
+    pass,
+    chunkFrames: CHUNK,
+    async readChunk(index, sample) {
+      const from = index * CHUNK
+      const to = Math.min(from + CHUNK, frames)
+      const out = Array.from({ length: sides }, () => new Float32Array(CHUNK))
+      for (let k = Math.floor(from / pass); k * pass < to; k++) {
+        const { id } = pieces[k]
+        if (last.id !== id) {
+          last = { id: 0 }
+          const { channels } = (await sample(id)) ?? {}
+          if (!channels) throw Error('a piece is missing from storage')
+          last = { id, channels }
+        }
+        const start = k * pass
+        out.forEach((data, i) => data.set((last.channels[i] ?? last.channels[0]).subarray(Math.max(0, from - start), to - start), Math.max(0, start - from)))
+      }
+      return out
+    },
+  }
 }
