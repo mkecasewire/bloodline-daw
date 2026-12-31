@@ -1121,7 +1121,7 @@ test "a vocoder plays each sound as the package does with a voice, and lets the 
         let left = carrier.clone()
         let right = carrier.clone()
         a.process(mut l, mut r, voice, voice)
-        d.process_keyed(mut left, mut right, voice, voice)
+        d.process_keyed(mut left, mut right, voice, voice, true)
         assert left == l && right == r && l != carrier && peak(l) > 0.01
     }
 }

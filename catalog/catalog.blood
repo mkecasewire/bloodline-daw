@@ -418,6 +418,9 @@ pub fn looks_ahead(kind: u32) -> bool { delay_frames(kind, [], 48000.0) > 0 }
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER || kind == BUS_GLUE || kind == MAKE_ROOM || kind == LEVELLER || kind == PHASEFIT }
 
+/// Whether the notes of a track, or the chords of the song, can play this effect. None of these takes a key too.
+pub fn takes_notes(kind: u32) -> bool { kind == RESONATORS || kind == FILTER || kind == PITCHER }
+
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {
     for code in INSTRUMENTS { if code == kind { return true } }

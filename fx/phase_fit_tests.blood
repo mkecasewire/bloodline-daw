@@ -58,7 +58,7 @@ test "without a turn, a delay or a flip the sound passes unchanged, with or with
     let d = device(PHASEFIT, RATE, [])
     let (l, r) = (input.clone(), input.clone())
     let key = noise(4096, 0.9, 4)
-    d.process_keyed(mut l[..4096], mut r[..4096], key, key)
+    d.process_keyed(mut l[..4096], mut r[..4096], key, key, true)
     assert l[..4096] == input[..4096] && r[..4096] == input[..4096]
     assert fitted(48_000.0, [(catalog.FIT_FLIP, 1.0)], input) == [-x for x in input]
 }
