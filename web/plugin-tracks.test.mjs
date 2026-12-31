@@ -210,6 +210,23 @@ test('a track is heard as soon as its own plugin is done, even if another takes 
   assert.equal(log.sounds.has(5), true)
 })
 
+test('plugins count as loading until their track has its sound, and not if they are missing, refused or without a companion', async () => {
+  const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }, { device: 7, track: 3, plugin: 'C' }]
+  const { tracks, log } = rig({ rows, openMs: 60 })
+  const companion = fakeCompanion()
+  const { open } = companion
+  companion.open = async (id) => (id === 'A' ? new Promise(() => {}) : open(id))
+  tracks.sync()
+  assert.deepEqual([tracks.used(), tracks.loading()], [true, []])
+  tracks.use(companion, list)
+  assert.deepEqual(tracks.loading().map(({ key }) => key).slice(0, 2), ['plugin 5', 'plugin 6'])
+  while (!log.sounds.has(6)) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(tracks.loading().map(({ key, name }) => [key, name]), [['plugin 5', 'Gain']])
+  await tracks.settled()
+  assert.equal(log.status.get(5), STATUS.refused)
+  assert.deepEqual(tracks.loading(), [])
+})
+
 test('a plugin that never opens holds up neither the others nor the next song', async () => {
   const rows = [{ device: 5 }, { device: 6, track: 2, plugin: 'B', words: input(7, 2) }]
   const { tracks, log, heard } = rig({ rows, openMs: 20 })
@@ -923,9 +940,11 @@ test('while a window is open, playing sound runs past its plugin in step, and th
   assert.equal(seen.length, 0)
 })
 
-test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async () => {
-  const began = Date.now()
+test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async (t) => {
+  let began = 0
   const playhead = { playing: false, get position() { return this.playing ? 0.3 + (Date.now() - began) / 1000 : 0.3 } }
+  // A song that plays on would keep a failed test from ending.
+  t.after(() => { playhead.playing = false })
   const rows = [{ device: 5 }, { device: 9, plugin: 'B', track: 0 }]
   const { tracks, log, heard } = rig({ rows, playhead })
   const companion = fakeCompanion(64)
@@ -944,6 +963,8 @@ test('with an open window a turned knob is processed at the playhead alone until
   }
   tracks.show(5)
   await wait(20)
+  // The sound lasts two seconds, so what came before must not count.
+  began = Date.now()
   playhead.playing = true
   await play(100)
   seen.length = 0
