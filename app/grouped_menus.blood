@@ -40,7 +40,7 @@ pub struct Entry {
 priv enum Line { Entry { at: u64 }, Group { name: str } }
 
 /// The most lines a menu or a group may have.
-pub const MOST_LINES: u64 = 12
+pub const MOST_LINES: u64 = 13
 
 // The order is the order in the menus: what is used most, then Edit, Sound, Time, Notes, Export.
 priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
@@ -136,6 +136,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "New beat from this loop…", "New beat from this loop…")
     (.Clip, "Sound", "Play as instrument", "Play as instrument")
     (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")
+    (.Clip, "Sound", "Find similar…", "Find sounds like the clip…")
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
