@@ -20,7 +20,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
-| `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, and winds and brass |
+| `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, winds and brass, and a chip |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
@@ -317,6 +317,7 @@ without new project fields or a new plan version.
 | 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
 | 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
 | 43 | Vowels | Vowel, voice, movement, from, to, time, sharpness, head size, drive, mix, path, loud at, attack, release, output |
+| 46 | Width | Amounts by pitch, time, tone and phase, middle below, widen above, turn, narrow if too wide, mix, pitch difference, time difference, widen up to |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -325,6 +326,7 @@ without new project fields or a new plan version.
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
+| 117 | Chip | Wave, pulse width, list, smooth edges, attack, decay, sustain, release, level, hold, 60 Hz clock, short noise, one voice, glide, velocity, vibrato, its speed and delay, steps of the own list and where it goes back to, then 16 pitches, 16 levels and 16 pulse widths of the own list, and the 32 places of the drawn wave |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -337,6 +339,10 @@ The old response continues until the new one is ready. Switching takes 20 ms. If
 arrives during the fade, the most recent one waits for the exact frame when that fade ends.
 Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
 
+Width (46) only ever changes half the difference of left and right, so their sum is the one that came in at every setting. What it reports
+as turned down in `bl_watched` is how much quieter the sound is in mono, in dB; `catalog.turns_down` does not name it, so the mixer
+shows no such needle.
+
 Freeze and blur (37) works on windows of 1,024 to 8,192 frames, with the transform of `convolve/`. It is always 10,240 frames
 late, whatever the window, because only a whole plan lines the tracks up. The work for a window is spread over the time until
 the next one, in steps of 32 frames. A held moment fades after a stop, as a vowel of the vocoder does, and the next start
@@ -346,6 +352,11 @@ catches a new one as soon as there is sound.
 the length of the tube, and each voice then compares its phase with the wanted pitch and trims what is left, by 2% at most. With one
 voice, a key that is struck while another is held slides the tube and keeps the breath. Pressure adds breath, and so does the modulation
 wheel when its setting says so.
+
+`synth/chip.blood` makes every wave as a staircase and spreads each change of height over the frames around it: over one frame, or with smooth
+edges over sixteen, which is 8 frames late. A list moves pitch, level and pulse width 50 or 60 times a second, counted from the start
+of the note on the clock of eight frames. A list that stays on a silent step ends its note. The own list lies in the settings, and its
+steps and the drawn wave are whole numbers. Noise starts the same with each note.
 
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
@@ -358,10 +369,10 @@ exported and frozen. The steps of the vowel begin with each note and count in th
 one voice for `shed`. The setting for the wheel takes as much from its vibrato as it moves the vowel.
 The unit `vowel` shows 0 to 4 as A, E, I, O and U.
 
-The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
+The catalogue supplies defaults, ranges and the factory presets of each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
-and supplies ten factory presets across plucked strings, struck bars and electric piano. Granular (109)
-takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
+and supplies factory presets across plucked strings, struck bars and electric piano. Granular (109)
+takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies
 factory presets. The Bass line (112) has one voice: a note that begins while another is held slides there and keeps the envelope,
 and a velocity over its setting is an accent. `app/bass_line.blood` shows the selected note clip as up to 16 steps. They are read from
 its notes each time and written back as notes, so nothing more is saved; a clip that steps cannot say in full is refused and stays.
@@ -977,10 +988,10 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 68 numbers about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
-and 31 after it. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
+and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
 
@@ -1326,13 +1337,15 @@ main track, and the settings of one effect in it. Which track and effect it show
 ranges come from `catalog`, so a new kind of effect appears without new code; a few have a drawing of their
 own, which repeats the formula of `fx/equaliser.blood`.
 
-`app/effect_meters.blood` draws what the open effect does and matches its level. The difference in loudness counts only once three
+`app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
+the settings must leave it `moving_meter_w()`. `app/effect_meters.blood` draws what the open effect does and matches its level. The difference in loudness counts only once three
 seconds were heard with the settings as they are, so that an old sound never sets a new level.
 
 The instrument tab (`app/instrument.blood`) targets the same track before its effects. It shares the setting
 controls and edit gestures in `app/devices.blood`. Only the tab, settings page, pad and layer selection belong
 to the view. The session owns the instrument, its sample slots and parameter values. Matching those values
-to a preset restores its displayed name after load or undo. A preset, a file assignment with its pad source,
+to a preset restores its displayed name after load or undo. The settings that effects start from are in
+`catalog/effect_presets.blood`; `app/effect_sounds.blood` fits echoes named after a note length to the tempo at beat 0. A preset, a file assignment with its pad source,
 or a change to the sampler window and its dependent points is one session edit.
 
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
@@ -1710,6 +1723,9 @@ first, then built-in ones, else "Modified".
   scratch song, and the page renders it with `web/render-worker.js` and plays it in the preview player.
 - Before it stores a new recording, the page compares it with those that have the same name, rate and length. If one has the
   same audio, `app_sounds_same` puts it in place of the new one, and so do changes that are still waiting to be stored.
+- The ready chains are in `catalog/chains.blood`, as settings of our effects, and `app/ready_chains.blood` lists them below the own
+  ones. They have no id and are never stored; a song keeps only their effects. They replace or follow the effects on a sound, and
+  leave those on notes alone. `engine/chains_tests.blood` holds each to 3 dB more loudness and Main to −1 dBFS.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
 
@@ -1795,9 +1811,16 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 ## Templates
 
-`app/templates.blood` holds the four templates. Each is a function that fills an empty song through `session`, in one undo step
-after a reset, so the host treats it as a new project (effect 7) and needs no part of its own. They hold no audio. Levels are
-set so that the mix stays below full scale, which `tools/templates.test.mjs` checks with the built engine.
+`app/templates.blood` holds the list and the first four templates, and `app/more_templates.blood` those by style. Each is a function
+that fills an empty song through `session`, in one undo step after a reset, so the host treats it as a new project (effect 7,
+whose argument is the place in `TEMPLATES`, counted from 1) and needs no part of its own. They hold no audio. Levels are set so
+that the mix stays below full scale and all are about as loud, which `tools/templates.test.mjs` checks with the built engine.
+`tools/template_speed.mjs` measures how long each takes to play on a slowed down page, and its share of the audio thread.
+
+Effect `238` plays a template while the list is open: arg is its place, or 0 to stop. `web/template-sound.js` fills a hidden app
+with the template and hands its plan to `web/template-worker.js`, which renders the loop of the song (18 seconds at most) in short
+pieces. The first is heard as soon as it is there. `app_template_heard` says that it has ended. The song and its engine are
+not touched.
 
 ### First steps
 
@@ -2588,6 +2611,8 @@ same stale material triggers just one whole plan. A rejected whole plan is repor
 times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+`web/uploads.js` chooses the next chunk: always from the sample that the playhead reaches first, so Play starts with what is there. Each sample is
+written from its start on, and about 128 MB of decoded samples wait on the page.
 With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
 Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
@@ -2598,7 +2623,7 @@ is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-sto
 full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
 bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
 on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
-workers, while `web/audio.js` prefetches upcoming samples ahead of `upload()`. Older FLAC entries without `frameSizes` fall
+workers, while `web/uploads.js` reads upcoming samples ahead. Older FLAC entries without `frameSizes` fall
 back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
 converted when idle.
 
