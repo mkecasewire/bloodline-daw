@@ -14,6 +14,8 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
   chords of the song. [Write a second voice…](app) Read more in [Notes](notes.md).
 - **See where the fingers go.** The present and the next chord show as grips for guitar or ukulele, or on piano keys, also with a capo.
   [Chords to play: guitar, ukulele and piano](app) Read more in [Chords of the song](chords.md).
+- **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument and effects
+  below the tracks. Tracks saved as a set can join the open song too. Read more in [From Ableton Live](ableton.md).
 - **Make a wavetable from your own recording.** Drop a sung note or a WAV file of waves on an oscillator of the Wavetable, choose the part
   you like and play it. Read more in [Instruments](instruments.md).
 - **Hold a chord with no hands.** The new effect **Hold** keeps notes after you let go, until the next chord or until you press their

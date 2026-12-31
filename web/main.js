@@ -1875,7 +1875,7 @@ function perform(effect, argument) {
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
     case EFFECT.buildLiveSet:
-      return enqueue(trackCard.around(buildLiveSet))
+      return enqueue(trackCard.around(() => buildLiveSet(!!argument)))
     case EFFECT.measure:
       return audio.measure(argument)
     case EFFECT.showLoad:
@@ -3894,7 +3894,7 @@ async function openPresets(presets, point, signal) {
   if (skipped.length) show(`Skipped ${skipped.length} presets. Drop them separately to check their recordings and devices. ${skipped.slice(0, 3).join(', ')}`)
 }
 
-/** `beside` looks where the list of sets found the set. A drop point means a preset. */
+/** `beside` looks where the list of sets found the set. A drop point means a preset or a clip. */
 async function openLiveSet(file, beside, point) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
@@ -3904,9 +3904,10 @@ async function openLiveSet(file, beside, point) {
     // Only reconnect to a companion the user has paired. An offline import keeps disabled slots.
     if (plugins.known()) await plugins.find().catch(() => useCompanion(null))
     if (handle !== ui.handle) return
-    const name = new TextEncoder().encode(file.name.replace(/\.(?:als|ad[gv])$/i, ''))
+    const name = new TextEncoder().encode(file.name.replace(/\.(?:al[cs]|ad[gv])$/i, ''))
     status('')
-    opened = !!lend(exports, [name, xml], (...slices) => point ? exports.app_live_preset(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
+    const place = /\.alc$/i.test(file.name) ? exports.app_live_clip : exports.app_live_preset
+    opened = !!lend(exports, [name, xml], (...slices) => point ? place(handle, ...slices, ...point) : exports.app_live_open(handle, ...slices))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     status('')
@@ -4006,8 +4007,8 @@ function tellFound() {
   ui.wake()
 }
 
-/** Decodes and converts the audio that was found, then opens the set as a new song. */
-async function buildLiveSet() {
+/** Decodes and converts the audio that was found, then opens the set as a new song, or puts it into the open one if it `adds`. */
+async function buildLiveSet(adds) {
   const { exports, handle } = ui
   const set = liveSet
   // No plugin is opened while the user is still deciding whether to import the set.
@@ -4024,8 +4025,8 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
-  if (set.preset) {
-    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, 'The preset did not fit on this track.', {
+  if (set.preset || adds) {
+    return buildSet({ ...set, name: set.file.name }, exports.app_live_build, adds ? `${set.file.name} was not added: there is no room for it in this song.` : 'The preset did not fit on this track.', {
       cancelled: () => liveSet !== set, preset: true,
     })
   }
@@ -4711,7 +4712,7 @@ picturePicker.addEventListener('change', async () => {
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
-  if (file) enqueue(trackCard.around(() => openLiveSet(file)))
+  if (file) enqueue(trackCard.around(() => openLiveSet(file, undefined, /\.alc$/i.test(file.name) ? [-1, -1] : undefined)))
 })
 
 projectPicker.addEventListener('change', () => {
