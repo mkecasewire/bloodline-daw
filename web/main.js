@@ -4973,7 +4973,8 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs(binary.build ?? true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  const build = document.querySelector('meta[name="build"]')?.content ?? binary.build ?? true
+  const rows = (await store.songs(build)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
   function list(rows) {
     const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
     return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
