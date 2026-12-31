@@ -156,6 +156,7 @@ fn Model.check_groove(mut m: Model) { if m.groove.open && !m.trying_groove() { m
 /// Handles a message of the panel.
 pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
     if msg is .Open | .OpenCell {
+        if m.trying_groove() { m.close_groove() }
         let ids = if msg is .Open { m.groove_ids() } else { m.cell_ids() }
         m.open_groove(ids)
         return
