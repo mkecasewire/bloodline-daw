@@ -12,6 +12,7 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
         v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m, rows) }
         v.end_memo(move memo)
     }
+    draw_lifted(mut v, m, rows)
     draw_level_keys(mut v, m, rows)
     draw_ground(mut v, m)
     draw_level_typing(mut v, m, rows)
@@ -38,7 +39,7 @@ priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
     for row in rows { h = mix(mix(mix(h, row.y.to_bits()), row.h.to_bits()), row.lanes.to_bits()); if row.folded_by is .Some(g) { h = mix(h, g) } }
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
-    h = mix(h, if is_dragging(m) { 1 } else { 0 })
+    h = mix(h, if is_lifting(m) { 2 } else if is_dragging(m) { 1 } else { 0 })
     h = mix(h, if m.level_lines { 1 } else { 0 })
     h = mix(h, if m.zoom_pace.rough { 1 } else { 0 })
     h = mix(h, if m.fingers.now { 1 } else { 0 })
@@ -62,10 +63,8 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let p = m.song.project()
     let end = m.left + w / m.zoom
     if rows.any({ r => r.folded_by.is_some() }) { paint_groups(mut v, m, rows) }
-    let peaks: Vec<session.Peak> = []
-    let names: Vec<(str, f64, f64, f64, bool, bool)> = []
-    let fades: Vec<FadeLine> = []
-    let levels: Vec<(f64, f64, f64, f64)> = []
+    let over = OverClips {}
+    let lifting = is_lifting(m)
     let blends = m.song.crossfades()
     let (links, chosen) = (p.links(), m.picked_links())
     for row in rows {
@@ -77,49 +76,18 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         let t = p.tracks[row.ix]
         if t.kind != session.TRACK { continue }
         let quiet = !p.audible(t)
-        let inks = ClipInks.of(track_colour(t.colour), quiet)
-        if row.lanes > m.autos_h(t.id) { paint_takes(mut v, m, t, inks, y + row.h, mut peaks) }
+        if row.lanes > m.autos_h(t.id) { paint_takes(mut v, m, t, ClipInks.of(track_colour(t.colour), quiet), y + row.h, mut over.peaks) }
         // Selected clips come last, over what they cover.
         let clips = p.heard_on(t.id, end)
         for picked in [false, true] {
             for (i, until) in clips {
                 let c: view session.Clip = p.clips[i]
-                let pale = quiet || c.mute.is_some()
-                if until <= m.left || m.is_picked(c.id) != picked { continue }
-                let x0 = std.f64.floor(m.x_of(c.start))
-                let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(until)))
-                let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), pale) } else if c.mute.is_some() { ClipInks.of(track_colour(t.colour), true) } else { inks }
-                let held = picked && is_dragging(m)
-                if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
-                paint_clip(mut v, m, c, own, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, blends, mut peaks)
-                if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) } else if c.link is .Some(k) && chosen.contains(k) { faint_outline(mut v, x0, y, x1 - x0, tall) }
-                let from = std.f64.max(x0, 0.0) + 5.0
-                let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
-                if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if pale { rgb(DARK) } else { rgb(TEXT) }) }
-                // A muted clip says so with a letter, not only by being pale.
-                let taken = if marked { MARK_W + 2.0 } else { 2.0 }
-                if c.locked.is_some() && std.f64.min(x1, w) - from - taken >= MARK_W {
-                    taken += MARK_W
-                    lock_mark(mut v, std.f64.min(x1, w) - taken + 2.0, y + 3.0, if pale { rgb(DARK) } else { rgb(TEXT) })
-                }
-                let room = std.f64.min(x1, w) - from - taken
-                if m.shows_name(room) { names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, room, picked, pale)) }
-                if !m.gaps.is_empty() && !m.is_folded(t.id) { paint_gaps(mut v, m, c, y, tall) }
-                let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
-                let (a, b) = fade_ends(m, c, blends)
-                add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut fades)
-                if m.ride_preview(c) is .Some(x) { paint_level(mut v, m, x, y, mut levels) } else if m.speakers_preview(c) is .Some(x) { paint_level(mut v, m, x, y, mut levels) } else if m.shows_level(c) { paint_level(mut v, m, c, y, mut levels) }
-                if m.supporting.drawn > 0 && !m.is_folded(t.id) { paint_support(mut v, m, c, y + CLIP_HEAD_H, tall - CLIP_HEAD_H) }
-                if active && x1 - x0 >= FADES_W && !m.is_folded(t.id) && !m.has_notes(c) {
-                    handle(mut v, a, y)
-                    handle(mut v, b - HANDLE, y)
-                    // Where a finger can trim it, a bar in each edge.
-                    if m.fingers.now && picked { for x in [x0 + 3.0, x1 - 6.0] { block(mut v, x, y + 3.0, 3.0, CLIP_HEAD_H - 6.0, rgb(OUTLINE)) } }
-                }
+                if until <= m.left || m.is_picked(c.id) != picked || (picked && lifting) { continue }
+                paint_lane_clip(mut v, m, t, c, until, y, tall, w, quiet, picked, blends, links, chosen, mut over)
             }
         }
     }
-    if m.zoom_pace.rough { fades.retain { l => m.shows_fade(l.bx - l.ax) } }
+    if m.zoom_pace.rough { over.fades.retain { l => m.shows_fade(l.bx - l.ax) } }
     paint_boxes(mut v, m, rows, w, h)
     if m.range is .Some(r) {
         for row in rows {
@@ -128,14 +96,66 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         }
     }
     paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)
-    for (name, x, y, room, bold, quiet) in names {
-        write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
-    }
+    write_clip_names(mut v, over)
     paint_hints(mut v, m, rows)
     let bottom = bottom_y(m, rows)
     if p.tracks.len() > 0 && bottom < h && !m.reduced() {
         write(mut v, "Drop audio or MIDI here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
+    paint_clip_lines(mut v, over, w, h)
+    name_clips(mut v, m, rows)
+}
+
+// What lies over the clips and is drawn once they all are: their names, the lines of their fades and of their levels.
+priv struct OverClips {
+    names: Vec<(str, f64, f64, f64, bool, bool)> = []
+    fades: Vec<FadeLine> = []
+    levels: Vec<(f64, f64, f64, f64)> = []
+    peaks: Vec<session.Peak> = []
+}
+
+priv fn paint_lane_clip(mut v: ui.View<Msg>, m: Model, t: session.Track, c: session.Clip, until: f64, y: f64, tall: f64, w: f64, quiet: bool, picked: bool, blends: [session.Crossfade], links: std.Set<u32>, chosen: std.Set<u32>, mut over: OverClips) {
+    let pale = quiet || c.mute.is_some()
+    let x0 = std.f64.floor(m.x_of(c.start))
+    let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(until)))
+    let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), pale) } else if c.mute.is_some() { ClipInks.of(track_colour(t.colour), true) } else { ClipInks.of(track_colour(t.colour), quiet) }
+    let held = picked && is_dragging(m)
+    if held { paint_covered(mut v, m, c, y, tall, mut over.peaks) }
+    paint_clip(mut v, m, c, own, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, blends, mut over.peaks)
+    if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) } else if c.link is .Some(k) && chosen.contains(k) { faint_outline(mut v, x0, y, x1 - x0, tall) }
+    let from = std.f64.max(x0, 0.0) + 5.0
+    let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
+    if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if pale { rgb(DARK) } else { rgb(TEXT) }) }
+    // A muted clip says so with a letter, not only by being pale.
+    let taken = if marked { MARK_W + 2.0 } else { 2.0 }
+    if c.locked.is_some() && std.f64.min(x1, w) - from - taken >= MARK_W {
+        taken += MARK_W
+        lock_mark(mut v, std.f64.min(x1, w) - taken + 2.0, y + 3.0, if pale { rgb(DARK) } else { rgb(TEXT) })
+    }
+    let room = std.f64.min(x1, w) - from - taken
+    if m.shows_name(room) { over.names.push((if c.mute.is_some() { "M · ${c.name}" } else { c.name.clone() }, from, y + 1.0, room, picked, pale)) }
+    if !m.gaps.is_empty() && !m.is_folded(t.id) { paint_gaps(mut v, m, c, y, tall) }
+    let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
+    let (a, b) = fade_ends(m, c, blends)
+    add_fade_lines(m, c, blends, y + CLIP_HEAD_H + 1.0, y + tall - 1.0, mut over.fades)
+    if m.ride_preview(c) is .Some(x) { paint_level(mut v, m, x, y, mut over.levels) } else if m.speakers_preview(c) is .Some(x) { paint_level(mut v, m, x, y, mut over.levels) } else if m.shows_level(c) { paint_level(mut v, m, c, y, mut over.levels) }
+    if m.supporting.drawn > 0 && !m.is_folded(t.id) { paint_support(mut v, m, c, y + CLIP_HEAD_H, tall - CLIP_HEAD_H) }
+    if active && x1 - x0 >= FADES_W && !m.is_folded(t.id) && !m.has_notes(c) {
+        handle(mut v, a, y)
+        handle(mut v, b - HANDLE, y)
+        // Where a finger can trim it, a bar in each edge.
+        if m.fingers.now && picked { for x in [x0 + 3.0, x1 - 6.0] { block(mut v, x, y + 3.0, 3.0, CLIP_HEAD_H - 6.0, rgb(OUTLINE)) } }
+    }
+}
+
+priv fn write_clip_names(mut v: ui.View<Msg>, over: OverClips) {
+    for (name, x, y, room, bold, quiet) in over.names {
+        write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
+    }
+}
+
+priv fn paint_clip_lines(mut v: ui.View<Msg>, over: OverClips, w: f64, h: f64) {
+    let (levels, fades) = (over.levels.view_of(), over.fades.view_of())
     // A canvas draws a limited number of strokes.
     for part in 0..(levels.len() + 4 * FADES - 1) / (4 * FADES) {
         v.canvas_static("levels$part", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
@@ -155,7 +175,38 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         })
         done += some
     }
-    name_clips(mut v, m, rows)
+}
+
+// Whether clips are dragged without the song changing yet; see `Model.lifted`.
+priv fn is_lifting(m: Model) -> bool { !m.lifted.is_empty() && m.drag.is_some() }
+
+/// A clip where a drag would drop it, or where it is.
+pub fn Model.clip_in_hand(m: Model, id: u32) -> Option<session.Clip> {
+    if is_lifting(m) { for c in m.lifted { if c.id == id { return .Some(c.clone()) } } }
+    if m.song.clip(id) is .Some(c) { .Some(c.to_owned()) } else { .None }
+}
+
+// The clips in the hand, where they would land. The lanes under them are kept meanwhile.
+priv fn draw_lifted(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    if !is_lifting(m) { return }
+    let (w, h) = (m.timeline_w(), m.lanes_h())
+    let p = m.song.project()
+    let (links, chosen) = (p.links(), m.picked_links())
+    let over = OverClips {}
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("lifted", ui.Box { h: .Fill, style: clip }) { mut v =>
+        for row in rows {
+            let t = p.tracks[row.ix]
+            if !row_visible(row, h) || t.kind != session.TRACK { continue }
+            for c in m.lifted {
+                let until = c.end(p.bpm)
+                if c.track != t.id || until <= m.left || c.start >= m.left + w / m.zoom { continue }
+                paint_lane_clip(mut v, m, t, c, until, row.y, row.h - 1.0, w, !p.audible(t), true, [], links, chosen, mut over)
+            }
+        }
+        write_clip_names(mut v, over)
+        paint_clip_lines(mut v, over, w, h)
+    }
 }
 
 // Give each hidden audio track a stripe in the group that folded it. One pass
