@@ -241,11 +241,13 @@ test('all pairs of track colours stay apart with common colour blindness', (t) =
 
 // Two states of one thing. Those that come out closer than 10 in some theme have a shape, letter or line as well, as all others here
 // should: the tests in app/themes_tests.blood look at those. OKLab times 100, where about 2 is the smallest difference people see.
+// For muted hits the stronger signal is the line through the hit (TEXT on OFF_TEXT). The two fills alone
+// can be closer, especially in high contrast.
 const STATES = [
   ['RED', 'BUTTON', 5], ['MUTE', 'BUTTON', 10], ['ON', 'BUTTON', 10], // R, M and S, on and off
   ['METER_PEAK', 'METER', 10], ['METER_PEAK', 'METER_LEVEL', 10], ['METER_LEVEL', 'METER', 10], // the line at 0 dB and the level
   ['SIGNAL', 'METER_PEAK', 10], ['ON_LINK', 'LINK', 10], ['ON_LINK', 'SIGNAL', 10], ['LINK', 'FILL', 7], // a peak; the marks in a slider
-  ['LINK', 'OFF_TEXT', 9], ['SIGNAL', 'LINK', 10], ['METER_OTHER', 'METER_PEAK', 10], // a muted hit; cuts; two sounds in one picture
+  ['LINK', 'OFF_TEXT', 5], ['TEXT', 'OFF_TEXT', 10], ['SIGNAL', 'LINK', 10], ['METER_OTHER', 'METER_PEAK', 10], // a muted hit; cuts; two sounds in one picture
 ]
 
 test('states that belong together stay apart with each kind of colour blindness', () => {
