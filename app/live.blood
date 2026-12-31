@@ -92,6 +92,7 @@ priv fn Model.show_live(mut m: Model, name: str, move set: ableton.Set) {
     m.finish_edit()
     m.cancel_drag()
     m.stale = true
+    keep_splits(mut set)
     set.unpack_racks(session.MAX_TRACKS)
     add_live_recordings(mut set)
     let found = [false for _ in set.files]

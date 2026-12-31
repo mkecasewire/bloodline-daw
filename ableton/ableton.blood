@@ -164,6 +164,8 @@ struct Reader {
     // The macros of the racks on the track being read, and what they move, by setting.
     knobs: Vec<RackMacro> = []
     turned: Map<u32, Turned> = Map.new<u32, Turned>()
+    // The switches of chains that are silent only because of the solo of another.
+    hushed: Map<u32, bool> = Map.new<u32, bool>()
     // Settings of plugins that an automated macro moves.
     foreign_moves: u64 = 0
     groups: Vec<Group> = []

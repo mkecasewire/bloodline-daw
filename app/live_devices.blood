@@ -554,7 +554,7 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         if d.kind.contains("GroupDevice") {
             // What macros move is in the settings already.
             leave_automation(mut out, d, [p.name.clone() for p in d.params if p.name.starts_with("MacroControls.")])
-            if d.chains.len() == 1 {
+            if d.kept { add_split(mut out, d, active, bpm, mut ours, mut over) } else if d.chains.len() == 1 {
                 let c: view ableton.Chain = d.chains[0]
                 add_chain(mut out, c.devices, active && !(c.mute && d.kind == "InstrumentGroupDevice"), bpm, mut ours, mut over)
                 // Levels around a sampler are part of its zones already.

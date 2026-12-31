@@ -1,0 +1,118 @@
+/// Effect racks of a Live set whose chains run side by side: those that a Split can hold become one, in their place on the strip.
+namespace app
+
+// What became of the racks, by strip.
+priv struct Splits { bpm: f64, made: Vec<str> = [], unfit: Vec<str> = [] }
+
+/// Marks the racks that a Split can hold, so that `unpack_racks` leaves them whole, and says which these are and why others are not.
+pub fn keep_splits(mut set: ableton.Set) {
+    let x = Splits { bpm: set.bpm }
+    for i in 0..set.tracks.len() {
+        if !holds_parallel(set.tracks[i].strip.devices) { continue }
+        // Some instruments bring effects of their own.
+        let own = LiveDevices {}
+        add_instrument(mut own, set, set.tracks[i].strip, set.tracks[i].note_clips, [])
+        let name = set.tracks[i].strip.name.clone()
+        x.look(mut set.tracks[i].strip.devices, own.effects.len(), name)
+    }
+    for s in mut set.groups { let name = s.name.clone(); x.look(mut s.devices, 0, name) }
+    for s in mut set.returns { let name = s.name.clone(); x.look(mut s.devices, 0, name) }
+    // The pan of Main becomes an effect.
+    let pan: u64 = if set.main.pan != 0.0 || !set.main.position.is_empty() { 1 } else { 0 }
+    x.look(mut set.main.devices, pan, "Main")
+    if !x.made.is_empty() { set.changed.push("Racks with chains side by side became a Split: ${ableton.some(x.made)}.") }
+    if !x.unfit.is_empty() { set.changed.push("Racks that do not fit into a Split: ${ableton.some(x.unfit)}.") }
+}
+
+priv fn is_parallel(d: ableton.Device) -> bool { d.kind == "AudioEffectGroupDevice" && d.chains.len() > 1 }
+
+priv fn holds_parallel(devices: [ableton.Device]) -> bool {
+    for d in devices {
+        if is_parallel(d) { return true }
+        for c in d.chains { if holds_parallel(c.devices) { return true } }
+    }
+    false
+}
+
+// Looks through devices that have `front` effects before them on their strip.
+priv fn Splits.look(mut x: Splits, mut devices: Vec<ableton.Device>, front: u64, on: str) {
+    if !holds_parallel(devices) { return }
+    let counts = [x.effects_of(devices[i..i + 1]) for i in 0..devices.len()]
+    let before = front
+    for i in 0..devices.len() {
+        if is_parallel(devices[i]) {
+            let chains = devices[i].kept_chains()
+            let why = obstacle(devices[i], chains)
+            if why.is_none() && chains.len() > 1 {
+                devices[i].kept = true
+                let all = front + x.effects_of(devices[i..i + 1])
+                for k in 0..counts.len() { if k != i { all += counts[k] } }
+                if all > session.MAX_EFFECTS {
+                    devices[i].kept = false
+                    why = .Some("more than ${session.MAX_EFFECTS} effects in a row")
+                } else {
+                    counts[i] = all - front
+                    for k in 0..counts.len() { if k != i { counts[i] -= counts[k] } }
+                    x.made.push("${ableton.rack_name(devices[i])} on $on")
+                }
+            }
+            let several = devices[i].selector != 0 || [c.mute for c in devices[i].chains if !c.mute].len() > 1
+            if why is .Some(text) && devices[i].on && several { x.unfit.push("${ableton.rack_name(devices[i])} on $on ($text)") }
+        }
+        if !devices[i].kept { for c in mut devices[i].chains { x.look(mut c.devices, before, on) } }
+        before += counts[i]
+    }
+}
+
+// How many places these take on a strip, plugins included.
+priv fn Splits.effects_of(x: Splits, devices: [ableton.Device]) -> u64 {
+    let out = LiveDevices {}
+    let ours: Vec<str> = []
+    let over: u64 = 0
+    add_note_effects(mut out, devices, true, x.bpm, mut over)
+    add_chain(mut out, devices, true, x.bpm, mut ours, mut over)
+    out.effects.len() + out.plugins.len() + over
+}
+
+// Why a Split cannot hold a rack that would have these chains.
+priv fn obstacle(d: ableton.Device, chains: [ableton.Chain]) -> Option<str> {
+    if d.selector != 0 { return .Some("its chain selector moves") }
+    if !d.switches.is_empty() { return .Some("automation switches it on and off") }
+    if chains.len > ableton.MOST_KEPT { return .Some("more than ${ableton.MOST_KEPT} chains") }
+    for c in chains { if stranger(c.devices) is .Some(why) { return .Some(why) } }
+    .None
+}
+
+priv fn stranger(devices: [ableton.Device]) -> Option<str> {
+    for d in devices {
+        if d.kind.contains("PluginDevice") { return .Some("a plugin in it") }
+        if is_live_instrument(d.kind) || d.kind.starts_with("Midi") || d.kind == "InstrumentGroupDevice" { return .Some("more than effects in it") }
+        // The silent ones of an inner rack are left out before it is written out.
+        if d.chains.len() > 1 && [c.mute for c in d.chains if !c.mute].len() != 1 { return .Some("another rack with several chains in it") }
+        for c in d.chains { if stranger(c.devices) is .Some(why) { return .Some(why) } }
+    }
+    .None
+}
+
+// Adds a rack as a Split with the effects of its chains.
+priv fn add_split(mut out: LiveDevices, d: ableton.Device, on: bool, bpm: f64, mut ours: Vec<str>, mut over: u64) {
+    let x = Draft { device: new_device(catalog.SPLIT) }
+    x.device.on = on
+    let mixer = ableton.Device { kind: d.kind.clone(), name: "", on: true, params: [], chains: [] }
+    for i in 0..d.chains.len() { for p in d.chains[i].mixer { mixer.params.push(ableton.Param { name: "$i.${p.name}", ..p.clone() }) } }
+    set_value(mut x.device, catalog.SPLIT_BY, catalog.BY_COPY)
+    set_value(mut x.device, catalog.SPLIT_COUNT, d.chains.len().to_f64())
+    for i in 0..d.chains.len() {
+        let share = d.chains[i].share
+        x.take(mixer, catalog.split_param_of(i, catalog.SPLIT_VOLUME), "$i.Volume") { v => gain_db(v * share) }
+        x.take(mixer, catalog.split_param_of(i, catalog.SPLIT_PAN), "$i.Panorama") { v => v * 100.0 }
+        x.take(mixer, catalog.split_param_of(i, catalog.SPLIT_MUTE), "$i.Speaker") { v => 1.0 - v }
+        x.take(mixer, catalog.split_param_of(i, catalog.SPLIT_SOLO), "$i.IsSoloed") { v => v }
+    }
+    if !add_draft(mut out, mut over, move x) { for c in d.chains { over += effects_in(c.devices) }; return }
+    for i in 0..d.chains.len() {
+        let first = out.effects.len()
+        add_chain(mut out, d.chains[i].devices, true, bpm, mut ours, mut over)
+        for k in first..out.effects.len() { out.effects[k].branch = i.to_u32() + 1 }
+    }
+}
