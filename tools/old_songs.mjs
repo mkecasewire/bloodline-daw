@@ -7,7 +7,7 @@
 //
 // `add` also takes a .bloodline file. A project alone plays the recordings of the newest kept song. The build opens the song
 // and writes the file itself, so what is kept is what a person would have. `--build folder` has another built checkout do it:
-// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65, 67, 84 and 86
+// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65, 67, 84, 86 and 98 to 103
 // are missing because main never wrote them; they were numbers of branches.
 //
 // Beside each file, its .json says where it comes from, what the song uses and how it sounded in the build that wrote it. If a
@@ -130,10 +130,11 @@ function changes(before, after, changed = []) {
   return found
 }
 
-/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had. */
+/** What `after` lacks of `before`. New fields are fine, and so are new settings behind those that a device had, and empty places for recordings. */
 function lost(before, after, at = '') {
   if (Array.isArray(before) && Array.isArray(after)) {
-    const grown = at.endsWith('.params') && after.length > before.length
+    // An instrument without recordings may have got empty places for them.
+    const grown = (at.endsWith('.params') && after.length > before.length) || (at.endsWith('.instrument.samples') && !before.length && after.every((id) => !id))
     if (before.length !== after.length && !grown) return [`${at} has ${after.length} entries instead of ${before.length}`]
     return before.flatMap((x, i) => lost(x, after[i], `${at}[${i}]`))
   }
