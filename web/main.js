@@ -268,7 +268,7 @@ const EFFECT = {
   hearGrip: 331,
   groove: 279,
   keyNames: 306,
-  keepLoop: 305,
+  keepLoop: 354,
   usePads: 294,
   playPad: 295,
   chooseRecordings: 240,

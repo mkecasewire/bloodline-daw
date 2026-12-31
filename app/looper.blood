@@ -2,7 +2,7 @@
 namespace app;
 
 /// Request to the host: put the loop of this effect into the song, or only get the sound ready for 0.
-priv const KEEP_LOOP: u32 = 305
+priv const KEEP_LOOP: u32 = 354
 /// Numbers for each looper in `app_loops`.
 priv const LOOP_WORDS: u64 = 4
 

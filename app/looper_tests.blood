@@ -14,7 +14,7 @@ test "the pedals of a looper say what comes next, press every time and make no u
     let steps = r.m.song.steps().len()
     // Until the engine has the effect a press would be lost.
     pedal(mut r, "Record")
-    assert pedals(r, id)[0] == 0.0 && asked(mut r).contains("305:0")
+    assert pedals(r, id)[0] == 0.0 && asked(mut r).contains("354:0")
     assert r.m.set_loops([id.to_f64(), 0.0, 0.0, 0.0])
     r.redraw()
     pedal(mut r, "Record")
@@ -34,11 +34,11 @@ test "the pedals of a looper say what comes next, press every time and make no u
 test "a loop becomes a clip on a new track as one undo step, and one that was not kept is not lost silently" {
     let (r, id) = metered("Looper")
     r.m.on_looper(.Keep { device: id })
-    assert r.m.notice == "There is no loop to keep yet." && !asked(mut r).contains("305:")
+    assert r.m.notice == "There is no loop to keep yet." && !asked(mut r).contains("354:")
     assert r.m.set_loops([id.to_f64(), 2.0, 2.0, 0.5])
     r.redraw()
     press_on(mut r, "Keep as a clip", 0)
-    assert asked(mut r).contains("305:$id")
+    assert asked(mut r).contains("354:$id")
     let sample = r.m.song.begin_sample("Loop", 48000.0, 2, 96_000) ?? 0
     let part = Vec.filled<f32>(96_000, 0.25)
     assert r.m.song.feed_sample(sample, part, part)
