@@ -252,6 +252,7 @@ top to bottom, and always before the effects on the sound.
   [Writing notes](notes.md).
 - **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
 - **Follow the chords** has every note fit the chords of the song. See [Chords of the song](chords.md).
+- **Canon** lets up to three voices follow what you play, as in a round. See [Writing notes](notes.md).
 
 ## Rhythms and melodies in steps
 
