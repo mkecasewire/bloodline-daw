@@ -15,6 +15,9 @@ Open the project menu and choose **Guide**, then **Pages › What is new** to re
 ## 30 December 2026
 
 - **Keep and share plugin sounds.** Click **Keep…** above a VST3 plugin, search by name and step through sounds while the song plays. [My sounds…](app) includes them in files and backups. Read more in [VST3 plugins](plugins.md).
+- **Corrected beats stay.** What you put right in **Beats…** is now kept with the recording, for all of its clips and in the saved song.
+  **Tempo from this recording** lets the song follow a player who speeds up and slows down, for all of it or a stretch, with changing
+  bars. [Beats…](app) Read more in [Time and tempo](time.md).
 - **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
   type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
   Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
