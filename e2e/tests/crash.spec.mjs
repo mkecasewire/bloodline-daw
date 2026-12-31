@@ -202,7 +202,8 @@ test('large settings of plugins are written once, and a browser that stops durin
   await expect.poll(() => app.saves.some(({ json }) => JSON.parse(json).project.tracks.length === 1)).toBe(true)
   await app.page.waitForTimeout(500)
   // A song from before settings lay beside it, with four plugins that this computer does not have.
-  await app.page.goto(`${address}/manifest.webmanifest`)
+  await app.page.context().route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>blank</title>' }))
+  await app.page.goto(`${address}/blank`)
   await app.page.evaluate(async () => {
     const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
     const projects = db.transaction('project', 'readwrite').objectStore('project')
@@ -327,14 +328,24 @@ test('closing the tab asks only while something is not stored', async ({ browser
     asked.push(dialog.type())
     await dialog.dismiss()
   })
+  /** Whether the browser asked. It says so, or closes the page, whenever it gets to it. */
   const leave = async () => {
     await page.close({ runBeforeUnload: true })
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await expect.poll(() => asked.length > 0 || page.isClosed()).toBe(true)
     return asked.splice(0)
   }
+  // Another use of the database holds the save up: by itself it can be over before the tab is closed.
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve) => (indexedDB.open('bloodline').onsuccess = ({ target }) => resolve(target.result)))
+    const projects = db.transaction('project', 'readwrite').objectStore('project')
+    const again = () => (globalThis.letSave ? db.close() : (projects.get('none').onsuccess = again))
+    again()
+  })
   await press('Audio track')
   expect(await leave()).toEqual(['beforeunload'])
-  await expect.poll(() => saves.length).toBeGreaterThan(0)
+  const count = saves.length
+  await page.evaluate(() => (globalThis.letSave = true))
+  await expect.poll(() => saves.length).toBeGreaterThan(count)
   await page.waitForTimeout(500)
   await press('R')
   await page.waitForTimeout(1500)
