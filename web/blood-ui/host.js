@@ -3,7 +3,7 @@ import { bindEditor } from './editor.js'
 import { openWindow } from './window.js'
 import { load, renderer } from './render.js'
 import { fromHere, pressPlace } from './from-here.js' // Bloodline
-import { isClip, settling } from './settle.js' // Bloodline
+import { sameControl, settling } from './settle.js' // Bloodline
 import { aim, gestures, grip, HOLD_MS, ON_HANDLE, ZONE } from './touch.js' // Bloodline
 
 // Browsers wrap `setTimeout` delays past signed 32-bit int max to 1 ms.
@@ -768,9 +768,9 @@ export function semantics(
           clearBlurDrop(b)
           unparkNode(b)
         }
-        // Bloodline: a clip as it was (see settle.js).
-        if (b.control === c && c.id !== nextFocus && host.children[idx] === b) continue
-        b.control = isClip(c) && c.id !== nextFocus && !(c.flags & A11Y_FLAG.selected) ? c : null
+        // Bloodline: a control as it was needs nothing.
+        if (b.control && c.id !== nextFocus && host.children[idx] === b && sameControl(b.control, c)) continue
+        b.control = !input && c.id !== nextFocus ? c : null
         const [x, y, w, h] = c.rect
         b.style.transform = `translate3d(${x}px,${y}px,0)`
         b.style.width = `${w}px`
