@@ -147,6 +147,21 @@ test('reusing an id cannot overwrite old audio, even for identical JSON', async 
   assert.equal(env.audioCount(), 1)
 })
 
+test('the time a file was recorded stays with its audio when the page closes, and goes with it', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, { ...audio(1), recorded: 12.5 })
+  await s.putSample(2, { ...audio(2), recorded: -1 })
+  await s.saveProject(song('both', [{ id: 1 }, { id: 2 }]))
+  s = await env.open()
+  assert.deepEqual(s.recorded(), [[1, 12.5]])
+  await s.saveProject(song('one', [{ id: 2 }]))
+  assert.deepEqual(s.recorded(), [])
+  // The version from when the page opened still had the audio.
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  assert.equal(env.stored().project.get('history').recorded.size, 0)
+})
+
 test('legacy numeric keys survive migration and a crash between staging audio and saving its project', async () => {
   const old = song('old', [{ id: 1 }])
   const env = browser({ project: new Map([['current', old]]), samples: new Map([[1, audio(1)]]) })

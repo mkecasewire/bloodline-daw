@@ -35,7 +35,7 @@ Many recorders and studio programs write a time into their WAV files. If new fil
   **Import › Put files where recorded** beside the project name.
 - Times of an hour or more come from a clock or a film. Then the first file goes to the start marker, and the others keep
   their distance from it.
-- Bloodline knows the times until you close or reload the page or open another song.
+- Bloodline keeps the times with the audio of the song in this browser. A copy of the song and a `.bloodline` file do not have them.
 
 ## Which files work
 

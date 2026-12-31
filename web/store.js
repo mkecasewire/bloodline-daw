@@ -686,6 +686,10 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
             next.staged = new Map(history.staged)
             next.revision++
             result = change(next, versions, projects, samples)
+            if (next.recorded) {
+              const live = usedKeys(next)
+              for (const key of next.recorded.keys()) if (!live.has(key)) next.recorded.delete(key)
+            }
             projects.put(next, songKey(HISTORY_KEY, song))
             const list = target.result ?? { next: FIRST + 1, last: FIRST, songs: [] }
             const old = list.songs.find(({ id }) => id === song)
@@ -782,6 +786,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
     const key = audioKey(next, id)
     putSample(samples, key, sample)
     next.staged.set(id, key)
+    // Beside the audio, because the saved song has no place for it: when its file says it was recorded, in seconds.
+    if (sample.recorded >= 0) (next.recorded ??= new Map()).set(key, sample.recorded)
     return key
   }
 
@@ -1457,6 +1463,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, askToKee
 
     /** Whether there is audio for an id in the active project, without reading it. */
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
+
+    /** When the audio of the active project was recorded, as `[id, seconds]`, where its files said so. */
+    recorded: () => [...history.links, ...history.staged].filter(([, key]) => history.recorded?.has(key)).map(([id, key]) => [id, history.recorded.get(key)]),
 
     /** An import is staged separately until the matching project is saved. */
     putSample(id, sample) {
