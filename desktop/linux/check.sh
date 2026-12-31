@@ -27,7 +27,8 @@ launch() {
   "$1" --remote-debugging-port=0 --disable-gpu &
   pid=$!
   for i in {1..120}; do
-    kill -0 "$pid"
+    # On Wayland the program starts itself once more, so this process ends.
+    test "${XDG_SESSION_TYPE:-}" = wayland || kill -0 "$pid"
     if test -s "$BLOODLINE_DATA/DevToolsActivePort"; then
       port=$(head -1 "$BLOODLINE_DATA/DevToolsActivePort")
       if curl -fsS "http://127.0.0.1:$port/json/list" | jq -e 'any(.[]; .type == "page" and .url == "bloodline://app/" and (.title | contains("Bloodline")))'; then
@@ -45,10 +46,12 @@ inspect /opt/Bloodline
 test "$(cat /opt/Bloodline/resources/package-type)" = deb
 if sudo apparmor_status --enabled; then test -f /etc/apparmor.d/bloodline; fi
 test "$(xdg-mime query default audio/midi)" = player.desktop
-test "$(xdg-mime query filetype "$song")" = application/x-bloodline
+# As a file manager sees it. Without a desktop, xdg-mime looks only at the content of a file.
+kind() { gio info -a standard::content-type "$1" | sed -n 's/.*standard::content-type: //p'; }
+test "$(kind "$song")" = application/x-bloodline
 test "$(xdg-mime query default application/x-bloodbackup)" = bloodline.desktop
 printf x | gzip > "$folder/set.als"
-test "$(xdg-mime query filetype "$folder/set.als")" = application/x-ableton-live-set
+test "$(kind "$folder/set.als")" = application/x-ableton-live-set
 test "$(xdg-mime query default application/x-ableton-live-set)" = bloodline.desktop
 launch /usr/bin/bloodline
 # Observe a read by the program, not merely a successful request to the desktop.
@@ -57,8 +60,24 @@ watcher=$!
 until grep -q 'Watches established' "$folder/watch"; do kill -0 "$watcher"; sleep .1; done
 gio open "$song"
 wait "$watcher"
+# Closing while the song is still being stored asks a question, and nobody is here to answer it.
+until xdotool search --name '^Song of version 8 '; do kill -0 "$pid"; sleep .1; done
+sleep 5
 kill "$pid"
 wait "$pid" || true
+# On a Wayland desktop the window has to appear too, through its X11.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-$folder/runtime}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+weston --backend=headless --renderer=pixman --xwayland --socket=bloodline-check --idle-time=0 >"$folder/weston" 2>&1 &
+weston=$!
+until grep -q 'display :' "$folder/weston"; do kill -0 "$weston"; sleep .1; done
+(
+  export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=bloodline-check
+  DISPLAY=$(grep -om1 'display :[0-9]*' "$folder/weston" | cut -d' ' -f2) launch /usr/bin/bloodline
+)
+pkill -TERM -f '^/opt/Bloodline/bloodline --ozone-platform=x11'
+while pgrep -f '^/opt/Bloodline/bloodline' >/dev/null; do sleep .1; done
+kill "$weston"
 sudo apt-get purge -y bloodline
 test ! -e /opt/Bloodline/bloodline
 test ! -e /etc/apparmor.d/bloodline
